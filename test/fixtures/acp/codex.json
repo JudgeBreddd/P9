@@ -1,7 +1,7 @@
 {
  "provider": "codex",
  "package": "@agentclientprotocol/codex-acp",
- "version": "2.13.0",
+ "version": "2.16.0",
  "lines": [
   {
    "dir": "in",
@@ -47,13 +47,14 @@
      "info": {
       "name": "@agentclientprotocol/codex-acp",
       "title": "Codex",
-      "version": "2.13.0"
+      "version": "2.16.0"
      },
      "capabilities": {
       "auth": {
        "status": {}
       },
       "providers": {},
+      "quota": {},
       "session": {
        "prompt": {
         "embeddedContext": {},
@@ -101,25 +102,25 @@
       {
        "type": "http",
        "name": "p9",
-       "url": "http://127.0.0.1:33801/mcp",
+       "url": "http://127.0.0.1:43233/mcp",
        "headers": [
         {
          "name": "x-p9-mcp",
-         "value": "9aec09b1e8e84503df2868913b8df3c87a1051fff0cd38f133179045d65dabc1"
+         "value": "87a3a590a7f0a37a08f940eb586b612c8d739991befe248dd3254ed881ed4e21"
         }
        ]
       }
      ],
      "additionalDirectories": [
-      "/scratch/.local/state/p9-foundation/attachments/6d68f4f1-d094-4105-ac63-b6f9441febc0",
-      "/scratch/.local/state/p9-foundation/tmp/6d68f4f1d094"
+      "/scratch/.local/state/p9-foundation/attachments/f50b2221-86bb-4ed5-8743-6dc9e8200a72",
+      "/scratch/.local/state/p9-foundation/tmp/f50b222186bb"
      ],
      "systemPrompt": {
       "mode": "append",
       "content": [
        {
         "type": "text",
-        "text": "P9 gives this chat its own temporary folder: /scratch/.local/state/p9-foundation/tmp/6d68f4f1d094\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is deleted, or within an hour of it being archived with no agent running."
+        "text": "P9 gives this chat its own temporary folder: /scratch/.local/state/p9-foundation/tmp/f50b222186bb\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is deleted, or within an hour of it being archived with no agent running.\nWhen you name a file or folder, write its full path or its path from this chat's folder, never shortened with ..., so P9 shows it as a link the user can open.\nIf P9's ask_user tool is available: for a question the user can answer later while you keep working (a preference, a choice that can wait, something to check), use ask_user; the answer comes back as their message. Permission prompts, and questions you need answered before you can go on, still go the normal way."
        }
       ]
      }
@@ -132,7 +133,7 @@
     "jsonrpc": "2.0",
     "id": 1,
     "result": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "configOptions": [
       {
        "configId": "model",
@@ -140,17 +141,22 @@
        "description": "Model Codex uses for the session",
        "category": "model",
        "type": "select",
-       "currentValue": "gpt-6.2-sol",
+       "currentValue": "gpt-6.3-astra",
        "options": [
         {
-         "value": "gpt-6.2-sol",
-         "name": "6.2 Sol",
-         "description": "Fast, go-to model for coding and everyday work."
+         "value": "gpt-6.3-astra",
+         "name": "6.3 Astra",
+         "description": "Our most capable and intuitive model."
         },
         {
          "value": "gpt-6.2-astra",
          "name": "6.2 Astra",
-         "description": "Our most capable model for complex coding and professional work."
+         "description": "Previous generation model for complex coding and professional work."
+        },
+        {
+         "value": "gpt-6.2-sol",
+         "name": "6.2 Sol",
+         "description": "Fast, go-to model for coding and everyday work."
         },
         {
          "value": "gpt-6.1-terra",
@@ -221,16 +227,33 @@
          "value": "ultra",
          "name": "Ultra",
          "description": "Maximum reasoning with automatic task delegation"
+        },
+        {
+         "value": "persistent",
+         "name": "Persistent",
+         "description": "Keep working on long-running tasks"
         }
        ]
       },
       {
        "configId": "fast-mode",
-       "name": "Fast mode",
-       "description": "1.5x speed, increased usage",
+       "name": "Speed",
+       "description": "Response speed and usage",
        "category": "speed",
-       "type": "boolean",
-       "currentValue": false
+       "type": "select",
+       "currentValue": "off",
+       "options": [
+        {
+         "value": "off",
+         "name": "Standard",
+         "description": "Default speed, normal usage"
+        },
+        {
+         "value": "fast",
+         "name": "Fast",
+         "description": "1.5x speed, increased usage"
+        }
+       ]
       },
       {
        "configId": "mode",
@@ -299,7 +322,7 @@
     "id": 2,
     "method": "session/set_config_option",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "configId": "mode",
      "value": "agent",
      "type": "id"
@@ -319,17 +342,22 @@
        "description": "Model Codex uses for the session",
        "category": "model",
        "type": "select",
-       "currentValue": "gpt-6.2-sol",
+       "currentValue": "gpt-6.3-astra",
        "options": [
         {
-         "value": "gpt-6.2-sol",
-         "name": "6.2 Sol",
-         "description": "Fast, go-to model for coding and everyday work."
+         "value": "gpt-6.3-astra",
+         "name": "6.3 Astra",
+         "description": "Our most capable and intuitive model."
         },
         {
          "value": "gpt-6.2-astra",
          "name": "6.2 Astra",
-         "description": "Our most capable model for complex coding and professional work."
+         "description": "Previous generation model for complex coding and professional work."
+        },
+        {
+         "value": "gpt-6.2-sol",
+         "name": "6.2 Sol",
+         "description": "Fast, go-to model for coding and everyday work."
         },
         {
          "value": "gpt-6.1-terra",
@@ -400,16 +428,33 @@
          "value": "ultra",
          "name": "Ultra",
          "description": "Maximum reasoning with automatic task delegation"
+        },
+        {
+         "value": "persistent",
+         "name": "Persistent",
+         "description": "Keep working on long-running tasks"
         }
        ]
       },
       {
        "configId": "fast-mode",
-       "name": "Fast mode",
-       "description": "1.5x speed, increased usage",
+       "name": "Speed",
+       "description": "Response speed and usage",
        "category": "speed",
-       "type": "boolean",
-       "currentValue": false
+       "type": "select",
+       "currentValue": "off",
+       "options": [
+        {
+         "value": "off",
+         "name": "Standard",
+         "description": "Default speed, normal usage"
+        },
+        {
+         "value": "fast",
+         "name": "Fast",
+         "description": "1.5x speed, increased usage"
+        }
+       ]
       },
       {
        "configId": "mode",
@@ -471,7 +516,7 @@
     "id": 3,
     "method": "session/set_config_option",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "configId": "mode",
      "value": "read-only",
      "type": "id"
@@ -484,7 +529,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "config_option_update",
       "configOptions": [
@@ -494,17 +539,22 @@
         "description": "Model Codex uses for the session",
         "category": "model",
         "type": "select",
-        "currentValue": "gpt-6.2-sol",
+        "currentValue": "gpt-6.3-astra",
         "options": [
          {
-          "value": "gpt-6.2-sol",
-          "name": "6.2 Sol",
-          "description": "Fast, go-to model for coding and everyday work."
+          "value": "gpt-6.3-astra",
+          "name": "6.3 Astra",
+          "description": "Our most capable and intuitive model."
          },
          {
           "value": "gpt-6.2-astra",
           "name": "6.2 Astra",
-          "description": "Our most capable model for complex coding and professional work."
+          "description": "Previous generation model for complex coding and professional work."
+         },
+         {
+          "value": "gpt-6.2-sol",
+          "name": "6.2 Sol",
+          "description": "Fast, go-to model for coding and everyday work."
          },
          {
           "value": "gpt-6.1-terra",
@@ -575,16 +625,33 @@
           "value": "ultra",
           "name": "Ultra",
           "description": "Maximum reasoning with automatic task delegation"
+         },
+         {
+          "value": "persistent",
+          "name": "Persistent",
+          "description": "Keep working on long-running tasks"
          }
         ]
        },
        {
         "configId": "fast-mode",
-        "name": "Fast mode",
-        "description": "1.5x speed, increased usage",
+        "name": "Speed",
+        "description": "Response speed and usage",
         "category": "speed",
-        "type": "boolean",
-        "currentValue": false
+        "type": "select",
+        "currentValue": "off",
+        "options": [
+         {
+          "value": "off",
+          "name": "Standard",
+          "description": "Default speed, normal usage"
+         },
+         {
+          "value": "fast",
+          "name": "Fast",
+          "description": "1.5x speed, increased usage"
+         }
+        ]
        },
        {
         "configId": "mode",
@@ -653,17 +720,22 @@
        "description": "Model Codex uses for the session",
        "category": "model",
        "type": "select",
-       "currentValue": "gpt-6.2-sol",
+       "currentValue": "gpt-6.3-astra",
        "options": [
         {
-         "value": "gpt-6.2-sol",
-         "name": "6.2 Sol",
-         "description": "Fast, go-to model for coding and everyday work."
+         "value": "gpt-6.3-astra",
+         "name": "6.3 Astra",
+         "description": "Our most capable and intuitive model."
         },
         {
          "value": "gpt-6.2-astra",
          "name": "6.2 Astra",
-         "description": "Our most capable model for complex coding and professional work."
+         "description": "Previous generation model for complex coding and professional work."
+        },
+        {
+         "value": "gpt-6.2-sol",
+         "name": "6.2 Sol",
+         "description": "Fast, go-to model for coding and everyday work."
         },
         {
          "value": "gpt-6.1-terra",
@@ -734,16 +806,33 @@
          "value": "ultra",
          "name": "Ultra",
          "description": "Maximum reasoning with automatic task delegation"
+        },
+        {
+         "value": "persistent",
+         "name": "Persistent",
+         "description": "Keep working on long-running tasks"
         }
        ]
       },
       {
        "configId": "fast-mode",
-       "name": "Fast mode",
-       "description": "1.5x speed, increased usage",
+       "name": "Speed",
+       "description": "Response speed and usage",
        "category": "speed",
-       "type": "boolean",
-       "currentValue": false
+       "type": "select",
+       "currentValue": "off",
+       "options": [
+        {
+         "value": "off",
+         "name": "Standard",
+         "description": "Default speed, normal usage"
+        },
+        {
+         "value": "fast",
+         "name": "Fast",
+         "description": "1.5x speed, increased usage"
+        }
+       ]
       },
       {
        "configId": "mode",
@@ -805,7 +894,7 @@
     "id": 4,
     "method": "session/prompt",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "prompt": [
       {
        "type": "text",
@@ -821,7 +910,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "state_update",
       "state": "running",
@@ -836,7 +925,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "session_info_update"
      }
@@ -849,10 +938,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "user_message_chunk",
-      "messageId": "f0641f8a-fb71-4d2b-9dbc-dd2528222372",
+      "messageId": "016bc90a-8910-46cc-95a8-8aeb6f140147",
       "content": {
        "text": "Run `curl -sI https://example.com` and tell me the HTTP status line in one short sentence.",
        "type": "text"
@@ -867,7 +956,7 @@
     "jsonrpc": "2.0",
     "id": 4,
     "result": {
-     "messageId": "f0641f8a-fb71-4d2b-9dbc-dd2528222372"
+     "messageId": "016bc90a-8910-46cc-95a8-8aeb6f140147"
     }
    }
   },
@@ -877,10 +966,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe12ef087d1bb5157f1ce834c90",
       "content": {
        "type": "text",
        "text": "I"
@@ -895,10 +984,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe12ef087d1bb5157f1ce834c90",
       "content": {
        "type": "text",
        "text": "’ll"
@@ -913,10 +1002,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe12ef087d1bb5157f1ce834c90",
       "content": {
        "type": "text",
        "text": " run"
@@ -931,10 +1020,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe12ef087d1bb5157f1ce834c90",
       "content": {
        "type": "text",
        "text": " the"
@@ -949,10 +1038,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe12ef087d1bb5157f1ce834c90",
       "content": {
        "type": "text",
        "text": " command"
@@ -967,10 +1056,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe12ef087d1bb5157f1ce834c90",
       "content": {
        "type": "text",
        "text": " and"
@@ -985,10 +1074,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe12ef087d1bb5157f1ce834c90",
       "content": {
        "type": "text",
        "text": " check"
@@ -1003,10 +1092,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe12ef087d1bb5157f1ce834c90",
       "content": {
        "type": "text",
        "text": " the"
@@ -1021,10 +1110,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe12ef087d1bb5157f1ce834c90",
       "content": {
        "type": "text",
        "text": " status"
@@ -1039,10 +1128,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe12ef087d1bb5157f1ce834c90",
       "content": {
        "type": "text",
        "text": " line"
@@ -1057,10 +1146,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe12ef087d1bb5157f1ce834c90",
       "content": {
        "type": "text",
        "text": "."
@@ -1075,10 +1164,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "terminal_update",
-      "terminalId": "exec-f04fdec1-4208-4e84-8bc4-1390aa1769a1",
+      "terminalId": "exec-798ab4d4-3a0b-4aa8-a458-cb160b1866de",
       "command": "curl -sI https://example.com",
       "cwd": "/workspace"
      }
@@ -1091,10 +1180,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "tool_call_update",
-      "toolCallId": "exec-f04fdec1-4208-4e84-8bc4-1390aa1769a1",
+      "toolCallId": "exec-798ab4d4-3a0b-4aa8-a458-cb160b1866de",
       "name": "exec_command",
       "kind": "execute",
       "title": "curl -sI https://example.com",
@@ -1106,7 +1195,7 @@
       "content": [
        {
         "type": "terminal",
-        "terminalId": "exec-f04fdec1-4208-4e84-8bc4-1390aa1769a1"
+        "terminalId": "exec-798ab4d4-3a0b-4aa8-a458-cb160b1866de"
        }
       ]
      }
@@ -1119,10 +1208,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "terminal_update",
-      "terminalId": "exec-f04fdec1-4208-4e84-8bc4-1390aa1769a1",
+      "terminalId": "exec-798ab4d4-3a0b-4aa8-a458-cb160b1866de",
       "exitStatus": {
        "exitCode": 6,
        "signal": null
@@ -1137,10 +1226,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "tool_call_update",
-      "toolCallId": "exec-f04fdec1-4208-4e84-8bc4-1390aa1769a1",
+      "toolCallId": "exec-798ab4d4-3a0b-4aa8-a458-cb160b1866de",
       "status": "failed"
      }
     }
@@ -1150,13 +1239,55 @@
    "dir": "out",
    "msg": {
     "jsonrpc": "2.0",
+    "method": "quota/status_update",
+    "params": {
+     "pools": [
+      {
+       "poolId": "codex",
+       "meters": [
+        {
+         "meterId": "primary",
+         "usedPercent": 3,
+         "window": "PT5H",
+         "label": "5h limit",
+         "resetsAt": "2026-12-21T01:41:11.000Z"
+        },
+        {
+         "meterId": "secondary",
+         "usedPercent": 2,
+         "window": "P7D",
+         "label": "Weekly limit",
+         "resetsAt": "2026-12-26T23:33:44.000Z"
+        }
+       ]
+      },
+      {
+       "poolId": "credits",
+       "label": "Credits",
+       "state": "available",
+       "meters": [
+        {
+         "meterId": "balance",
+         "unit": "credits",
+         "remaining": 619.0377495
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 17215,
-      "size": 475000
+      "used": 17500,
+      "size": 258400
      }
     }
    }
@@ -1167,7 +1298,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "session_info_update",
       "title": "Check example.com HTTP status"
@@ -1181,23 +1312,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
-     "update": {
-      "sessionUpdate": "session_info_update"
-     }
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "method": "session/update",
-    "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "terminal_update",
-      "terminalId": "exec-28a53dd7-2ecf-43b8-ac7b-bf8b3fd9d4f2",
+      "terminalId": "exec-0f529124-e00b-483f-b224-f0bd2567ed81",
       "command": "curl -sI https://example.com",
       "cwd": "/workspace"
      }
@@ -1210,10 +1328,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "tool_call_update",
-      "toolCallId": "exec-28a53dd7-2ecf-43b8-ac7b-bf8b3fd9d4f2",
+      "toolCallId": "exec-0f529124-e00b-483f-b224-f0bd2567ed81",
       "kind": "execute",
       "title": "curl -sI https://example.com",
       "status": "in_progress",
@@ -1224,7 +1342,7 @@
       "content": [
        {
         "type": "terminal",
-        "terminalId": "exec-28a53dd7-2ecf-43b8-ac7b-bf8b3fd9d4f2"
+        "terminalId": "exec-0f529124-e00b-483f-b224-f0bd2567ed81"
        }
       ]
      }
@@ -1237,7 +1355,20 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
+     "update": {
+      "sessionUpdate": "session_info_update"
+     }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "state_update",
       "state": "requires_action",
@@ -1253,13 +1384,13 @@
     "id": 0,
     "method": "session/request_permission",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "title": "Run command?",
-     "description": "May I run curl with network access to retrieve the HTTP status line?",
+     "description": "The sandbox could not resolve example.com. Allow the same command with network access?",
      "subject": {
       "type": "tool_call",
       "toolCall": {
-       "toolCallId": "exec-28a53dd7-2ecf-43b8-ac7b-bf8b3fd9d4f2",
+       "toolCallId": "exec-0f529124-e00b-483f-b224-f0bd2567ed81",
        "title": "curl -sI https://example.com",
        "rawInput": {
         "command": "curl -sI https://example.com",
@@ -1307,7 +1438,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "state_update",
       "state": "running",
@@ -1322,7 +1453,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "session_info_update"
      }
@@ -1335,13 +1466,25 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
+     "update": {
+      "sessionUpdate": "terminal_output_chunk",
+      "terminalId": "exec-0f529124-e00b-483f-b224-f0bd2567ed81",
+      "data": "SFRUUC8yIDIwMCANCmRhdGU6IFN1biwgMjAgRGVjIDIwMjYgMjA6NTE6NDkgR01UDQpjb250ZW50LXR5cGU6IHRleHQvaHRtbDsgY2hhcnNldD11dGYtOA0Kc2VydmVyOiBjbG91ZGZsYXJlDQpsYXN0LW1vZGlmaWVkOiBTdW4sIDIwIERlYyAyMDI2IDE3OjMzOjM5IEdNVA0KYWxsb3c6IEdFVCwgSEVBRA0KYWNjZXB0LXJhbmdlczogYnl0ZXMNCmFnZTogNzU5Mw0KY2YtY2FjaGUtc3RhdHVzOiBISVQNCmNmLXJheTogYTZkMTg2Zjc5ZjYwYjAzYS1BVEwNCmFsdC1zdmM6IGgzPSI6NDQzIjsgbWE9ODY0MDANCg0K"
+     }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "terminal_update",
-      "terminalId": "exec-28a53dd7-2ecf-43b8-ac7b-bf8b3fd9d4f2",
-      "output": {
-       "data": "SFRUUC8yIDIwMCANCmRhdGU6IFN1biwgMDYgRGVjIDIwMjYgMTE6Mzk6MzMgR01UDQpjb250ZW50LXR5cGU6IHRleHQvaHRtbDsgY2hhcnNldD11dGYtOA0Kc2VydmVyOiBjbG91ZGZsYXJlDQpsYXN0LW1vZGlmaWVkOiBGcmksIDA0IERlYyAyMDI2IDE4OjAyOjU1IEdNVA0KYWxsb3c6IEdFVCwgSEVBRA0KYWNjZXB0LXJhbmdlczogYnl0ZXMNCmFnZTogNTY0NA0KY2YtY2FjaGUtc3RhdHVzOiBISVQNCmNmLXJheTogYTY1YjAyYmRlYzljNDYxYi1BVEwNCmFsdC1zdmM6IGgzPSI6NDQzIjsgbWE9ODY0MDANCg0K"
-      },
+      "terminalId": "exec-0f529124-e00b-483f-b224-f0bd2567ed81",
       "exitStatus": {
        "exitCode": 0,
        "signal": null
@@ -1356,10 +1499,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "tool_call_update",
-      "toolCallId": "exec-28a53dd7-2ecf-43b8-ac7b-bf8b3fd9d4f2",
+      "toolCallId": "exec-0f529124-e00b-483f-b224-f0bd2567ed81",
       "name": "exec_command",
       "status": "completed"
      }
@@ -1372,12 +1515,54 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 17325,
-      "size": 475000
+      "used": 17612,
+      "size": 258400
      }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "quota/status_update",
+    "params": {
+     "pools": [
+      {
+       "poolId": "codex",
+       "meters": [
+        {
+         "meterId": "primary",
+         "usedPercent": 4,
+         "window": "PT5H",
+         "label": "5h limit",
+         "resetsAt": "2026-12-21T01:41:11.000Z"
+        },
+        {
+         "meterId": "secondary",
+         "usedPercent": 2,
+         "window": "P7D",
+         "label": "Weekly limit",
+         "resetsAt": "2026-12-26T23:33:44.000Z"
+        }
+       ]
+      },
+      {
+       "poolId": "credits",
+       "label": "Credits",
+       "state": "available",
+       "meters": [
+        {
+         "meterId": "balance",
+         "unit": "credits",
+         "remaining": 619.0377495
+        }
+       ]
+      }
+     ]
     }
    }
   },
@@ -1387,10 +1572,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe6a97487d1a0331fa0b460e16d",
       "content": {
        "type": "text",
        "text": "The"
@@ -1405,10 +1590,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe6a97487d1a0331fa0b460e16d",
       "content": {
        "type": "text",
        "text": " HTTP"
@@ -1423,10 +1608,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe6a97487d1a0331fa0b460e16d",
       "content": {
        "type": "text",
        "text": " status"
@@ -1441,10 +1626,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe6a97487d1a0331fa0b460e16d",
       "content": {
        "type": "text",
        "text": " line"
@@ -1459,13 +1644,13 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe6a97487d1a0331fa0b460e16d",
       "content": {
        "type": "text",
-       "text": " was"
+       "text": " is"
       }
      }
     }
@@ -1477,10 +1662,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe6a97487d1a0331fa0b460e16d",
       "content": {
        "type": "text",
        "text": " "
@@ -1495,10 +1680,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe6a97487d1a0331fa0b460e16d",
       "content": {
        "type": "text",
        "text": "`HTTP"
@@ -1513,10 +1698,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe6a97487d1a0331fa0b460e16d",
       "content": {
        "type": "text",
        "text": "/"
@@ -1531,10 +1716,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe6a97487d1a0331fa0b460e16d",
       "content": {
        "type": "text",
        "text": "2"
@@ -1549,10 +1734,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe6a97487d1a0331fa0b460e16d",
       "content": {
        "type": "text",
        "text": " "
@@ -1567,10 +1752,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe6a97487d1a0331fa0b460e16d",
       "content": {
        "type": "text",
        "text": "200"
@@ -1585,10 +1770,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
+      "messageId": "msg_09e0f03ed2166cc7016b283fe6a97487d1a0331fa0b460e16d",
       "content": {
        "type": "text",
        "text": "`."
@@ -1603,11 +1788,11 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 17528,
-      "size": 475000
+      "used": 17818,
+      "size": 258400
      }
     }
    }
@@ -1618,7 +1803,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
       "sessionUpdate": "session_info_update"
      }
@@ -1631,12 +1816,18 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
-      "sessionUpdate": "state_update",
-      "state": "idle",
-      "stopReason": "end_turn",
-      "background": []
+      "sessionUpdate": "cursor_update",
+      "cursorId": "after:01a29539-7b0e-7d52-a21e-3d5e10158423",
+      "capabilities": {
+       "fork": {}
+      },
+      "anchor": {
+       "type": "agent_message",
+       "messageId": "msg_09e0f03ed2166cc7016b283fe6a97487d1a0331fa0b460e16d",
+       "position": "after"
+      }
      }
     }
    }
@@ -1647,18 +1838,33 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
      "update": {
-      "sessionUpdate": "available_commands_update",
-      "availableCommands": [
-       {
-        "name": "example",
-        "description": "Placeholder for the recorded command list",
-        "input": null
-       }
-      ]
+      "sessionUpdate": "state_update",
+      "state": "idle",
+      "stopReason": "end_turn",
+      "background": []
      }
     }
+   }
+  },
+  {
+   "dir": "in",
+   "msg": {
+    "jsonrpc": "2.0",
+    "id": 5,
+    "method": "session/close",
+    "params": {
+     "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3"
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "id": 5,
+    "result": {}
    }
   }
  ]

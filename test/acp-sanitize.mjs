@@ -34,6 +34,15 @@ if (raw === '--fixture') {
   const lines = readFileSync(raw, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
     .map(({ dir, line }) => ({ dir, msg: JSON.parse(clean(line)) }))
     .filter(({ msg }) => !/^_?auth\//.test(msg.method ?? '')); // v2 has auth/status_update too
+  // A reply streams a path split over its chunks, where the per-line clean above cannot see it: a run of reply chunks
+  // whose joined text still holds one becomes one chunk, cleaned. ponytail: the turn's streaming shape is lost only there.
+  for (let i = 0; i < lines.length; i += 1) {
+    const chunk = (l) => l?.msg.params?.update?.sessionUpdate === 'agent_message_chunk';
+    if (!chunk(lines[i])) continue;
+    let j = i; while (chunk(lines[j + 1])) j += 1;
+    const text = lines.slice(i, j + 1).map((l) => l.msg.params.update.content.text ?? '').join('');
+    if (clean(text) !== text) { lines[i].msg.params.update.content.text = clean(text); lines.splice(i + 1, j - i); }
+  }
   // The command list carries the user's own skills; one placeholder keeps the message shape.
   for (const { msg } of lines) if (msg.params?.update?.sessionUpdate === 'available_commands_update') msg.params.update.availableCommands = [{ name: 'example', description: 'Placeholder for the recorded command list', input: null }];
   fixture = { provider, package: '@agentclientprotocol/' + pkg, version, lines };
