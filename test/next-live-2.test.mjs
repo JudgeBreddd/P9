@@ -11,7 +11,7 @@ import { chromium } from '@playwright/test';
 import { createLiveStore, toMessages, ago, quoteContext, nearestAt } from '../apps/web/src/next/live-store.mjs';
 import { liveCard, changeName } from '../apps/web/src/next/live-card.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
-import { publicAgents } from '../apps/server/agents.mjs';
+import { publicAgents, CATALOG } from '../apps/server/agents.mjs';
 import { lastModels, lastPickers, listsAt } from '../apps/web/src/model-lists.mjs';
 import { TAIL_MAX, canonKey } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
@@ -9562,15 +9562,17 @@ test('/next live: a resumed chat\'s own model, effort and mode show on its pills
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   // chat-bar:727 on the old screen; the daemon's half (the session put back on them) is chat.test 'resume: a chat keeps its
   // model, effort and mode across a daemon restart'. Here the chat's history as the daemon replays it after the restarts.
+  // R8: the model names come from the catalog's ladder, not literals here.
+  const [SMALL, , BIG] = CATALOG.find((x) => x.id === 'claude').ladder, Big = BIG[0].toUpperCase() + BIG.slice(1);
   const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
   const history = [
-    ev(1, A, 'config', { model: { current: 'default', options: o('default', 'opus', 'haiku') }, pickers: [{ id: 'effort', name: 'Effort', category: 'thought_level', current: 'medium', options: o('low', 'medium', 'high') }] }),
+    ev(1, A, 'config', { model: { current: 'default', options: o('default', BIG, SMALL) }, pickers: [{ id: 'effort', name: 'Effort', category: 'thought_level', current: 'medium', options: o('low', 'medium', 'high') }] }),
     ev(2, A, 'user', { text: 'config' }),
-    ev(3, A, 'config', { model: { current: 'opus', options: o('default', 'opus', 'haiku') }, pickers: [{ id: 'effort', name: 'Effort', category: 'thought_level', current: 'high', options: o('low', 'medium', 'high') }] }),
+    ev(3, A, 'config', { model: { current: BIG, options: o('default', BIG, SMALL) }, pickers: [{ id: 'effort', name: 'Effort', category: 'thought_level', current: 'high', options: o('low', 'medium', 'high') }] }),
     ev(4, A, 'mode', { mode: 'plan', name: 'Plan' }),
-    chunk(5, A, 'config:model=opus,effort=high'), ev(6, A, 'turn-end', { stopReason: 'end_turn' }),
-    ev(7, A, 'resumed', { model: 'Opus' }),
-    ev(8, A, 'config', { model: { current: 'opus', options: o('default', 'opus', 'haiku') }, pickers: [{ id: 'effort', name: 'Effort', category: 'thought_level', current: 'high', options: o('low', 'medium', 'high') }] }),
+    chunk(5, A, `config:model=${BIG},effort=high`), ev(6, A, 'turn-end', { stopReason: 'end_turn' }),
+    ev(7, A, 'resumed', { model: Big }),
+    ev(8, A, 'config', { model: { current: BIG, options: o('default', BIG, SMALL) }, pickers: [{ id: 'effort', name: 'Effort', category: 'thought_level', current: 'high', options: o('low', 'medium', 'high') }] }),
     ev(9, A, 'mode', { mode: 'plan', name: 'Plan' }),
   ];
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -9587,9 +9589,9 @@ test('/next live: a resumed chat\'s own model, effort and mode show on its pills
     localStorage.setItem('p9-mode:claude', 'Manual'); // this computer's last mode, not the chat's own
   }, { LIST: LIST.filter(c => c.id === A), HISTORY: history });
   const pills = async () => {
-    await page.getByText('config:model=opus,effort=high', { exact: true }).waitFor({ timeout: 15000 });
+    await page.getByText(`config:model=${BIG},effort=high`, { exact: true }).waitFor({ timeout: 15000 });
     const trigger = page.locator('[data-slot="model-menu-trigger"]');
-    await page.waitForFunction(() => /Opus · High/.test(document.querySelector('[data-slot="model-menu-trigger"]')?.innerText ?? ''), null, { timeout: 5000 })
+    await page.waitForFunction((label) => (document.querySelector('[data-slot="model-menu-trigger"]')?.innerText ?? '').includes(label), `${Big} · High`, { timeout: 5000 })
       .catch(async () => assert.fail('model pill: ' + await trigger.innerText()));
     await trigger.click();
     const perm = page.locator('[data-slot="permissions-trigger"]');
