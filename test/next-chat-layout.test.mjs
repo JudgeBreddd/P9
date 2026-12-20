@@ -719,8 +719,8 @@ test('review #683 r1c #1: every cards control shares one open state across width
 test('review #683 r1c #2: opening a chat leaves the footer page', { timeout: 30000 }, async (t) => {
   const { page } = await openNext(t, { width: 1440, height: 900 });
   await page.click('[data-slot="sidebar-footer"] button[aria-label="Usage"]');
-  await page.waitForTimeout(200);
-  assert.equal(await page.locator('[data-slot="footer-page"]').count(), 1, 'Usage page opens');
+  // The Usage page's code loads when it is first opened: wait for it, not a fixed time.
+  await page.locator('[data-slot="footer-page"]').waitFor({ timeout: 10000 });
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Sandbox code mode' }).click();
   await page.waitForTimeout(200);
   assert.equal(await page.locator('[data-slot="footer-page"]').count(), 0, 'the chosen chat replaces the page');
