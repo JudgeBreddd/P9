@@ -60,6 +60,9 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
     const had = last.current, w = width.current
     if (JSON.stringify(had) === JSON.stringify(s)) return
     last.current = s
+    // A page that is gone (null) changes nothing here: the pane resizing would place the view, and placing it opens the
+    // editor again; a page that crashed is rebuilt on the next placement, not at once (the old screen's rule).
+    if (!s) return
     if (s?.tabs) w.only = null
     else if (w.only !== null && had && s) {
       if (had.list && !s.list) { w.kept = w.only; w.only = s.rest }
