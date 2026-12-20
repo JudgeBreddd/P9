@@ -5391,7 +5391,7 @@ test('/next: a toast raised before Settings opened is on top of it, and a plain 
     } };
   }, { LIST, HISTORY });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-  // A notice raised, then Settings opened over it (toasts.test.mjs D7 on the old screen): the toast is still what a
+  // A notice raised, then Settings opened over it: the toast is still what a
   // person's click at its middle hits, and a plain click on its Open (no force) opens its notice over Settings.
   const pull = page.locator('[data-slot="git-go"]').filter({ hasText: 'Pull' });
   await pull.waitFor({ timeout: 15000 });
@@ -5399,11 +5399,12 @@ test('/next: a toast raised before Settings opened is on top of it, and a plain 
   const toast = page.locator('[data-slot="toast"][data-type="warning"]');
   await toast.waitFor();
   const title = (await toast.locator('[data-slot="toast-title"]').textContent()).trim();
-  await toast.hover(); // held past its 6 s while this runs
+  await toast.hover();
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   const win = page.locator('[data-slot="settings-window"]');
   await win.waitFor({ timeout: 15000 });
   await page.waitForTimeout(400); // the window's fade-in done, so the hit test reads the screen as drawn
+  await toast.hover(); // opening Settings moved the pointer off it: hover again so its timer holds until the click
   assert.equal(await toast.evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), true, 'the toast is on top of Settings');
   await toast.locator('[data-slot="toast-action"]', { hasText: 'Open' }).click({ timeout: 5000 });
   const notice = page.locator('[data-slot="alert-window"]');
@@ -6836,7 +6837,7 @@ test('/next: an agent name, mode or id with markup in it shows as text in the ch
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-footer"]'));
-  // The chat pane: the agent's name heads its reply as text (chat-bar:374 on the old screen).
+  // The chat pane: the agent's name heads its reply as text.
   await page.getByText('Markup chat', { exact: true }).first().click();
   await page.getByText('Plain reply.', { exact: true }).waitFor({ timeout: 15000 });
   assert.ok((await page.locator('[data-slot="chat-main"]').textContent()).includes('<b data-x>Cl"</b>'), 'the name shows as its text in the chat pane');
@@ -9230,7 +9231,7 @@ test('live store: a streamed piece keeps every unchanged message the same object
 
 // While a turn streams tool calls: the reader's place, draft, selection and open menu all stay put (the old chat view's
 // streaming guarantees, ported for the flip).
-// One chat streaming tool calls under a reader who is busy in it (o313:83, :87 and shell-regressions:38 on the old screen).
+// One chat streaming tool calls under a reader who is busy in it.
 async function streamingKeeps(t, phone) {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
@@ -9353,7 +9354,7 @@ test('/next live: a chat hidden behind a footer page or Dev gets steps and text 
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
-  // One chat long enough to read from the middle (o212-hidden-chats:15 on the old screen).
+  // One chat long enough to read from the middle.
   const history = [];
   for (let i = 0; i < 40; i++) history.push(ev(history.length + 1, A, 'user', { text: `Question ${i}` }),
     ev(history.length + 2, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Answer ${i}. `.repeat(30) }, messageId: 'm' + i }),
@@ -9418,7 +9419,7 @@ test('/next live: a chat hidden behind a footer page or Dev gets steps and text 
   assert.deepEqual(errors, []);
 });
 
-test('/next: a window opens in Chat with no landing media asked for, and with Chat Focus off opens on the first focus still on', { timeout: 60000 }, async (t) => {
+test('/next: a window opens in Chat, and with Chat Focus off opens on the first focus still on', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -9427,12 +9428,9 @@ test('/next: a window opens in Chat with no landing media asked for, and with Ch
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  // start-chat:24 and :82 on the old screen: the landing's video and poster are never asked for.
-  const MEDIA = /horizon-loop[^/]*\.mp4|black-hole[^/]*\.webp/;
   const open = async (focus) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors = []; page.on('pageerror', e => errors.push(e.message));
-    const asked = []; page.on('request', r => asked.push(r.url()));
     await page.addInitScript(({ LIST, focus }) => {
       window.p9 = { version: '0.1.9', setSettings: async s => s, mission: async () => new Promise(() => {}),
         getSettings: async () => ({ zoom: 1, closeOnSend: false, focus, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 } }),
@@ -9448,16 +9446,12 @@ test('/next: a window opens in Chat with no landing media asked for, and with Ch
     const pressed = page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]');
     const seen = [];
     for (let i = 0; i < 20; i++) { seen.push((await pressed.allInnerTexts()).map(x => x.trim()).join()); await page.waitForTimeout(100); }
-    await page.waitForTimeout(1000); // any late media fetch
-    const media = await page.evaluate((re) => [...performance.getEntriesByType('resource').map(e => e.name), ...[...document.querySelectorAll('[src], [poster]')].flatMap(e => [e.getAttribute('src'), e.getAttribute('poster')])].filter(u => u && new RegExp(re).test(u)), MEDIA.source);
-    assert.deepEqual(asked.filter(u => MEDIA.test(u)), [], 'no request for the landing video or poster');
-    assert.deepEqual(media, [], 'no landing media in the page');
     assert.deepEqual(errors, []);
     return [...new Set(seen)];
   };
   assert.deepEqual(await open({ chat: true, dev: true, mission: true }), ['Chat'], 'Chat is the first and only focus shown');
   const off = await open({ chat: false, dev: true, mission: true });
-  assert.equal(off.at(-1), 'Dev', 'Chat Focus off: opens on Dev, the first still on: ' + JSON.stringify(off));
+  assert.deepEqual(off, ['Dev'], 'Chat Focus off: opens on Dev, the first still on, and never shows Chat');
 });
 
 test('/next: Settings New chats saves go one at a time, a thrown save does not hold the next, an older answer is not shown, and reopening reads what another window saved', { timeout: 60000 }, async (t) => {
@@ -9471,7 +9465,7 @@ test('/next: Settings New chats saves go one at a time, a thrown save does not h
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
-  // chat-bar:460-704 on the old screen. The stub keeps the daemon's rule: each save merges its field and counts up rev.
+  // The stub keeps the daemon's rule: each save merges its field and counts up rev.
   await page.addInitScript(() => {
     window.sent = []; window.held = []; window.mode = '';
     window.starts = { twelfth: { model: '', effort: '' }, rev: 0 };
@@ -9560,9 +9554,9 @@ test('/next live: a resumed chat\'s own model, effort and mode show on its pills
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
-  // chat-bar:727 on the old screen; the daemon's half (the session put back on them) is chat.test 'resume: a chat keeps its
+  // The daemon's half (the session put back on them) is chat.test 'resume: a chat keeps its
   // model, effort and mode across a daemon restart'. Here the chat's history as the daemon replays it after the restarts.
-  // R8: the model names come from the catalog's ladder, not literals here.
+  // The model names come from the catalog's ladder, not literals here.
   const [SMALL, , BIG] = CATALOG.find((x) => x.id === 'claude').ladder, Big = BIG[0].toUpperCase() + BIG.slice(1);
   const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
   const history = [

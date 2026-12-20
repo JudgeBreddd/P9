@@ -4,10 +4,10 @@ import { daemon, restart } from './helpers.mjs';
 import { call } from './delegate-helpers.mjs';
 import { CATALOG } from '../apps/server/agents.mjs';
 
-// R8: model names come from the catalog's ladder; any three different ones do.
+// Model names come from the catalog's ladder; any three different ones do.
 const [SMALL, MID, BIG] = CATALOG.find((a) => a.id === 'claude').ladder;
 
-// Settings > New chats start in, as the daemon keeps it (chat-bar:460-704 on the old screen, through its window).
+// Settings > New chats start in, as the daemon keeps it, through its window.
 test('/start-defaults: a save merges only its fields, rev counts each save, a window\'s older save is not applied, and all of it survives a restart', { timeout: 60000 }, async (t) => {
   const instance = await daemon(t);
   const get = async () => (await call(instance, '/start-defaults')).body;

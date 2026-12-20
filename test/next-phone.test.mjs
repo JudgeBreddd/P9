@@ -2463,23 +2463,25 @@ test('tmux missing: a phone\'s /next Terminal says to finish setup in the P9 des
   assert.deepEqual(errors, []);
 });
 
-// phone-load:9 and :56 on the old /phone/ page: the service worker (apps/web/public/sw.js) keeps the build's /_astro/ files, so
+// The service worker (apps/web/public/sw.js) keeps the build's /_astro/ files, so
 // after the first load a next open, a reload or a new sign-in reads none of them again; and a page it did not take over (a hard
 // reload) asks it to (pages/next.astro).
 test('the phone\'s /next reads its app files once; a next open, a reload or a new sign-in reads none again, and a page the worker did not take over asks it to', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, {});
   const { page } = await phonePage(t, server, 'next-load', { serviceWorkers: 'allow' });
   const context = page.context();
-  let seen = [], kept = 0;
+  let seen = [], kept = 0, loads = 0;
   context.on('requestfinished', async (request) => {
+    const at = loads; // an answer still pending when the next load starts counts for the load it belonged to, not that one
     const response = await request.response().catch(() => null), sizes = await request.sizes().catch(() => null);
+    if (at !== loads) return;
     if (response?.fromServiceWorker()) { if (new URL(request.url()).pathname.startsWith('/_astro/')) kept++; return; } // answered by the worker: not read over the network
     if (!response) return;
     seen.push({ url: new URL(request.url()).pathname, status: response.status(), kb: Math.max(0, sizes?.responseBodySize ?? 0) / 1024 }); // a cache hit says -1
   });
   const appKb = () => Math.round(seen.filter(r => r.url.startsWith('/_astro/') && r.status === 200).reduce((s, r) => s + r.kb, 0));
   const load = async (name, go) => {
-    seen = []; kept = 0;
+    seen = []; kept = 0; loads++;
     await go();
     await page.waitForFunction(() => document.readyState === 'complete');
     await page.waitForTimeout(3000); // the phone keeps a live connection open: networkidle never comes
