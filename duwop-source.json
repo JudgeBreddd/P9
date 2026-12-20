@@ -148,7 +148,7 @@
       "source": "_engine/registry/ui/tool-steps.tsx",
       "target": "src/components/ui/tool-steps.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "de9263ad58a9646f625d5c5e3ccec9eb0891e00f300e81999eab6d72ac0c94aa",
+      "sha256": "c8488fa8c91d8252ce4d05dea00eb61bfcac7c360e9d4de564fa7ed2b5aad30e",
       "origin": "deeplethe/solid-glass/tool-steps"
     },
     {
@@ -372,8 +372,24 @@
       "source": "registry.json#typeset",
       "target": "src/styles/typeset.css",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "749cbb00c3c4b578491381f497afb60805f4514a8e3921d701b7bf04264a1e17",
-      "customizations": "Written to its own file (shadcn would append the rules to next.css) so it can be pinned; rules verbatim."
+      "sha256": "176ba6f594198e1ec66c0ef484be028a1ee5b50e115ffa6c52d19cbb23e32b13",
+      "customizations": "Written to its own file (shadcn would append the rules to next.css) so it can be pinned; rules verbatim. P9 edit: a Code Block's pre ([data-slot]) keeps its own frame, and blocks inside a reply's [data-run] are spaced like the reply's own; carry back to DUWOP."
+    },
+    {
+      "registry": "code-block",
+      "source": "shadcn registry (base-nova code-block)",
+      "target": "src/components/ui/code-block.tsx",
+      "sha256": "8834dfabe850160e7d9bb7f5df5deef1b1a95f21aa64d4405e0b945d03c6c650",
+      "origin": "shadcn/base-nova/code-block",
+      "customizations": "Not in DUWOP yet; carry over."
+    },
+    {
+      "registry": "code-view",
+      "source": "P9 (composed from code-block)",
+      "target": "src/components/ui/code-view.tsx",
+      "sha256": "eebcecbdc9ba98bf1061fd4dc5237b6dfe8902d26cafb69310a639e826fa4746",
+      "origin": "p9/composed/code-view",
+      "customizations": "Not in DUWOP yet; carry over."
     }
   ],
   "note": "Every pinned vendor file in P9, one list. Entries without their own repository/commit come from JudgeBreddd/DUWOP at the top-level commit, or the entry's commit. `origin` is where a component first came from before it moved into DUWOP. Checked by scripts/check-component-pins.mjs (and gate.mjs duwopPins); target is relative to apps/web.",

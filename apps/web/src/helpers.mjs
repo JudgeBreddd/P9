@@ -184,10 +184,11 @@ const textLink = function (t) { return `<span class="link" title="${esc(t.href)}
 // O37 (row 18): a fenced block in a listed language is coloured once its closing fence has arrived, so a block still
 // streaming in is drawn plain and is parsed once, not on every update. Every piece of text goes through esc(); the classes
 // come from code-colours.mjs's fixed list. false = marked's own escaped block (unlisted language, not closed, not loaded).
+/** Whether a fenced code token's closing fence has arrived (a streaming reply's last block may still be open). */
+export const fenceClosed = t => { const nl = t.raw.indexOf('\n'); return nl > 0 && /\n {0,3}(`{3,}|~{3,})[ \t]*\n*$/.test(t.raw.slice(nl)); };
 const colouredCode = t => {
   const lang = (t.lang || '').match(/^\S*/)[0];
-  const nl = t.raw.indexOf('\n');
-  const closed = nl > 0 && /\n {0,3}(`{3,}|~{3,})[ \t]*\n*$/.test(t.raw.slice(nl));
+  const closed = fenceClosed(t);
   const pieces = lang && closed && codePieces(lang, t.text);
   if (!pieces) return false;
   return `<pre><code class="language-${esc(lang)}">${pieces.map(([text, c]) => c ? `<span class="${c}">${esc(text)}</span>` : esc(text)).join('')}\n</code></pre>\n`;
@@ -204,6 +205,19 @@ let pathsAsked;
 const pathHook = k => t => pathAsk[k] ? pathAsk[k](t) : (pathsAsked ??= import('./chat-paths.mjs').then(codeColoursBump, () => {}), false);
 export const md = new Marked({ gfm: true, breaks: true, async: false, renderer: { ...mdText, link: textLink } });
 // Item 19: a fenced block marked as an artifact (artifact.mjs) is a chip that opens it, never the code in place.
+// Phase 8: a reply's top-level fenced blocks are drawn by next/code-view.tsx; mdParts cuts a reply into its HTML runs
+// and those blocks. An artifact fence stays a chip in the HTML.
+export const mdParts = (m, text) => {
+  const toks = m.lexer(text), out = [];
+  let run = [];
+  const flush = () => { if (run.length) out.push({ html: m.parser(Object.assign(run, { links: toks.links })) }); run = []; };
+  for (const t of toks) {
+    if (t.type === 'code' && t.codeBlockStyle !== 'indented' && !artifactInfo(t.lang)) { flush(); out.push({ code: t.text, lang: (t.lang || '').match(/^\S*/)[0], closed: fenceClosed(t) }); }
+    else run.push(t);
+  }
+  flush();
+  return out;
+};
 export const mdReply = new Marked({ gfm: true, breaks: true, async: false, renderer: { ...mdText,
   code(t) { const a = artifactInfo(t.lang); return a ? artifactChip(a, t.text) : colouredCode(t); },
   codespan: pathHook('code'), text: pathHook('text'),

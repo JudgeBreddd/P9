@@ -383,3 +383,35 @@ body.kbd .next-phone-nav { display: none; }
   input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"], [type="reset"], [type="image"]),
   textarea:not([aria-label="Message composer"]), select, [contenteditable]:not([contenteditable="false"]) { font-size: 1rem; }
 }
+
+/* Code blocks (components/ui/code-block.tsx, lib/highlighter.tsx): Shiki's css-variables theme, coloured as the old
+   reply code colours were, each hue mixed into the look's own text colour so it keeps the look's contrast. */
+[data-slot="code-block"] {
+  --cb-key: color-mix(in oklch, var(--primary) 70%, var(--foreground));
+  --cb-fn: color-mix(in oklch, var(--glow2, var(--primary)) 65%, var(--foreground));
+  --cb-str: color-mix(in oklch, oklch(.78 .13 75) 60%, var(--foreground));
+  --cb-const: color-mix(in oklch, oklch(.78 .11 170) 60%, var(--foreground));
+  --cb-red: color-mix(in oklch, var(--destructive, #e5484d) 75%, var(--foreground));
+  --shiki-foreground: var(--foreground);
+  --shiki-background: transparent;
+  --shiki-token-keyword: var(--cb-key);
+  --shiki-token-function: var(--cb-fn);
+  --shiki-token-link: var(--cb-fn);
+  --shiki-token-string: var(--cb-str);
+  --shiki-token-string-expression: var(--cb-str);
+  --shiki-token-constant: var(--cb-const);
+  --shiki-token-comment: var(--muted-foreground);
+  --shiki-token-punctuation: color-mix(in oklch, var(--foreground) 75%, transparent);
+  --shiki-token-parameter: var(--foreground);
+  --shiki-token-inserted: var(--cb-const);
+  --shiki-token-deleted: var(--cb-red);
+  --shiki-token-changed: var(--cb-str);
+  --shiki-ansi-black: var(--muted-foreground); --shiki-ansi-bright-black: var(--muted-foreground);
+  --shiki-ansi-red: var(--cb-red); --shiki-ansi-bright-red: var(--cb-red);
+  --shiki-ansi-green: var(--cb-const); --shiki-ansi-bright-green: var(--cb-const);
+  --shiki-ansi-yellow: var(--cb-str); --shiki-ansi-bright-yellow: var(--cb-str);
+  --shiki-ansi-blue: var(--cb-fn); --shiki-ansi-bright-blue: var(--cb-fn);
+  --shiki-ansi-magenta: var(--cb-key); --shiki-ansi-bright-magenta: var(--cb-key);
+  --shiki-ansi-cyan: var(--cb-const); --shiki-ansi-bright-cyan: var(--cb-const);
+  --shiki-ansi-white: var(--foreground); --shiki-ansi-bright-white: var(--foreground);
+}

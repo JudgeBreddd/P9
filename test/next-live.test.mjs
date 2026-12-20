@@ -1735,8 +1735,9 @@ test('/next: the live Workspace card lists the chat\'s background tasks and its 
   assert.deepEqual(errors, []);
 });
 
-// A long call opens to its whole command and its output's first and last lines, the cut said, as on the old screen.
-test('/next opens a long call to its whole command and its output\'s first and last lines, the cut said', { timeout: 60000 }, async (t) => {
+// A long call opens to its whole command and its output's first and last lines, the cut said, as on the old screen. An output
+// sent inside its own Markdown fence shows what is in it (no "```console" line), and terminal colour codes as colours.
+test('/next opens a long call to its whole command and its output\'s first and last lines, the cut said; a fenced, coloured output shows its colours', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -1754,7 +1755,11 @@ test('/next opens a long call to its whole command and its output\'s first and l
     ev(3, A, 'update', { sessionUpdate: 'tool_call_update', toolCallId: 'L1', status: 'in_progress', rawInput: { command, description: 'Find the needle' } }),
     ev(4, A, 'update', { sessionUpdate: 'tool_call_update', toolCallId: 'L1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: output } }] }),
     ev(5, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Found it.' }, messageId: 'm9' }),
-    ev(6, A, 'turn-end', { stopReason: 'end_turn' })];
+    // After the reply, so it is a step of its own and not folded in with the long call.
+    ev(6, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'L2', title: 'Build', kind: 'execute', status: 'completed', rawInput: { command: 'make' },
+      content: [{ type: 'content', content: { type: 'text', text: '```console\n\u001b[31mfailed\nagain\u001b[0m one\n```' } }] }),
+    ev(7, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Built.' }, messageId: 'm10' }),
+    ev(8, A, 'turn-end', { stopReason: 'end_turn' })];
   await page.addInitScript(({ LIST, HISTORY }) => {
     window.p9 = { chat: async (action, body) => {
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
@@ -1765,17 +1770,23 @@ test('/next opens a long call to its whole command and its output\'s first and l
     } };
   }, { LIST, HISTORY });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-  await page.getByText('Found it.', { exact: true }).waitFor({ timeout: 15000 });
+  await page.getByText('Built.', { exact: true }).waitFor({ timeout: 15000 });
   await page.getByText('Terminal', { exact: true }).click();
   const blocks = page.locator('[data-slot="output-block"]');
   await blocks.first().waitFor({ timeout: 5000 });
   assert.equal(await blocks.count(), 2, 'the input and the output');
   assert.equal(await blocks.nth(0).locator('pre').textContent(), command, 'the whole command');
   assert.ok(await blocks.nth(0).locator('pre').evaluate((el) => el.scrollWidth <= el.clientWidth), 'a long word wraps, no sideways scroll');
-  const shown = await blocks.nth(1).locator('pre').textContent();
+  const shown = (await blocks.nth(1).locator('pre').innerText()).trimEnd(); // a Code Block: one line per row, so innerText
   assert.ok(shown.startsWith('line 000 '), 'the first line');
   assert.ok(shown.endsWith('line 399 ' + 'x'.repeat(40)), 'the last line');
   assert.match(shown, /\n… 13,999 characters cut …\n/, 'the cut, said');
+  await page.getByText('Build', { exact: true }).click();
+  await blocks.nth(3).waitFor();
+  const coloured = blocks.nth(3).locator('[data-slot="code-block-content"]');
+  await coloured.locator('span[style*="--shiki-ansi-red"]').first().waitFor({ timeout: 10000 });
+  assert.equal((await coloured.innerText()).trim(), 'failed\nagain one', 'no fence lines and no colour codes, only the text');
+  assert.deepEqual(await coloured.locator('span[style*="--shiki-ansi-red"]').allInnerTexts(), ['failed', 'again'], 'a colour runs on to the next line until it is reset');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o336-next ' + (await page.screenshot({ type: 'png' })).toString('base64'));
   assert.deepEqual(errors, []);
 });

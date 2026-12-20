@@ -211,13 +211,19 @@ test('a phone\'s /next colours a reply\'s ts, python, json and shell code; an un
     + fence('json', '{"a": 1, "ok": null}') + fence('sh', 'pnpm install "./app"  # build') + fence('zz', 'plain = 1'));
   await box.press('Enter');
   const thread = page.locator('[data-slot="thread-scroll"]');
-  await thread.locator('code.language-sh .cc-comment').last().waitFor({ timeout: 15000 });
-  await thread.locator('code.language-json .cc-const').last().waitFor({ timeout: 15000 });
-  const seen = await thread.evaluate((m) => [...m.querySelectorAll('pre code')].slice(-5).map((c) => [c.className.match(/language-\S+/)?.[0], c.querySelectorAll('[class^="cc-"]').length > 0]));
-  assert.deepEqual(seen, [['language-ts', true], ['language-python', true], ['language-json', true], ['language-sh', true], ['language-zz', false]]);
-  const colours = await thread.locator('code.language-ts .cc-keyword').last().evaluate((s) => [getComputedStyle(s).color, getComputedStyle(s.closest('code')).color]);
-  assert.notEqual(colours[0], colours[1], 'a keyword is not the plain text colour: ' + colours);
-  await thread.locator('code.language-zz').last().scrollIntoViewIfNeeded();
+  // Each fence of the reply is a Code Block named by its language; Shiki colours the four it knows, and zz stays plain text.
+  const blocks = thread.locator('[data-reply]').last().locator('[data-slot="code-block"]'), token = 'span[style*="--shiki-token"]';
+  await blocks.nth(4).waitFor({ timeout: 15000 });
+  await blocks.nth(3).locator(token).first().waitFor({ timeout: 15000 });
+  const seen = [];
+  for (let i = 0; i < 5; i++) {
+    const b = blocks.nth(i);
+    seen.push([(await b.getByRole('button', { name: /^Language: / }).getAttribute('aria-label')), (await b.locator(token).count()) > 0]);
+  }
+  assert.deepEqual(seen, [['Language: TypeScript', true], ['Language: Python', true], ['Language: JSON', true], ['Language: Bash', true], ['Language: Plain text', false]]);
+  const colours = await blocks.first().evaluate((cb) => [...new Set([...cb.querySelectorAll('[data-slot="code-block-line-content"] span')].map((s) => getComputedStyle(s).color))]);
+  assert.ok(colours.length > 1, 'a keyword is not the plain text colour: ' + colours);
+  await blocks.nth(4).scrollIntoViewIfNeeded();
   await shot(page, 'phone-next-code-colours');
   assert.deepEqual(errors, []);
 });

@@ -2,6 +2,7 @@ import * as React from "react"
 import { ChevronRight } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { CodeView } from "@/components/ui/code-view"
 import { DiffStats, DiffView, patchStats } from "@/components/ui/diff-view"
 
 /**
@@ -28,29 +29,30 @@ export type Step = {
 const lineClass =
   "flex w-fit max-w-full items-center gap-2 text-[13px] text-muted-foreground transition-colors hover:text-foreground disabled:hover:text-muted-foreground"
 
-/** A command or its output, kept in its own scroll box so a long one fits. */
+/**
+ * A command or its output as a Code Block. A text sent wrapped in its own Markdown fence (```console … ```) shows what
+ * is inside it, in the fence's language; output with terminal colour codes shows them as colours.
+ */
 function OutputBlock({
   label,
   text,
   tone,
+  language,
   className,
 }: {
   label: string
   text: string
   tone?: "error"
+  language?: string
   className?: string
 }) {
+  const fenced = /^\s*(`{3,}|~{3,})([^\n`]*)\n([\s\S]*?)\n?\1\s*$/.exec(text)
+  const code = fenced ? fenced[3] : text
+  // Colour codes are drawn as colours whatever the fence calls its language (a "console" fence of coloured output).
+  const lang = /\x1b\[[\d;]*m/.test(code) ? "ansi" : fenced?.[2].trim() || language
   return (
-    <div data-slot="output-block" className={cn("glass-panel overflow-hidden rounded-md", className)}>
-      <div className="border-b border-border/70 px-3 py-1 text-[11px] text-muted-foreground">{label}</div>
-      <pre
-        className={cn(
-          "scrollbar-thin max-h-64 overflow-auto px-3 py-2 font-mono text-[11.5px] leading-[1.6] whitespace-pre-wrap",
-          tone === "error" && "text-destructive"
-        )}
-      >
-        {text}
-      </pre>
+    <div data-slot="output-block" className={className}>
+      <CodeView title={label} code={code} language={lang} size="sm" tone={tone} wrap />
     </div>
   )
 }

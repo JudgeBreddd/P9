@@ -705,10 +705,11 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-  const reply = 'Here is **bold** text.\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nconst x = 1\n```\n\nSee [the docs](https://example.com/docs) <img src=x onerror="window.__pwned=1">';
+  const reply = 'Here is **bold** text.\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nconst x = 1\n```\n\nSee [the docs](https://example.com/docs) <img src=x onerror="window.__pwned=1">\n\n```py\n' + Array.from({ length: 30 }, (_, i) => `n${i} = ${i}`).join('\n') + '\n```';
   const history = [ev(1, A, 'user', { text: 'Show me' }), chunk(2, A, reply), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
   await page.addInitScript(({ LIST, history }) => {
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (s) => { (window.__copied ||= []).push(s); } } });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (s) => { (window.__copied ||= []).push(s); },
+      write: async ([it]) => { (window.__copied ||= []).push(await (await it.getType('text/plain')).text()); window.__html = await (await it.getType('text/html')).text(); } } });
     window.p9 = {
       openLink: async (url) => { (window.__opened ||= []).push(url); },
       chat: async (action, body) => {
@@ -728,22 +729,52 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
   assert.equal(await md.locator('strong').innerText(), 'bold');
   assert.deepEqual(await md.locator('li').allInnerTexts(), ['one', 'two']);
   assert.deepEqual(await md.locator('td').allInnerTexts(), ['1', '2']);
-  await md.locator('pre code [class^="cc-"]').first().waitFor({ timeout: 10000 });
+  // Each fence is a Code Block, coloured by Shiki with the look's own colours (next.css --shiki-*).
+  const blocks = md.locator('[data-slot="code-block"]'), cb = blocks.first();
+  await cb.locator('span[style*="--shiki-token"]').first().waitFor({ timeout: 10000 });
+  assert.equal(await blocks.count(), 2);
   assert.equal(await md.locator('a.link').getAttribute('href'), 'https://example.com/docs');
   assert.equal(await md.locator('.link-host').innerText(), '(example.com)');
   assert.equal(await page.locator('[data-reply] img').count(), 0, 'raw HTML is not drawn');
   assert.match(await md.innerText(), /<img src=x onerror=/);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT markdown ' + (await page.locator('[data-reply]').screenshot()).toString('base64'));
   // Copy copies the block and says so; the link asks first, showing the whole address, then opens through main.
-  await md.locator('[data-copycode]').click();
-  await page.waitForFunction(() => window.__copied?.length === 1);
-  assert.equal((await page.evaluate(() => window.__copied[0])).trimEnd(), 'const x = 1');
-  await md.getByText('Copied', { exact: true }).waitFor();
-  // A wide block scrolled to its end keeps Copy in its top right corner, in view (it was in the block and scrolled away).
-  const kept = await md.evaluate((m) => { const pre = m.querySelector('pre'); pre.querySelector('code').append(' ' + 'x'.repeat(600)); pre.scrollLeft = pre.scrollWidth;
-    const b = m.querySelector('[data-copycode]').getBoundingClientRect(), r = pre.getBoundingClientRect(); return pre.scrollLeft > 0 && b.left >= r.left && b.right <= r.right && b.top >= r.top; });
-  assert.ok(kept, 'Copy stays in view on a block scrolled sideways');
-  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT copy-scrolled ' + (await md.locator('[data-codewrap]').screenshot()).toString('base64'));
+  // Copy copies the plain text and, for rich text, the same lines with their colours written in.
+  await cb.locator('[data-slot="code-block-copy-button"]').click();
+  await page.waitForFunction(() => window.__copied?.length, null, { timeout: 5000 }).catch(() => {});
+  assert.equal(await page.evaluate(() => window.__copied?.length), 1, 'one copy: ' + JSON.stringify(errors));
+  assert.equal(await page.evaluate(() => window.__copied[0]), 'const x = 1');
+  const html = await page.evaluate(() => window.__html);
+  assert.match(html, /^<pre[^>]*>.*<span style="color: [a-z]+\(/s, 'the colours go with it');
+  assert.doesNotMatch(html, /var\(/, 'as colours, not the page\'s variables');
+  await cb.locator('[data-slot="code-block-copy-button"][aria-label="Copied"]').waitFor();
+  // A copy the browser refuses says so, with why, as the old button did.
+  await page.evaluate(() => { navigator.clipboard.write = navigator.clipboard.writeText = async () => { throw new Error('denied'); }; });
+  await cb.locator('[data-slot="code-block-copy-button"]').click();
+  assert.equal(await cb.locator('[data-slot="code-block-copy-button"][aria-label="Copy failed"]').getAttribute('title'), 'denied');
+  // The language is picked from a list: Plain text draws it uncoloured, JavaScript colours it again.
+  await cb.getByRole('button', { name: 'Language: JavaScript' }).click();
+  await page.getByRole('menuitemradio', { name: 'Plain text' }).click();
+  await cb.getByRole('button', { name: 'Language: Plain text' }).waitFor();
+  assert.equal(await cb.locator('span[style*="--shiki-token"]').count(), 0);
+  await cb.getByRole('button', { name: 'Language: Plain text' }).click();
+  await page.getByRole('menuitemradio', { name: 'JavaScript' }).click();
+  await cb.locator('span[style*="--shiki-token"]').first().waitFor({ timeout: 5000 });
+  // Wrap: a wide line scrolls sideways until Wrap lines is on, then wraps.
+  const content = cb.locator('[data-slot="code-block-content"]');
+  await content.evaluate((pre) => pre.querySelector('[data-slot="code-block-line-content"]').append(' ' + 'x'.repeat(600)));
+  assert.ok(await content.evaluate((pre) => pre.scrollWidth > pre.clientWidth), 'a wide line scrolls');
+  await cb.getByRole('button', { name: 'Wrap lines' }).click();
+  assert.equal(await cb.getByRole('button', { name: 'Wrap lines' }).getAttribute('aria-pressed'), 'true');
+  await page.waitForFunction(() => { const pre = document.querySelector('[data-reply] [data-slot="code-block-content"]'); return pre.scrollWidth <= pre.clientWidth; });
+  // A long block starts folded with Show more; the short one has none.
+  const long = blocks.nth(1), more = long.getByRole('button', { name: 'Show more' });
+  assert.equal(await cb.getByRole('button', { name: 'Show more' }).count(), 0);
+  const folded = await long.locator('[data-slot="code-block-content"]').evaluate((pre) => pre.clientHeight);
+  await more.click();
+  await long.getByRole('button', { name: 'Show less' }).waitFor();
+  assert.ok(await long.locator('[data-slot="code-block-content"]').evaluate((pre, h) => pre.clientHeight > h + 100, folded), 'Show more opens it to its full height');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT code-blocks ' + (await page.locator('[data-reply]').screenshot()).toString('base64'));
   const ask = page.locator('[data-slot="link-ask"]');
   await md.locator('a.link').click();
   await ask.getByText('https://example.com/docs', { exact: true }).waitFor();
@@ -760,7 +791,9 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
   assert.deepEqual(await page.evaluate(() => window.__opened), ['https://example.com/docs', 'https://example.com/docs']);
   // A pick from "Here" to "text." spans three text nodes; the chip and the sent quote read it as one sentence.
   await page.evaluate(() => {
+    // Picked words are in sight (the page drops a pick scrolled out of the thread); Show more above can scroll it away.
     const el = document.querySelector('[data-reply]'), w = document.createTreeWalker(el.querySelector('p'), NodeFilter.SHOW_TEXT), nodes = [];
+    el.querySelector('p').scrollIntoView({ block: 'center' });
     for (let n = w.nextNode(); n; n = w.nextNode()) nodes.push(n);
     const r = document.createRange(); r.setStart(nodes[0], 0); r.setEnd(nodes.at(-1), nodes.at(-1).data.length);
     getSelection().removeAllRanges(); getSelection().addRange(r);
@@ -774,11 +807,25 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
   assert.equal((await page.locator('[data-slot="quote-chip"]').innerText()).trim(), '“Here is bold text.” · why bold?');
   await page.getByTitle('Show the quoted reply').click();
   assert.equal(await page.evaluate(() => [...CSS.highlights.get('p9-quote-flash') ?? []].map(r => r.toString()).join()), 'Here is bold text.', 'the flash covers the words as drawn');
+  // A pick across two lines of a Code Block quotes them as two lines.
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-reply]'), lines = el.querySelectorAll('[data-slot="code-block"]')[1].querySelectorAll('[data-slot="code-block-line-content"]');
+    lines[0].scrollIntoView({ block: 'center' });
+    const r = document.createRange(); r.setStart(lines[0], 0); r.setEnd(lines[1], lines[1].childNodes.length);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await page.locator('[data-slot="comment-pop"]').click();
+  await boxIn.fill('two lines');
+  await boxIn.press('Enter');
+  await page.locator('[data-slot="quote-chip"]').nth(1).waitFor();
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
   await box.fill('go');
   await box.press('Enter');
   await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt'));
-  assert.match(await page.evaluate(() => window.__calls.find(c => c[0] === 'prompt')[1].text), /^> Here is bold text\.\n\n/);
+  const said = await page.evaluate(() => window.__calls.find(c => c[0] === 'prompt')[1].text);
+  assert.match(said, /^> Here is bold text\.\n\n/);
+  assert.match(said, /n0 = 0\n(> )?n1 = 1/, 'the code lines stay two lines: ' + said);
   assert.equal(await page.evaluate(() => window.__pwned), undefined);
   assert.deepEqual(errors, []);
 });
@@ -7418,9 +7465,9 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   const list = LIST.map(c => c.id === B ? { ...c, project: P3 } : c);
   await page.addInitScript(({ list, history, P3 }) => {
     window.__saves = []; window.__answers = [];
-    window.__disk = { 'proj/README.md': { content: '# Hi\nline two\n', hash: 'h1' }, 'proj/src/a.txt': { content: 'aaa', hash: 'a1' }, 'top.md': { content: 'top', hash: 't1' } };
+    window.__disk = { 'proj/README.md': { content: '# Hi\nline two\n', hash: 'h1' }, 'proj/src/a.txt': { content: 'aaa', hash: 'a1' }, 'proj/src/b.py': { content: 'x = 1\n'.repeat(20), hash: 'b1' }, 'top.md': { content: 'top', hash: 't1' } };
     const L = { 'list:proj': [{ name: 'src', dir: true }, { name: 'README.md', dir: false }, { name: 'logo.png', dir: false }, { name: 'fake.png', dir: false }],
-      'list:proj/src': [{ name: 'a.txt', dir: false }], 'list:': [{ name: 'proj', dir: true }, { name: 'top.md', dir: false }], 'projectList:': [{ name: 'plan.md', dir: false }] };
+      'list:proj/src': [{ name: 'a.txt', dir: false }, { name: 'b.py', dir: false }], 'list:': [{ name: 'proj', dir: true }, { name: 'top.md', dir: false }], 'projectList:': [{ name: 'plan.md', dir: false }] };
     window.p9 = {
       chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
@@ -7455,6 +7502,20 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   assert.ok(await panel.locator('[data-file="proj/README.md"]').isVisible(), 'a matching file stays');
   await panel.getByLabel('Search files').fill('');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-panel ' + (await page.screenshot()).toString('base64'));
+  // A code file opens in the editor and has Preview: a Code Block in the file's language, coloured; Edit goes back to the text.
+  await panel.locator('[data-file="proj/src/b.py"]').click();
+  await ed.waitFor();
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'x = 1\n'.repeat(20));
+  await foot.getByRole('button', { name: 'Preview' }).click();
+  const view = ed.locator('[data-slot="file-rendered"] [data-slot="code-block"]');
+  await view.getByRole('button', { name: 'Language: Python' }).waitFor();
+  await view.locator('span[style*="--shiki-token"]').first().waitFor({ timeout: 10000 });
+  assert.equal(await view.getByRole('button', { name: 'Show more' }).count(), 0, 'the Preview of a file shows all of it, unfolded');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-code ' + (await page.screenshot()).toString('base64'));
+  await foot.getByRole('button', { name: 'Edit' }).click();
+  await text.waitFor();
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'hidden' });
   // A file opens in the editor with its text; an edit is a draft, Ctrl S saves it with the hash it was read with.
   await panel.locator('[data-file="proj/README.md"]').click();
   await ed.waitFor();
