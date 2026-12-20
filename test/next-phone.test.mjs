@@ -212,7 +212,7 @@ test('the old phone addresses open /next: a bare /, /phone/ (where the installed
   // There is no old screen to go back to.
   await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByLabel('Your name').waitFor();
+  await page.locator('[data-slot="settings-window"]').getByText('Reload window').waitFor();
   assert.equal(await page.getByRole('button', { name: 'Back to the old screen' }).count(), 0);
 });
 
@@ -292,11 +292,11 @@ test('a phone\'s Settings shows only General, with what a phone can use (Delegat
   // Only General: no list of pages that would each say there is nothing to set.
   assert.equal(await win.getByRole('navigation', { name: 'Settings pages' }).count(), 0);
   assert.equal(await win.getByText('Nothing to set here in this window.').count(), 0);
-  // The docs are a plain link (no window bridge to open them), and the old screen is the phone page.
+  // The docs are a plain link (no window bridge to open them); there is no old screen to go back to.
   const docs = win.getByRole('link', { name: 'P9 docs on GitHub' });
   assert.equal(await docs.getAttribute('href'), 'https://github.com/JudgeBreddd/P9/blob/main/docs/guide.md');
   assert.equal(await docs.getAttribute('target'), '_blank');
-  await win.getByRole('button', { name: 'Back to the old screen' }).waitFor();
+  assert.equal(await win.getByRole('button', { name: 'Back to the old screen' }).count(), 0);
   // The section has the window's width, not half of it beside a page list.
   assert.ok((await win.locator('section[aria-label="General"]').boundingBox()).width >= 280, 'General has the width');
   await shot(page, 'phone-next-settings');
