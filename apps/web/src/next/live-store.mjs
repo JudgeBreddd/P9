@@ -724,6 +724,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A turn already ended below this page, so every turn on it is over: a tool still open here (stopped, its
     // closing update never written) stops running too, after its updates drawn below were put on it.
     if (s.endSeen) endTools(old);
+    if (old.endSeen) s.endSeen = true; // a turn end on this page ends the open tools on the pages above it
     tailed(s, r.body);
     s.pages = (s.pages ?? 0) + 1;
     emit();
