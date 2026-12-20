@@ -113,7 +113,7 @@ import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, c
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
-import { artSig, changeDiff } from "./live-card.mjs"
+import { artSig, changeDiff, turnEnded } from "./live-card.mjs"
 import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
@@ -1959,9 +1959,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   React.useEffect(() => {
     const c = activeChat, was = turnSeen.current, going = !!c && !["idle", "stopped"].includes(c.state)
     const msgs = c?.messages ?? [], users = c && !c.loading ? msgs.filter((m) => m.role === "user").length : undefined, first = msgs[0]?.id
-    const ended = !!c && chatShown && was.id === c.id && !going && users !== undefined && was.users !== undefined && (was.first === undefined || first === was.first)
-      && (!!was.going || users > was.users || (!!was.open && users === was.users))
-    turnSeen.current = { id: c?.id, going, users, first, open: ended }
+    const now = { id: c?.id, going, users, first }, ended = turnEnded(was, now, chatShown)
+    turnSeen.current = { ...now, open: ended }
     if (!isLive || !c || c.loading) return // seen is filled from the chat's history once it is read
     const from = msgs.findLastIndex((m) => m.role === "user") + 1
     const arts = (list: typeof msgs) => list.flatMap((m) => (m.role === "assistant" && m.parts ? m.parts.flatMap((p) => ("artifact" in p ? [p.artifact] : [])) : []))

@@ -11,6 +11,13 @@ import { artifactsIn, artSig as sigNow, KIND_NAMES } from '../artifact.mjs';
 // not in artifact.mjs, so the old shell page's JS does not grow.
 const sigOf = new WeakMap();
 export const artSig = a => sigOf.get(a) ?? sigOf.set(a, sigNow(a)).get(a);
+// The artifact view's turn end: the chat on screen (shown) was seen going and now is not, or has a new message of the user's
+// and is not going (a quick turn whose start and end came in one update), or its turn ended with nothing opened yet (was.open)
+// and a reply came in late. Earlier messages put in front (Show earlier) change first: not a turn. was and now are
+// { id, going, users (the user's message count, undefined while loading), first (first message id), open }.
+export const turnEnded = (was, now, shown) => !!now.id && shown && was.id === now.id && !now.going && now.users !== undefined
+  && was.users !== undefined && (was.first === undefined || now.first === was.first)
+  && (!!was.going || now.users > was.users || (!!was.open && now.users === was.users));
 import { kindOf, linesOf, fwd, diffText } from '../chat-files.mjs';
 import { prFor, prMark, prRow, viewPr } from '../git-state.mjs';
 const DAMAGED = 'Some entries in this project\'s macros file could not be read. The others still run.'; // the old card's words
