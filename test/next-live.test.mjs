@@ -867,6 +867,25 @@ test('live store: Show earlier puts the TAIL events before the oldest drawn in f
   assert.ok(!b.calls.some(([act, body]) => act === 'events' && body.tail > TAIL_MAX), 'no read over the cap');
 });
 
+// A tool stopped mid-run (a Stop writes no closing update) whose call is above the drawn page stops running once
+// Show earlier brings it in, when a turn end is already drawn below it. With no turn end drawn yet it may still be going.
+test('live store: Show earlier ends an older page\'s open tool when a turn end is already drawn, and leaves it while none is', async (t) => {
+  const steps = (a) => a.messages.flatMap(m => m.steps ?? []);
+  for (const ended of [true, false]) {
+    const many = Array.from({ length: 450 }, (_, i) => ev(i + 1, A, 'user', { text: 'm' + (i + 1) }));
+    many[99] = ev(100, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'old', title: 'Run the tests', kind: 'execute', status: 'in_progress' });
+    if (ended) many[299] = ev(300, A, 'turn-end', { stopReason: 'cancelled' });
+    const b = bridge({ history: many }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+    t.after(() => { store.stop(); b.push(); });
+    const a = () => store.getState().chats.find(c => c.id === A);
+    await until(store, () => a()?.messages.length);
+    assert.equal(steps(a()).length, 0, 'the tool call is above the drawn page');
+    store.showEarlier(A);
+    await until(store, () => steps(a()).length === 1);
+    assert.deepEqual(steps(a()).map(x => [x.label, x.status]), [['Run the tests', ended ? 'done' : 'running']], ended ? 'ended by the turn end below' : 'no turn end drawn: it may still run');
+  }
+});
+
 // MIGRATION-PLAN Part 2 PR 3: send, Stop and approve through liveCall, each under its own operation ID.
 // The open chat's own agent's models (an empty chat also lists every other agent's, to change agent).
 
