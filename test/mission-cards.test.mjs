@@ -180,6 +180,11 @@ test('M5 cards on /next Bento: the sandbox holds, the JSON arrives as data, a th
   assert.match(page.url(), /^p9:\/\/app\//, 'the window is still P9');
   // p9open: the call the card makes as it loads opens nothing; a click opens the whole file; one its folder leaves out is refused.
   const view = page.locator('[data-slot="bento-file"]');
+  // Escape closes the view only once focus has left the card's frame for it: a key pressed in the frame goes to the frame.
+  const closeView = async () => {
+    await page.waitForFunction(() => !!document.activeElement?.closest('[data-slot="bento-file"]'), null, { timeout: 10000 });
+    await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' });
+  };
   await frame('Logs').locator('body[data-ready]').waitFor({ timeout: 15000 });
   await sleep(1500);
   assert.equal(await view.count(), 0, 'p9open without a click opens nothing');
@@ -187,11 +192,11 @@ test('M5 cards on /next Bento: the sandbox holds, the JSON arrives as data, a th
   await view.getByText('line one of a.log\nthe whole log, not its last lines', { exact: false }).waitFor({ timeout: 10000 });
   assert.equal(await view.getByRole('heading').innerText(), 'a.log');
   shot('bento-card-file', await page.screenshot());
-  await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' });
+  await closeView();
   await frame('Logs').locator('#b').click();
   await view.getByText(/^Could not read it \(/).waitFor({ timeout: 10000 });
   assert.equal(await view.getByRole('button', { name: 'Fix with Claude' }).count(), 0, 'no Fix for a file it could not read');
-  await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' });
+  await closeView();
   // The script that printed no JSON prints JSON now: the card draws it and its old reason goes.
   await frame('Broken script').locator('#count', { hasText: '3' }).waitFor({ timeout: 75000 });
   assert.equal(await note('Broken script').isHidden(), true, 'the old "not JSON" reason is gone once the script prints JSON');
