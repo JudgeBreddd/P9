@@ -8335,8 +8335,8 @@ test('/next: the setup wizard\'s welcome screen connects to a remote over ssh wi
         return { host: null, last: null, connected: true, error: null, hosts: ['box'], remotes: [...remotes], keep: {}, noKey: [], openOn: null }; },
       remotes: async (action, h) => { asked.push(action + ' ' + h); if (action === 'add') remotes.push(h); return { remotes: [...remotes] }; },
       chat: async function (action) {
-        if (action === 'setup') return { status: 200, body: { workspace: '/work/mine', writable: false, claude: true, codex: false, agy: false, claudeCli: true, codexCli: false, agyCli: false,
-          tmux: true, dependencies: [], settingsPresent: false, found: {} } };
+        if (action === 'setup') { const held = window.hold, writable = !!window.writable; return Promise.resolve(held).then(() => { window.landed = !!held; return { status: 200, body: { workspace: '/work/mine', writable, claude: true, codex: false, agy: false, claudeCli: true, codexCli: false, agyCli: false,
+          tmux: true, dependencies: [], settingsPresent: false, found: {} } }; }); }
         if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', short: 'Claude', pick: 'Claude Code, by Anthropic.', account: 'A Claude account.', signIn: 'browser' }] } };
         if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
         return new Promise(() => {});
@@ -8368,6 +8368,42 @@ test('/next: the setup wizard\'s welcome screen connects to a remote over ssh wi
   await wiz.getByRole('button', { name: 'Hide' }).click();
   await rows.waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => window.asked), ['add me@devbox', 'server me@devbox']);
+  // Opened again with its read slow: the user moves on twice before the read lands, and the read leaves them where they are.
+  await page.evaluate(() => { window.hold = new Promise(r => { window.release = r; }); });
+  await wiz.getByRole('button', { name: 'Skip' }).click();
+  await wiz.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Setup', exact: true }).click();
+  await wiz.and(page.locator('[data-step="welcome"]')).waitFor();
+  await wiz.getByRole('button', { name: 'Set up this computer' }).click();
+  await wiz.getByRole('button', { name: 'Next', exact: true }).click();
+  await wiz.and(page.locator('[data-step="pick"]')).waitFor();
+  // Then back to the first step: a user who went back is still one who moved.
+  await wiz.getByRole('button', { name: 'Back' }).click();
+  await wiz.getByRole('button', { name: 'Back' }).click();
+  await wiz.and(page.locator('[data-step="welcome"]')).waitFor();
+  await page.evaluate(() => window.release());
+  await page.waitForFunction(() => window.landed);
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  assert.equal(await wiz.getAttribute('data-step'), 'welcome', 'a user who went back to the first step is left there');
+  // A read from an earlier open that lands late does not pick the next open's step: opened with its read held (the
+  // folder failing), closed, the folder fixed and opened again (done: the first step), then the old read lands.
+  await page.evaluate(() => { window.landed = false; window.hold = new Promise(r => { window.release = r; }); });
+  await wiz.getByRole('button', { name: 'Skip' }).click();
+  await wiz.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Setup', exact: true }).click();
+  await wiz.and(page.locator('[data-step="welcome"]')).waitFor();
+  await wiz.getByRole('button', { name: 'Skip' }).click();
+  await wiz.waitFor({ state: 'detached' });
+  await page.evaluate(() => { window.hold = null; window.writable = true; });
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Setup', exact: true }).click();
+  await wiz.and(page.locator('[data-step="welcome"]')).waitFor();
+  await page.evaluate(() => window.release());
+  await page.waitForFunction(() => window.landed);
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  assert.equal(await wiz.getAttribute('data-step'), 'welcome', 'the closed open\'s read does not move this one to the folder step');
   assert.deepEqual(errors, []);
 });
 

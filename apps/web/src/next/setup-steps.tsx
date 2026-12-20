@@ -31,6 +31,8 @@ const readAgents = () => p9().chat("agents", {}).then((r: any) => r?.status === 
 export function SetupWizard({ open, close }: { open: boolean; close: () => void }) {
   const [s, setS] = React.useState<Setup>(setupStore.get())
   const [i, setI] = React.useState(0)
+  // Set by the user's own Next, Back and Continue: from then on this open's read leaves the step alone.
+  const moved = React.useRef(false), go = (n: number) => { moved.current = true; setI(n) }
   const [busy, setBusy] = React.useState(false)
   const [notes, setNotes] = React.useState<Record<string, Note | null>>({})
   const note = (k: string, n: Note | null) => setNotes((o) => ({ ...o, [k]: n }))
@@ -58,13 +60,17 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   // Each open: read /setup, then start on the step the opener asked for, else on the first step whose check fails.
   React.useEffect(() => {
     if (!open) return
-    setNotes({}); setName(null); setPicked(null); setCode(""); setPw({}); setRemoteCommand(null); started.current = {}
+    setNotes({}); setName(null); setPicked(null); setCode(""); setPw({}); setRemoteCommand(null); started.current = {}; setI(0); moved.current = false
     void p9().getStatus?.().then((st: any) => setMode(st?.mode ?? ""), () => {})
     // The usage ping, only in a build with an address: asked on the You step, saved as No the moment it is asked, so
     // leaving it unticked is No (the old screen's wizard does the same).
     void p9().ping?.().then((p: { address: boolean; on: boolean }) => { setPing(p); if (p?.address && !p.on) p9().ping(false).catch(() => {}) }, () => {})
     const at = setupStore.startAt()
-    void refresh().then((r) => { const d = r && (setupDone(r) as Record<string, boolean>); setI(Math.max(0, at && stepsOf(r).includes(at) ? stepsOf(r).indexOf(at) : d ? stepsOf(r).findIndex((k) => d[k] === false) : 0)) })
+    // The read picks the step the wizard opens on, unless the user has already moved on (a slow read must not take them
+    // back) or this open has closed (a late read from an earlier open must not pick the next open's step).
+    let live = true
+    void refresh().then((r) => { if (!live || moved.current) return; const d = r && (setupDone(r) as Record<string, boolean>); setI(Math.max(0, at && stepsOf(r).includes(at) ? stepsOf(r).indexOf(at) : d ? stepsOf(r).findIndex((k) => d[k] === false) : 0)) })
+    return () => { live = false }
   }, [open, refresh])
   const signing = Object.values(login).some((l) => l?.running)
   const failing = !s || !agents || signing || rowsOf(s).some((r) => !r.done)
@@ -99,12 +105,12 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   const short = (a: string) => all.find((x) => x.id === a)?.short
   // Continue: the CLIs P9 ships for the agents picked go where its terminals find them; a failure says so and lets you go on.
   const install = async () => {
-    if (notes.pick?.error || ready) { note("pick", null); return setI(i + 1) }
+    if (notes.pick?.error || ready) { note("pick", null); return go(i + 1) }
     setBusy(true)
     const r = await p9().chat("installAgents", Object.fromEntries(all.map(({ id }) => [id, on.includes(id)]))).catch(() => refused)
     setBusy(false); setPicked(on)
     note("pick", r.status === 200 ? null : { error: r.body?.error || String(r.status), detail: r.body?.detail })
-    if (r.status === 200) setI(i + 1)
+    if (r.status === 200) go(i + 1)
     void refresh()
   }
   // The agent's own sign-in, run by the daemon: start, open its page, send the pasted code, or stop it.
@@ -304,7 +310,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
         <DialogDescription className="text-xs">Step {i + 1} of {STEPS.length}</DialogDescription>
         <div className="flex flex-col gap-2">{body}</div>
         <DialogFooter>
-          {i > 0 && <Button variant="outline" onClick={() => { keepName(); setI(i - 1) }}>Back</Button>}
+          {i > 0 && <Button variant="outline" onClick={() => { keepName(); go(i - 1) }}>Back</Button>}
           <span className="flex-1" />
           {last ? <Button variant="outline" onClick={leave}>Close</Button>
             : <Button variant="outline" onClick={() => { skipSetup(); leave() }}>Skip</Button>}
@@ -314,7 +320,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
           </> : key === "agents" && !(s && (setupDone(s) as Record<string, boolean>).agents) ? <>
             <span className="text-xs text-muted-foreground">Sign in to one to go on, or Skip.</span>
             <Button disabled>Next</Button>
-          </> : !last && <Button onClick={() => { keepName(); setI(i + 1) }}>{key !== "welcome" ? "Next" : p9()?.server ? "Set up this computer" : "Start"}</Button>}
+          </> : !last && <Button onClick={() => { keepName(); go(i + 1) }}>{key !== "welcome" ? "Next" : p9()?.server ? "Set up this computer" : "Start"}</Button>}
         </DialogFooter>
       </DialogContent>
       {term && <React.Suspense fallback={null}><MacroOutput out={term} phone={false} close={() => { setTerm(null); if (termFor.current === setupStore.expired()) clearExpired(); void refresh() }} /></React.Suspense>}
