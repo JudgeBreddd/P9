@@ -692,7 +692,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // moved-in, keeping only what came after it.
     const mv = s.buf.findLast(e => e.type === 'moved-in');
     if (mv) { s.reading = false; return load(s, mv.cursor, s.buf.slice(s.buf.indexOf(mv) + 1)); }
-    const was = picks(s), f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true };
+    const was = picks(s), f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true, endSeen: false };
     tailed(f, r?.body ?? { events: [] });
     for (const ev of r?.body.events ?? []) try { apply(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
     if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
@@ -720,10 +720,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // An older page holds no open asks: one still open is in the newest events, and an answer below this page would
     // never reach its approval here, which would come back as Needs your decision.
     old.events = old.events.filter(e => e.t !== 'approval' && e.t !== 'question');
-    // A turn already ended below this page, so every turn on it is over: a tool still open here (stopped, its
-    // closing update never written) stops running too.
-    if (s.endSeen) endTools(old);
     prependPage(s, old);
+    // A turn already ended below this page, so every turn on it is over: a tool still open here (stopped, its
+    // closing update never written) stops running too, after its updates drawn below were put on it.
+    if (s.endSeen) endTools(old);
     tailed(s, r.body);
     s.pages = (s.pages ?? 0) + 1;
     emit();
