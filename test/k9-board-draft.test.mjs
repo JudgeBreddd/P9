@@ -458,6 +458,41 @@ test('Omakase says the picked agent is not installed when its chat answers with 
   }
 });
 
+// The owner, 2026-12-18: "Allow copies as many as I want. If I wanted to show 3 different time zones next to each other I should be
+// able to." + Add's Add another puts a copy on the board under its own key (widget key ~n), saved with the board; one drawn
+// from the file is on the board again; hiding a copy takes it off the layout instead of into Hidden widgets.
+test('Bento: Add another puts a copy of a widget already on the board, with its own key, and hiding it removes it', { timeout: 120000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const ok = { status: 200, body: { action: 'board' } };
+  const tiles = (page) => page.evaluate(() => [...document.querySelectorAll('.grid-stack-item')].map((e) => e.gridstackNode?.id).sort());
+  let page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await mount(page, url, { overviews: [overview(layout(6))], answers: [ok] });
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  await page.locator('.k9-bar [data-k9="add"]').click();
+  const ops = page.locator('.k9-add-item[data-key="section:ops"]');
+  assert.match(await ops.innerText(), /On the board/, 'a widget on the board is still listed');
+  await ops.locator('[data-k9="add-copy"]').click();
+  await ops.locator('[data-k9="add-copy"]').click();
+  assert.deepEqual(await tiles(page), ['section:ops', 'section:ops~2', 'section:ops~3']);
+  assert.equal(await page.locator('.k9-add-item[data-key="section:ops~2"]').count(), 0, 'a copy is not listed in + Add');
+  await until(page, () => window.sent.some((b) => b.board.layouts[0].items['section:ops~3']));
+  const board = (await page.evaluate(() => window.sent)).at(-1).board;
+  assert.deepEqual(Object.keys(board.layouts[0].items).sort(), ['section:ops', 'section:ops~2', 'section:ops~3'], 'each copy has its own place');
+  await page.close();
+
+  page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await mount(page, url, { overviews: [overview(board)], answers: [ok] });
+  assert.deepEqual(await tiles(page), ['section:ops', 'section:ops~2', 'section:ops~3'], 'the file\'s copies are drawn again');
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  await page.locator('[data-k9="hide"][aria-label="Hide Ops 2"]').click(); // a copy is named apart from its widget
+  assert.deepEqual(await tiles(page), ['section:ops', 'section:ops~3']);
+  await until(page, () => window.sent.length > 0 && !window.sent.at(-1).board.layouts[0].items['section:ops~2']);
+  const after = (await page.evaluate(() => window.sent)).at(-1).board.layouts[0];
+  assert.deepEqual([Object.keys(after.items).sort(), after.hidden], [['section:ops', 'section:ops~3'], []], 'off the layout, not in Hidden widgets');
+  await page.close();
+});
+
 // A tile in Minimal view resizes in Edit layout (its handle, Shift and arrow keys) and keeps that as its own Minimal size: it
 // comes back after a reload, and the board's saved Normal size does not change. Styled as P9 draws it, so the handle is real.
 test('Minimal tile resizes in Edit layout and keeps its own size in the space file; the browser\'s views move there on the first save', { timeout: 60000 }, async (t) => {

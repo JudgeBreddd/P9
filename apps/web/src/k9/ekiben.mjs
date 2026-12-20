@@ -16,8 +16,14 @@ export const GROUPS = [
   { id: 'ekiben', name: 'Ekiben', sub: 'community', about: 'Community: widgets installed from the community catalog' },
 ];
 export const groupOf = (inst) => (inst?.type === 'folder' ? (inst.group === 'ekiben' ? 'ekiben' : 'tezukuri') : 'makunouchi');
-// A community widget is on a layout's board only once that layout has a spot for it; everything else is on unless hidden.
-export const onBoard = (layout, inst) => groupOf(inst) !== 'ekiben' || Object.hasOwn(layout?.items ?? {}, inst.key);
+// A community widget, or a copy of any widget, is on a layout's board only once that layout has a spot for it; everything
+// else is on unless hidden.
+export const onBoard = (layout, inst) => (groupOf(inst) !== 'ekiben' && !inst.copy) || Object.hasOwn(layout?.items ?? {}, inst.key);
+// A widget may sit on the board more than once (three clocks in three time zones): each copy is its own tile key, the
+// widget's key and ~n, with its own spot, view and settings. It draws the widget it copies.
+const COPY = /^(.+)~([2-9]|[1-9]\d)$/;
+export const copyBase = (key) => COPY.exec(key)?.[1] ?? null;
+export const copyOf = (base, key) => ({ ...base, key, copy: base.key, title: `${base.title ?? base.key} ${COPY.exec(key)[2]}` });
 
 // Community widgets installed from the catalog (catalog.mjs): { slug: { commit, tree, json, html } }. Each is the copy read
 // at that commit and never changes until Update replaces it, so a widget on the board keeps working offline and whatever
