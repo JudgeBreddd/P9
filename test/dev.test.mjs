@@ -859,7 +859,7 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the cha
   const seen = await drawn();
   console.log('NOTE chat beside seen: ' + JSON.stringify(seen));
   assert.equal(seen.inside, true, 'the chips are drawn inside the chat beside the editor: ' + JSON.stringify(seen));
-  // #612 r1 #4 (O293): the Dev view is a separate view drawn over the page, which the check above cannot see; no chip may lie
+  // The Dev view is a separate view drawn over the page, which the check above cannot see; no chip may lie
   // under its place in the window.
   const devBounds = () => app.evaluate(({ BrowserWindow }) => { const v = BrowserWindow.getAllWindows()[0].contentView.children.find(c => c.webContents?.getURL().startsWith('p9://dev/')); return v && v.getVisible() ? v.getBounds() : null; });
   const devAt = await devBounds();
@@ -891,10 +891,10 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the cha
   assert.deepEqual(await dev.evaluate(() => window.p9dev.toChat({ name: '\\odd.md' }).then(r => r, e => e.message)), { ok: true });
   got = await waitChips(5, 'a name with a leading backslash');
   assert.equal(got[4].title, path.join(instance.workspace, '\\odd.md'));
-  // F10 C2 selection, the one cap (#612 r2 (a)): the message as the box builds it (every quote '> '-quoted, then the typed
+  // Selection, the one cap: the message as the box builds it (every quote '> '-quoted, then the typed
   // text) must stay under the daemon's 100,000 characters. Text no message can hold is refused by the bridge; a pick that fits
   // alone but not as quoted (40,000 short lines), or not with the draft, is not added; a send over it is kept.
-  // #637 r1 #1: each refusal is said in the chat's status line, drawn and clear of the Dev view, with the chat on the
+  // Each refusal is said in the chat's status line, drawn and clear of the Dev view, with the chat on the
   // editor's left too.
   const pane = shell.locator('[data-slot="dev-focus"]');
   await pane.getByRole('button', { name: 'Swap the editor and the chat' }).click();
@@ -928,7 +928,7 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the cha
   const after = JSON.parse((await http({ socketPath: path.join(instance.state, 'daemon.sock'), route: '/chat/events?after=0&only=' + JSON.parse(made.text).conversation, headers: authenticated(instance.credentials) })).text).events;
   assert.ok(!after.some(e => e.type === 'user'), 'the message over the cap was not sent');
   await pane.getByRole('button', { name: 'Swap the editor and the chat' }).click();
-  // #612 r1 #2: with the chat beside turned off, Send to chat turns it back on, its chip drawn.
+  // With the chat beside turned off, Send to chat turns it back on, its chip drawn.
   await pane.getByRole('button', { name: 'Chat beside the editor' }).click();
   await shell.waitForFunction(() => !document.querySelector('[data-slot="chat-main"]')?.checkVisibility(), null, { timeout: 5000 });
   await dev.evaluate(() => window.p9dev.toChat({ name: 'pick.md' }));
