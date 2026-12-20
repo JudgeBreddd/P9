@@ -65,10 +65,11 @@ test('Phase 4: real sandboxed Electron and its bridge boundary, on /next', { tim
     const missionRefused = await application.evaluate(async ({ ipcMain, BrowserWindow }) => {
       const sender = BrowserWindow.getAllWindows()[0].webContents, handler = ipcMain._invokeHandlers.get('p9:mission'), frame = { sender, senderFrame: sender.mainFrame };
       const refused = async (...args) => { try { await handler(frame, ...args); return false; } catch (error) { return error.message === 'ipc-sender-refused'; } };
-      return [await refused('exec', { cmd: 'touch x' }), await refused('overview', {}, 'extra'), await refused('run', ['doctor']),
+      // deleteSpace is a real route the old screen may call and /next may not.
+      return [await refused('exec', { cmd: 'touch x' }), await refused('deleteSpace', { id: 'x' }), await refused('overview', {}, 'extra'), await refused('run', ['doctor']),
         await refused('overview', {}).then(() => false), (await handler(frame, 'run', { id: '../x' })).status, (await handler(frame, 'overview')).status];
     });
-    assert.deepEqual(missionRefused, [true, true, true, false, 400, 503]);
+    assert.deepEqual(missionRefused, [true, true, true, true, false, 400, 503]);
     assert.deepEqual(await page.evaluate(() => window.p9.mission('overview')), { status: 503, body: { error: 'daemon-unavailable' } });
     // The usage ping: only the window's own page, and only nothing or one boolean; a build without an address answers off.
     const pingRefused = await application.evaluate(async ({ ipcMain, BrowserWindow }) => {
@@ -105,6 +106,12 @@ test('Phase 4: real sandboxed Electron and its bridge boundary, on /next', { tim
     assert.deepEqual(await page.evaluate(() => window.p9.xferFolders('folders', '/')), { status: 409, body: { error: 'no-server' } });
     // The page cannot read the clipboard (threat model row 19).
     assert.equal(await page.evaluate(() => navigator.clipboard.readText().then(() => 'read', () => 'refused')), 'refused');
+    // It may write it (every Copy button): main grants the write to the window's own page. The user's clipboard is put back.
+    const saved = await application.evaluate(({ clipboard }) => clipboard.readText());
+    try {
+      assert.equal(await page.evaluate(() => navigator.clipboard.writeText('p9-probe').then(() => 'written', e => e.name)), 'written');
+      assert.equal(await application.evaluate(({ clipboard }) => clipboard.readText()), 'p9-probe');
+    } finally { await application.evaluate(({ clipboard }, text) => clipboard.writeText(text), saved); }
     assert.deepEqual(errors, []);
     const navigation = await application.evaluate(async ({ BrowserWindow }) => {
       const contents = BrowserWindow.getAllWindows()[0].webContents;

@@ -3100,6 +3100,7 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   assert.equal(await pick.locator('[data-slot="folder-at"]').textContent(), 'Lands in: /srv/w/app');
   await pick.getByRole('button', { name: 'Select' }).click();
   await page.getByText('Not sent to the remote: The remote has no folder /w.', { exact: true }).waitFor();
+  assert.equal(await composer.isDisabled(), false, 'a send that failed gives the message box back');
   assert.deepEqual((await calls(page, 'xferPlan')).at(-1).slice(1), ['/srv/w/app'], 'the plan again, to the folder picked');
   await page.evaluate(p => { window.__plan = { ...p, asked: 0, deletes: 0 }; window.__sent = { status: 413, body: { error: 'limit', message: 'One file is over the 64 GiB limit.' } }; }, plan);
   await btn.click();
