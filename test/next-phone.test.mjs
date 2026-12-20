@@ -7,6 +7,7 @@ import path from 'node:path';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice, root } from './helpers.mjs';
+import { sticksOut } from './next-live-shared.mjs';
 import { beforeLogin, phoneChat, shownChat, toLogin } from '../apps/web/src/next/phone-chat.mjs';
 import { csrfToken } from '../apps/web/src/csrf.mjs';
 import { fileImageError } from '../apps/web/src/helpers.mjs';
@@ -992,16 +993,6 @@ async function phonePage(t, server, name, contextOptions) {
   await page.reload();
   return { page, errors, session };
 }
-const sticksOut = (page, sel) => page.locator(sel).evaluate((d) => {
-  const r = d.getBoundingClientRect(), out = [];
-  if (r.left < 0 || r.right > innerWidth + 1) out.push(`dialog ${Math.round(r.left)}..${Math.round(r.right)} of ${innerWidth}`);
-  if (d.scrollWidth > d.clientWidth + 1) out.push(`scrolls sideways ${d.scrollWidth} > ${d.clientWidth}`);
-  for (const e of d.querySelectorAll('*')) {
-    const b = e.getBoundingClientRect();
-    if (b.width && (b.left < r.left - 1 || b.right > r.right + 1)) out.push(`${e.tagName.toLowerCase()}${e.dataset.slot ? '[' + e.dataset.slot + ']' : ''} ${Math.round(b.left)}..${Math.round(b.right)}`);
-  }
-  return out.slice(0, 6);
-});
 
 test('a phone lands on /next: a bare / opens it, it installs as the app, and a Continue-on-phone link opens its chat, even one the first list lacks', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
