@@ -975,7 +975,7 @@ test('F10 B: Open in Dev leaves the file the active tab with the cursor on the a
   const panel = shell.locator('[data-slot="artifacts-panel"]');
   // The window is under 1400 px wide, so /next starts with the workspace panels closed.
   const arts = shell.getByRole('button', { name: /^Artifacts \(\d+\)$/ });
-  if (!(await arts.isVisible())) await shell.getByRole('button', { name: 'Open workspace panels', exact: true }).click({ timeout: 30000 });
+  if (!(await arts.isVisible())) await shell.getByRole('button', { name: 'Toggle side cards' }).click({ timeout: 30000 });
   if (!(await panel.isVisible())) await arts.click({ timeout: 30000 });
   await panel.getByRole('tab', { name: /^Changes/ }).click();
   // The edit's hunk starts at 3 with one context row: its first changed line is 4.
