@@ -258,26 +258,5 @@ export const KEYS = { esc: '\x1b', tab: '\t', ctrlc: '\x03', up: '\x1b[A', down:
 
 // The desktop dock's socket: main holds the real one and relays its frames (p9.terminalOpen, terminalSend, terminalClose,
 // onTerminal); this stand-in has a WebSocket's readyState, send, close and on* handlers, for createTerminal's connect.
-// One dock socket at a time, as main keeps one. The bridge's onTerminal has no off, so it is heard once per bridge.
-let relay = null;
-const heard = new WeakSet();
-export function desktopSocket(p9) {
-  if (!heard.has(p9)) {
-    heard.add(p9);
-    p9.onTerminal?.((serial, m) => {
-      const socket = relay; if (!socket || socket.serial !== serial || socket.readyState === 3) return;
-      if (m.open) { socket.readyState = 1; socket.onopen?.(); }
-      else if (typeof m.text === 'string') socket.onmessage?.({ data: m.text });
-      else if (m.bytes) socket.onmessage?.({ data: m.bytes });
-      else if ('close' in m) { socket.readyState = 3; socket.onclose?.({ code: m.close }); }
-    });
-  }
-  return (id) => {
-    const socket = relay = { readyState: 0, binaryType: 'arraybuffer', serial: null, onopen: null, onmessage: null, onclose: null,
-      send: (frame) => { if (socket.readyState === 1) p9.terminalSend(socket.serial, frame); },
-      close: () => { if (socket.readyState === 3) return; socket.readyState = 3; if (socket.serial) p9.terminalClose(socket.serial); } };
-    const fail = () => { if (socket.readyState === 3) return; socket.readyState = 3; socket.onclose?.({ code: 1011 }); };
-    p9.terminalOpen(id).then((serial) => { if (!serial) return fail(); socket.serial = serial; if (socket.readyState === 3) p9.terminalClose(serial); }, fail);
-    return socket;
-  };
-}
+// The desktop dock's socket over main's relay: its own module, so node can test it without xterm.
+export { desktopSocket } from './terminal-relay.mjs';
