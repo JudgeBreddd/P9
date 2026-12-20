@@ -23,8 +23,6 @@
 .art-list li>button{position:absolute;top:2px;right:4px;border:0;background:none;color:var(--muted-foreground,var(--muted));cursor:pointer;font-size:15px}
 .sbody:has(>.art-over){position:relative}
 .art-over{position:absolute;top:0;left:0;right:0;z-index:5;display:grid;border-bottom:1px solid var(--border,var(--line))}
-.open-plan{margin:4px 0;font-size:11px}
-.eyebrow .open-plan{margin:0 0 0 6px;padding:0 6px;border:1px solid var(--border,var(--line));border-radius:4px;background:none;color:inherit;cursor:pointer;text-transform:none;letter-spacing:0}
 /* Phone: the artifact fills the full-screen sheet under its title. */
 #sheet.full #sheetBody:has(>.art-host){flex:1;min-height:0;display:grid}
 .art-host{min-height:0;height:calc(100dvh - 80px)}
