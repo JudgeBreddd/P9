@@ -80,7 +80,7 @@ const ALLOW = {
   'apps/web/src/landing-sky.mjs': 1,
   'apps/web/src/phone-errors.ts': 1,
   'apps/web/src/phone-projects.mjs': 2,
-  'apps/web/src/pinned.mjs': 4,
+  'apps/web/src/pinned.mjs': 1,
   'apps/web/src/side.mjs': 3,
   'apps/web/src/terminal.mjs': 2,
   'packages/files/index.mjs': 2,
