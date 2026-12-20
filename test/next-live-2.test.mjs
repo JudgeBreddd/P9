@@ -255,10 +255,9 @@ test('every action the live store asks the bridge for is one the desktop lets /n
   assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op' && k !== 'set'\)/, 'from /next the New chats defaults are read and saved one field at a time (set), never moved (onlyEmpty)');
 });
 
-// A handler that checks only fromApp (the old screen's address) refuses /next, so every desktop call a /next page makes
-// must reach one that also takes fromPage (the loaded page), whether it checks fromApp or APP_URL by hand. The mocked
-// page tests never go through main's handlers.
-test('every desktop call a /next page makes reaches a handler that takes /next, not only the old screen', async () => {
+// Every desktop call a /next page makes must reach a handler that checks its sender is the loaded page (fromPage, or
+// PAGE_URL by hand): one with no such check takes a call from any frame. The mocked page tests never go through main's handlers.
+test('every desktop call a /next page makes reaches a handler that checks it comes from the loaded /next page', async () => {
   // main.mjs and the handlers split out of it (pets-ipc.mjs and the other *-ipc.mjs files).
   const desk = new URL('../apps/desktop/', import.meta.url);
   const main = (await Promise.all(['main.mjs', ...(await readdir(desk)).filter(f => f.endsWith('-ipc.mjs'))].map(f => readFile(new URL(f, desk), 'utf8')))).join('\n');
@@ -267,17 +266,21 @@ test('every desktop call a /next page makes reaches a handler that takes /next, 
   let pages = ''; for (const f of await readdir(dir)) if (/\.tsx?$/.test(f)) pages += await readFile(new URL(f, dir), 'utf8');
   const used = [...new Set([...pages.matchAll(/\bp9(?:\(\))?\??\.([a-zA-Z]+)\??\.?\(/g)].map(m => m[1]))]; // p9().x( and a kept p9.x(
   assert.ok(['remotes', 'remoteKeepSetting', 'sshKeySetting', 'chat', 'remoteState'].every(f => used.includes(f)), 'the pages\' calls were found: ' + used);
-  const refused = used.filter(fn => {
+  let checked = 0;
+  const open = used.filter(fn => {
     const ch = new RegExp('\\b' + fn + ':[^\\n]*?ipcRenderer\\.invoke\\(\'(p9:[a-z-]+)\'').exec(preload)?.[1];
     const at = ch ? main.indexOf(`ipcMain.handle('${ch}'`) : -1;
     if (at < 0) return false;
+    checked += 1;
     const next = main.indexOf('ipcMain.handle(', at + 10), body = main.slice(at, next < 0 ? undefined : next);
-    return /fromApp\(event\)|APP_URL/.test(body) && !/fromPage\(event\)|PAGE_URL/.test(body);
+    return !/fromPage\(event\)|senderFrame\.url !== PAGE_URL/.test(body);
   });
-  assert.deepEqual(refused, [], 'the desktop refuses these from /next');
-  // The folder picker names both addresses: from the loaded page it takes a kind too (Settings, Bento page, Pick).
+  assert.ok(checked >= 5, 'the handlers were found: ' + checked);
+  assert.deepEqual(open, [], 'these take a call from any frame');
+  // The folder picker takes a kind from the loaded page (Settings, Bento page, Pick) and nothing from any other.
   const pick = main.slice(main.indexOf("ipcMain.handle('p9:pick-folder'"), main.indexOf("ipcMain.handle('p9:pick-folder'") + 600);
-  assert.match(pick, /senderFrame\.url !== PAGE_URL && !\(args\.length && event\.senderFrame\.url === APP_URL\)/, 'a pick with a kind is taken from /next');
+  assert.match(pick, /senderFrame\.url !== PAGE_URL\s*\|\| args\.length > 1 \|\| \(args\.length && !Object\.hasOwn\(PICKS, args\[0\]\)\)/, 'a pick with a kind is taken from /next');
+  assert.doesNotMatch(main, /APP_URL|fromApp\(/, 'no old screen address is left');
 });
 
 test('every Mission action /next and its Bento board ask the bridge for is one the desktop lets /next ask', async () => {

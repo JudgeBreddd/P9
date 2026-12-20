@@ -179,7 +179,7 @@ test('a signed-in phone opens /next on the daemon and chats with the real agent'
 
 const shot = async (page, name) => { await page.waitForTimeout(300); const png = await page.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
 
-test('the phone\'s Usage switch opens /next, and its Back returns to the phone page', { timeout: 120000 }, async (t) => {
+test('the old phone addresses open /next: a bare /, /phone/ (where the installed app and a sign-in land), and a #chat= link with its chat', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
@@ -191,37 +191,23 @@ test('the phone\'s Usage switch opens /next, and its Back returns to the phone p
   await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
   const { page } = device;
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(server.origin + '/phone/');
+  await page.goto(server.origin + '/next/');
   await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
-  await page.reload();
-  await page.locator('nav [data-nav="usage"]').click();
-  const use = page.getByRole('button', { name: 'Use the new Chat screen', exact: true });
-  await use.scrollIntoViewIfNeeded();
-  await shot(page, 'phone-usage-switch');
-  await use.click();
-  await page.waitForURL((u) => u.pathname === '/next/');
+  for (const at of ['/', '/phone', '/phone/']) {
+    await page.goto(server.origin + at);
+    await page.waitForURL((u) => u.pathname === '/next/');
+  }
   await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
   await shot(page, 'phone-next-chat');
-  // While it is on, the phone page (where a sign-in lands) opens /next.
-  await page.goto(server.origin + '/phone/');
-  await page.waitForURL((u) => u.pathname === '/next/');
-  // A phone has no Dev (row 155): the way back is in Settings, at the drawer's foot.
+  // A Continue-on-phone link or bookmark from before keeps its chat through the move.
+  await page.goto(server.origin + '/phone/#chat=' + created.body.conversation);
+  await page.waitForURL((u) => u.pathname === '/next/' && u.hash === '#chat=' + created.body.conversation);
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  // There is no old screen to go back to.
   await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  const back = page.getByRole('button', { name: 'Back to the old screen', exact: true });
-  await back.waitFor({ timeout: 5000 });
-  await shot(page, 'phone-next-back');
-  await back.click();
-  await page.waitForURL((u) => u.pathname === '/phone/');
-  await page.locator('nav [data-nav="terminal"]').waitFor();
-  assert.equal(new URL(page.url()).pathname, '/phone/', 'off again: the phone page stays');
-  assert.equal(await page.evaluate(() => localStorage.getItem('p9-next-chat')), '0');
-  // The choice stays: a bare / (where a sign-in and the installed app land) and a Continue-on-phone link open the old
-  // screen, the link with its chat.
-  await page.goto(server.origin + '/');
-  await page.waitForURL((u) => u.pathname === '/phone/');
-  await page.goto(server.origin + '/next/#chat=' + created.body.conversation);
-  await page.waitForURL((u) => u.pathname === '/phone/' && u.hash === '#chat=' + created.body.conversation);
+  await page.getByLabel('Your name').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Back to the old screen' }).count(), 0);
 });
 
 test('a phone\'s /next hides what only the desktop can do, and its message box keeps its width', { timeout: 120000 }, async (t) => {

@@ -36,20 +36,6 @@
       "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {
-      "registry": "boot",
-      "source": "_engine/registry/boot/duwop-boot.js",
-      "target": "public/duwop-boot.js",
-      "sha256": "9fbf200ecfee8a6024655632b816db1b10d8060e4e1e97926a90cd692144f961",
-      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
-    },
-    {
-      "registry": "boot-astro",
-      "source": "_engine/registry/boot/DuwopBoot.astro",
-      "target": "src/components/DuwopBoot.astro",
-      "sha256": "ebd0225f7adb03135f14674abaa5311eac0a5e06ef90870de24d457766c4c5f3",
-      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
-    },
-    {
       "registry": "gods",
       "source": "_engine/registry/gods/gods.ts",
       "target": "src/lib/gods.ts",

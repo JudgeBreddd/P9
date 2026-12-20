@@ -1392,8 +1392,7 @@ export async function createDesktop({ state, open } = {}) {
   const PICKS = { 'setup-file': ['Choose the file', 'Use this file', 'openFile'], 'setup-folder': ['Choose the folder', 'Use this folder', 'openDirectory'],
     repo: ['Git repository folder', 'Use for git', 'openDirectory'] }; // a chat's git repository folder: a chat folder's rules
   ipcMain.handle('p9:pick-folder', async (event, ...args) => {
-    // The loaded page picks a new chat's folder (no argument) and, with a kind, a settings file (/next's Settings, Bento page);
-    // the old screen's Setup may still ask for a kind while /next is the page.
+    // The loaded page picks a new chat's folder (no argument) and, with a kind, a settings file (/next's Settings, Bento page).
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
         || args.length > 1 || (args.length && !Object.hasOwn(PICKS, args[0]))) throw new Error('ipc-sender-refused');
     if (!state) return null;

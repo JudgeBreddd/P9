@@ -161,7 +161,6 @@
   "o12-create-pr-idle.test.mjs": 5,
   "o121-patch-diffs.test.mjs": 1,
   "o125-queue-age.test.mjs": 1,
-  "o152-patch.test.mjs": 1,
   "o214-v2-delivered.test.mjs": 27,
   "o219-output-pieces.test.mjs": 16,
   "o231-cut-wording.test.mjs": 10,
