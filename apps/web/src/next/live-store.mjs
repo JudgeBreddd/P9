@@ -50,7 +50,7 @@ const stepStatus = s => s === 'completed' || s === 'ended' ? 'done' : s === 'fai
 const SETTLES = ['turn-end', 'moving', 'exited', 'stopped', 'interrupted'];
 const endTools = (s) => { for (const e of s.events) if (e.t === 'tool' && e.status !== 'completed' && e.status !== 'failed') e.status = 'ended'; };
 export const apply = (s, ev, into, on) => { const d = ev.data;
-  if (ev.type !== 'ask') { const r = applyEvent(s, ev, into, on); if (SETTLES.includes(ev.type) || (ev.type === 'error' && d?.ends)) endTools(s); return r; }
+  if (ev.type !== 'ask') { const r = applyEvent(s, ev, into, on); if (SETTLES.includes(ev.type) || (ev.type === 'error' && d?.ends)) { endTools(s); s.endSeen = true; } return r; }
   if (raises(ev.type, d)) s.raised = Math.max(s.raised || 0, ev.at);
   if (d?.chat === s.id && typeof d.id === 'string') { const e = s.events.find(x => x.t === 'userAsk' && x.ask.id === d.id); if (e) e.ask = d; else s.events.push({ t: 'userAsk', ask: d, at: ev.at }); } };
 // A tool's diff rows (chat-events.mjs toolDiff) as the unified patch a step draws as a diff: a file's name and a mark
@@ -695,7 +695,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // moved-in, keeping only what came after it.
     const mv = s.buf.findLast(e => e.type === 'moved-in');
     if (mv) { s.reading = false; return load(s, mv.cursor, s.buf.slice(s.buf.indexOf(mv) + 1)); }
-    const was = picks(s), f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true };
+    const was = picks(s), f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true, endSeen: false };
     tailed(f, r?.body ?? { events: [] });
     for (const ev of r?.body.events ?? []) try { apply(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
     if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
@@ -724,6 +724,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // never reach its approval here, which would come back as Needs your decision.
     old.events = old.events.filter(e => e.t !== 'approval' && e.t !== 'question');
     prependPage(s, old);
+    // A turn already ended below this page, so every turn on it is over: a tool still open here (stopped, its
+    // closing update never written) stops running too, after its updates drawn below were put on it.
+    if (s.endSeen) endTools(old);
+    if (old.endSeen) s.endSeen = true; // a turn end on this page ends the open tools on the pages above it
     tailed(s, r.body);
     s.pages = (s.pages ?? 0) + 1;
     emit();
