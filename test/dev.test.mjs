@@ -970,10 +970,13 @@ test('F10 B: Open in Dev leaves the file the active tab with the cursor on the a
   const focus = name => shell.waitForFunction(n => document.querySelector('[data-slot="focus-switcher"] [aria-pressed="true"]')?.textContent.trim() === n, name, { timeout: 10000 });
   await shell.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Chat' }).click();
   await focus('Chat');
-  // As next-artifacts-desktop does: the chat's card opens it, with its right column.
+  // As next-artifacts-desktop does: the chat's card first.
   await shell.locator('[data-slot="sidebar-thread-card"]').first().click({ timeout: 30000 });
   const panel = shell.locator('[data-slot="artifacts-panel"]');
-  if (!(await panel.isVisible())) await shell.getByRole('button', { name: /^Artifacts \(\d+\)$/ }).click({ timeout: 30000 });
+  // The window is under 1400 px wide, so /next starts with the workspace panels closed.
+  const arts = shell.getByRole('button', { name: /^Artifacts \(\d+\)$/ });
+  if (!(await arts.isVisible())) await shell.getByRole('button', { name: 'Open workspace panels', exact: true }).click({ timeout: 30000 });
+  if (!(await panel.isVisible())) await arts.click({ timeout: 30000 });
   await panel.getByRole('tab', { name: /^Changes/ }).click();
   // The edit's hunk starts at 3 with one context row: its first changed line is 4.
   await panel.locator('[data-slot="changes-list"] > div').filter({ hasText: 'kept.md' }).getByRole('button', { name: 'Open in Dev' }).click({ timeout: 15000 });
