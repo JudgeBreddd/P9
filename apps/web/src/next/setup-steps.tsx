@@ -58,13 +58,14 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   // Each open: read /setup, then start on the step the opener asked for, else on the first step whose check fails.
   React.useEffect(() => {
     if (!open) return
-    setNotes({}); setName(null); setPicked(null); setCode(""); setPw({}); setRemoteCommand(null); started.current = {}
+    setNotes({}); setName(null); setPicked(null); setCode(""); setPw({}); setRemoteCommand(null); started.current = {}; setI(0)
     void p9().getStatus?.().then((st: any) => setMode(st?.mode ?? ""), () => {})
     // The usage ping, only in a build with an address: asked on the You step, saved as No the moment it is asked, so
     // leaving it unticked is No (the old screen's wizard does the same).
     void p9().ping?.().then((p: { address: boolean; on: boolean }) => { setPing(p); if (p?.address && !p.on) p9().ping(false).catch(() => {}) }, () => {})
     const at = setupStore.startAt()
-    void refresh().then((r) => { const d = r && (setupDone(r) as Record<string, boolean>); setI(Math.max(0, at && stepsOf(r).includes(at) ? stepsOf(r).indexOf(at) : d ? stepsOf(r).findIndex((k) => d[k] === false) : 0)) })
+    // The read picks the step the wizard opens on, unless the user has already moved on (a slow read must not take them back).
+    void refresh().then((r) => { const d = r && (setupDone(r) as Record<string, boolean>); setI((now) => now || Math.max(0, at && stepsOf(r).includes(at) ? stepsOf(r).indexOf(at) : d ? stepsOf(r).findIndex((k) => d[k] === false) : 0)) })
   }, [open, refresh])
   const signing = Object.values(login).some((l) => l?.running)
   const failing = !s || !agents || signing || rowsOf(s).some((r) => !r.done)
