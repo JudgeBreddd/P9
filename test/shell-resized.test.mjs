@@ -71,6 +71,10 @@ test('Shell: text starts on the first row after another client sized the same sh
       const held = tmux('capture-pane', '-p', '-t', '=' + session + ':').trimEnd().split('\n').slice(-6);
       const said = await page.locator('[data-slot="dev-terminal-state"]').textContent().catch(() => null);
       const focus = await page.evaluate(() => document.activeElement?.className || document.activeElement?.tagName);
+      const sessions = tmux('list-sessions', '-F', '#{session_name} #{session_attached} #{window_width}x#{window_height}').trim(), clients = tmux('list-clients', '-F', '#{client_name} #{client_control_mode} #{client_width}x#{client_height} #{session_name}').trim();
+      await page.waitForTimeout(2000); await type('echo AGAIN""' + tag); // a second try: does a key typed later reach the shell?
+      const again = await shows('AGAIN' + tag).then(() => 'shown', () => 'not shown, tmux ' + JSON.stringify(tmux('capture-pane', '-p', '-t', '=' + session + ':').trimEnd().split('\n').slice(-3)));
+      console.log('P9_O454 ' + JSON.stringify({ tag, session, sessions, clients, again }));
       throw new Error('round ' + tag + ': tmux ' + JSON.stringify(held) + ', state ' + said + ', focus ' + focus + ', screen ' + JSON.stringify((await layout()).text) + ': ' + e.message);
     });
     seen[tag].typed = await layout();
