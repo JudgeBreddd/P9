@@ -648,6 +648,8 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await page.getByText(/^Not added: with what is in the box, it would be over the/).waitFor();
   assert.equal(await box.inputValue(), full, 'a folder over the cap adds nothing');
   await box.fill('look here');
+  // Typing clears what the box said, as on the old screen.
+  await page.getByText(/^Not added: with what is in the box, it would be over the/).waitFor({ state: 'detached', timeout: 3000 });
   await put('drop', [{ name: 'docs', type: 'inode/directory', text: '' }]);
   await boxHas('look here\nFolder: /data/docs');
   await page.getByText(/^Not added: with what is in the box, it would be over the/).waitFor({ state: 'detached' });
