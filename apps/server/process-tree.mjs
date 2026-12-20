@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
-import { workingSet } from './heartbeat.mjs';
+import { NEAR_CAP, workingSet } from './heartbeat.mjs';
 
 const run = promisify(execFile);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -94,9 +94,10 @@ export function windowsJobCommand(argv, environment = childEnv(), mode = 'Job', 
 // for tests.
 export const agentCap = () => Number(process.env.P9_AGENT_MEM_MAX) || 4 * 1024 ** 3;
 // A tree's end counts as capped when the kernel killed it for memory (oom), a process in its job failed to allocate past
-// the cap just before it ended (hit), or its memory when it was stopped (now) was at 95% of its cap. Never a peak from
-// an earlier turn: a scope or job can live for days.
-export const atCap = (cap) => !!cap && !!(cap.oom || cap.hit || (cap.now > 0 && cap.max > 0 && cap.now >= cap.max * 0.95));
+// the cap just before it ended (hit), or its memory when it was stopped (now) was where the heartbeat calls it near its
+// cap (NEAR_CAP, 90%). Not 95%: a chat held at its MemoryHigh is reclaimed below it over and over, so at a Stop it can be
+// a few percent under. Never a peak from an earlier turn: a scope or job can live for days.
+export const atCap = (cap) => !!cap && !!(cap.oom || cap.hit || (cap.now > 0 && cap.max > 0 && cap.now >= cap.max * NEAR_CAP));
 // How recent a job's last failed allocation must be, when its tree ends, to count as the reason it ended.
 const HIT_MS = 10000;
 

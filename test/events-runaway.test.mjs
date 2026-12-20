@@ -51,15 +51,15 @@ test('runaway: an agent near its memory cap writes pressure, and its end at the 
   }
   assert.ok(near.mem >= NEAR * 0.9 && near.mem <= CAP * 1.05, JSON.stringify(near));
   assert.ok(['oom-kill', 'at-cap'].includes(end.reason), JSON.stringify(end));
-  assert.ok(end.mem >= NEAR * 0.95, JSON.stringify(end));
+  assert.ok(end.mem >= NEAR * 0.9, JSON.stringify(end));
   console.log(`PASS runaway: pressure at ${near.mem} bytes, capped (${end.reason}) at ${end.mem} of ${CAP}`);
 });
 
-test('runaway: a tree counts as capped when killed for memory, failing to allocate, or stopped at 95% of its cap, not otherwise', () => {
+test('runaway: a tree counts as capped when killed for memory, failing to allocate, or stopped at 90% of its cap, not otherwise', () => {
   assert.equal(atCap({ oom: true, now: null, max: null, peak: null }), true);
   assert.equal(atCap({ oom: false, hit: true, now: 10, max: 100, peak: 100 }), true, 'a job whose allocation failed just before');
-  assert.equal(atCap({ oom: false, now: 95, max: 100 }), true);
-  assert.equal(atCap({ oom: false, now: 94, max: 100 }), false);
+  assert.equal(atCap({ oom: false, now: 90, max: 100 }), true, 'held a little under its MemoryHigh when stopped');
+  assert.equal(atCap({ oom: false, now: 89, max: 100 }), false);
   assert.equal(atCap({ oom: false, now: 10, max: 100, peak: 97 }), false, 'a peak from an earlier turn is not this end');
   assert.equal(atCap({ oom: false, now: 99, max: null }), false, 'no cap read: not capped');
   assert.equal(atCap({ oom: false, now: 99, max: 0 }), false, 'a job with no cap');
