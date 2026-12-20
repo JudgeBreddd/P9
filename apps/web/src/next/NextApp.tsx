@@ -631,29 +631,6 @@ function useMediaQuery(query: string): boolean {
   return matches
 }
 
-// The way back from the Settings switch that opened this screen: P9 saves it off and starts again on the old screen.
-// On a phone it is the Usage tab's switch: off, and back to the phone page. Shown only where there is a switch.
-function OldScreen() {
-  const nextChat = (window as { p9?: { nextChat?: (on: boolean) => Promise<unknown> } }).p9?.nextChat
-  const [busy, setBusy] = React.useState(false)
-  if (!nextChat && document.querySelector('meta[name="p9-remote"]')) return (
-    <div className="mt-4 flex flex-col items-center gap-1">
-      <Button type="button" variant="outline" size="sm"
-        onClick={() => { localStorage.setItem("p9-next-chat", "0"); location.replace("/phone/") }}>Back to the old screen</Button>
-    </div>
-  )
-  if (!nextChat) return null
-  return (
-    <div className="mt-4 flex items-center justify-center gap-3">
-      <Button type="button" variant="outline" size="sm" disabled={busy}
-        onClick={() => { setBusy(true); nextChat(false).catch(() => setBusy(false)) }}>
-        {busy ? "Restarting…" : "Back to the old screen"}
-      </Button>
-      <span className="text-[12px] text-muted-foreground">P9 restarts; running chats carry on.</span>
-    </div>
-  )
-}
-
 // Settings is its own window (settings.tsx); Files and Bento are the phone's tabs, and a phone's Terminal is its real one.
 // Split view is not a page: it opens a second chat beside the first.
 type FooterPage = Exclude<SidebarFooterAction, "settings" | "updates" | "split"> | "files" | "bento"
@@ -1068,13 +1045,6 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       remove: (id: string | null, n: string) => st.removeSkill(id, n), ...(!isPhone && { add: (id: string | null, f: string) => st.addSkill(id, f) }) }
   }, [store, isPhone])
   const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
-  // A sprint on the old screen, for the project page where it has no Sprint page here: P9 starts again there and opens that sprint (panel.mjs reads
-  // p9-open-sprint once its projects are in). Only in the app, where the switch is.
-  const nextChat = (window as { p9?: { nextChat?: (on: boolean) => Promise<unknown> } }).p9?.nextChat
-  const openSprint = nextChat && projectPage ? (lead: string) => {
-    localStorage.setItem("p9-open-sprint", JSON.stringify({ project: projectPage, lead }))
-    nextChat(false).catch(() => localStorage.removeItem("p9-open-sprint"))
-  } : undefined
   const runners = React.useCallback(() => (store as { runners?: () => Runners }).runners?.() ?? { agents: [], profiles: [] }, [store])
   // A phone has no Sprint View: a sprint's Start or Close ask goes in the box of the project's newest chat that is no
   // sprint's (a new one when it has none), as the old phone sheet did; sending it is the ask.
@@ -3112,7 +3082,6 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 addFile={addProjectFile}
                 removeFile={removeProjectFile}
                 skills={skillsApi}
-                onOpenSprint={openSprint}
                 onSprint={isPhone ? undefined : (lead, prep) => setSprintOpen({ lead, prep })}
                 onAskSprint={askSprint}
                 onScripts={isPhone ? undefined : (lead) => setSprintScripts({ project: projectPage, lead })}
@@ -3163,7 +3132,6 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 <p className="mt-1 text-[12.5px] text-muted-foreground">
                   This browser shows Chat and Bento. Switch back to Chat to keep working.
                 </p>
-                <OldScreen />
                 <Button
                   type="button"
                   variant="default"
@@ -3826,7 +3794,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setPage(null); setProjectPage(null) }} />
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
-        <SettingsWindow skills={skillsApi} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} back={<OldScreen />} at={settingsAt}
+        <SettingsWindow skills={skillsApi} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={runners}
           reloadProfiles={() => (store as { reloadProfiles?: () => unknown }).reloadProfiles?.()}

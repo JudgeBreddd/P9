@@ -7,7 +7,6 @@ contextBridge.exposeInMainWorld('p9', Object.freeze({
   telemetryTab: (show) => ipcRenderer.invoke('p9:telemetry-tab', show),
   anymouse: (note) => ipcRenderer.invoke('p9:anymouse', note),
   mission: (action, payload) => ipcRenderer.invoke('p9:mission', action, payload),
-  pickPicture: () => ipcRenderer.invoke('p9:pick-picture'),
   agentLogin: (...args) => ipcRenderer.invoke('p9:agent-login', ...args),
   workspaceChange: () => ipcRenderer.invoke('p9:workspace-change'),
   restartService: () => ipcRenderer.invoke('p9:restart-service'),
@@ -25,7 +24,6 @@ contextBridge.exposeInMainWorld('p9', Object.freeze({
   getSettings: () => ipcRenderer.invoke('p9:settings'),
   setSettings: (settings) => ipcRenderer.invoke('p9:settings', settings),
   ping: (on) => (on === undefined ? ipcRenderer.invoke('p9:ping') : ipcRenderer.invoke('p9:ping', on)),
-  nextChat: (on) => ipcRenderer.invoke('p9:next-chat', on),
   openDocs: (section) => ipcRenderer.invoke('p9:open-docs', ...(section === undefined ? [] : [section])),
   openUpdates: () => ipcRenderer.invoke('p9:open-updates'),
   whatsNew: () => ipcRenderer.invoke('p9:whats-new'),
@@ -65,7 +63,6 @@ contextBridge.exposeInMainWorld('p9', Object.freeze({
   remoteDeps: password => ipcRenderer.invoke('p9:remote-deps', password), // row 61 on a remote: the admin password for it
   adminInstall: (id, password) => ipcRenderer.invoke('p9:admin-install', id, password), // row 61: tmux or ssh here, with the admin password
   onServerUpdate: (callback) => { ipcRenderer.on('p9:server-update', (_event, update) => callback(update)); },
-  pickVault: () => ipcRenderer.invoke('p9:pick-vault'), // row 73: the Obsidian vault folder, through the native picker
   // A folder dropped on a chat: its path is read here, from the File the drop gave (a File the page made has none), and main
   // checks it is a folder. The page never names a path itself.
   droppedFolder: (file) => { let at = ''; try { at = webUtils.getPathForFile(file); } catch {} return ipcRenderer.invoke('p9:dropped-folder', at); },

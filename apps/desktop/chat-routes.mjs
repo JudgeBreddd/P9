@@ -187,10 +187,9 @@ export const chatRoutes = (AGENT_IDS) => {
     shot: ({ id: chat, shot, ...rest }) => uuid(chat) && !Object.keys(rest).length && typeof shot === 'string' && /^\d{1,15}\/\d{1,2}$/.test(shot) && ['GET', `/chat/${chat}/shots/${shot}`],
     lock: () => ['GET', '/agent-lock'],
     agents: (body) => !Object.keys(body).length && ['GET', '/agents'], // CAT-1e: the catalog the setup wizard reads
-    // The wizard's paths ride as plain text (the daemon parses them as settings.json would): GET /setup's plan for them, and
-    // "Create my starter files" with them; {} is the settings file's paths, or the starter set in an empty folder.
+    // The wizard's paths ride as plain text (the daemon parses them as settings.json would): GET /setup's plan for them;
+    // {} is the settings file's paths, or the starter set in an empty folder.
     setup: body => wizardPaths(body) && ['GET', '/setup' + (Object.keys(body).length ? '?' + new URLSearchParams(body) : '')],
-    starter: body => wizardPaths(body) && ['POST', '/setup/starter', body],
     missionFiles: body => !Object.keys(body).length && ['GET', '/setup/settings'],
     saveMissionFiles: body => settingsChange(body) && ['POST', '/setup/settings', body],
     setLock: body => ['POST', '/agent-lock', body],
