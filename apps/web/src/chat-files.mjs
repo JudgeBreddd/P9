@@ -65,7 +65,7 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, cre
     // (server shell-edits.mjs), so a folder outside git lists only the agent's edit calls. The page does not know which
     // folders are in git, so the line says it for both. A linked worktree or submodule (.git is a file) adds nothing yet:
     // following its pointer would take a path from the repo (#496).
-    // O12 piece 1: Create PR asks this chat's agent for one, with the list above. A live chat that takes messages (takes) only.
+    // Create PR asks this chat's agent for one, with the list above. A live chat that takes messages (takes) only.
     + (changes && files.length && s?.live && takes(s) ? '<div class="cf-pr"><button type="button" data-slot="button" data-variant="outline" data-size="sm" data-cf-pr title="Ask this chat\'s agent to commit these files on a new branch and open a pull request">Create PR</button></div>' : '')
     + (changes ? '<p class="muted sm cf-foot">Files changed through the shell are listed only when this chat\'s folder is in a normal git repository, not a linked worktree or submodule.</p>' : '');
   if (CF.html === html) return; // called on every chat change: the DOM is left alone when nothing in it changed

@@ -371,7 +371,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
           if (rows.length < 500) break;
           before = rows.at(-1).cursor - 1;
         }
-        // O249: only the newest slash-command list is used, and each is about 70 KB: a busy chat's
+        // Only the newest slash-command list is used, and each is about 70 KB: a busy chat's
         // tail carried ten of them, 0.7 MB of a launch read over a remote. The older ones in the span stay out.
         // The top-level kind only: a tool's input or output may hold the same words (parsed only for a row that does).
         const commands = (e) => { if (e.type !== 'update' || !e.data.includes(COMMANDS)) return false; try { return JSON.parse(e.data)?.sessionUpdate === 'available_commands_update'; } catch { return false; } };
