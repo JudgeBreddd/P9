@@ -18,7 +18,6 @@ const ALLOW = {
   'apps/server/setup-routes.mjs': 2,
   // Web: the sample view's two agents, the names shown until GET /agents answers, and Claude-only buttons (handoff, cache
   // timer); moving them to GET /agents costs startup bytes (CAT-2). Pets and the remote agents boxes read the catalog.
-
   // helpers.mjs: + the cache clock's Claude-only rule (cacheFrom), moved from chat-view so /next shares it.
   'apps/web/src/helpers.mjs': 2,
   // sprint-view-rules.mjs: a provider profile chat runs Claude (repickLists), shared by both Sprint pages.

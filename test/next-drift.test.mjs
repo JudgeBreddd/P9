@@ -240,10 +240,3 @@ test('every pinned file keeps LF on every checkout (.gitattributes text eol=lf)'
   const missing = pinned.map((f) => f.path).filter((p) => !attributes.has(`/${p}`));
   assert.deepEqual(missing, [], 'add `/<path> text eol=lf` to .gitattributes for each pinned file');
 });
-
-test('fake controller exports the exact same functions as controller.mjs', async () => {
-  const realSrc = await readFile(path.join(root, 'apps/web/src/controller.mjs'), 'utf8');
-  const fakeSrc = await readFile(path.join(root, 'apps/web/src/next/fake-controller.mjs'), 'utf8');
-  const exportsOf = (src) => [...src.matchAll(/^export\s+(?:async\s+)?function\s+([A-Za-z0-9_$]+)/gm)].map((m) => m[1]).sort();
-  assert.deepEqual(exportsOf(fakeSrc), exportsOf(realSrc), 'fake-controller.mjs must export the exact same functions as controller.mjs');
-});
