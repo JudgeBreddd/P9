@@ -6,14 +6,14 @@ import { desktopSocket } from '../apps/web/src/terminal-relay.mjs';
 
 function bridge() {
   let listener = null, answer = null;
-  const sent = [];
+  const sent = [], closed = [];
   const p9 = {
     onTerminal: (f) => { listener = f; },
     terminalOpen: () => new Promise((resolve) => { answer = resolve; }),
     terminalSend: (serial, frame) => sent.push([serial, frame]),
-    terminalClose: () => {},
+    terminalClose: (serial) => closed.push(serial),
   };
-  return { p9, sent, tell: (serial, m) => listener(serial, m), answer: (serial) => { answer(serial); return new Promise((r) => setImmediate(r)); } };
+  return { p9, sent, closed, tell: (serial, m) => listener(serial, m), answer: (serial) => { answer(serial); return new Promise((r) => setImmediate(r)); } };
 }
 
 test('Terminal relay: an open and a lease that arrive before the serial still open the socket, and keys go out', async () => {
@@ -32,7 +32,7 @@ test('Terminal relay: an open and a lease that arrive before the serial still op
   assert.deepEqual(b.sent, [[7, 'keys']]);
 });
 
-test('Terminal relay: a socket closed before the serial came back stays closed', async () => {
+test('Terminal relay: a socket closed before the serial came back stays closed, and main\'s side is closed when the serial comes', async () => {
   const b = bridge(), socket = desktopSocket(b.p9)('id');
   let opened = false;
   socket.onopen = () => { opened = true; };
@@ -41,4 +41,5 @@ test('Terminal relay: a socket closed before the serial came back stays closed',
   await b.answer(3);
   assert.equal(socket.readyState, 3);
   assert.equal(opened, false);
+  assert.deepEqual(b.closed, [3], 'main\'s side closed once its serial came');
 });
