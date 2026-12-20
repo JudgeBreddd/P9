@@ -16,11 +16,5 @@
     "name": "Shell: text starts on the first row after another client sized the same shell",
     "row": "O454",
     "since": "2026-12-19"
-  },
-  {
-    "file": "test/mission-cards.test.mjs",
-    "name": "M5 cards on /next Bento: the sandbox holds, the JSON arrives as data, a throw shows on the card, p9open needs a click and Fix starts a chat",
-    "row": "O467",
-    "since": "2026-12-20"
   }
 ]
