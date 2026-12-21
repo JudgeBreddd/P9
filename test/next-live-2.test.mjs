@@ -1681,7 +1681,7 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT jobs-form ' + (await page.screenshot()).toString('base64'));
   await jobs.getByRole('button', { name: 'Add', exact: true }).click();
   await jobs.getByText('No jobs yet.').waitFor();
-  const job = (await calls('jobs')).at(-1).job;
+  const job = (await calls('jobs')).filter((c) => c.job).at(-1).job;
   assert.deepEqual([job.text, job.every, job.start], ['Morning digest', 1440, { provider: 'claude', project: 'p1', mode: 'Free' }], JSON.stringify(job));
   assert.ok(Date.parse(job.at) > Date.now(), job.at);
   await page.evaluate(() => { window.JOBS = [{ id: 'j1', text: 'Morning digest', paused: false, nextRun: new Date(Date.now() + 3600000).toISOString(), everyMinutes: 1440, start: { provider: 'claude', project: 'p1', mode: 'Free' } }]; });

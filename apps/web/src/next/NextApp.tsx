@@ -48,7 +48,7 @@ import { AskCard } from "@/components/ui/ask-card"
 import { QuestionForm, QUEUED_HINT, type QuestionField } from "./question-form"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
-import { PictureView, type PictureAt } from "./picture-view"
+import type { PictureAt } from "./picture-view"
 import {
   Composer,
 } from "@/components/ui/composer"
@@ -153,6 +153,8 @@ import { SetupHost, firstStart, openSetup, setupStore } from "./setup-open"
 const MacroForm = lazy(() => import("./macro-form"))
 const ScheduleDialog = lazy(() => import("./schedule"))
 const Jobs = lazy(() => import("./jobs"))
+// The picture viewer: loaded the first time a picture is opened.
+const PictureView = lazy(() => import("./picture-view").then((m) => ({ default: m.PictureView })))
 const ScheduledSection = lazy(() => import("./schedule").then((m) => ({ default: m.ScheduledSection })))
 const SprintScripts = lazy(() => import("./sprint-scripts"))
 const SprintPage = lazy(() => import("./sprint-page"))
@@ -3968,7 +3970,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
           </DialogContent>
         </Dialog>
         {/* A picture full size, centred: a click anywhere or Esc closes it; arrows and swipes step through the chat's. */}
-        <PictureView at={picture} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} />
+        {picture && <React.Suspense fallback={null}><PictureView at={picture} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} /></React.Suspense>}
         {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}
         <Dialog open={!!artifact?.open && !artifact.pinned} onOpenChange={(open) => { if (!open) setArtifact((v) => v && { ...v, open: false, full: false }) }}>
           <DialogContent data-slot="artifact-view" data-full={artifact?.full || undefined} initialFocus={artifactTitle}
