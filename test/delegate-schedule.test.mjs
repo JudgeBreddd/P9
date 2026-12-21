@@ -377,6 +377,13 @@ test('O494: a scheduled job starts a new chat in its project, in its mode, at ea
   assert.deepEqual(left.map((x) => [x.text, x.paused, x.everyMinutes]), [['later', true, 1440]], 'a once job is still listed');
   assert.equal((await call(instance, '/jobs/' + later.id, 'DELETE')).status, 200);
   assert.deepEqual((await call(instance, '/jobs')).body.jobs, []);
+  // A once job that cannot run (its project is gone) stays listed, paused, with why, instead of leaving as if it ran.
+  const lost = (await call(instance, '/jobs', 'POST', { text: 'lost', at: soon(1), start: { provider: 'claude', project: '00000000-0000-4000-8000-000000000000' } })).body;
+  const kept = async () => (await call(instance, '/jobs')).body.jobs.find((x) => x.id === lost.id);
+  for (let i = 0; !/not sent/.test((await kept())?.last ?? '') && i < 300; i += 1) await pause(100);
+  const gone = await kept();
+  assert.deepEqual([gone?.paused, /^\S+ not sent: /.test(gone?.last ?? '')], [true, true], 'a once job that could not run left the list or is not paused: ' + JSON.stringify(gone));
+  assert.equal((await call(instance, '/jobs/' + lost.id, 'DELETE')).status, 200);
   // The cap names jobs, not a chat or an agent tool.
   for (let i = 0; i < 20; i++) assert.equal((await call(instance, '/jobs', 'POST', { text: 'n' + i, at: soon(3600), start: { provider: 'claude', project } })).status, 200);
   const full = await call(instance, '/jobs', 'POST', { text: 'one more', at: soon(3600), start: { provider: 'claude', project } });

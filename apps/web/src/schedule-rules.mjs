@@ -8,7 +8,9 @@ export const often = m => m % 1440 === 0 ? (m === 1440 ? 'every day' : `every ${
 // A datetime-local value for a time: the person's own clock, to the minute.
 export const local = t => { const d = new Date(t); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
 // A row's second line: its plan (or Paused), who set it, and whether it goes to another chat. chatId: the chat shown.
-export const schedMeta = (x, chatId) => [x.paused ? 'Paused' : x.everyMinutes ? `${often(x.everyMinutes)} · next ${when(x.nextRun)}` : `once · ${when(x.nextRun)}`,
+// plan: a row's repeat and next run; a paused once row keeps its time, so an edit to a new time shows it still needs Resume.
+export const plan = x => x.paused ? (x.everyMinutes ? 'Paused' : `Paused · once · ${when(x.nextRun)}`) : x.everyMinutes ? `${often(x.everyMinutes)} · next ${when(x.nextRun)}` : `once · ${when(x.nextRun)}`;
+export const schedMeta = (x, chatId) => [plan(x),
   x.by === 'agent' && 'set by its agent', x.start ? 'a new chat each time' : x.chat !== chatId && 'to another chat'].filter(Boolean).join(' · ');
 // The form's check and the body it saves. x: the schedule being edited (null: a new one); at: the datetime-local value.
 // A repeat edited from once (or back) is a new one: the daemon keeps a schedule's every unless told, so it is said here.
