@@ -19,5 +19,5 @@ export function schedBody({ x, text, repeat, every, at, start = null }) {
   const no = !text ? 'Write the prompt it sends.' : repeat ? (!Number.isInteger(n) || n < 1 || n > EVERY_MAX ? `Every: whole minutes, 1 to ${EVERY_MAX}.` : null)
     : !at || !(t > Date.now()) ? 'Pick a time still to come.' : null;
   if (no) return { no };
- return { schedule: { ...(x && { id: x.id }), text, ...((start || x?.start) && { start }), ...(repeat ? { every: n, ...(x && !was && { at: new Date(Date.now() + n * 60000).toISOString() }) } : { at: t.toISOString(), ...(x && was && { every: null }) }) } };
+  return { schedule: { ...(x && { id: x.id }), text, ...((start || x?.start) && { start }), ...(repeat ? { every: n, ...(x && !was && { at: new Date(Date.now() + n * 60000).toISOString() }) } : { at: t.toISOString(), ...(x && was && { every: null }) }) } };
 }

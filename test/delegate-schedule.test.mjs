@@ -324,6 +324,10 @@ test('O487: a scheduled prompt with start runs in a new chat, in the mode picked
   assert.equal((await call(instance, url, 'POST', { text: 'mode', at: soon(60), start: { provider: 'nope' } })).status, 400, 'an unknown agent was taken');
   const own = await a.tool('schedule_prompt', { text: 'wake', at: soon(3600) });
   assert.equal((await call(instance, url, 'POST', { id: own.id, by: 'agent', start: { provider: 'claude' } })).status, 400, 'the card gave the agent\'s schedule a start');
+  assert.equal((await a.tool('schedule_prompt', { text: 'x', at: soon(3600), start: { provider: 'claude' } })).error, 'request-refused', 'the agent set a start');
+  const later = await call(instance, url, 'POST', { text: 'later', at: soon(3600), start: { provider: 'claude' } });
+  assert.equal((await call(instance, url, 'POST', { id: later.body.id, start: null })).body.start ?? null, null, 'start: null did not go back to This chat');
+  await call(instance, url + '/' + later.body.id, 'DELETE');
   assert.equal((await call(instance, '/start-defaults', 'POST', { set: { claude: { mode: 'Auto' } } })).status, 200);
   const picked = await call(instance, url, 'POST', { text: 'mode', at: soon(2), start: { provider: 'claude', mode: 'Plan' } });
   assert.deepEqual(picked.body.start, { provider: 'claude', mode: 'Plan' }, JSON.stringify(picked.body));
