@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { daemonOffer, keptCheckout, keepText } from '../apps/desktop/use-installed.mjs';
+import { daemonOffer, keptCheckout, keepText, versionNote } from '../apps/desktop/use-installed.mjs';
 import * as offer from '../apps/desktop/use-installed.mjs';
 import { offerInstalled } from '../apps/desktop/installed-offer.mjs';
 
@@ -156,4 +156,15 @@ test('O135 offer, the window: Use the installed P9 moves the service and says ho
   const sick = await offerWorld(t, { answers: [0], health: async () => { throw new Error('down'); } }); await sick.run();
   assert.equal(sick.boxes.length, 1, 'no /health answer still asks');
   console.log('PASS O135 window: asked, kept, warned, moved and failed paths each run through installed-offer.mjs');
+});
+
+// A new daemon whose node cannot load a system library is never switched to, so the old one answers: the note names the
+// package, not a restart that would not move it.
+test('the version note names a missing library instead of the restart advice', () => {
+  assert.equal(versionNote('1.2.0', { version: '1.2.0' }, 'libatomic1'), null, 'the same version has no note');
+  assert.equal(versionNote('1.2.0', null, 'libatomic1'), null, 'no daemon, no note');
+  assert.deepEqual(versionNote('1.2.0', { version: '1.1.0', from: '/x' }, 'libatomic1'), ['Daemon 1.1.0, not 1.2.0: install libatomic1',
+    'This window is P9 1.2.0, but its background service stays on 1.1.0: the 1.2.0 daemon needs the system package libatomic1 (on Ubuntu: sudo apt install libatomic1). Install it, then open P9 again.']);
+  assert.deepEqual(versionNote('1.2.0', { version: '1.1.0', from: '/x' }, null), ['Daemon 1.1.0, not 1.2.0: /x',
+    'This window is P9 1.2.0, but its background service still runs 1.1.0 from /x. Updating P9 did not move it; start the service from the installed P9 to use 1.2.0.']);
 });
