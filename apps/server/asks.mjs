@@ -121,9 +121,11 @@ export function createAsks({ chat, now = () => Date.now() }) {
       return { status: delivered.status ?? 409, error: delivered.error };
     }
     db.prepare("UPDATE asks SET state = 'answered' WHERE id = ?").run(id);
-    // The answer's lines are the list: the ticked options (the Ask's Send), or the user's own words; None of these is none.
-    if (r.perms !== null) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-      .run('perms:' + r.perms, JSON.stringify(text.trim() === NONE ? [] : text.split('\n').map((l) => l.trim()).filter(Boolean)));
+    // The answer's lines replace the options the Ask offered: the ticked ones (the Ask's Send), or the user's own words;
+    // None of these is none of them. What the list had that the Ask could not offer (too long, or past the cap) stays.
+    if (r.perms !== null) { const offered = JSON.parse(r.options ?? '[]'), kept = perms(r.perms).filter((p) => !offered.includes(p));
+      db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+        .run('perms:' + r.perms, JSON.stringify([...new Set([...(text.trim() === NONE ? [] : text.split('\n').map((l) => l.trim()).filter(Boolean)), ...kept])])); }
     push(id); // the asker's own history ends answered too, archived or not
     if (delivered.opened) push(id, delivered.chat);
     return { ask: shown(get(id)), delivered };

@@ -90,6 +90,17 @@ test('Prime brief: the hands-off Ask goes once per worker, and a second answer r
   // ticked must be some of options.
   const w3 = await open(instance, p, { text: 'hello', title: 'W3' });
   assert.equal((await p.tool('hands_off', { chat: w3, options: ['A'], ticked: ['B'] })).error, 'request-refused');
+  // A typed answer too long for an option, and a list past the option cap, never lock the project out: the Ask offers
+  // what fits beside Prime's options, and the answer keeps what it could not offer.
+  const long = 'Run any command in the repo and push to any branch, '.repeat(4).trim();
+  const third = await p.tool('hands_off', { chat: w3, options: ['A1'] });
+  assert.ok((await call(instance, `/asks/${third.askId}/answer`, 'POST', { text: [long, 'A1', 'A2', 'A3', 'A4', 'A5', 'A6'].join('\n'), via: 'list' })).status < 300);
+  const w5 = await open(instance, p, { text: 'hello', title: 'W5' });
+  const fourth = await p.tool('hands_off', { chat: w5, options: ['New'] });
+  assert.ok(fourth.askId, JSON.stringify(fourth));
+  assert.deepEqual((await call(instance, '/asks?chat=' + p.conversation)).body.asks.find((a) => a.id === fourth.askId).options, ['A1', 'A2', 'A3', 'A4', 'A5', 'New']);
+  assert.ok((await call(instance, `/asks/${fourth.askId}/answer`, 'POST', { text: 'New', via: 'list' })).status < 300);
+  assert.deepEqual((await p.tool('hands_off', { chat: w5 })).perms, ['New', long, 'A6'], 'what the Ask could not offer is kept');
   console.log('PASS Prime brief: one hands-off Ask per worker; list ' + JSON.stringify(['Run tests', 'Push branches']) + ' replaced by ' + JSON.stringify(['Edit files']));
 });
 

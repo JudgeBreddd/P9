@@ -512,11 +512,13 @@ export function createDelegate({ chat, allowed, usage }) {
     // reads a goal only from a prompt's first block, and works on it until it finds it met. Other agents get the brief only.
     const goal = prime && GOALS[PROFILE.test(provider) ? PROFILE_AGENT : provider] && (typeof args.goal === 'string' && args.goal.trim() ? args.goal : args.item ?? args.text.split('\n').find((l) => l.trim()) ?? '').trim().slice(0, 500);
     const brief = args.item ? `Item: ${args.item}\nDone means: ${args.done_means}\nChecks:\n${args.checks.map((c) => '- ' + c).join('\n')}\n\n${args.text}` : args.text;
-    if (goal) briefing.add(made.conversation);
+    // The /goal goes when the brief turn ends (chat.settled, below), however long that takes; open_chat does not wait.
+    if (goal) briefing.set(made.conversation, { goal, caller });
     const sent = await chat.prompt(made.conversation, { text: goal ? GOAL_BRIEF + brief : brief, mode: picked.mode, ...(model && { model }), ...(effort && effortId && { config: { [effortId]: effort } }) }, undefined, caller);
-    if (sent.status !== 202) return void briefing.delete(made.conversation) ?? { error: sent.error ?? 'chat-not-sendable', chat: made.conversation, detail: 'The chat was made, but the message was not sent; send_chat can try again.' };
-    const aimed = goal ? await turnEnd(made.conversation).then(() => chat.command(made.conversation, '/goal ' + goal, caller)) : null;
-    if (aimed && aimed.status !== 202) return { error: aimed.error ?? 'chat-not-sendable', chat: made.conversation, detail: 'The brief was sent, but its /goal was not; send_chat can send "/goal <goal>".' };
+    if (sent.status !== 202) {
+      briefing.delete(made.conversation);
+      return { error: sent.error ?? 'chat-not-sendable', chat: made.conversation, detail: 'The chat was made, but the message was not sent; send_chat can try again.' };
+    }
     return { chat: made.conversation, title, provider, worker: at + 1, mode: picked.mode, folder: await chat.startFolder(made.conversation), ...(sprint && { sprint }) };
   }
 
@@ -1644,7 +1646,7 @@ export function createDelegate({ chat, allowed, usage }) {
   // settled hook), so a cancelled second turn drops the held line. A turn answering ask_chat takes none: the held line
   // keeps its own text (read at the end, not 3 s later) and goes, and only a prompted turn still running at 3 s drops it.
   const endGen = new Map(); // chat -> number of its latest end
-  const briefing = new Set(); // Prime workers whose brief turn is still to end (openChat): that end is not reported
+  const briefing = new Map(); // Prime worker -> { goal, caller } while its brief turn runs (openChat): that end sends the /goal
   // O84: a worker that starts waiting on an approval or a question tells its parent at once (O197: by default a message that
   // starts its turn; a note when Settings > Notices says so), with
   // what answer_chat needs, unless the parent is already in wait_chat on it (that returns the same waiting).
@@ -1665,7 +1667,14 @@ export function createDelegate({ chat, allowed, usage }) {
     if (prime && chat.prime?.(prime) && chat.info(id)?.archived && chat.ledger(prime).workers[id]?.open === true) chat.ledger(prime, (l) => Object.assign(l.workers[id], { open: false, at: Date.now() })); });
   chat.settled((id, ok, how) => { const lead = chat.laneOf(id); if (lead) return void laneEnded(lead, id);
     if (chat.prime?.(id)) chat.planBar(id);
-    if (briefing.delete(id)) return; // a Prime worker's brief, answered "ok": its /goal turn is the work, and its end is reported
+    // A Prime worker's brief, answered "ok": its /goal goes now, alone, and that turn's end is the one reported. A brief
+    // turn that failed is reported like any other end, and gets no /goal.
+    const aim = briefing.get(id);
+    if (aim) { briefing.delete(id);
+      if (ok) return void turnEnd(id).then(() => chat.command(id, '/goal ' + aim.goal, aim.caller)).then((r) => {
+        const child = chat.info(id);
+        if (r.status !== 202 && child && !child.archived && up(aim.caller)) notify(aim.caller, 'ended', `[p9] ${child.title} read its brief, but its /goal was not sent (${r.error ?? r.status}), so it has no goal: archive_chat it and open_chat again.`, id);
+      }).catch(() => {}); }
     const at = chat.info(id)?.parent, waited = Boolean(at && waiting.has(at + ':' + id)), live = Boolean(at && up(at)), gen = (endGen.get(id) ?? 0) + 1; endGen.set(id, gen);
     // O188 FIX1 (Reviewer): the activity count is read at the end, not after the hold, so a tool the worker starts inside the hold still cancels the wake.
     const acts = chat.acts(id);
@@ -1783,9 +1792,14 @@ export function createDelegate({ chat, allowed, usage }) {
     if (args.options === undefined) return list;
     const asked = chat.db.prepare('SELECT value FROM prefs WHERE key = ?').get('handsoff:' + args.chat)?.value;
     if (asked) return { error: 'already-asked', askId: asked, detail: 'You asked once for this worker; P9 does not ask again. Its project\'s list is perms.', ...list };
-    // What the list already has is offered again, ticked, so an answer never drops it unseen.
-    const made = userAsks.ask(caller, { question: `What does ${w.title} need to be hands-off? Tick all or some.`, options: [...new Set([...list.perms, ...args.options])], ticked: [...new Set([...list.perms, ...(args.ticked ?? [])])],
-      why: 'Asked once for this worker. What you tick becomes the permissions list of its project, replacing the one before.' }, key);
+    // What the list already has is offered again, ticked, as far as it fits beside Prime's options (each at most OPTION_MAX,
+    // OPTIONS_MAX in all); what does not fit is not offered, and the answer keeps it (asks.mjs answer).
+    const mine = new Set(Array.isArray(args.options) ? args.options : []);
+    let room = OPTIONS_MAX - mine.size;
+    const offered = list.perms.filter((p) => mine.has(p) || (p.length <= OPTION_MAX && room-- > 0));
+    const made = userAsks.ask(caller, { question: `What does ${w.title} need to be hands-off? Tick all or some.`, options: Array.isArray(args.options) ? [...new Set([...offered, ...args.options])] : args.options,
+      ticked: [...new Set([...offered, ...(args.ticked ?? [])])],
+      why: 'Asked once for this worker. What you tick replaces these options in the permissions list of its project.' }, key);
     if (made.error) return made;
     chat.db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('handsoff:' + args.chat, made.askId);
     return { ...made, ...list };
