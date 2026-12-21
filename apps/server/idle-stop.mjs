@@ -71,8 +71,7 @@ export const STOP_MINUTES = [0, 61, 120, 240, 1440]; // 0: never. The choices Se
 // most that many stop, least recently used first. Every other rule above still holds. list: the chat list the caller already read.
 export const RECENT = 10 * 60_000; // a chat used this recently is one the user is reading: memory pressure never stops it
 // job(id): a job left running in that chat's scope; a test passes its own.
-const slice = () => findCgroup().slice;
-const scopeJobOf = (chat) => { let dir; return (id) => { const unit = chat.scopeOf?.(id); if (!unit) return false; dir ??= slice() ?? ''; return !!dir && scopeJob(path.join(dir, unit + '.scope')) != null; }; };
+export const scopeJobOf = (chat, slice = () => findCgroup().slice, proc = '/proc') => { let dir; return (id) => { const unit = chat.scopeOf?.(id); if (!unit) return false; dir ??= slice() ?? ''; return !!dir && scopeJob(path.join(dir, unit + '.scope'), proc) != null; }; };
 export function idleStop({ chat, db, now = Date.now(), only, oldest, list, job = scopeJobOf(chat) }) {
   const minutes = oldest ? 0 : chat.stopAfter();
   const ids = chat.idleLive();

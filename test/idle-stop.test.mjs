@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { start, call, pause, events, rows, agent } from './delegate-helpers.mjs';
 import { daemon, restart, root } from './helpers.mjs';
 import { scopeJob } from '../apps/server/process-tree.mjs';
-import { idleStop } from '../apps/server/idle-stop.mjs';
+import { idleStop, scopeJobOf } from '../apps/server/idle-stop.mjs';
 
 test('#646: a save stops the running chats idle past the set minutes, quietly, workers on their own clock, and leaves the ones in use, waiting, with a background task or a running sprint worker; a message resumes one', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
@@ -374,6 +374,13 @@ test('idle stop: a job the agent left running in its scope keeps the chat runnin
   assert.equal(scopeJob(scope, proc), null);
   assert.equal(scopeJob(path.join(dir, 'gone.scope'), proc), null);
 
+  // scopeJobOf finds the chat's scope folder under the slice: <slice>/<unit>.scope.
+  write({ 100: ['claude', 'S', 7, 500], 205: ['vite', 'S', 7, 900] });
+  const jobOf = scopeJobOf({ scopeOf: (id) => ({ x: 'p9-chat-x', z: 'p9-chat-z' })[id] }, () => dir, proc);
+  assert.equal(jobOf('x'), true, 'the job in <slice>/p9-chat-x.scope');
+  assert.equal(jobOf('y'), false, 'a chat with no scope of its own');
+  assert.equal(jobOf('z'), false, 'a scope folder that is gone');
+
   // idleStop skips a chat with a job and stops the other.
   const old = Date.now() - 3 * 3600_000, stopped = [];
   const chat = { stopAfter: () => 61, idleLive: () => ['a', 'b'], list: () => [{ id: 'a', provider: 'codex', used: old }, { id: 'b', provider: 'codex', used: old }],
@@ -381,5 +388,8 @@ test('idle stop: a job the agent left running in its scope keeps the chat runnin
   const db = { prepare: () => ({ get: () => undefined, all: () => [] }) };
   assert.deepEqual(idleStop({ chat, db, job: (id) => id === 'b' }), ['a']);
   assert.deepEqual(stopped, ['a']);
+  // The memory guard's path (oldest) skips a held chat too; server.mjs passes job: () => false at the limit.
+  assert.deepEqual(idleStop({ chat, db, oldest: 1, job: (id) => id === 'a' }), ['b']);
+  assert.deepEqual(idleStop({ chat, db, oldest: 1, job: () => false }), ['a']);
   console.log('PASS idle stop: a nohup job in the scope held its chat; the agent, its MCP server and a zombie did not');
 });
