@@ -597,42 +597,29 @@ test('Delegate: chats in one project read and message each other but stop only t
   console.log('PASS Delegate scope: project chats read and sent, stop and answer kept to the starter, a chat outside saw nothing');
 });
 
-test('I3: send_chat moves a worker its caller started to another model or effort from its next turn, only to what a Settings > Delegation row starts; never mid-turn, never from another chat, never with a note', { timeout: 180000 }, async (t) => {
+test('I3: send_chat moves a worker its caller started to another model or effort from its next turn (no Settings rows bound it); never mid-turn, never from another chat, never with a note', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
   const a = await agent(t, instance, { project }), b = await agent(t, instance, { project });
-  // Row 1 is left on the parent's (default, medium), row 2 starts opus on high.
-  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent', max: 5, workers: five(ROW, { agent: 'claude', model: 'opus', effort: 'high' }) })).status, 200);
   const made = await a.tool('open_chat', { text: 'config', title: 'Kid' });
   assert.match((await a.done(made.chat)).last, /^config:model=default,effort=medium,/);
   const sent = async () => (await events(instance, made.chat)).filter((e) => e.type === 'user').length;
   const before = await sent();
   const no = async (args, error, field) => { const r = await a.tool('send_chat', { chat: made.chat, text: 'config', ...args }); assert.deepEqual([r.error, r.field], [error, field], JSON.stringify(r)); return r; };
-  // Refused by field, in words the agent can act on; nothing reaches the worker.
-  assert.match((await no({ model: 'haiku' }, 'delegation-refused', 'model')).detail, /^model "haiku" is not one the user allows for this worker: no Settings > Delegation row starts it\. Allowed model: default, opus\.$/);
-  // One field alone is checked as the pair it makes with the other, as it runs now: default/high and opus/medium, no row's.
-  await no({ effort: 'high' }, 'delegation-refused', 'effort');
-  assert.match((await no({ model: 'opus' }, 'delegation-refused', 'effort')).detail, /^effort "medium" \(what it runs on now\) is not one .* with model "opus"\. Allowed effort: high\.$/);
-  assert.match((await no({ effort: 'low' }, 'delegation-refused', 'effort')).detail, /with model "default"\. Allowed effort: medium\.$/);
-  assert.match((await no({ model: 'opus', effort: 'medium' }, 'delegation-refused', 'effort')).detail, /starts it with model "opus"\. Allowed effort: high\.$/);
   assert.match((await no({ model: 'opus', when: 'note' }, 'request-refused')).detail, /never a note/);
   assert.match((await no({ model: '' }, 'request-refused')).detail, /1 to 200 characters/);
   // Another chat of the project reaches the worker, but only its starter changes what it runs on.
   const other = await b.tool('send_chat', { chat: made.chat, text: 'config', model: 'opus' });
   assert.deepEqual([other.error, other.detail], ['request-refused', 'Only the chat that started a worker can change its model or effort.'], JSON.stringify(other));
-  // A refused model changes nothing else the same message asked for: the worker keeps its key.
-  await no({ key: 'builder', model: 'haiku' }, 'delegation-refused', 'model');
-  assert.equal((await rows(instance)).find((r) => r.id === made.chat).key ?? null, null, 'a refused message re-keyed the worker');
   assert.equal(await sent(), before, 'a refused change sent the message');
-  // What a row starts: the message's own turn runs on it, and the next turns stay on it.
+  // With no Settings rows, any model and effort the agent lists: the message's own turn runs on it, the next turns stay on it.
   assert.equal((await a.tool('send_chat', { chat: made.chat, text: 'config', model: 'opus', effort: 'high' })).sent, 'started a turn');
   assert.match((await a.done(made.chat)).last, /^config:model=opus,effort=high,/, 'the new model and effort did not reach the next turn');
-  // On opus/high now: effort medium alone would be opus/medium, and model default alone default/high. Both refused.
-  assert.match((await no({ effort: 'medium' }, 'delegation-refused', 'effort')).detail, /^effort "medium" is not one .* with model "opus"\. Allowed effort: high\.$/);
-  await no({ model: 'default' }, 'delegation-refused', 'effort');
+  assert.equal((await a.tool('send_chat', { chat: made.chat, text: 'config', effort: 'low' })).sent, 'started a turn');
+  assert.match((await a.done(made.chat)).last, /^config:model=opus,effort=low,/, 'one field alone changed the other');
   assert.equal((await a.tool('send_chat', { chat: made.chat, text: 'config' })).sent, 'started a turn');
-  assert.match((await a.done(made.chat)).last, /^config:model=opus,effort=high,/, 'the worker went back to its row');
+  assert.match((await a.done(made.chat)).last, /^config:model=opus,effort=low,/, 'the worker did not keep its new pair');
   // A running turn keeps its model: refused, and the turn is not changed.
   await a.tool('send_chat', { chat: made.chat, text: 'slow' });
   await until(instance, (event) => event.conversation === made.chat && event.data?.content?.text === 'working');
@@ -643,15 +630,13 @@ test('I3: send_chat moves a worker its caller started to another model or effort
   // A stopped worker starts again on what the message names.
   await call(instance, `/chat/${made.chat}/stop`, 'POST', {});
   assert.equal((await a.tool('wait_chat', { chat: made.chat })).state, 'stopped');
-  // Stopped, the pair is checked against what it last ran on (opus/high): effort medium alone is still refused.
-  await no({ effort: 'medium' }, 'delegation-refused', 'effort');
   const back = await a.tool('send_chat', { chat: made.chat, text: 'config', model: 'default', effort: 'medium' });
   assert.equal(back.sent, 'started a turn', JSON.stringify(back));
   assert.match((await a.done(made.chat)).last, /^config:model=default,effort=medium,/, 'a stopped worker did not start on the new model');
-  console.log('PASS I3 send_chat model and effort: refused by field, by another chat, mid-turn and with a note; applied from the next turn, kept after; a stopped worker restarts on it');
+  console.log('PASS I3 send_chat model and effort: refused from another chat, mid-turn and with a note; any pair applied from the next turn, kept after; a stopped worker restarts on it');
 });
 
-test('Delegate: a provider-profile chat\'s worker stays on that profile and its parent\'s model; another model is refused unless a Settings row allows it', { timeout: 120000 }, async (t) => {
+test('Delegate: a provider-profile chat\'s worker stays on that profile and its parent\'s model; another model the profile lists may be named', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const KEY = 'sk-profile-test-0f3a9c71d2e84b56'; // the made-up key profiles.test.mjs uses; no service knows it
@@ -668,11 +653,11 @@ test('Delegate: a provider-profile chat\'s worker stays on that profile and its 
     return [line.what, line.model, line.baseUrl, line.keyHash, line.keyOutside];
   };
   assert.deepEqual(await started({}), ['new', 'glm-5.3', 'https://models.example.test/api', hash, false]);
-  assert.deepEqual(await started({ model: 'glm-5.3' }), ['new', 'glm-5.3', 'https://models.example.test/api', hash, false], 'the model its row allows (the parent\'s) did not open');
-  // Every row is left on "the parent's": another model the profile lists is still not one the user allowed.
-  assert.equal(await started({ model: 'kimi-k3:cloud' }), 'delegation-refused', 'a model no Settings row allows was started');
+  assert.deepEqual(await started({ model: 'glm-5.3' }), ['new', 'glm-5.3', 'https://models.example.test/api', hash, false], 'the parent\'s model did not open');
+  // No Settings rows: another model the profile lists may be named.
+  assert.deepEqual(await started({ model: 'kimi-k3:cloud' }), ['new', 'kimi-k3:cloud', 'https://models.example.test/api', hash, false], 'a model the profile lists was refused');
   assert.equal(typeof await started({ model: 'opus' }), 'string', 'a model the profile does not list was started');
-  assert.equal((await rows(instance)).length, 3);
+  assert.equal((await rows(instance)).length, 4);
   // I3: a profile chat keeps the model it started on: send_chat refuses another one by field.
   const kid = (await rows(instance)).find((r) => r.parent === a.conversation).id;
   const moved = await a.tool('send_chat', { chat: kid, text: 'hello', model: 'kimi-k3:cloud' });
@@ -688,10 +673,10 @@ test('Delegate: a provider-profile chat\'s worker stays on that profile and its 
   // The id it gave names the profile in open_chat: the row that starts on it opens; a profile no row starts, and a word that is no provider, do not.
   assert.deepEqual(await started({ provider: 'profile:' + profile.id }), ['new', 'glm-5.3', 'https://models.example.test/api', hash, false], 'profile:<id> from list_providers did not open the row on that profile');
   const none = await a.tool('open_chat', { text: 'hello', provider: 'profile:no-such-profile' });
-  assert.deepEqual([none.error, none.field], ['delegation-refused', 'provider'], JSON.stringify(none));
-  assert.match(none.detail, new RegExp('Allowed provider: profile:' + profile.id + '\\.'), none.detail);
+  assert.deepEqual([none.error, none.field], ['provider-refused', 'provider'], JSON.stringify(none));
+  assert.match(none.detail, /^profile:no-such-profile: no provider profile by that id \(list_providers\)\.$/, none.detail);
   assert.equal((await a.tool('open_chat', { text: 'hello', provider: 'profile:' })).error, 'request-refused');
-  assert.equal((await rows(instance)).length, 4);
+  assert.equal((await rows(instance)).length, 5);
   // Review 695 r3 #2: the approval quotes the profile's name (right-to-left letters here) and the mode, each on its own.
   await call(instance, '/file-protection', 'POST', { on: true });
   const at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;

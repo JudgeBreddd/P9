@@ -221,17 +221,13 @@ export function setupRoutes(outer) {
     outer.ledger.db.prepare("INSERT INTO prefs (key, value) VALUES ('telemetry-tab', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(body.show ? 'on' : 'off');
     return c.json({ show: outer.telemetryTab() });
   });
-  // Settings > Delegation, on the desktop and a paired phone: who may start workers and what each one runs on
-  // (max: how many rows are set).
+  // Chat settings, Who may start workers, on the desktop and a paired phone.
   outer.api.get('/delegation', (c) => c.json(outer.chat.delegation()));
   outer.api.post('/delegation', async (c) => {
-    const body = await outer.json(c), str = (x) => typeof x === 'string' && x.length <= 200;
-    const one = (x) => x && typeof x === 'object' && Object.keys(x).sort().join() === 'agent,effort,model' && str(x.model) && str(x.effort)
-      && (['', ...AGENTS].includes(x.agent) || (typeof x.agent === 'string' && /^profile:[\w-]{1,80}$/.test(x.agent)));
-    // O226: setup is still taken from an older window (and never read), so its save is not refused.
-    if (!body || typeof body !== 'object' || !['max,start,workers', 'max,setup,start,workers'].includes(Object.keys(body).sort().join()) || (body.setup !== undefined && (typeof body.setup !== 'string' || body.setup.length > 2000)) || !['off', 'ask', 'agent'].includes(body.start)
-        || !Number.isInteger(body.max) || body.max < 1 || body.max > 20 || !Array.isArray(body.workers) || body.workers.length > 20 || !body.workers.every(one)) return c.json({ error: 'request-refused' }, 400);
-    return c.json(outer.chat.setDelegation(body));
+    // An older window's save still sends max, workers and setup: taken, and only start is kept (no rows are read).
+    const body = await outer.json(c);
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => !['start', 'max', 'workers', 'setup'].includes(k)) || !['off', 'ask', 'agent'].includes(body.start)) return c.json({ error: 'request-refused' }, 400);
+    return c.json(outer.chat.setDelegation({ start: body.start }));
   });
   // Desktop only, Settings > New chats start in (O133): each agent's Default model and Default effort; O137: and Default mode
   // ('' clears it; else one of that agent's own mode names), which a worker started under Unrestricted starts in.

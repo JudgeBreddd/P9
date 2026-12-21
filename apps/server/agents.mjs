@@ -73,6 +73,9 @@ export const AUTO = each((a) => a.auto);
 // The front chat's name (CAPCOM-PLAN phase 8), the one place it is written: every prompt, tool text, refusal and the
 // /front route that says it reads this, and the window shows what /front answers.
 export const FRONT_NAME = 'Capcom';
+// The provider rule, in the front chat's prompt and on every back-lane event (an agent that takes no system prompt, or one
+// that compacted, still has it in front of it).
+export const PROVIDER_RULE = FRONT_NAME + ' provider rule: name each worker\'s provider by its room left (plan_usage) and the task\'s size. A quick task can run on a plan with little left; a long one needs much more. Any signed-in provider may be named; one signed out or at 0% left is refused.';
 export const GOALS = each((a) => a.goals === true); // keeps a /goal until it finds it met (the front chat's workers, delegate.mjs)
 export const API_PRICED = each((a) => a.usage.apiPrice === true);
 export const LOGIN = each((a) => Object.freeze([...a.login.args]));

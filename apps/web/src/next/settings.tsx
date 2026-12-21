@@ -23,6 +23,7 @@ import { applyTheme } from "./look"
 const ChatFocusPage = lazy(() => import("./settings-chat"))
 const PhoneAsks = lazy(() => import("./settings-chat").then((m) => ({ default: m.Asks })))
 const PhoneFront = lazy(() => import("./settings-chat").then((m) => ({ default: m.Front })))
+const PhoneWorkers = lazy(() => import("./settings-chat").then((m) => ({ default: m.Workers })))
 const GitPage = lazy(() => import("./settings-git"))
 const RemotePage = lazy(() => import("./settings-remote"))
 const Skills = lazy(() => import("./project-skills"))
@@ -30,8 +31,7 @@ const Profiles = lazy(() => import("./settings-profiles"))
 const Pets = lazy(() => import("./pets").then((m) => ({ default: m.PetsGroup })))
 const BentoPage = lazy(() => import("./settings-bento"))
 const Sessions = lazy(() => import("./session-controls"))
-const Delegation = lazy(() => import("./settings-delegation"))
-const Sprints = lazy(() => import("./settings-delegation").then((m) => ({ default: m.Sprints })))
+const Sprints = lazy(() => import("./settings-delegation"))
 // Mission Control's page is Bento's on /next (Bento replaces Mission): its switch and its files.
 export const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Bento", "Remote Connect"] as const
 // Settings opened at one row (a send limit): its page, then that row focused (a new object for each ask).
@@ -180,12 +180,12 @@ function General({ follow, runners, close, stop, show, updates }: { follow: (on:
         <Box title="Show Tokens and Cost in Usage" on={tab.on} busy={tab.busy} change={usageTabs}
           note={tab.failed ? "P9 did not answer; try again in a moment." : "Off: Usage shows Limits alone, here and on the phone. P9 still records every turn."} />
       )}
-      <React.Suspense fallback={null}><Delegation runners={runners} /><Sprints /></React.Suspense>
+      <React.Suspense fallback={null}><Sprints /></React.Suspense>
       {/* Only a window that keeps pets (a phone has none, as on the old phone page). */}
       {s && p9()?.listPets && <React.Suspense fallback={null}><Pets runners={runners} /></React.Suspense>}
       <Security follow={follow} />
-      {/* A phone shows General alone, so the Asks and front-chat switches from Chat Focus show here too. */}
-      {onPhone() && <React.Suspense fallback={null}><PhoneAsks /><PhoneFront /></React.Suspense>}
+      {/* A phone shows General alone, so Asks, Who may start workers and the front-chat switch from Chat Focus show here too. */}
+      {onPhone() && <React.Suspense fallback={null}><PhoneAsks /><PhoneWorkers /><PhoneFront /></React.Suspense>}
       <Privacy />
       <React.Suspense fallback={null}><Sessions stop={stop} show={show} /></React.Suspense>
       <Maintenance show={updates} />

@@ -1,13 +1,8 @@
-// Settings > Delegation, Sprints, Notices and Chats: the words /next shows (next/settings.tsx).
+// Chat settings' Who may start workers, Settings > General's Sprints, Notices and Chats: the words /next shows.
 // The settings themselves are the daemon's (GET and POST /delegation); Sprints is text only.
 export const DELEGATION = {
-  info: 'Delegate: your agent starts worker chats to help with the job in front of it.',
-  what: 'Delegate is for everyday work. While your agent builds something, it can start a few workers to take parts of it: on the same agent, or on any agent or provider profile set up in P9. Each worker is an ordinary chat, listed in the sidebar under the chat that started it; you can open it, read what it is doing and send it a message. A worker never runs in a wider mode than the chat that started it, and its approvals and questions also show in that chat, so you answer them from one place. The agent decides what each worker does. There is no plan, no fixed roles and no review step unless the agent sets one up.',
   who: "Off: agents cannot start workers. Ask me first: P9 asks you in the chat before a chat's first worker. Agent decides: no question beyond the mode's own.",
   starts: [['off', 'Off'], ['ask', 'Ask me first'], ['agent', 'Agent decides']],
-  rows: "Each worker runs on a row below: a chat's first worker on Worker 1, the next on Worker 2. A row is free again when its worker is stopped. A row left empty, and any worker past the last row, runs on the parent chat's agent. A chat may have up to 20 workers running.",
-  roles: 'Worker 1, Worker 2 and on are for Delegate. A sprint sets each of its chats\' agent, model and effort in its own roles.',
-  empty: name => 'Start one ' + name + ' chat first: its models and efforts are listed here after that.',
   notSaved: 'Not saved: P9 did not take it. Try again in a moment.',
 };
 export const SPRINTS = {
