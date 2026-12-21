@@ -1306,6 +1306,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     schedules: id => sure(call('schedules', { id })),
     saveSchedule: (id, schedule) => sure(call('saveSchedule', { id, schedule })),
     removeSchedule: (id, schedule, by) => sure(call('removeSchedule', { id, schedule, by })),
+    // The sidebar's Scheduled jobs (next/jobs.tsx): none lists them, an id removes one, fields save one; no answer reads as daemon-unavailable.
+    jobs: (job) => sure(call('jobs', { job })),
     gitPr() { const s = chats.get(active); if (s?.loaded) card.gitPr(s); },
     viewPr() { const s = chats.get(active); return s?.loaded ? card.viewPr(s) : Promise.resolve({ why: 'Open a chat first.' }); },
     // want: 'run' (the row) or 'stop' (its Stop button); a row clicked as its run starts does not stop it. A run whose

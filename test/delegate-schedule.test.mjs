@@ -1,5 +1,6 @@
 // O140: prompts the daemon sends at a time (schedule_prompt, list_schedules, remove_schedule). Split from
 // delegate.test.mjs by O195, so neither file nears CI's per-file limit; the setup is delegate-helpers.mjs.
+import { projectRoutes } from '../apps/desktop/project-routes.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -345,4 +346,45 @@ test('O487: a scheduled prompt with start runs in a new chat, in the mode picked
   assert.equal(typed.data.text, 'mode'); assert.notEqual(typed.data.from, 'p9');
   assert.deepEqual((await call(instance, url)).body.schedules.map((x) => x.text), ['wake'], 'a sent once prompt is still listed');
   console.log('PASS O487: each run made its own chat, titled "mode", in Plan (picked) and Auto (New chats start in)');
+});
+
+// A scheduled job (the sidebar's Scheduled jobs) is set in no chat: each run starts a new chat in its project, on the agent
+// and mode it was set up with; a model the agent does not offer falls back to Settings' default, as New chat does.
+test('O494: a scheduled job starts a new chat in its project, in its mode, at each run', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const project = (await call(instance, '/projects', 'POST', { name: 'Jobs', work: { kind: 'new', parent: '', name: 'jobs' } })).body.project.id;
+  const soon = (s) => new Date(Date.now() + s * 1000).toISOString();
+  for (const bad of [{ text: 'job', at: soon(60) }, { text: 'job', at: soon(60), start: { provider: 'claude', mode: 'Nope' } },
+    { text: 'job', at: soon(60), start: { provider: 'claude', colour: 'red' } }, { text: 'job', at: soon(60), start: { provider: 'claude', model: 7 } }, { text: 'job', at: soon(60), chat: 'x', start: { provider: 'claude' } }])
+    assert.equal((await call(instance, '/jobs', 'POST', bad)).status, 400, JSON.stringify(bad));
+  const made = await call(instance, '/jobs', 'POST', { text: 'job run\nmore', at: soon(2), start: { provider: 'claude', mode: 'Plan', model: 'not-offered', effort: 'max', project } });
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  assert.deepEqual(made.body.start, { provider: 'claude', mode: 'Plan', model: 'not-offered', effort: 'max', project });
+  const later = (await call(instance, '/jobs', 'POST', { text: 'later', at: soon(3600), every: 1440, start: { provider: 'claude', project } })).body;
+  assert.equal((await call(instance, '/jobs', 'POST', { id: later.id, paused: true })).body.paused, true, 'a job was not paused by id alone');
+  const runs = async () => (await call(instance, '/chat/events?after=0')).body.events.filter((e) => e.type === 'user' && e.data.text === 'job run\nmore');
+  for (let i = 0; !(await runs()).length && i < 300; i += 1) await pause(100);
+  const [run] = await runs();
+  assert.ok(run, 'the job did not run');
+  const row = (await call(instance, '/chat')).body.conversations.find((c) => c.id === run.conversation);
+  assert.deepEqual([row.title, row.project, row.parent ?? null], ['job run', project, null], JSON.stringify(row));
+  assert.notEqual(run.data.from, 'p9');
+  const mode = async () => (await call(instance, '/chat/events?after=0')).body.events.find((e) => e.conversation === run.conversation && e.type === 'mode');
+  for (let i = 0; !(await mode()) && i < 300; i += 1) await pause(100);
+  assert.equal((await mode())?.data.name, 'Plan');
+  const left = (await call(instance, '/jobs')).body.jobs;
+  assert.deepEqual(left.map((x) => [x.text, x.paused, x.everyMinutes]), [['later', true, 1440]], 'a once job is still listed');
+  assert.equal((await call(instance, '/jobs/' + later.id, 'DELETE')).status, 200);
+  assert.deepEqual((await call(instance, '/jobs')).body.jobs, []);
+  // The cap names jobs, not a chat or an agent tool.
+  for (let i = 0; i < 20; i++) assert.equal((await call(instance, '/jobs', 'POST', { text: 'n' + i, at: soon(3600), start: { provider: 'claude', project } })).status, 200);
+  const full = await call(instance, '/jobs', 'POST', { text: 'one more', at: soon(3600), start: { provider: 'claude', project } });
+  assert.match(full.body.detail, /^At most 20 jobs: remove one first\.$/, JSON.stringify(full.body));
+  // The desktop window's routes for the popover's one store call: what the store sends each reaches only its route.
+  const routes = projectRoutes((v) => /^[0-9a-f-]{36}$/.test(v ?? ''));
+  assert.deepEqual([routes.jobs({ job: undefined }), routes.jobs({ job: { text: 'x' } }), routes.jobs({ job: later.id })],
+    [['GET', '/jobs'], ['POST', '/jobs', { text: 'x' }], ['DELETE', '/jobs/' + later.id]]);
+  assert.deepEqual([routes.jobs({ job: 'x' }), routes.jobs({ job: '../x' }), routes.jobs({ job: [] }), routes.jobs({ job: {}, id: 'x' })], [false, false, false, false]);
+  console.log('PASS O494: the job ran once in a new chat in its project, titled "job run", in Plan');
 });

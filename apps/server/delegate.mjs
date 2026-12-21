@@ -1117,8 +1117,10 @@ export function createDelegate({ chat, allowed, usage }) {
   // O141 review 5: a one-shot due while its sprint is being closed waits in place (schedules.mjs), checked before it is taken.
   // A prompt the person scheduled on the Macro card (owner USER + its chat) goes as their own queued message, not marked
   // as P9's: no agent lock or worker place, as when they press Send; a closed sprint's or archived chat gets none.
-  const USER = 'user:';
-  const schedules = chat.db ? createSchedules({ db: chat.db, wait: (s) => Boolean(asleep(s.chat)?.again || (!s.owner.startsWith(USER) && asleep(s.owner)?.again)), fire: async (s) => {
+  // JOBS: the person's scheduled jobs (the sidebar's Scheduled jobs), set in no chat: each run is a new chat, set up in full.
+  const USER = 'user:', JOBS = 'jobs:';
+  const schedules = chat.db ? createSchedules({ db: chat.db, wait: (s) => s.owner !== JOBS && Boolean(asleep(s.chat)?.again || (!s.owner.startsWith(USER) && asleep(s.owner)?.again)), fire: async (s) => {
+    if (s.owner === JOBS) return startRun(s);
     if (s.owner.startsWith(USER)) {
       const stop = asleep(s.chat) ?? (shelved(s.chat) ? SHELVED : null);
       if (stop) return stop;
@@ -1142,13 +1144,18 @@ export function createDelegate({ chat, allowed, usage }) {
   // A schedule with start makes a new chat at each run, as New chat does: same project, the agent's saved Default model
   // and effort (lists' mark), the mode picked for it or else Settings > New chats start in; the prompt goes as the person's own.
   async function startRun(s) {
-    const st = JSON.parse(s.start), project = chat.info(s.chat)?.project, names = chat.modeNames(st.provider);
+    const st = JSON.parse(s.start), project = st.project ?? chat.info(s.chat)?.project, names = chat.modeNames(st.provider);
     // An agent P9 does not ship that is gone from this computer: no run, rather than a dead chat at every run.
     if (!(await chat.installed(st.provider))) return { error: 'agent-not-installed' };
     const made = await chat.create({ provider: st.provider, title: s.text.split('\n').find((l) => l.trim()).trim().slice(0, 120), ...(project && { project }) });
     if (made.status !== 201) return { error: made.error ?? 'request-refused' };
-    const mark = chat.lists()[st.provider]?.mark, mode = [st.mode, chat.newChatDefaults()[st.provider]?.mode].find((m) => names.includes(m));
-    const sent = await chat.prompt(made.conversation, { text: s.text, ...(mode && { mode }), ...(mark?.model && { model: mark.model }), ...(mark?.pickers && { config: mark.pickers }) });
+    const l = chat.lists()[st.provider], mark = l?.mark, mode = [st.mode, chat.newChatDefaults()[st.provider]?.mode].find((m) => names.includes(m));
+    // A job's own model and effort, while the agent still offers them; else the Settings default (mark), as New chat.
+    const offered = (list, v) => Boolean(v) && Array.isArray(list) && list.some((o) => o?.value === v);
+    const effort = l?.pickers?.find((p) => p.category === 'thought_level' || !p.category && /effort|thought/i.test(p.id + p.name));
+    const model = offered(l?.model?.options, st.model) ? st.model : mark?.model;
+    const config = { ...mark?.pickers, ...(effort && offered(effort.options, st.effort) && { [effort.id]: st.effort }) };
+    const sent = await chat.prompt(made.conversation, { text: s.text, ...(mode && { mode }), ...(model && { model }), ...(Object.keys(config).length && { config }) });
     return sent.status === 202 || sent.status === 200 ? { sent: 'in a new chat ' + made.conversation } : { error: sent.error ?? 'refused' };
   }
   const NO_SCHEDULES = { error: 'schedules-unavailable' };
@@ -1174,6 +1181,22 @@ export function createDelegate({ chat, allowed, usage }) {
       return schedules ? schedules.save(ownerOf(id, by), rest, id) : NO_SCHEDULES;
     },
     remove: (id, sid, by) => (!chat.info(id) ? { status: 404, error: 'unknown-conversation' } : schedules ? schedules.remove(ownerOf(id, by), sid) : NO_SCHEDULES),
+  };
+  // The sidebar's Scheduled jobs: each a project, a time, a repeat, and the agent, model, effort and mode its new chat
+  // starts on, the same at every run until it is changed or removed. Model and effort are checked against the agent's
+  // lists when it runs (one it no longer offers: Settings' default), so here only their shape.
+  const word = (v) => typeof v === 'string' && v.length > 0 && v.length <= 200;
+  const jobStart = (st) => st && typeof st === 'object' && !Array.isArray(st) && !Object.keys(st).some((k) => !['provider', 'mode', 'model', 'effort', 'project'].includes(k))
+    && chat.modeNames(st.provider).length && (st.mode === undefined || chat.modeNames(st.provider).includes(st.mode))
+    && ['model', 'effort', 'project'].every((k) => st[k] === undefined || word(st[k]));
+  const jobs = {
+    list: () => (schedules ? { jobs: schedules.list(JOBS) } : NO_SCHEDULES),
+    save: (args) => {
+      if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some((k) => !['id', 'text', 'at', 'every', 'paused', 'start'].includes(k))
+        || (args.start !== undefined || args.id === undefined) && !jobStart(args.start)) return { status: 400, error: 'request-refused' };
+      return schedules ? schedules.save(JOBS, args, '') : NO_SCHEDULES;
+    },
+    remove: (sid) => (schedules ? schedules.remove(JOBS, sid) : NO_SCHEDULES),
   };
   function schedulePrompt(caller, args) {
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
@@ -1930,6 +1953,7 @@ export function createDelegate({ chat, allowed, usage }) {
     ownerPause: (sprint) => pauseSprint(sprint, true),
     // Not tools: the Macro card's scheduled prompts, the person's own.
     ownerSchedules,
+    jobs,
     // Not tools: the Asks list's answer, dismiss and Settings switch (server.mjs /asks).
     ownerAsks: userAsks,
     ownerResume: (sprint) => resumeSprint(sprint, true),

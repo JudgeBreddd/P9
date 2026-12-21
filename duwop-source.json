@@ -196,7 +196,7 @@
       "source": "_engine/registry/ui/popover.tsx",
       "target": "src/components/ui/popover.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "5e1dddd627a256162a47b382dd027d190b41cc6ad33a3367519f9a27a79ff1d2",
+      "sha256": "533becaf725acff01cf790e53c3bbd5a630d9f16a3bdf51e685302b4cef6c89c",
       "origin": "shadcn/base-nova/popover"
     },
     {
@@ -244,7 +244,7 @@
       "source": "_engine/registry/ui/sidebar-nav.tsx",
       "target": "src/components/ui/sidebar-nav.tsx",
       "commit": "aadae429d884d898f27d9549e704ba14a0ea55d9",
-      "sha256": "5b576b84e896d91d150e4ca516365dc9aa17fdb072c96b35e408247324a4cb6d",
+      "sha256": "9cdaaa3ee599987bd0e93a1d2c6f5221214e77e07329caf58356cf2e3df349f7",
       "origin": "p9/composed/sidebar-nav"
     },
     {
