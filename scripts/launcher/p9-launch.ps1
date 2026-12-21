@@ -62,13 +62,18 @@ if ($Rollback) {
   # (p9-launch.sh does the same). The script has no double quote, which Windows PowerShell's argument passing drops.
   $daemon = Join-Path $root ('daemon\' + $To)
   if (Test-Path -LiteralPath (Join-Path $daemon 'node.exe') -PathType Leaf) {
-    Stop-ScheduledTask -TaskName 'P9 Foundation' -ErrorAction SilentlyContinue
-    Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | Where-Object { $_.ExecutablePath -like ((Join-Path $root 'daemon') + '\*\node.exe') } | ForEach-Object {
-      Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; Wait-Process -Id $_.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }
-    $env:P9_BACK_LEDGER = Join-Path $daemon 'apps\server\ledger.mjs'; $env:P9_BACK_FILE = Join-Path $root 'p9.db'
-    $js = 'import(require(''node:url'').pathToFileURL(process.env.P9_BACK_LEDGER).href).then(({ rollbackLedger }) => { const used = rollbackLedger(process.env.P9_BACK_FILE); console.log(used ? ''p9.db rolled back from '' + used : ''p9.db: no copy from before the migration''); }).catch((error) => console.log(''p9.db not rolled back: '' + String((error && error.message) || error).split(''\n'')[0]))'
-    try { Note ((& (Join-Path $daemon 'node.exe') -e $js) -join ' ') } catch { Note ('p9.db not rolled back: ' + $_) }
-    Start-ScheduledTask -TaskName 'P9 Foundation' -ErrorAction SilentlyContinue
+    # The task is started again whatever happens here (finally): a failure must not leave the daemon down.
+    try {
+      Stop-ScheduledTask -TaskName 'P9 Foundation' -ErrorAction SilentlyContinue
+      $daemons = { Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | Where-Object { $_.ExecutablePath -like ((Join-Path $root 'daemon') + '\*\node.exe') } }
+      & $daemons | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; Wait-Process -Id $_.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }
+      # p9.db is swapped only under a stopped daemon: one still writing would lose what it writes to the old file.
+      if (@(& $daemons).Count) { Note 'the daemon did not stop; p9.db left as is' } else {
+        $env:P9_BACK_LEDGER = Join-Path $daemon 'apps\server\ledger.mjs'; $env:P9_BACK_FILE = Join-Path $root 'p9.db'
+        $js = 'import(require(''node:url'').pathToFileURL(process.env.P9_BACK_LEDGER).href).then(({ rollbackLedger }) => { const used = rollbackLedger(process.env.P9_BACK_FILE); console.log(used ? ''p9.db rolled back from '' + used : ''p9.db: no copy from before the migration''); }).catch((error) => console.log(''p9.db not rolled back: '' + String((error && error.message) || error).split(''\n'')[0]))'
+        Note ((& (Join-Path $daemon 'node.exe') -e $js) -join ' ')
+      }
+    } catch { Note ('p9.db not rolled back: ' + $_) } finally { Start-ScheduledTask -TaskName 'P9 Foundation' -ErrorAction SilentlyContinue }
   }
   [IO.File]::WriteAllText((Join-Path $root 'rollback.json'), (ConvertTo-Json -Compress @{ from = $From; to = $To; at = (Get-Date).ToUniversalTime().ToString('o'); installer = $how }))
   Note ('P9 ' + $To + ' is installed again; starting it')

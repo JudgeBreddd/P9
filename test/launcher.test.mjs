@@ -142,6 +142,16 @@ test('a rollback stops the daemon, rolls p9.db back with the older version\'s le
   await execFileAsync('/bin/sh', [launcher, '--rollback', '3.0.0', '3.1.0', image, String(app.pid)], { env: { PATH: bin + ':' + process.env.PATH, HOME: home } });
   assert.match(await readFile(path.join(share, 'rollback.log'), 'utf8'), /p9\.db not rolled back: state-current/);
   assert.equal((await readdir(state)).filter((name) => name.startsWith('p9.db.rolled-back-')).length, 1);
+  // A daemon that did not stop may still be writing p9.db: the file is left as it is.
+  await writeFile(path.join(bin, 'systemctl'), `#!/bin/sh\n[ "$2" = stop ] && exit 1\nexit 0\n`, { mode: 0o755 });
+  const newer = new DatabaseSync(ledger);
+  newer.exec(`PRAGMA user_version = ${SCHEMA + 1}`);
+  newer.close();
+  await execFileAsync('/bin/sh', [launcher, '--rollback', '3.0.0', '3.1.0', image, String(app.pid)], { env: { PATH: bin + ':' + process.env.PATH, HOME: home } });
+  assert.match(await readFile(path.join(share, 'rollback.log'), 'utf8'), /the daemon did not stop; p9\.db left as is/);
+  const kept = new DatabaseSync(ledger);
+  assert.equal(kept.prepare('PRAGMA user_version').get().user_version, SCHEMA + 1);
+  kept.close();
 });
 
 // O22: on a minimal or server Ubuntu the bundled daemon node cannot load libatomic.so.1. appImageService runs the staged
