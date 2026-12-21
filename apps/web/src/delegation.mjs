@@ -48,6 +48,10 @@ export const CHATS = {
   asks: 'An agent asks you a question and keeps working; your answer goes to the chat that asked. Off: agents ask in their reply, or with a question that waits.',
   asksNone: 'Asks: the P9 this window is on does not have it yet.',
   asksFailed: 'Asks: P9 did not answer. Open Settings again to retry.',
+  // The front chat's switch: name is what P9 calls it (GET /front), so the words follow its one constant.
+  front: name => `Shows the headset button beside New chat. It starts a ${name} chat: you talk to it, and it starts, briefs and finishes worker chats in any of your projects. One ${name} chat is open at a time. Off: no button, and P9 starts no ${name} chat.`,
+  frontNone: 'The P9 this window is on does not have this switch yet.',
+  frontFailed: 'P9 did not answer. Open Settings again to retry.',
   idleFailed: 'Stop idle chats: P9 did not answer. Open Settings again to retry.',
   archived: (n, h) => `Archived ${n} chat${n === 1 ? '' : 's'} unused for ${hoursText(h)}. They are on the Archived page.`,
   stopped: n => `Stopped ${n} idle chat${n === 1 ? '' : 's'}. A message starts one again.`,

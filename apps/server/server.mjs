@@ -656,6 +656,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // O48p (threat model row O48p): the phone's New chat names each provider profile. Id, name and model names only; the
   // rest of a profile is the desktop's (/profiles below).
   api.get('/profiles/names', (c) => reply(c, chat.profiles.names()));
+  // The front chat's switch and name, and the one open now (chat.mjs frontSetting). The phone reads and sets it as the desktop does.
+  api.get('/front', (c) => c.json(chat.frontSetting()));
+  api.post('/front/setting', async (c) => reply(c, { status: 200, ...chat.setFrontOn((await json(c).catch(() => null))?.on) }));
   api.post('/chat', async (c) => reply(c, await chat.create(await json(c), c.req.header('x-p9-op'))));
   api.get('/chat/events', async (c) => { const only = c.req.query('only'), until = c.req.query('until'), tail = c.req.query('tail');
     const read = await chat.events(Number(c.req.query('after') ?? 0), Number(c.req.query('wait') ?? 0), only === undefined ? undefined : only.split(',').filter(Boolean), until === undefined ? undefined : Number(until), tail === undefined ? undefined : Number(tail), c.req.query('shots') === '1');

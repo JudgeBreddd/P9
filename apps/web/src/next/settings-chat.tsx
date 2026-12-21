@@ -1,5 +1,5 @@
 // Settings > Chat Focus on /next: the old screen's Notices and Chats groups.
-// Both are the daemon's settings (GET and POST /notices, /auto-archive, /idle-stop, /asks); each change shows what P9 answers.
+// Both are the daemon's settings (GET and POST /notices, /auto-archive, /idle-stop, /asks, /front); each change shows what P9 answers.
 // Loaded with the page, so startup carries none of it.
 import * as React from "react"
 import { Button } from "@/components/ui/button"
@@ -82,6 +82,26 @@ export function Asks() {
   </>
 }
 
+// The front chat's switch, beside Asks and on a phone's Settings too (through the phone's bridge, as Asks). Off until the user
+// turns it on; a save tells the live store ('p9:front'), so the button shows or hides at once.
+const frontCall = (on?: boolean): Promise<any> => (p9()?.chat?.bind(p9()) ?? phoneChat())(on === undefined ? "front" : "frontSetting", on === undefined ? {} : { on })
+export function Front() {
+  const [front, setFront] = React.useState<{ on: boolean; name: string } | null>(null)
+  const [note, setNote] = React.useState("")
+  React.useEffect(() => {
+    frontCall().then((r: any) => { if (r?.status === 200) setFront(r.body); else setNote(r?.status === 404 ? CHATS.frontNone : CHATS.frontFailed) }, () => setNote(CHATS.frontFailed))
+  }, [])
+  const turn = async (on: boolean) => {
+    const r = await frontCall(on).catch(() => null)
+    if (r?.status === 200) { setFront(r.body); setNote(""); dispatchEvent(new Event("p9:front")) } else setNote(CHATS.notSaved)
+  }
+  if (!front && !note) return null // its name comes from P9, so nothing is drawn before it answers
+  return <>
+    {front && <div data-slot="settings-front"><Box title={front.name} note={CHATS.front(front.name)} on={front.on} busy={false} change={turn} /></div>}
+    {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
+  </>
+}
+
 type Archive = { hours: number; choices: number[]; days?: number; dayChoices?: number[]; archived?: number }
 type Idle = { minutes: number; choices: number[]; stopped?: number }
 function Chats() {
@@ -123,6 +143,7 @@ function Chats() {
           choices={(idle?.choices ?? [61]).map((m) => [String(m), minutesText(m)] as [string, string])} change={(v) => minutes(Number(v))} />
       </Row>
       <Asks />
+      <Front />
       {!archive && <Note>{none === "none" ? CHATS.none : none ? CHATS.failed : "Reading from P9…"}</Note>}
       {archiveNote && <Note alert={archiveNote === CHATS.notSaved}>{archiveNote}</Note>}
       {idleNote && <Note alert={idleNote === CHATS.notSaved}>{idleNote}</Note>}

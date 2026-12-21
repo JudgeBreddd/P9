@@ -70,7 +70,10 @@ export const TIER = each((a) => Object.freeze(Object.fromEntries(Object.entries(
 export const NARROW = each((a) => a.narrow);
 export const START = each((a) => a.start);
 export const AUTO = each((a) => a.auto);
-export const GOALS = each((a) => a.goals === true); // keeps a /goal until it finds it met (Prime's workers, delegate.mjs)
+// The front chat's name (CAPCOM-PLAN phase 8), the one place it is written: every prompt, tool text, refusal and the
+// /front route that says it reads this, and the window shows what /front answers.
+export const FRONT_NAME = 'Capcom';
+export const GOALS = each((a) => a.goals === true); // keeps a /goal until it finds it met (the front chat's workers, delegate.mjs)
 export const API_PRICED = each((a) => a.usage.apiPrice === true);
 export const LOGIN = each((a) => Object.freeze([...a.login.args]));
 export const COMMANDS = each((a) => Object.freeze({ login: a.login.command }));

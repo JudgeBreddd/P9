@@ -4,6 +4,7 @@
 // parsers and File protection as the desktop; the agent lock turns every write off; running a script or answering a
 // needs-you item asks the user in the chat first.
 // ponytail: MCP by hand (JSON-RPC, tools and resources only, no SDK in the daemon); the SDK if P9 needs more of the protocol.
+import { FRONT_NAME } from './agents.mjs';
 import { DELEGATE_TOOLS, createDelegate } from './delegate.mjs';
 import { MACRO_TOOLS, TOO_LONG, createMacroTools, quote } from './macro-tools.mjs';
 import { readFile as readText, writeFile as writeText, open, mkdir, lstat, chmod, realpath, rename } from 'node:fs/promises';
@@ -190,11 +191,11 @@ const spaceWords = (subject, error) => (error === 'empty'
   : error instanceof SyntaxError ? { error: 'invalid-json', detail: subject + ' is not valid JSON (' + String(error.message).slice(0, 200) + '). validate_space checks a whole text before you write it.' }
     : { error: 'invalid-space', detail: subject + ' is JSON but not a space: it must be an object with a "sections" list, such as {"sections": []}.' });
 
-// Prime (PRIME-PLAN phase 3): a Prime chat runs workers, not sprints, so the sprint tools are hidden from it and refused.
+// the front chat (CAPCOM-PLAN phase 3): a front chat runs workers, not sprints, so the sprint tools are hidden from it and refused.
 const SPRINT_ONLY = new Set(TOOLS.map((t) => t.name).filter((name) => name.includes('sprint') || ['ready', 'verdict', 'set_rules'].includes(name)));
-const PRIME_TOOLS = TOOLS.filter((t) => !SPRINT_ONLY.has(t.name));
-// The ledger is Prime's own: hidden from and refused to every other chat.
-const PRIME_ONLY = new Set(['ledger', 'hands_off']), PLAIN_TOOLS = TOOLS.filter((t) => !PRIME_ONLY.has(t.name));
+const FRONT_TOOLS = TOOLS.filter((t) => !SPRINT_ONLY.has(t.name));
+// The ledger is the front chat's own: hidden from and refused to every other chat.
+const FRONT_ONLY = new Set(['ledger', 'hands_off']), PLAIN_TOOLS = TOOLS.filter((t) => !FRONT_ONLY.has(t.name));
 
 // useSpace(file): records file as settings.space (server.mjs, through the settings save queue).
 const ANSWERING = new Set(['describe_mission', 'status', 'validate_registry', 'validate_space', 'list_chats', 'list_providers', 'plan_usage', 'read_chat', 'wait_chat', 'list_macros', 'read_skill']);
@@ -713,8 +714,8 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
   const allowed = async (conversation, request, signal) => {
     if (signal?.aborted) return false;
     if (chat.loose(conversation)) return true;
-    // Only a back lane calls as a chat that is not running (its Prime): nobody could see the ask, so it is refused as such.
-    if (chat.prime?.(conversation) && !['running', 'turn'].includes(chat.info(conversation)?.state)) throw Object.assign(new Error('prime-stopped'), { code: 'prime-stopped', detail: 'Prime is stopped, so the user cannot be asked here: ask_user instead.' });
+    // Only a back lane calls as a chat that is not running (its front chat): nobody could see the ask, so it is refused as such.
+    if (chat.front?.(conversation) && !['running', 'turn'].includes(chat.info(conversation)?.state)) throw Object.assign(new Error('front-stopped'), { code: 'front-stopped', detail: FRONT_NAME + ' is stopped, so the user cannot be asked here: ask_user instead.' });
     return await chat.approve(conversation, request, signal) && !signal?.aborted;
   };
   async function runScript(conversation, { id, args }, signal) {
@@ -949,9 +950,9 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         serverInfo: { name: 'p9', title: 'P9 Mission Control', version: pkg.version }, instructions: INSTRUCTIONS };
     }
     if (method === 'ping') return {};
-    // A Prime chat's back lane is that Prime to every tool: its list, its workers, its Asks and its ledger.
+    // A front chat's back lane is that the front chat to every tool: its list, its workers, its Asks and its ledger.
     const as = chat.laneOf(conversation) ?? conversation;
-    if (method === 'tools/list') return { tools: chat.prime(as) ? PRIME_TOOLS : PLAIN_TOOLS };
+    if (method === 'tools/list') return { tools: chat.front(as) ? FRONT_TOOLS : PLAIN_TOOLS };
     if (method === 'resources/list') return { resources: RESOURCES };
     if (method === 'resources/templates/list') return { resourceTemplates: [] };
     if (method === 'resources/read') {
@@ -960,7 +961,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       return { contents: [{ uri: params.uri, mimeType, text: await readResource(params.uri) }] };
     }
     if (method === 'tools/call') {
-      if (!Object.hasOwn(calls, params.name) || (SPRINT_ONLY.has(params.name) ? chat.prime(as) : PRIME_ONLY.has(params.name) && !chat.prime(as))) throw rpcError(-32602, 'Unknown tool');
+      if (!Object.hasOwn(calls, params.name) || (SPRINT_ONLY.has(params.name) ? chat.front(as) : FRONT_ONLY.has(params.name) && !chat.front(as))) throw rpcError(-32602, 'Unknown tool');
       const args = object(params.arguments) ? params.arguments : {};
       let result;
       // A refusal is the tool's answer (isError), never a protocol error, so the agent reads its reason.

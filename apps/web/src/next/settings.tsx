@@ -24,6 +24,7 @@ import { applyTheme } from "./look"
 
 const ChatFocusPage = lazy(() => import("./settings-chat"))
 const PhoneAsks = lazy(() => import("./settings-chat").then((m) => ({ default: m.Asks })))
+const PhoneFront = lazy(() => import("./settings-chat").then((m) => ({ default: m.Front })))
 const GitPage = lazy(() => import("./settings-git"))
 const RemotePage = lazy(() => import("./settings-remote"))
 const Skills = lazy(() => import("./project-skills"))
@@ -184,8 +185,8 @@ function General({ follow, runners, close, stop, show, updates }: { follow: (on:
       {/* Only a window that keeps pets (a phone has none, as on the old phone page). */}
       {s && p9()?.listPets && <React.Suspense fallback={null}><Pets runners={runners} /></React.Suspense>}
       <Security follow={follow} />
-      {/* A phone shows General alone, so the Asks switch from Chat Focus shows here too. */}
-      {onPhone() && <React.Suspense fallback={null}><PhoneAsks /></React.Suspense>}
+      {/* A phone shows General alone, so the Asks and front-chat switches from Chat Focus show here too. */}
+      {onPhone() && <React.Suspense fallback={null}><PhoneAsks /><PhoneFront /></React.Suspense>}
       <Privacy />
       <React.Suspense fallback={null}><Sessions stop={stop} show={show} /></React.Suspense>
       <Maintenance show={updates} />
@@ -233,7 +234,7 @@ function Delegation({ runners }: { runners: () => Runners }) {
     setBusy(false)
     if (r?.status === 200) { setD(r.body); setNote("") } else setNote(DELEGATION.notSaved)
   }
-  // No Workers per chat (Prime, PRIME-PLAN phase 3): the rows set so far and one empty row to set next, up to 20. A row
+  // No Workers per chat (the front chat, CAPCOM-PLAN phase 3): the rows set so far and one empty row to set next, up to 20. A row
   // left empty is The parent chat's, as every row past the ones saved, so trailing empty rows are not saved.
   const blank = { agent: "", model: "", effort: "" }
   const setRows = (ws: Worker[]) => { let n = ws.length; while (n && !ws[n - 1].agent) n -= 1; return ws.slice(0, n) }

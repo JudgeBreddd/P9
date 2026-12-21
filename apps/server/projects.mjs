@@ -559,7 +559,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       emit(id, 'deleted', { usage: remove(id) });
       return { status: 200, deleted: id };
     },
-    // Prime (PRIME-PLAN phase 3): the project a worker's folder belongs to, the one whose work folder holds it most closely
+    // the front chat (CAPCOM-PLAN phase 3): the project a worker's folder belongs to, the one whose work folder holds it most closely
     // (unarchived, linked or new; an In P9 project has no folder of its own here). null: no project holds it.
     async owning(folder) {
       if (!home || typeof folder !== 'string' || !folder || folder.startsWith(':')) return null;

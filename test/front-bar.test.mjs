@@ -1,16 +1,16 @@
-// Prime's plan bar (PRIME-PLAN.md phase 5): a Prime chat's goal bar is its ledger, one line per worker with its status,
-// ticked once the worker is archived; Prime archives a finished worker itself, and the bar is sent again after a Prime
+// Capcom's plan bar (CAPCOM-PLAN.md phase 5): a Capcom chat's goal bar is its ledger, one line per worker with its status,
+// ticked once the worker is archived; Capcom archives a finished worker itself, and the bar is sent again after a Capcom
 // turn that wrote its own to-do list, so that list cannot replace it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { NOT_USE } from '../packages/protocol/index.mjs';
 import { start, call, agent, until, events, rows } from './delegate-helpers.mjs';
 
-const laneRow = (instance, prime, after) => until(instance, (e) => e.conversation === prime && e.type === 'lane', after);
-const bars = async (instance, prime) => (await events(instance, prime)).filter((e) => e.type === 'update' && e.data?.sessionUpdate === 'plan');
+const laneRow = (instance, front, after) => until(instance, (e) => e.conversation === front && e.type === 'lane', after);
+const bars = async (instance, front) => (await events(instance, front)).filter((e) => e.type === 'update' && e.data?.sessionUpdate === 'plan');
 const lines = (bar) => bar.data.entries.map((x) => [x.status, x.content]);
 
-// Prime opens two workers; both end (their lanes run); Prime archives W1. Returns W1's and W2's chats.
+// Capcom opens two workers; both end (their lanes run); Capcom archives W1. Returns W1's and W2's chats.
 async function twoWorkers(instance, p) {
   const made = [];
   for (const title of ['W1', 'W2']) {
@@ -20,15 +20,15 @@ async function twoWorkers(instance, p) {
     made.push(one.chat);
     await laneRow(instance, p.conversation, after);
   }
-  // Prime archives it without asking the user: the tool returns done, no Ask waits.
+  // Capcom archives it without asking the user: the tool returns done, no Ask waits.
   const done = await p.tool('archive_chat', { chat: made[0] });
   assert.ok(!done.error, JSON.stringify(done));
   return made;
 }
 
-test('Prime bar: a worker archived by Prime is ticked with its status kept, reopens when brought back; the bar is sent only on change, after Prime\'s own plan, and is not use', { timeout: 180000 }, async (t) => {
+test('Capcom bar: a worker archived by Capcom is ticked with its status kept, reopens when brought back; the bar is sent only on change, after Capcom\'s own plan, and is not use', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
-  const p = await agent(t, instance, { prime: true });
+  const p = await agent(t, instance, { front: true });
   const [w1, w2] = await twoWorkers(instance, p);
   const ledger = (await p.tool('ledger')).workers;
   assert.equal(ledger[w1].open, false);
@@ -37,11 +37,11 @@ test('Prime bar: a worker archived by Prime is ticked with its status kept, reop
   const ticked = await until(instance, (e) => e.conversation === p.conversation && e.data?.sessionUpdate === 'plan' && e.data.entries.some((x) => x.status === 'completed'));
   const last = (await bars(instance, p.conversation)).at(-1);
   assert.deepEqual(lines(last), [['completed', 'W1 — ended: goal sent'], ['in_progress', 'W2 — ended: goal sent']]);
-  // A ledger write that changes no line (a choice) sends no bar; the bar is not use (Prime's row keeps its time).
+  // A ledger write that changes no line (a choice) sends no bar; the bar is not use (Capcom's row keeps its time).
   const used = (await rows(instance)).find((c) => c.id === p.conversation).used, count = (await bars(instance, p.conversation)).length;
   await p.tool('ledger', { choice: 'blue for W2' });
   assert.equal((await bars(instance, p.conversation)).length, count, 'a choice sent a bar');
-  // Prime's own to-do list replaces the bar; at that turn's end the bar comes back. A turn with no plan of its own sends none.
+  // Capcom's own to-do list replaces the bar; at that turn's end the bar comes back. A turn with no plan of its own sends none.
   await call(instance, `/chat/${p.conversation}/prompt`, 'POST', { text: 'plan' });
   const own = await until(instance, (e) => e.conversation === p.conversation && e.data?.sessionUpdate === 'plan' && !e.data._meta, ticked.cursor);
   const back = await until(instance, (e) => e.conversation === p.conversation && e.data?.sessionUpdate === 'plan' && e.data._meta?.['p9/ledger'], own.cursor);
@@ -58,7 +58,7 @@ test('Prime bar: a worker archived by Prime is ticked with its status kept, reop
   const reopened = (await p.tool('ledger')).workers[w1];
   assert.equal(reopened.open, true, JSON.stringify(reopened));
   assert.equal(reopened.status, 'ended: echo:again');
-  // Worker events after the 'next' turn moved no use time on Prime: only Prime's own turns do.
+  // Worker events after the 'next' turn moved no use time on Capcom: only Capcom's own turns do.
   const usedNow = (await rows(instance)).find((c) => c.id === p.conversation).used;
   const ownLast = (await events(instance, p.conversation)).filter((e) => !NOT_USE.includes(e.type) && !e.data?._meta?.['p9/ledger']).at(-1).at;
   assert.equal(usedNow, ownLast, 'the bar or a lane row counted as use');
@@ -71,16 +71,16 @@ test('Prime bar: a worker archived by Prime is ticked with its status kept, reop
   await until(instance, (e) => e.conversation === plain.conversation && e.type === 'note' && e.data.from === 'p9', plain.cursor);
   await plain.tool('archive_chat', { chat: kid.chat });
   assert.deepEqual(await bars(instance, plain.conversation), []);
-  console.log('PASS Prime bar: ' + JSON.stringify(lines(last)) + '; back after Prime\'s own plan only; W1 reopened ' + reopened.status + '; bar is not use; plain parent has no bar');
+  console.log('PASS Capcom bar: ' + JSON.stringify(lines(last)) + '; back after Capcom\'s own plan only; W1 reopened ' + reopened.status + '; bar is not use; plain parent has no bar');
 });
 
-test('Prime bar: the goal bar on Prime\'s chat shows one open and one ticked worker', { timeout: 240000 }, async (t) => {
+test('Capcom bar: the goal bar on Capcom\'s chat shows one open and one ticked worker', { timeout: 240000 }, async (t) => {
   const { setupNext } = await import('./composer-setup.mjs');
   const { page, instance, errors } = await setupNext(t, 'bar');
   const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ type: 'png' })).toString('base64')); };
-  const p = await agent(t, instance, { prime: true, title: 'Prime' });
+  const p = await agent(t, instance, { front: true, title: 'Capcom' });
   await twoWorkers(instance, p);
-  await page.getByText('Prime', { exact: true }).first().click();
+  await page.getByText('Capcom', { exact: true }).first().click();
   const bar = page.getByText('Plan 1/2').first();
   await bar.waitFor({ timeout: 20000 });
   await bar.click();
@@ -88,5 +88,5 @@ test('Prime bar: the goal bar on Prime\'s chat shows one open and one ticked wor
   await page.getByText('W2 — ended: goal sent').first().waitFor({ timeout: 10000 });
   await shot('bar-one-ticked');
   assert.deepEqual(errors, []);
-  console.log('PASS Prime bar shot: Plan 1/2, W1 ticked, W2 open');
+  console.log('PASS Capcom bar shot: Plan 1/2, W1 ticked, W2 open');
 });
