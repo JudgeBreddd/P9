@@ -3820,8 +3820,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setPage(null); setProjectPage(null) }} />
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
-        {jobsAt && <React.Suspense fallback={null}><Jobs anchor={jobsAt} calls={store as any} project={activeChat?.projectId ?? undefined} close={() => setJobsAt(null)}
-          projects={(snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived)} /></React.Suspense>}
+        {jobsAt && <React.Suspense fallback={null}><Jobs anchor={jobsAt} store={store as any} projects={snap.projects} project={activeChat?.projectId} close={() => setJobsAt(null)} /></React.Suspense>}
         <SettingsWindow skills={skillsApi} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={runners}

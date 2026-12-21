@@ -67,7 +67,7 @@ export const projectRoutes = (uuid) => {
     saveSchedule: ({ id, schedule, ...rest }) => uuid(id) && body(schedule) && !Object.keys(rest).length && ['POST', `/chat/${id}/schedules`, schedule],
     removeSchedule: ({ id, schedule, by, ...rest }) => uuid(id) && uuid(schedule) && ['you', 'agent'].includes(by) && !Object.keys(rest).length && ['DELETE', `/chat/${id}/schedules/${schedule}?` + new URLSearchParams({ by })],
     // The sidebar's Scheduled jobs, set in no chat.
-    jobs: (rest) => !Object.keys(rest).length && ['GET', '/jobs'],
+    jobs: ({ job, ...rest }) => job === undefined && !Object.keys(rest).length && ['GET', '/jobs'],
     saveJob: ({ job, ...rest }) => body(job) && !Object.keys(rest).length && ['POST', '/jobs', job],
     removeJob: ({ job, ...rest }) => uuid(job) && !Object.keys(rest).length && ['DELETE', `/jobs/${job}`],
     goalLine: ({ id, text, ...rest }) => uuid(id) && typeof text === 'string' && !Object.keys(rest).length && ['POST', `/chat/${id}/goal-line`, { text }],

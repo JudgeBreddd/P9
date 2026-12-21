@@ -1,5 +1,6 @@
 // O140: prompts the daemon sends at a time (schedule_prompt, list_schedules, remove_schedule). Split from
 // delegate.test.mjs by O195, so neither file nears CI's per-file limit; the setup is delegate-helpers.mjs.
+import { projectRoutes } from '../apps/desktop/project-routes.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -376,5 +377,10 @@ test('O494: a scheduled job starts a new chat in its project, in its mode, at ea
   assert.deepEqual(left.map((x) => [x.text, x.paused, x.everyMinutes]), [['later', true, 1440]], 'a once job is still listed');
   assert.equal((await call(instance, '/jobs/' + later.id, 'DELETE')).status, 200);
   assert.deepEqual((await call(instance, '/jobs')).body.jobs, []);
+  // The desktop window's routes for the popover's one store call: what the store sends each reaches only its route.
+  const routes = projectRoutes((v) => /^[0-9a-f-]{36}$/.test(v ?? ''));
+  assert.deepEqual([routes.jobs({ job: undefined }), routes.saveJob({ job: { text: 'x' } }), routes.removeJob({ job: later.id })],
+    [['GET', '/jobs'], ['POST', '/jobs', { text: 'x' }], ['DELETE', '/jobs/' + later.id]]);
+  assert.deepEqual([routes.jobs({ job: 'x' }), routes.saveJob({ job: 'x' }), routes.removeJob({ job: '../x' }), routes.saveJob({ job: {}, id: 'x' })], [false, false, false, false]);
   console.log('PASS O494: the job ran once in a new chat in its project, titled "job run", in Plan');
 });
