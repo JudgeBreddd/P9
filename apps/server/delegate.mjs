@@ -67,7 +67,7 @@ export const DELEGATE_TOOLS = (input) => {
     ledger: 'Do not record a choice that was the user\'s to make (money, merges, sudo, logins, hardware, deleting).',
   };
   return [
-    ['open_chat', 'Start a worker: a new chat in your project that begins work on text. Left out, provider, model and effort are what the user set for that worker (Settings > Delegation), else yours. Named, each must be what one of the user\'s free Settings > Delegation rows starts; anything else is refused (delegation-refused, naming the field and what the rows allow), never swapped. mode and folder are yours. The user also sets how many workers you may have running at once. mode may be narrower '
+    ['open_chat', 'Start a worker: a new chat in your project that begins work on text. Left out, provider, model and effort are what the user set for that worker (Settings > Delegation), else yours. A Prime chat leaving all three out gets the free row whose plan has the most room (plan_usage); its ledger line says why. Named, each must be what one of the user\'s free Settings > Delegation rows starts; anything else is refused (delegation-refused, naming the field and what the rows allow), never swapped. mode and folder are yours. The user also sets how many workers you may have running at once. mode may be narrower '
       + 'than yours, never wider. The same key from you returns the chat it made before instead of a second one. The user is asked first, except in Unrestricted mode. '
       + 'rules replaces your sprint rules (see set_rules). Returns the chat\'s ID, the folder it works in and your sprint\'s folder: sprint.md there is your plan to fill in, rules.md your sprint rules, '
       + 'roles/<key>.instructions.md what a worker gets at its start and roles/<key>.rules.md what it gets with your rules; notes/<key>.md (notes/<chat ID>.md without a key) is the worker\'s own. Follow it with wait_chat.',
@@ -129,7 +129,7 @@ export const DELEGATE_TOOLS = (input) => {
       input({ chat, close: { type: 'boolean' } }, ['chat'])],
     ['archive_chat', 'Move a chat you started to Archived when its work is done (archived: false brings it back). Nothing is deleted at once: the user can open or unarchive it, until the Delete archived chats after setting (30 days unless changed) deletes it. A chat that is working or waiting on an answer is refused: stop it first. One still running (a background command) is stopped as it is archived, with the chats it started, and is refused while one of those is working. A refusal names the chat that blocked it (chat), lists in stopped the chats already stopped, and in archived any of those it archived.',
       input({ chat, archived: { type: 'boolean' } }, ['chat'])],
-    ['ledger', 'Prime only: what each of your workers has open and what was chosen for the user. Each worker has title, status (P9 sets it on each event, and so can you), open and at. choice records "Prime chose <choice> (rule c)"; chat with status sets that worker\'s line. Returns the whole ledger.',
+    ['ledger', 'Prime only: what each of your workers has open and what was chosen for the user. Each worker has title, status (P9 sets it on each event, and so can you), open and at, and provider and why when P9 chose its provider by plan room. choice records "Prime chose <choice> (rule c)"; chat with status sets that worker\'s line. Returns the whole ledger.',
       input({ choice: { type: 'string', maxLength: 500 }, chat, status: { type: 'string', maxLength: 300 } }, [])],
     ['hands_off', 'Prime only: once per worker, ask the user what it needs to be hands-off, as options the user ticks all or some of (an Ask on this chat). '
       + 'The answer becomes the permissions list of the worker\'s project, replacing the one before. Tick in ticked what that list already has, and what the '
@@ -223,6 +223,9 @@ export const unsettled = (info) => {
   return null;
 };
 
+// Room left on a plan_usage reading: 100 less its fullest window; null for none, a stale one, or one with no window read.
+const roomOf = (r) => { const used = r && !r.stale ? Object.values(r).flat().filter((w) => Number.isFinite(w?.usedPercent)).map((w) => w.usedPercent) : [];
+  return used.length ? Math.max(0, 100 - Math.max(...used)) : null; };
 export function createDelegate({ chat, allowed, usage }) {
   const readyTurns = new Map();
   const waiting = new Map(); // 'caller:chat' -> how many wait_chat calls that caller has open on that chat
@@ -315,6 +318,8 @@ export function createDelegate({ chat, allowed, usage }) {
     // An archived project starts no worker. Read first, so the sync checks below see the state after this await.
     const away = chat.info(caller)?.project ? (await chat.projects.record(chat.info(caller).project))?.archived === true : false;
     const mine = args.skills !== undefined && chat.info(caller) ? (await chat.projects.skillsFor(chat.info(caller))).map((s) => s.name) : [];
+    // Prime's plan readings (plan_usage's), read here so no await falls between choosing a row and holding it.
+    const limits = usage && chat.prime?.(caller) ? (await Promise.resolve().then(usage).catch(() => null))?.limits ?? null : null;
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
     if (chat.paused(caller)) return PAUSED;
     const me = chat.info(caller);
@@ -380,6 +385,15 @@ export function createDelegate({ chat, allowed, usage }) {
       args = { ...args, ...has, title: row.key, ...(args.mode === undefined && role.mode && { mode: role.mode }) };
       opts = { ...opts, profile: role.profile };
     }
+    // Prime (PRIME-PLAN phase 7): with no provider, model or effort named, its worker takes the free row whose plan has the
+    // most room (100 less its fullest window); a row with no fresh reading (a profile, a signed-out or stale plan) is left
+    // to row order, so with none read nothing changes. The ledger keeps which and why.
+    let chose;
+    if (limits && !sprintCall && !['provider', 'model', 'effort'].some((k) => args[k] !== undefined)) {
+      const read = set.workers.map((row, i) => { const w = pick(row, me, {}, undefined); return { i, provider: w.provider, room: w.profile ? null : roomOf(limits[w.provider]) }; })
+        .filter((r) => !taken.has(r.i) && r.room !== null).sort((a, b) => b.room - a.room || a.i - b.i);
+      if (read.length) { at = read[0].i; chose = { provider: read[0].provider, why: 'most plan room: ' + [...new Set(read.map((r) => `${r.provider} ${r.room}% left`))].join(', ') }; }
+    }
     // Delegate (not Start sprint, which passes its role rows as opts.profile): a worker is only what a Settings row starts
     // (SECURITY.md § Delegate). A named provider, model or effort picks the first free row that starts exactly that; none
     // is refused by field, never swapped for something near it.
@@ -401,7 +415,7 @@ export function createDelegate({ chat, allowed, usage }) {
       args = { ...args, provider: undefined, model: undefined, effort: undefined };
     }
     holding.set(caller, [...(holding.get(caller) ?? []), at]);
-    try { return await startWorker(caller, args, signal, { me, family, set, depth, at, sprintCall, ...opts }); }
+    try { return await startWorker(caller, args, signal, { me, family, set, depth, at, sprintCall, chose, ...opts }); }
     // One entry out, not every equal one: a sprint call holds -1, and two may be starting at once.
     finally { const left = holding.get(caller); left.splice(left.indexOf(at), 1); if (!left.length) holding.delete(caller); }
   }
@@ -435,7 +449,7 @@ export function createDelegate({ chat, allowed, usage }) {
   }
   // The provider, model and effort a pick sends, as a parent would name them.
   const seen = (w) => ({ provider: w.provider, model: w.profile ? w.profile.model : w.model, effort: w.effortId ? w.effort : undefined });
-  async function startWorker(caller, args, signal, { me, family, set, depth, at, sprintCall = false, approved = false, profile: named }) {
+  async function startWorker(caller, args, signal, { me, family, set, depth, at, sprintCall = false, approved = false, profile: named, chose }) {
     const { provider, rowProfile, mine, profile, model, effortId, effort } = pick(set.workers[at], me, args, named);
     const asked = startMode(caller, provider, args.mode), picked = modeFor(caller, { provider, mode: null }, asked);
     if (picked.error) return picked;
@@ -501,7 +515,7 @@ export function createDelegate({ chat, allowed, usage }) {
     if (args.skills !== undefined) chat.projects.setChildSkills(made.conversation, [...new Set(args.skills)]);
     if (args.item) chat.setSprint(made.conversation, { task: { item: args.item, doneMeans: args.done_means, checks: args.checks } });
     if (args.budget !== undefined) chat.setSprint(made.conversation, { budget: args.budget });
-    if (prime) chat.ledger(caller, (l) => { l.workers[made.conversation] = { title, status: 'started', open: true, at: Date.now() }; });
+    if (prime) chat.ledger(caller, (l) => { l.workers[made.conversation] = { title, status: 'started', open: true, at: Date.now(), ...(chose && { provider: chose.provider, why: chose.why }) }; });
     if (args.rules !== undefined) chat.setRules(caller, args.rules);
     // Every worker's notes file, under its key or, with none, its chat ID; a keyed worker's role files too. Its
     // instructions and where its notes are ride with its first delivered message; its role rules with every lead message.
