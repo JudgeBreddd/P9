@@ -307,7 +307,7 @@ export async function appImageService(resources, image = process.env.APPIMAGE) {
     // minimal Ubuntu) is named here and returned, so the window says which package to install instead of "daemon
     // unavailable", and a restart before that still runs the version before it.
     const { version, previous, missing } = await stageDaemon(path.join(resources, 'daemon'), share, (dir) => new Promise((resolve) => execFile(path.join(dir, 'node'), ['--version'], { env, timeout: 30_000 },
-      (error, stdout, stderr) => resolve(error ? say('node --version: failed ' + stderr.trim()).then(() => missingLibrary(stderr)) : null))));
+      (error, stdout, stderr) => resolve(error ? say('node --version of ' + path.basename(dir) + ': failed ' + stderr.trim()).then(() => missingLibrary(stderr)) : null))));
     const unit = await readFile(path.join(os.homedir(), '.config', 'systemd', 'user', 'p9-foundation.service'), 'utf8').catch(() => null);
     const dir = path.join(share, 'daemon', version);
     const run = (file, args) => new Promise((resolve) => execFile(file, args, { env, timeout: 60_000 }, (error, stdout, stderr) =>

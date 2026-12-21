@@ -27,3 +27,14 @@ export const failureOf = (write) => Promise.resolve(write).then(() => null, (err
 // guarded: runs a dialog step and answers its result, or logs why it failed (thrown or rejected) and answers null, so a failed
 // dialog is one log line: not an unhandled rejection, not another dialog.
 export const guarded = (step, log, label) => Promise.resolve().then(step).catch((error) => { log(label + ': ' + (error?.message || String(error))); return null; });
+
+// The status bar's note when the daemon that answers (/health: h) is another version than this window's (own), or null.
+// missing: a system library the new daemon's node cannot load (teh.mjs appImageService). Then it was never switched to
+// (stageDaemon), so the old one answers and a restart would not move it: the note names the package instead.
+export function versionNote(own, h, missing) {
+  if (!h?.version || h.version === own) return null;
+  if (missing) return [`Daemon ${h.version}, not ${own}: install ${missing}`,
+    `This window is P9 ${own}, but its background service stays on ${h.version}: the ${own} daemon needs the system package ${missing} (on Ubuntu: sudo apt install ${missing}). Install it, then open P9 again.`];
+  return [`Daemon ${h.version}, not ${own}` + (h.from ? ': ' + h.from : ''),
+    `This window is P9 ${own}, but its background service still runs ${h.version}` + (h.from ? ' from ' + h.from : '') + '. Updating P9 did not move it; start the service from the installed P9 to use ' + own + '.'];
+}
