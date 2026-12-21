@@ -9,6 +9,8 @@ import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { start, call, pause, events, rows, agent } from './delegate-helpers.mjs';
 import { daemon, restart, root } from './helpers.mjs';
+import { scopeJob } from '../apps/server/process-tree.mjs';
+import { idleStop, scopeJobOf } from '../apps/server/idle-stop.mjs';
 
 test('#646: a save stops the running chats idle past the set minutes, quietly, workers on their own clock, and leaves the ones in use, waiting, with a background task or a running sprint worker; a message resumes one', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
@@ -347,4 +349,47 @@ test('a Claude chat whose subagent is mid-work is not stopped, kept or not; a fi
   // Mid-tool on disk but not written for 2 h: its process died, so it no longer holds the chat.
   write([line('assistant', call)], SUBAGENT_HOLD + 60_000);
   assert.deepEqual(run(), ['kept'], 'a 2 h quiet transcript holds nothing');
+});
+
+test('idle stop: a job the agent left running in its scope keeps the chat running; the agent, its children and a zombie do not', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-scope-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const proc = path.join(dir, 'proc'), scope = path.join(dir, 'p9-chat-x.scope');
+  fs.mkdirSync(scope);
+  // pid: [comm, state, ppid, starttime]. 100 is the agent (its parent, P9, is outside the scope), 101 its MCP server.
+  const write = (rows) => {
+    fs.writeFileSync(path.join(scope, 'cgroup.procs'), Object.keys(rows).join('\n') + '\n');
+    for (const [pid, [comm, state, ppid, start]] of Object.entries(rows)) {
+      fs.mkdirSync(path.join(proc, pid), { recursive: true });
+      const fields = [state, ppid, pid, pid, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 1, 0, start];
+      fs.writeFileSync(path.join(proc, pid, 'stat'), `${pid} (${comm}) ${fields.join(' ')} 0 0\n`);
+    }
+  };
+  write({ 100: ['claude', 'S', 7, 500], 101: ['node mcp (x)', 'S', 100, 600] });
+  assert.equal(scopeJob(scope, proc), null, 'the agent and its child are not a job');
+  // A nohup job whose shell exited: handed to the user manager (pid 7), outside the scope.
+  write({ 100: ['claude', 'S', 7, 500], 101: ['node mcp (x)', 'S', 100, 600], 205: ['vite', 'S', 7, 900] });
+  assert.equal(scopeJob(scope, proc), 205);
+  // A zombie with an outside parent is not a job; nor is anything in a scope already gone.
+  write({ 100: ['claude', 'S', 7, 500], 101: ['node mcp (x)', 'S', 100, 600], 205: ['vite', 'Z', 7, 900] });
+  assert.equal(scopeJob(scope, proc), null);
+  assert.equal(scopeJob(path.join(dir, 'gone.scope'), proc), null);
+
+  // scopeJobOf finds the chat's scope folder under the slice: <slice>/<unit>.scope.
+  write({ 100: ['claude', 'S', 7, 500], 205: ['vite', 'S', 7, 900] });
+  const jobOf = scopeJobOf({ scopeOf: (id) => ({ x: 'p9-chat-x', z: 'p9-chat-z' })[id] }, () => dir, proc);
+  assert.equal(jobOf('x'), true, 'the job in <slice>/p9-chat-x.scope');
+  assert.equal(jobOf('y'), false, 'a chat with no scope of its own');
+  assert.equal(jobOf('z'), false, 'a scope folder that is gone');
+
+  // idleStop skips a chat with a job and stops the other.
+  const old = Date.now() - 3 * 3600_000, stopped = [];
+  const chat = { stopAfter: () => 61, idleLive: () => ['a', 'b'], list: () => [{ id: 'a', provider: 'codex', used: old }, { id: 'b', provider: 'codex', used: old }],
+    info: () => ({ state: 'idle' }), isLive: () => true, stopIdle: (id) => { stopped.push(id); return true; } };
+  const db = { prepare: () => ({ get: () => undefined, all: () => [] }) };
+  assert.deepEqual(idleStop({ chat, db, job: (id) => id === 'b' }), ['a']);
+  assert.deepEqual(stopped, ['a']);
+  // The memory guard's path (oldest) skips a held chat too; server.mjs passes job: () => false at the limit.
+  assert.deepEqual(idleStop({ chat, db, oldest: 1, job: (id) => id === 'a' }), ['b']);
+  assert.deepEqual(idleStop({ chat, db, oldest: 1, job: () => false }), ['a']);
+  console.log('PASS idle stop: a nohup job in the scope held its chat; the agent, its MCP server and a zombie did not');
 });
