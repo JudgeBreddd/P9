@@ -1693,6 +1693,8 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT jobs-list ' + (await page.screenshot()).toString('base64'));
   await page.keyboard.press('Escape');
   await jobs.waitFor({ state: 'detached' });
+  // The foot's button sits where the phone's toasts stack; a pointer left there holds them open over the box.
+  await page.mouse.move(700, 100);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
   await dlg.locator('[data-slot="schedule-row"]').nth(1).waitFor();
