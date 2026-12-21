@@ -3,7 +3,8 @@
 // provider named it starts on its parent's.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { daemon, root } from './helpers.mjs';
 import { call, agent, fake, pause, rows } from './delegate-helpers.mjs';
@@ -17,23 +18,26 @@ const read = async (instance, ready) => {
 
 test('Capcom pool: Codex named at 0% of its plan left is refused with the reason and nothing made; no provider named starts on the parent\'s', { timeout: 120000 }, async (t) => {
   // Stand-ins: Claude's plan 37% and 63% used (fake-claude-sdk), Codex's 12% and 100% (fake-codex-app-server, full).
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake, ...usage], env: { FAKE_CODEX_USAGE: 'full' } }));
+  // The daemon starts the usage reader with its own short env, so the mode rides in a wrapper (usage-pace's way).
+  const full = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-pool-')), 'full.mjs');
+  await writeFile(full, `process.env.FAKE_CODEX_USAGE = 'full';\nawait import(${JSON.stringify(path.join(root, 'test/fake-codex-app-server.mjs'))});\n`);
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake, ...usage.slice(0, 2), '--codex-usage', full] }));
   await mkdir(path.join(instance.directory, '.codex'), { recursive: true });
   await writeFile(path.join(instance.directory, '.codex', 'auth.json'), '{}');
   await call(instance, '/delegation', 'POST', { start: 'agent' });
-  await read(instance, (l) => l.claude && l.codex?.sevenDay);
+  await read(instance, (l) => l.claude && l.codex?.sevenDay?.usedPercent === 100);
   const p = await agent(t, instance, { front: true });
   const count = (await rows(instance)).length;
-  const full = await p.tool('open_chat', { text: 'hello', title: 'W1', provider: 'codex' });
-  assert.deepEqual([full.error, full.field], ['provider-refused', 'provider'], JSON.stringify(full) + ' codex: ' + JSON.stringify((await call(instance, '/usage')).body.limits?.codex));
-  assert.match(full.detail, /^codex has 0% of its plan left\. Name another provider \(plan_usage\)\.$/);
+  const refused = await p.tool('open_chat', { text: 'hello', title: 'W1', provider: 'codex' });
+  assert.deepEqual([refused.error, refused.field], ['provider-refused', 'provider'], JSON.stringify(refused));
+  assert.match(refused.detail, /^codex has 0% of its plan left\. Name another provider \(plan_usage\)\.$/);
   assert.equal((await rows(instance)).length, count, 'a refused provider made a chat');
   const made = await p.tool('open_chat', { text: 'hello', title: 'W2' });
   assert.ok(made.chat, JSON.stringify(made));
   assert.equal((await rows(instance)).find((c) => c.id === made.chat)?.provider, 'claude', 'a worker with no provider named left its parent\'s');
   const line = (await p.tool('ledger')).workers[made.chat];
   assert.deepEqual([line.provider, line.why], [undefined, undefined], 'the ledger still says which row and why: ' + JSON.stringify(line));
-  console.log('PASS Capcom pool: codex at 0% refused (' + full.detail + '), W2 on claude, the parent\'s');
+  console.log('PASS Capcom pool: codex at 0% refused (' + refused.detail + '), W2 on claude, the parent\'s');
 });
 
 test('Capcom pool: Codex named while signed out is refused with the reason; Claude named starts', { timeout: 120000 }, async (t) => {
