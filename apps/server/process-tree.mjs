@@ -133,8 +133,10 @@ export function launchTree(argv, cwd, { instance = 'run', prefix = 'p9-chat', sc
 }
 
 // How a watched scope is ending, read before it is stopped: a failed scope keeps Result and MemoryPeak until reset-failed.
-// now: the live cgroup's working set (workingSet), null once the cgroup is gone. max: the lower of MemoryHigh and
-// MemoryMax, as the heartbeat reads it: a chat held at its MemoryHigh (with swap) and stopped there ended at its cap.
+// now: the live cgroup's working set (workingSet) plus what it has in swap, null once the cgroup is gone. max: the lower
+// of MemoryHigh and MemoryMax, as the heartbeat reads it: a chat held at its MemoryHigh (with swap) and stopped there
+// ended at its cap. The swap counts because the kernel holds it there by swapping it out, so its working set alone dips
+// below 90% of the cap between reclaims and a Stop in such a dip read as not capped.
 async function scopeCap(unit) {
   try {
     const { stdout } = await run('systemctl', ['--user', 'show', '-p', 'Result,MemoryPeak,MemoryMax,MemoryHigh,ControlGroup', unit + '.scope'], { env: childEnv(), timeout: 1000 });
@@ -142,7 +144,9 @@ async function scopeCap(unit) {
     let now = null;
     try {
       const dir = path.join('/sys/fs/cgroup', field.ControlGroup);
+      const swap = (() => { try { return Number(readFileSync(path.join(dir, 'memory.swap.current'), 'utf8')) || 0; } catch { return 0; } })();
       now = workingSet(readFileSync(path.join(dir, 'memory.current'), 'utf8'), readFileSync(path.join(dir, 'memory.stat'), 'utf8'));
+      if (now !== null) now += swap;
     } catch {}
     const peak = Number(field.MemoryPeak), caps = [field.MemoryMax, field.MemoryHigh].map(Number).filter((n) => Number.isFinite(n) && n > 0);
     return { oom: field.Result === 'oom-kill', hit: false, now, max: caps.length ? Math.min(...caps) : null, peak: Number.isFinite(peak) ? peak : null };
