@@ -53,10 +53,12 @@ export function startHeartbeat({ record, sample, everyMs = Number(process.env.P9
 }
 
 // A cgroup's memory less the page cache the kernel drops first (inactive_file), as Kubernetes counts a container's working
-// set: a chat that only read and wrote many files is not near its cap.
-export function workingSet(current, stat) {
+// set: a chat that only read and wrote many files is not near its cap. Plus its swap (memory.swap.current, '' when not
+// accounted): a chat held at its MemoryHigh is held there by swapping out, so its RAM alone dips under the cap between
+// reclaims while the memory it owns does not, and a dip would read as having left the cap and crossing it again.
+export function workingSet(current, stat, swap = '') {
   const used = Number(String(current).trim()), cache = Number(/^inactive_file (\d+)$/m.exec(stat)?.[1] ?? 0);
-  return Number.isFinite(used) ? Math.max(0, used - cache) : null;
+  return Number.isFinite(used) ? Math.max(0, used - cache) + (Number(String(swap).trim()) || 0) : null;
 }
 
 // The daemon itself, then one agent line per chat with a running turn: on Linux its systemd scope's working set, cap and
@@ -91,10 +93,10 @@ export function serviceSample({ running, slice = null }) {
           // cap: the lower of memory.high and memory.max ("max" or missing = none), as memory-guard reads its slice. A
           // chat's MemoryHigh (process-tree.mjs, 3/4 of its MemoryMax) slows it and, with swap, holds it there, so 90% of
           // memory.max alone is never reached and no agent-mem pressure is written. Neither set: no cap, no pressure.
-          const [memory, max, high, stat, memoryStat] = await Promise.all(['memory.current', 'memory.max', 'memory.high', 'cpu.stat', 'memory.stat'].map((name) => readFile(path.join(dir, name), 'utf8')
+          const [memory, max, high, stat, memoryStat, swap] = await Promise.all(['memory.current', 'memory.max', 'memory.high', 'cpu.stat', 'memory.stat', 'memory.swap.current'].map((name) => readFile(path.join(dir, name), 'utf8')
             .catch((error) => { if (name !== 'memory.current' && name !== 'cpu.stat') return ''; throw error; })));
           const caps = [max, high].map((text) => Number(text.trim())).filter((n) => n > 0);
-          Object.assign(line, { mem: workingSet(memory, memoryStat), cap: caps.length ? Math.min(...caps) : null, tree: unit,
+          Object.assign(line, { mem: workingSet(memory, memoryStat, swap), cap: caps.length ? Math.min(...caps) : null, tree: unit,
             cpu: cpuSince(unit, Number(/^usage_usec (\d+)$/m.exec(stat)?.[1])) });
         } catch { line.reason = 'no-scope'; }
       }
