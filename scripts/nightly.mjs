@@ -42,10 +42,11 @@ const releaseKey = name => {
 };
 const later = (a, b) => { const i = a.findIndex((x, j) => x !== b[j]); return i >= 0 && a[i] > b[i]; };
 export const newestRelease = released => released.filter(releaseKey).reduce((a, b) => (!a || later(releaseKey(b), releaseKey(a)) ? b : a), null);
-// The newest published release below version (an x.y.z-rc.n or other prerelease counts as below x.y.z's betas), or null:
-// what a build of version updates over. A release branch's patch (0.1.10) is below main's newer betas (0.2.0-beta.n).
+// The newest published release below version, or null: what a build of version updates over. A release branch's patch
+// (0.1.10) is below main's newer betas (0.2.0-beta.n). Main's own x.y.z-beta.0 is above its x.y.z's betas (the nightly it
+// is about to cut follows them); an x.y.z-rc.n or other prerelease is below them.
 export const newestBelow = (released, version) => {
-  const key = releaseKey('v' + version) ?? [...version.replace(/-.*$/, '').split('.').map(Number), 0];
+  const key = releaseKey('v' + version) ?? [...version.replace(/-.*$/, '').split('.').map(Number), /-beta\.0$/.test(version) ? Infinity : 0];
   return newestRelease(released.filter(name => releaseKey(name) && later(key, releaseKey(name))));
 };
 

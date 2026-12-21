@@ -253,8 +253,11 @@ test('a build updates over the newest release below its own version, not the new
   // A release branch's patch steps over main's newer betas to the stable before it.
   assert.equal(newestBelow(out, '0.1.10'), 'v0.1.9');
   assert.equal(newestBelow([...out, 'v0.1.10'], '0.1.11'), 'v0.1.10');
-  // Main's next beta updates over its last beta, as a Nightly tester's laptop has; a candidate over the betas before its x.y.z.
+  // Main's check (its package.json's x.y.z-beta.0) updates over its last beta, as a Nightly tester's laptop has; a
+  // candidate over the release before its x.y.z's betas.
+  assert.equal(newestBelow(out, '0.2.0-beta.0'), 'v0.2.0-beta.3');
   assert.equal(newestBelow(out, '0.2.0-beta.4'), 'v0.2.0-beta.3');
+  assert.equal(newestBelow([...out, 'v0.2.0'], '0.2.0-beta.0'), 'v0.2.0-beta.3');
   assert.equal(newestBelow(out, '0.2.0-rc.1'), 'v0.1.9');
   assert.equal(newestBelow(out, '0.1.9'), 'v0.1.9-beta.52');
   assert.equal(newestBelow(['v0.1.9'], '0.1.9'), null);
