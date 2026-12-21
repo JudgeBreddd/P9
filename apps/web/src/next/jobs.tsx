@@ -18,14 +18,16 @@ type Answer = { status: number; body?: any }
 type Start = { provider: string; mode?: string; model?: string; effort?: string; project?: string }
 type Job = { id: string; text: string; paused: boolean; nextRun: string; everyMinutes?: number; last?: string; start: Start }
 type Opt = { value: string; name: string }
-type Store = { jobs: (action: "jobs" | "saveJob" | "removeJob", job?: object | string) => Promise<Answer>; startable: () => { id: string; name: string }[] }
+type Store = { jobs: (job?: object | string) => Promise<Answer>; startable: () => { id: string; name: string }[] }
 const why = (r: Answer) => r.body?.detail ?? r.body?.error ?? r.status
 const effortOf = (a: string) => ((lastPickers as Record<string, any[]>)[a] ?? []).find((p) => pickerKind(p) === "effort")
 // What a new job starts on: the agent's Settings > New chats start in, as it is now, so the job keeps it.
 const defaults = (a: string) => { const m = (listMark as Record<string, any>)[a], e = effortOf(a)
   return { model: m?.model ?? "", effort: (e && m?.pickers?.[e.id]) ?? "", mode: defaultMode(a) || "" } }
 
-export default function Jobs({ anchor, store, projects: all, project, close }: { anchor: Element | null; store: Store; projects: { id: string; name: string; archived?: boolean }[]; project?: string | null; close: () => void }) {
+export default function Jobs({ store, projects: all, project, close }: { store: Store; projects: { id: string; name: string; archived?: boolean }[]; project?: string | null; close: () => void }) {
+  // The sidebar foot's clock that opened it (the phone drawer's button on a phone): one is drawn at a time.
+  const [anchor] = React.useState(() => document.querySelector('[data-slot="sidebar-footer-jobs"]'))
   const projects = all.filter((p) => !p.archived), agents = store.startable(), first = () => agents.find((a) => a.id === localStorage.getItem("p9-agent-last"))?.id ?? agents[0]?.id ?? ""
   const [list, setList] = React.useState<Job[] | null>(null)
   const [readErr, setReadErr] = React.useState(false)
@@ -43,7 +45,7 @@ export default function Jobs({ anchor, store, projects: all, project, close }: {
   const [busy, setBusy] = React.useState(false)
 
   const refresh = React.useCallback(async () => {
-    const r = await store.jobs("jobs"), ok = r.status === 200 && Array.isArray(r.body?.jobs)
+    const r = await store.jobs(), ok = r.status === 200 && Array.isArray(r.body?.jobs)
     setReadErr(!ok); if (ok) setList(r.body.jobs)
   }, [store])
   React.useEffect(() => { void refresh() }, [refresh])
@@ -63,7 +65,7 @@ export default function Jobs({ anchor, store, projects: all, project, close }: {
     const { no, job } = jobBody({ x: form === "new" ? null : form, text, at, every, start: { provider: agent, project: proj, ...pick } })
     if (no) return setErr(no)
     setBusy(true)
-    const r = await store.jobs("saveJob", job!).finally(() => setBusy(false))
+    const r = await store.jobs(job!).finally(() => setBusy(false))
     if (r.status !== 200) return setErr(`Not saved: ${why(r)}.`)
     setForm(null); void refresh()
   }
@@ -97,8 +99,8 @@ export default function Jobs({ anchor, store, projects: all, project, close }: {
                 </span>
                 <span className="flex shrink-0 gap-0.5">
                   <Button type="button" variant="ghost" size="xs" disabled={acting === x.id} onClick={() => open(x)}>Edit</Button>
-                  <Button type="button" variant="ghost" size="xs" disabled={acting === x.id} onClick={() => act(x.id, () => store.jobs("saveJob", { id: x.id, paused: !x.paused }), "Not changed")}>{x.paused ? "Resume" : "Pause"}</Button>
-                  <Button type="button" variant="ghost" size="xs" disabled={acting === x.id} onClick={() => act(x.id, () => store.jobs("removeJob", x.id), "Not removed")}>Remove</Button>
+                  <Button type="button" variant="ghost" size="xs" disabled={acting === x.id} onClick={() => act(x.id, () => store.jobs({ id: x.id, paused: !x.paused }), "Not changed")}>{x.paused ? "Resume" : "Pause"}</Button>
+                  <Button type="button" variant="ghost" size="xs" disabled={acting === x.id} onClick={() => act(x.id, () => store.jobs(x.id), "Not removed")}>Remove</Button>
                 </span>
               </li>
             ))}

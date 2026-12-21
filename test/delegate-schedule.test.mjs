@@ -379,8 +379,8 @@ test('O494: a scheduled job starts a new chat in its project, in its mode, at ea
   assert.deepEqual((await call(instance, '/jobs')).body.jobs, []);
   // The desktop window's routes for the popover's one store call: what the store sends each reaches only its route.
   const routes = projectRoutes((v) => /^[0-9a-f-]{36}$/.test(v ?? ''));
-  assert.deepEqual([routes.jobs({ job: undefined }), routes.saveJob({ job: { text: 'x' } }), routes.removeJob({ job: later.id })],
+  assert.deepEqual([routes.jobs({ job: undefined }), routes.jobs({ job: { text: 'x' } }), routes.jobs({ job: later.id })],
     [['GET', '/jobs'], ['POST', '/jobs', { text: 'x' }], ['DELETE', '/jobs/' + later.id]]);
-  assert.deepEqual([routes.jobs({ job: 'x' }), routes.saveJob({ job: 'x' }), routes.removeJob({ job: '../x' }), routes.saveJob({ job: {}, id: 'x' })], [false, false, false, false]);
+  assert.deepEqual([routes.jobs({ job: 'x' }), routes.jobs({ job: '../x' }), routes.jobs({ job: [] }), routes.jobs({ job: {}, id: 'x' })], [false, false, false, false]);
   console.log('PASS O494: the job ran once in a new chat in its project, titled "job run", in Plan');
 });

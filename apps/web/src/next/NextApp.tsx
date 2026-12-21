@@ -1093,8 +1093,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const [macroOut, setMacroOut] = React.useState<import("./macro-form").MacroOut | null>(null)
   // The schedule dialog for a live chat, started from the box's text (the old card's Schedule a prompt…).
   const [sched, setSched] = React.useState<{ id: string; start: string; editing?: string } | null>(null)
-  // The sidebar's Scheduled jobs popover, on the foot button that opened it.
-  const [jobsAt, setJobsAt] = React.useState<Element | null>(null)
+  const [jobsOpen, setJobsOpen] = React.useState(false)
   const [schedStamp, setSchedStamp] = React.useState(0) // the card's Scheduled list reads again when the dialog closes
   const openMacro = (id: string | null) => {
     const project = (store as any).macroProject?.()
@@ -2473,8 +2472,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             onClick={() => { setSettingsOpen(true); setMobileDrawer(null) }} className="text-muted-foreground">
             <SettingsIcon />Settings
           </Button>
-          <Button type="button" variant="ghost" size="sm" data-slot="sidebar-footer-jobs" aria-pressed={!!jobsAt}
-            onClick={(e) => setJobsAt(jobsAt ? null : e.currentTarget)} className="text-muted-foreground">Scheduled jobs</Button>
+          <Button type="button" variant="ghost" size="sm" data-slot="sidebar-footer-jobs" onClick={() => setJobsOpen(!jobsOpen)} className="text-muted-foreground">Scheduled jobs</Button>
         </div>
       ) : <SidebarFooter
         update={update}
@@ -2483,7 +2481,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
           if (action === "settings") setSettingsOpen(true)
           else if (action === "updates") { setSettingsAt({ page: "General", id: "updates" }); setSettingsOpen(true) }
           else if (action === "split") toggleSplit()
-          else if (action === "jobs") setJobsAt((now) => now ? null : document.querySelector('[data-slot="sidebar-footer-jobs"]'))
+          else if (action === "jobs") setJobsOpen(!jobsOpen)
           else if (action === "terminal" && termHere) toggleTerm()
           else { setPage((cur) => (cur === action ? null : action)); if (page !== action) showChat() }
           setMobileDrawer(null)
@@ -3820,7 +3818,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setPage(null); setProjectPage(null) }} />
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
-        {jobsAt && <React.Suspense fallback={null}><Jobs anchor={jobsAt} store={store as any} projects={snap.projects} project={activeChat?.projectId} close={() => setJobsAt(null)} /></React.Suspense>}
+        {jobsOpen && <React.Suspense fallback={null}><Jobs store={store as any} projects={snap.projects} project={activeChat?.projectId} close={() => setJobsOpen(false)} /></React.Suspense>}
         <SettingsWindow skills={skillsApi} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={runners}

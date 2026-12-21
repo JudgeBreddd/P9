@@ -66,10 +66,8 @@ export const projectRoutes = (uuid) => {
     schedules: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/schedules`],
     saveSchedule: ({ id, schedule, ...rest }) => uuid(id) && body(schedule) && !Object.keys(rest).length && ['POST', `/chat/${id}/schedules`, schedule],
     removeSchedule: ({ id, schedule, by, ...rest }) => uuid(id) && uuid(schedule) && ['you', 'agent'].includes(by) && !Object.keys(rest).length && ['DELETE', `/chat/${id}/schedules/${schedule}?` + new URLSearchParams({ by })],
-    // The sidebar's Scheduled jobs, set in no chat.
-    jobs: ({ job, ...rest }) => job === undefined && !Object.keys(rest).length && ['GET', '/jobs'],
-    saveJob: ({ job, ...rest }) => body(job) && !Object.keys(rest).length && ['POST', '/jobs', job],
-    removeJob: ({ job, ...rest }) => uuid(job) && !Object.keys(rest).length && ['DELETE', `/jobs/${job}`],
+    // The sidebar's Scheduled jobs, set in no chat: no job lists them, a job's id removes it, a job's fields save it.
+    jobs: ({ job, ...rest }) => !Object.keys(rest).length && (job === undefined ? ['GET', '/jobs'] : uuid(job) ? ['DELETE', `/jobs/${job}`] : body(job) && ['POST', '/jobs', job]),
     goalLine: ({ id, text, ...rest }) => uuid(id) && typeof text === 'string' && !Object.keys(rest).length && ['POST', `/chat/${id}/goal-line`, { text }],
     // Git actions (SECURITY.md § Git actions): the card's git state and one commit on the chat's folder.
     gitStatus: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/git`],

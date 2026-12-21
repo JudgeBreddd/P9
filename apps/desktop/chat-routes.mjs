@@ -99,8 +99,6 @@ export const NEXT_ACTIONS = [
   'saveSchedule',
   'removeSchedule',
   'jobs',
-  'saveJob',
-  'removeJob',
   'createProject',
   'startedIn',
   // The Sprint scripts window (next/sprint-scripts.tsx), the old window's calls.
