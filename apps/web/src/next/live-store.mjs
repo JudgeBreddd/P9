@@ -595,8 +595,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         // from its qid, the same on every try. Not loaded, it is not sent under another ID: it waits for the next drain.
         let op = q.qid;
         if (!q.at) try { op = (await import('./old-phone.mjs')).oldOp(id, q); } catch { qGoing.delete(q.qid); break; }
+        // In 0.1.8's key order: the daemon matches a replayed operation by its exact body.
         const { model, mode, config } = q;
-        const { r } = await liveCall(chat, 'prompt', { id, text: q.text, when: 'queue', op, ...(model && { model }), ...(mode && { mode }), ...(config && Object.keys(config).length && { config }) }, sendCap).catch(() => ({ r: {} }));
+        const { r } = await liveCall(chat, 'prompt', { id, text: q.text, ...(mode && { mode }), ...(model && { model }), ...(config && Object.keys(config).length && { config }), when: 'queue', op }, sendCap).catch(() => ({ r: {} }));
         qGoing.delete(q.qid);
         const e = r.body?.error;
         if (!r.status || r.status === 503 || r.status === 409 && (e === 'turn-running' || e === 'outcome-unknown')) {

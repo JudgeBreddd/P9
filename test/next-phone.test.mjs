@@ -2045,15 +2045,28 @@ test('a phone\'s /next keeps a message typed offline on this phone, through a re
   assert.equal(oldOps[1], oldOps[0], 'under the same operation ID');
   // 0.1.8's phone kept {qid, text} and sent it under the ID p9-pending holds for that exact request. /next sends it
   // under that same ID, so one the daemon already took is replayed (the daemon's op ledger), not run twice.
-  const oldOp = crypto.randomUUID(), oldEntry = { qid: crypto.randomUUID(), text: 'queued on the 0.1.8 phone' }, ops = [];
-  await page.route('**/chat/*/prompt', (r) => { ops.push(r.request().headers()['x-p9-op']); return r.fallback(); });
-  await page.evaluate(([k, e, op, pk]) => { localStorage.setItem(k, JSON.stringify([e])); localStorage.setItem('p9-pending', JSON.stringify({ [pk]: { id: op } })); },
-    [key, oldEntry, oldOp, '/chat/' + encodeURIComponent(id) + '/prompt\n' + JSON.stringify({ text: oldEntry.text, when: 'queue' })]);
+  // The daemon took that send (a picked model) before the update; the same words queued once more go as their own send.
+  const oldOp = crypto.randomUUID(), words = 'queued on the 0.1.8 phone', oldBody = JSON.stringify({ text: words, model: 'opus', when: 'queue' });
+  const took = await page.evaluate(async ([path, body, op, csrf]) => (await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-p9-csrf': csrf, 'x-p9-op': op }, body })).status,
+    ['/chat/' + encodeURIComponent(id) + '/prompt', oldBody, oldOp, session.csrf]);
+  assert.equal(took, 202);
+  const ops = [], bodies = [], replayed = [];
+  await page.route('**/chat/*/prompt', async (r) => {
+    ops.push(r.request().headers()['x-p9-op']); bodies.push(r.request().postData());
+    const res = await r.fetch(); replayed.push(res.headers()['x-p9-replayed'] ?? ''); return r.fulfill({ response: res });
+  });
+  await page.evaluate(([k, entries, op, pk]) => { localStorage.setItem(k, JSON.stringify(entries)); localStorage.setItem('p9-pending', JSON.stringify({ [pk]: { id: op } })); },
+    [key, [{ qid: crypto.randomUUID(), text: words, model: 'opus' }, { qid: crypto.randomUUID(), text: words, model: 'opus' }], oldOp, '/chat/' + encodeURIComponent(id) + '/prompt\n' + oldBody]);
   await page.reload();
-  await page.getByText('echo:queued on the 0.1.8 phone', { exact: true }).waitFor({ timeout: 30000 });
-  await page.waitForFunction((k) => !localStorage.getItem(k), key, { timeout: 15000 });
-  assert.deepEqual(ops, [oldOp], 'sent once, under the 0.1.8 operation ID');
-  assert.equal(await users('queued on the 0.1.8 phone'), 1);
+  await page.waitForFunction((k) => !localStorage.getItem(k), key, { timeout: 30000 });
+  assert.equal(ops[0], oldOp, 'the first goes under the 0.1.8 operation ID');
+  assert.equal(bodies[0], oldBody, 'with the body 0.1.8 sent, byte for byte');
+  assert.equal(replayed[0], '1', 'so the daemon replays it');
+  assert.equal(ops.length, 2);
+  assert.notEqual(ops[1], oldOp, 'the second, same words, gets its own');
+  await page.getByText('echo:' + words, { exact: true }).nth(1).waitFor({ timeout: 30000 });
+  assert.equal(await users(words), 2, 'one run for each entry');
+  assert.equal(await page.getByText(/^Not sent/).count(), 0);
   await page.unroute('**/chat/*/prompt');
 
   // An approval is open: a message sent now declines it and goes, as on the desktop (it unsticks a chat waiting on the
