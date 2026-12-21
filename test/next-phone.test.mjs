@@ -2012,6 +2012,12 @@ test('a phone\'s /next keeps a message typed offline on this phone, through a re
   assert.equal(await page.evaluate((k) => localStorage.getItem(k), stray), strayItem, 'the other chat\'s queue is kept');
   assert.equal(await queued.count(), 0);
   await page.unroute('**/chat/*/prompt');
+  // 0.1.8's desktop kept the same key as plain strings. After the upgrade such a message is sent once, not dropped.
+  await page.evaluate((k) => localStorage.setItem(k, JSON.stringify(['queued in 0.1.8'])), key);
+  await page.reload();
+  await page.getByText('echo:queued in 0.1.8', { exact: true }).waitFor({ timeout: 30000 });
+  await page.waitForFunction((k) => !localStorage.getItem(k), key, { timeout: 15000 });
+  assert.equal(await users('queued in 0.1.8'), 1, 'the 0.1.8 message is sent once');
 
   // An approval is open: a message sent now declines it and goes, as on the desktop (it unsticks a chat waiting on the
   // person, which their scheduled messages rely on).

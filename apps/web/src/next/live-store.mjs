@@ -568,7 +568,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const QK = 'p9-queue:', qGoing = new Set(), qDone = new Set(), qBusy = new Set(), qWait = new Map();
   const offline = () => globalThis.navigator?.onLine === false;
   // qDone: sent, or taken back, even if storage refused the write that removes it, so it never goes twice.
-  const localQ = id => { try { const a = JSON.parse(localStorage.getItem(QK + id) ?? '[]'); return Array.isArray(a) ? a.filter(x => typeof x?.text === 'string' && typeof x.qid === 'string' && !qDone.has(x.qid)) : []; } catch { return []; } };
+  // 0.1.8's desktop kept its queue as plain strings under the same key: each gets a qid, saved once, so it is sent and never
+  // dropped. Unsaved (storage full), they wait in storage rather than go under a qid the next read would not know.
+  const localQ = id => { try { let a = JSON.parse(localStorage.getItem(QK + id) ?? '[]'); if (!Array.isArray(a)) return [];
+    if (a.some(x => typeof x === 'string')) { a = a.map(x => typeof x === 'string' ? { qid: crypto.randomUUID(), text: x, at: Date.now() } : x); if (!keepQ(id, a)) a = []; }
+    return a.filter(x => typeof x?.text === 'string' && typeof x.qid === 'string' && !qDone.has(x.qid)); } catch { return []; } };
   const keepQ = (id, items) => { try { if (items.length) localStorage.setItem(QK + id, JSON.stringify(items)); else localStorage.removeItem(QK + id); return true; } catch { return false; } };
   const phoneQueue = id => localQ(id).map(q => ({ id: `${id}:local:${q.qid}`, role: 'user', text: q.text,
     author: qGoing.has(q.qid) ? 'Sending…' : offline() ? 'Queued on this phone until it is online' : chats.get(id)?.pending ? 'Queued until you answer' : 'Queued on this phone',
