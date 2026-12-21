@@ -29,6 +29,7 @@ export async function until(instance, match, after = 0) {
 export const events = async (instance, id) => (await call(instance, '/chat/events?after=0&only=' + id)).body.events;
 // A chat the user made, and the SDK client started from the MCP entry its agent was handed.
 export async function agent(t, instance, more = {}) {
+  if (more.front) await call(instance, '/front/setting', 'POST', { on: true }); // the front chat's switch is off until set
   const { body: { conversation } } = await call(instance, '/chat', 'POST', { provider: 'claude', ...more });
   await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp' });
   return connect(t, instance, conversation);

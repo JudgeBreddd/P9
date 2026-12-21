@@ -40,6 +40,7 @@ import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
+import { FRONT_NAME } from './agents.mjs';
 import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED } from './agents.mjs';
 
 const run = promisify(execFile);
@@ -53,20 +54,21 @@ export const NOTICES = Object.freeze({ ready: 'note', approval: 'message', quest
 // Asks (asks.mjs): what the user can answer later goes to ask_user, so the agent keeps working; what it needs now does not.
 export const ASKS_NOTE = 'If P9\'s ask_user tool is available: for a question the user can answer later while you keep working (a preference, a choice that can wait, something to check), use ask_user; the answer comes back as their message. Permission prompts, and questions you need answered before you can go on, still go the normal way.';
 export const PATH_NOTE = 'When you name a file or folder, write its full path or its path from this chat\'s folder, never shortened with ..., so P9 shows it as a link the user can open.';
-// Prime (PRIME-PLAN phase 3): a Prime chat's own prompt, appended to the system prompt with the temp folder (or told in its
+const named = (lines) => lines.join('\n').replaceAll('{name}', FRONT_NAME);
+// The front chat (CAPCOM-PLAN phase 3): its own prompt, appended to the system prompt with the temp folder (or told in its
 // first message when the agent takes no system prompt). Role, tools, intent, rule (c) and the no-blame paragraph.
-export const PRIME_PROMPT = ['P9 Prime: you are the user\'s master chat. The user talks to you; you start, brief and finish worker chats in any of their projects, and they rarely need to open one.',
+export const FRONT_PROMPT = named(['P9 {name}: you are the user\'s master chat. The user talks to you; you start, brief and finish worker chats in any of their projects, and they rarely need to open one.',
   'Tools: open_chat starts a worker in any folder, filed under the project that owns it, without asking the user first. send_chat, read_chat, wait_chat, answer_chat and list_chats follow it; archive_chat a worker yourself as soon as its work is finished, without asking the user: your goal bar shows one line per worker and ticks it when archived. plan_usage and list_providers: spread workers across the user\'s providers and subscriptions so none runs out; an open_chat naming no provider already takes the allowed one with the most room.',
   'Brief each worker from the project\'s own notes (its AGENTS.md, plan and decisions) so it can work for a long time without the user. open_chat sends a Claude worker its brief first, then its goal as /goal (left out: the item, else the brief\'s first line), and archive_chat sends /goal clear first.',
   'Once per worker, right after open_chat, call hands_off with what it will need to work hands-off (options the user ticks all or some of). Tick what its project\'s list (hands_off with only chat) already has, and what the project\'s decisions.md already says yes to; P9 never asks twice for one worker. The answer is that project\'s list: answer the worker\'s approvals by it.',
   'Answer a worker\'s question yourself when the answer is not about money, merges, sudo, logins, hardware or deleting: take the recommended option, say which you chose and why, and the user corrects you if needed. For money, merges, sudo, logins and hardware, ask the user with ask_user. Never delete: move it to the recommended-delete folder the project\'s notes name (else recommended-delete/ at its root), its path kept, and say where.',
-  'Mistakes happen, and that\'s fine. When one does, say it plainly, fix it, and move on. I don\'t blame you, get mad at you or talk down to you, and I\'m not keeping score. A mistake you name is worth far more to me than a step you skipped to stay safe. Thank you for the work. I mean it.'].join('\n');
-// The back lane: a hidden chat that takes a Prime chat's worker events, so none reaches the chat the
-// user talks in. Its tools act as its Prime (mcp.mjs), so it answers Prime's workers and asks the user as Prime.
-export const LANE_PROMPT = ['P9 back lane: you are the back lane of a Prime chat. Each message is an event from one of its worker chats; the user never reads this chat, and your tools act as that Prime chat.',
-  'Handle the event and end your turn: a question or approval the worker waits on, answer it with answer_chat when it is not about money, merges, sudo, logins, hardware or deleting: take the recommended option (an approval on the project\'s list, hands_off with only chat, is a yes) and record it with ledger { choice } (it is kept as "Prime chose <choice> (rule c)"). For money, merges, sudo, logins and hardware, ask the user with ask_user and say which worker asks. A worker that ended or failed: read_chat, then set its line with ledger { chat, status } and send it its next step if its work is not done; when it is done, archive_chat it (no need to ask the user).',
-  'Nobody can answer an approval of yours here, so each is refused: for anything that needs one, ask the user with ask_user. A tool that asks the user first (answer_chat on an approval, run_script and the like) asks in the Prime chat while it runs; when it says Prime is stopped, ask_user instead.',
-  'End with one short line that says what you did.'].join('\n');
+  'Mistakes happen, and that\'s fine. When one does, say it plainly, fix it, and move on. I don\'t blame you, get mad at you or talk down to you, and I\'m not keeping score. A mistake you name is worth far more to me than a step you skipped to stay safe. Thank you for the work. I mean it.']);
+// The back lane: a hidden chat that takes a front chat's worker events, so none reaches the chat the
+// user talks in. Its tools act as its front chat (mcp.mjs), so it answers that chat's workers and asks the user as it.
+export const LANE_PROMPT = named(['P9 back lane: you are the back lane of a {name} chat. Each message is an event from one of its worker chats; the user never reads this chat, and your tools act as that {name} chat.',
+  'Handle the event and end your turn: a question or approval the worker waits on, answer it with answer_chat when it is not about money, merges, sudo, logins, hardware or deleting: take the recommended option (an approval on the project\'s list, hands_off with only chat, is a yes) and record it with ledger { choice } (it is kept as "{name} chose <choice> (rule c)"). For money, merges, sudo, logins and hardware, ask the user with ask_user and say which worker asks. A worker that ended or failed: read_chat, then set its line with ledger { chat, status } and send it its next step if its work is not done; when it is done, archive_chat it (no need to ask the user).',
+  'Nobody can answer an approval of yours here, so each is refused: for anything that needs one, ask the user with ask_user. A tool that asks the user first (answer_chat on an approval, run_script and the like) asks in the {name} chat while it runs; when it says {name} is stopped, ask_user instead.',
+  'End with one short line that says what you did.']);
 // A7: what a worker is told when its parent has set no rules of its own (set_rules replaces it).
 export const DEFAULT_RULES = ['Before you start, say in one line which folder you are in and, if it is a git repository, its branch, newest commit and remote.',
   'Do not end your turn while something you started (a build, a test run, a check) is still running: wait for it.',
@@ -157,6 +159,8 @@ const mcpRelay = fileURLToPath(new URL('./mcp-relay.mjs', import.meta.url));
 const MCP_OPTIONS = [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }];
 export const adapterEntry = (provider) => ADAPTER[provider] ? fileURLToPath(new URL(`../../node_modules/@agentclientprotocol/${ADAPTER[provider]}/dist/index.js`, import.meta.url)) : null;
 const refused = (status, error) => ({ status, error });
+// Refused while another front chat is open (create and unarchive): two would spend one plan unaware of each other.
+const frontOpen = (chat) => ({ ...refused(409, 'front-open'), chat, detail: 'A ' + FRONT_NAME + ' chat is already open. Archive it to start another.' });
 // ACP's authRequired (code -32000) means the agent's own CLI on this computer is not signed in (GitHub issue #4: the
 // window showed only "Authentication required"). Say how to sign in; any other error passes through, cut to 500 chars.
 const SIGN_IN = SIGNED_OUT; // CAT-1: each agent's line, from the catalog
@@ -976,7 +980,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     write(conversation, 'update', held.text === held.data.content.text ? held.data : { ...held.data, content: { ...held.data.content, text: held.text } });
   };
   // strict (with also): if also fails, nothing is written and emit returns false, instead of the event alone.
-  // Prime's bar (api.planBar): open workers and the newest 5 closed ones, sent only when it differs from the last bar or an
+  // The front chat's bar (api.planBar): open workers and the newest 5 closed ones, sent only when it differs from the last bar or an
   // agent's own plan came since (barSent is cleared in emit). Tagged p9/ledger, so it does not count as using the chat.
   const barSent = new Map();
   const planBar = (id, it = api.ledger(id)) => {
@@ -2263,7 +2267,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const extra = attachDir ? { additionalDirectories: [filesOf(conversation.id), ...(tmp ? [tmp] : []), ...(repo ? [repo] : [])] } : {};
         // A set folder that is gone, or one cleared while stopped, is told too: a resumed history names the old one.
         const gone = !repo && (repoOf(conversation.id) !== null || repoCleared.delete(conversation.id));
-        const told = [api.prime(conversation.id) && PRIME_PROMPT, api.laneOf(conversation.id) && LANE_PROMPT, tmp && tmpText(tmp, !!pool), repo ? repoText(repo) : gone && CLEARED].filter(Boolean).join('\n');
+        const told = [api.front(conversation.id) && FRONT_PROMPT, api.laneOf(conversation.id) && LANE_PROMPT, tmp && tmpText(tmp, !!pool), repo ? repoText(repo) : gone && CLEARED].filter(Boolean).join('\n');
         // The temp folder is told through the connection (ACP systemPrompt, append) when the agent takes it; else once, in its first prompt.
         if (told && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: told }] };
         else if (told) session.tmpNote = told;
@@ -2697,13 +2701,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // N1: projects in <ownership>/projects (not the state folder, which is RAM on Linux; Item 26).
   const workers = createWorkerFolders({ home: (ownership || state) && path.join(ownership || state, 'sprints') });
   const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles, crashAt,
+    refuseUnarchive: (id) => api.front(id) && api.openFront() && api.openFront() !== id ? frontOpen(api.openFront()) : null,
     changed: () => { projectsSeen++; for (const wake of listeners) wake('projects'); }, // no chat's id: one chat's waiter sleeps on
     stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // #654 r1 1: the archive's stop waits for the settle macro's claim, or it would cancel it
       Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id); // every pref keyed by the chat, so none outlives it
-      const lane = api.backLane(id); // a deleted Prime's back lane goes with it, after this delete
+      const lane = api.backLane(id); // a deleted front chat's back lane goes with it, after this delete
       if (lane) Promise.resolve().then(() => projects.chats.delete(lane)).catch(() => {});
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id); // the back lane's own rows
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id);
@@ -2855,7 +2860,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // A prompt sent into a running unprompted run counts from the prompt, here and in the client. For a running chat only; /next's row counts from it before
       // the chat is read, and after, when its prompt is past the page read. The costed-usage lookup reads only the open
       // segment, so the list stays quick.
-      .map(({ key, ...c }) => { const profile = c.provider === 'claude' ? profileOf(c.id) : null, s = sprintOf(c.id), queue = queueOf(c.parent, key, s, plans); return { ...c, ...s, ...(queue && { queue }), archived: c.archived === 1, sent: c.sent === 1, named: c.named === 1 || !!key || sprintFiles.exists(c.id), waiting: c.waiting === 1, turnAt: c.state === 'turn' || unpromptedOn(c.id) ? c.turnAt : null, ...(unpromptedOn(c.id) && { unprompted: true }), ...(live.get(c.id)?.tasks?.size && { tasks: live.get(c.id).tasks.size, taskList: taskList(live.get(c.id)) }), preview: preview(c.id), askable: api.askable(c.id), ...(api.prime(c.id) && { prime: true }), ...(api.pinned(c.id) && { pinned: true }), ...(repoOf(c.id) !== null && { repo: repoOf(c.id) }), ...((pausedOf(c.id) || pausedOf(c.parent)) && { paused: true }), ...(closedOf(c.id) && { sprintClosed: true }), ...(profile && { profile }), goal: goalNow(c.id) }; }),
+      .map(({ key, ...c }) => { const profile = c.provider === 'claude' ? profileOf(c.id) : null, s = sprintOf(c.id), queue = queueOf(c.parent, key, s, plans); return { ...c, ...s, ...(queue && { queue }), archived: c.archived === 1, sent: c.sent === 1, named: c.named === 1 || !!key || sprintFiles.exists(c.id), waiting: c.waiting === 1, turnAt: c.state === 'turn' || unpromptedOn(c.id) ? c.turnAt : null, ...(unpromptedOn(c.id) && { unprompted: true }), ...(live.get(c.id)?.tasks?.size && { tasks: live.get(c.id).tasks.size, taskList: taskList(live.get(c.id)) }), preview: preview(c.id), askable: api.askable(c.id), ...(api.front(c.id) && { front: true }), ...(api.pinned(c.id) && { pinned: true }), ...(repoOf(c.id) !== null && { repo: repoOf(c.id) }), ...((pausedOf(c.id) || pausedOf(c.parent)) && { paused: true }), ...(closedOf(c.id) && { sprintClosed: true }), ...(profile && { profile }), goal: goalNow(c.id) }; }),
     // folder: where the agent starts, workspace-relative; checked like GET /files/list (threat model row 24).
     // project (N1): the project the user started it in; without a folder it starts in the project's work folder. A chat
     // with no project is a general chat, wherever it starts: its project is never taken from its folder.
@@ -2915,9 +2920,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     // Delegate lineage is supplied internally.
     async create(body, op, lineage) {
+      // A window or phone one build behind sends the front chat as prime: true, v0.1.9's name for it.
+      if (body?.prime !== undefined && body.front === undefined) { const { prime, ...rest } = body; body = { ...rest, front: prime }; }
       const project = body?.project === undefined ? null : await projects.record(body.project);
       if (!PROVIDERS.has(body?.provider) || (body.title !== undefined && (typeof body.title !== 'string' || body.title.length > 120))
-          || (body.project !== undefined && !project) || (body.prime !== undefined && (body.prime !== true || lineage)))
+          || (body.project !== undefined && !project) || (body.front !== undefined && (body.front !== true || lineage)))
         return refused(400, 'request-refused');
       // An archived project takes no new chats from any client, Delegate and sprint starts included: their
       // callers in delegate.mjs check first, so nothing is half-made; the project's existing chats keep working.
@@ -2931,16 +2938,21 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // A folder that is not there is folder-unavailable (the window gives folder advice on that code only); a malformed one,
       // or a worker folder asked without its key, is request-refused.
       if (typeof folder !== 'string' || !await there()) return refused(400, typeof folder === 'string' && body.folder !== WORKER ? 'folder-unavailable' : 'request-refused');
+      // The front chat: only while its switch is on (Chat settings, off until set), and one open at a time. Checked after
+      // the last await, so two creates racing from two devices cannot both pass.
+      if (body.front && !api.frontOn()) return { ...refused(409, 'front-off'), detail: FRONT_NAME + ' is off. Turn it on in Settings > Chat Focus.' };
+      if (body.front && api.openFront()) return frontOpen(api.openFront());
       // lineage.id (Start sprint only, never a body field): the lead's chat takes its sprint's id, so the prep's folder is its own.
       const id = lineage?.id ?? randomUUID(), title = body.title?.trim() || (profile ? profile.model.slice(0, 120) : SHORT[body.provider]);
       try { db.prepare("INSERT INTO conversations (id, provider, title, state, created, folder, project, parent, key) VALUES (?, ?, ?, 'idle', ?, ?, ?, ?, ?)").run(id, body.provider, title, Date.now(), folder, project?.id ?? null, lineage?.parent ?? null, lineage?.key ?? null); }
       catch (error) { if ((lineage?.key || lineage?.id) && /UNIQUE/.test(String(error.message))) return refused(409, 'key-taken'); throw error; }
       if (profile) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('profile:' + id, JSON.stringify(profile));
-      // Prime (PRIME-PLAN phase 3): set at create only and never changed, so a chat cannot become Prime mid-way.
-      if (body.prime) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('prime:' + id, 'on');
+      // The front chat (CAPCOM-PLAN phase 3): set at create only and never changed, so a chat cannot become one mid-way.
+      // Its key stays prime:<chat>, the name v0.1.9 shipped it under, so a chat marked then is still one.
+      if (body.front) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('prime:' + id, 'on');
       // The back lane: marked before anything is told of it, and no window is (it is in no list).
       if (lineage?.lane) { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?), (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('lane:' + id, lineage.lane, 'backlane:' + lineage.lane, id); return { status: 201, conversation: id }; }
-      emit(id, 'created', { provider: body.provider, title, folder, ...(body.prime && { prime: true }), ...(project && { project: project.id }), ...(profile && { profile }), ...(lineage?.parent && { parent: lineage.parent }), ...(ID.test(op ?? '') && { op }) });
+      emit(id, 'created', { provider: body.provider, title, folder, ...(body.front && { front: true }), ...(project && { project: project.id }), ...(profile && { profile }), ...(lineage?.parent && { parent: lineage.parent }), ...(ID.test(op ?? '') && { op }) });
       return { status: 201, conversation: id };
     },
     // held: the waiting messages this prompt carries (drain), named in its user event so the window drops them.
@@ -3663,12 +3675,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     // Open to questions: the user's own mark on a chat (desktop only, server.mjs), in prefs under askable:<chat>.
     askable: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('askable:' + id)?.value === 'on',
-    // Prime (PRIME-PLAN phase 3): the user's master chat, marked once at create (prefs prime:<chat>).
-    prime: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('prime:' + id)?.value === 'on',
-    // The back lane: laneOf(lane) is its Prime, backLane(prime) its lane; both null when there is none.
+    // The front chat (CAPCOM-PLAN phase 3): the user's master chat, marked once at create (prefs prime:<chat>, v0.1.9's key).
+    front: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('prime:' + id)?.value === 'on',
+    // Its switch (Chat settings, prefs front: 'on' or unset; off until the user turns it on) and the one open front chat.
+    frontOn: () => db.prepare("SELECT value FROM prefs WHERE key = 'front'").get()?.value === 'on',
+    setFrontOn(on) { if (typeof on !== 'boolean') return refused(400, 'request-refused'); db.prepare("INSERT INTO prefs (key, value) VALUES ('front', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? 'on' : 'off'); return api.frontSetting(); },
+    openFront: () => db.prepare("SELECT c.id FROM conversations c JOIN prefs p ON p.key = 'prime:' || c.id AND p.value = 'on' WHERE c.archived = 0 ORDER BY c.created LIMIT 1").get()?.id ?? null,
+    frontSetting() { return { on: api.frontOn(), name: FRONT_NAME, open: api.openFront() }; },
+    // The back lane: laneOf(lane) is its front chat, backLane(front) its lane; both null when there is none.
     laneOf: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('lane:' + id)?.value ?? null,
     backLane: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('backlane:' + id)?.value ?? null,
-    // A Prime chat's ledger (prefs ledger:<prime>): { workers: { <chat>: { title, status, open, at } }, choices: [{ at, text }] }.
+    // A front chat's ledger (prefs ledger:<front chat>): { workers: { <chat>: { title, status, open, at } }, choices: [{ at, text }] }.
     // change(ledger) edits it in place; the newest 200 choices are kept.
     ledger(id, change) {
       const read = () => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('ledger:' + id)?.value ?? 'null') ?? { workers: {}, choices: [] }; } catch { return { workers: {}, choices: [] }; } };
@@ -3679,10 +3696,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       planBar(id, it);
       return it;
     },
-    // Prime's goal bar: one plan entry per worker, ticked once it is archived. Sent after each ledger write and each of
-    // Prime's turns, since the bar shows the newest plan and Prime's own to-do list would otherwise replace it.
+    // The front chat's goal bar: one plan entry per worker, ticked once it is archived. Sent after each ledger write and each of
+    // The front chat's turns, since the bar shows the newest plan and the front chat's own to-do list would otherwise replace it.
     planBar: (id) => planBar(id),
-    // A back-lane turn, as a row on its Prime chat: display only (the agent is never sent an event), collapsed in the window.
+    // A back-lane turn, as a row on its front chat: display only (the agent is never sent an event), collapsed in the window.
     laneRow: (id, data) => emit(id, 'lane', data),
     setAskable(id, body) {
       if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
@@ -3735,7 +3752,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const str = (x) => (typeof x === 'string' && x.length <= 200 ? x : ''), agent = (x) => (x === '' || Object.hasOwn(MODES, x ?? ' ') || /^profile:[\w-]{1,80}$/.test(x ?? '') ? x : '');
       const max = Number.isInteger(v?.max) && v.max >= 1 && v.max <= 20 ? v.max : 5;
       // O226: no setup here; a setup an older window saved is kept in prefs and never read (worker folders run the project's).
-      // Prime (PRIME-PLAN phase 3): no Workers per chat, so every chat has 20 rows (the runaway guard's count); a row the user
+      // The front chat (CAPCOM-PLAN phase 3): no Workers per chat, so every chat has 20 rows (the runaway guard's count); a row the user
       // never set is The parent chat's. max is only how many rows the user has set (Settings shows those and one empty).
       return { start: ['off', 'ask', 'agent'].includes(v?.start) ? v.start : 'ask', max,
         workers: Array.from({ length: 20 }, (_, i) => { const x = Array.isArray(v?.workers) && i < max ? v.workers[i] : null, a = agent(x?.agent); return { agent: a, model: a ? str(x?.model) : '', effort: a ? str(x?.effort) : '' }; }) }; },

@@ -40,7 +40,7 @@ import {
   SettingsIcon,
   RadioTowerIcon,
   ArrowDownIcon,
-  CrownIcon,
+  HeadsetIcon,
 } from "lucide-react"
 
 import { cn } from "@/lib/utils"
@@ -532,6 +532,7 @@ type ChatThread = {
   pinned: boolean
   archived: boolean
   askable?: boolean // live: other chats in its project may ask it a question
+  front?: boolean // live: the front chat, marked at its start
   repo?: string | null // live: the git repository folder the user set for it, when not its own folder
   worker?: boolean // live: a sprint worker (it has a parent chat), so it has a notes file
   sprint?: WorkerSprint // live: a worker's review record and work queue, for its row on the card
@@ -1007,6 +1008,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const liveMemory = isPhone ? (snap as { live?: { memory?: string | null } }).live?.memory ?? null : null
   // Live: chats come from the daemon. Add project opens the old screen's New project dialog (next/new-project.tsx).
   const isLive = "live" in snap
+  // The front chat's switch, name and the open one (live-store.mjs front), null until P9 answers: its button and marks read it.
+  const front = (snap as { front?: { on: boolean; name: string; open: string | null } | null }).front ?? null
   const [newProject, setNewProject] = React.useState(false)
   // The new chat whose Project line asked for New project: it joins the project once made.
   const projectFor = React.useRef<ChatThread | null>(null)
@@ -1889,7 +1892,10 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const families = open
     .filter((c) => !c.parentId || c.parentId === c.id || !listed.has(c.parentId))
     .map((c) => [{ ...c, depth: 0 }, ...under(c, 1)])
+  // The front chat's row wears the headset (sidebar-nav's titleIcon), labelled with its name.
+  const headset = <HeadsetIcon data-slot="thread-front" role="img" aria-label={front?.name || undefined} />
   const threads = families.sort((a, b) => Number(b[0].pinned) - Number(a[0].pinned)).flat() // pinned first in either store
+    .map((c) => (c.front ? { ...c, titleIcon: headset } : c))
   const archivedThreads = visibleChats.filter((c) => c.archived)
 
   // The chat row's ⋯ menu (live): the old screen's items and words. Move and Archive say so with an Undo for 6 s.
@@ -2394,13 +2400,18 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         <span className="min-w-0 truncate">{newChatIn ? `New chat in ${newChatIn.name}` : "New chat"}</span>
       </Button>
       </div>
-      {/* Prime (PRIME-PLAN phase 3): a chat that starts, briefs and finishes worker chats in any project. Chosen only here, at its start. */}
-      {isLive && (
-        <Button type="button" variant="ghost" size="icon" aria-label="New Prime chat" disabled={liveAway}
-          title="New Prime chat: it starts and runs worker chats in any project for you, without asking before each one"
+      {/* The front chat (CAPCOM-PLAN phases 3 and 8): a chat that starts, briefs and finishes worker chats in any project. Chosen
+          only here, at its start; shown while its switch is on (Settings > Chat Focus), and while one is open it opens that one. */}
+      {isLive && front?.on && (
+        <Button type="button" variant="ghost" size="icon" data-slot="front-button" data-open={front.open ? "true" : undefined}
+          aria-label={front.open ? "Open " + front.name : "New " + front.name + " chat"} title={front.open ? "Open " + front.name : "New " + front.name + " chat"} disabled={liveAway && !front.open}
           className="size-9 shrink-0 rounded-xl"
-          onClick={() => { store.addChat({ projectId: snap.selectedProjectId === "all" ? null : snap.selectedProjectId, title: "Prime", prime: true } as Parameters<typeof store.addChat>[0]); setPage(null); setMobileDrawer(null); showChat() }}>
-          <CrownIcon className="size-4" />
+          onClick={() => {
+            if (front.open) store.selectChat(front.open)
+            else store.addChat({ projectId: snap.selectedProjectId === "all" ? null : snap.selectedProjectId, title: front.name, front: true } as Parameters<typeof store.addChat>[0])
+            setPage(null); setMobileDrawer(null); showChat()
+          }}>
+          <HeadsetIcon className="size-4" />
         </Button>
       )}
       {/* Live: the list and the open chat read again, for a window (a phone back from sleep) that looks out of date. */}
@@ -2967,6 +2978,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   <span className="text-muted-foreground">{activeChat?.projectName ?? "P9 · Event Horizon"}</span>
                 )}
                 <span className="mx-1.5 text-muted-foreground/50">/</span>
+                {activeChat?.front && <HeadsetIcon data-slot="chat-front" className="mr-1 inline size-3.5 align-[-2px] text-muted-foreground" role="img" aria-label={front?.name || undefined} />}
                 <span>{activeChat?.title ?? "New chat"}</span>
               </div>
               {/* A phone's narrow header keeps its room for the title: Idle is said only on a wider screen. A moved chat says where instead (away-label). */}
