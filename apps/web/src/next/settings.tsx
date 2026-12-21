@@ -14,9 +14,7 @@ import { say } from "./say"
 import { openSetup } from "./setup-open"
 import { MAINTENANCE, NIGHTLY_NOTE, opens, updateLine } from "../maintenance.mjs"
 import { serviceNote } from "../wiz-err.mjs"
-import { DELEGATION, SPRINTS } from "../delegation.mjs"
-import { lastModels, lastPickers, pickerKind } from "../model-lists.mjs"
-import { runnerChoices, profileModel, PING_NOTE } from "../helpers.mjs"
+import { PING_NOTE } from "../helpers.mjs"
 import { FILE_PROTECTION_RISK } from "../../../../packages/protocol/index.mjs"
 import { phoneRequest } from "./phone-chat.mjs"
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
@@ -32,6 +30,8 @@ const Profiles = lazy(() => import("./settings-profiles"))
 const Pets = lazy(() => import("./pets").then((m) => ({ default: m.PetsGroup })))
 const BentoPage = lazy(() => import("./settings-bento"))
 const Sessions = lazy(() => import("./session-controls"))
+const Delegation = lazy(() => import("./settings-delegation"))
+const Sprints = lazy(() => import("./settings-delegation").then((m) => ({ default: m.Sprints })))
 // Mission Control's page is Bento's on /next (Bento replaces Mission): its switch and its files.
 export const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Bento", "Remote Connect"] as const
 // Settings opened at one row (a send limit): its page, then that row focused (a new object for each ask).
@@ -39,7 +39,7 @@ export type SettingsAt = { page: (typeof PAGES)[number]; id: string }
 type Saved = { zoom: number; name: string } & Record<string, unknown>
 const p9 = () => (window as any).p9
 // A phone: no preload and a remote page (NextApp's onPhone); a plain browser (the preview) has neither the routes nor p9.
-const onPhone = () => !p9() && !!document.querySelector('meta[name="p9-remote"]')
+export const onPhone = () => !p9() && !!document.querySelector('meta[name="p9-remote"]')
 
 let saved: Saved | null = null
 const listeners = new Set<() => void>()
@@ -180,8 +180,7 @@ function General({ follow, runners, close, stop, show, updates }: { follow: (on:
         <Box title="Show Tokens and Cost in Usage" on={tab.on} busy={tab.busy} change={usageTabs}
           note={tab.failed ? "P9 did not answer; try again in a moment." : "Off: Usage shows Limits alone, here and on the phone. P9 still records every turn."} />
       )}
-      <Delegation runners={runners} />
-      <Sprints />
+      <React.Suspense fallback={null}><Delegation runners={runners} /><Sprints /></React.Suspense>
       {/* Only a window that keeps pets (a phone has none, as on the old phone page). */}
       {s && p9()?.listPets && <React.Suspense fallback={null}><Pets runners={runners} /></React.Suspense>}
       <Security follow={follow} />
@@ -194,12 +193,7 @@ function General({ follow, runners, close, stop, show, updates }: { follow: (on:
   )
 }
 
-// The old screen's Delegation group: who may start workers, how many, and each worker's
-// provider, model and effort. The daemon keeps it (GET and POST /delegation, a phone's straight to them); each change sends
-// the whole setting back and shows what P9 answers. A worker's models and efforts are the ones its agent's chats have reported.
 export type Runners = { agents: { id: string; name: string }[]; profiles: { id: string; name: string; models: string[]; baseUrl: string; secret?: "key" | "command" | "none" }[] }
-type Worker = { agent: string; model: string; effort: string }
-type Deleg = { start: string; max: number; workers: Worker[] }
 export function Pick({ label, value, choices, off, change }: { label: string; value: string; choices: [string, string][]; off: boolean; change: (v: string) => void }) {
   // A saved value no longer offered (a model the agent dropped) is still shown, as the old screen does.
   const all = value && !choices.some(([v]) => v === value) ? [...choices, [value, value] as [string, string]] : choices
@@ -217,72 +211,6 @@ export function Pick({ label, value, choices, off, change }: { label: string; va
     </DropdownMenu>
   )
 }
-const delegation = (next?: Deleg): Promise<any> => (p9() ? p9().chat("delegation", next ?? {}) : phoneRequest(next ? "POST" : "GET", "/delegation", next))
-function Delegation({ runners }: { runners: () => Runners }) {
-  const [d, setD] = React.useState<Deleg | null>(null)
-  const [note, setNote] = React.useState("")
-  const [busy, setBusy] = React.useState(false)
-  const here = !!p9()?.chat || onPhone()
-  React.useEffect(() => { if (here) delegation().then((r) => { if (r?.status === 200) setD(r.body) }, () => {}) }, [here])
-  if (!here) return null
-  const { agents, profiles } = runners()
-  const nameOf = (a: string) => agents.find((x) => x.id === a)?.name ?? a
-  // A worker whose provider just changed starts with no model or effort (a profile: its first model): the old ones were the other agent's.
-  const send = async (next: Deleg) => {
-    setBusy(true)
-    const r = await delegation(next).catch(() => null)
-    setBusy(false)
-    if (r?.status === 200) { setD(r.body); setNote("") } else setNote(DELEGATION.notSaved)
-  }
-  // No Workers per chat (the front chat, CAPCOM-PLAN phase 3): the rows set so far and one empty row to set next, up to 20. A row
-  // left empty is The parent chat's, as every row past the ones saved, so trailing empty rows are not saved.
-  const blank = { agent: "", model: "", effort: "" }
-  const setRows = (ws: Worker[]) => { let n = ws.length; while (n && !ws[n - 1].agent) n -= 1; return ws.slice(0, n) }
-  const shown = d ? (setRows(d.workers).length < 20 ? [...setRows(d.workers), blank] : setRows(d.workers)) : []
-  const change = (patch: Partial<Deleg>) => {
-    const next = { ...d!, ...patch }, workers = setRows(next.workers)
-    send({ ...next, max: Math.max(1, workers.length), workers })
-  }
-  const setWorker = (i: number, w: Partial<Worker>) => change({ workers: shown.map((x, k) => (k === i ? { ...x, ...w } : x)) })
-  const off = !d || busy
-  return (
-    <div data-slot="settings-delegation" className="flex flex-col divide-y divide-border">
-      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground" title={DELEGATION.info}>Delegation</span>
-      <p className="py-2 text-xs text-muted-foreground">{DELEGATION.what}</p>
-      <Row title="Who may start workers" note={DELEGATION.who}>
-        <Pick label="Who may start workers" value={d?.start ?? "ask"} choices={DELEGATION.starts as [string, string][]} off={off} change={(start) => change({ start })} />
-      </Row>
-      <p className="py-2 text-xs text-muted-foreground">{DELEGATION.rows}</p>
-      {!d && <p className="py-2 text-xs text-muted-foreground">Reading from P9…</p>}
-      {shown.map((w, i) => {
-        const { a, models, efforts, empty } = runnerChoices({ profiles, lastModels, lastPickers, pickerKind }, w) as { a: string; models: [string, string][]; efforts: [string, string][]; empty: boolean }
-        const label = `Worker ${i + 1}`
-        return (
-          <Row key={i} title={label} note={empty ? DELEGATION.empty(nameOf(a)) : undefined}>
-            <Pick label={label + " agent"} value={w.agent} off={off}
-              choices={[["", "The parent chat's"], ...agents.map((x) => [x.id, x.name] as [string, string]), ...profiles.map((p) => ["profile:" + p.id, p.name] as [string, string])]}
-              change={(agent) => setWorker(i, { agent, model: profileModel({ profiles }, agent), effort: "" })} />
-            {w.agent && <Pick label={label + " model"} value={w.model} choices={models} off={off} change={(model) => setWorker(i, { model })} />}
-            {w.agent && <Pick label={label + " effort"} value={w.effort} choices={efforts} off={off} change={(effort) => setWorker(i, { effort })} />}
-          </Row>
-        )
-      })}
-      {d && <p className="py-2 text-xs text-muted-foreground">{DELEGATION.roles}</p>}
-      {note && <p role="alert" className="py-2 text-xs text-destructive">{note}</p>}
-    </div>
-  )
-}
-function Sprints() {
-  if (!p9()?.chat) return null
-  return (
-    <div data-slot="settings-sprints" className="flex flex-col divide-y divide-border">
-      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground" title={SPRINTS.info}>Sprints</span>
-      <p className="py-2 text-xs text-muted-foreground">{SPRINTS.intro}</p>
-      {SPRINTS.rows.map(([t, n]) => <Row key={t} title={t} note={n}>{null}</Row>)}
-    </div>
-  )
-}
-
 // The old screen's Security settings (security.mjs, shared with the phone): the daemon's agent lock and File protection,
 // this device's warnings and link question, and Unrestricted mode for all of them at once.
 const START = "p9-mode-default:" // Unrestricted mode sets the mode new chats start in, as the old screen

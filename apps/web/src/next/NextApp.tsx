@@ -2404,8 +2404,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
           only here, at its start; shown while its switch is on (Settings > Chat Focus), and while one is open it opens that one. */}
       {isLive && front?.on && (
         <Button type="button" variant="ghost" size="icon" data-slot="front-button" data-open={front.open ? "true" : undefined}
-          aria-label={front.open ? `Open ${front.name}` : `New ${front.name} chat`} disabled={liveAway && !front.open}
-          title={front.open ? `Open ${front.name}: it is already running worker chats for you` : `New ${front.name} chat: it starts and runs worker chats in any project for you, without asking before each one`}
+          aria-label={front.open ? "Open " + front.name : "New " + front.name + " chat"} title={front.open ? "Open " + front.name : "New " + front.name + " chat"} disabled={liveAway && !front.open}
           className="size-9 shrink-0 rounded-xl"
           onClick={() => {
             if (front.open) store.selectChat(front.open)

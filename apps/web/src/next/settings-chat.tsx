@@ -84,12 +84,18 @@ export function Asks() {
 
 // The front chat's switch, beside Asks and on a phone's Settings too (through the phone's bridge, as Asks). Off until the user
 // turns it on; a save tells the live store ('p9:front'), so the button shows or hides at once.
+const FRONT = {
+// The front chat's switch (kept in this lazy chunk, off /next's startup budget): name is what P9 calls it (GET /front), so the words follow its one constant.
+  front: name => `Shows the headset button beside New chat. It starts a ${name} chat: you talk to it, and it starts, briefs and finishes worker chats in any of your projects. One ${name} chat is open at a time. Off: no button, and P9 starts no ${name} chat.`,
+  none: 'The P9 this window is on does not have this switch yet.',
+  failed: 'P9 did not answer. Open Settings again to retry.',
+}
 const frontCall = (on?: boolean): Promise<any> => (p9()?.chat?.bind(p9()) ?? phoneChat())(on === undefined ? "front" : "frontSetting", on === undefined ? {} : { on })
 export function Front() {
   const [front, setFront] = React.useState<{ on: boolean; name: string } | null>(null)
   const [note, setNote] = React.useState("")
   React.useEffect(() => {
-    frontCall().then((r: any) => { if (r?.status === 200) setFront(r.body); else setNote(r?.status === 404 ? CHATS.frontNone : CHATS.frontFailed) }, () => setNote(CHATS.frontFailed))
+    frontCall().then((r: any) => { if (r?.status === 200) setFront(r.body); else setNote(r?.status === 404 ? FRONT.none : FRONT.failed) }, () => setNote(FRONT.failed))
   }, [])
   const turn = async (on: boolean) => {
     const r = await frontCall(on).catch(() => null)
@@ -97,7 +103,7 @@ export function Front() {
   }
   if (!front && !note) return null // its name comes from P9, so nothing is drawn before it answers
   return <>
-    {front && <div data-slot="settings-front"><Box title={front.name} note={CHATS.front(front.name)} on={front.on} busy={false} change={turn} /></div>}
+    {front && <div data-slot="settings-front"><Box title={front.name} note={FRONT.front(front.name)} on={front.on} busy={false} change={turn} /></div>}
     {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
   </>
 }
