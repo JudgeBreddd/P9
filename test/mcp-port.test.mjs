@@ -33,5 +33,8 @@ test('MCP port: a kept chat\'s token is refused once the daemon listens on anoth
   assert.equal(tokenTaken({ mcpUrl: old }, null), false, 'no listener now: refused');
   assert.equal(tokenTaken({ mcpUrl: null }, now), true, 'relay chat: accepted');
   assert.equal(tokenTaken({ mcpUrl: now, stopping: true }, now), false, 'a stopping chat: refused, as before');
+  assert.equal(tokenTaken({}, now, now), true, 'kept by a daemon that did not record the URL, same port: accepted');
+  assert.equal(tokenTaken({}, now, old), false, 'kept by a daemon that did not record the URL, moved port: refused');
+  assert.equal(tokenTaken({}, now, null), false, 'no last port to judge it by: refused');
   assert.ok(KEPT_KEYS.includes('mcpUrl'), 'the URL is kept across an update, beside the token');
 });

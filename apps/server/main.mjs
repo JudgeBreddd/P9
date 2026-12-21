@@ -231,7 +231,8 @@ try {
     const bind = (port) => new Promise((resolve, reject) => { server.mcp.once('error', reject); server.mcp.listen(port, '127.0.0.1', () => { server.mcp.off('error', reject); resolve(); }); });
     await (Number.isInteger(last) && last > 1023 && last < 65536 ? bind(last).catch(() => bind(0)) : bind(0));
     await writeFile(portFile, String(server.mcp.address().port), { mode: 0o600 }).catch(() => {});
-    server.chat.mcpUrl('http://127.0.0.1:' + server.mcp.address().port + '/mcp');
+    const url = (port) => 'http://127.0.0.1:' + port + '/mcp';
+    server.chat.mcpUrl(url(server.mcp.address().port), Number.isInteger(last) && last > 0 ? url(last) : null);
   } catch (error) {
     const code = String(error?.code ?? 'unknown').slice(0, 40);
     console.error(JSON.stringify({ event: 'P9_MCP_LISTEN_FAILED', code }));

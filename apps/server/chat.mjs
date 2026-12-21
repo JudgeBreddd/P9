@@ -146,9 +146,10 @@ const CUT = (by) => `[P9: your last turn was cut short by ${by}, not by the user
 export const KEPT_KEYS = Object.freeze(['sessionId', 'mode', 'models', 'pickers', 'listed', 'mcpToken', 'mcpUrl', 'account', 'keyHash', 'told', 'goalHeld', 'tmpNote']);
 // Whether a chat's MCP token is still accepted. An agent an update kept running calls the HTTP URL it was given;
 // if this daemon could not bind that port again, whoever binds it gets the token, so the token is refused from then on
-// (that agent loses P9's tools until its next start). A relay chat (mcpUrl null) reaches P9 on the private socket.
-// ponytail: a chat kept from a daemon before this change has no mcpUrl and is accepted as before.
-export const tokenTaken = (session, httpMcp) => !session.stopping && (!session.mcpUrl || session.mcpUrl === httpMcp);
+// (that agent loses P9's tools until its next start). A relay chat (mcpUrl null) reaches P9 on the private socket. A chat
+// with no mcpUrl was kept by a daemon that did not record it, or has not been given its servers yet: it is judged by the
+// last start's URL (lastMcp), so a kept relay chat also loses its tools when the port moved, until its next start.
+export const tokenTaken = (session, httpMcp, lastMcp = null) => !session.stopping && (session.mcpUrl === null || (session.mcpUrl ?? lastMcp) === httpMcp);
 export const acpAsk = (provider, env = process.env) => (/^[12]$/.test(env.P9_ACP_VERSION ?? '') ? Number(env.P9_ACP_VERSION) : Object.hasOwn(ACP_ASK, provider) ? ACP_ASK[provider] : 1); // hasOwn: a built-in name ('constructor') is not an agent
 // O194: _meta advertises claude-agent-acp's opt-in asyncTasks capability (its air-extension.js), so the adapter marks a
 // run it starts with no prompt. Codex and an ACP 2 start (acp-v2.mjs keeps only elicitation) never see it.
@@ -363,7 +364,7 @@ const ledgerFailed = (error) => reportFailure('ledger', `P9 could not save part 
 
 // socketPath: the desktop socket the P9 MCP relay calls; without it (tests that never start the daemon) chats get no MCP server.
 export function createChat({ ledger, workspace, adapterOverride, share = SHARED, instance, lifecycle, socketPath, state, ownership }) {
-  let httpMcp = null; // O316: the loopback MCP URL, set by mcpUrl
+  let httpMcp = null, lastMcp = null; // O316: the loopback MCP URL and the last start's, set by mcpUrl
   const holders = createHolders(instance ?? 'run'); // an update keeps the agents running (holders.mjs)
   const holderArgv = holders.enabled ? holders.argv : null;
   const KEPT = KEPT_KEYS;
@@ -2769,13 +2770,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       catch { return refused(404, 'not-found'); }
     },
     // O316: the loopback MCP listener's URL (main.mjs), once it is bound; chats started after get it.
-    mcpUrl(url) { httpMcp = url; },
+    mcpUrl(url, last = null) { httpMcp = url; lastMcp = last; },
     holders, // the update's pass (update.mjs)
     // The P9 MCP server (mcp.mjs): which live chat a relay's or agent's token belongs to, or null.
     mcpConversation(token) {
       if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) return null;
       let found = null;
-      for (const [id, session] of live) if (tokenTaken(session, httpMcp) && timingSafeEqual(Buffer.from(session.mcpToken), Buffer.from(token))) found = id;
+      for (const [id, session] of live) if (tokenTaken(session, httpMcp, lastMcp) && timingSafeEqual(Buffer.from(session.mcpToken), Buffer.from(token))) found = id;
       return found;
     },
     // True only when the user picked Allow in that chat's own approval prompt; a stop, the lock or signal end it as false.
