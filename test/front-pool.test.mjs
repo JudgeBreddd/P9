@@ -42,7 +42,7 @@ test('Capcom pool: Codex named at 0% of its plan left is refused with the reason
   assert.equal((await rows(instance)).find((c) => c.id === made.chat)?.provider, 'claude', 'a worker with no provider named left its parent\'s');
   // Its config event: the effort it runs on (a Capcom worker's text is wrapped in its brief, so it is not asked).
   const effort = async () => (await events(instance, made.chat)).filter((e) => e.type === 'config').map((e) => JSON.stringify(e.data)).pop()?.match(/"id":"effort"[^}]*"currentValue":"(\w+)"/)?.[1];
-  for (const end = Date.now() + 20000; await effort() !== 'low';) { assert.ok(Date.now() < end, 'the worker did not run on the New chats start in default: ' + await effort()); await pause(100); }
+  for (const end = Date.now() + 20000; await effort() !== 'low';) { assert.ok(Date.now() < end, 'the worker did not run on the New chats start in default: ' + JSON.stringify((await events(instance, made.chat)).map((e) => [e.type, JSON.stringify(e.data).slice(0, 300)]))); await pause(100); }
   const line = (await p.tool('ledger')).workers[made.chat];
   assert.deepEqual([line.provider, line.why], [undefined, undefined], 'the ledger still says which row and why: ' + JSON.stringify(line));
   console.log('PASS Capcom pool: codex at 0% refused (' + refused.detail + '), W2 on claude, the parent\'s, at the saved default effort low');
