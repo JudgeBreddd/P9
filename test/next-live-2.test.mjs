@@ -1713,7 +1713,8 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT jobs-narrow ' + (await page.screenshot()).toString('base64'));
   await page.keyboard.press('Escape');
   await jobs.waitFor({ state: 'detached' });
-  if (await drawer.count()) { await page.keyboard.press('Escape'); await drawer.waitFor({ state: 'detached' }); }
+  await page.mouse.click(680, 400); // beside the drawer
+  await drawer.waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 1440, height: 900 });
   // The foot's button sits where the phone's toasts stack; a pointer left there holds them open over the box.
   await page.mouse.move(700, 100);

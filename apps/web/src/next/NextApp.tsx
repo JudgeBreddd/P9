@@ -2474,7 +2474,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             onClick={() => { setSettingsOpen(true); setMobileDrawer(null) }} className="text-muted-foreground">
             <SettingsIcon />Settings
           </Button>
-          <Button type="button" variant="ghost" size="sm" data-slot="sidebar-footer-jobs" onClick={() => setJobsOpen(!jobsOpen)} className="text-muted-foreground">Scheduled jobs</Button>
+          <Button variant="ghost" size="sm" data-slot="sidebar-footer-jobs" onClick={() => setJobsOpen(!jobsOpen)} className="text-muted-foreground">Scheduled jobs</Button>
         </div>
       ) : <SidebarFooter
         update={update}
@@ -2483,11 +2483,11 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
           if (action === "settings") setSettingsOpen(true)
           else if (action === "updates") { setSettingsAt({ page: "General", id: "updates" }); setSettingsOpen(true) }
           else if (action === "split") toggleSplit()
-          // The clock stays in the page (the narrow window's drawer stays open) so the popover sits on it.
-          else if (action === "jobs") return setJobsOpen(!jobsOpen)
+          else if (action === "jobs") setJobsOpen(!jobsOpen)
           else if (action === "terminal" && termHere) toggleTerm()
           else { setPage((cur) => (cur === action ? null : action)); if (page !== action) showChat() }
-          setMobileDrawer(null)
+          // The jobs clock stays in the page (the narrow window's drawer stays open) so the popover sits on it.
+          action === "jobs" || setMobileDrawer(null)
         }}
       />}
       {isPhone && <div data-slot="status-bar" className="next-status px-1">{statusLine}</div>}
