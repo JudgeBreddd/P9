@@ -30,3 +30,73 @@ test('O140 FIX1 schedules: a prompt changed, paused or removed while an earlier 
 });
 
 // A failed schedule read keeps the last list and says so: next-live-2's Schedule a prompt dialog test.
+
+// A once prompt or job that was not sent (agent not installed, project gone, a send that throws) stays listed,
+// paused, with why in last, instead of leaving the list as if it went; Resume sends it again, and once sent it is gone.
+test('O497 schedules: a once prompt that was not sent stays listed, paused, with its error; resumed and sent, it is gone', async () => {
+  const sent = [];
+  let fail = 'agent-not-installed';
+  const fire = async (row) => { sent.push(row.text); if (fail === 'throw') throw new Error('boom'); return fail ? { error: fail } : { sent: true }; };
+  const s = createSchedules({ db: new DatabaseSync(':memory:'), fire });
+  const past = () => new Date(Date.now() - 1000).toISOString();
+  const settle = async (n) => { for (let i = 0; sent.length < n && i < 100; i += 1) await new Promise((r) => setTimeout(r, 10)); await new Promise((r) => setTimeout(r, 50)); };
+  const job = s.save('o', { text: 'job', at: past() }, 'o');
+  await settle(1);
+  let [row] = s.list('o');
+  assert.deepEqual([row?.id, row?.paused, row?.once], [job.id, true, true], 'the unsent once prompt left the list, or is not paused: ' + JSON.stringify(row));
+  assert.match(row.last, /^\S+ not sent: agent-not-installed$/);
+  fail = 'throw';
+  s.save('o', { id: job.id, paused: false });
+  await settle(2);
+  [row] = s.list('o');
+  assert.deepEqual([row?.paused, row?.last?.replace(/^\S+ /, '')], [true, 'not sent: boom'], 'a send that threw: ' + JSON.stringify(row));
+  fail = null;
+  s.save('o', { id: job.id, paused: false });
+  await settle(3);
+  s.stop();
+  assert.deepEqual(sent, ['job', 'job', 'job'], 'it went once per resume, never twice');
+  assert.deepEqual(s.list('o'), [], 'a sent once prompt is still listed');
+  console.log('PASS O497 schedules: kept paused with "agent-not-installed", then "boom", then sent and gone');
+});
+
+// A once row edited while its own send is under way keeps the edit: a send that went does not delete the new time or
+// repeat, and one that failed does not pause a row just made recurring.
+test('O497 schedules: an edit made while a once prompt is being sent is kept, sent or not', async () => {
+  const sent = [];
+  let hold, fail = null;
+  const fire = async (row) => { sent.push(row.text); await new Promise((r) => { hold = r; }); return fail ? { error: fail } : { sent: true }; };
+  const s = createSchedules({ db: new DatabaseSync(':memory:'), fire });
+  const past = () => new Date(Date.now() - 1000).toISOString(), later = new Date(Date.now() + 3600_000).toISOString();
+  const wait = async (n) => { for (let i = 0; sent.length < n && i < 100; i += 1) await new Promise((r) => setTimeout(r, 10)); };
+  const settle = () => new Promise((r) => setTimeout(r, 50));
+  const a = s.save('o', { text: 'a', at: past() }, 'o');
+  await wait(1);
+  assert.match(s.list('o')[0].last, / sending$/, 'not marked sending during its send');
+  assert.equal(s.save('o', { id: a.id, at: later }).action, 'changed', 'an edit during the send was refused');
+  hold(); await settle();
+  let [row] = s.list('o');
+  assert.deepEqual([row?.id, row?.nextRun, row?.last?.replace(/^\S+ /, '')], [a.id, later, 'sent'], 'a sent row edited to a new time is gone or lost it: ' + JSON.stringify(row));
+  s.remove('o', a.id);
+  fail = 'agent-not-installed';
+  const b = s.save('o', { text: 'b', at: past() }, 'o');
+  await wait(2);
+  s.save('o', { id: b.id, every: 60, paused: false });
+  hold(); await settle();
+  s.stop();
+  [row] = s.list('o');
+  assert.deepEqual([row?.everyMinutes, row?.paused, row?.last?.replace(/^\S+ /, '')], [60, false, 'not sent: agent-not-installed'], 'a row made recurring during a failed send was paused: ' + JSON.stringify(row));
+  console.log('PASS O497 schedules: an edit during the send kept its new time; one made recurring stayed running');
+});
+
+// A once row P9 stopped in the middle of sending may have gone: on the next start it says so instead of "sending".
+test('O497 schedules: a once prompt cut off mid-send says on the next start that it is not known if it went', () => {
+  const db = new DatabaseSync(':memory:');
+  let s = createSchedules({ db, fire: () => ({ sent: true }) });
+  const a = s.save('o', { text: 'a', at: new Date(Date.now() + 3600_000).toISOString(), paused: true }, 'o');
+  s.stop();
+  db.prepare("UPDATE schedules SET last = '2026-12-21T10:00:00.000Z sending' WHERE id = ?").run(a.id);
+  s = createSchedules({ db, fire: () => ({ sent: true }) });
+  s.stop();
+  assert.equal(s.list('o')[0].last, '2026-12-21T10:00:00.000Z not known if sent: P9 stopped while sending');
+  console.log('PASS O497 schedules: cut off mid-send reads "not known if sent" after a restart');
+});

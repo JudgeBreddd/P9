@@ -8,7 +8,7 @@ import { Popover, PopoverContent, PopoverTitle } from "@/components/ui/popover"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { REPEATS, TEXT_MAX, jobBody, local, often, when } from "../schedule-rules.mjs"
+import { REPEATS, TEXT_MAX, jobBody, local, plan } from "../schedule-rules.mjs"
 import { Pick } from "./settings"
 import { modes, LOOSE } from "../helpers.mjs"
 import { defaultMode } from "../security.mjs"
@@ -94,7 +94,7 @@ export default function Jobs({ store, projects: all, project, close }: { store: 
               <li key={x.id} data-slot="job-row" data-paused={x.paused} className="flex items-start gap-2 rounded-md border border-border px-2 py-1.5 text-sm">
                 <span className="flex min-w-0 flex-1 flex-col">
                   <b className="line-clamp-2 font-medium wrap-anywhere" title={x.text}>{x.text}</b>
-                  <span className="text-xs text-muted-foreground">{[x.paused ? "Paused" : x.everyMinutes ? `${often(x.everyMinutes)} · next ${when(x.nextRun)}` : `once · ${when(x.nextRun)}`,
+                  <span className="text-xs text-muted-foreground">{[plan(x),
                     name(x.start.project), agentName(x.start.provider), x.start.mode].filter(Boolean).join(" · ")}</span>
                   {x.last && <span className="truncate text-xs text-muted-foreground" title={x.last}>Last: {x.last.replace(/^\S+ /, "")}</span>}
                 </span>
