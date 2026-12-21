@@ -986,6 +986,10 @@ test('Delegate: Chat settings, Who may start workers: Ask me first asks before a
   assert.deepEqual((await call(instance, '/delegation')).body, { start: 'ask' }, 'a new install does not start on Ask me first');
   for (const bad of [{}, { start: 'always' }, { start: 'ask', extra: 1 }]) assert.equal((await call(instance, '/delegation', 'POST', bad)).status, 400, JSON.stringify(bad));
   assert.equal((await call(instance, '/delegation')).body.start, 'ask', 'a refused shape was kept');
+  const old = await call(instance, '/delegation', 'POST', { start: 'ask', max: 3, workers: [{ provider: 'codex' }], setup: '' }); // an older window's save
+  assert.equal(old.status, 200);
+  assert.deepEqual(old.body, { start: 'ask' }, 'an older window\'s rows were kept');
+  assert.deepEqual((await call(instance, '/delegation')).body, { start: 'ask' }, 'an older window\'s rows were kept');
 
   // Unrestricted: no acting P9 tool asks. The start of a sprint still does.
   await call(instance, '/file-protection', 'POST', { on: false });

@@ -288,7 +288,7 @@ export function createDelegate({ chat, allowed, usage }) {
   // so no file write (set_rules, sprint_setup_save, a worker's folder) can make a chat a lead: a roles.json alone does not.
   const sprintLead = (id) => Boolean(chat.projects.started(id)?.plan) && !chat.projects.closed(id);
   const tooManySprint = (caller) => ({ error: 'too-many-chats', detail: 'At most ' + MAX_CHILDREN + ' running workers per sprint chat, ' + MAX_DEPTH + ' levels deep. An idle worker still holds its place. To free one you no longer need, call stop_chat with close: true (a plain stop_chat only interrupts its turn).' + counted(caller) });
-  const holding = new Map(); // parent -> Settings rows being started right now, so two calls at once never take one row
+  const holding = new Map(); // parent -> workers being started right now, counted against the cap so two calls at once cannot pass it
   // daemon-7: a stopped worker started again (send_chat, ask_chat) takes a place under the worker cap from the check
   // until its start is through, held like open_chat's, so two starts at once never pass the limit together. Its own row
   // is the one held. Returns tooMany, or the place with its release.
@@ -300,8 +300,8 @@ export function createDelegate({ chat, allowed, usage }) {
     if (running(parent, chat.family()) + (holding.get(parent)?.length ?? 0) >= MAX_CHILDREN) return lead ? tooManySprint(parent) : tooMany(parent);
     return null;
   };
-  const take = (parent, id) => {
-    const row = chat.slot(id), over = full(parent);
+  const take = (parent) => {
+    const row = {}, over = full(parent); // a token: only the count of held starts matters
     if (over) return over;
     holding.set(parent, [...(holding.get(parent) ?? []), row]);
     return { release: () => { const left = holding.get(parent); left.splice(left.indexOf(row), 1); if (!left.length) holding.delete(parent); } };
@@ -416,8 +416,6 @@ export function createDelegate({ chat, allowed, usage }) {
     const effort = args.effort ?? ((effortId && efforts && listed(efforts, user.effort)) || (sameModel ? me.effort?.value : undefined) || undefined);
     return { provider, known, profile, model, effortId, effort };
   }
-  // The provider, model and effort a pick sends, as a parent would name them.
-  const seen = (w) => ({ provider: w.provider, model: w.profile ? w.profile.model : w.model, effort: w.effortId ? w.effort : undefined });
   async function startWorker(caller, args, signal, { me, family, set, depth, sprintCall = false, approved = false, profile: named }) {
     const { provider, profile, model, effortId, effort } = pick(me, args, named);
     if (profile?.gone) return { error: 'provider-refused', field: 'provider', detail: `${args.provider}: no provider profile by that id (list_providers).` };
@@ -1101,7 +1099,7 @@ export function createDelegate({ chat, allowed, usage }) {
     if (chat.lock(s.owner).on) return { error: 'agent-lock-on' };
     if (shelved(s.owner)) return SHELVED;
     const me = chat.info(s.owner);
-    const place = me?.parent && ['stopped', 'moved'].includes(me.state) ? take(me.parent, s.owner) : null;
+    const place = me?.parent && ['stopped', 'moved'].includes(me.state) ? take(me.parent) : null;
     if (place?.error) return place;
     const sent = await chat.prompt(s.owner, { text: '[P9: your scheduled prompt ' + s.id + ' (list_schedules). It is not a message from the user.]\n\n' + s.text, when: 'queue' }, undefined, 'p9').finally(() => place?.release());
     return sent.status === 202 || sent.status === 200 ? { sent: sent.when === 'pause' ? 'kept for the sprint\'s resume' : true } : { error: sent.error ?? 'refused' };
@@ -1246,7 +1244,7 @@ export function createDelegate({ chat, allowed, usage }) {
     }
     // F8: a stopped worker gave up its place, so starting it again needs a free one, like open_chat. A worker that is
     // idle or waiting on an answer still holds its place and is never refused here.
-    const place = target.parent && await stoppedNow(args.chat, target) ? take(target.parent, args.chat) : null;
+    const place = target.parent && await stoppedNow(args.chat, target) ? take(target.parent) : null;
     if (place?.error) { if (told) chat.rekey(args.chat, target.key ?? null); return place; }
     const sent = await chat.prompt(args.chat, { text: args.text, ...(told && { notice: told }), mode: picked.mode, ...re, ...(args.when && args.when !== 'auto' && { when: args.when }), ...(args.replaces !== undefined && { replaces: args.replaces }) }, undefined, caller).finally(() => place?.release());
     // A message not taken puts the old key back, so a retry re-keys and the notice still goes out with it.
@@ -1395,7 +1393,7 @@ export function createDelegate({ chat, allowed, usage }) {
     // A stopped worker starts again to compact, so it takes a place under the worker cap like send_chat (daemon-7),
     // held until the start is through and released on every outcome.
     const target = chat.info(args.chat);
-    const place = target?.parent && await stoppedNow(args.chat, target) ? take(target.parent, args.chat) : null;
+    const place = target?.parent && await stoppedNow(args.chat, target) ? take(target.parent) : null;
     if (place?.error) return place;
     const result = await chat.command(args.chat, '/compact', caller).finally(() => place?.release());
     return result.status === 202 ? { chat: args.chat, action: 'compacting' } : { error: result.error };
@@ -1555,7 +1553,7 @@ export function createDelegate({ chat, allowed, usage }) {
       // S13: a paused sprint's worker takes no question (chat.mjs refuses it too); said now, not as an answer that never came.
       if (chat.paused(it?.parent)) return { error: 'sprint-paused', detail: 'That chat\'s sprint is paused. Ask again once the user resumes it, or work it out yourself.' };
       // daemon-7: a question to a stopped worker starts it again, so it needs a free place under its parent's limit.
-      const place = it?.parent && await stoppedNow(args.chat, it) ? take(it.parent, args.chat) : null;
+      const place = it?.parent && await stoppedNow(args.chat, it) ? take(it.parent) : null;
       if (place?.error) return { ...place, detail: 'That chat is a stopped worker and its parent is at the limit of ' + MAX_CHILDREN + ' running workers. Ask again later, or work it out yourself.' };
       const asked = chat.ask(args.chat, args.text, caller, () => beside()), mine = open = { chat: args.chat, waits: 0 };
       asked.sent.finally(() => place?.release()).catch(() => {});

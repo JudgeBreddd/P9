@@ -3,7 +3,7 @@
 // provider named it starts on its parent's.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { daemon, root } from './helpers.mjs';
@@ -19,7 +19,9 @@ const read = async (instance, ready) => {
 test('Capcom pool: Codex named at 0% of its plan left is refused with the reason and nothing made; no provider named starts on the parent\'s', { timeout: 120000 }, async (t) => {
   // Stand-ins: Claude's plan 37% and 63% used (fake-claude-sdk), Codex's 12% and 100% (fake-codex-app-server, full).
   // The daemon starts the usage reader with its own short env, so the mode rides in a wrapper (usage-pace's way).
-  const full = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-pool-')), 'full.mjs');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-pool-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const full = path.join(dir, 'full.mjs');
   await writeFile(full, `process.env.FAKE_CODEX_USAGE = 'full';\nawait import(${JSON.stringify(path.join(root, 'test/fake-codex-app-server.mjs'))});\n`);
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake, ...usage.slice(0, 2), '--codex-usage', full] }));
   await mkdir(path.join(instance.directory, '.codex'), { recursive: true });
