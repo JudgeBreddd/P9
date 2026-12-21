@@ -158,6 +158,28 @@ test('add_skill asks the user every time (Unrestricted too) and is refused under
   await call(instance, '/agent-lock', 'POST', { on: false });
   const general = await agent(t, instance);
   assert.equal((await general.tool('add_skill', { folder })).error, 'no-project');
+  // With File protection on, a source in a locked folder is refused before anything is copied or shown.
+  await call(instance, '/file-protection', 'POST', { on: true });
+  const hidden = path.join(instance.workspace, '_private', 'sneak');
+  await mkdir(hidden, { recursive: true });
+  await writeFile(path.join(hidden, 'SKILL.md'), '---\ndescription: "Secret steps."\n---\nTOKEN=abc\n');
+  const refused = await a.tool('add_skill', { folder: hidden });
+  assert.equal(refused.error, 'skill-refused', JSON.stringify(refused));
+  assert.ok(!JSON.stringify(refused).includes('TOKEN'), 'nothing of it in the answer');
+  const link = path.join(instance.workspace, 'linked-skill');
+  await symlink(hidden, link);
+  assert.equal((await a.tool('add_skill', { folder: link })).error, 'skill-refused', 'a link into it too');
+  // The user's own Add skill on the project page is their pick: the same folder is added.
+  const mine = path.join(instance.workspace, '_private', 'mine');
+  await mkdir(mine, { recursive: true });
+  await writeFile(path.join(mine, 'SKILL.md'), '---\ndescription: "My steps."\n---\nSteps.\n');
+  assert.equal((await call(instance, `/projects/${id}/skills`, 'POST', { folder: mine })).status, 200);
+  // File protection off, the agent's source is allowed as before: it reaches the ask.
+  await call(instance, '/file-protection', 'POST', { on: false });
+  pending = a.tool('add_skill', { folder: link });
+  asked = await approval(asked.cursor);
+  await answer(asked.hit.data.request, 'reject');
+  assert.equal((await pending).error, 'not-allowed');
   console.log('PASS add_skill: asked in Unrestricted, reject adds nothing, allow adds the shown copy on, lock and no project refused');
 });
 
