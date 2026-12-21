@@ -96,6 +96,54 @@ test('an update\'s launcher waits as .next; a rollback puts the kept AppImage ba
   assert.equal(await readFile(started, 'utf8'), '3.0.0 none\n', 'started again without the old mount\'s variables');
 });
 
+// A rollback to a version whose schema is older: the newer version migrated p9.db, which the older one refuses. With the
+// daemon stopped, the launcher runs the older copy's own rollbackLedger, so its backup from before the migration is back.
+test('a rollback stops the daemon, rolls p9.db back with the older version\'s ledger.mjs, then starts it', { skip: process.platform === 'win32', timeout: 30_000 }, async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { SCHEMA } = await import('../apps/server/ledger.mjs');
+  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'p9-home-'))), share = path.join(home, '.local', 'share', 'p9');
+  const bin = await mkdtemp(path.join(os.tmpdir(), 'p9-bin-')), state = path.join(home, '.local', 'state', 'p9-foundation');
+  await stageDaemon(await daemon('3.0.0'), share);
+  // The kept copy: real node and the real ledger.mjs, with what it imports.
+  const old = path.join(share, 'daemon', '3.0.0'), repo = fileURLToPath(new URL('..', import.meta.url));
+  await writeFile(path.join(old, 'node'), `#!/bin/sh\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
+  for (const file of ['apps/server/ledger.mjs', 'apps/server/checkpoint.mjs', 'packages/protocol/index.mjs']) {
+    await mkdir(path.dirname(path.join(old, file)), { recursive: true });
+    await copyFile(path.join(repo, file), path.join(old, file));
+  }
+  await stageDaemon(await daemon('3.1.0'), share);
+  const launcher = path.join(share, 'launcher', 'p9-launch.sh');
+  await copyFile(launcherSource, launcher);
+  await mkdir(path.join(home, '.config', 'systemd', 'user'), { recursive: true });
+  await writeFile(path.join(home, '.config', 'systemd', 'user', 'p9-foundation.service'), `[Service]\nExecStart=${launcher}\n`);
+  await writeFile(path.join(bin, 'systemctl'), `#!/bin/sh\necho "$@" >> '${bin}/calls'\n`, { mode: 0o755 });
+  // p9.db one schema past what the kept copy reads, and the copy the migration took.
+  await mkdir(state, { recursive: true });
+  const ledger = path.join(state, 'p9.db');
+  for (const [file, version, which] of [[ledger, SCHEMA + 1, 'new'], [ledger + '.v' + SCHEMA + '.bak', SCHEMA, 'old']]) {
+    const db = new DatabaseSync(file);
+    db.exec(`CREATE TABLE which (name TEXT); INSERT INTO which VALUES ('${which}'); PRAGMA user_version = ${version}`);
+    db.close();
+  }
+  const image = path.join(home, 'P9 Event Horizon.AppImage');
+  await writeFile(image, '#!/bin/sh\n', { mode: 0o755 });
+  await mkdir(path.join(share, 'appimage'));
+  await writeFile(path.join(share, 'appimage', '3.0.0.AppImage'), '#!/bin/sh\n');
+  const app = spawn('true');
+  await new Promise((resolve) => app.on('exit', resolve));
+  await execFileAsync('/bin/sh', [launcher, '--rollback', '3.0.0', '3.1.0', image, String(app.pid)], { env: { PATH: bin + ':' + process.env.PATH, HOME: home } });
+  assert.deepEqual((await readFile(path.join(bin, 'calls'), 'utf8')).trim().split('\n'), ['--user stop p9-foundation.service', '--user start p9-foundation.service']);
+  const db = new DatabaseSync(ledger);
+  assert.deepEqual([db.prepare('PRAGMA user_version').get().user_version, db.prepare('SELECT name FROM which').get().name], [SCHEMA, 'old']);
+  db.close();
+  assert.equal((await readdir(state)).filter((name) => name.startsWith('p9.db.rolled-back-')).length, 1, 'the newer file is kept beside it');
+  assert.match(await readFile(path.join(share, 'rollback.log'), 'utf8'), new RegExp('p9\\.db rolled back from .*p9\\.db\\.v' + SCHEMA + '\\.bak'));
+  // A second rollback finds a file the kept copy already reads: nothing changes, and the log says why.
+  await execFileAsync('/bin/sh', [launcher, '--rollback', '3.0.0', '3.1.0', image, String(app.pid)], { env: { PATH: bin + ':' + process.env.PATH, HOME: home } });
+  assert.match(await readFile(path.join(share, 'rollback.log'), 'utf8'), /p9\.db not rolled back: state-current/);
+  assert.equal((await readdir(state)).filter((name) => name.startsWith('p9.db.rolled-back-')).length, 1);
+});
+
 // O22: on a minimal or server Ubuntu the bundled daemon node cannot load libatomic.so.1. appImageService runs the staged
 // node once, names the package in service-install.log, returns it for the window (main.mjs getStatus), installs no unit,
 // and teh doctor's bundle carries it.
