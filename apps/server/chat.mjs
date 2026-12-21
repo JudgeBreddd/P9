@@ -3750,7 +3750,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // default) or 'agent'. Worker rows an older P9 saved there are never read (a save drops them): a worker starts on what its
     // parent names, else Settings > New chats start in.
     delegation: () => { let v; try { v = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'delegation'").get()?.value ?? '{}'); } catch { v = {}; }
-      return { start: ['off', 'ask', 'agent'].includes(v?.start) ? v.start : 'ask' }; },
+      // cap: Workers per chat, 1 to 20 (20, the runaway guard, when unset); delegate.mjs takes the lower of it and the guard.
+      return { start: ['off', 'ask', 'agent'].includes(v?.start) ? v.start : 'ask', cap: Number.isInteger(v?.cap) && v.cap >= 1 && v.cap <= 20 ? v.cap : 20 }; },
     // O133 (the Settings defaults kept going back to the agent default): Settings > New chats start in,
     // each agent's Default model and Default effort ('' the agent's own), kept here so a chat an agent opens starts on them
     // too, not only one the window makes. Kept in prefs under 'start-defaults'.
