@@ -3684,7 +3684,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     allowScripts: () => db.prepare("SELECT value FROM prefs WHERE key = 'sprint-scripts-allow'").get()?.value === 'true',
     setAllowScripts: (on) => { db.prepare("INSERT INTO prefs (key, value) VALUES ('sprint-scripts-allow', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on === true ? 'true' : 'false'); },
     // Settings > Delegation (SECURITY.md § Delegate), kept in prefs under 'delegation'. start: who may start workers ('off',
-    // 'ask' the default, 'agent'); max: running workers per chat (1 to 20, 5 until set); workers: one row per worker, in the
+    // 'ask' the default, 'agent'); max: how many rows the user has set (1 to 20; rows past it are
+    // read as not set); workers: one row per worker, in the
     // order they start: agent ('' the parent's own, an agent's name, or 'profile:<id>'), model and effort ('' not set).
     delegation: () => { let v; try { v = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'delegation'").get()?.value ?? '{}'); } catch { v = {}; }
       const str = (x) => (typeof x === 'string' && x.length <= 200 ? x : ''), agent = (x) => (x === '' || Object.hasOwn(MODES, x ?? ' ') || /^profile:[\w-]{1,80}$/.test(x ?? '') ? x : '');
@@ -3693,7 +3694,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // Prime (PRIME-PLAN phase 3): no Workers per chat, so every chat has 20 rows (the runaway guard's count); a row the user
       // never set is The parent chat's. max is only how many rows the user has set (Settings shows those and one empty).
       return { start: ['off', 'ask', 'agent'].includes(v?.start) ? v.start : 'ask', max,
-        workers: Array.from({ length: 20 }, (_, i) => { const x = Array.isArray(v?.workers) ? v.workers[i] : null, a = agent(x?.agent); return { agent: a, model: a ? str(x?.model) : '', effort: a ? str(x?.effort) : '' }; }) }; },
+        workers: Array.from({ length: 20 }, (_, i) => { const x = Array.isArray(v?.workers) && i < max ? v.workers[i] : null, a = agent(x?.agent); return { agent: a, model: a ? str(x?.model) : '', effort: a ? str(x?.effort) : '' }; }) }; },
     // O133 (the Settings defaults kept going back to the agent default): Settings > New chats start in,
     // each agent's Default model and Default effort ('' the agent's own), kept here so a chat an agent opens starts on them
     // too, not only one the window makes. Kept in prefs under 'start-defaults'.

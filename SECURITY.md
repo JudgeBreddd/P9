@@ -915,7 +915,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   is at the time it goes (reach, archive, mode, the agent lock); refused, it is not sent and the refusal is its last
   result. One to the caller itself goes as a queued prompt marked as scheduled, not as the user's words, in the
   chat's own mode, sent by P9: a paused sprint keeps it for Resume, and a stopped worker it would wake takes a place
-  under Workers per chat (none free: it is not sent). The agent lock or an archived chat stops it. Each due prompt
+  under the worker cap (none free: it is not sent). The agent lock or an archived chat stops it. Each due prompt
   is read again just before it goes, so one changed, paused or removed meanwhile goes as it is now, or not at all.
   A restart keeps them; runs missed while P9 was down go once. The person schedules their own on the chat's Macro
   card (`GET`/`POST /chat/:id/schedules`, `DELETE /chat/:id/schedules/:sid`, the desktop's own sign-in or a paired
@@ -1019,8 +1019,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
 - **Who may start one.** `open_chat` asks you in the parent chat first, naming the agent, the mode
   and the task. In Unrestricted mode (agent lock and File protection both off) it does not ask,
   like `run_script`. The same key from the same parent returns the chat it already made and asks
-  nothing. A chat has at most as many running workers as "Workers per chat" in Settings >
-  Delegation says (5 until changed, never more than 20), 3 levels deep.
+  nothing. A chat has at most 20 running workers, 3 levels deep (the worker cap; Settings has no
+  setting for it).
 - **The Delegation setting.** Settings > Delegation, "Who may start workers", has three values, kept
   in the daemon and read on every `open_chat`. **Off**: every new worker is refused
   (`delegate-off`); chats already started keep running and can still be read, sent to and stopped.
@@ -1032,11 +1032,11 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   changed from Settings only, on the desktop or a paired phone (`GET`/`POST /delegation`, behind the phone's session,
   CSRF and op ledger, as the agent lock is); no MCP tool reads or writes it. A setting never
   widens a mode: the mode rule above is unchanged.
-- **Workers per chat, and what each runs on.** The same section holds how many workers one chat
-  may have running at once, and one row per worker: an agent (the parent's own, Claude, Codex, or
+- **The worker cap, and what each worker runs on.** One chat may have at most 20 workers running at
+  once. The same section holds one row per worker, the rows set and one empty after them: an agent (the parent's own, Claude, Codex, or
   one of your provider profiles), a model and an effort. A chat's new worker takes the first row
-  no running worker of that chat holds, and keeps it until it is stopped. Past the limit
-  `open_chat` is refused (`too-many-chats`); lowering the limit stops nothing. A stopped worker
+  no running worker of that chat holds, and keeps it until it is stopped. A row left empty, and any worker past the last row set, runs on the parent's
+  own agent. Past the cap `open_chat` is refused (`too-many-chats`). A stopped worker
   has given up its place: `send_chat` to it, or another chat's `ask_chat`, starts it again only
   while its parent is under the limit, and is refused the same way otherwise (a note is still
   taken). The place is held from that check until the start is through, so two starts at once
@@ -1050,14 +1050,14 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   hash P9 keeps, in its own store and keyed by the chat's id, when you press Start or say yes to an agent's
   `start_sprint`; a closed sprint's lead is not one. No file makes a chat a lead: `set_rules` and `sprint_setup_save`
   let any chat, a worker included, make its own sprint folder and write its `roles.json` without asking, and that chat
-  stays Delegation's (Off, Workers per chat and its rows apply); its file only narrows it, to workers from its rows. Start
+  stays Delegation's (Off, the worker cap and its rows apply); its file only narrows it, to workers from its rows. Start
   sprint's chats and every worker a sprint lead opens start from the sprint's role rows (§ Start sprint), and Settings
-  > Delegation does not apply to them: Off does not refuse them, Workers per chat does not count them, and they hold
+  > Delegation does not apply to them: Off does not refuse them, they take none of a delegating chat's places, and they hold
   none of its rows, so a delegate worker running beside a sprint keeps every place and row. Only the runaway guards
   apply: at most 20 running workers per chat, 3 levels deep. A worker the lead adds mid-sprint must have its row in
   `roles.json` first; `open_chat` then asks you as it asks for any worker (above), unless the chat runs Unrestricted.
-  A chat that calls `start_sprint` is not a sprint lead: the lead it starts is that chat's worker, under Workers per
-  chat (Off does not refuse it, O225). A worker inside a sprint is not a lead either: its own workers are Delegation's.
+  A chat that calls `start_sprint` is not a sprint lead: the lead it starts is that chat's worker, under the worker
+  cap (Off does not refuse it, O225). A worker inside a sprint is not a lead either: its own workers are Delegation's.
 - **A worker's approval, shown in the parent chat.** While a worker waits on an approval or
   a question, the desktop also draws it in the chat that started it, labelled with the
   worker's title. It is the same request, not a copy: your answer there is sent as your own
@@ -1363,13 +1363,13 @@ You prepare a sprint before any of its chats exists, then one press starts it. W
   chat under the lead never runs in a wider mode than the lead. Without a mode in its row, the lead starts in its
   agent's default (Claude Auto, Codex Auto review) from your press, and in the calling chat's own mode from an agent's
   call. An agent's call never makes a lead wider than the chat that called: a wider row is refused. From an agent's
-  call the lead is that chat's worker under the same limits: it takes a place under Workers per chat from before you
+  call the lead is that chat's worker under the same limits: it takes a place under the worker cap from before you
   are asked until it is made, a chat 3 levels deep cannot start one (nor one 2 deep a sprint with chats under its lead),
-  and after your yes P9 checks the agent lock, Workers per chat and the modes again before it makes anything. Delegation
+  and after your yes P9 checks the agent lock, the worker cap and the modes again before it makes anything. Delegation
   Off refuses no start, from an agent's call or your press (O225: the start asks you every time); from your own press
-  Workers per chat does not apply either (§ A sprint's chats are not Delegation's).
+  the calling chat's places do not apply either (§ A sprint's chats are not Delegation's).
 - **A chat running before Start (O207).** A chat whose sprint folder its first `open_chat` made has no Start record,
-  so Workers per chat caps its workers. The same press, or your yes to `start_sprint`, adopts it: that chat is kept as
+  so the worker cap counts its workers. The same press, or your yes to `start_sprint`, adopts it: that chat is kept as
   the lead as it is (no new chat, nothing sent to it again), a worker under it whose key is a row's is kept as that
   role, and the rest of its workers are left as they are. Its `lead` row must name the agent the chat runs on, or the
   press is refused by role and field before anything is recorded. A kept chat (the lead, or a kept worker) is not put
@@ -1473,7 +1473,7 @@ worker folder is made. Written before the code (sprint spec S18 to S20; threat m
   Start makes nothing and records nothing, a worker is not started. The refusal carries the script's name, its exit
   and its last output line (at most 300 characters, control characters removed), to the page or to the agent's tool.
   A script's exit 0 allows nothing by itself: every other check of the action still applies after it, and
-  when `before-start` ends, the agent lock, the modes and, from an agent's call, Workers per chat (never wider than the
+  when `before-start` ends, the agent lock, the modes and, from an agent's call, the worker cap (never wider than the
   caller is now) are all read again, before anything is recorded or made. A notice never
   delays or refuses anything; its result is only logged.
 - **What a script is told.** The JSON on its input holds what the project page and `list_chats` already show for this

@@ -1005,6 +1005,10 @@ test('Delegate: Settings > Delegation: Ask me first asks before a chat\'s first 
     { start: 'ask', max: 5, workers: [{ agent: 'claude', model: 'x'.repeat(201), effort: '' }] }, { start: 'ask', max: 5, workers: Array(21).fill(ROW) },
     { start: 'ask', max: 5, workers: [], extra: 1 }]) assert.equal((await set(bad)).status, 400, JSON.stringify(bad).slice(0, 80));
   assert.equal((await call(instance, '/delegation')).body.start, 'ask', 'a refused shape was kept');
+  // Rows saved past max (an older build's save) read as not set: max is how many rows the user set.
+  assert.equal((await set({ start: 'ask', max: 2, workers: [opus, opus, opus] })).status, 200);
+  assert.deepEqual((await call(instance, '/delegation')).body.workers.slice(0, 3), [opus, opus, ROW]);
+  assert.equal((await set({ start: 'ask', max: 5, workers: [] })).status, 200);
 
   // Unrestricted: no acting P9 tool asks. The start of a sprint still does.
   await call(instance, '/file-protection', 'POST', { on: false });
