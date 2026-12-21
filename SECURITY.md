@@ -1017,8 +1017,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
 - **Who may start one.** `open_chat` asks you in the parent chat first, naming the agent, the mode
   and the task. In Unrestricted mode (agent lock and File protection both off) it does not ask,
   like `run_script`. The same key from the same parent returns the chat it already made and asks
-  nothing. A chat has at most 20 running workers, 3 levels deep (the worker cap; Settings has no
-  setting for it).
+  nothing. A chat has at most Workers per chat running workers (20 unless you lower it), 3 levels deep (§ The worker cap).
 - **Who may start workers.** Settings > Chat Focus, "Who may start workers", has three values, kept
   in the daemon and read on every `open_chat`. **Off**: every new worker is refused
   (`delegate-off`); chats already started keep running and can still be read, sent to and stopped.
@@ -1042,8 +1041,10 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   are refused at once (nobody sees its window). A tool of the lane's that asks you first (`answer_chat` on a worker's
   approval, `run_script` and the like) asks in Prime's chat; with Prime stopped it is refused (`prime-stopped`), never
   run unasked. In Unrestricted mode nothing asks, as for any chat.
-- **The worker cap.** One chat may have at most 20 workers running at
-  once. What each runs on is what its parent names (§ A worker starts on what its parent names). Past the cap `open_chat` is refused (`too-many-chats`). A stopped worker
+- **The worker cap.** One chat may have at most Workers per chat (Settings > Chat Focus, 1 to 20, 20 when unset) workers
+  running at once. 20 is also the runaway guard, the most the setting allows; a sprint lead's chats are under the guard
+  alone. A change counts from the next start: workers already running past a lowered cap keep running, and no new one
+  starts until fewer run. What each runs on is what its parent names (§ A worker starts on what its parent names). Past the cap `open_chat` is refused (`too-many-chats`). A stopped worker
   has given up its place: `send_chat` to it, or another chat's `ask_chat`, starts it again only
   while its parent is under the limit, and is refused the same way otherwise (a note is still
   taken). The place is held from that check until the start is through, so two starts at once
