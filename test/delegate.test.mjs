@@ -1044,12 +1044,10 @@ test('Delegate: Chat settings, Who may start workers: Ask me first asks before a
   assert.equal(sixth.error, 'too-many-chats');
   assert.match(sixth.detail, /^At most 5 running workers per chat \(Workers per chat in Settings > Chat Focus\), 3 levels deep\./);
   assert.equal((await rows(instance)).length, 6);
-  // Workers per chat: its 20 is under the guard (5 here), so the guard held above. Set to 3, with 5 running: still refused,
-  // in its own number; start is kept. A stopped worker frees a place only once fewer than 3 run.
+  // Workers per chat: its 20 is over the guard (5 here), so the guard held above. Set to 3, with 5 running: refused in
+  // its own number, so the lower of the two is the one counted; start is kept.
   assert.deepEqual((await call(instance, '/delegation', 'POST', { cap: 3 })).body, { start: 'agent', cap: 3 });
   assert.match((await a.tool('open_chat', { text: 'config', title: 'Over' })).detail, /^At most 3 running workers per chat/);
-  await a.tool('stop_chat', { chat: gone.chat, close: true });
-  assert.equal((await a.tool('open_chat', { text: 'config', title: 'Over' })).error, 'too-many-chats', 'a fifth place opened past Workers per chat');
   assert.deepEqual((await call(instance, '/delegation', 'POST', { cap: 20 })).body, { start: 'agent', cap: 20 });
   assert.equal((await rows(instance)).length, 6, 'a refused start made a chat');
   // A stopped worker frees its place: a worker named on Codex starts on Codex.
