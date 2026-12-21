@@ -1690,6 +1690,7 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
   await jobs.waitFor({ state: 'detached' });
   await page.locator('[data-slot="sidebar-footer-jobs"]').click();
   await jobs.locator('[data-slot="job-row"]').getByText(/every day · next .* · P9 · Event Horizon · Claude · Free/).waitFor();
+  await jobs.evaluate(e => Promise.all(e.getAnimations({ subtree: true }).map(a => a.finished)));
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT jobs-list ' + (await page.screenshot()).toString('base64'));
   await page.keyboard.press('Escape');
   await jobs.waitFor({ state: 'detached' });
