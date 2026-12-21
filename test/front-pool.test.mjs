@@ -40,7 +40,8 @@ test('Capcom pool: Codex named at 0% of its plan left is refused with the reason
   const made = await p.tool('open_chat', { text: 'config', title: 'W2' });
   assert.ok(made.chat, JSON.stringify(made));
   assert.equal((await rows(instance)).find((c) => c.id === made.chat)?.provider, 'claude', 'a worker with no provider named left its parent\'s');
-  assert.match((await p.done(made.chat)).last, /config:model=[^,]*,effort=low,/, 'the worker did not run on the New chats start in default');
+  // Its first turn (the brief) answers 'config' with what it runs on; a Capcom worker's last turn is its /goal.
+  for (const end = Date.now() + 20000; !/config:model=[^,]*,effort=low,/.test(JSON.stringify(await events(instance, made.chat)));) { assert.ok(Date.now() < end, 'the worker did not run on the New chats start in default'); await pause(100); }
   const line = (await p.tool('ledger')).workers[made.chat];
   assert.deepEqual([line.provider, line.why], [undefined, undefined], 'the ledger still says which row and why: ' + JSON.stringify(line));
   console.log('PASS Capcom pool: codex at 0% refused (' + refused.detail + '), W2 on claude, the parent\'s, at the saved default effort low');
