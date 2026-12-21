@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { authority, stillAuthorized } from './authority.mjs';
 import path from 'node:path';
-import { readFile, guardedSave, createFile } from '../../packages/files/index.mjs';
+import { readFile, guardedSave, createFile, isGuarded, lockedName } from '../../packages/files/index.mjs';
 import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, withIds, dropRetired, spaceAt, draftAt, spaceFile, fileId } from './mission.mjs';
 import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, BOARD_VIEWS, boardProblem, boardNameKey, activeOnly, pickedText, COMMUNITY } from './mission-fields.mjs';
 import { childEnv } from './child-env.mjs';
@@ -783,7 +783,12 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if (!string(folder, 4096) || folder.includes('\0') || !path.isAbsolute(folder)) return { error: 'request-refused', reason: 'folder: an absolute path to a folder holding SKILL.md, or to one .md file' };
     const id = chat.info(conversation)?.project, project = id && await chat.projects.record(id);
     if (!project) return { error: 'no-project', detail: 'This chat is not in a project. Skills are added to a project; ask the user to move this chat into one.' };
-    const staged = await chat.projects.stageSkill(id, folder);
+    // File protection's locked names and P9's own folders hold for an agent's source too, not only for the files under it,
+    // so its ask cannot show what is in _private, .git, secrets or P9's state. The resolved path is what is copied. The
+    // desktop's own Add skill is the user's pick and is not limited.
+    const real = await realpath(folder).catch(() => null);
+    if (real && (isGuarded(real) || real.split(path.sep).some((part) => part && lockedName(part)))) return { error: 'skill-refused', reason: 'it is in a folder File protection locks (_private, .git, secrets, .env, .p9-) or in P9\'s own folders' };
+    const staged = await chat.projects.stageSkill(id, real ?? folder);
     if (staged.error) return staged;
     try {
       const title = 'P9: add the skill ' + quote(staged.name) + ' to the project ' + quote(project.name) + ' and switch it on, so its chats are told about it. '
