@@ -182,7 +182,7 @@ function procStat(pid) {
   try {
     const text = readFileSync(`/proc/${pid}/stat`, 'utf8'), close = text.lastIndexOf(')');
     const rest = text.slice(close + 2).split(' ');
-    return { pid, name: text.slice(text.indexOf('(') + 1, close), state: rest[0], ppid: Number(rest[1]), start: rest[19] };
+    return { pid, name: text.slice(text.indexOf('(') + 1, close), state: rest[0], ppid: Number(rest[1]), pgrp: Number(rest[2]), start: rest[19] };
   } catch { return null; }
 }
 
@@ -224,7 +224,13 @@ export function sweepJobFiles(dir = os.tmpdir(), now = Date.now()) {
 
 // A watched tree gets tree.cap = { peak, max, oom } (bytes; oom when the kernel killed it for memory), or null when
 // nothing could be read; the result is the same 'stopped' or 'cleanup-failed' as for any tree.
-export async function endTree(tree) {
+// before: descendants() read before the Stop, for a tree with no scope or job. Each signal goes to the group and to every
+// listed process still alive, so one that left the group (setsid) gets the same SIGTERM, then SIGKILL; those that were
+// outside the group are kept as tree.escaped, and one still alive after the SIGKILL makes the result cleanup-failed.
+// ponytail: only what descendants() saw is listed: a double-forked daemon whose parent already exited was handed to init
+// before the Stop, so it is neither listed nor signalled (that needs a subreaper). stillAlive checks the start time just
+// before each kill; a pid reused in that gap could still be signalled.
+export async function endTree(tree, before = []) {
   const { child, unit, job } = tree;
   if (unit) {
     if (tree.watch) tree.cap = await scopeCap(unit);
@@ -253,9 +259,13 @@ export async function endTree(tree) {
     // The PowerShell owner holds the only job handle. Its confirmed exit closes the handle and Windows kills the job.
     return child.exitCode !== null || child.signalCode !== null ? 'stopped' : 'cleanup-failed';
   }
-  const alive = () => { try { process.kill(-child.pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
+  const group = () => { try { process.kill(-child.pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
+  // Read before any signal: the listed processes outside the agent's group left it.
+  tree.escaped = stillAlive(before).filter((p) => procStat(p.pid)?.pgrp !== child.pid);
+  const alive = () => group() || stillAlive(before).length > 0;
   for (const signal of ['SIGTERM', 'SIGKILL']) {
     try { process.kill(-child.pid, signal); } catch { /* already gone */ }
+    for (const left of stillAlive(before)) try { process.kill(left.pid, signal); } catch { /* already gone */ }
     for (let i = 0; i < 20 && alive(); i++) await wait(25);
   }
   return alive() ? 'cleanup-failed' : 'stopped';
