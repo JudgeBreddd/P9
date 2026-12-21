@@ -975,9 +975,18 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     write(conversation, 'update', held.text === held.data.content.text ? held.data : { ...held.data, content: { ...held.data.content, text: held.text } });
   };
   // strict (with also): if also fails, nothing is written and emit returns false, instead of the event alone.
-  const planBar = (id, it = api.ledger(id)) => { const workers = Object.values(it.workers ?? {}); if (workers.length) emit(id, 'update', { sessionUpdate: 'plan',
-    entries: workers.map((w) => ({ content: `${w.title} — ${w.status ?? 'started'}`.slice(0, 400), status: w.open === false ? 'completed' : 'in_progress', priority: 'medium' })) }); };
+  // Prime's bar (api.planBar): open workers and the newest 5 closed ones, sent only when it differs from the last bar or an
+  // agent's own plan came since (barSent is cleared in emit). Tagged p9/ledger, so it does not count as using the chat.
+  const barSent = new Map();
+  const planBar = (id, it = api.ledger(id)) => {
+    const all = Object.values(it.workers ?? {}), closed = all.filter((w) => w.open === false).sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, 5);
+    const entries = all.filter((w) => w.open !== false || closed.includes(w)).map((w) => ({ content: `${String(w.title ?? '').slice(0, 60)} — ${String(w.status ?? 'started').slice(0, 80)}`,
+      status: w.open === false ? 'completed' : 'in_progress', priority: 'medium' })), key = JSON.stringify(entries);
+    if (!entries.length || barSent.get(id) === key) return;
+    barSent.set(id, key); emit(id, 'update', { sessionUpdate: 'plan', entries, _meta: { 'p9/ledger': true } });
+  };
   const emit = (conversation, type, data = {}, also, strict) => {
+    if (type === 'update' && data?.sessionUpdate === 'plan' && !data._meta?.['p9/ledger']) barSent.delete(conversation);
     const shape = also ? null : chunkShape(type, data), held = heldChunks.get(conversation), piece = shape ? data.content.text : '', size = shape ? JSON.stringify(piece).length : 0;
     // A run grows while: the whole event stays under MAX_EVENT as JSON (it never needs trim()), its text stays within what
     // read_chat returns of one event (READ_MAX; past it a reader paging by cursor would lose the end), and the join does
@@ -2817,7 +2826,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     kept: (id) => !!live.get(id)?.kept,
     // only: just these chat IDs (a caller that needs a few chats skips every other chat's per-row reads).
     list: (plans = new Map(), only = null) => db.prepare(`SELECT id, provider, title, state, created, folder, project, archived, parent, key,
-        COALESCE((SELECT at FROM events WHERE conversation = c.id AND type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) ORDER BY cursor DESC LIMIT 1), created) AS used,
+        COALESCE((SELECT at FROM events WHERE conversation = c.id AND type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) AND NOT (type = 'update' AND data LIKE '%"p9/ledger"%') ORDER BY cursor DESC LIMIT 1), created) AS used,
         EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'user') AS sent,
         NULLIF(MAX(COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND COALESCE(json_array_length(data, '$.held'), 0) = 0 ORDER BY cursor DESC LIMIT 1), 0),
           COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'held' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND data ->> '$.again' IS NULL ORDER BY cursor DESC LIMIT 1), 0)), 0) AS said,
