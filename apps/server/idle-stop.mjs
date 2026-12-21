@@ -8,6 +8,9 @@
 // subagent mid-work: subagentAtWork), was not used within the minutes, is not a running sprint worker (Sprint View's
 // buttons need its place), in a paused sprint or a scheduled prompt (not paused), has no unsettled delegation, and no
 // worker under it is still at work (mid-turn, or running and not quiet by these same rules: its end note and wake
+// must find it running), and has no job its agent left running in its scope (scopeJob: a `nohup` or `setsid` command whose
+// shell exited; stopping the scope would end it). ponytail: only a chat with its own scope is checked; with no user
+// manager (a pool's shared scope, Windows, macOS) such a job is not seen. The rest as before (its end note and wake
 // must find it running). A message to a stopped worker resumes it as
 // any stopped chat's does. An archived chat is done with: it counts as unused whatever the setting (Never too), so it
 // stops as soon as it is idle, when archived or at its turn's end (chat.archived), else at the next check; a busy one is
@@ -16,6 +19,8 @@
 // each state (acp-v2.mjs). An agent that says neither would look idle with a command still running.
 import { unsettled } from './delegate.mjs';
 import { SUBAGENT_FILES, TASK_MARKS } from './agents.mjs';
+import { scopeJob } from './process-tree.mjs';
+import { findCgroup } from './telemetry.mjs';
 import { closeSync, openSync, readSync, readdirSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -62,10 +67,12 @@ export const STOP_MINUTES = [0, 61, 120, 240, 1440]; // 0: never. The choices Se
 // The ids it began stopping.
 // only: just that chat or those chats and the workers under them (archives or an archived chat's turn end), not a whole pass.
 // oldest (memory-guard.mjs): P9 is near its memory cap, so every quiet chat counts as unused whatever the setting
-// (Never too) once nobody has used it for RECENT, and at most that many stop, least recently used first. Every other
-// rule above still holds. list: the chat list the caller already read.
+// once nobody has used it for RECENT (Never too, but server.mjs only asks then when the cap is at its limit), and at
+// most that many stop, least recently used first. Every other rule above still holds. list: the chat list the caller already read.
 export const RECENT = 10 * 60_000; // a chat used this recently is one the user is reading: memory pressure never stops it
-export function idleStop({ chat, db, now = Date.now(), only, oldest, list }) {
+// job(id): a job left running in that chat's scope; a test passes its own.
+export const scopeJobOf = (chat, slice = () => findCgroup().slice, proc = '/proc') => { let dir; return (id) => { const unit = chat.scopeOf?.(id); if (!unit) return false; dir ??= slice() ?? ''; return !!dir && scopeJob(path.join(dir, unit + '.scope'), proc) != null; }; };
+export function idleStop({ chat, db, now = Date.now(), only, oldest, list, job = scopeJobOf(chat) }) {
   const minutes = oldest ? 0 : chat.stopAfter();
   const ids = chat.idleLive();
   if (!ids.length) return [];
@@ -82,7 +89,7 @@ export function idleStop({ chat, db, now = Date.now(), only, oldest, list }) {
   try { scheduled = new Set(db.prepare('SELECT owner, chat FROM schedules WHERE paused = 0').all().flatMap((row) => [row.owner, row.chat])); } catch { /* no schedules table: none scheduled */ }
   const sessionOf = (id) => { try { return db.prepare('SELECT session FROM conversations WHERE id = ?').get(id)?.session; } catch { return null; } };
   const quiet = (c) => idle.has(c.id) && TASK_MARKS[c.provider] && old(c) && !c.waiting && !c.unprompted && !c.paused && !c.task && !scheduled.has(c.id)
-    && ((info) => !!info && !unsettled(info))(chat.info(c.id)) && !(SUBAGENT_FILES[c.provider] && subagentAtWork(sessionOf(c.id), now));
+    && ((info) => !!info && !unsettled(info))(chat.info(c.id)) && !(SUBAGENT_FILES[c.provider] && subagentAtWork(sessionOf(c.id), now)) && !job(c.id);
   // A worker still at work holds every lead above it (archived or not): mid-turn, or running and not quiet (a background
   // task, an unprompted run, a subagent, used within the minutes). Every note and wake it sends skips a stopped lead.
   const held = new Set();

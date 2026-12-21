@@ -314,3 +314,35 @@ test('memory guard: a daemon past 80% of its slice stops the least recently used
   assert.equal((await call(instance, '/chat/events?after=0&wait=0')).body.memory, undefined);
   console.log('PASS memory guard: the older of two idle chats stopped first past 80%, a chat used just now never, logged with pressure, live chats and loop delay; the feed said it; /health answered');
 });
+
+test('memory guard: with the idle stop set to Never, a daemon near its cap stops no chat, and at its limit stops the least recently used one', { timeout: 120000 }, async (t) => {
+  const dir = slice(t);
+  fill(dir, { anon: 0.5 * GiB });
+  const instance = await start(t, { P9_TEST_SLICE: dir, P9_MEMORY_CHECK_MS: '200' });
+  let log = ''; instance.child.stderr.on('data', (chunk) => { log += chunk; });
+  const memoryLines = () => log.split('\n').filter((l) => l.includes('"P9_MEMORY"')).map((l) => JSON.parse(l.slice(l.indexOf('{'))));
+  const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
+  const make = async () => (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const has = async (id, type) => (await events(instance, id)).some((e) => e.type === type);
+  const said = async (id, text) => { await call(instance, `/chat/${id}/prompt`, 'POST', { text }); for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), `${text}: no turn-end`); };
+  const age = (id, hours) => { db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(hours * 3600_000, id); db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(hours * 3600_000, id); };
+  const state = async (id) => { const s = (await rows(instance)).find((c) => c.id === id).state; return ['idle', 'running', 'turn'].includes(s) ? 'live' : s; };
+
+  assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 0 })).body.minutes, 0);
+  const older = await make(), newer = await make();
+  for (const id of [older, newer]) await said(id, 'hello');
+  age(older, 2); age(newer, 1);
+  // Near (85%): logged, said, nothing stopped.
+  fill(dir, { anon: 3.4 * GiB });
+  for (let i = 0; i < 100 && !memoryLines().some((l) => l.level === 'near'); i += 1) await pause(100);
+  await pause(1000);
+  assert.ok(memoryLines().some((l) => l.level === 'near'), 'no near line' + log.slice(-2000));
+  assert.deepEqual(memoryLines().flatMap((l) => l.stopped), [], 'Never stopped a chat near the cap');
+  assert.deepEqual([await state(older), await state(newer)], ['live', 'live']);
+  // At its limit (97.5%): the least recently used one stops.
+  fill(dir, { anon: 3.9 * GiB });
+  for (let i = 0; i < 100 && !memoryLines().some((l) => l.stopped.length); i += 1) await pause(100);
+  const first = memoryLines().find((l) => l.stopped.length);
+  assert.deepEqual([first?.level, first?.stopped], ['at', [older]], JSON.stringify(first));
+  console.log('PASS memory guard Never: near the cap stopped nothing; at the limit the older chat stopped');
+});

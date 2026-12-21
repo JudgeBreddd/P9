@@ -4,9 +4,10 @@
 // in memory.current is dropped by the kernel on demand, so a big chat database's cache alone never acts, and swap is not
 // counted by memory.high or memory.max, so chats already swapped out never act either (the log still carries swap).
 // Past NEAR of the cap it stops the least recently used quiet chat (idle-stop.mjs, oldest: 1; a stopped chat resumes
-// on its next message), says so to every screen through the chat event feed (state(), server.mjs puts it on /chat/events:
-// the app, /next and the phone all read it) and writes a P9_MEMORY line to the service log with the pressure, what ran and
-// the event loop's delay. It keeps a once-a-minute history of the same figures, the last 24 h (history(),
+// on its next message; with the idle stop set to Never, only from AT of the cap: server.mjs), says so to every screen
+// through the chat event feed (state(), server.mjs puts it on /chat/events: the app, /next and the phone all read it)
+// and writes a P9_MEMORY line to the service log with the pressure, what ran and the event loop's delay.
+// It keeps a once-a-minute history of the same figures, the last 24 h (history(),
 // GET /memory), so a stall that has passed can still be read. No slice (not under systemd, Windows, macOS): it
 // watches only the event loop.
 // health(): every reading that is wrong, for the screens to say once when it goes wrong and once when it is back
@@ -53,7 +54,8 @@ export async function writeReclaim(dir, bytes, keyed) {
   try { await file.write(keyed ? `${bytes} swappiness=0` : String(bytes)); } finally { await file.close(); }
 }
 
-// act(): stops the oldest quiet chat, returns { stopped: [{ id, title }], live: [{ id, state }] }.
+// act(level): stops the oldest quiet chat, returns { stopped: [{ id, title }], live: [{ id, state }] }. level: 'near' or 'at'
+// (server.mjs stops nothing at 'near' when the idle stop is set to Never).
 // lag(): the event loop's longest delay since the last check, in ms (null: not measured); a test passes its own.
 // reclaim(bytes, keyed): writeReclaim on the slice; a test passes its own.
 export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, log = (line) => console.error(JSON.stringify(line)), lag,
@@ -103,7 +105,7 @@ export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, l
       if (!r) { if (health.loop !== loopWas && !health.loop?.quiet) log({ event: 'P9_SLOW', back: !!health.loop?.back, loopDelayMs: delay }); return; }
       const was = level, share = r.cap ? r.working / r.cap : 0;
       level = share >= AT ? 'at' : share >= NEAR ? 'near' : 'fine';
-      const { stopped = [], live = [] } = level === 'fine' ? {} : (() => { try { return act(); } catch { return {}; } })();
+      const { stopped = [], live = [] } = level === 'fine' ? {} : (() => { try { return act(level); } catch { return {}; } })();
       if (!ring.length || at - ring.at(-1).at >= MINUTE) { ring.push({ at, ...r, loopDelayMs: delay }); if (ring.length > RING) ring.shift(); }
       // The log: every change of level, every stop and a refused reclaim at once, else once a minute while near the cap,
       // reclaiming or the loop is slow (a cache the kernel cannot drop is asked for on every check).
