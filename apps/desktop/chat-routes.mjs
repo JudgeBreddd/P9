@@ -196,7 +196,7 @@ export const chatRoutes = (AGENT_IDS) => {
     saveMissionFiles: body => settingsChange(body) && ['POST', '/setup/settings', body],
     setLock: body => ['POST', '/agent-lock', body],
     stopAll: body => !Object.keys(body).length && ['POST', '/stop-all', body],
-    // Settings > Delegation: {} reads it, anything else saves it (the daemon checks the shape).
+    // Who may start workers (Settings > Chat Focus): {} reads it, anything else saves it (the daemon checks the shape).
     delegation: body => !Object.keys(body).length ? ['GET', '/delegation'] : ['POST', '/delegation', body],
     // Settings > New chats start in: {} reads them, anything else saves them (the daemon checks the shape).
     newChatDefaults: body => !Object.keys(body).length ? ['GET', '/start-defaults'] : ['POST', '/start-defaults', body],

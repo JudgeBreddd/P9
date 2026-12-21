@@ -65,8 +65,8 @@ test('Capcom: set only at create; its prompt rides the system prompt; its tool l
 });
 
 test('Capcom: open_chat starts a worker in another project with no approval and files it there; up to the runaway guard; a plain chat is still asked', { timeout: 300000 }, async (t) => {
-  const instance = await boot(t); // Settings > Delegation: Ask me first, as a new install
-  assert.equal((await call(instance, '/delegation', 'POST', { start: 'ask', max: 1, workers: [] })).status, 200);
+  const instance = await boot(t); // Who may start workers: Ask me first, as a new install
+  assert.equal((await call(instance, '/delegation', 'POST', { start: 'ask' })).status, 200);
   const other = (await call(instance, '/projects', 'POST', { name: 'Other', work: { kind: 'new', parent: '', name: 'other' } })).body.project.id;
   const p = await agent(t, instance, { front: true }), n = await agent(t, instance);
   const firstCall = p.tool('open_chat', { text: 'hello', title: 'W1', folder: 'other' });
@@ -85,10 +85,10 @@ test('Capcom: open_chat starts a worker in another project with no approval and 
   // A plain chat in the same folder: the user is still asked (rejected here).
   const pending = n.tool('open_chat', { text: 'hello', title: 'N1', folder: 'other' });
   const ask = await until(instance, (e) => e.conversation === n.conversation && e.type === 'approval', n.cursor);
-  assert.match(ask.hit.data.toolCall.title, /^This chat's first worker \(Settings > Delegation: Ask me first\)\./);
+  assert.match(ask.hit.data.toolCall.title, /^This chat's first worker \(Settings > Chat Focus: Ask me first\)\./);
   await call(instance, `/chat/${n.conversation}/answer`, 'POST', { request: ask.hit.data.request, answer: { optionId: 'reject' } });
   assert.equal((await pending).error, 'not-allowed');
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 1, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   // Agent decides, File protection on: the plain chat's worker still asks the usual approval; allowed, it starts.
   const again = n.tool('open_chat', { text: 'hello', title: 'N1' });
   const ask2 = await until(instance, (e) => e.conversation === n.conversation && e.type === 'approval', ask.cursor);

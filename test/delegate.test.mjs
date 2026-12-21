@@ -9,8 +9,7 @@ import { DELEGATE_TOOLS, createDelegate } from '../apps/server/delegate.mjs';
 // The shared setup (a daemon on the stand-in agent, routes, events, an MCP client per chat): delegate-helpers.mjs.
 import { fake, boot, start, call, pause, until, events, agent, connect, rows } from './delegate-helpers.mjs';
 
-const ROW = { agent: '', model: '', effort: '' }, opus = { agent: 'claude', model: 'opus', effort: 'high' }, five = (...set) => Array.from({ length: 5 }, (_, i) => set[i] ?? ROW),
-  twenty = (...set) => Array.from({ length: 20 }, (_, i) => set[i] ?? ROW); // what GET /delegation gives: every chat has 20 rows
+const opus = { agent: 'claude', model: 'opus', effort: 'high' };
 const notices = async (instance, id) => (await events(instance, id)).filter((e) => e.type === 'user' && e.data.from === 'p9').map((e) => e.data.text);
 // O188: everything P9 told a chat, its notes (which start no turn) and its prompts, in order.
 const told = async (instance, id) => (await events(instance, id)).filter((e) => (e.type === 'note' || e.type === 'user') && e.data.from === 'p9').map((e) => e.data.text);
@@ -29,14 +28,14 @@ test('Delegate: open_chat asks the user first; the worker is an ordinary chat wi
   assert.equal((await pending).error, 'not-allowed');
   assert.equal((await rows(instance)).length, 1, 'a rejected open_chat made no chat');
   // Review 670 #1: the approval names the agent the worker runs on, AGY too (it said Codex for every agent but Claude).
-  assert.equal((await call(instance, '/delegation', 'POST', { start: 'ask', max: 5, workers: five({ agent: 'agy', model: '', effort: '' }) })).status, 200);
+  assert.equal((await call(instance, '/delegation', 'POST', { start: 'ask' })).status, 200);
   // The worker's name and task are quoted like every P9 approval: nothing outside printable ASCII reaches the user raw.
   pending = a.tool('open_chat', { text: 'mode\n\u2066x', title: 'K\u202eid', provider: 'agy', mode: 'Plan' });
   asked = await approval(asked.cursor);
   assert.ok(asked.hit.data.toolCall.title.endsWith(' P9 Delegate: start a AGY worker "K\\u{202e}id" in mode "Plan". Its task: "mode\\n\\u{2066}x"'), asked.hit.data.toolCall.title);
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await pending).error, 'not-allowed');
-  assert.equal((await call(instance, '/delegation', 'POST', { start: 'ask', max: 5, workers: five() })).status, 200);
+  assert.equal((await call(instance, '/delegation', 'POST', { start: 'ask' })).status, 200);
 
   // Allow: one chat, started by this one, working in Plan (narrower than the parent's Manual).
   pending = a.tool('open_chat', { text: 'mode', title: 'Kid', key: 'kid-1', mode: 'Plan', budget: 12.5 });
@@ -981,19 +980,12 @@ test('Delegate: a waiting note survives a P9 restart and goes with the chat\'s n
   console.log('PASS daemon-5: after a SIGTERM restart the next prompt carried the newest 20 waiting notes in order (kept 2..20, then the one sent after the restart), each once, as notes from their sender');
 });
 
-test('Delegate: Settings > Delegation: Ask me first asks before a chat\'s first worker even in Unrestricted; Off refuses; each worker starts on its own Settings row; a provider, model or effort open_chat names that no free row starts is refused by field; no more workers than the runaway guard', { timeout: 180000 }, async (t) => {
+test('Delegate: Chat settings, Who may start workers: Ask me first asks before a chat\'s first worker even in Unrestricted; Off refuses; a worker starts on the provider, model and effort open_chat names (a profile too); no more workers than the runaway guard', { timeout: 180000 }, async (t) => {
   const instance = await boot(t, { P9_MAX_CHILDREN: '5' }); // the runaway guard at 5, so five workers reach it
-  const set = (body) => call(instance, '/delegation', 'POST', body);
-  assert.deepEqual((await call(instance, '/delegation')).body, { start: 'ask', max: 5, workers: twenty() }, 'a new install does not start on Ask me first, 20 rows, every row the parent\'s');
-  for (const bad of [{}, { start: 'ask' }, { start: 'always', max: 5, workers: [] }, { start: 'ask', max: 0, workers: [] }, { start: 'ask', max: 21, workers: [] }, { start: 'ask', max: 2.5, workers: [] },
-    { start: 'ask', max: 5, workers: [{ ...ROW, agent: 'other' }] }, { start: 'ask', max: 5, workers: [{ agent: 'claude', model: 'opus' }] }, { start: 'ask', max: 5, workers: [{ ...ROW, agent: 'profile:../x' }] },
-    { start: 'ask', max: 5, workers: [{ agent: 'claude', model: 'x'.repeat(201), effort: '' }] }, { start: 'ask', max: 5, workers: Array(21).fill(ROW) },
-    { start: 'ask', max: 5, workers: [], extra: 1 }]) assert.equal((await set(bad)).status, 400, JSON.stringify(bad).slice(0, 80));
+  const set = (start) => call(instance, '/delegation', 'POST', { start });
+  assert.deepEqual((await call(instance, '/delegation')).body, { start: 'ask' }, 'a new install does not start on Ask me first');
+  for (const bad of [{}, { start: 'always' }, { start: 'ask', extra: 1 }]) assert.equal((await call(instance, '/delegation', 'POST', bad)).status, 400, JSON.stringify(bad));
   assert.equal((await call(instance, '/delegation')).body.start, 'ask', 'a refused shape was kept');
-  // Rows saved past max (an older build's save) read as not set: max is how many rows the user set.
-  assert.equal((await set({ start: 'ask', max: 2, workers: [opus, opus, opus] })).status, 200);
-  assert.deepEqual((await call(instance, '/delegation')).body.workers.slice(0, 3), [opus, opus, ROW]);
-  assert.equal((await set({ start: 'ask', max: 5, workers: [] })).status, 200);
 
   // Unrestricted: no acting P9 tool asks. The start of a sprint still does.
   await call(instance, '/file-protection', 'POST', { on: false });
@@ -1002,18 +994,18 @@ test('Delegate: Settings > Delegation: Ask me first asks before a chat\'s first 
   const answer = (request, optionId) => call(instance, `/chat/${a.conversation}/answer`, 'POST', { request, answer: { optionId } });
   let pending = a.tool('open_chat', { text: 'config', title: 'First' });
   let asked = await approval(a.cursor);
-  assert.match(asked.hit.data.toolCall.title, /^This chat's first worker \(Settings > Delegation: Ask me first\)\. P9 Delegate: start a Claude worker "First" in mode /);
+  assert.match(asked.hit.data.toolCall.title, /^This chat's first worker \(Settings > Chat Focus: Ask me first\)\. P9 Delegate: start a Claude worker "First" in mode /);
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await pending).error, 'not-allowed');
   assert.equal((await rows(instance)).length, 1, 'a rejected sprint start made a chat');
   // Turned Off while the user is being asked: Allow starts nothing.
   pending = a.tool('open_chat', { text: 'config', title: 'First' });
   asked = await approval(asked.cursor);
-  await set({ start: 'off', max: 5, workers: [] });
+  await set('off');
   await answer(asked.hit.data.request, 'allow');
-  assert.equal((await pending).error, 'delegate-off', 'Delegation turned Off while the user was asked still started a worker');
+  assert.equal((await pending).error, 'delegate-off', 'Who may start workers turned Off while the user was asked still started a worker');
   assert.equal((await rows(instance)).length, 1);
-  await set({ start: 'ask', max: 5, workers: [] });
+  await set('ask');
   pending = a.tool('open_chat', { text: 'config', title: 'First' });
   asked = await approval(asked.cursor);
   await answer(asked.hit.data.request, 'allow');
@@ -1023,43 +1015,27 @@ test('Delegate: Settings > Delegation: Ask me first asks before a chat\'s first 
   const second = await a.tool('open_chat', { text: 'config', title: 'Second' });
   assert.match(second.chat, /^[0-9a-f-]{36}$/, JSON.stringify(second));
   assert.equal((await events(instance, a.conversation)).filter((e) => e.type === 'approval').length, 3, 'the second worker was asked about');
-  assert.match((await a.done(second.chat)).last, /config:model=default,effort=medium,/, 'a worker whose row is left on the parent\'s is not on its parent\'s own');
+  assert.match((await a.done(second.chat)).last, /config:model=default,effort=medium,/, 'a worker that names nothing is not on its parent\'s own');
 
   // Off: no new worker, said in words the agent can act on. The ones it has stay reachable.
-  assert.equal((await set({ start: 'off', max: 5, workers: [] })).status, 200);
+  assert.equal((await set('off')).status, 200);
   const off = await a.tool('open_chat', { text: 'config', title: 'Third' });
   assert.equal(off.error, 'delegate-off');
-  assert.match(off.detail, /Settings > Delegation/);
+  assert.match(off.detail, /Who may start workers/);
   assert.equal((await rows(instance)).length, 3);
   assert.equal((await a.tool('read_chat', { chat: second.chat })).error, undefined);
 
-  // One row per worker, taken in the order they start: First and Second hold rows 1 and 2, so the next worker is Worker 3.
-  let picks = twenty(ROW, ROW, opus, opus, { agent: 'claude', model: 'gone-model', effort: 'gone-effort' });
-  assert.deepEqual((await set({ start: 'agent', max: 5, workers: picks })).body, { start: 'agent', max: 5, workers: picks });
-  const third = await a.tool('open_chat', { text: 'config', title: 'Third' });
-  assert.equal(third.worker, 3, JSON.stringify(third));
-  assert.match((await a.done(third.chat)).last, /config:model=opus,effort=high,/, 'Worker 3 did not start on its row');
-  // Settings > Delegation decides what a worker is (row 704: a parent can only start a worker those rows allow): a
-  // provider, model or effort no free row starts is refused by field, and nothing is made.
-  const count = (await rows(instance)).length;
-  const haiku = await a.tool('open_chat', { text: 'config', title: 'Fourth', model: 'haiku', effort: 'low' });
-  assert.deepEqual([haiku.error, haiku.field], ['delegation-refused', 'model'], 'a model no row allows was not refused: ' + JSON.stringify(haiku));
-  assert.match(haiku.detail, /^model "haiku" is not one the user allows: no free Settings > Delegation row starts it\. Allowed model: .*opus/, haiku.detail);
-  const low = await a.tool('open_chat', { text: 'config', title: 'Fourth', model: 'opus', effort: 'low' });
-  assert.deepEqual([low.error, low.field], ['delegation-refused', 'effort'], 'an effort no row allows was not refused: ' + JSON.stringify(low));
-  assert.match(low.detail, /^effort "low" is not one the user allows: no free Settings > Delegation row starts it with model "opus"\. Allowed effort: high\./, low.detail);
-  const codex = await a.tool('open_chat', { text: 'config', title: 'Fourth', provider: 'codex' });
-  assert.deepEqual([codex.error, codex.field], ['delegation-refused', 'provider'], JSON.stringify(codex));
-  assert.match(codex.detail, /Allowed provider: claude\./, codex.detail);
-  assert.equal((await rows(instance)).length, count, 'a refused worker made a chat');
-  // What a free row starts opens, on that row.
-  const own = await a.tool('open_chat', { text: 'config', title: 'Fourth', model: 'opus', effort: 'high' });
-  assert.equal(own.worker, 4, JSON.stringify(own));
-  assert.match((await a.done(own.chat)).last, /config:model=opus,effort=high,/, 'an allowed model and effort did not reach the worker');
-  // A pick the agent no longer lists is passed over (the parent's own is next in line); one the call names is still refused.
+  // No rows: what the call names is what the worker starts on.
+  assert.deepEqual((await set('agent')).body, { start: 'agent' });
+  const third = await a.tool('open_chat', { text: 'config', title: 'Third', model: 'opus', effort: 'high' });
+  assert.equal(third.error, undefined, JSON.stringify(third));
+  assert.equal(third.worker, undefined, 'a worker number came back with no rows');
+  assert.match((await a.done(third.chat)).last, /config:model=opus,effort=high,/, 'the named model and effort did not reach the worker');
+  const fourth = await a.tool('open_chat', { text: 'config', title: 'Fourth', model: 'opus', effort: 'low' });
+  assert.match((await a.done(fourth.chat)).last, /config:model=opus,effort=low,/, 'an effort a row would have refused was not started');
   const gone = await a.tool('open_chat', { text: 'config', title: 'Fifth' });
   assert.equal(gone.error, undefined, JSON.stringify(gone));
-  assert.match((await a.done(gone.chat)).last, /config:model=default,effort=medium,/, 'a Settings pick the agent does not list was sent to it');
+  await a.done(gone.chat);
 
   // The runaway guard (5 here): five are running, so a sixth is refused in words the agent can act on, and Settings is not named.
   const sixth = await a.tool('open_chat', { text: 'config', title: 'Sixth' });
@@ -1067,25 +1043,27 @@ test('Delegate: Settings > Delegation: Ask me first asks before a chat\'s first 
   assert.match(sixth.detail, /^At most 5 running workers per chat, 3 levels deep\./);
   assert.doesNotMatch(sixth.detail, /Settings/);
   assert.equal((await rows(instance)).length, 6);
-  // A stopped worker frees its row, and only its row: First held Worker 1, now set to the other agent.
+  // A stopped worker frees its place: a worker named on Codex starts on Codex.
   await a.tool('stop_chat', { chat: first.chat, close: true });
-  picks = twenty({ agent: 'codex', model: '', effort: '' }, ...picks.slice(1));
-  await set({ start: 'agent', max: 5, workers: picks });
-  const other = await a.tool('open_chat', { text: 'config', title: 'Other agent' });
-  assert.deepEqual([other.worker, other.provider], [1, 'codex'], JSON.stringify(other));
+  const other = await a.tool('open_chat', { text: 'config', title: 'Other agent', provider: 'codex' });
+  assert.equal(other.provider, 'codex', JSON.stringify(other));
   await a.done(other.chat);
-  // A row on a provider profile: that worker gets the profile's address, key and the row's model, though its parent has none.
+  // A provider profile named as list_providers gives it: that worker gets the profile's address, key and its first model
+  // (or the one named), though its parent has none.
   const KEY = 'sk-profile-test-0f3a9c71d2e84b56', seen = () => fs.readFileSync(path.join(instance.workspace, 'profile.log'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
   const { profile } = (await call(instance, '/profiles', 'POST', { name: 'Far Cloud', baseUrl: 'https://models.example.test/api/', models: ['glm-5.3', 'kimi-k3:cloud'], key: KEY })).body;
   await a.tool('stop_chat', { chat: second.chat, close: true });
-  picks = twenty(picks[0], { agent: 'profile:' + profile.id, model: 'kimi-k3:cloud', effort: '' }, ...picks.slice(2));
-  await set({ start: 'agent', max: 5, workers: picks });
-  const far = await a.tool('open_chat', { text: 'hello', title: 'Far', provider: 'profile:' + profile.id }); // named as list_providers gives it
-  assert.equal(far.worker, 2, JSON.stringify(far));
+  const far = await a.tool('open_chat', { text: 'hello', title: 'Far', provider: 'profile:' + profile.id });
+  assert.equal(far.error, undefined, JSON.stringify(far));
   await a.done(far.chat);
-  const line = seen().at(-1);
-  assert.deepEqual([line.model, line.baseUrl, line.keyHash], ['kimi-k3:cloud', 'https://models.example.test/api', createHash('sha256').update(KEY).digest('hex')], 'the profile row did not reach its worker');
-  // Still five running (First and Second gave their places to Other and Far): no new worker starts.
+  let line = seen().at(-1);
+  assert.deepEqual([line.model, line.baseUrl, line.keyHash], ['glm-5.3', 'https://models.example.test/api', createHash('sha256').update(KEY).digest('hex')], 'the profile did not reach its worker on its first model');
+  await a.tool('stop_chat', { chat: far.chat, close: true });
+  const farther = await a.tool('open_chat', { text: 'hello', title: 'Farther', provider: 'profile:' + profile.id, model: 'kimi-k3:cloud' });
+  await a.done(farther.chat);
+  line = seen().at(-1);
+  assert.equal(line.model, 'kimi-k3:cloud', 'the model named with a profile did not reach its worker');
+  // Still five running (Other, Farther, Third, Fourth, Fifth): no new worker starts.
   assert.equal((await a.tool('open_chat', { text: 'config', title: 'Over' })).error, 'too-many-chats');
   assert.equal((await a.tool('read_chat', { chat: third.chat })).error, undefined);
   // F8: a stopped worker gave up its place. Over the limit it is not started again (a note is still taken); an idle
@@ -1100,7 +1078,7 @@ test('Delegate: Settings > Delegation: Ask me first asks before a chat\'s first 
   await a.tool('stop_chat', { chat: gone.chat, close: true });
   assert.equal((await a.tool('send_chat', { chat: first.chat, text: 'config' })).sent, 'started a turn');
   await a.done(first.chat);
-  console.log('PASS Delegate Settings: Ask me first asked once in Unrestricted (reject made nothing), Off gave delegate-off, Worker 3 ran on its row (opus/high), haiku, opus/low and codex from the call were refused by field with nothing made, opus/high from the call opened on Worker 4, an unlisted pick was passed over, a sixth worker was refused at 5, a stopped worker freed its row for a Codex worker, a profile row gave its worker the profile');
+  console.log('PASS Delegate Chat settings: Ask me first asked once in Unrestricted (reject made nothing), Off gave delegate-off naming Who may start workers, named opus/high and opus/low started as named, a sixth worker was refused at 5, a worker named on codex started on codex, a profile worker got the profile on glm-5.3 and then kimi-k3:cloud when named');
 });
 
 test('Delegate: a start still waiting for the user holds its place: at the guard, a second start at the same time is too-many-chats', { timeout: 120000 }, async (t) => {
@@ -1120,8 +1098,7 @@ test('Delegate: an archived worker holds no place under the worker cap, whatever
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Shelf', work: { kind: 'new', parent: '', name: 'shelf' } })).body.project.id;
   const a = await agent(t, instance, { project }), kids = [];
-  // Row 1 runs on the parent's settings, row 2 starts opus on high: the archived worker's row must be free again too.
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 2, workers: five(ROW, opus) });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   // Two leaves a background command running, so the idle stop never takes it once the user archives it: it stays running.
   for (const [title, text] of [['One', 'hello'], ['Two', 'bg-hold']]) { const k = await a.tool('open_chat', { text, title }); assert.equal((await a.done(k.chat)).state, 'idle'); kids.push(k.chat); }
   const over = await a.tool('open_chat', { text: 'hello', title: 'Over' });
@@ -1142,7 +1119,7 @@ test('Delegate: an archived worker holds no place under the worker cap, whatever
   assert.equal((await a.tool('archive_chat', { chat: kids[0], archived: false })).action, 'unarchived');
   assert.equal((await a.tool('stop_chat', { chat: room.chat, close: true })).action, 'stopped');
   assert.equal((await a.tool('archive_chat', { chat: kids[1], archived: false })).action, 'unarchived');
-  console.log('PASS O350: at a cap of 2 the refusal named both workers; archiving one freed its place and its Settings row; bringing it back at the cap was refused, and allowed once a place was free');
+  console.log('PASS O350: at a cap of 2 the refusal named both workers; archiving one freed its place; bringing it back at the cap was refused, and allowed once a place was free');
 });
 
 test('Delegate: an agent\'s archive_chat stops a worker its background command keeps running, so no archived worker runs past the cap', { timeout: 120000 }, async (t) => {
@@ -1312,16 +1289,16 @@ const sevenSetup = async (t) => {
   return { instance, a, b, kids };
 };
 // PD-1 (f): a parent's effort is its model's, so a worker on another model starts on that agent's own default.
-test('Delegate: a worker whose Settings row names another model does not take its parent\'s effort; one on the parent\'s model does', async (t) => {
+test('Delegate: a worker that names another model does not take its parent\'s effort; one on the parent\'s model does', async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false }); // Unrestricted: open_chat does not ask
   const { body: { conversation } } = await call(instance, '/chat', 'POST', { provider: 'claude' });
   await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp', config: { effort: 'high' } });
   const a = await connect(t, instance, conversation);
-  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent', max: 5, workers: five({ agent: 'claude', model: '', effort: '' }, { agent: 'claude', model: 'opus', effort: '' }) })).status, 200);
+  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent' })).status, 200);
   const same = await a.tool('open_chat', { text: 'config', title: 'Same model' });
   assert.match((await a.done(same.chat)).last, /config:model=default,effort=high,/, 'a worker on its parent\'s model did not take its parent\'s effort');
-  const other = await a.tool('open_chat', { text: 'config', title: 'Other model' });
+  const other = await a.tool('open_chat', { text: 'config', title: 'Other model', model: 'opus' });
   assert.match((await a.done(other.chat)).last, /config:model=opus,effort=medium,/, 'a worker on another model took its parent\'s effort');
 });
 
@@ -2235,10 +2212,10 @@ test('O73: a message and a note another chat sent carry its id and title in the 
 });
 
 // The Codex default effort saved in Settings (through /start-defaults) holds over a restart and is what a Codex worker
-// an agent opens runs on, when its Delegation row leaves model and effort to the agent.
+// an agent opens runs on, when the call leaves model and effort out.
 test('O133: a saved default effort applies to a worker an agent opens, after a restart, and is still saved', { timeout: 120000 }, async (t) => {
   let instance = await boot(t);
-  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent', max: 1, workers: [{ agent: 'codex', model: '', effort: '' }] })).status, 200);
+  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent' })).status, 200);
   await call(instance, '/file-protection', 'POST', { on: false });
   // Codex's lists first, so its effort names are known.
   const seen = (await call(instance, '/chat', 'POST', { provider: 'codex', title: 'Seen' })).body.conversation;

@@ -272,7 +272,7 @@ export function createDelegate({ chat, allowed, usage }) {
     return ceiling === undefined ? undefined : tierOf(provider, want) <= ceiling ? want : under(provider, ceiling);
   };
 
-  const OFF = { error: 'delegate-off', detail: 'The user turned workers off in Settings > Chat (Who may start workers). Do the work in this chat, or ask the user to turn them on.' };
+  const OFF = { error: 'delegate-off', detail: 'The user turned workers off in Settings > Chat Focus (Who may start workers). Do the work in this chat, or ask the user to turn them on.' };
   const tooMany = (caller) => ({ error: 'too-many-chats', detail: 'At most ' + MAX_CHILDREN + ' running workers per chat, ' + MAX_DEPTH + ' levels deep. An idle worker still holds its place. To free one you no longer need, call stop_chat with close: true (a plain stop_chat only interrupts its turn).' + counted(caller) });
   // A stopped worker, or one the idle stop is stopping (#646, waited for here): starting it again needs a free place.
   const stoppedNow = async (id, c) => { if (chat.idleDone) await chat.idleDone(id); return ['stopped', 'moved'].includes((chat.idleDone ? chat.info(id) : c)?.state); };
@@ -433,7 +433,7 @@ export function createDelegate({ chat, allowed, usage }) {
     const starts = set.start === 'ask' && depth === 0 && !family.some((c) => c.parent === caller);
     const shut = () => shutFor(caller);
     if (shut()) return shut();
-    const request = { toolCallId: 'p9-mcp-' + randomUUID(), title: (starts ? 'This chat\'s first worker (Chat settings: Ask me first). ' : '') + ask, kind: 'execute' };
+    const request = { toolCallId: 'p9-mcp-' + randomUUID(), title: (starts ? 'This chat\'s first worker (Settings > Chat Focus: Ask me first). ' : '') + ask, kind: 'execute' };
     // The front chat (CAPCOM-PLAN phase 3): the user chose a front chat when the chat started, which is the yes for its workers.
     const front = chat.front(caller);
     if (!approved && !front && !await (starts ? chat.approve(caller, request, signal) : allowed(caller, request, signal))) return { error: 'not-allowed', detail: 'The user did not allow it.' };
@@ -522,7 +522,7 @@ export function createDelegate({ chat, allowed, usage }) {
     if (!Object.hasOwn(TIER, provider)) return no('provider', row.provider ? `P9 cannot start "${row.provider}" (${AGENT_IDS.join(', ')} or profile:<id> of a provider profile in Settings).` : 'not set.');
     const known = chat.lists()[provider], picker = known?.pickers?.find((o) => o.category === 'thought_level');
     if (!row.model) return no('model', 'not set.');
-    if (profile ? !profile.models.includes(row.model) : !known?.model?.options) return no('model', profile ? `the profile ${profile.name} does not list "${row.model}".` : `P9 has not read ${provider}'s model list yet; open Settings > Delegation once, then start again.`);
+    if (profile ? !profile.models.includes(row.model) : !known?.model?.options) return no('model', profile ? `the profile ${profile.name} does not list "${row.model}".` : `P9 has not read ${provider}'s model list yet; start a chat on it once, then start again.`);
     if (!profile && !known.model.options.some((o) => o.value === row.model)) return no('model', `${provider} does not offer "${row.model}".`);
     if (picker ? !picker.options?.some((o) => o.value === row.effort) : row.effort !== '') return no('effort', picker ? `${provider} has no effort "${row.effort}" (${picker.options.map((o) => o.value).join(', ')}).` : `${provider} has no effort setting; leave it empty.`);
     if (row.mode !== undefined && tierOf(provider, row.mode) === undefined) return no('mode', 'one of ' + Object.keys(TIER[provider]).join(', ') + '.');

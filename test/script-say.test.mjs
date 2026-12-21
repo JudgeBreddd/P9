@@ -32,7 +32,7 @@ const filesUnder = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap
 
 test('script-say: a sprint script\'s token sends its lead a note and a queued prompt, only its own sprint, at most 20 calls, only while it runs', { timeout: 240000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }));
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 5, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const events = async (id) => (await call(instance, '/chat/events?after=0&only=' + id)).body.events;
   const warm = (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;

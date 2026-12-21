@@ -406,14 +406,13 @@ async function agent(t, instance) {
   return { conversation, tool };
 }
 
-test('Worker folders: open_chat with worktree: true starts the worker in a worktree of a sprint clone; a setup command saved in Settings > Delegation runs nothing (O226)', { timeout: 120000 }, async (t) => {
+test('Worker folders: open_chat with worktree: true starts the worker in a worktree of a sprint clone; a setup command an older window sends to /delegation runs nothing (O226)', { timeout: 120000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const repo = path.join(instance.workspace, 'repo');
   fs.mkdirSync(repo); g(repo, 'init', '-q', '-b', 'main'); write(path.join(repo, 'a.txt'), 'a\n'); g(repo, 'add', 'a.txt'); g(repo, 'commit', '-qm', 'a');
   // O226: an older window still sends a setup command; it is taken, never shown back and never run.
   const delegation = (await call(instance, '/delegation', 'POST', { start: 'agent', max: 5, workers: [], setup: 'echo set> setup.txt' })).body;
-  assert.equal(delegation.setup, undefined, 'Settings > Delegation still holds a setup command');
-  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent', max: 5, workers: [], setup: 7 })).status, 400);
+  assert.equal(delegation.setup, undefined, '/delegation still holds a setup command');
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);
   assert.equal((await a.tool('open_chat', { text: 'cwd', folder: 'repo', worktree: true })).error, 'request-refused', 'a worker folder needs a key');
@@ -422,7 +421,7 @@ test('Worker folders: open_chat with worktree: true starts the worker in a workt
   assert.match(made.folder, /[\\/]sprints[\\/][0-9a-f-]{36}[\\/]workers[\\/]item-1$/);
   assert.ok(made.folder.includes(a.conversation), 'the sprint is the chat that started the worker');
   assert.equal(g(made.folder, 'branch', '--show-current'), 'sprint/' + a.conversation.slice(0, 8) + '/item-1');
-  assert.equal(fs.existsSync(path.join(made.folder, 'setup.txt')), false, 'the setup command saved in Settings > Delegation ran');
+  assert.equal(fs.existsSync(path.join(made.folder, 'setup.txt')), false, 'the setup command sent to /delegation ran');
   assert.equal(g(repo, 'status', '--porcelain'), '', 'nothing was added to the owner\'s folder');
   let last = '';
   for (let i = 0; i < 20 && !last.startsWith('cwd:'); i += 1) last = (await a.tool('wait_chat', { chat: made.chat })).last;
@@ -444,7 +443,7 @@ test('Worker folders: open_chat with worktree: true starts the worker in a workt
   const slow = a.tool('open_chat', { text: 'x', folder: 'repo', worktree: true, key: 'item-3' });
   const folder3 = path.join(path.dirname(made.folder), 'item-3');
   for (let i = 0; i < 100 && !fs.existsSync(folder3); i += 1) await new Promise((r) => setTimeout(r, 100));
-  await call(instance, '/delegation', 'POST', { start: 'off', max: 5, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'off' });
   write(go, '');
   const refused = await slow;
   assert.equal(refused.error, 'delegate-off', JSON.stringify(refused));
@@ -460,7 +459,7 @@ test('Worker folders: a sprint has one repository; open_chat from a folder of an
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const make = (name) => { const repo = path.join(instance.workspace, name); fs.mkdirSync(repo); g(repo, 'init', '-q', '-b', 'main'); write(path.join(repo, name + '.txt'), name + '\n'); g(repo, 'add', '.'); g(repo, 'commit', '-qm', name); return repo; };
   const first = make('first'), other = make('other');
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 5, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);
   const one = await a.tool('open_chat', { text: 'x', folder: 'first', worktree: true, key: 'one' });
@@ -482,7 +481,7 @@ test('Worker folders A6: the desktop\'s clean-up route refuses while the sprint 
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const repo = path.join(instance.workspace, 'repo');
   fs.mkdirSync(repo); g(repo, 'init', '-q', '-b', 'main'); write(path.join(repo, 'a.txt'), 'a\n'); g(repo, 'add', 'a.txt'); g(repo, 'commit', '-qm', 'a');
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 5, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance), clean = () => call(instance, '/sprints/' + a.conversation + '/clean', 'POST', {});
   const done = await a.tool('open_chat', { text: 'cwd', folder: 'repo', worktree: true, key: 'done' });
@@ -617,7 +616,7 @@ test('Worker folders A1 A4: a project\'s sprint source and setup command are set
   assert.equal((await call(instance, '/projects/' + project.id, 'POST', { sprint: { source: 'https://example.com/a.git', setup: 'x' } })).status, 400);
   const a = await agent(t, instance);
   assert.equal((await call(instance, `/chat/${a.conversation}/project`, 'POST', { project: project.id })).status, 200);
-  // The project's own setup command runs (one an older window saved in Settings > Delegation never does, O226).
+  // The project's own setup command runs (one an older window sent to /delegation never does, O226).
   assert.deepEqual((await set({ source: '', setup: 'echo mine> setup.txt' })).body.project.sprint, { source: '', setup: 'echo mine> setup.txt' });
   const made = await a.tool('open_chat', { text: 'cwd', folder: 'repo', worktree: true, key: 'item-1' });
   assert.equal(made.error, undefined, JSON.stringify(made));

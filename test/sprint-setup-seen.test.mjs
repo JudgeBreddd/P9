@@ -32,7 +32,7 @@ import { randomUUID } from 'node:crypto';
 // or New sprint's own files.
 test('Sprint Setup H2 part B: an agent tool write marks a Setup file, the owner save and a Seen press clear it, a later agent write marks it again', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const ws = instance.workspace, repo = path.join(ws, 'repo');
   fs.mkdirSync(repo); g(repo, 'init', '-q', '-b', 'main'); fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n'); g(repo, 'add', 'a.txt'); g(repo, 'commit', '-qm', 'a');

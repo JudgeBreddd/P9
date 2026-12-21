@@ -1807,7 +1807,7 @@ test('O134 FIX1: a chat\'s own one-model config after a longer list is kept on r
 // is still the model shown. Planted while the daemon runs, before anything has read either chat's gauge.
 test('O134 gauge: list_chats skips a stored helper config and still shows a chat\'s own one-model config', async (t) => {
   const instance = await start(t);
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const lead = await create(instance);
   assert.equal((await call(instance, `/chat/${lead}/prompt`, 'POST', { text: 'mcp' })).status, 202);

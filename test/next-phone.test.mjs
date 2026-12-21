@@ -251,7 +251,7 @@ test('a phone\'s /next hides what only the desktop can do, and its message box k
   assert.ok(!asked.some((p) => /\/(askable|pin)$/.test(p)), asked.join(' '));
 });
 
-test('a phone\'s Settings shows only General, with what a phone can use (Delegation, no Pets), and asks the daemon nothing it refuses', { timeout: 120000 }, async (t) => {
+test('a phone\'s Settings shows only General, with what a phone can use (Who may start workers, no Pets), and asks the daemon nothing it refuses', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
@@ -282,19 +282,19 @@ test('a phone\'s Settings shows only General, with what a phone can use (Delegat
   // The section has the window's width, not half of it beside a page list.
   assert.ok((await win.locator('section[aria-label="General"]').boundingBox()).width >= 280, 'General has the width');
   await shot(page, 'phone-next-settings');
-  // Delegation: read from the daemon and saved to it from the phone. No Pets: a phone keeps none.
-  const deleg = win.locator('[data-slot="settings-delegation"]');
+  // Who may start workers: read from the daemon and saved to it from the phone. No Pets: a phone keeps none.
+  const deleg = win.locator('[data-slot="settings-workers"]');
   const who = deleg.getByRole('button', { name: 'Who may start workers' });
-  await page.waitForFunction(() => document.querySelector('[data-slot="settings-delegation"] [aria-label="Who may start workers"]')?.hasAttribute('disabled') === false, null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('[data-slot="settings-workers"] [aria-label="Who may start workers"]')?.hasAttribute('disabled') === false, null, { timeout: 10000 });
   await who.scrollIntoViewIfNeeded();
-  await shot(page, 'phone-next-settings-delegation');
+  await shot(page, 'phone-next-settings-workers');
   await who.click();
   await page.getByRole('menuitemradio', { name: 'Agent decides', exact: true }).click();
-  await page.waitForFunction(() => document.querySelector('[data-slot="settings-delegation"] [aria-label="Who may start workers"]')?.getAttribute('data-value') === 'agent', null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('[data-slot="settings-workers"] [aria-label="Who may start workers"]')?.getAttribute('data-value') === 'agent', null, { timeout: 10000 });
   assert.equal((await server.desk('/delegation')).body.start, 'agent', 'the phone\'s change reached the daemon');
-  // No Workers per chat (the front chat): no row set yet, so one empty row to set.
-  assert.equal(await deleg.getByRole('button', { name: 'Workers per chat' }).count(), 0);
-  assert.deepEqual([await deleg.getByText('Worker 1', { exact: true }).count(), await deleg.getByText('Worker 2', { exact: true }).count()], [1, 0]);
+  // No worker rows: the one pick is all there is.
+  assert.equal(await deleg.getByRole('button').count(), 1);
+  assert.equal(await win.locator('[data-slot="settings-delegation"]').count(), 0, 'the phone still has a Delegation section');
   assert.equal(await win.getByText('Pets', { exact: true }).count(), 0);
   // Asks: the phone reads the daemon's switch and turns it on and off, as the desktop's Chat Focus page does.
   const asks = win.getByRole('checkbox', { name: 'Agents can ask without stopping' });

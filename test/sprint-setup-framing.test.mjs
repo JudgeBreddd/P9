@@ -37,7 +37,7 @@ const UNKNOWN = 'unknown (changed outside P9\'s Setup tools)';
 
 test('Sprint O171 framing: Setup files at Start reach chats as approved by the user with their writer named (user, agent, unknown); a file changed after Start, or an old sprint\'s, keeps the sending chat\'s framing; a chat\'s message keeps its sender line', { timeout: 240000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const ws = instance.workspace, repo = path.join(ws, 'repo');
   fs.mkdirSync(repo); g(repo, 'init', '-q', '-b', 'main'); fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n'); g(repo, 'add', 'a.txt'); g(repo, 'commit', '-qm', 'a');
@@ -139,7 +139,7 @@ test('Sprint O171 framing: Setup files at Start reach chats as approved by the u
 // that rewrites a Setup file then has its text differ from the record, so that text keeps the chat's framing.
 test('Sprint O171 framing FIX1: a before-start script that rewrites rules.md and a role\'s instructions does not make its text approved; a file it left keeps the approved framing', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const ws = instance.workspace, repo = path.join(ws, 'repo');
   fs.mkdirSync(repo); g(repo, 'init', '-q', '-b', 'main'); fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n'); g(repo, 'add', 'a.txt'); g(repo, 'commit', '-qm', 'a');

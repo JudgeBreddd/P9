@@ -1510,7 +1510,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       }
       emit();
     },
-    // Settings > Delegation: the agents and provider profiles a worker can run on (each agent's models and efforts are
+    // A sprint's role rows: the agents and provider profiles a worker can run on (each agent's models and efforts are
     // model-lists' tables, filled as its chats report them).
     // The row menu's Hand off to Remote Control: an agent the catalog says can (GET /agents handOff).
     canHandOff: id => !!agentList?.find(a => a.id === id)?.handOff,
