@@ -1698,8 +1698,8 @@ export function createDelegate({ chat, allowed, usage }) {
   // the worker's ledger line first, so a lane that fails still leaves it right. A lane turn's end is a row on Prime.
   const up = (id) => chat.prime(id) || ['running', 'turn'].includes(chat.info(id)?.state); // a parent that takes events now
   const STATUS = { ended: 'ended its turn', failed: 'failed', stopped: 'stopped', approval: 'waiting on an approval', question: 'waiting on a question', compacting: 'compacting', ready: 'ready' };
-  // lane -> the event lines its running turn took, and those queued behind it (its next turn's); prime -> its lane being made
-  const laneIn = new Map(), laneNext = new Map(), making = new Map();
+  // lane -> the event lines sent since its last row (a queued line joins the batch: settled fires once it is drained); prime -> its lane being made
+  const laneIn = new Map(), making = new Map();
   // An event no lane could take (one could not be made, or its turn was refused) is a note on Prime, never lost.
   const lane = (prime, kind, line, key) => void toLane(prime, kind, line, key).catch(() => chat.note(prime, line, 'p9').catch(() => {}));
   const laneFor = (prime) => {
@@ -1719,15 +1719,15 @@ export function createDelegate({ chat, allowed, usage }) {
       w.status = kind === 'ended' ? 'ended: ' + line.replace(/^\[p9\] .*? ended its turn: /s, '').slice(0, 300) : STATUS[kind]; w.at = Date.now();
     });
     const lane = await laneFor(prime), mode = chat.info(prime)?.mode ?? chat.lastMode?.(prime) ?? undefined; // never wider than Prime
-    const add = (to) => to.set(lane, [...to.get(lane) ?? [], line.slice(0, 1000)]);
+    const taken = line.slice(0, 1000);
+    laneIn.set(lane, [...laneIn.get(lane) ?? [], taken]); // before the prompt: its turn may end before the prompt returns
     let sent = await chat.prompt(lane, { text: line, ...(mode && { mode }) }, undefined, 'p9');
-    if (sent.status === 409) { sent = await chat.prompt(lane, { text: line, when: 'queue', ...(mode && { mode }) }, undefined, 'p9'); if (sent.status < 300) add(laneNext); }
-    else if (sent.status < 300) add(laneIn);
-    if (!(sent.status < 300)) throw new Error(sent.error ?? 'lane-refused');
+    if (sent.status === 409) sent = await chat.prompt(lane, { text: line, when: 'queue', ...(mode && { mode }) }, undefined, 'p9');
+    if (!(sent.status < 300)) { laneIn.set(lane, (laneIn.get(lane) ?? []).filter((x) => x !== taken)); throw new Error(sent.error ?? 'lane-refused'); }
   }
   function laneEnded(prime, lane) {
     const events = laneIn.get(lane) ?? [];
-    laneIn.set(lane, laneNext.get(lane) ?? []); laneNext.delete(lane);
+    laneIn.delete(lane);
     chat.laneRow(prime, { lane, events, reply: chat.reply(lane).slice(-4000) });
   }
   function ledgerTool(caller, args) {
