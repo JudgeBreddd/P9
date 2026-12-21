@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import http2 from 'node:http';
@@ -284,7 +284,7 @@ test('update, laptop: a checkout one version ahead pushes its HEAD and follows t
   assert.ok(events.every((e) => ['building', 'waiting-turns', 'restarting'].includes(e.phase) && e.version === NEXT), JSON.stringify(events));
   const commit = git('rev-parse', 'HEAD').toString().trim();
   assert.equal((await call(instance, '/update/status')).job.commit, commit);
-  assert.match(await swapCall(instance), new RegExp(' --version ' + NEXT.replace(/\./g, '\\.') + ' '));
+  assert.ok((await swapCall(instance)).includes(' --version ' + NEXT + ' '));
 });
 
 // O301: the laptop's last event says what the remote still lacks, read from the report beside the result, so a poll that
@@ -505,7 +505,7 @@ async function swapStage(t, { broken = false, slow = false, activeAfter = 0, wai
   await sh(path.join(bin, 'systemctl'), `[ "$2" = is-active ] && { [ $(( $(date +%s%3N) - $(cat '${at}' 2>/dev/null || echo 0) )) -ge ${activeAfter * 1000} ] && echo active || echo activating; exit 0; }\n`
     + `date +%s%3N > '${at}'\necho "$*" >> '${log}'\n[ -e '${pid}' ] && kill "$(cat '${pid}')" 2>/dev/null\n`
     + `'${process.execPath}' '${source}/tiny.mjs' '${state}' </dev/null >/dev/null 2>&1 &\necho $! > '${pid}'\n`);
-  t.after(() => { try { process.kill(Number(execFileSync('cat', [pid]).toString())); } catch {} });
+  t.after(() => { try { process.kill(Number(readFileSync(pid, 'utf8'))); } catch {} });
   // The old one running, as the service would be.
   execFileSync(path.join(bin, 'systemctl'), ['--user', 'start', 'test'], { env: process.env });
   const result = path.join(directory, 'result.json');
