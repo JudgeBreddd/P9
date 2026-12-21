@@ -190,6 +190,10 @@ const spaceWords = (subject, error) => (error === 'empty'
   : error instanceof SyntaxError ? { error: 'invalid-json', detail: subject + ' is not valid JSON (' + String(error.message).slice(0, 200) + '). validate_space checks a whole text before you write it.' }
     : { error: 'invalid-space', detail: subject + ' is JSON but not a space: it must be an object with a "sections" list, such as {"sections": []}.' });
 
+// Prime (PRIME-PLAN phase 3): a Prime chat runs workers, not sprints, so the sprint tools are hidden from it and refused.
+const SPRINT_ONLY = new Set(TOOLS.map((t) => t.name).filter((name) => name.includes('sprint') || ['ready', 'verdict', 'set_rules'].includes(name)));
+const PRIME_TOOLS = TOOLS.filter((t) => !SPRINT_ONLY.has(t.name));
+
 // useSpace(file): records file as settings.space (server.mjs, through the settings save queue).
 const ANSWERING = new Set(['describe_mission', 'status', 'validate_registry', 'validate_space', 'list_chats', 'list_providers', 'plan_usage', 'read_chat', 'wait_chat', 'list_macros', 'read_skill']);
 
@@ -933,7 +937,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         serverInfo: { name: 'p9', title: 'P9 Mission Control', version: pkg.version }, instructions: INSTRUCTIONS };
     }
     if (method === 'ping') return {};
-    if (method === 'tools/list') return { tools: TOOLS };
+    if (method === 'tools/list') return { tools: chat.prime(conversation) ? PRIME_TOOLS : TOOLS };
     if (method === 'resources/list') return { resources: RESOURCES };
     if (method === 'resources/templates/list') return { resourceTemplates: [] };
     if (method === 'resources/read') {
@@ -942,7 +946,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       return { contents: [{ uri: params.uri, mimeType, text: await readResource(params.uri) }] };
     }
     if (method === 'tools/call') {
-      if (!Object.hasOwn(calls, params.name)) throw rpcError(-32602, 'Unknown tool');
+      if (!Object.hasOwn(calls, params.name) || (SPRINT_ONLY.has(params.name) && chat.prime(conversation))) throw rpcError(-32602, 'Unknown tool');
       const args = object(params.arguments) ? params.arguments : {};
       let result;
       // A refusal is the tool's answer (isError), never a protocol error, so the agent reads its reason.

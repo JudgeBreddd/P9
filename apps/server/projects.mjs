@@ -559,6 +559,20 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       emit(id, 'deleted', { usage: remove(id) });
       return { status: 200, deleted: id };
     },
+    // Prime (PRIME-PLAN phase 3): the project a worker's folder belongs to, the one whose work folder holds it most closely
+    // (unarchived, linked or new; an In P9 project has no folder of its own here). null: no project holds it.
+    async owning(folder) {
+      if (!home || typeof folder !== 'string' || !folder || folder.startsWith(':')) return null;
+      const target = path.resolve(workspace, folder);
+      let best = null, depth = -1;
+      for (const name of await readdir(home).catch(() => [])) {
+        const value = await record(name);
+        if (!value || value.archived === true || typeof value.work.folder !== 'string') continue;
+        const root = path.resolve(workspace, value.work.folder), relative = path.relative(root, target);
+        if ((relative === '' || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative))) && root.length > depth) { best = value.id; depth = root.length; }
+      }
+      return best;
+    },
     // The offer to add chats already started in a linked folder: the chats whose folder is it or inside it, any project.
     startedIn(folder) {
       if (typeof folder !== 'string' || folder.length > 4096) return refused(400, 'request-refused');
