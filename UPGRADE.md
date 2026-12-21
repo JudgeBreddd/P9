@@ -1,5 +1,19 @@
 # Upgrading P9
 
+## To 0.1.10 (beta)
+
+A patch for 0.1.9: fixes only, cut from 0.1.9 without the work on the next version.
+
+- **Updating from 0.1.8 straight to 0.1.10:** an update that 0.1.8 has already downloaded installs when you quit P9,
+  without asking. 0.1.8 decides that itself, so nothing in a later version can change it. From 0.1.9 on, P9 asks first.
+- **Rolling the desktop back to 0.1.8:** 0.1.8 refuses the `p9.db` that 0.1.9 or later moved on, and P9 won't start.
+  Quit P9, run `node scripts/rollback.mjs` from a source checkout of 0.1.8 to put the kept copy back (add
+  `--state-home <dir>` when P9's state is not in `~/.local/state/p9-foundation`), then start it.
+  A rollback to 0.1.10 or later does this for you.
+- **A remote server update cut off between its two renames:** from 0.1.10 on, the service puts the old source back
+  when it next starts. The update *to* 0.1.10 still runs 0.1.9's swap, so if that one is cut off and the remote won't
+  start, rename `source.previous` back to `source` on the remote, then start `p9-foundation`.
+
 ## To 0.1.9 (beta)
 
 - **Open chats change order once.** The sidebar now keeps open chats in the order you opened them. On the first launch
