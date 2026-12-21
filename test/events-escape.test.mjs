@@ -1,6 +1,6 @@
-// A process an agent started that outlives the chat's Stop: the service names it in an `escaped` line (chat and the
-// program's name, never its path). Only a Linux chat with no scope can leave one; a scope or a job ends it, and then no
-// line is written.
+// A process an agent started that leaves its group (setsid) outlives the group's signals at a Stop: the service ends it by
+// pid and names it in an `escaped` line (chat and the program's name, never its path). Only a Linux chat with no scope
+// can leave one; a scope or a job ends it, and then no line is written.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -39,15 +39,15 @@ async function detachThenStop(t, env) {
   return { chat, pid, lines: (await read(blackBox(instance))).filter((event) => event.chat === chat) };
 }
 
-test('escape: a child that outlives a Stop of a chat with no scope is named by its program, not its path', { skip: process.platform !== 'linux' && 'only a Linux chat runs without a scope or job' }, async (t) => {
+test('escape: a child that left the group of a chat with no scope is ended by the Stop and named by its program, not its path', { skip: process.platform !== 'linux' && 'only a Linux chat runs without a scope or job' }, async (t) => {
   // No user bus in the daemon's environment: the chat runs without a scope, as on a Linux with no user manager.
   const { chat, pid, lines } = await detachThenStop(t, {});
-  assert.ok(alive(pid), 'the setsid child outlived Stop');
+  assert.ok(!alive(pid), 'the setsid child ended with the Stop');
   const escaped = lines.filter((event) => event.kind === 'escaped');
   assert.equal(escaped.length, 1, JSON.stringify(lines));
   assert.deepEqual({ proc: escaped[0].proc, chat: escaped[0].chat, exe: escaped[0].exe }, { proc: 'agent', chat, exe: 'sleep' });
   assert.ok(!JSON.stringify(escaped[0]).includes('/'), 'no path: ' + JSON.stringify(escaped[0]));
-  console.log(`PASS escape: setsid child ${pid} outlived Stop and was named ${escaped[0].exe}`);
+  console.log(`PASS escape: setsid child ${pid} left the group, was ended by the Stop and named ${escaped[0].exe}`);
 });
 
 test('escape: a chat in a scope or a job leaves nothing behind its Stop, and no escaped line', { skip: !(process.platform === 'win32' || (process.platform === 'linux' && bus)) && 'no scope or job here' }, async (t) => {
