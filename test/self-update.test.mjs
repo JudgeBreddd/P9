@@ -121,7 +121,8 @@ test('update check 1: every /update route needs the desktop cookie and is not on
 
 test('update check 6: the same or an older version is refused on every route, and nothing is unpacked', { skip, timeout: 60000 }, async (t) => {
   const instance = await server(t);
-  const older = VERSION.replace(/^(\d+)\.(\d+)\.\d+.*$/, (_, a, b) => a + '.' + b + '.0-rc.1');
+  // x.y.0-0, the lowest version of x.y.0 (a number sorts below a word): -rc.1 is newer than 0.2.0-beta.0.
+  const older = VERSION.replace(/^(\d+)\.(\d+)\.\d+.*$/, (_, a, b) => a + '.' + b + '.0-0');
   for (const version of [VERSION, older, '0.0.1']) {
     const pushed = await push(instance, await archive(version), version);
     assert.deepEqual([pushed.status, pushed.error, pushed.version], [409, 'not-newer', VERSION], version);

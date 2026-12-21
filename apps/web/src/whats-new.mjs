@@ -2,7 +2,7 @@
 // with version left at package.json's (test/whats-new.test.mjs). A nightly build carries only the lines added since the
 // last published nightly, under its own version (scripts/nightly.mjs); the popup links to the release page for the rest.
 export const WHATS_NEW = {
-  version: '0.1.11-beta.0',
+  version: '0.2.0-beta.0',
   changes: [
     "Prime: workers report to Prime in a back lane, and its goal bar ticks each worker off once it is archived.",
   ],
