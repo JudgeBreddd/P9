@@ -4,7 +4,7 @@
 export const WHATS_NEW = {
   version: '0.1.11-beta.0',
   changes: [
-    "Prime is now Capcom: a headset button, off until you turn it on in Settings > Chat Focus. One is open at a time.",
+    "Prime is now Capcom: a headset button, off until you turn it on in Settings > Chat Focus. One Capcom chat at a time.",
     "Capcom: workers report in a back lane, and its goal bar ticks each one off once it is archived.",
   ],
 };

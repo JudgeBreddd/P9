@@ -82,14 +82,14 @@ export function Asks() {
   </>
 }
 
-// The front chat's switch, beside Asks and on a phone's Settings too (through the phone's bridge, as Asks). Off until the user
-// turns it on; a save tells the live store ('p9:front'), so the button shows or hides at once.
 const FRONT = {
-// The front chat's switch (kept in this lazy chunk, off /next's startup budget): name is what P9 calls it (GET /front), so the words follow its one constant.
-  front: name => `Shows the headset button beside New chat. It starts a ${name} chat: you talk to it, and it starts, briefs and finishes worker chats in any of your projects. One ${name} chat is open at a time. Off: no button, and P9 starts no ${name} chat.`,
+  // The front chat's switch (kept in this lazy chunk, off /next's startup budget): name is what P9 calls it (GET /front), so the words follow its one constant.
+  front: (name: string) => `Shows the headset button beside New chat. It starts a ${name} chat: you talk to it, and it starts, briefs and finishes worker chats in any of your projects. One ${name} chat is open at a time. Off: no button, and P9 starts no ${name} chat.`,
   none: 'The P9 this window is on does not have this switch yet.',
   failed: 'P9 did not answer. Open Settings again to retry.',
 }
+// The front chat's switch, beside Asks and on a phone's Settings too (through the phone's bridge, as Asks). Off until the user
+// turns it on; a save tells the live store ('p9:front'), so the button shows or hides at once.
 const frontCall = (on?: boolean): Promise<any> => (p9()?.chat?.bind(p9()) ?? phoneChat())(on === undefined ? "front" : "frontSetting", on === undefined ? {} : { on })
 export function Front() {
   const [front, setFront] = React.useState<{ on: boolean; name: string } | null>(null)
