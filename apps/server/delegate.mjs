@@ -1633,7 +1633,12 @@ export function createDelegate({ chat, allowed, usage }) {
   chat.turnEnded?.((id, turn, solo) => { if (!solo) { endGen.set(id, (endGen.get(id) ?? 0) + 1); turnEnds.set(id, [turnEnds.get(id)?.[1] ?? 0, Date.now()]); } });
   // FIX3 (CI, sprint-pause): whether the parent was running at the end is read at the end, like waited. A parent that was
   // stopped then (after a restart, say) and started within END_HOLD_MS gets no end line steered into its new turn.
+  // A Prime's worker archived (by Prime or the user): its line on Prime's bar is ticked, its status kept. The hook fires
+  // again at each turn end of an archived chat, so only an open line is written.
+  chat.archived?.((id) => { const prime = chat.info(id)?.parent;
+    if (prime && chat.prime?.(prime) && chat.info(id)?.archived && chat.ledger(prime).workers[id]?.open === true) chat.ledger(prime, (l) => Object.assign(l.workers[id], { open: false, at: Date.now() })); });
   chat.settled((id, ok, how) => { const lead = chat.laneOf(id); if (lead) return void laneEnded(lead, id);
+    if (chat.prime?.(id)) chat.planBar(id);
     const at = chat.info(id)?.parent, waited = Boolean(at && waiting.has(at + ':' + id)), live = Boolean(at && up(at)), gen = (endGen.get(id) ?? 0) + 1; endGen.set(id, gen);
     // O188 FIX1 (Reviewer): the activity count is read at the end, not after the hold, so a tool the worker starts inside the hold still cancels the wake.
     const acts = chat.acts(id);
@@ -1716,6 +1721,7 @@ export function createDelegate({ chat, allowed, usage }) {
     const worker = String(key ?? '').split(':')[0];
     if (STATUS[kind] && ID.test(worker)) chat.ledger(prime, (l) => {
       const w = l.workers[worker] ??= { title: chat.info(worker)?.title ?? worker, open: true };
+      w.open = !chat.info(worker)?.archived; // a worker brought back from archive is open again
       w.status = kind === 'ended' ? 'ended: ' + line.replace(/^\[p9\] .*? ended its turn: /s, '').slice(0, 300) : STATUS[kind]; w.at = Date.now();
     });
     const lane = await laneFor(prime), mode = chat.info(prime)?.mode ?? chat.lastMode?.(prime) ?? undefined; // never wider than Prime

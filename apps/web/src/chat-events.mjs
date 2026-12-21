@@ -125,7 +125,7 @@ export const said = s => s.said || s.created || 0, top = s => Math.max(said(s), 
 export function applyEvent(s, ev, into, on = {}) {
   const d = ev.data;
   // Last used, as the daemon's list counts it (History's order); a stub's older history can load after newer events.
-  if (!NOT_USE.includes(ev.type)) s.used = Math.max(s.used || 0, ev.at);
+  if (!NOT_USE.includes(ev.type) && !d?._meta?.['p9/ledger']) s.used = Math.max(s.used || 0, ev.at); // Prime's bar is not use
   if (raises(ev.type, d)) s.raised = Math.max(s.raised || 0, ev.at);
   const last = s.events[s.events.length - 1], notice = text => s.events.push({ t: 'notice', text });
   const settle = () => { s.working = s.prompted = false; s.turnAt = s.pending = null; s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); };
