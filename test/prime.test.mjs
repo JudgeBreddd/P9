@@ -14,8 +14,8 @@ test('Prime: set only at create; its prompt rides the system prompt; its tool li
   const [mine, plain] = [await p.list(), await n.list()];
   for (const name of ['new_sprint', 'start_sprint', 'sprint_status', 'ready', 'verdict', 'set_rules']) assert.ok(plain.includes(name), 'a plain chat lost ' + name);
   assert.deepEqual(mine.filter(HIDDEN), [], 'Prime was offered a sprint tool');
-  assert.deepEqual([...mine].sort(), [...plain.filter((name) => !HIDDEN(name)), 'ledger'].sort(), 'Prime\'s list is the plain list less the sprint tools, plus its ledger');
-  assert.ok(!plain.includes('ledger'), 'a plain chat was offered the ledger');
+  assert.deepEqual([...mine].sort(), [...plain.filter((name) => !HIDDEN(name)), 'ledger', 'hands_off'].sort(), 'Prime\'s list is the plain list less the sprint tools, plus its ledger and hands_off');
+  assert.ok(!plain.includes('ledger') && !plain.includes('hands_off'), 'a plain chat was offered a Prime tool');
   for (const name of ['open_chat', 'send_chat', 'archive_chat', 'plan_usage', 'ask_user']) assert.ok(mine.includes(name), 'Prime lacks ' + name);
   await assert.rejects(() => p.tool('sprint_status', {}), /Unknown tool/, 'a hidden tool still ran for Prime');
   assert.ok(!(await n.tool('sprint_status', {})).error?.includes?.('Unknown'), 'a plain chat lost sprint_status');

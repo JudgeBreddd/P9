@@ -61,6 +61,7 @@ export const DELEGATE_TOOLS = (input) => {
     ask_user: 'Do not use it for a destructive action (deleting, overwriting, force-pushing): ask in your reply and wait for the yes.',
     withdraw_ask: 'Do not withdraw an Ask to dodge an answer you expect to dislike.',
     resume_sprint: 'Do not resume a sprint the user paused unless the user asked you to.',
+    hands_off: 'Do not offer money, merges, sudo, logins, hardware or deleting as an option: those are asked each time.',
     ledger: 'Do not record a choice that was the user\'s to make (money, merges, sudo, logins, hardware, deleting).',
   };
   return [
@@ -70,7 +71,7 @@ export const DELEGATE_TOOLS = (input) => {
       + 'roles/<key>.instructions.md what a worker gets at its start and roles/<key>.rules.md what it gets with your rules; notes/<key>.md (notes/<chat ID>.md without a key) is the worker\'s own. Follow it with wait_chat.',
     input({ text: { type: 'string', description: 'The first message: the whole task, since the worker knows nothing of your chat.' },
       item: { type: 'string', description: 'The plan item this worker builds. Give item, done_means and checks together, or none of them.' }, done_means: { type: 'string', description: 'What done means for the item. Needs item and checks.' }, checks: { type: 'array', items: { type: 'string' }, description: 'The checks the worker reports against, 1 to 50. Needs item and done_means.' },
-      title: { type: 'string', maxLength: 120 }, key: { type: 'string', description: 'Your name for it: 1 to 64 of a-z 0-9 . _ -, not shaped like a chat ID' },
+      title: { type: 'string', maxLength: 120 }, goal: { type: 'string', maxLength: 500, description: 'Prime only: the objective P9 sends the worker as /goal before text. Left out: text\'s first line.' }, key: { type: 'string', description: 'Your name for it: 1 to 64 of a-z 0-9 . _ -, not shaped like a chat ID' },
       skills: { type: 'array', items: { type: 'string' }, maxItems: 40, description: 'Skill names from your own Skills list: the worker is told about only these. Left out, it gets what its project has.' },
       provider: { type: 'string', description: AGENT_IDS.join(', ') + ', or profile:<id> of a provider profile (list_providers gives each one\'s id and models).' }, model: { type: 'string', description: 'A model that agent or profile offers.' },
       effort: { type: 'string' }, mode: { type: 'string', description: CATALOG.map((a) => a.name + ': ' + Object.keys(a.modes).join(', ')).join('. ') + '.' }, // CAT-1d: each catalog agent's modes
@@ -92,7 +93,9 @@ export const DELEGATE_TOOLS = (input) => {
       + '(a preference, a trade-off, a call outside your brief), with the answer you recommend and why. options: short choices to pick from; the user can '
       + 'always answer in their own words, or none of these. At most ' + OPEN_MAX + ' open per chat. Refused with asks-off unless Settings turns Asks on.',
     input({ question: { type: 'string', maxLength: QUESTION_MAX }, recommended: { type: 'string', maxLength: OPTION_MAX, description: 'The answer you recommend.' },
-      options: { type: 'array', maxItems: OPTIONS_MAX, items: { type: 'string', maxLength: OPTION_MAX } }, why: { type: 'string', maxLength: WHY_MAX, description: 'Why it needs the user, and what it blocks.' } }, ['question'])],
+      options: { type: 'array', maxItems: OPTIONS_MAX, items: { type: 'string', maxLength: OPTION_MAX } },
+      pick: { type: 'string', enum: ['one', 'some'], description: 'some: the user ticks all or some of options, and the answer is the ticked ones, one a line. Left out: one.' },
+      ticked: { type: 'array', maxItems: OPTIONS_MAX, items: { type: 'string', maxLength: OPTION_MAX }, description: 'With pick some: the options already ticked when it opens.' }, why: { type: 'string', maxLength: WHY_MAX, description: 'Why it needs the user, and what it blocks.' } }, ['question'])],
     ['withdraw_ask', 'Withdraw one of your open Asks once you no longer need its answer: it leaves the user\'s list. Only the chat that asked withdraws it; '
       + 'one already answered or withdrawn returns ask-closed.', input({ askId: { type: 'string' } }, ['askId'])],
     ['list_schedules', 'The prompts you scheduled (by: agent), then the ones the user scheduled on this chat (by: you), each soonest first: id, chat, text, once or every minutes, next run, paused, and the last run\'s result.', input({})],
@@ -126,6 +129,10 @@ export const DELEGATE_TOOLS = (input) => {
       input({ chat, archived: { type: 'boolean' } }, ['chat'])],
     ['ledger', 'Prime only: what each of your workers has open and what was chosen for the user. Each worker has title, status (P9 sets it on each event, and so can you), open and at. choice records "Prime chose <choice> (rule c)"; chat with status sets that worker\'s line. Returns the whole ledger.',
       input({ choice: { type: 'string', maxLength: 500 }, chat, status: { type: 'string', maxLength: 300 } }, [])],
+    ['hands_off', 'Prime only: once per worker, ask the user what it needs to be hands-off, as options the user ticks all or some of (an Ask on this chat). '
+      + 'The answer becomes the permissions list of the worker\'s project, replacing the one before. Tick in ticked what that list already has, and what the '
+      + 'project\'s decisions.md already says yes to. A second call for the same worker is refused. Without options it asks nothing and returns the list.',
+      input({ chat, options: { type: 'array', maxItems: OPTIONS_MAX, items: { type: 'string', maxLength: OPTION_MAX } }, ticked: { type: 'array', maxItems: OPTIONS_MAX, items: { type: 'string', maxLength: OPTION_MAX } } }, ['chat'])],
     ['compact_chat', 'Compact a chat you started once its work is finished, so restarting it later is cheap when its cache has gone cold. P9 sends that agent its own /compact as the whole message, with nothing in front. Only while it is idle: a chat in a turn or waiting on an answer is refused (turn-running).',
       input({ chat }, ['chat'])],
     ['rename_chat', 'Rename a chat you started, or your own chat (no chat), so the list and the sprint card name the work it does now. The user can rename it again; P9 no longer names it from its first message.',
@@ -498,7 +505,13 @@ export function createDelegate({ chat, allowed, usage }) {
     // instructions and where its notes are ride with its first delivered message; its role rules with every lead message.
     const notes = chat.sprintFiles.ensureWorker(caller, args.key ?? made.conversation, Boolean(args.key));
     chat.startNote(made.conversation, (args.key ? chat.instructionsOf(caller, args.key) : '') + (notes ? notesLine(notes) : ''));
-    const sent = await chat.prompt(made.conversation, { text: args.item ? `Item: ${args.item}\nDone means: ${args.done_means}\nChecks:\n${args.checks.map((c) => '- ' + c).join('\n')}\n\n${args.text}` : args.text, mode: picked.mode, ...(model && { model }), ...(effort && effortId && { config: { [effortId]: effort } }) }, undefined, caller);
+    // Prime (PRIME-PLAN phase 6): the worker's first message is its /goal, alone (adapters read a command only from the
+    // first block); the brief waits behind it. Mode, model and effort go with whichever starts the agent.
+    const start = { mode: picked.mode, ...(model && { model }), ...(effort && effortId && { config: { [effortId]: effort } }) };
+    const goal = prime && (typeof args.goal === 'string' && args.goal.trim() ? args.goal : args.text.split('\n').find((l) => l.trim()) ?? '').trim().slice(0, 500);
+    const aimed = goal ? await chat.command(made.conversation, '/goal ' + goal, caller, start) : null;
+    if (aimed && aimed.status !== 202) return { error: aimed.error ?? 'chat-not-sendable', chat: made.conversation, detail: 'The chat was made, but its /goal was not sent; send_chat can send the task.' };
+    const sent = await chat.prompt(made.conversation, { ...(aimed && { when: 'queue' }), text: args.item ? `Item: ${args.item}\nDone means: ${args.done_means}\nChecks:\n${args.checks.map((c) => '- ' + c).join('\n')}\n\n${args.text}` : args.text, mode: picked.mode, ...(model && { model }), ...(effort && effortId && { config: { [effortId]: effort } }) }, undefined, caller);
     if (sent.status !== 202) return { error: sent.error ?? 'chat-not-sendable', chat: made.conversation, detail: 'The chat was made, but the message was not sent; send_chat can try again.' };
     return { chat: made.conversation, title, provider, worker: at + 1, mode: picked.mode, folder: await chat.startFolder(made.conversation), ...(sprint && { sprint }) };
   }
@@ -1338,6 +1351,19 @@ export function createDelegate({ chat, allowed, usage }) {
     if (args.archived !== undefined && typeof args.archived !== 'boolean') return { error: 'request-refused' };
     const archived = args.archived ?? true, no = archived && unsettled(chat.info(args.chat));
     if (no) return no;
+    // Prime (PRIME-PLAN phase 6): a worker whose agent keeps a goal gets /goal clear first, and its archive waits for that
+    // turn's end (at most a minute). A stopped worker's agent dropped it already (a resume reports none).
+    const kept = archived && chat.prime?.(caller) && chat.info(args.chat);
+    if (kept?.goal?.status === 'active' && !['stopped', 'moved'].includes(kept.state)) {
+      const cleared = await chat.command(args.chat, '/goal clear', caller);
+      for (const until = Date.now() + 60_000; cleared.status === 202 && Date.now() < until;) {
+        await chat.changed(Math.max(1, until - Date.now()), args.chat);
+        const now = chat.info(args.chat);
+        if (!now || (now.state !== 'turn' && !now.asks?.length)) break;
+      }
+      const again = unsettled(chat.info(args.chat));
+      if (again) return again;
+    }
     // An archived worker holds no place, so it must not run on: one still running is stopped first, as stop_chat close does.
     // That stop takes the chats it started too, so each of them gets the same busy check first.
     if (archived && !['stopped', 'moved'].includes(chat.info(args.chat)?.state)) {
@@ -1736,6 +1762,23 @@ export function createDelegate({ chat, allowed, usage }) {
     laneIn.delete(lane);
     chat.laneRow(prime, { lane, events, reply: chat.reply(lane).slice(-4000) });
   }
+  // Prime (PRIME-PLAN phase 6): one hands-off Ask per worker, kept as prefs handsoff:<worker>; its answer becomes the
+  // permissions list of the worker's project (asks.mjs perms), one list per project.
+  function handsOff(caller, args) {
+    if (!chat.prime(caller)) return { error: 'request-refused', detail: 'Only a Prime chat asks what a worker needs to be hands-off.' };
+    if (!userAsks) return NO_ASKS;
+    if (!reach(caller, args.chat)?.mine) return { error: 'chat-not-found', detail: 'chat: one of your workers.' };
+    const w = chat.info(args.chat), key = w.project ?? w.folder; // '' is a worker in P9's own workspace, with no project
+    const list = { project: key, perms: userAsks.perms(key) };
+    if (args.options === undefined) return list;
+    const asked = chat.db.prepare('SELECT value FROM prefs WHERE key = ?').get('handsoff:' + args.chat)?.value;
+    if (asked) return { error: 'already-asked', askId: asked, detail: 'You asked once for this worker; P9 does not ask again. Its project\'s list is perms.', ...list };
+    const made = userAsks.ask(caller, { question: `What does ${w.title} need to be hands-off? Tick all or some.`, options: args.options, ...(args.ticked && { ticked: args.ticked }),
+      why: 'Asked once for this worker. What you tick becomes the permissions list of its project, replacing the one before.' }, key);
+    if (made.error) return made;
+    chat.db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('handsoff:' + args.chat, made.askId);
+    return { ...made, ...list };
+  }
   function ledgerTool(caller, args) {
     if (!chat.prime(caller)) return { error: 'request-refused', detail: 'Only a Prime chat keeps a ledger.' };
     if (args.choice !== undefined && !text(args.choice, 500)) return { error: 'request-refused', detail: 'choice: 1 to 500 characters.' };
@@ -1790,6 +1833,7 @@ export function createDelegate({ chat, allowed, usage }) {
     stop_chat: (args, caller) => stopChat(caller, args),
     archive_chat: (args, caller) => archiveChat(caller, args),
     ledger: (args, caller) => ledgerTool(caller, args),
+    hands_off: (args, caller) => handsOff(caller, args),
     compact_chat: (args, caller) => compactChat(caller, args),
     rename_chat: (args, caller) => renameChat(caller, args),
     list_chats: (args, caller) => listChats(caller),
