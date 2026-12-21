@@ -2319,8 +2319,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   }
   // Bento's Omakase: a New chat on that agent (the saved New chats defaults), its prompt sent as the chat box
   // sends one. Not made or not sent: the board offers the prompt to copy (and the chat to paste it in, if there is one).
-  const startBoardChat = async ({ agent, title, text }: { agent: string; title: string; text: string }) => {
-    const chat = await (store.addChat({ agent, title, quiet: true }) as unknown as Promise<string | null>)
+  const startBoardChat = async ({ agent, title, text, mode }: { agent: string; title: string; text: string; mode?: string }) => {
+    const chat = await (store.addChat({ agent, title, quiet: true, mode }) as unknown as Promise<string | null>)
     if (!chat) return { how: "copy" as const }
     const sent = store.sendMessage(chat, text) as unknown as Promise<string | null> | null
     return sent && !(await sent) ? { how: "sent" as const, chat } : { how: "copy" as const, chat }

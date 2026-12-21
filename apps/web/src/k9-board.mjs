@@ -62,20 +62,6 @@ export function startBoard(outer, pane, opts = {}) {
   pane.append(root); // the first child: k9:refresh goes to it on a space switch
   // Opening a chat K9 made (Omakase, Waiting's Send to Claude): Chat focus, then that chat.
   const openChat = (id) => { document.getElementById('brandBtn')?.click(); try { outer.focus(id); } catch {} };
-  // Omakase's chat (k9/omakase.mjs askAgent): started as P9's New chat starts one (liveChat.create: the agent's model and
-  // effort defaults; the chat takes the mode set in Settings > New chats start in, else the last mode picked for that
-  // agent), and its prompt sent as the chat box sends one (liveChat.prompt, in that mode). The chat's row shows up from
-  // the daemon's 'created' event, so the send waits for it (up to 10 s); without it the chat is there to paste into.
-  const startChat = async ({ agent, title, text }) => {
-    if (!outer.liveChat?.on) return { how: 'copy' };
-    outer.usedAgent(agent);
-    const made = await outer.liveChat.create(agent, '', null, '', '', title);
-    const chat = made?.status === 201 ? made.body?.conversation : null;
-    if (!chat) return { how: 'copy' };
-    let s = null;
-    for (let i = 0; i < 100 && !(s = outer.S.sessions.find((x) => x.id === chat)); i++) await new Promise((r) => setTimeout(r, 100));
-    return s && await outer.liveChat.prompt(s, text) ? { how: 'sent', chat } : { how: 'copy', chat };
-  };
   // The Apps Folder button: Chat focus, P9's files pane on its Workspace scope, every folder down to this one opened
   // (P9's own projects view does the same for a project: files.scope, then the files tool button or renderTree).
   const openFolder = (folder) => {
@@ -100,7 +86,7 @@ export function startBoard(outer, pane, opts = {}) {
         root.querySelector('[data-k9="reload"]').onclick = () => location.reload();
         return null;
       });
-      const k9 = widgets && await mountK9(root, { GridStack, bridge: window.p9, framePage: outer.FRAME?.page, widgets, openChat, startChat, openFolder, openFile, openSetup: () => (outer.focusOn('mission') ? (document.getElementById('rMission').click(), true) : 'The setup is in ' + outer.focusNames.mission + ', which is turned off. Turn it on in Settings, Focus modes, to set up this space.'),
+      const k9 = widgets && await mountK9(root, { GridStack, bridge: window.p9, framePage: outer.FRAME?.page, widgets, openChat, openFolder, openFile, openSetup: () => (outer.focusOn('mission') ? (document.getElementById('rMission').click(), true) : 'The setup is in ' + outer.focusNames.mission + ', which is turned off. Turn it on in Settings, Focus modes, to set up this space.'),
         shown: () => !document.hidden && pane.classList.contains('on'), ...opts });
       if (!root.isConnected) return void root.dispatchEvent(new Event('k9:stop')); // Bento was turned off meanwhile
       if (!k9) {

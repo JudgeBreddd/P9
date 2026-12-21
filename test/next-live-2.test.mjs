@@ -12,7 +12,7 @@ import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
 import { publicAgents, CATALOG } from '../apps/server/agents.mjs';
 import { lastModels, lastPickers, listsAt } from '../apps/web/src/model-lists.mjs';
 import { TAIL_MAX, canonKey } from '../packages/protocol/index.mjs';
-import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
+import { MAX_TEXT, quoted, modes } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
 import { A, B, C, HISTORY, LIST, LONG, N0, N1, T0, bridge, chunk, ev, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
 
@@ -2245,6 +2245,31 @@ test('New chat on a live chat: a press while connecting waits, saved defaults, a
   const n = creates().length;
   assert.equal(await store.addChat({ agent: 'gemini' }), null);
   assert.equal(creates().length, n, 'an agent P9 does not offer makes nothing');
+});
+
+// Bento's approved sends (Waiting's Save and start a chat) start the chat in the mode asked, not the one New chats start
+// in; the agent's last pick on this device stays as it was.
+test('New chat with a mode: its first send carries that mode, and the agent\'s last pick is untouched', async (t) => {
+  const H = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', loose = publicAgents().agents.find(a => a.id === 'claude').modes.find(m => m.tier === 4).name;
+  const kept = new Map([['p9-mode:claude', 'Default']]), was = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: k => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: k => kept.delete(k) } });
+  t.after(() => { if (was) Object.defineProperty(globalThis, 'localStorage', was); else delete globalThis.localStorage; });
+  const at = Date.now(); let next = 20;
+  const b = bridge({ lists: () => ({ claude: { state: 'ok', at, model: { current: 'deep', options: [{ value: 'deep', name: 'Deep' }] }, pickers: [] } }),
+    act: async (action, body) => {
+      if (action === 'agents') return { status: 200, body: { agents: publicAgents().agents.filter(a => a.id === 'claude') } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'create') { b.push(ev(next++, H, 'created', { provider: body.provider, folder: '/w', op: body.op })); return { status: 201, body: { conversation: H } }; }
+      if (action === 'prompt') { b.push(ev(next++, body.id, 'user', { text: body.text })); return { status: 200, body: {} }; }
+      return null;
+    } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  await waitFor(() => modes.claude?.includes(loose), 'the catalog\'s modes');
+  assert.equal(await store.addChat({ agent: 'claude', title: 'Waiting: home', mode: loose }), H);
+  await store.sendMessage(H, 'go');
+  assert.equal(b.calls.find(([a, x]) => a === 'prompt' && x.id === H)[1].mode, loose, 'the send runs in the mode asked');
+  assert.equal(kept.get('p9-mode:claude'), 'Default', 'the last mode picked for new chats is not changed');
 });
 
 test('New chat beside an agent change: its row shows while the change is out, and a late answer does not bring back a chat the change deleted', async (t) => {

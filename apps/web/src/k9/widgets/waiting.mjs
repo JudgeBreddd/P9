@@ -316,8 +316,10 @@ function mountWaiting(box, inst, ctx) {
     // Answered items leave P9's queue; the tile drops them now (the board's next read of the overview agrees).
     if (saved.length) { const gone = new Set(saved); d.queue = queueOf(d).filter((q) => !gone.has(q.name)); redrawRows(); }
     let chatLine = '';
-    if (saved.length && send) { // askAgent's default: P9's first agent (Claude Code in P9's list), made as the host's New chat
-      const { how, chat } = await askAgent(bridge, claudePrompt(project, saved), { title: chatTitleFor(project), start: ctx.startChat });
+    // askAgent's default: P9's first agent (Claude Code in P9's list), made as the host's New chat, in its mode that acts
+    // without asking: the saved answers already approved the work, so the chat does not stop to ask again.
+    if (saved.length && send) {
+      const { how, chat } = await askAgent(bridge, claudePrompt(project, saved), { title: chatTitleFor(project), start: ctx.startChat, loosest: true });
       chatLine = how === 'sent' ? ' · started a Claude chat' + (ctx.openChat ? `<button type="button" class="k9-action" data-k9w="chat" data-id="${esc(chat)}">${icon('out')}Open the chat</button>` : '')
         : ' · P9 could not start the Claude chat; the answers are saved';
     } else if (saved.length && sweep) chatLine = ` · the next sweep runs at ${sweepAt(today())}`;
