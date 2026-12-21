@@ -94,9 +94,9 @@ export function windowsJobCommand(argv, environment = childEnv(), mode = 'Job', 
 // for tests.
 export const agentCap = () => Number(process.env.P9_AGENT_MEM_MAX) || 4 * 1024 ** 3;
 // A tree's end counts as capped when the kernel killed it for memory (oom), a process in its job failed to allocate past
-// the cap just before it ended (hit), or its memory when it was stopped (now) was where the heartbeat calls it near its
-// cap (NEAR_CAP, 90%). Not 95%: a chat held at its MemoryHigh is reclaimed below it over and over, so at a Stop it can be
-// a few percent under. Never a peak from an earlier turn: a scope or job can live for days.
+// the cap just before it ended (hit), or its memory when it was stopped (now: working set plus swap, scopeCap) was
+// where the heartbeat calls it near its cap (NEAR_CAP, 90%); the heartbeat's own mem is the working set alone. Not
+// 95%: a chat held at its MemoryHigh is reclaimed below it over and over, so at a Stop it can be a few percent under. Never a peak from an earlier turn: a scope or job can live for days.
 export const atCap = (cap) => !!cap && !!(cap.oom || cap.hit || (cap.now > 0 && cap.max > 0 && cap.now >= cap.max * NEAR_CAP));
 // How recent a job's last failed allocation must be, when its tree ends, to count as the reason it ended.
 const HIT_MS = 10000;
@@ -133,8 +133,10 @@ export function launchTree(argv, cwd, { instance = 'run', prefix = 'p9-chat', sc
 }
 
 // How a watched scope is ending, read before it is stopped: a failed scope keeps Result and MemoryPeak until reset-failed.
-// now: the live cgroup's working set (workingSet), null once the cgroup is gone. max: the lower of MemoryHigh and
-// MemoryMax, as the heartbeat reads it: a chat held at its MemoryHigh (with swap) and stopped there ended at its cap.
+// now: the live cgroup's working set (workingSet) plus what it has in swap, null once the cgroup is gone. max: the lower
+// of MemoryHigh and MemoryMax, as the heartbeat reads it: a chat held at its MemoryHigh (with swap) and stopped there
+// ended at its cap. The swap counts because the kernel holds it there by swapping it out, so its working set alone dips
+// below 90% of the cap between reclaims and a Stop in such a dip read as not capped.
 async function scopeCap(unit) {
   try {
     const { stdout } = await run('systemctl', ['--user', 'show', '-p', 'Result,MemoryPeak,MemoryMax,MemoryHigh,ControlGroup', unit + '.scope'], { env: childEnv(), timeout: 1000 });
@@ -142,7 +144,9 @@ async function scopeCap(unit) {
     let now = null;
     try {
       const dir = path.join('/sys/fs/cgroup', field.ControlGroup);
+      const swap = (() => { try { return Number(readFileSync(path.join(dir, 'memory.swap.current'), 'utf8')) || 0; } catch { return 0; } })();
       now = workingSet(readFileSync(path.join(dir, 'memory.current'), 'utf8'), readFileSync(path.join(dir, 'memory.stat'), 'utf8'));
+      if (now !== null) now += swap;
     } catch {}
     const peak = Number(field.MemoryPeak), caps = [field.MemoryMax, field.MemoryHigh].map(Number).filter((n) => Number.isFinite(n) && n > 0);
     return { oom: field.Result === 'oom-kill', hit: false, now, max: caps.length ? Math.min(...caps) : null, peak: Number.isFinite(peak) ? peak : null };
