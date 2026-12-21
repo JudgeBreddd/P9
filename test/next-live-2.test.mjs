@@ -6797,7 +6797,7 @@ test('/next: Settings → Chat Focus has Who may start workers through the daemo
   const choose = async item => { await page.getByRole('menu').waitFor({ state: 'detached' }); await pick.click(); await page.getByRole('menuitemradio', { name: item, exact: true }).click(); };
   // Read from the daemon: Ask me first. Its three choices, and nothing else in it to set.
   await settled('ask');
-  await pick.click();
+  await pick.click(); await page.getByRole('menuitemradio').first().waitFor();
   assert.deepEqual(await page.getByRole('menuitemradio').allTextContents(), ['Off', 'Ask me first', 'Agent decides']);
   await page.keyboard.press('Escape'); await page.getByRole('menu').waitFor({ state: 'detached' });
   assert.equal(await g.getByRole('button').count(), 1, 'the workers setting has more than its one pick');

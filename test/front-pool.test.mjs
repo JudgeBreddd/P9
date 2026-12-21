@@ -25,7 +25,7 @@ test('Capcom pool: Codex named at 0% of its plan left is refused with the reason
   const p = await agent(t, instance, { front: true });
   const count = (await rows(instance)).length;
   const full = await p.tool('open_chat', { text: 'hello', title: 'W1', provider: 'codex' });
-  assert.deepEqual([full.error, full.field], ['provider-refused', 'provider'], JSON.stringify(full));
+  assert.deepEqual([full.error, full.field], ['provider-refused', 'provider'], JSON.stringify(full) + ' codex: ' + JSON.stringify((await call(instance, '/usage')).body.limits?.codex));
   assert.match(full.detail, /^codex has 0% of its plan left\. Name another provider \(plan_usage\)\.$/);
   assert.equal((await rows(instance)).length, count, 'a refused provider made a chat');
   const made = await p.tool('open_chat', { text: 'hello', title: 'W2' });
