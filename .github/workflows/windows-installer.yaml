@@ -422,10 +422,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Pre-releases count: every P9 release so far is one. Only a P9 version's tag (vN...): a dependency release such as
-          # deps-tmux-3.8 has no installer.
-          $tag = gh release list -R $env:GITHUB_REPOSITORY --exclude-drafts --limit 20 --json tagName -q '[.[] | select(.tagName | test("^v\\d"))][0].tagName'
-          if ($LASTEXITCODE -ne 0 -or -not $tag) { throw 'gh release list found no release' }
+          # Pre-releases count. The newest by version below this build's (nightly.mjs newest), not by date: a release branch's
+          # patch (0.1.10) would otherwise update over main's newer beta (0.2.0-beta.n) and step down, which no user does.
+          # A dependency release such as deps-tmux-3.8 is no version and is never picked.
+          # ponytail: the 100 newest releases; a patch branch more than 100 releases behind main would find none and stop here.
+          $releases = gh release list -R $env:GITHUB_REPOSITORY --limit 100 --json tagName,isDraft
+          if ($LASTEXITCODE -ne 0) { throw 'gh release list failed' }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tag = node scripts/nightly.mjs newest ($releases -join "`n") $version
+          if ($LASTEXITCODE -ne 0 -or -not $tag) { throw "no published release is below $version" }
+          Write-Output "update over $tag (the newest release below $version)"
           $old = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'p9-newest')).FullName
           gh release download $tag -R $env:GITHUB_REPOSITORY -D $old -p "*-windows-$env:P9_ARCH.exe" -p "SHA256SUMS-$env:P9_ARCH" --clobber
           if ($LASTEXITCODE -ne 0) { throw "gh release download $tag failed" }
