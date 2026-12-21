@@ -224,7 +224,10 @@ export function sweepJobFiles(dir = os.tmpdir(), now = Date.now()) {
 
 // A watched tree gets tree.cap = { peak, max, oom } (bytes; oom when the kernel killed it for memory), or null when
 // nothing could be read; the result is the same 'stopped' or 'cleanup-failed' as for any tree.
-export async function endTree(tree) {
+// before: descendants() read before the Stop, for a tree with no scope or job. Those that outlive the group's signals (they
+// left the group: setsid, a double fork) get the same signals by pid and are kept as tree.escaped; one still alive after
+// that makes the result cleanup-failed.
+export async function endTree(tree, before = []) {
   const { child, unit, job } = tree;
   if (unit) {
     if (tree.watch) tree.cap = await scopeCap(unit);
@@ -258,5 +261,11 @@ export async function endTree(tree) {
     try { process.kill(-child.pid, signal); } catch { /* already gone */ }
     for (let i = 0; i < 20 && alive(); i++) await wait(25);
   }
-  return alive() ? 'cleanup-failed' : 'stopped';
+  tree.escaped = stillAlive(before);
+  // ponytail: stillAlive checks the start time just before each kill; a pid reused in that gap could still be signalled.
+  for (const signal of ['SIGTERM', 'SIGKILL']) {
+    for (const left of stillAlive(tree.escaped)) try { process.kill(left.pid, signal); } catch { /* already gone */ }
+    for (let i = 0; i < 20 && stillAlive(tree.escaped).length; i++) await wait(25);
+  }
+  return alive() || stillAlive(tree.escaped).length ? 'cleanup-failed' : 'stopped';
 }
