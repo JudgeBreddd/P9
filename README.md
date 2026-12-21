@@ -122,12 +122,9 @@ The full threat model, and what I haven't covered, is in [SECURITY.md](SECURITY.
 
 ## Status and known gaps
 
-**Version 0.1.9, in beta.** The latest stable release is 0.1.8. The 0.1.9 betas come out as pre-releases: turn on
-the **Nightly builds** switch in Settings to get them. It's for testers, so expect rough edges, and file what you hit.
-`p9 doctor` can attach its report for you.
-
-**The new Chat screen.** The phone uses it already, and it's what the screenshot shows. On the desktop, turn on the
-**New Chat screen** switch in Settings (P9 restarts into it; running chats carry on).
+**Version 0.1.9, beta.** It's for testers, so expect rough edges, and file what you hit. `p9 doctor` can attach its
+report for you. Pre-releases of the next version come out as nightlies: turn on the **Nightly builds** switch in
+Settings to get them.
 
 **Tested on real machines, every day:**
 - My laptop runs Arch-based CachyOS, my desktop runs Windows 11, and my server runs Ubuntu Server as the remote. The
@@ -146,6 +143,8 @@ runners, and the AppImage is built and checked on Ubuntu.
 - If the background service crashes or restarts, the turn in progress is cut off. Reopen the chat to resume. An
   update is the exception: agents keep running through it.
 - Recovery drafts have no screen yet.
+- After Stop, Take back, or a refusal that comes after the send was taken, attach your files again. On the phone,
+  Take back with a lost reply can lose the text.
 - Push notifications and voice aren't built yet.
 - macOS isn't supported.
 
