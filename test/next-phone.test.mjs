@@ -2051,10 +2051,9 @@ test('a phone\'s /next keeps a message typed offline on this phone, through a re
     ['/chat/' + encodeURIComponent(id) + '/prompt', oldBody, oldOp, session.csrf]);
   assert.equal(took, 202);
   const ops = [], bodies = [], replayed = [];
-  await page.route('**/chat/*/prompt', async (r) => {
-    ops.push(r.request().headers()['x-p9-op']); bodies.push(r.request().postData());
-    const res = await r.fetch(); replayed.push(res.headers()['x-p9-replayed'] ?? ''); return r.fulfill({ response: res });
-  });
+  await page.route('**/chat/*/prompt', (r) => { ops.push(r.request().headers()['x-p9-op']); bodies.push(r.request().postData()); return r.fallback(); });
+  const seen = (res) => { if (/\/chat\/[^/]+\/prompt$/.test(res.url())) replayed.push(res.headers()['x-p9-replayed'] ?? ''); };
+  page.on('response', seen);
   await page.evaluate(([k, entries, op, pk]) => { localStorage.setItem(k, JSON.stringify(entries)); localStorage.setItem('p9-pending', JSON.stringify({ [pk]: { id: op } })); },
     [key, [{ qid: crypto.randomUUID(), text: words, model: 'opus' }, { qid: crypto.randomUUID(), text: words, model: 'opus' }], oldOp, '/chat/' + encodeURIComponent(id) + '/prompt\n' + oldBody]);
   await page.reload();
@@ -2067,6 +2066,7 @@ test('a phone\'s /next keeps a message typed offline on this phone, through a re
   await page.getByText('echo:' + words, { exact: true }).nth(1).waitFor({ timeout: 30000 });
   assert.equal(await users(words), 2, 'one run for each entry');
   assert.equal(await page.getByText(/^Not sent/).count(), 0);
+  page.off('response', seen);
   await page.unroute('**/chat/*/prompt');
 
   // An approval is open: a message sent now declines it and goes, as on the desktop (it unsticks a chat waiting on the
