@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,6 +42,27 @@ test('each version is copied once, current names it, and only it and the one bef
   assert.deepEqual(await stageDaemon(await daemon('1.2.0'), share), { version: '1.2.0', previous: '1.2.0' });
   assert.deepEqual((await readdir(daemons)).sort(), ['1.1.0', '1.2.0', 'current']);
   await assert.rejects(stageDaemon(await daemon('1.0.0/../x'), share), /version-unreadable/);
+});
+
+// A new node that cannot run (a missing system library) is found before current names it: a restart before the user installs
+// the package still runs the version before it, and the next start, with the library there, moves on.
+test('a version whose node does not run is copied but not named in current, and nothing else changes', { skip: process.platform === 'win32' }, async () => {
+  const share = await realpath(await mkdtemp(path.join(os.tmpdir(), 'p9-share-')));
+  const daemons = path.join(share, 'daemon'), launcher = path.join(share, 'launcher', 'p9-launch.sh');
+  await stageDaemon(await daemon('1.0.0'), share);
+  await stageDaemon(await daemon('1.1.0'), share);
+  let checked;
+  const broken = async (target) => { checked = target; return 'libatomic1'; };
+  assert.deepEqual(await stageDaemon(await daemon('1.2.0'), share, broken), { version: '1.2.0', previous: '1.1.0', missing: 'libatomic1' });
+  assert.equal(checked, path.join(daemons, '1.2.0'), 'the check runs on the copy');
+  assert.equal(await readFile(path.join(daemons, 'current'), 'utf8'), '1.1.0');
+  assert.deepEqual((await readdir(daemons)).sort(), ['1.0.0', '1.1.0', '1.2.0', 'current'], 'no version is let go');
+  await rm(launcher + '.next', { force: true });
+  assert.deepEqual(await stageDaemon(await daemon('1.2.0'), share, broken), { version: '1.2.0', previous: '1.1.0', missing: 'libatomic1' });
+  await assert.rejects(stat(launcher + '.next'), 'the new launcher is not put in place');
+  assert.deepEqual(await stageDaemon(await daemon('1.2.0'), share, async () => null), { version: '1.2.0', previous: '1.1.0' });
+  assert.equal(await readFile(path.join(daemons, 'current'), 'utf8'), '1.2.0');
+  assert.deepEqual((await readdir(daemons)).sort(), ['1.1.0', '1.2.0', 'current']);
 });
 
 test('the launcher starts the version current names, not the one the unit was installed with', { skip: process.platform === 'win32' }, async () => {
