@@ -62,7 +62,7 @@ If `npm install -g` fails with `EACCES` (a system Node installs to `/usr`), add 
 
 **The clone is the installed app.** The service runs the daemon straight from it, so keep it where it is. To move it: uninstall, move, install again.
 
-**The workspace is not a sandbox.** It bounds P9's own file routes (open, save, the Mission Control folders). Terminals, agents, editor extensions and buttons run as you and can reach anything your account can.
+**The workspace is not a sandbox.** It bounds P9's own file routes (open, save, the Bento folders). Terminals, agents, editor extensions and buttons run as you and can reach anything your account can.
 
 ### Headless server
 
@@ -109,7 +109,7 @@ It needs only Node, no window. The installers and `install.sh` put `p9` on your 
 
 ## First start
 
-The first time P9 opens, a setup wizard walks through what it needs. A **Set up** card waits in the Notification Center until every check passes, and Settings → Setup opens the wizard again. Skip it any time; the x on the card skips the card for good. Up to eight steps:
+The first time P9 opens, a setup wizard walks through what it needs. A **Set up** card waits in the Notification Center until every check passes, and Settings → Setup opens the wizard again. Skip it any time; the x on the card skips the card for good. Up to seven steps:
 
 1. **Welcome.** Offers *Connect to a remote* if you want this window to work on a P9 on another machine (see [Remote Connect](#remote-connect-send-to-remote-and-send-files)).
 2. **Your workspace.** The folder P9 can write to. *Change the folder* restarts P9's background service, so running chats, scripts and terminals stop.
@@ -118,15 +118,16 @@ The first time P9 opens, a setup wizard walks through what it needs. A **Set up*
 5. **Terminal.** P9's terminals run in tmux. If tmux is missing, this step says why it is needed and shows the command. Anything else that only an admin password can install gets the same treatment: the reason first, then the command, and P9 types it into a P9 terminal for you to read and run.
 6. **You.** Your name, and a pointer to pets.
 7. **Done.** What is set up and what is not yet, and *Take the tour* (the walkthrough, about two minutes).
-8. **Mission Control**, last. Mission starts empty; **Open Mission Control** takes you to its own first card, where an agent builds it with you or you start from a template (see [Building your space](#building-your-space)). If you already have Mission files, **I already have Mission files** shows the paths P9 found in your workspace (read only, three folders deep, skipping `node_modules`, `.venv`, `dist`, `build`, `.cache` and similar), lets you change them, and lists what does not exist yet. **Use these files** saves the settings file and creates only what is missing; nothing that already exists is changed or replaced. The fields are listed under [Mission Control](#mission-control).
+
+Bento's files are not part of the wizard: set them under Settings → Bento (see [Bento files](#bento-files)).
 
 ## Focus modes
 
-One window, three modes. Switch with the buttons at the top of the window.
+One window, three modes. Switch with the buttons at the top of the window, or Ctrl 1, Ctrl 2 and Ctrl 3.
 
 - **Chat**: agent chats.
 - **Dev**: a code editor on your workspace.
-- **Mission Control**: your scripts as buttons, your apps and pages, and what is waiting on you.
+- **Bento**: a board of widgets: your scripts as buttons, your apps and pages, what is waiting on you, and widgets you add.
 
 You can turn off modes you don't use: each mode's page in Settings has its own on/off row. At least one stays on. The look you pick applies to every focus mode, Dev Focus included.
 
@@ -134,7 +135,7 @@ You can turn off modes you don't use: each mode's page in Settings has its own o
 
 - **New chat**: pick Claude or Codex. Each chat is its own agent session, run by the P9 daemon, so closing the window doesn't stop it.
 - **The panel** on the left lists every chat you have sent a message in or still have open, in the order below (**Order**): a project's chats under the project, the rest under **Chats**. A chat belongs to a project because you put it there, never because of its folder. A row's mark takes the place of its time: a green ring while it runs (it pulses while the agent works), a hand when it needs you, a filled dot when it finished and you have not read it, a red cross when it failed; hover or focus the row for its time. A running chat has **Stop** on its row. The **...** on a row, or a right-click, has Stop, **Move to project** and **Remove from project**, each with **Undo** for six seconds; you can also drag a chat onto a project. A project shows its first five chats (**Show more** for the rest), and the **+** on it starts a chat in it. **Search** finds a chat by its title or its project, closed projects included, and the command menu (**Ctrl K**) finds chats and projects as well as commands. **Ctrl Tab** goes back to the chat you had before.
-- **The strip.** **Ctrl B** (or the panel button at the bottom) collapses the panel to a strip, and it stays that way after a restart. Dev Focus and Mission Control show the strip too, and so does a window under 1000 px wide, where the panel button opens the full panel over the chat. The strip has a robot head for each chat that is running or needs you, then each one whose result you have not seen yet; a hand or a cross on a head says it needs you or failed. Hover or focus a head for its title, agent and project; click it to open the chat, which takes a finished one off the strip.
+- **The strip.** **Ctrl B** (or the panel button at the bottom) collapses the panel to a strip, and it stays that way after a restart. Dev Focus and Bento show the strip too, and so does a window under 1000 px wide, where the panel button opens the full panel over the chat. The strip has a robot head for each chat that is running or needs you, then each one whose result you have not seen yet; a hand or a cross on a head says it needs you or failed. Hover or focus a head for its title, agent and project; click it to open the chat, which takes a finished one off the strip.
 - **Above each chat**: its project and title (the project's name opens it), then the files, file search, split and terminal buttons.
 - **Mode**, **Model** and **Effort** are the three pills under the message box, beside the paperclip and the send arrow. Each opens a menu with the current choice ticked (arrow keys move, Enter picks, Escape closes).
 - **Mode** sets how much the agent may do without asking. Claude: Manual (asks every time), Auto, Accept edits, Plan (read and plan only), Bypass permissions (never asks). Codex: Read-only, Workspace access (asks before anything outside the chat folder), Auto review (Codex decides what is risky), Full access (anything on the computer, never asks), Plan (Codex's plan collaboration mode: it plans before it changes anything, with the sandbox of the mode you picked before; any other mode turns it off). A new chat starts in the mode you set under Settings → New chats start in, or in the last mode you picked for that agent. A loosened mode (Bypass permissions, Full access) does not carry into a new chat on its own: it shows its warning again unless you ticked "Don't show again" for it. The agent lock in Settings overrides every mode.
@@ -219,13 +220,13 @@ A code editor (VSCodium's server) on your workspace folder, with its file tree, 
 
 Settings → Security settings → File protection, on by default. While it's on, the editor (here and on your phone) can't open or change secrets, `.env` files, `_private`, `.git` or P9's own files. Turning it off shows a warning first (a confirm in the same words on the phone), and turning it back on doesn't ask. It covers the editor and P9's own file routes only. Agents and terminals run as you and aren't limited by it.
 
-## Mission Control
+## Bento
 
-Mission Control reads `~/.config/p9/settings.json`. Paths are relative to your workspace.
+Bento (Ctrl 3) is a board of widgets, each a tile: your buttons, your apps and pages, the main project, what is waiting on you, usage, your own sections and cards, and widgets you add. It reads the files named in `~/.config/p9/settings.json` (see [Bento files](#bento-files)); paths are relative to your workspace.
 
 | Field | What it points to |
 |---|---|
-| `primary` | your main project file, shown as the Main Project card |
+| `primary` | your main project, shown as the Main Project card |
 | `registry` | a JSON file of your buttons, apps and pages |
 | `waiting` | a folder of files waiting on you, one file per item |
 | `scripts_root` (optional, absolute) | where buttons run from; defaults to the workspace |
@@ -233,23 +234,23 @@ Mission Control reads `~/.config/p9/settings.json`. Paths are relative to your w
 
 **The registry is executable configuration.** Clicking a button runs its command as you (each `cmd` is an argv list, run without a shell). Agents can add buttons through P9's tools, and any program running as you can edit the file, so read it before you use it and treat changes to it like changes to a script. A button run is bounded: at most 4 at once, 1 MiB of output kept, 15 minutes.
 
-P9 re-reads the file every time Mission refreshes, so changes show within one refresh with no restart. If the file is broken, Mission keeps the last good settings and says so. The one case that asks you to restart is a saved workspace folder that was missing at start; the notice has a **Restart P9 to apply** button.
+P9 re-reads the file every time Bento refreshes, so changes show within one refresh with no restart. If the file is broken, Bento keeps the last good settings and says so.
 
-### Building your space
+### The board
 
-An empty Mission shows one card with three ways to start:
+Tiles stay put in normal use, so a click never nudges one. **Edit layout** unlocks the board: drag and resize tiles, hide them, split the board into named sections (**Add section**; each has a header that folds it), and keep more than one named layout (**New layout**, **Rename**, **Delete**, **Reset**). **Done** locks it again. A tile's **...** menu (or a right-click) has Refresh, Bigger, Smaller, Hide, Settings… and more.
 
-- **Have Claude build it** or **Have Codex build it** opens a chat with that agent, which asks what you want and builds the space with you. While File protection is on, the agent cannot write your space; the card says so, and you turn it back on once the build is done.
-- **Or start from a template**: **ICM workspace**, **Obsidian vault**, **Homelab** or **Blank**, plus any template you saved. A click shows what the template holds; only **Choose template** writes it. The Obsidian template asks for your vault folder as it is added.
-- Every part of it can be changed later.
+**Add widget** (in Edit layout) lists the widgets in three groups, each with a live preview: **Makunouchi** (built in, the ones you hid), **Tezukuri** (made by you or an agent; one you make by hand is kept only in this browser) and **Ekiben** (community widgets from P9's `community/widgets/` on GitHub, read when the panel opens; see that folder's README). **Share to Ekiben** on one of yours makes the files and the pull request text for you to send; nothing is pushed for you.
 
-The **Space** button at the top of Mission (it shows the current space's name, *Main* by default) switches between spaces, adds one (**+ Add**), deletes the one you are on, and saves the current one as a template (**Save as template…**, with a name and an optional one-line description).
+**Omakase**, beside Edit layout, builds a widget for you: say what it should show in one sentence, and P9 starts a chat with an agent that writes it into your space. Pick the agent in Edit layout (**Omakase agent**). **Make it by hand** takes a name, one line and the widget's `card.html` instead.
+
+On a phone, Bento is one of the bottom tabs. Where the board is read-only, its bar says so: change, run or answer things on the desktop.
 
 **Agents edit the space with tools.** Every chat P9 starts has P9's own MCP server, `p9`. Its tools read and change the space and the registry one item at a time: `describe_mission` explains the format with an example of every item type and the templates, `preview_card` shows a card before you place it, and others add, update, move and remove buttons, apps, pages and sections, check a whole file (`validate_space`, `validate_registry`), list and answer what waits on you, and run a registry script. Each write says what changed and is refused while the agent lock is on; the space and registry are read-only to them while File protection is on. `run_script`, `answer_needs_you` and `allow_folder` ask you in the chat first, except in Unrestricted mode.
 
 ### Buttons, apps and pages
 
-The registry is what makes Mission Control fit your system. Each entry has an `id`, a `title` and a `cmd`. P9 runs the `cmd` list as-is, without a shell. Example:
+The registry is what makes Bento fit your system. Each entry has an `id`, a `title` and a `cmd`. P9 runs the `cmd` list as-is, without a shell. Example:
 
 ```json
 {
@@ -263,7 +264,7 @@ A button's output opens in a window you can copy from. Add `"terminal": true` to
 
 ### Your own sections
 
-The `space` file adds sections to Mission Control. Each section can have text, buttons, links, folder lists, checklists, data tiles and cards:
+The `space` file adds sections to Bento. Each section can have text, buttons, links, folder lists, checklists, data tiles and cards:
 
 ```json
 { "sections": [
@@ -274,20 +275,11 @@ The `space` file adds sections to Mission Control. Each section can have text, b
 
 Edits to this file show up the next time the page loads, with no restart.
 
-A section's `place` (`col1` to `col6`) draws it open in a column of the page instead of as a tile, and `span` (1 to 6) makes its column wider than the others. A section with no `place` is a tile in the top row that shows its items only in its window, so a space of tiles leaves the page empty: put cards, data tiles and lists in columns, and keep tiles for groups of buttons.
-
-Data tiles and cards run their scripts on this computer, at most every 30 s while the page is open, and each run is stopped at 10 s. A section's `refresh` (30 to 3600 seconds) makes its tiles and cards run less often. For another machine, make the script run `ssh` with the command there and print the JSON. For a slower check, have a timer or cron job write the result to a file and make the tile's script print that file. Your agent's `describe_mission` tool lists every field; its `preview_card` tool shows how a card looks before you place it.
-
-### Sprint tracker
-
-A **Sprint** button shows while the machine you are connected to has a sprint status file (`~/.local/state/sprint/status.json`, which the sprint skill writes). Its window shows a ring for the whole sprint and one ring per chunk, with each chunk's state (running, waiting, merged, blocked), its latest activity and its steps, and when it last updated. **Open tmux** opens a P9 terminal that runs `tmux attach -t p9`. The window also has a button for each sprint script your registry defines (`sprint-start`, `sprint-close`, `sprint-heavy`). No file, no button.
+Data tiles and cards run their scripts on this computer, at most every 30 s while the page is open, and each run is stopped at 10 s. A section's `refresh` (30 to 3600 seconds) makes its tiles and cards run less often. For another machine, make the script run `ssh` with the command there and print the JSON. For a slower check, have a timer or cron job write the result to a file and make the tile's script print that file. The `describe_mission` tool lists every field; its `preview_card` tool shows how a card looks before you place it.
 
 ### Other parts
 
-- **Needs you chips** read `needs <your name>`, with the name from Settings → Your name.
-- **Robot heads** on the strip: one per running chat or result you have not seen; the tooltip names the chat, its project and its state.
-- **Waiting on you**: one card per file in your `waiting` folder, showing its age (and the project, if the file names one).
-- **+ New idea**: writes a new file to the `_ideas/` folder in your workspace (`_ideas/needs-done/` for a fix to an existing project). It never replaces an existing file.
+- **Waiting on you**: one row per project, from the files in your `waiting` folder: how many wait, how old the oldest is, and "N to decide" once items pass the tile's limit (set in its menu). A row opens a side panel with every item of that project and an answer box; past-limit ones offer Hand to Claude, Park 2 weeks and Drop.
 - **Fix with Claude**: a folder list in your space with a `fix` text gives the files it opens a **Fix with Claude** button, which starts a Claude chat with that text, then the file.
 
 ## Terminal
@@ -309,12 +301,12 @@ Each focus mode has its own pet settings: on or off, size, and a pet for System,
 
 ## Remote Connect, Send to remote and Send files
 
-Remote Connect points this window at a P9 on another Linux machine (a remote). Chat, Mission Control, the terminal and Dev Focus use the remote's P9 through one ssh tunnel that forwards its daemon's socket. This computer's own P9 keeps running.
+Remote Connect points this window at a P9 on another Linux machine (a remote). Chat, Bento, the terminal and Dev Focus use the remote's P9 through one ssh tunnel that forwards its daemon's socket. This computer's own P9 keeps running.
 
 1. **Pick the machine.** Click the Local/Remote badge in the top bar: its menu lists this computer, each saved remote with whether P9 there is reachable, **Add a machine…**, and, for a saved remote, **Remove**. Settings → Remote Connect has the same list: every `Host` in your `~/.ssh/config`, plus any `Host` name or `user@address` you add, each with **Connect**. The setup wizard's welcome step offers the same.
 2. **Log in.** A key works as with `ssh`. Without one, P9 asks for your password in its own window. The password goes to ssh through a pipe and is never saved, logged or put on a command line. You type it once: on Linux the login is kept for 10 idle minutes, and on Windows P9 holds the password in memory instead. Afterwards P9 offers **Log in without a password next time** (unticked: tick it to add a key of P9's own on the remote). If this computer has no ssh program, P9 says `ssh-missing` with how to install it, and **Try again**.
 3. **The host key.** The first connect to a machine trusts whatever host key it shows (ssh's `StrictHostKeyChecking=accept-new`), without asking. That means: if someone could sit between you and that machine on that first connect, ssh would not notice. From then on a different key stops the connect, and P9 names the `known_hosts` line to check before you remove it.
-4. **P9 on the remote.** If P9 is not running there, Connect starts it, or installs a small P9 in `~/.local/share/p9/remote` (no source checkout, no `~/p9`) with one progress line. Then one question: **Temporary** (P9 there runs while you are connected and stops 5 minutes after the last window leaves) or **Always on** (installs the full P9 there and keeps it running, so your phone can reach it and long tasks finish; if your account there needs an admin setting for that, P9 shows the exact command and asks for the admin password in its own window). Tick **Do not ask again for this machine** to keep the answer; Settings → Remote Connect changes it per machine. The small Temporary P9 has no Mission Control. P9 also asks which AI agents to download there: Claude, Codex, both or none (none: just the editor and terminal); the machine menu's **AI agents on <machine>…** asks again.
+4. **P9 on the remote.** If P9 is not running there, Connect starts it, or installs a small P9 in `~/.local/share/p9/remote` (no source checkout, no `~/p9`) with one progress line. Then one question: **Temporary** (P9 there runs while you are connected and stops 5 minutes after the last window leaves) or **Always on** (installs the full P9 there and keeps it running, so your phone can reach it and long tasks finish; if your account there needs an admin setting for that, P9 shows the exact command and asks for the admin password in its own window). Tick **Do not ask again for this machine** to keep the answer; Settings → Remote Connect changes it per machine. The small Temporary P9 has no Bento. P9 also asks which AI agents to download there: Claude, Codex, both or none (none: just the editor and terminal); the machine menu's **AI agents on <machine>…** asks again.
 5. **Disconnect** beside the remote label, **This computer** in the machine menu, or **Use this computer** in Settings goes back to this computer's P9.
 6. **Updates.** Connecting to a remote whose P9 is 0.1.6 or later but older than this one updates it. A failed build leaves it as it was, and a new build that does not start is put back. One whose P9 is current is left alone, and P9 refuses to replace a newer one with an older one. A remote still on 0.1.5 does not update itself: update it once as a [source checkout](#a-source-checkout) (git pull, build, restart), then run `bash scripts/install.sh` there.
 7. **Dev Focus** runs its editor on the remote. If the editor server is missing there, Dev offers **Install the editor server on the remote**. **Open Folder** lists the remote's folders to click through, and New chat's **Choose folder** does the same. Both stay inside the remote's workspace unless Unrestricted mode is on there; then they walk the whole machine, with `..` up to `/`.
@@ -342,7 +334,7 @@ An optional phone view on your Tailscale network, signed in with a passkey that 
 - **Chat** matches the desktop: the composer, Mode, Model, photos, the plan and pinned cards, queued messages, and artifacts (tap a chip to open one full screen).
 - **Terminal** has a Paste key.
 - **Sign-in.** If the phone has to sign in again, the text in your message box comes back after it. It is never sent for you.
-- **Settings** (at the foot of the chat list's drawer) has the theme, [Security settings](#security-settings), the [Mission Control files](#mission-control-files) rows, and Rebuild + reload.
+- **Settings** (at the foot of the chat list's drawer) has the theme, [Security settings](#security-settings), the [Bento files](#bento-files) rows, and Rebuild + reload.
 
 A chat's **Phone** button shows a QR code and a link that open that chat on the phone, at this computer's remote login address. If sign-in comes first, the phone still opens that chat after it. With remote logins off, the button says how to turn them on.
 
@@ -401,7 +393,7 @@ A turn cut off keeps the reply so far in the history. Stop All doesn't stop apps
 
 ## Settings
 
-The gear opens Settings. On the new Chat screen it has six pages, picked on the left: **General**, **Chat Focus**, **Dev Focus**, **Git**, **Bento** and **Remote Connect** (the older screen has five, with **Mission Control** in place of Git and Bento). Each focus mode's page holds its on/off switch. Each row has an **i**: hover it for what the row does, click it to open its part of this guide.
+The gear opens Settings. It has six pages, picked on the left: **General**, **Chat Focus**, **Dev Focus**, **Git**, **Bento** and **Remote Connect**. Each focus mode's page holds its on/off switch. Each row says under its name what it does.
 
 - **P9 docs on GitHub**, **Anymouse** and **Setup**, at the top: this guide, [Anymouse](#anymouse) and the [first-start](#first-start) window again.
 - **Zoom** makes everything in the window bigger or smaller, in every focus mode. Ctrl = and Ctrl - do the same; Ctrl 0 resets.
@@ -422,24 +414,24 @@ Four switches in one group, on the desktop and on a paired phone. The defaults a
 - **Agent lock** (off by default): agents can read and answer but cannot edit files or run anything that asks permission. See [Agent lock](#agent-lock).
 - **File protection** (on by default): the editor cannot open or change secrets, `.env` files, `_private`, `.git` or P9's own files. See [File protection](#file-protection). Turning it off asks first.
 - **Warn before Full access and Bypass permissions** (on by default): a red warning before a chat switches to one of those modes. This is stored on the device you change it on.
-- **Unrestricted mode**: turns the lock, File protection and the warnings off in one step, and makes new chats on this device start in Codex Full access and Claude Bypass permissions. It asks once. Turning it off puts File protection and the warnings back on and removes those two start modes (a mode you picked by hand stays); the lock stays off. While it is on, Dev Focus and Mission may open any folder, including your home folder and `/` (P9's own state and recovery folders stay closed); a folder outside the workspace asks **Trust this folder?** with **Don't ask again** (remembered per machine, this computer or each remote, and only while the mode is on); and the `p9` tools `run_script`, `answer_needs_you` and `allow_folder` run without asking in the chat.
+- **Unrestricted mode**: turns the lock, File protection and the warnings off in one step, and makes new chats on this device start in Codex Full access and Claude Bypass permissions. It asks once. Turning it off puts File protection and the warnings back on and removes those two start modes (a mode you picked by hand stays); the lock stays off. While it is on, Dev Focus and Bento may open any folder, including your home folder and `/` (P9's own state and recovery folders stay closed); a folder outside the workspace asks **Trust this folder?** with **Don't ask again** (remembered per machine, this computer or each remote, and only while the mode is on); and the `p9` tools `run_script`, `answer_needs_you` and `allow_folder` run without asking in the chat.
 
 The lock and File protection belong to P9, so one setting covers the desktop and every phone. The warnings and the start modes belong to the device.
 
-### Mission Control files
+### Bento files
 
-Once Mission Control's settings file is loaded, Settings shows its paths, so you can change them after setup without a text editor. Each row saves when you leave it; P9 checks it as it checks the file at start, and a value it refuses stays in the box with the reason. The old file is kept as `settings.json.bak`.
+Settings → Bento holds Bento's on/off switch and the paths in `~/.config/p9/settings.json`, so you can change them without a text editor. Each row saves when you leave it; P9 checks it as it checks the file at start, and a value it refuses stays in the box with the reason. The old file is kept as `settings.json.bak`.
 
 A path box shows the end of the path (the file name); hover it for the full path.
 
-- **Main project file** (`primary`): the file that names your main project, the bold "Main project: Name" line with its folder (for the Mission Control Main Project card and the Chat Focus Files pane's Current project).
-- **Buttons, apps and pages file** (`registry`): the JSON file listing your buttons, apps and pages (for the Mission Control script buttons and the Apps and pages card).
-- **Folder of items waiting on you** (`waiting`): a folder of .md files, one for each thing waiting on you (for the Mission Control Waiting on you list, the Chat Focus cards and the Files pane's Needs you view).
-- These three are the same paths as in [first start](#first-start), each inside the workspace. **Pick** opens a picker there.
+- **Main project folder** (`primary`, optional): the folder of your main project, or a file that names it (for Bento's Main Project card and the Chat Focus Files pane).
+- **Buttons, apps and pages file** (`registry`, optional): the JSON file listing your buttons, apps and pages (for Bento's buttons and its Apps and pages card).
+- **Folder of items waiting on you** (`waiting`, optional): a folder of .md files, one for each thing waiting on you (for Bento's Waiting on you list and the chat cards).
+- These three are inside the workspace. **Pick** opens a picker there.
 - **Folder your buttons run in** (`scripts_root`, optional): a full path where your buttons and apps run, and the one ~/workspace stands for. Empty: the workspace.
-- **Extra sections file** (`space`, optional): the JSON file with your own sections and buttons (for the extra sections on the Mission Control page). Empty: no extra sections.
-- **Extra link types for pages** (`page_schemes`, optional): link types besides http and https that a Mission Control page may open, separated by commas (for example `obsidian`). A page link of that type asks before it opens.
-- **Notes folders** (`notes_roots`, optional): one `name = /full/path` per line (for the notes an extra Mission Control section shows, by that name). Your home folder, a folder holding the workspace and P9's recovery folder are refused.
+- **Extra sections file** (`space`, optional): the JSON file with your own sections and buttons (Bento's board).
+- **Extra link types for pages** (`page_schemes`, optional): link types besides http and https that a Bento page may open, separated by commas (for example `obsidian`). A link of that type asks before it opens.
+- **Notes folders** (`notes_roots`, optional): one `name = /full/path` per line (for the notes a Bento section shows, by that name). Your home folder, a folder holding the workspace and P9's recovery folder are refused.
 
 ### Updates
 
@@ -450,7 +442,6 @@ The Updates row sits in the Maintenance group. In the installed app, **Check now
 For when P9 misbehaves. Each button is also in the command palette (Ctrl K).
 
 - **Reload window** loads the window again. Chats keep running in the background service; text you have not sent is lost.
-- **Refresh Mission** reads your Mission Control files again now, instead of at the next check (for every Mission Control card and button).
 - **Restart daemon** restarts P9's background service (the daemon that runs your chats, scripts and terminals) and waits until the new one answers. Running chats, scripts and terminals stop.
 - **Repair daemon service** sets P9's background service (the daemon that runs your chats, scripts and terminals) up again and starts it. On Windows it runs the installer's own setup step: use it when P9 says its task is missing or out of date. On Linux it enables the `p9-foundation` unit again. Running chats, scripts and terminals stop.
 - **Rebuild + reload** shows only when P9 runs from a source checkout. It runs `pnpm build`, then reloads the window with the new build.
@@ -488,7 +479,7 @@ On Linux:
 |---|---|---|
 | `~/.local/state/p9-foundation/p9.db` (+ `.v<N>.bak` backups) | chats, operations, terminals, phone devices and the sign-in log | yes |
 | `~/.local/state/p9-foundation/conflicts/` | recovery drafts: the full text of saves that hit a conflict | yes |
-| `~/.config/p9/settings.json` | Mission Control paths | no |
+| `~/.config/p9/settings.json` | Bento's file paths | no |
 | `~/.local/share/p9/editor/` | Dev Focus editor data, extensions and its connection token | some |
 | `~/.local/share/p9/codium-server/` | the VSCodium server | no |
 | `~/.local/share/p9/daemon/`, `~/.local/share/p9/remote/` | the AppImage's daemon; the small Temporary P9 on a remote | no |
@@ -498,7 +489,7 @@ On Linux:
 | the user journal (`journalctl --user -u p9-foundation`) | daemon log lines, including sign-in events | some |
 | the clone (`~/p9`) | the app itself and its `node_modules` (source installs) | no |
 
-On Windows, the same things live under `%LOCALAPPDATA%\P9` and `%APPDATA%\P9` (Mission Control's `settings.json`).
+On Windows, the same things live under `%LOCALAPPDATA%\P9` and `%APPDATA%\P9` (Bento's `settings.json`).
 
 **Getting a recovery draft back.** There is no screen for drafts yet. Each is a `.p9-conflict-<id>` JSON file in the `conflicts` folder above. To see the file it belongs to and get your text back:
 
