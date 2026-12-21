@@ -240,13 +240,13 @@ P9 re-reads the file every time Bento refreshes, so changes show within one refr
 
 Tiles stay put in normal use, so a click never nudges one. **Edit layout** unlocks the board: drag and resize tiles, hide them, split the board into named sections (**Add section**; each has a header that folds it), and keep more than one named layout (**New layout**, **Rename**, **Delete**, **Reset**). **Done** locks it again. A tile's **...** menu (or a right-click) has Refresh, Bigger, Smaller, Hide, Settings… and more.
 
-**Add widget** (in Edit layout) lists the widgets in three groups, each with a live preview: **Makunouchi** (built in, the ones you hid), **Tezukuri** (made by you, kept only in this browser) and **Ekiben** (community widgets from P9's `community/widgets/` on GitHub, read when the panel opens; see that folder's README). **Share to Ekiben** on one of yours makes the files and the pull request text for you to send; nothing is pushed for you.
+**Add widget** (in Edit layout) lists the widgets in three groups, each with a live preview: **Makunouchi** (built in, the ones you hid), **Tezukuri** (made by you or an agent; one you make by hand is kept only in this browser) and **Ekiben** (community widgets from P9's `community/widgets/` on GitHub, read when the panel opens; see that folder's README). **Share to Ekiben** on one of yours makes the files and the pull request text for you to send; nothing is pushed for you.
 
 **Omakase**, beside Edit layout, builds a widget for you: say what it should show in one sentence, and P9 starts a chat with an agent that writes it into your space. Pick the agent in Edit layout (**Omakase agent**). **Make it by hand** takes a name, one line and the widget's `card.html` instead.
 
 On a phone, Bento is one of the bottom tabs. Where the board is read-only, its bar says so: change, run or answer things on the desktop.
 
-**Agents edit the space with tools.** Every chat P9 starts has P9's own MCP server, `p9`. Its tools read and change the space and the registry one item at a time: `describe_mission` explains the format with an example of every item type, `preview_card` shows a card before you place it, and others add, update, move and remove buttons, apps, pages and sections, check a whole file (`validate_space`, `validate_registry`), list and answer what waits on you, and run a registry script. Each write says what changed and is refused while the agent lock is on; the space and registry are read-only to them while File protection is on. `run_script`, `answer_needs_you` and `allow_folder` ask you in the chat first, except in Unrestricted mode.
+**Agents edit the space with tools.** Every chat P9 starts has P9's own MCP server, `p9`. Its tools read and change the space and the registry one item at a time: `describe_mission` explains the format with an example of every item type and the templates, `preview_card` shows a card before you place it, and others add, update, move and remove buttons, apps, pages and sections, check a whole file (`validate_space`, `validate_registry`), list and answer what waits on you, and run a registry script. Each write says what changed and is refused while the agent lock is on; the space and registry are read-only to them while File protection is on. `run_script`, `answer_needs_you` and `allow_folder` ask you in the chat first, except in Unrestricted mode.
 
 ### Buttons, apps and pages
 
@@ -279,7 +279,7 @@ Data tiles and cards run their scripts on this computer, at most every 30 s whil
 
 ### Other parts
 
-- **Waiting on you**: one card per file in your `waiting` folder, showing its age (and the project, if the file names one). A card's chip reads `needs <your name>`, with the name from Settings → Your name.
+- **Waiting on you**: one row per project, from the files in your `waiting` folder: how many wait, how old the oldest is, and "N to decide" once items pass the tile's limit (set in its menu). A row opens a side panel with every item of that project and an answer box; past-limit ones offer Hand to Claude, Park 2 weeks and Drop.
 - **Fix with Claude**: a folder list in your space with a `fix` text gives the files it opens a **Fix with Claude** button, which starts a Claude chat with that text, then the file.
 
 ## Terminal
@@ -393,7 +393,7 @@ A turn cut off keeps the reply so far in the history. Stop All doesn't stop apps
 
 ## Settings
 
-The gear opens Settings. On the new Chat screen it has six pages, picked on the left: **General**, **Chat Focus**, **Dev Focus**, **Git**, **Bento** and **Remote Connect**. Each focus mode's page holds its on/off switch. Each row has an **i**: hover it for what the row does, click it to open its part of this guide.
+The gear opens Settings. It has six pages, picked on the left: **General**, **Chat Focus**, **Dev Focus**, **Git**, **Bento** and **Remote Connect**. Each focus mode's page holds its on/off switch. Each row says under its name what it does.
 
 - **P9 docs on GitHub**, **Anymouse** and **Setup**, at the top: this guide, [Anymouse](#anymouse) and the [first-start](#first-start) window again.
 - **Zoom** makes everything in the window bigger or smaller, in every focus mode. Ctrl = and Ctrl - do the same; Ctrl 0 resets.
@@ -442,7 +442,6 @@ The Updates row sits in the Maintenance group. In the installed app, **Check now
 For when P9 misbehaves. Each button is also in the command palette (Ctrl K).
 
 - **Reload window** loads the window again. Chats keep running in the background service; text you have not sent is lost.
-- **Refresh Bento** reads your Bento files again now, instead of at the next check (for every Bento widget and button).
 - **Restart daemon** restarts P9's background service (the daemon that runs your chats, scripts and terminals) and waits until the new one answers. Running chats, scripts and terminals stop.
 - **Repair daemon service** sets P9's background service (the daemon that runs your chats, scripts and terminals) up again and starts it. On Windows it runs the installer's own setup step: use it when P9 says its task is missing or out of date. On Linux it enables the `p9-foundation` unit again. Running chats, scripts and terminals stop.
 - **Rebuild + reload** shows only when P9 runs from a source checkout. It runs `pnpm build`, then reloads the window with the new build.
