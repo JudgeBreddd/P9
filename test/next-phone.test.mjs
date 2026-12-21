@@ -572,6 +572,24 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await editor.getByText('saved', { exact: true }).waitFor();
   assert.equal(await readFile(path.join(server.workspace, 'notes', 'plan.txt'), 'utf8'), 'kept through sign-in\n');
+  // The 0.1.8 phone page's one kept file (p9-file-draft) opens once in Files, over the version it was read as.
+  const disk = await page.evaluate(() => fetch('/files?path=notes%2Fplan.txt').then((r) => r.json()));
+  await page.evaluate((d) => localStorage.setItem('p9-file-draft', JSON.stringify({ path: 'notes/plan.txt', hash: d.hash, content: d.content, text: 'typed in 0.1.8\n' })), disk);
+  await page.goto(server.origin + '/next/');
+  await editor.getByText('draft', { exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(await text.inputValue(), 'typed in 0.1.8\n');
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-file-draft')), null, 'the old key is read once');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await editor.getByText('saved', { exact: true }).waitFor();
+  assert.equal(await readFile(path.join(server.workspace, 'notes', 'plan.txt'), 'utf8'), 'typed in 0.1.8\n');
+  // One kept from a Mission note (root) is not opened over the workspace file of that name: it stays in storage.
+  await page.evaluate((d) => localStorage.setItem('p9-file-draft', JSON.stringify({ path: 'notes/plan.txt', root: 'ideas', hash: d.hash, content: d.content, text: 'a mission note\n' })), disk);
+  await page.goto(server.origin + '/next/');
+  await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Files', exact: true }).click();
+  await page.getByText('readme.md', { exact: true }).first().waitFor({ timeout: 30000 });
+  assert.notEqual(await page.evaluate(() => localStorage.getItem('p9-file-draft')), null, 'a Mission note\'s kept text is left in storage');
+  assert.equal(await page.getByText('a mission note', { exact: false }).count(), 0, 'and not shown over the workspace file');
+  await page.evaluate(() => localStorage.removeItem('p9-file-draft'));
   assert.deepEqual(refused, ['409 /files', '415 /files/image', '404 /files/root', '409 /files', '409 /files/list', '401 /files'], 'only the conflict, the missing folder and the faked answers are refused');
   assert.deepEqual(errors, []);
 });
@@ -2080,7 +2098,7 @@ test('a phone\'s /next return key adds a new line in the message box, and Send s
 });
 
 test('a phone\'s /next keeps the unsent box and its file through a reload; a send clears what was kept', { timeout: 120000 }, async (t) => {
-  const { page, errors } = await phoneWithChat(t, 'next-kept-box');
+  const { page, errors, chat } = await phoneWithChat(t, 'next-kept-box');
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
   await box.fill('half a thought');
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
@@ -2121,6 +2139,18 @@ test('a phone\'s /next keeps the unsent box and its file through a reload; a sen
   await page.waitForTimeout(500);
   assert.equal(await box.inputValue(), '', 'a sent message is not kept');
   assert.equal(await page.locator('[data-slot="attach-chip"]').count(), 0);
+  // The 0.1.8 phone page's unsent words (p9-draft) come back once in their chat's box, and stay through a reload.
+  await page.evaluate((id) => localStorage.setItem('p9-draft', JSON.stringify({ id, text: 'typed in 0.1.8' })), chat);
+  await page.reload();
+  await page.waitForFunction((el) => el.value === 'typed in 0.1.8', await box.elementHandle(), { timeout: 30000 });
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-draft')), null, 'the old key is read once');
+  await page.reload();
+  await page.waitForFunction((el) => el.value === 'typed in 0.1.8', await box.elementHandle(), { timeout: 30000 });
+  // A box /next already holds for that chat is newer and wins; the old key still goes.
+  await page.evaluate((id) => localStorage.setItem('p9-draft', JSON.stringify({ id, text: 'older words' })), chat);
+  await page.reload();
+  await page.waitForFunction(() => localStorage.getItem('p9-draft') === null, null, { timeout: 30000 });
+  assert.equal(await box.inputValue(), 'typed in 0.1.8', 'the box /next kept wins');
   assert.deepEqual(errors, []);
 });
 
