@@ -1516,6 +1516,7 @@ test('Waiting on you: Save starts no chat; Save and start a chat starts one thro
   assert.ok(!(await page.evaluate(() => window.calls)).some((c) => c === 'chat:create' || c === 'chat:prompt'), 'nor asks the bridge for one');
   await page.locator('[data-k9w="open"][data-p="home"]').click();
   await page.locator('[data-q="home-gutters.md"] textarea').fill('Yes');
+  assert.match(await page.locator('[data-k9w="savechat"]').first().getAttribute('title') ?? '', /acts without asking/, 'the button says so before it is pressed');
   await page.locator('[data-k9w="savechat"]').click();
   await page.waitForFunction(() => window.started.length, null, { timeout: 10000 });
   const got = await page.evaluate(() => ({ started: window.started, calls: window.calls }));
