@@ -223,9 +223,10 @@ export const unsettled = (info) => {
   return null;
 };
 
-// Room left on a plan_usage reading: 100 less its fullest window; null for none, a stale one, or one with no window read.
-const roomOf = (r) => { const used = r && !r.stale ? Object.values(r).flat().filter((w) => Number.isFinite(w?.usedPercent)).map((w) => w.usedPercent) : [];
-  return used.length ? Math.max(0, 100 - Math.max(...used)) : null; };
+// Room left on a plan_usage reading: 100 less its fuller plan-wide window (not a per-model week), rounded; null for none,
+// a stale one, or one with neither window read.
+const roomOf = (r) => { const used = r && !r.stale ? [r.fiveHour, r.sevenDay].filter((w) => Number.isFinite(w?.usedPercent)).map((w) => w.usedPercent) : [];
+  return used.length ? Math.round(Math.max(0, 100 - Math.max(...used))) : null; };
 export function createDelegate({ chat, allowed, usage }) {
   const readyTurns = new Map();
   const waiting = new Map(); // 'caller:chat' -> how many wait_chat calls that caller has open on that chat
@@ -386,12 +387,13 @@ export function createDelegate({ chat, allowed, usage }) {
       opts = { ...opts, profile: role.profile };
     }
     // Prime (PRIME-PLAN phase 7): with no provider, model or effort named, its worker takes the free row whose plan has the
-    // most room (100 less its fullest window); a row with no fresh reading (a profile, a signed-out or stale plan) is left
-    // to row order, so with none read nothing changes. The ledger keeps which and why.
+    // most room (100 less its fuller window). When the first free row has no fresh reading (a profile, a signed-out or
+    // stale plan), row order stands: the user put it first and nothing says it is short. The ledger keeps which and why.
     let chose;
     if (limits && !sprintCall && !['provider', 'model', 'effort'].some((k) => args[k] !== undefined)) {
-      const read = set.workers.map((row, i) => { const w = pick(row, me, {}, undefined); return { i, provider: w.provider, room: w.profile ? null : roomOf(limits[w.provider]) }; })
-        .filter((r) => !taken.has(r.i) && r.room !== null).sort((a, b) => b.room - a.room || a.i - b.i);
+      const free = set.workers.map((row, i) => { const w = pick(row, me, {}, undefined); return { i, provider: w.provider, room: w.profile ? null : roomOf(limits[w.provider]) }; })
+        .filter((r) => !taken.has(r.i));
+      const read = free[0]?.room == null ? [] : free.filter((r) => r.room !== null).sort((a, b) => b.room - a.room || a.i - b.i);
       if (read.length) { at = read[0].i; chose = { provider: read[0].provider, why: 'most plan room: ' + [...new Set(read.map((r) => `${r.provider} ${r.room}% left`))].join(', ') }; }
     }
     // Delegate (not Start sprint, which passes its role rows as opts.profile): a worker is only what a Settings row starts

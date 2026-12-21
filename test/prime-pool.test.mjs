@@ -1,5 +1,5 @@
 // Prime's provider choice (PRIME-PLAN.md phase 7): a Prime worker with no provider named takes the free Settings >
-// Delegation row whose plan has the most room (plan_usage's numbers), and its ledger line says which and why.
+// Delegation row whose plan has the most room (plan_usage's numbers), and its ledger line says which and why; a first row with no reading keeps row order.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -27,4 +27,20 @@ test('Prime pool: with Codex\'s plan near its limit and Claude\'s roomier, a Pri
   assert.equal(line.provider, 'claude');
   assert.equal(line.why, 'most plan room: claude 37% left, codex 12% left');
   console.log('PASS Prime pool: W1 on ' + line.provider + ' (' + line.why + ')');
+});
+
+test('Prime pool: a first row with no plan reading (Codex signed out) keeps row order, though Claude has room', { timeout: 120000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake, '--usage-sdk', path.join(root, 'test/fake-claude-sdk.mjs'),
+    '--codex-usage', path.join(root, 'test/fake-codex-app-server.mjs')] }));
+  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [{ agent: 'codex', model: '', effort: '' }, { agent: 'claude', model: '', effort: '' }] });
+  let limits;
+  for (let i = 0; i < 60 && !limits?.claude; i += 1) { limits = (await call(instance, '/usage')).body.limits; if (!limits?.claude) await pause(250); }
+  assert.ok(limits?.claude && !limits?.codex?.sevenDay, 'Claude read, Codex not: ' + JSON.stringify(limits));
+  const p = await agent(t, instance, { prime: true });
+  const made = await p.tool('open_chat', { text: 'hello', title: 'W1' });
+  assert.ok(made.chat, JSON.stringify(made));
+  assert.equal((await rows(instance)).find((c) => c.id === made.chat)?.provider, 'codex', 'the first row, not passed over for having no reading');
+  const line = (await p.tool('ledger')).workers[made.chat];
+  assert.equal(line.why, undefined);
+  console.log('PASS Prime pool: unread first row kept (' + JSON.stringify(line) + ')');
 });
