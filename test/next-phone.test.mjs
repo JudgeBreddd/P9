@@ -2043,6 +2043,18 @@ test('a phone\'s /next keeps a message typed offline on this phone, through a re
   assert.equal(oldOps.length, 2, 'the unanswered send went again');
   assert.match(oldOps[0], /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   assert.equal(oldOps[1], oldOps[0], 'under the same operation ID');
+  // 0.1.8's phone kept {qid, text} and sent it under the ID p9-pending holds for that exact request. /next sends it
+  // under that same ID, so one the daemon already took is replayed (the daemon's op ledger), not run twice.
+  const oldOp = crypto.randomUUID(), oldEntry = { qid: crypto.randomUUID(), text: 'queued on the 0.1.8 phone' }, ops = [];
+  await page.route('**/chat/*/prompt', (r) => { ops.push(r.request().headers()['x-p9-op']); return r.fallback(); });
+  await page.evaluate(([k, e, op, pk]) => { localStorage.setItem(k, JSON.stringify([e])); localStorage.setItem('p9-pending', JSON.stringify({ [pk]: { id: op } })); },
+    [key, oldEntry, oldOp, '/chat/' + encodeURIComponent(id) + '/prompt\n' + JSON.stringify({ text: oldEntry.text, when: 'queue' })]);
+  await page.reload();
+  await page.getByText('echo:queued on the 0.1.8 phone', { exact: true }).waitFor({ timeout: 30000 });
+  await page.waitForFunction((k) => !localStorage.getItem(k), key, { timeout: 15000 });
+  assert.deepEqual(ops, [oldOp], 'sent once, under the 0.1.8 operation ID');
+  assert.equal(await users('queued on the 0.1.8 phone'), 1);
+  await page.unroute('**/chat/*/prompt');
 
   // An approval is open: a message sent now declines it and goes, as on the desktop (it unsticks a chat waiting on the
   // person, which their scheduled messages rely on).

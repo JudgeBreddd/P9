@@ -568,15 +568,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const QK = 'p9-queue:', qGoing = new Set(), qDone = new Set(), qBusy = new Set(), qWait = new Map();
   const offline = () => globalThis.navigator?.onLine === false;
   // qDone: sent, or taken back, even if storage refused the write that removes it, so it never goes twice.
-  // 0.1.8's desktop kept its queue as plain strings under the same key. Each gets a qid made from its chat, position and
-  // words, so every read and every window sends it under the same operation ID with nothing saved first: a failed save
-  // cannot drop it, and two windows draining it at once are replayed by the daemon, not sent twice. The first send's
-  // keepQ writes the rest back as objects.
-  // A UUID-shaped FNV-1a hash (the daemon takes only UUID operation IDs). ponytail: not random, so only for 0.1.8's strings.
-  const oldQid = t => { let h = ''; for (let k = 0; k < 4; k++) { let x = 0x811c9dc5 ^ k; for (let j = 0; j < t.length; j++) x = Math.imul(x ^ t.charCodeAt(j), 16777619); h += (x >>> 0).toString(16).padStart(8, '0'); }
-    return h.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-'); };
+  // 0.1.8's desktop kept its queue as plain strings under the same key. Each reads as an entry whose qid is its chat,
+  // position and words, the same on every read and in every window with nothing saved first: a failed save cannot drop
+  // it. The first send's keepQ writes the rest back as entries.
   const localQ = id => { try { let a = JSON.parse(localStorage.getItem(QK + id) ?? '[]'); if (!Array.isArray(a)) return [];
-    a = a.map((x, i) => typeof x === 'string' ? { qid: oldQid(id + '\0' + i + '\0' + x), text: x, at: Date.now() } : x);
+    a = a.map((x, i) => typeof x === 'string' ? { qid: id + '\0' + i + '\0' + x, text: x } : x);
     return a.filter(x => typeof x?.text === 'string' && typeof x.qid === 'string' && !qDone.has(x.qid)); } catch { return []; } };
   const keepQ = (id, items) => { try { if (items.length) localStorage.setItem(QK + id, JSON.stringify(items)); else localStorage.removeItem(QK + id); return true; } catch { return false; } };
   const phoneQueue = id => localQ(id).map(q => ({ id: `${id}:local:${q.qid}`, role: 'user', text: q.text,
@@ -595,12 +591,16 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         qGoing.add(q.qid); emit();
         // After a send of this chat still on its way, or a Stop, so it never goes before them.
         await lines.get(id); await stops.get(id)?.done;
+        // An entry with no `at` is 0.1.8's (old-phone.mjs): it goes under the operation ID 0.1.8 sent it under, or one made
+        // from its qid, the same on every try. Not loaded, it is not sent under another ID: it waits for the next drain.
+        let op = q.qid;
+        if (!q.at) try { op = (await import('./old-phone.mjs')).oldOp(id, q); } catch { qGoing.delete(q.qid); break; }
         const { model, mode, config } = q;
-        const { r } = await liveCall(chat, 'prompt', { id, text: q.text, when: 'queue', op: q.qid, ...(model && { model }), ...(mode && { mode }), ...(config && Object.keys(config).length && { config }) }, sendCap).catch(() => ({ r: {} }));
+        const { r } = await liveCall(chat, 'prompt', { id, text: q.text, when: 'queue', op, ...(model && { model }), ...(mode && { mode }), ...(config && Object.keys(config).length && { config }) }, sendCap).catch(() => ({ r: {} }));
         qGoing.delete(q.qid);
         const e = r.body?.error;
         if (!r.status || r.status === 503 || r.status === 409 && (e === 'turn-running' || e === 'outcome-unknown')) {
-          if (e === 'turn-running' && !keepQ(id, localQ(id).map(x => x.qid === q.qid ? { ...x, qid: crypto.randomUUID() } : x))) refused.set(id, "Still queued: this phone's storage is full, so it cannot try again yet.");
+          if (e === 'turn-running' && !keepQ(id, localQ(id).map(x => x.qid === q.qid ? { ...x, qid: crypto.randomUUID(), at: x.at ?? Date.now() } : x))) refused.set(id, "Still queued: this phone's storage is full, so it cannot try again yet.");
           const w = Math.min(60000, (qWait.get(id) ?? 1000) * 2); qWait.set(id, w); setTimeout(() => void drainQ(id), w); break;
         }
         qWait.delete(id); qDone.add(q.qid); keepQ(id, localQ(id));
