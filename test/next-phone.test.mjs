@@ -2045,8 +2045,8 @@ test('a phone\'s /next keeps a message typed offline on this phone, through a re
   assert.equal(oldOps[1], oldOps[0], 'under the same operation ID');
   // 0.1.8's phone kept {qid, text} and sent it under the ID p9-pending holds for that exact request. /next sends it
   // under that same ID, so one the daemon already took is replayed (the daemon's op ledger), not run twice.
-  // The daemon took that send (a picked model) before the update; the same words queued once more go as their own send.
-  const oldOp = crypto.randomUUID(), words = 'queued on the 0.1.8 phone', oldBody = JSON.stringify({ text: words, model: 'opus', when: 'queue' });
+  // The daemon took that send (a picked effort) before the update; the same words queued once more go as their own send.
+  const oldOp = crypto.randomUUID(), words = 'queued on the 0.1.8 phone', oldBody = JSON.stringify({ text: words, config: { effort: 'high' }, when: 'queue' });
   const took = await page.evaluate(async ([path, body, op, csrf]) => (await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-p9-csrf': csrf, 'x-p9-op': op }, body })).status,
     ['/chat/' + encodeURIComponent(id) + '/prompt', oldBody, oldOp, session.csrf]);
   assert.equal(took, 202);
@@ -2055,7 +2055,7 @@ test('a phone\'s /next keeps a message typed offline on this phone, through a re
   const seen = (res) => { if (/\/chat\/[^/]+\/prompt$/.test(res.url())) replayed.push(res.headers()['x-p9-replayed'] ?? ''); };
   page.on('response', seen);
   await page.evaluate(([k, entries, op, pk]) => { localStorage.setItem(k, JSON.stringify(entries)); localStorage.setItem('p9-pending', JSON.stringify({ [pk]: { id: op } })); },
-    [key, [{ qid: crypto.randomUUID(), text: words, model: 'opus' }, { qid: crypto.randomUUID(), text: words, model: 'opus' }], oldOp, '/chat/' + encodeURIComponent(id) + '/prompt\n' + oldBody]);
+    [key, [{ qid: crypto.randomUUID(), text: words, config: { effort: 'high' } }, { qid: crypto.randomUUID(), text: words, config: { effort: 'high' } }], oldOp, '/chat/' + encodeURIComponent(id) + '/prompt\n' + oldBody]);
   await page.reload();
   await page.waitForFunction((k) => !localStorage.getItem(k), key, { timeout: 30000 });
   assert.equal(ops[0], oldOp, 'the first goes under the 0.1.8 operation ID');
