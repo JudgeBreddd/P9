@@ -82,21 +82,25 @@ export function Asks() {
   </>
 }
 
-// Who may start workers (the daemon's GET and POST /delegation; a phone's straight to them). Worker rows are gone: a
-// worker starts on what its parent names, else New chats start in.
-const delegation = (start?: string): Promise<any> => (p9()?.chat ? p9().chat("delegation", start ? { start } : {}) : phoneRequest(start ? "POST" : "GET", "/delegation", start ? { start } : undefined))
+// Who may start workers and Workers per chat (the daemon's GET and POST /delegation; a phone's straight to them). Worker
+// rows are gone: a worker starts on what its parent names, else New chats start in. A daemon with no cap yet shows no cap pick.
+const delegation = (body?: { start?: string, cap?: number }): Promise<any> => (p9()?.chat ? p9().chat("delegation", body ?? {}) : phoneRequest(body ? "POST" : "GET", "/delegation", body))
+const CAPS = Array.from({ length: 20 }, (_, i) => [String(i + 1), String(i + 1)] as [string, string])
 export function Workers() {
-  const [start, setStart] = React.useState<string | null>(null)
+  const [set, setSet] = React.useState<{ start: string, cap?: number } | null>(null)
   const [note, setNote] = React.useState("")
-  React.useEffect(() => { delegation().then((r: any) => { if (r?.status === 200) setStart(r.body.start); else setNote(CHATS.failed) }, () => setNote(CHATS.failed)) }, [])
-  const change = async (v: string) => {
-    const r = await delegation(v).catch(() => null)
-    if (r?.status === 200) { setStart(r.body.start); setNote("") } else setNote(CHATS.notSaved)
+  React.useEffect(() => { delegation().then((r: any) => { if (r?.status === 200) setSet(r.body); else setNote(CHATS.failed) }, () => setNote(CHATS.failed)) }, [])
+  const change = async (body: { start?: string, cap?: number }) => {
+    const r = await delegation(body).catch(() => null)
+    if (r?.status === 200) { setSet(r.body); setNote("") } else setNote(CHATS.notSaved)
   }
   return <div data-slot="settings-workers" className="flex flex-col">
     <Row title="Who may start workers" note={DELEGATION.who}>
-      <Pick label="Who may start workers" value={start ?? "ask"} choices={DELEGATION.starts as [string, string][]} off={start === null} change={change} />
+      <Pick label="Who may start workers" value={set?.start ?? "ask"} choices={DELEGATION.starts as [string, string][]} off={set === null} change={(start) => change({ start })} />
     </Row>
+    {set?.cap !== undefined && <Row title="Workers per chat" note={DELEGATION.cap}>
+      <Pick label="Workers per chat" value={String(set.cap)} choices={CAPS} off={false} change={(v) => change({ cap: Number(v) })} />
+    </Row>}
     {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
   </div>
 }

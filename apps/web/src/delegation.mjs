@@ -3,6 +3,7 @@
 export const DELEGATION = {
   who: "Off: agents cannot start workers. Ask me first: P9 asks you in the chat before a chat's first worker. Agent decides: no question beyond the mode's own.",
   starts: [['off', 'Off'], ['ask', 'Ask me first'], ['agent', 'Agent decides']],
+  cap: 'The most workers one chat runs at once. A worker past it is refused, and its chat is told why. Sprints keep their own limit.',
   notSaved: 'Not saved: P9 did not take it. Try again in a moment.',
 };
 export const SPRINTS = {
