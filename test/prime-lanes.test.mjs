@@ -25,8 +25,8 @@ test('Prime lanes: a worker that ends during Prime\'s turn reaches only the back
   assert.deepEqual((await p.tool('ledger')).workers[made.chat], { ...(await p.tool('ledger')).workers[made.chat], title: 'W1', open: true });
   const row = await laneRow(instance, p.conversation, gating.cursor);
   const lane = row.hit.data.lane;
-  assert.deepEqual(row.hit.data.events, ['[p9] W1 ended its turn: echo:hello'], 'the lane took the end line');
-  assert.match(row.hit.data.reply, /echo:\[p9\] W1 ended its turn: echo:hello/, 'the row carries what the lane said');
+  assert.deepEqual(row.hit.data.events, ['[p9] W1 ended its turn: goal sent'], 'the lane took the end line');
+  assert.match(row.hit.data.reply, /echo:\[p9\] W1 ended its turn: goal sent/, 'the row carries what the lane said');
   // Prime's turn is still running and gained nothing; its next turn gets nothing either.
   assert.equal((await rows(instance)).find((c) => c.id === p.conversation).state, 'turn');
   assert.deepEqual(await leaked(instance, p.conversation, gating.cursor), []);
@@ -40,7 +40,7 @@ test('Prime lanes: a worker that ends during Prime\'s turn reaches only the back
   assert.equal(taken.length, 1, 'the lane ran ' + taken.length + ' times');
   assert.ok(!(await rows(instance)).some((c) => c.id === lane), 'the lane is in the chat list');
   const line = (await p.tool('ledger')).workers[made.chat];
-  assert.equal(line.status, 'ended: echo:hello');
+  assert.equal(line.status, 'ended: goal sent');
   console.log('PASS Prime lanes: end line went to lane ' + lane + ' once; Prime got nothing; ledger: ' + JSON.stringify(line));
 });
 
@@ -112,7 +112,7 @@ test('Prime lanes: the back lane\'s turns are collapsed rows on Prime\'s chat; o
   await page.getByText(/^Back lane · W2 ended its turn/).first().waitFor({ timeout: 20000 });
   await shot('lanes-collapsed');
   await row.click();
-  await page.getByText(/echo:\[p9\] W1 ended its turn: echo:hello/).first().waitFor({ timeout: 10000 });
+  await page.getByText(/echo:\[p9\] W1 ended its turn: goal sent/).first().waitFor({ timeout: 10000 });
   await shot('lanes-opened');
   assert.deepEqual(errors, []);
   console.log('PASS Prime lanes rows: two collapsed back-lane rows on Prime; W1\'s opened to the lane\'s reply');
@@ -121,7 +121,9 @@ test('Prime lanes: the back lane\'s turns are collapsed rows on Prime\'s chat; o
 test('Prime lanes: Prime stopped, its lane still sends workers their next step; no late second lane turn; a worker cannot ask_chat its Prime; Prime\'s delete takes its lane', { timeout: 180000 }, async (t) => {
   const instance = await start(t, { P9_WAKE_AFTER_MS: '1500' });
   const p = await agent(t, instance, { prime: true });
-  const made = await p.tool('open_chat', { text: 'mcp', title: 'W3' });
+  // On Codex, which keeps no goal, its task is the bare word 'mcp' (a Claude worker's comes after its brief label).
+  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [{ agent: 'codex', model: '', effort: '' }] });
+  const made = await p.tool('open_chat', { text: 'mcp', title: 'W3', provider: 'codex' });
   const w = await connect(t, instance, made.chat);
   const first = await laneRow(instance, p.conversation, p.cursor);
   const lane = first.hit.data.lane;

@@ -58,7 +58,7 @@ export const MIN_FRAME_PX = 48;
 // window event 'p9:asks'), and its p9answer(askId, text) answers one as 'widget:<name>', only right after a
 // click or key in it. Any other card's p9answer is ignored and logged. Asks off in Settings: the card gets no Asks.
 export const askOf = (x) => ({ id: x.id, question: x.question, ...(x.recommended && { recommended: x.recommended }), ...(Array.isArray(x.options) && { options: x.options }),
-  ...(x.why && { why: x.why }), title: x.title ?? '', folder: x.folder ?? '', at: x.at, age: x.age });
+  ...(x.pick === 'some' && { pick: 'some', ticked: x.ticked ?? [] }), ...(x.why && { why: x.why }), title: x.title ?? '', folder: x.folder ?? '', at: x.at, age: x.age });
 const SLOW = 'This card has not drawn yet.';
 export function frameWithData(el, box, { page, title, html, dataId, bridge, view, onHeight, onKeep, fileId, openFile, asks }) {
   const note = el.querySelector('[data-k9-cardnote]');

@@ -32,11 +32,11 @@ test('Prime bar: a worker archived by Prime is ticked with its status kept, reop
   const [w1, w2] = await twoWorkers(instance, p);
   const ledger = (await p.tool('ledger')).workers;
   assert.equal(ledger[w1].open, false);
-  assert.equal(ledger[w1].status, 'ended: echo:hello', 'the archive replaced what happened');
+  assert.equal(ledger[w1].status, 'ended: goal sent', 'the archive replaced what happened');
   assert.equal(ledger[w2].open, true);
   const ticked = await until(instance, (e) => e.conversation === p.conversation && e.data?.sessionUpdate === 'plan' && e.data.entries.some((x) => x.status === 'completed'));
   const last = (await bars(instance, p.conversation)).at(-1);
-  assert.deepEqual(lines(last), [['completed', 'W1 — ended: echo:hello'], ['in_progress', 'W2 — ended: echo:hello']]);
+  assert.deepEqual(lines(last), [['completed', 'W1 — ended: goal sent'], ['in_progress', 'W2 — ended: goal sent']]);
   // A ledger write that changes no line (a choice) sends no bar; the bar is not use (Prime's row keeps its time).
   const used = (await rows(instance)).find((c) => c.id === p.conversation).used, count = (await bars(instance, p.conversation)).length;
   await p.tool('ledger', { choice: 'blue for W2' });
@@ -84,8 +84,8 @@ test('Prime bar: the goal bar on Prime\'s chat shows one open and one ticked wor
   const bar = page.getByText('Plan 1/2').first();
   await bar.waitFor({ timeout: 20000 });
   await bar.click();
-  await page.getByText('W1 — ended: echo:hello').first().waitFor({ timeout: 10000 });
-  await page.getByText('W2 — ended: echo:hello').first().waitFor({ timeout: 10000 });
+  await page.getByText('W1 — ended: goal sent').first().waitFor({ timeout: 10000 });
+  await page.getByText('W2 — ended: goal sent').first().waitFor({ timeout: 10000 });
   await shot('bar-one-ticked');
   assert.deepEqual(errors, []);
   console.log('PASS Prime bar shot: Plan 1/2, W1 ticked, W2 open');

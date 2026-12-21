@@ -3,7 +3,11 @@
 // answer is that project's one permissions list, a new answer replacing the old.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { start, call, agent, until, events, rows } from './delegate-helpers.mjs';
+import { start, call, agent, until, events, rows, pause } from './delegate-helpers.mjs';
+
+const BRIEF = 'Your brief. Read it and reply only "ok": your goal follows at once as /goal, and you start work then.\n\n';
+// The worker's /goal turn ended: its agent answered the goal.
+const aimed = (instance, id) => until(instance, (e) => e.conversation === id && e.data?.content?.text === 'goal sent');
 
 const said = async (instance, id) => (await events(instance, id)).filter((e) => e.type === 'user').map((e) => e.data.text);
 const open = async (instance, p, args) => {
@@ -14,20 +18,37 @@ const open = async (instance, p, args) => {
   return made.chat;
 };
 
-test('Prime brief: a worker starts with /goal, then its brief; archive sends /goal clear first', { timeout: 180000 }, async (t) => {
+test('Prime brief: a Claude worker gets its brief, then its /goal alone; archive sends /goal clear first', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   const p = await agent(t, instance, { prime: true });
   const w1 = await open(instance, p, { text: 'hello', title: 'W1', goal: 'Build the thing' });
-  assert.deepEqual((await said(instance, w1)).slice(0, 2), ['/goal Build the thing', 'hello'], 'the /goal goes alone, first');
+  await aimed(instance, w1);
+  assert.deepEqual((await said(instance, w1)).slice(0, 2), [BRIEF + 'hello', '/goal Build the thing'], 'the brief first, then the /goal alone');
   assert.equal((await rows(instance)).find((c) => c.id === w1).goal?.status, 'active', 'the worker keeps the goal');
-  // No goal given: the brief's first line is the goal.
+  // No goal given: the item is the goal, else the brief's first line.
   const w2 = await open(instance, p, { text: '\nShip the docs\nmore detail', title: 'W2' });
-  assert.equal((await said(instance, w2))[0], '/goal Ship the docs');
+  await aimed(instance, w2);
+  assert.equal((await said(instance, w2))[1], '/goal Ship the docs');
+  const w4 = await open(instance, p, { text: '# Task\nwrite it', title: 'W4', item: 'Fix the login', done_means: 'it logs in', checks: ['log in'] });
+  await aimed(instance, w4);
+  assert.equal((await said(instance, w4))[1], '/goal Fix the login');
+  // A Codex worker keeps no goal: it gets the brief alone.
+  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [...Array(3).fill({ agent: 'claude', model: '', effort: '' }), { agent: 'codex', model: '', effort: '' }] }); // W1, W2 and W4 hold the first three
+  const cx = await open(instance, p, { text: 'hello', title: 'CX', provider: 'codex' });
+  assert.deepEqual(await said(instance, cx), ['hello'], 'no /goal for an agent that keeps none');
+  await pause(4000); // past the end hold, so W1's last end has reached the back lane
+  const before = (await p.tool('ledger')).workers[w1].status;
   const done = await p.tool('archive_chat', { chat: w1 });
   assert.deepEqual(done, { chat: w1, action: 'archived' });
   const w1Said = await said(instance, w1);
   assert.equal(w1Said.at(-1), '/goal clear', 'the goal is cleared before the archive');
-  assert.ok((await events(instance, w1)).some((e) => e.data?.content?.text === 'goal sent'), 'the agent took the clear');
+  assert.ok((await events(instance, w1)).filter((e) => e.data?.content?.text === 'goal sent').length === 2, 'the agent took the clear');
+  // The /goal clear turn's end is not sent on to the back lane of a worker already archived.
+  const after = (await call(instance, '/chat/events?after=0')).body.cursor;
+  await pause(5000);
+  const later = (await call(instance, `/chat/events?after=${after}`)).body.events;
+  assert.ok(!later.some((e) => e.conversation === p.conversation && e.type === 'lane'), JSON.stringify(later.map((e) => [e.conversation, e.type])));
+  assert.equal((await p.tool('ledger')).workers[w1].status, before, 'W1\'s line keeps its status');
   // A plain parent's worker gets no /goal.
   await call(instance, '/file-protection', 'POST', { on: false });
   const plain = await agent(t, instance);
@@ -61,6 +82,8 @@ test('Prime brief: the hands-off Ask goes once per worker, and a second answer r
   const second = await p.tool('hands_off', { chat: w2, options: ['Run tests', 'Edit files'], ticked: ['Run tests'] });
   assert.ok(second.askId, JSON.stringify(second));
   assert.deepEqual(second.perms, ['Run tests', 'Push branches'], 'the list so far comes back with the Ask');
+  const shown = (await call(instance, '/asks?chat=' + p.conversation)).body.asks.find((a) => a.id === second.askId);
+  assert.deepEqual([shown.options, shown.ticked], [['Run tests', 'Push branches', 'Edit files'], ['Run tests', 'Push branches']], 'the list so far is offered again, ticked');
   assert.ok((await call(instance, `/asks/${second.askId}/answer`, 'POST', { text: 'Edit files', via: 'list' })).status < 300);
   assert.deepEqual((await p.tool('hands_off', { chat: w2 })).perms, ['Edit files']);
   assert.deepEqual((await p.tool('hands_off', { chat: w1 })).perms, ['Edit files'], 'one list per project');
