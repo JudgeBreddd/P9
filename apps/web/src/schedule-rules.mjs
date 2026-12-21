@@ -12,7 +12,8 @@ export const schedMeta = (x, chatId) => [x.paused ? 'Paused' : x.everyMinutes ? 
   x.by === 'agent' && 'set by its agent', x.start ? 'a new chat each time' : x.chat !== chatId && 'to another chat'].filter(Boolean).join(' · ');
 // The form's check and the body it saves. x: the schedule being edited (null: a new one); at: the datetime-local value.
 // A repeat edited from once (or back) is a new one: the daemon keeps a schedule's every unless told, so it is said here.
-// start (O487): the new chat each run makes ({ provider, mode? }; no mode: New chats start in), or null: sent into this chat.
+// start: the new chat each run makes ({ provider, mode? }; no mode: New chats start in), or null: sent into this chat.
+/** @param {{ x: any, text: string, repeat: boolean, every: string, at: string, start?: { provider: string, mode?: string } | null }} a */
 export function schedBody({ x, text, repeat, every, at, start = null }) {
   text = text.trim(); const n = Number(every), t = new Date(at), was = !!x?.everyMinutes;
   const no = !text ? 'Write the prompt it sends.' : repeat ? (!Number.isInteger(n) || n < 1 || n > EVERY_MAX ? `Every: whole minutes, 1 to ${EVERY_MAX}.` : null)

@@ -313,7 +313,7 @@ test('pause_schedule: the agent lists the person\'s schedule on its chat and pau
   console.log('PASS pause_schedule: the person\'s schedule was listed and paused by the agent, not removed or changed');
 });
 
-// O487: a schedule set with start makes a new, ordinary chat at each run and sends the prompt there as the person's own,
+// A schedule set with start makes a new, ordinary chat at each run and sends the prompt there as the person's own,
 // in the mode picked for it, or with none picked in Settings > New chats start in. A start the agent cannot run is refused.
 test('O487: a scheduled prompt with start runs in a new chat, in the mode picked, else New chats start in', { timeout: 120000 }, async (t) => {
   const instance = await start(t);

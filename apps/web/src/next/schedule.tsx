@@ -97,7 +97,7 @@ export default function ScheduleDialog({ chatId, start, calls, close, editing }:
   const [repeat, setRepeat] = React.useState(false)
   const [at, setAt] = React.useState(() => local(Date.now() + 3600000))
   const [every, setEvery] = React.useState("60")
-  // O487: a new chat each run, on this agent, in this mode ("": the agent's New chats start in, read when it runs).
+  // A new chat each run, on this agent, in this mode ("": the agent's New chats start in, read when it runs).
   const agents = calls.startable(), first = () => agents.find((a) => a.id === localStorage.getItem("p9-agent-last"))?.id ?? agents[0]?.id ?? ""
   const [fresh, setFresh] = React.useState(false)
   const [agent, setAgent] = React.useState(first)

@@ -1650,7 +1650,7 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
   await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
   await dlg.waitFor({ state: 'detached' });
   assert.deepEqual((await calls('saveSchedule')).at(-1), { id: A, schedule: { text: 'Ping', every: 30 } });
-  // O487: A new chat each time carries start, the agent and the mode picked; Your default leaves the mode out.
+  // A new chat each time carries start, the agent and the mode picked; Your default leaves the mode out.
   await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
   await dlg.locator('textarea[name="text"]').fill('Nightly check');
   await dlg.getByRole('button', { name: 'Repeat' }).click();

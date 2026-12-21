@@ -1139,7 +1139,7 @@ export function createDelegate({ chat, allowed, usage }) {
     const sent = await chat.prompt(s.owner, { text: '[P9: your scheduled prompt ' + s.id + ' (list_schedules). It is not a message from the user.]\n\n' + s.text, when: 'queue' }, undefined, 'p9').finally(() => place?.release());
     return sent.status === 202 || sent.status === 200 ? { sent: sent.when === 'pause' ? 'kept for the sprint\'s resume' : true } : { error: sent.error ?? 'refused' };
   } }) : null;
-  // O487: a schedule with start makes a new chat at each run, as New chat does: same project, the agent's saved Default model
+  // A schedule with start makes a new chat at each run, as New chat does: same project, the agent's saved Default model
   // and effort (lists' mark), the mode picked for it or else Settings > New chats start in; the prompt goes as the person's own.
   async function startRun(s) {
     const st = JSON.parse(s.start), project = chat.info(s.chat)?.project, names = chat.modeNames(st.provider);
