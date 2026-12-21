@@ -16,6 +16,8 @@ const call = (instance, route, method = 'GET', body) => http({ socketPath: insta
   headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
   .then((result) => ({ ...result, body: result.text ? JSON.parse(result.text) : null }));
 const g = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8' }).trim();
+// The lead row the start tests use (one model name for the file's count, test/model-literals.test.mjs).
+const LEAD = { key: 'lead', provider: 'claude', model: 'opus', effort: 'high' };
 const rows = async (instance) => (await call(instance, '/chat')).body.conversations;
 const events = async (instance, id) => (await call(instance, '/chat/events?after=0&only=' + id)).body.events;
 // The agent's reply to "config": its model and settings, as the fake agent reports them.
@@ -90,8 +92,7 @@ test('Start sprint: one press makes every chat on exactly its row (lead included
     const got = await call(instance, '/projects/' + project + '/sprint-file', 'POST', { lead: sprint, name, text, hash: file?.hash ?? '' });
     assert.equal(got.status, 200, name + ' ' + JSON.stringify(got.body));
   };
-  const lead = { key: 'lead', provider: 'claude', model: 'opus', effort: 'high' };
-  const review = { key: 'review', provider: 'claude', model: 'haiku', effort: 'low' };
+  const lead = LEAD, review = { key: 'review', provider: 'claude', model: 'haiku', effort: 'low' };
   const w1 = { key: 'w1', provider: 'codex', model: 'haiku', effort: 'medium' };
   const w2 = { key: 'w2', provider: 'claude', model: 'default', effort: 'low' };
   const roles = (list, folder = 'repo') => JSON.stringify({ folder, roles: list });
@@ -281,14 +282,11 @@ test('Start sprint: one press makes every chat on exactly its row (lead included
   await call(instance, `/chat/${a.conversation}/answer`, 'POST', { request: asked.hit.data.request, answer: { optionId: 'reject' } });
   assert.equal((await pending).error, 'not-allowed');
   assert.equal((await rows(instance)).length, n3, 'a rejected start made a chat');
-  // The lead takes a place under Workers per chat from before the user is asked: with one place left, a second start at
-  // the same time is refused.
+  // (The lead's place held while the user is asked: its own test below, at a guard of 1.)
   const s4 = await a.tool('new_sprint', { title: 'S4' });
   fs.writeFileSync(path.join(s4.folder, 'roles.json'), roles([lead])); fs.writeFileSync(path.join(s4.folder, 'roles/lead.work.md'), 'config');
-  await call(instance, '/delegation', 'POST', { start: 'ask', max: 1, workers: [] });
   pending = a.tool('start_sprint', { sprint: made.sprint });
   asked = await until(instance, (e) => e.conversation === a.conversation && e.type === 'approval', asked.cursor);
-  assert.equal((await a.tool('start_sprint', { sprint: s4.sprint })).error, 'too-many-chats', 'two starts at once took the last place together');
   await call(instance, `/chat/${a.conversation}/answer`, 'POST', { request: asked.hit.data.request, answer: { optionId: 'allow' } });
   const byTool = await pending;
   assert.equal(byTool.error, undefined, JSON.stringify(byTool));
@@ -320,14 +318,6 @@ test('Start sprint: one press makes every chat on exactly its row (lead included
   await call(instance, `/chat/${a.conversation}/answer`, 'POST', { request: asked.hit.data.request, answer: { optionId: 'reject' } });
   assert.equal((await pending).error, 'not-allowed');
   assert.equal((await rows(instance)).length, n4, 'a start the user said no to made a chat');
-  // Workers per chat lowered while the user is asked (one child running, 2 -> 1): Allow makes nothing.
-  await call(instance, '/delegation', 'POST', { start: 'ask', max: 2, workers: [] });
-  pending = a.tool('start_sprint', { sprint: s4.sprint });
-  asked = await until(instance, (e) => e.conversation === a.conversation && e.type === 'approval', asked.cursor);
-  await call(instance, '/delegation', 'POST', { start: 'ask', max: 1, workers: [] });
-  await call(instance, `/chat/${a.conversation}/answer`, 'POST', { request: asked.hit.data.request, answer: { optionId: 'allow' } });
-  assert.equal((await pending).error, 'too-many-chats', 'a limit lowered while the user was asked still made the lead');
-  assert.equal((await rows(instance)).length, n4);
   // O225: Off turned on while the user is asked does not undo the yes: Allow starts the sprint.
   await call(instance, '/delegation', 'POST', { start: 'ask', max: 5, workers: [] });
   pending = a.tool('start_sprint', { sprint: s4.sprint });
@@ -354,6 +344,30 @@ test('Start sprint: one press makes every chat on exactly its row (lead included
   const out = await agent(t, instance, undefined);
   assert.equal((await out.tool('start_sprint', { sprint: s2.sprint })).error, 'unknown-sprint');
   console.log('PASS Start sprint: refusals by role and field with no chat, every chat on its row (lead, review, codex and claude workers), press again keeps all, halfway then rest, an undelivered first message sent on the next press, claude row never on a profile, record ' + plan.slice(0, 12) + ', start_sprint asked with its place held, Off and a lower limit after the ask, 3 levels');
+});
+
+test('Start sprint: an agent\'s start_sprint holds its lead\'s place while the user is asked: at the guard, a second start at the same time is too-many-chats', { timeout: 120000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake], env: { P9_MAX_CHILDREN: '1' } }));
+  const repo = path.join(instance.workspace, 'repo');
+  fs.mkdirSync(repo); g(repo, 'init', '-q', '-b', 'main'); fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n'); g(repo, 'add', 'a.txt'); g(repo, 'commit', '-qm', 'a');
+  const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
+  const a = await agent(t, instance, project);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const sprints = [];
+  for (const title of ['S1', 'S2']) {
+    const s = await a.tool('new_sprint', { title });
+    fs.writeFileSync(path.join(s.folder, 'roles.json'), JSON.stringify({ folder: 'repo', roles: [LEAD] }));
+    fs.writeFileSync(path.join(s.folder, 'roles/lead.work.md'), 'config');
+    sprints.push(s.sprint);
+  }
+  const n = (await rows(instance)).length;
+  const pending = a.tool('start_sprint', { sprint: sprints[0] });
+  const asked = await until(instance, (e) => e.conversation === a.conversation && e.type === 'approval', a.cursor);
+  assert.equal((await a.tool('start_sprint', { sprint: sprints[1] })).error, 'too-many-chats', 'two starts at once took the last place together');
+  await call(instance, `/chat/${a.conversation}/answer`, 'POST', { request: asked.hit.data.request, answer: { optionId: 'reject' } });
+  assert.equal((await pending).error, 'not-allowed');
+  assert.equal((await rows(instance)).length, n, 'a refused or rejected start made a chat');
+  console.log('PASS Start sprint: the asked start held the one place; the second was too-many-chats');
 });
 
 test('Sprint roles: a worker the lead opens for a role starts on its roles.json row and is named for it, whatever Settings > Delegation says; a value the row does not start is refused by field', { timeout: 180000 }, async (t) => {
@@ -451,9 +465,9 @@ test('Sprint roles: a worker the lead opens for a role starts on its roles.json 
   console.log('PASS Sprint roles: phone and window started on their roles.json row (haiku/low) under Delegation rows of opus/high, named for the role; opus and high for window were refused by field with nothing made; no key, a key with no row, a bad row, a broken and a missing roles.json were refused with nothing made and no place taken; a plain chat\'s worker took its Delegation row');
 });
 
-// O174: a sprint's chats are not Delegation's. Off, Workers per chat and the Delegation rows do not apply to Start sprint
+// A sprint's chats are not Delegation's. Off and the Delegation rows do not apply to Start sprint
 // or to a sprint lead's workers (only the runaway guards do); a plain chat's workers keep all three.
-test('Sprint O174: Start and a sprint lead\'s workers go ahead under Delegation Off and past Workers per chat, on their role rows; a plain chat beside it keeps Off, its limit and its rows', { timeout: 180000 }, async (t) => {
+test('Sprint O174: Start and a sprint lead\'s workers go ahead under Delegation Off, on their role rows; a plain chat beside it keeps Off and its rows', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
   await call(instance, '/file-protection', 'POST', { on: false });
@@ -475,35 +489,33 @@ test('Sprint O174: Start and a sprint lead\'s workers go ahead under Delegation 
   const w1 = await L.tool('open_chat', { text: 'config', key: 'w1' });
   assert.equal(w1.error, undefined, 'Off refused the sprint lead\'s worker: ' + JSON.stringify(w1));
   assert.match(await config(instance, w1.chat), /^config:model=haiku,effort=low,/);
-  // Workers per chat 1 on an opus/high row: the lead (review and w1 already running) still opens w2 on its own row.
+  // Delegation's row 1 on opus/high: the lead still opens w2 on its own role row.
   const opus = { agent: 'claude', model: 'opus', effort: 'high' };
   assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent', max: 1, workers: [opus] })).status, 200);
   const w2 = await L.tool('open_chat', { text: 'config', key: 'w2' });
-  assert.equal(w2.error, undefined, 'Workers per chat refused the sprint lead\'s worker: ' + JSON.stringify(w2));
+  assert.equal(w2.error, undefined, 'Delegation refused the sprint lead\'s worker: ' + JSON.stringify(w2));
   assert.match(await config(instance, w2.chat), /^config:model=haiku,effort=low,/, 'the sprint\'s worker took a Delegation row');
-  // A plain chat beside it: its worker takes Delegation's row; a second one is over its Workers per chat.
+  // A plain chat beside it: its worker takes Delegation's row.
   await call(instance, `/chat/${first}/prompt`, 'POST', { text: 'mcp' });
   const P = await attach(t, instance, first);
   const d1 = await P.tool('open_chat', { text: 'config' });
   assert.equal(d1.error, undefined, JSON.stringify(d1));
   assert.match(await config(instance, d1.chat), /^config:model=opus,effort=high,/, 'the plain chat\'s worker did not take its Delegation row');
-  const d2 = await P.tool('open_chat', { text: 'config' });
-  assert.equal(d2.error, 'too-many-chats', 'a plain chat passed Workers per chat: ' + JSON.stringify(d2));
   // Off again: the plain chat is refused, the sprint lead is not.
   assert.equal((await P.tool('stop_chat', { chat: d1.chat, close: true })).error, undefined);
   assert.equal((await call(instance, '/delegation', 'POST', { start: 'off', max: 1, workers: [opus] })).status, 200);
   assert.equal((await P.tool('open_chat', { text: 'config' })).error, 'delegate-off');
   const w3 = await L.tool('open_chat', { text: 'config', key: 'w3' });
   assert.equal(w3.error, undefined, 'Off refused the sprint lead\'s worker: ' + JSON.stringify(w3));
-  console.log('PASS Sprint O174: Start and w1 under Off, w2 past Workers per chat 1, all on haiku/low; the plain chat took opus/high, its second worker was too-many-chats and Off refused it; w3 opened under Off');
+  console.log('PASS Sprint O174: Start and w1 under Off, w2 on its role row, all on haiku/low; the plain chat took opus/high and Off refused it; w3 opened under Off');
 });
 
 // O174 FIX1: a sprint lead is a chat with a Start record, which only Start writes (the user's press, or the user's yes to
 // an agent's start_sprint). A roles.json is a file an agent can write: set_rules makes the chat's own sprint folder and
 // sprint_setup_save writes the file there, asking nobody. A plain chat, and a worker, that write their own are still
-// Delegation's: Off refuses them, Workers per chat counts them. The file only tightens: workers from its rows.
-test('Sprint O174 FIX1: a plain chat or a worker that writes its own roles.json is not a sprint lead: Off and Workers per chat still refuse it', { timeout: 180000 }, async (t) => {
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+// Delegation's: Off refuses them, and they get the plain cap, not a sprint's. The file only tightens: workers from its rows.
+test('Sprint O174 FIX1: a plain chat or a worker that writes its own roles.json is not a sprint lead: Off still refuses it and its cap is the plain one', { timeout: 180000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake], env: { P9_MAX_CHILDREN: '1' } }));
   await call(instance, '/file-protection', 'POST', { on: false });
   const first = (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
   await call(instance, `/chat/${first}/prompt`, 'POST', { text: 'config' });
@@ -527,8 +539,8 @@ test('Sprint O174 FIX1: a plain chat or a worker that writes its own roles.json 
   const d1 = await P.tool('open_chat', { text: 'mcp', key: 'w1' });
   assert.equal(d1.error, undefined, JSON.stringify(d1));
   const d2 = await P.tool('open_chat', { text: 'config', key: 'w2' });
-  assert.equal(d2.error, 'too-many-chats', 'a plain chat\'s own roles.json took it past Workers per chat: ' + JSON.stringify(d2));
-  assert.match(d2.detail, /Settings > Delegation/);
+  assert.equal(d2.error, 'too-many-chats', 'a plain chat\'s own roles.json took it past the cap: ' + JSON.stringify(d2));
+  assert.doesNotMatch(d2.detail, /sprint chat/, 'a plain chat got the sprint\'s refusal');
   // A worker that writes its own: the same.
   const W = await attach(t, instance, d1.chat);
   await promote(W);
@@ -539,8 +551,8 @@ test('Sprint O174 FIX1: a plain chat or a worker that writes its own roles.json 
   const k1 = await W.tool('open_chat', { text: 'config', key: 'w1' });
   assert.equal(k1.error, undefined, JSON.stringify(k1));
   const k2 = await W.tool('open_chat', { text: 'config', key: 'w2' });
-  assert.equal(k2.error, 'too-many-chats', 'a worker\'s own roles.json took it past Workers per chat: ' + JSON.stringify(k2));
-  console.log('PASS Sprint O174 FIX1: own roles.json, plain chat and worker: Off refused, Workers per chat refused the second, no key role-refused');
+  assert.equal(k2.error, 'too-many-chats', 'a worker\'s own roles.json took it past the cap: ' + JSON.stringify(k2));
+  console.log('PASS Sprint O174 FIX1: own roles.json, plain chat and worker: Off refused, the cap refused the second, no key role-refused');
 });
 
 // O174 FIX1: what a sprint lead skips is Delegation; the runaway guards still hold on that path: 20 running workers
@@ -554,7 +566,7 @@ test('Sprint O174 FIX1: a sprint lead past Delegation still stops at 20 running 
   await config(instance, first);
   const row = (key) => ({ key, provider: 'claude', model: 'haiku', effort: 'low' });
   const opus = { agent: 'claude', model: 'opus', effort: 'high' };
-  // 20 running: the press makes 19 under the lead (Off, Workers per chat 1: neither applies to the sprint).
+  // 20 running: the press makes 19 under the lead (Off does not apply to the sprint).
   const s = (await call(instance, '/projects/' + project + '/sprints', 'POST', { title: 'Wide' })).body;
   const write = (name, body) => fs.writeFileSync(path.join(s.folder, name), body);
   const keys = Array.from({ length: 19 }, (_, i) => 'x' + i);
@@ -659,9 +671,9 @@ test('O137 FIX1: under Unrestricted a role whose first message failed is sent on
 
 // O207: a chat running outside Start (its sprint folder made by its first open_chat) is adopted by Start: the press keeps
 // the running chat as the lead and a keyed worker as its role, sends neither its work again, and from then on the
-// sprint's cap applies, so a stopped worker starts again past Workers per chat. A lead row on another agent than the
+// sprint's cap applies. A lead row on another agent than the
 // running chat is refused by name before anything is recorded (its mode ceiling is read on the lead's own agent).
-test('Sprint O207: Start (the press, or the lead\'s own start_sprint on the user\'s yes) adopts a running chat as the sprint lead: nothing made or sent again, a stopped worker starts past Workers per chat; a lead row on another agent is refused', { timeout: 180000 }, async (t) => {
+test('Sprint O207: Start (the press, or the lead\'s own start_sprint on the user\'s yes) adopts a running chat as the sprint lead: nothing made or sent again, a stopped worker starts again; a lead row on another agent is refused', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const project = (await call(instance, '/projects', 'POST', { name: 'Adopt', work: { kind: 'new', parent: '', name: 'adopt' } })).body.project.id;
   await call(instance, '/file-protection', 'POST', { on: false });
@@ -680,9 +692,6 @@ test('Sprint O207: Start (the press, or the lead\'s own start_sprint on the user
   // Stopped (close archives it; the documented way back first), as a worker is after a restart too.
   assert.equal((await a.tool('stop_chat', { chat: w1, close: true })).error, undefined);
   assert.equal((await a.tool('archive_chat', { chat: w1, archived: false })).action, 'unarchived');
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 2, workers: [] });
-  // Before: two idle workers hold both places, so the stopped one is refused (the row's finding).
-  assert.equal((await a.tool('send_chat', { chat: w1, text: 'config' })).error, 'too-many-chats');
   const listed = async () => (await call(instance, '/projects/' + project)).body.project.sprints.find((s) => s.lead === a.conversation);
   const before = await listed();
   assert.deepEqual([before?.prep, before?.started ?? null], [false, null], JSON.stringify(before));

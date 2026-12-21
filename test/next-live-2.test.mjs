@@ -6757,8 +6757,10 @@ test('/next: Settings → General has Delegation and Sprints: each worker\'s pro
   // A pick's menu: its choices, or one chosen by its name.
   const options = async name => { await page.getByRole('menu').waitFor({ state: 'detached' }); await pick(name).click(); await page.getByRole('menuitemradio').first().waitFor(); const all = await page.getByRole('menuitemradio').allTextContents(); await page.keyboard.press('Escape'); await page.getByRole('menu').waitFor({ state: 'detached' }); return all; };
   const choose = async (name, item) => { await page.getByRole('menu').waitFor({ state: 'detached' }); await pick(name).click(); await page.getByRole('menuitemradio', { name: item, exact: true }).click(); };
-  // Read from the daemon: Ask me first, 2 workers; Worker 2's saved model is still shown though Codex lists none yet.
-  await settled('Who may start workers', 'ask'); await settled('Workers per chat', '2');
+  // Read from the daemon: Ask me first, 2 rows set and one empty row after them (no Workers per chat: Prime); Worker 2's
+  // saved model is still shown though Codex lists none yet.
+  await settled('Who may start workers', 'ask'); await settled('Worker 3 agent', '');
+  assert.equal(await pick('Workers per chat').count(), 0); assert.equal(await pick('Worker 4 agent').count(), 0);
   await settled('Worker 1 agent', ''); await settled('Worker 2 model', 'old');
   assert.deepEqual(await options('Worker 1 agent'), ['The parent chat\'s', 'Claude', 'Codex', 'Cloud']);
   assert.equal(await pick('Worker 1 model').count(), 0, 'no model until a provider is picked');
@@ -6776,23 +6778,23 @@ test('/next: Settings → General has Delegation and Sprints: each worker\'s pro
   await choose('Worker 1 agent', 'Cloud');
   await settled('Worker 1 model', 'm1'); await settled('Worker 1 effort', '');
   assert.deepEqual(await options('Worker 1 model'), ['Not set', 'm1', 'm2']);
-  // More workers: one more row, unset; who may start them.
-  await choose('Workers per chat', '3'); await settled('Worker 3 agent', '');
+  // The empty row set: one more empty row after it; who may start them.
+  await choose('Worker 3 agent', 'Codex'); await settled('Worker 3 agent', 'codex'); await settled('Worker 4 agent', '');
   await choose('Who may start workers', 'Agent decides'); await settled('Who may start workers', 'agent');
   // A refusal keeps what P9 has and says so.
   await page.evaluate(() => { window.refuse = true; });
-  await choose('Workers per chat', '1');
+  await choose('Worker 3 agent', 'The parent chat\'s');
   await g.getByText('Not saved: P9 did not take it. Try again in a moment.').waitFor();
-  await settled('Workers per chat', '3');
-  const blank = { agent: '', model: '', effort: '' }, cloud = { agent: 'profile:cloud', model: 'm1', effort: '' }, codex = { agent: 'codex', model: 'old', effort: '' };
+  await settled('Worker 3 agent', 'codex');
+  const third = { agent: 'codex', model: '', effort: '' }, cloud = { agent: 'profile:cloud', model: 'm1', effort: '' }, codex = { agent: 'codex', model: 'old', effort: '' };
   assert.deepEqual(await page.evaluate(() => window.calls), [
     { start: 'ask', max: 2, workers: [{ agent: 'claude', model: '', effort: '' }, codex] },
     { start: 'ask', max: 2, workers: [{ agent: 'claude', model: 'quick', effort: '' }, codex] },
     { start: 'ask', max: 2, workers: [{ agent: 'claude', model: 'quick', effort: 'low' }, codex] },
     { start: 'ask', max: 2, workers: [cloud, codex] },
-    { start: 'ask', max: 3, workers: [cloud, codex, blank] },
-    { start: 'agent', max: 3, workers: [cloud, codex, blank] },
-    { start: 'agent', max: 1, workers: [cloud] },
+    { start: 'ask', max: 3, workers: [cloud, codex, third] },
+    { start: 'agent', max: 3, workers: [cloud, codex, third] },
+    { start: 'agent', max: 2, workers: [cloud, codex] },
   ]);
   assert.deepEqual(errors, []);
 });

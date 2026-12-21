@@ -221,8 +221,8 @@ export function setupRoutes(outer) {
     outer.ledger.db.prepare("INSERT INTO prefs (key, value) VALUES ('telemetry-tab', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(body.show ? 'on' : 'off');
     return c.json({ show: outer.telemetryTab() });
   });
-  // Settings > Delegation, on the desktop and a paired phone: who may start workers, how many workers a chat may run, and
-  // what each one runs on.
+  // Settings > Delegation, on the desktop and a paired phone: who may start workers and what each one runs on
+  // (max: how many rows are set).
   outer.api.get('/delegation', (c) => c.json(outer.chat.delegation()));
   outer.api.post('/delegation', async (c) => {
     const body = await outer.json(c), str = (x) => typeof x === 'string' && x.length <= 200;

@@ -283,15 +283,17 @@ test('a phone\'s Settings shows only General, with what a phone can use (Delegat
   await shot(page, 'phone-next-settings');
   // Delegation: read from the daemon and saved to it from the phone. No Pets: a phone keeps none.
   const deleg = win.locator('[data-slot="settings-delegation"]');
-  const perChat = deleg.getByRole('button', { name: 'Workers per chat' });
-  await page.waitForFunction(() => document.querySelector('[data-slot="settings-delegation"] [aria-label="Workers per chat"]')?.hasAttribute('disabled') === false, null, { timeout: 10000 });
-  await perChat.scrollIntoViewIfNeeded();
+  const who = deleg.getByRole('button', { name: 'Who may start workers' });
+  await page.waitForFunction(() => document.querySelector('[data-slot="settings-delegation"] [aria-label="Who may start workers"]')?.hasAttribute('disabled') === false, null, { timeout: 10000 });
+  await who.scrollIntoViewIfNeeded();
   await shot(page, 'phone-next-settings-delegation');
-  await perChat.click();
-  await page.getByRole('menuitemradio', { name: '3', exact: true }).click();
-  await page.waitForFunction(() => document.querySelector('[data-slot="settings-delegation"] [aria-label="Workers per chat"]')?.getAttribute('data-value') === '3', null, { timeout: 10000 });
-  assert.equal((await server.desk('/delegation')).body.max, 3, 'the phone\'s change reached the daemon');
-  assert.equal(await deleg.getByText('Worker 3', { exact: true }).count(), 1);
+  await who.click();
+  await page.getByRole('menuitemradio', { name: 'Agent decides', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="settings-delegation"] [aria-label="Who may start workers"]')?.getAttribute('data-value') === 'agent', null, { timeout: 10000 });
+  assert.equal((await server.desk('/delegation')).body.start, 'agent', 'the phone\'s change reached the daemon');
+  // No Workers per chat (Prime): no row set yet, so one empty row to set.
+  assert.equal(await deleg.getByRole('button', { name: 'Workers per chat' }).count(), 0);
+  assert.deepEqual([await deleg.getByText('Worker 1', { exact: true }).count(), await deleg.getByText('Worker 2', { exact: true }).count()], [1, 0]);
   assert.equal(await win.getByText('Pets', { exact: true }).count(), 0);
   // Asks: the phone reads the daemon's switch and turns it on and off, as the desktop's Chat Focus page does.
   const asks = win.getByRole('checkbox', { name: 'Agents can ask without stopping' });

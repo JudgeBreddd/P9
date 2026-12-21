@@ -9,7 +9,8 @@ import { DELEGATE_TOOLS, createDelegate } from '../apps/server/delegate.mjs';
 // The shared setup (a daemon on the stand-in agent, routes, events, an MCP client per chat): delegate-helpers.mjs.
 import { fake, boot, start, call, pause, until, events, agent, connect, rows } from './delegate-helpers.mjs';
 
-const ROW = { agent: '', model: '', effort: '' }, opus = { agent: 'claude', model: 'opus', effort: 'high' }, five = (...set) => Array.from({ length: 5 }, (_, i) => set[i] ?? ROW);
+const ROW = { agent: '', model: '', effort: '' }, opus = { agent: 'claude', model: 'opus', effort: 'high' }, five = (...set) => Array.from({ length: 5 }, (_, i) => set[i] ?? ROW),
+  twenty = (...set) => Array.from({ length: 20 }, (_, i) => set[i] ?? ROW); // what GET /delegation gives: every chat has 20 rows
 const notices = async (instance, id) => (await events(instance, id)).filter((e) => e.type === 'user' && e.data.from === 'p9').map((e) => e.data.text);
 // O188: everything P9 told a chat, its notes (which start no turn) and its prompts, in order.
 const told = async (instance, id) => (await events(instance, id)).filter((e) => (e.type === 'note' || e.type === 'user') && e.data.from === 'p9').map((e) => e.data.text);
@@ -995,15 +996,19 @@ test('Delegate: a waiting note survives a P9 restart and goes with the chat\'s n
   console.log('PASS daemon-5: after a SIGTERM restart the next prompt carried the newest 20 waiting notes in order (kept 2..20, then the one sent after the restart), each once, as notes from their sender');
 });
 
-test('Delegate: Settings > Delegation: Ask me first asks before a chat\'s first worker even in Unrestricted; Off refuses; each worker starts on its own Settings row; a provider, model or effort open_chat names that no free row starts is refused by field; no more workers than Workers per chat', { timeout: 180000 }, async (t) => {
-  const instance = await boot(t);
+test('Delegate: Settings > Delegation: Ask me first asks before a chat\'s first worker even in Unrestricted; Off refuses; each worker starts on its own Settings row; a provider, model or effort open_chat names that no free row starts is refused by field; no more workers than the runaway guard', { timeout: 180000 }, async (t) => {
+  const instance = await boot(t, { P9_MAX_CHILDREN: '5' }); // the runaway guard at 5, so five workers reach it
   const set = (body) => call(instance, '/delegation', 'POST', body);
-  assert.deepEqual((await call(instance, '/delegation')).body, { start: 'ask', max: 5, workers: five() }, 'a new install does not start on Ask me first, 5 workers, every row the parent\'s');
+  assert.deepEqual((await call(instance, '/delegation')).body, { start: 'ask', max: 5, workers: twenty() }, 'a new install does not start on Ask me first, 20 rows, every row the parent\'s');
   for (const bad of [{}, { start: 'ask' }, { start: 'always', max: 5, workers: [] }, { start: 'ask', max: 0, workers: [] }, { start: 'ask', max: 21, workers: [] }, { start: 'ask', max: 2.5, workers: [] },
     { start: 'ask', max: 5, workers: [{ ...ROW, agent: 'other' }] }, { start: 'ask', max: 5, workers: [{ agent: 'claude', model: 'opus' }] }, { start: 'ask', max: 5, workers: [{ ...ROW, agent: 'profile:../x' }] },
     { start: 'ask', max: 5, workers: [{ agent: 'claude', model: 'x'.repeat(201), effort: '' }] }, { start: 'ask', max: 5, workers: Array(21).fill(ROW) },
     { start: 'ask', max: 5, workers: [], extra: 1 }]) assert.equal((await set(bad)).status, 400, JSON.stringify(bad).slice(0, 80));
   assert.equal((await call(instance, '/delegation')).body.start, 'ask', 'a refused shape was kept');
+  // Rows saved past max (an older build's save) read as not set: max is how many rows the user set.
+  assert.equal((await set({ start: 'ask', max: 2, workers: [opus, opus, opus] })).status, 200);
+  assert.deepEqual((await call(instance, '/delegation')).body.workers.slice(0, 3), [opus, opus, ROW]);
+  assert.equal((await set({ start: 'ask', max: 5, workers: [] })).status, 200);
 
   // Unrestricted: no acting P9 tool asks. The start of a sprint still does.
   await call(instance, '/file-protection', 'POST', { on: false });
@@ -1023,12 +1028,9 @@ test('Delegate: Settings > Delegation: Ask me first asks before a chat\'s first 
   await answer(asked.hit.data.request, 'allow');
   assert.equal((await pending).error, 'delegate-off', 'Delegation turned Off while the user was asked still started a worker');
   assert.equal((await rows(instance)).length, 1);
-  // A call still waiting for the user counts toward Workers per chat: with one allowed, a second call at the same time is refused.
-  await set({ start: 'ask', max: 1, workers: [] });
+  await set({ start: 'ask', max: 5, workers: [] });
   pending = a.tool('open_chat', { text: 'config', title: 'First' });
   asked = await approval(asked.cursor);
-  assert.equal((await a.tool('open_chat', { text: 'config', title: 'Twin' })).error, 'too-many-chats', 'two calls at once passed a limit of one');
-  await set({ start: 'ask', max: 5, workers: [] });
   await answer(asked.hit.data.request, 'allow');
   const first = await pending;
   assert.match(first.chat, /^[0-9a-f-]{36}$/);
@@ -1047,7 +1049,7 @@ test('Delegate: Settings > Delegation: Ask me first asks before a chat\'s first 
   assert.equal((await a.tool('read_chat', { chat: second.chat })).error, undefined);
 
   // One row per worker, taken in the order they start: First and Second hold rows 1 and 2, so the next worker is Worker 3.
-  let picks = five(ROW, ROW, opus, opus, { agent: 'claude', model: 'gone-model', effort: 'gone-effort' });
+  let picks = twenty(ROW, ROW, opus, opus, { agent: 'claude', model: 'gone-model', effort: 'gone-effort' });
   assert.deepEqual((await set({ start: 'agent', max: 5, workers: picks })).body, { start: 'agent', max: 5, workers: picks });
   const third = await a.tool('open_chat', { text: 'config', title: 'Third' });
   assert.equal(third.worker, 3, JSON.stringify(third));
@@ -1074,14 +1076,15 @@ test('Delegate: Settings > Delegation: Ask me first asks before a chat\'s first 
   assert.equal(gone.error, undefined, JSON.stringify(gone));
   assert.match((await a.done(gone.chat)).last, /config:model=default,effort=medium,/, 'a Settings pick the agent does not list was sent to it');
 
-  // Workers per chat: five are running, so a sixth is refused in words the agent can act on.
+  // The runaway guard (5 here): five are running, so a sixth is refused in words the agent can act on, and Settings is not named.
   const sixth = await a.tool('open_chat', { text: 'config', title: 'Sixth' });
   assert.equal(sixth.error, 'too-many-chats');
-  assert.match(sixth.detail, /At most 5 running workers per chat \(the user sets this in Settings > Delegation\)/);
+  assert.match(sixth.detail, /^At most 5 running workers per chat, 3 levels deep\./);
+  assert.doesNotMatch(sixth.detail, /Settings/);
   assert.equal((await rows(instance)).length, 6);
   // A stopped worker frees its row, and only its row: First held Worker 1, now set to the other agent.
   await a.tool('stop_chat', { chat: first.chat, close: true });
-  picks = five({ agent: 'codex', model: '', effort: '' }, ...picks.slice(1));
+  picks = twenty({ agent: 'codex', model: '', effort: '' }, ...picks.slice(1));
   await set({ start: 'agent', max: 5, workers: picks });
   const other = await a.tool('open_chat', { text: 'config', title: 'Other agent' });
   assert.deepEqual([other.worker, other.provider], [1, 'codex'], JSON.stringify(other));
@@ -1090,15 +1093,14 @@ test('Delegate: Settings > Delegation: Ask me first asks before a chat\'s first 
   const KEY = 'sk-profile-test-0f3a9c71d2e84b56', seen = () => fs.readFileSync(path.join(instance.workspace, 'profile.log'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
   const { profile } = (await call(instance, '/profiles', 'POST', { name: 'Far Cloud', baseUrl: 'https://models.example.test/api/', models: ['glm-5.3', 'kimi-k3:cloud'], key: KEY })).body;
   await a.tool('stop_chat', { chat: second.chat, close: true });
-  picks = five(picks[0], { agent: 'profile:' + profile.id, model: 'kimi-k3:cloud', effort: '' }, ...picks.slice(2));
+  picks = twenty(picks[0], { agent: 'profile:' + profile.id, model: 'kimi-k3:cloud', effort: '' }, ...picks.slice(2));
   await set({ start: 'agent', max: 5, workers: picks });
   const far = await a.tool('open_chat', { text: 'hello', title: 'Far', provider: 'profile:' + profile.id }); // named as list_providers gives it
   assert.equal(far.worker, 2, JSON.stringify(far));
   await a.done(far.chat);
   const line = seen().at(-1);
   assert.deepEqual([line.model, line.baseUrl, line.keyHash], ['kimi-k3:cloud', 'https://models.example.test/api', createHash('sha256').update(KEY).digest('hex')], 'the profile row did not reach its worker');
-  // The limit is lowered under what is running: nothing is stopped, and no new worker starts.
-  await set({ start: 'agent', max: 2, workers: picks.slice(0, 2) });
+  // Still five running (First and Second gave their places to Other and Far): no new worker starts.
   assert.equal((await a.tool('open_chat', { text: 'config', title: 'Over' })).error, 'too-many-chats');
   assert.equal((await a.tool('read_chat', { chat: third.chat })).error, undefined);
   // F8: a stopped worker gave up its place. Over the limit it is not started again (a note is still taken); an idle
@@ -1110,15 +1112,26 @@ test('Delegate: Settings > Delegation: Ask me first asks before a chat\'s first 
   assert.match((await a.tool('send_chat', { chat: first.chat, text: 'for later', when: 'note' })).sent ?? '', /^as a note/);
   assert.equal((await a.tool('send_chat', { chat: third.chat, text: 'config' })).error, undefined, 'an idle worker was refused for the limit');
   await a.done(third.chat);
-  await set({ start: 'agent', max: 5, workers: picks });
   await a.tool('stop_chat', { chat: gone.chat, close: true });
   assert.equal((await a.tool('send_chat', { chat: first.chat, text: 'config' })).sent, 'started a turn');
   await a.done(first.chat);
   console.log('PASS Delegate Settings: Ask me first asked once in Unrestricted (reject made nothing), Off gave delegate-off, Worker 3 ran on its row (opus/high), haiku, opus/low and codex from the call were refused by field with nothing made, opus/high from the call opened on Worker 4, an unlisted pick was passed over, a sixth worker was refused at 5, a stopped worker freed its row for a Codex worker, a profile row gave its worker the profile');
 });
 
-test('Delegate: an archived worker holds no place under Workers per chat, whatever its state, and takes one back only under the cap; too-many-chats names the chats it counted', { timeout: 180000 }, async (t) => {
-  const instance = await start(t);
+test('Delegate: a start still waiting for the user holds its place: at the guard, a second start at the same time is too-many-chats', { timeout: 120000 }, async (t) => {
+  const instance = await boot(t, { P9_MAX_CHILDREN: '1' });
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const a = await agent(t, instance);
+  const pending = a.tool('open_chat', { text: 'config', title: 'First' });
+  const asked = await until(instance, (event) => event.conversation === a.conversation && event.type === 'approval', a.cursor);
+  assert.equal((await a.tool('open_chat', { text: 'config', title: 'Twin' })).error, 'too-many-chats', 'two calls at once passed a guard of one');
+  await call(instance, `/chat/${a.conversation}/answer`, 'POST', { request: asked.hit.data.request, answer: { optionId: 'reject' } });
+  assert.equal((await pending).error, 'not-allowed');
+  console.log('PASS Delegate: an asked start held the one place; the twin was too-many-chats');
+});
+
+test('Delegate: an archived worker holds no place under the worker cap, whatever its state, and takes one back only under the cap; too-many-chats names the chats it counted', { timeout: 180000 }, async (t) => {
+  const instance = await start(t, { P9_MAX_CHILDREN: '2' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Shelf', work: { kind: 'new', parent: '', name: 'shelf' } })).body.project.id;
   const a = await agent(t, instance, { project }), kids = [];
@@ -1144,7 +1157,7 @@ test('Delegate: an archived worker holds no place under Workers per chat, whatev
   assert.equal((await a.tool('archive_chat', { chat: kids[0], archived: false })).action, 'unarchived');
   assert.equal((await a.tool('stop_chat', { chat: room.chat, close: true })).action, 'stopped');
   assert.equal((await a.tool('archive_chat', { chat: kids[1], archived: false })).action, 'unarchived');
-  console.log('PASS O350: at Workers per chat 2 the refusal named both workers; archiving one freed its place and its Settings row; bringing it back at the cap was refused, and allowed once a place was free');
+  console.log('PASS O350: at a cap of 2 the refusal named both workers; archiving one freed its place and its Settings row; bringing it back at the cap was refused, and allowed once a place was free');
 });
 
 test('Delegate: an agent\'s archive_chat stops a worker its background command keeps running, so no archived worker runs past the cap', { timeout: 120000 }, async (t) => {
@@ -1297,16 +1310,20 @@ test('Delegate: archive_chat refuses a sub-worker its parent\'s stop already sto
 
 // daemon-7: a stopped worker gave up its place (F8). Starting it again takes one, and holds it until the start is through.
 const sevenSetup = async (t) => {
-  const instance = await start(t);
+  const instance = await start(t, { P9_MAX_CHILDREN: '2' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
   const a = await agent(t, instance, { project }), b = await agent(t, instance, { project }), kids = [];
-  for (const title of ['One', 'Two', 'Three']) { const k = await a.tool('open_chat', { text: 'hello', title }); await a.done(k.chat); kids.push(k.chat); }
-  for (const id of kids.slice(0, 2)) {
+  const close = async (id) => {
     assert.deepEqual((await a.tool('stop_chat', { chat: id, close: true })).archived, [id]);
     assert.equal((await a.tool('archive_chat', { chat: id, archived: false })).action, 'unarchived'); // O132: closed is archived; back first
+  };
+  // The cap is 2: One and Two run, One is closed so Three can start, then Two is closed. One place free: Three runs.
+  for (const title of ['One', 'Two', 'Three']) {
+    if (title === 'Three') await close(kids[0]);
+    const k = await a.tool('open_chat', { text: 'hello', title }); await a.done(k.chat); kids.push(k.chat);
   }
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 2, workers: [] }); // One place free: Three runs
+  await close(kids[1]);
   return { instance, a, b, kids };
 };
 // PD-1 (f): a parent's effort is its model's, so a worker on another model starts on that agent's own default.
@@ -1401,12 +1418,12 @@ test('Delegate daemon-7: two messages sent at once to two stopped workers with o
   const { a, b, kids } = await sevenSetup(t);
   // From two chats (each agent's MCP client sends its calls one at a time): the parent and a chat in its project.
   const both = await Promise.all([a.tool('send_chat', { chat: kids[0], text: 'hello' }), b.tool('send_chat', { chat: kids[1], text: 'hello' })]);
-  assert.deepEqual(both.map((r) => r.sent ?? r.error).sort(), ['started a turn', 'too-many-chats'], 'both stopped workers started past Workers per chat: ' + JSON.stringify(both));
+  assert.deepEqual(both.map((r) => r.sent ?? r.error).sort(), ['started a turn', 'too-many-chats'], 'both stopped workers started past the cap: ' + JSON.stringify(both));
   const listed = (await a.tool('list_chats')).chats.filter((c) => kids.includes(c.id) && !['stopped', 'moved'].includes(c.state));
   assert.equal(listed.length, 2, JSON.stringify(listed.map((c) => c.state)));
   console.log('PASS daemon-7 send_chat: two sends at once to two stopped workers with one place free: ' + JSON.stringify(both.map((r) => r.sent ?? r.error)));
 });
-test('Delegate daemon-7: ask_chat to a stopped worker whose parent is at Workers per chat is too-many-chats and starts nothing', { timeout: 180000 }, async (t) => {
+test('Delegate daemon-7: ask_chat to a stopped worker whose parent is at the worker cap is too-many-chats and starts nothing', { timeout: 180000 }, async (t) => {
   const { instance, a, b, kids } = await sevenSetup(t);
   assert.equal((await a.tool('send_chat', { chat: kids[0], text: 'hello' })).sent, 'started a turn'); // the last place
   await a.done(kids[0]);
@@ -1419,12 +1436,12 @@ test('Delegate daemon-7: ask_chat to a stopped worker whose parent is at Workers
   console.log('PASS daemon-7 ask_chat: a question to a stopped worker over its parent\'s limit was refused: ' + asked.error);
 });
 
-test('Delegate daemon-10 FIX1: compact_chat on a stopped worker takes a place under Workers per chat: at the limit it is too-many-chats and starts nothing; two starts at once with one place start one; the place comes back', { timeout: 180000 }, async (t) => {
+test('Delegate daemon-10 FIX1: compact_chat on a stopped worker takes a place under the worker cap: at the limit it is too-many-chats and starts nothing; two starts at once with one place start one; the place comes back', { timeout: 180000 }, async (t) => {
   const { instance, a, b, kids } = await sevenSetup(t);
   const started = async (id) => !['stopped', 'moved'].includes((await a.tool('list_chats')).chats.find((c) => c.id === id).state);
   // One place free: a compaction and a send at the same moment to the two stopped workers start only one.
   const both = await Promise.all([a.tool('compact_chat', { chat: kids[0] }), b.tool('send_chat', { chat: kids[1], text: 'hello' })]);
-  assert.deepEqual(both.map((r) => r.error ?? 'ok').sort(), ['ok', 'too-many-chats'], 'both stopped workers started past Workers per chat: ' + JSON.stringify(both));
+  assert.deepEqual(both.map((r) => r.error ?? 'ok').sort(), ['ok', 'too-many-chats'], 'both stopped workers started past the cap: ' + JSON.stringify(both));
   const [won, lost] = both[0].action ? [kids[0], kids[1]] : [kids[1], kids[0]];
   await a.done(won);
   assert.equal(await started(lost), false, 'the refused one started');
@@ -1438,7 +1455,7 @@ test('Delegate daemon-10 FIX1: compact_chat on a stopped worker takes a place un
   assert.deepEqual(await a.tool('compact_chat', { chat: lost }), { chat: lost, action: 'compacting' });
   await a.done(lost);
   assert.equal((await events(instance, lost)).filter((e) => e.type === 'user').at(-1).data.text, '/compact');
-  console.log('PASS Delegate daemon-10 FIX1 compact_chat Workers per chat: ' + JSON.stringify(both.map((r) => r.action ?? r.sent ?? r.error)));
+  console.log('PASS Delegate daemon-10 FIX1 compact_chat worker cap: ' + JSON.stringify(both.map((r) => r.action ?? r.sent ?? r.error)));
 });
 
 test('Delegate peer help: ask_chat asks a chat the user opened to questions; its turn is alone, read-only and its own; the helper\'s mode comes back; no chains, no parent or worker', { timeout: 180000 }, async (t) => {
@@ -1817,7 +1834,7 @@ test('Delegate O147: ready records the sent commit, refuses one git does not kno
 
 // Dogfood 3.5, second attempt: each refusal a lead or worker met says what to do.
 test('Delegate dogfood 3.5: ready names the field at fault; verdict before ready says not-ready, then passes from a sibling; a steer into a turn without steering waits for its end; too-many-chats names close: true', { timeout: 180000 }, async (t) => {
-  const instance = await start(t);
+  const instance = await start(t, { P9_MAX_CHILDREN: '2' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Dogfood', work: { kind: 'new', parent: '', name: 'dogfood' } })).body.project.id;
   const a = await agent(t, instance, { project });
@@ -1886,8 +1903,7 @@ test('Delegate dogfood 3.5: ready names the field at fault; verdict before ready
   assert.match(send, /cannot take a message into its running turn/);
   await a.tool('stop_chat', { chat: made.chat });
   // Finding 5: too-many-chats says how an idle worker gives up its place.
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 2, workers: [] });
-  const over = await a.tool('open_chat', { text: 'x', key: 'three' });
+  const over = await a.tool('open_chat', { text: 'x', key: 'three' }); // the cap is 2: made (idle) and rev hold both places
   assert.equal(over.error, 'too-many-chats', JSON.stringify(over));
   assert.match(over.detail, /stop_chat with close: true/);
   await a.tool('stop_chat', { chat: rev.chat, close: true });
