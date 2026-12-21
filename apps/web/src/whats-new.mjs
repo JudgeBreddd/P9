@@ -2,17 +2,17 @@
 // with version left at package.json's (test/whats-new.test.mjs). A nightly build carries only the lines added since the
 // last published nightly, under its own version (scripts/nightly.mjs); the popup links to the release page for the rest.
 export const WHATS_NEW = {
-  version: '0.1.9',
+  version: '0.1.10',
   changes: [
-    "A new look everywhere: Chat, Dev and Bento on the desktop use the same screen as the phone.",
-    "Bento (Ctrl 3) replaces Mission: tiles you drag, resize, hide and group into layouts.",
-    "Bento's layouts are kept in the space file, so they follow the space and agents can arrange them.",
-    "Bento: add the same widget more than once, each copy with its own place and settings.",
-    "The colour theme picker moved to Settings.",
-    "Antigravity (agy) is a chat agent: install agy and sign in once in a terminal; P9 shows its models, modes and usage.",
-    "Bento: archive a listed file, attach a file (up to 8 MiB) to a Quick note, link an app's repo and folder.",
-    "P9 acts before its memory limit and tells you, on the desktop and the phone.",
-    "Linux: a chat that runs without its memory cap (no session bus) says so once, with the fix; install.sh can warn too.",
-    "Agents that support it reach P9's tools over loopback HTTP, with no helper process per chat (less memory).",
+    'A message, prompt or draft the 0.1.8 phone kept offline comes through once, not lost and not sent twice.',
+    "Add skill refuses a source in a folder File protection locks or in P9's own folders.",
+    "A chat P9 kept across a restart can't use its old tool address once P9 listens on another port.",
+    "Rolling the desktop back also rolls P9's data back to what that version reads (to 0.1.10 or later).",
+    'A desktop rollback counts a launcher that fails to start as a failed start.',
+    "The AppImage checks the new node runs before switching to it, so a reboot doesn't start one that can't.",
+    'A server update cut off mid-swap is put right on the next run.',
+    "Idle stop leaves a chat running a job its agent left in the background, until P9's memory is at its limit.",
+    'With idle stop at Never, P9 stops a chat for memory only at its limit, not before.',
+    'Stop ends every process a chat started, also without a user session manager, and says if one survives.',
   ],
 };
