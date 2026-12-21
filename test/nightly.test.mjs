@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { nextNightly, fullRun, FULL_TITLE, parseTags, nightlyNotes, notesOr, whatsNewSource, releaseBody, docsOnly, testsPoll, checkDraft, draftFiles, publishCheck, newestRelease } from '../scripts/nightly.mjs';
+import { nextNightly, fullRun, FULL_TITLE, parseTags, nightlyNotes, notesOr, whatsNewSource, releaseBody, docsOnly, testsPoll, checkDraft, draftFiles, publishCheck, newestRelease, newestBelow } from '../scripts/nightly.mjs';
 import { candidateVersion, buildVersion } from '../scripts/candidate-version.mjs';
 import { pathToFileURL } from 'node:url';
 import { root } from './helpers.mjs';
@@ -238,6 +238,23 @@ test('publishes only while this build is still the newest code: a rerun after a 
   assert.equal((await run(process.execPath, ['scripts/nightly.mjs', 'newest', releases], { cwd: root })).stdout, 'v0.1.9-beta.24\n');
   const ok = await run(process.execPath, ['scripts/nightly.mjs', 'publish-check', 'v0.1.9-beta.25', head, releases, 'ahead', 'identical'], { cwd: root });
   assert.equal(ok.stdout, '');
+});
+
+test('a build updates over the newest release below its own version, not the newest by date (installer check, O496)', async () => {
+  const out = ['v0.1.9', 'v0.2.0-beta.1', 'v0.2.0-beta.3', 'v0.1.9-beta.52', 'deps-tmux-3.8'];
+  // A release branch's patch steps over main's newer betas to the stable before it.
+  assert.equal(newestBelow(out, '0.1.10'), 'v0.1.9');
+  assert.equal(newestBelow([...out, 'v0.1.10'], '0.1.11'), 'v0.1.10');
+  // Main's check (its package.json's x.y.z-beta.0) updates over its last beta, as a Nightly tester's laptop has; a
+  // candidate over the release before its x.y.z's betas.
+  assert.equal(newestBelow(out, '0.2.0-beta.0'), 'v0.2.0-beta.3');
+  assert.equal(newestBelow(out, '0.2.0-beta.4'), 'v0.2.0-beta.3');
+  assert.equal(newestBelow([...out, 'v0.2.0'], '0.2.0-beta.0'), 'v0.2.0-beta.3');
+  assert.equal(newestBelow(out, '0.2.0-rc.1'), 'v0.1.9');
+  assert.equal(newestBelow(out, '0.1.9'), 'v0.1.9-beta.52');
+  assert.equal(newestBelow(['v0.1.9'], '0.1.9'), null);
+  const releases = JSON.stringify(out.map(tagName => ({ tagName, isDraft: false })).concat({ tagName: 'v0.1.10', isDraft: true }));
+  assert.equal((await run(process.execPath, ['scripts/nightly.mjs', 'newest', releases, '0.1.11'], { cwd: root })).stdout, 'v0.1.9\n');
 });
 
 test('publishes only a draft whose feeds name this version and the files on it, with their own sha512 and sha256', async () => {
