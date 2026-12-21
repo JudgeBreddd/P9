@@ -73,6 +73,32 @@ test('a rollback records the skipped version, clears its count, and the state su
   assert.deepEqual(readState(file), { healthy: [], failed: {}, pending: null, skip: null });
 });
 
+// A launcher that does not start leaves the count (main.mjs goBack clears it only once the launcher has started), so the
+// next start goes back again at once, not after 2 more failed starts. ponytail: goBack itself only runs in a packaged build,
+// so its wiring is a text check.
+test('a rollback whose launcher does not start goes back again at the next start', async () => {
+  const file = path.join(await temp(), 'update-state.json');
+  // The second failed start timed out (goBack from the start check), or crashed (goBack from the next start's begin).
+  for (const second of ['timed out', 'crashed']) {
+    const state = { healthy: ['1.0.0'], failed: {}, pending: null, skip: null };
+    begin(state, '1.1.0'); timedOut(state, '1.1.0'); begin(state, '1.1.0');
+    assert.equal(second === 'timed out' ? timedOut(state, '1.1.0') : begin(state, '1.1.0'), '1.0.0', second);
+    writeState(file, state); // saved, never cleared: the launcher did not start
+    assert.equal(begin(readState(file), '1.1.0'), '1.0.0', second);
+  }
+  const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
+  const back = main.slice(main.indexOf('const goBack = '), main.indexOf('const quitting = '));
+  assert.equal(back.match(/rolledBack\(start, version\)/g)?.length, 2, 'cleared only by started, and by a second launcher in a row that did not start');
+  assert.match(back, /const retry = start\.skip === version;\s*start\.skip = version;\s*save\(\);/, 'skip and the count are saved before the launcher runs');
+  assert.match(back, /const started = \(text\) => \{ rolledBack\(start, version\); save\(\); line\(text\); \};/);
+  assert.match(back, /const notStarted = \(text\) => \{ if \(retry\) \{ rolledBack\(start, version\); save\(\); \} line\(text\); \};/);
+  assert.match(back, /\(ok \? started : notStarted\)\(text\)/);
+  assert.match(back, /child\.on\('spawn', \(\) => \{ started\(/);
+  // Only the launcher's started signals clear it as started.
+  assert.deepEqual([...back.matchAll(/done\(`([^`]*)`, true\)/g)].map(([, text]) => text), ['rollback launcher started (pid ${pid})']);
+  assert.equal(back.match(/[^.]\bstarted\(/g)?.length, 1, 'started is called once, on spawn');
+});
+
 test('a start whose daemon takes 90 s, as a first start has on CI, is healthy; none by 180 s is a failed start', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const flush = () => new Promise(setImmediate);
