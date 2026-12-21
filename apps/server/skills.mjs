@@ -3,10 +3,10 @@
 // (a project's skills/, and skills/ beside projects/ for all chats), never runs anything in them, and hands one to an
 // agent only through read_skill. Which are switched on, and each one's digest at that moment, is kept in the project's
 // record (or P9's prefs for all chats), never in the skill's folder: a skill changed on disk since stops being handed out.
-import { cp, lstat, mkdir, open, opendir, readdir, readFile, rename, rm } from 'node:fs/promises';
+import { cp, lstat, mkdir, open, opendir, readdir, readFile, realpath, rename, rm } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { lockedName } from '../../packages/files/index.mjs';
+import { isGuarded, lockedName } from '../../packages/files/index.mjs';
 
 export const NAME = /^[A-Za-z0-9-]{1,64}$/;
 export const MAX_SKILL_MD = 256 * 1024, MAX_SKILL = 20 * 1024 * 1024, MAX_ENTRIES = 500, MAX_LISTED = 40, MAX_DESCRIPTION = 120;
@@ -87,6 +87,10 @@ export async function card(folder, fallback) {
 export async function stage(source, root) {
   const info = await lstat(source).catch(() => null);
   if (!info || !(info.isDirectory() || (info.isFile() && /\.md$/i.test(source)))) return { error: 'skill-not-found', reason: 'a folder holding SKILL.md, or one .md file' };
+  // File protection's locked names and P9's own folders hold for the source too, not only for the files under it,
+  // so add_skill cannot show what is in _private, .git, secrets or P9's state in its ask.
+  const real = await realpath(source).catch(() => source);
+  if (isGuarded(real) || real.split(path.sep).some((part) => lockedName(part))) return { error: 'skill-refused', reason: 'it is in a folder File protection locks (_private, .git, secrets, .env, .p9-) or in P9\'s own folders' };
   if (info.isDirectory()) { const sized = await walk(source, { hash: false }); if (sized.error) return sized; }
   else if (info.size > MAX_SKILL_MD) return { error: 'skill-too-large', reason: 'SKILL.md is over 256 KB' };
   await mkdir(root, { recursive: true, mode: 0o700 });

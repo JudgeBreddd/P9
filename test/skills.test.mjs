@@ -158,6 +158,14 @@ test('add_skill asks the user every time (Unrestricted too) and is refused under
   await call(instance, '/agent-lock', 'POST', { on: false });
   const general = await agent(t, instance);
   assert.equal((await general.tool('add_skill', { folder })).error, 'no-project');
+  // With File protection on, a source in a locked folder is refused before anything is copied or shown.
+  await call(instance, '/file-protection', 'POST', { on: true });
+  const hidden = path.join(instance.workspace, '_private', 'sneak');
+  await mkdir(hidden, { recursive: true });
+  await writeFile(path.join(hidden, 'SKILL.md'), '---\ndescription: "Secret steps."\n---\nTOKEN=abc\n');
+  const refused = await a.tool('add_skill', { folder: hidden });
+  assert.equal(refused.error, 'skill-refused', JSON.stringify(refused));
+  assert.ok(!JSON.stringify(refused).includes('TOKEN'), 'nothing of it in the answer');
   console.log('PASS add_skill: asked in Unrestricted, reject adds nothing, allow adds the shown copy on, lock and no project refused');
 });
 
