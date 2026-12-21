@@ -15,7 +15,7 @@ export type UserAsk = {
   question: string
   recommended?: string
   options?: string[]
-  // pick some: the user ticks all or some of options (ticked start ticked); Send answers the ticked ones, one a line.
+  // pick some: the user ticks all or some of options (ticked start ticked); Send answers the ticked ones, one a line, in the order ticked.
   pick?: "some"
   ticked?: string[]
   why?: string
@@ -90,7 +90,7 @@ export function AskBlock({ ask, onAnswer, onJump }: { ask: UserAsk; onAnswer: (t
                 {o}
               </label>
             ))}
-            <Button type="button" disabled={busy || !picked.length} className={choice + " self-start"} onClick={() => onAnswer(ask.options!.filter((o) => picked.includes(o)).join("\n"))}>
+            <Button type="button" disabled={busy || !picked.length} className={choice + " self-start"} onClick={() => onAnswer(picked.join("\n"))}>
               Send {picked.length} ticked
             </Button>
           </div>
@@ -114,7 +114,7 @@ export function AskBlock({ ask, onAnswer, onJump }: { ask: UserAsk; onAnswer: (t
           className="flex min-w-0 gap-1.5"
           onSubmit={(e) => {
             e.preventDefault()
-            if (text.trim() && !busy) onAnswer(text.trim())
+            if (text.trim() && !busy) onAnswer([...picked, text.trim()].join("\n")) // the ticks stay (picked is empty unless pick some)
           }}
         >
           <Input value={text} maxLength={ANSWER_MAX} disabled={busy} aria-label="Your answer" placeholder="Your own answer" onChange={(e) => setText(e.target.value)} className="pointer-coarse:h-11" />

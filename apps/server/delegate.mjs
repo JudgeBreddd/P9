@@ -73,7 +73,7 @@ export const DELEGATE_TOOLS = (input) => {
       + 'roles/<key>.instructions.md what a worker gets at its start and roles/<key>.rules.md what it gets with your rules; notes/<key>.md (notes/<chat ID>.md without a key) is the worker\'s own. Follow it with wait_chat.',
     input({ text: { type: 'string', description: 'The first message: the whole task, since the worker knows nothing of your chat.' },
       item: { type: 'string', description: 'The plan item this worker builds. Give item, done_means and checks together, or none of them.' }, done_means: { type: 'string', description: 'What done means for the item. Needs item and checks.' }, checks: { type: 'array', items: { type: 'string' }, description: 'The checks the worker reports against, 1 to 50. Needs item and done_means.' },
-      title: { type: 'string', maxLength: 120 }, goal: { type: 'string', maxLength: 500, description: 'Prime only: the objective P9 sends the worker as /goal before text. Left out: text\'s first line.' }, key: { type: 'string', description: 'Your name for it: 1 to 64 of a-z 0-9 . _ -, not shaped like a chat ID' },
+      title: { type: 'string', maxLength: 120 }, goal: { type: 'string', maxLength: 500, description: 'Prime only: the objective P9 sends a worker whose agent keeps goals as /goal, after text. Left out: item, else text\'s first line.' }, key: { type: 'string', description: 'Your name for it: 1 to 64 of a-z 0-9 . _ -, not shaped like a chat ID' },
       skills: { type: 'array', items: { type: 'string' }, maxItems: 40, description: 'Skill names from your own Skills list: the worker is told about only these. Left out, it gets what its project has.' },
       provider: { type: 'string', description: AGENT_IDS.join(', ') + ', or profile:<id> of a provider profile (list_providers gives each one\'s id and models).' }, model: { type: 'string', description: 'A model that agent or profile offers.' },
       effort: { type: 'string' }, mode: { type: 'string', description: CATALOG.map((a) => a.name + ': ' + Object.keys(a.modes).join(', ')).join('. ') + '.' }, // CAT-1d: each catalog agent's modes
@@ -513,6 +513,7 @@ export function createDelegate({ chat, allowed, usage }) {
     const goal = prime && GOALS[PROFILE.test(provider) ? PROFILE_AGENT : provider] && (typeof args.goal === 'string' && args.goal.trim() ? args.goal : args.item ?? args.text.split('\n').find((l) => l.trim()) ?? '').trim().slice(0, 500);
     const brief = args.item ? `Item: ${args.item}\nDone means: ${args.done_means}\nChecks:\n${args.checks.map((c) => '- ' + c).join('\n')}\n\n${args.text}` : args.text;
     // The /goal goes when the brief turn ends (chat.settled, below), however long that takes; open_chat does not wait.
+    for (const id of briefing.keys()) if (!chat.info(id)) briefing.delete(id); // a worker deleted during its brief
     if (goal) briefing.set(made.conversation, { goal, caller });
     const sent = await chat.prompt(made.conversation, { text: goal ? GOAL_BRIEF + brief : brief, mode: picked.mode, ...(model && { model }), ...(effort && effortId && { config: { [effortId]: effort } }) }, undefined, caller);
     if (sent.status !== 202) {
@@ -1266,7 +1267,7 @@ export function createDelegate({ chat, allowed, usage }) {
       for (;;) {
         const info = chat.info(args.chat);
         if (!info) return { error: 'chat-not-found' };
-        const ask = info.asks[0] ?? null, state = stateOf(info), left = until - Date.now();
+        const ask = info.asks[0] ?? null, state = briefing.has(args.chat) ? 'working' : stateOf(info), left = until - Date.now(); // a brief's "ok" is not its end: its /goal follows
         if (ask || state !== 'working' || left <= 0 || signal?.aborted) {
           return { guidance: CROSS_CHAT, chat: args.chat, state, ended: state !== 'working', waiting: ask, timedOut: state === 'working' && !ask, ...(info.compacting && { compacting: true }), ...(info.goal && { goal: info.goal }), last: chat.reply(args.chat).slice(-400) };
         }
@@ -1658,7 +1659,8 @@ export function createDelegate({ chat, allowed, usage }) {
       : `{ "action": "accept", "content": { ${(ask.form?.fields ?? []).map((f) => q(f.key) + ': ...').join(', ')} } } or { "action": "decline" }`;
     notify(at, ask.kind === 'approval' ? 'approval' : 'question', `[p9] ${child.title} is waiting on ${ask.kind === 'approval' ? 'an approval' : 'a question'}: ${ask.text.slice(0, 400)}. answer_chat request ${q(ask.request)} with ${how}.`, id + ':ask:' + ask.request);
   });
-  chat.turnEnded?.((id, turn, solo) => { if (!solo) { endGen.set(id, (endGen.get(id) ?? 0) + 1); turnEnds.set(id, [turnEnds.get(id)?.[1] ?? 0, Date.now()]); } });
+  chat.turnEnded?.((id, turn, solo, usage, stopReason) => { if (stopReason === 'cancelled' && !briefing.get(id)?.sent) briefing.delete(id); // a brief stopped: no /goal after it
+    if (!solo) { endGen.set(id, (endGen.get(id) ?? 0) + 1); turnEnds.set(id, [turnEnds.get(id)?.[1] ?? 0, Date.now()]); } });
   // FIX3 (CI, sprint-pause): whether the parent was running at the end is read at the end, like waited. A parent that was
   // stopped then (after a restart, say) and started within END_HOLD_MS gets no end line steered into its new turn.
   // A Prime's worker archived (by Prime or the user): its line on Prime's bar is ticked, its status kept. The hook fires
@@ -1669,12 +1671,16 @@ export function createDelegate({ chat, allowed, usage }) {
     if (chat.prime?.(id)) chat.planBar(id);
     // A Prime worker's brief, answered "ok": its /goal goes now, alone, and that turn's end is the one reported. A brief
     // turn that failed is reported like any other end, and gets no /goal.
+    // The entry stays until the /goal is taken, so wait_chat keeps the worker working till then.
     const aim = briefing.get(id);
-    if (aim) { briefing.delete(id);
-      if (ok) return void turnEnd(id).then(() => chat.command(id, '/goal ' + aim.goal, aim.caller)).then((r) => {
+    if (aim && !aim.sent) {
+      if (!ok) briefing.delete(id);
+      else return void (aim.sent = true, turnEnd(id)).then(() => chat.command(id, '/goal ' + aim.goal, aim.caller)).then((r) => {
+        briefing.delete(id);
         const child = chat.info(id);
         if (r.status !== 202 && child && !child.archived && up(aim.caller)) notify(aim.caller, 'ended', `[p9] ${child.title} read its brief, but its /goal was not sent (${r.error ?? r.status}), so it has no goal: archive_chat it and open_chat again.`, id);
-      }).catch(() => {}); }
+      }).catch(() => briefing.delete(id));
+    }
     const at = chat.info(id)?.parent, waited = Boolean(at && waiting.has(at + ':' + id)), live = Boolean(at && up(at)), gen = (endGen.get(id) ?? 0) + 1; endGen.set(id, gen);
     // O188 FIX1 (Reviewer): the activity count is read at the end, not after the hold, so a tool the worker starts inside the hold still cancels the wake.
     const acts = chat.acts(id);
@@ -1694,7 +1700,7 @@ export function createDelegate({ chat, allowed, usage }) {
     const child = chat.info(id), parent = child?.parent && chat.info(child.parent);
     if (endGen.get(id) !== gen) return;
     if (!child) return void endGen.delete(id);
-    if (child.archived) return; // archived meanwhile (Prime's /goal clear ends just before its archive): nothing for its parent
+    if (child.archived && parent && chat.prime(parent.id)) return void endGen.delete(id); // Prime archived it meanwhile (its /goal clear ends just before the archive)
     if (chat.sprint(id).ready || chat.activeTaskTurn(id)) return;
     if (child.compacting) {
       if (parent && !shelved(parent.id) && up(parent.id)) notify(parent.id, 'compacting', '[p9] ' + child.title + ' is compacting and will continue.', id + ':compacting');

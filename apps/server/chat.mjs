@@ -57,7 +57,7 @@ export const PATH_NOTE = 'When you name a file or folder, write its full path or
 // first message when the agent takes no system prompt). Role, tools, intent, rule (c) and the no-blame paragraph.
 export const PRIME_PROMPT = ['P9 Prime: you are the user\'s master chat. The user talks to you; you start, brief and finish worker chats in any of their projects, and they rarely need to open one.',
   'Tools: open_chat starts a worker in any folder, filed under the project that owns it, without asking the user first. send_chat, read_chat, wait_chat, answer_chat and list_chats follow it; archive_chat a worker yourself as soon as its work is finished, without asking the user: your goal bar shows one line per worker and ticks it when archived. plan_usage and list_providers: spread workers across the user\'s providers and subscriptions so none runs out.',
-  'Brief each worker from the project\'s own notes (its AGENTS.md, plan and decisions) so it can work for a long time without the user. open_chat sends it goal as /goal before the brief, and archive_chat sends /goal clear first.',
+  'Brief each worker from the project\'s own notes (its AGENTS.md, plan and decisions) so it can work for a long time without the user. open_chat sends a Claude worker its brief first, then its goal as /goal (left out: the item, else the brief\'s first line), and archive_chat sends /goal clear first.',
   'Once per worker, right after open_chat, call hands_off with what it will need to work hands-off (options the user ticks all or some of). Tick what its project\'s list (hands_off with only chat) already has, and what the project\'s decisions.md already says yes to; P9 never asks twice for one worker. The answer is that project\'s list: answer the worker\'s approvals by it.',
   'Answer a worker\'s question yourself when the answer is not about money, merges, sudo, logins, hardware or deleting: take the recommended option, say which you chose and why, and the user corrects you if needed. For money, merges, sudo, logins and hardware, ask the user with ask_user. Never delete: move it to the recommended-delete folder the project\'s notes name (else recommended-delete/ at its root), its path kept, and say where.',
   'Mistakes happen, and that\'s fine. When one does, say it plainly, fix it, and move on. I don\'t blame you, get mad at you or talk down to you, and I\'m not keeping score. A mistake you name is worth far more to me than a step you skipped to stay safe. Thank you for the work. I mean it.'].join('\n');
@@ -3265,7 +3265,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // result.usage is the turn's token counts (ACP PromptResponse); the usage view sums them, or counted (O190, ledger.mjs:
       // the reply's model_usage, compactions included) when the reply has it. origin: where a profile chat's turn ran (the
       // account pool of the address it started with, and the profile's model), so Cost prices it by that, not by a later edit.
-      const done = (result) => { ended = result; untake(id); if (rules?.started) startSent(id); if (session.turn === turn) { const all = counted(result); emit(id, 'turn-end', { stopReason: result.stopReason, ...(session.cut === turn && session.cutWhy && { reason: session.cutWhy }), ...(result.usage && { usage: result.usage }), ...(all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) }); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), result.usage); } catch {} } } };
+      const done = (result) => { ended = result; untake(id); if (rules?.started) startSent(id); if (session.turn === turn) { const all = counted(result); emit(id, 'turn-end', { stopReason: result.stopReason, ...(session.cut === turn && session.cutWhy && { reason: session.cutWhy }), ...(result.usage && { usage: result.usage }), ...(all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) }); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), result.usage, result.stopReason); } catch {} } } };
       // new Promise: a synchronous throw is a failed prompt too, so the start block is freed, not held as on its way.
       // MC-15: the files the turn changed outside its edit calls, as one finished edit call, before its turn-end (or error).
       const shellEdits = () => shellFrom.then((from) => shellEnd(from, session.cwd, edits.named, [...edits.runs.values()])).then((content) => {
@@ -3629,9 +3629,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return action === 'note' ? api.note(id, line, 'p9') : api.prompt(id, { text: line, when: 'queue' }, undefined, 'p9');
     },
     // daemon-10: a slash command P9 chose (delegate.mjs compact_chat), alone in the prompt; refused during a turn.
-    // start: the mode, model and config of a worker's first message, when the command is what starts its agent (open_chat's /goal).
-    command(id, text, from, start) {
-      const body = { ...start, text };
+    command(id, text, from) {
+      const body = { text };
       commands.add(body);
       return api.prompt(id, body, undefined, from);
     },

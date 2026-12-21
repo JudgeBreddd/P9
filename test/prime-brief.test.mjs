@@ -1,4 +1,4 @@
-// Prime's briefing (PRIME-PLAN.md phase 6): a worker's first message is its /goal and archive_chat sends /goal clear
+// Prime's briefing (PRIME-PLAN.md phase 6): a Claude worker gets its brief, then its /goal alone; archive_chat sends /goal clear
 // first; Prime asks what a worker needs to be hands-off once per worker (hands_off, a tick-all-or-some Ask), and the
 // answer is that project's one permissions list, a new answer replacing the old.
 import test from 'node:test';
@@ -56,6 +56,25 @@ test('Prime brief: a Claude worker gets its brief, then its /goal alone; archive
   await until(instance, (e) => e.conversation === kid.chat && e.data?.content?.text === 'echo:hello');
   assert.deepEqual(await said(instance, kid.chat), ['hello']);
   console.log('PASS Prime brief: W1 said ' + JSON.stringify(w1Said) + '; W2 goal from its first line; a plain worker gets none');
+});
+
+test('Prime brief: wait_chat keeps a briefed worker working until its /goal turn ends; a brief stopped gets no /goal', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  const p = await agent(t, instance, { prime: true });
+  const made = await p.tool('open_chat', { text: 'hello', title: 'W6' });
+  const waited = await p.tool('wait_chat', { chat: made.chat });
+  assert.deepEqual([waited.ended, waited.last], [true, 'goal sent'], 'the brief\'s "ok" is not the worker\'s end');
+  // Stopped during its brief: no /goal follows, and its next turn's end is reported as usual.
+  const slow = await p.tool('open_chat', { text: 'slow', title: 'W7' });
+  await until(instance, (e) => e.conversation === slow.chat && e.data?.content?.text === 'working');
+  await p.tool('stop_chat', { chat: slow.chat });
+  await until(instance, (e) => e.conversation === slow.chat && e.type === 'turn-end');
+  const after = (await call(instance, '/chat/events?after=0')).body.cursor;
+  await p.tool('send_chat', { chat: slow.chat, text: 'hello' });
+  await until(instance, (e) => e.conversation === p.conversation && e.type === 'lane', after); // its end reached the back lane
+  await pause(2000);
+  assert.ok(!(await said(instance, slow.chat)).some((t) => t.startsWith('/goal')), JSON.stringify(await said(instance, slow.chat)));
+  console.log('PASS Prime brief: wait_chat ended on ' + JSON.stringify(waited.last) + '; a stopped brief got no /goal');
 });
 
 test('Prime brief: the hands-off Ask goes once per worker, and a second answer replaces the project\'s list', { timeout: 180000 }, async (t) => {
@@ -123,6 +142,15 @@ test('Prime brief: the hands-off Ask shows tick boxes, the list\'s options ticke
   await page.getByRole('button', { name: 'Send 2 ticked' }).click();
   await page.getByText(/You answered: Run tests/).first().waitFor({ timeout: 20000 });
   assert.deepEqual((await p.tool('hands_off', { chat: w1 })).perms, ['Run tests', 'Edit files']);
+  // A line typed in the answer box goes with the ticks, not instead of them.
+  const w2 = await open(instance, p, { text: 'hello', title: 'W2' });
+  assert.ok((await p.tool('hands_off', { chat: w2, options: ['Deploy'] })).askId);
+  await page.getByRole('button', { name: 'Send 2 ticked' }).waitFor({ timeout: 20000 });
+  const box = page.getByRole('textbox', { name: 'Your answer' });
+  await box.fill('Read logs');
+  await box.press('Enter');
+  await page.getByText(/You answered: Run tests/).nth(1).waitFor({ timeout: 20000 });
+  assert.deepEqual((await p.tool('hands_off', { chat: w2 })).perms, ['Run tests', 'Edit files', 'Read logs']);
   assert.deepEqual(errors, []);
   console.log('PASS Prime brief shot: tick boxes, Run tests pre-ticked, Edit files ticked, list saved');
 });

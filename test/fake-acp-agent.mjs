@@ -777,7 +777,7 @@ const connection = acp.connectAgent(stream, {
       while (!cancelled.has(sessionId)) await new Promise((resolve) => setTimeout(resolve, 20));
       return { stopReason: 'cancelled' };
     }
-    if (text === 'slow') {
+    if (text === 'slow' || (text.startsWith('Your brief.') && text.endsWith('\nslow'))) { // a Prime brief whose task is slow
       cancelled.delete(sessionId);
       await say('working');
       while (!cancelled.has(sessionId)) { await take(sessionId, say); await new Promise((resolve) => setTimeout(resolve, 20)); }
