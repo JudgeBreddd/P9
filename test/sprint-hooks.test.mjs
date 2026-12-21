@@ -844,8 +844,9 @@ test('Close sprint held: a lock during before-close stops nothing; a worker that
   // The gate says it started, then waits for the test's go.
   const gate = path.join(ws, 'gate.mjs');
   const why = path.join(ws, 'gate.err');
-  fs.writeFileSync(gate, `import fs from 'node:fs'; process.on('uncaughtException', (e) => { fs.writeFileSync(${JSON.stringify(why)}, String(e?.stack ?? e)); process.exit(1); });
-fs.appendFileSync(${JSON.stringify(held)}, '1'); const t = setInterval(() => { if (fs.existsSync(${JSON.stringify(go)})) { clearInterval(t); console.log('gate says go'); } }, 50);`);
+  // The script finds its files beside itself, so no path is written into its code.
+  fs.writeFileSync(gate, `import fs from 'node:fs'; process.on('uncaughtException', (e) => { fs.writeFileSync(new URL('gate.err', import.meta.url), String(e?.stack ?? e)); process.exit(1); });
+fs.appendFileSync(new URL('gate.held', import.meta.url), '1'); const t = setInterval(() => { if (fs.existsSync(new URL('gate.go', import.meta.url))) { clearInterval(t); console.log('gate says go'); } }, 50);`);
   const project = (await call(instance, '/projects', 'POST', { name: 'Held', work: { kind: 'new', parent: '', name: 'held' } })).body.project.id;
   const s = (await call(instance, '/projects/' + project + '/sprints', 'POST', { title: 'Held close' })).body, sprint = s.sprint;
   fs.writeFileSync(path.join(s.folder, 'sprint.md'), '# Plan\n\n- [ ] A1: the thing; role w1\n');
@@ -1202,7 +1203,7 @@ test('Sprint scripts every live: the daemon\'s own timer runs the row, each run 
   write('roles.json', JSON.stringify({ folder: 'repo', roles: [{ key: 'lead', provider: 'claude', model: 'opus', effort: 'high' }] })); write('roles/lead.work.md', 'mcp');
   write('sprint.md', '# Pace\n\n- [ ] B4: the one item. Role w1\n');
   const hook = path.join(ws, 'pace.mjs'), outFile = path.join(ws, 'pace-out.jsonl');
-  fs.writeFileSync(hook, `import fs from 'node:fs'; let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', () => fs.appendFileSync(${JSON.stringify(outFile)}, JSON.stringify({ point: JSON.parse(s).point, token: process.env.P9_SCRIPT_TOKEN ?? null }) + '\\n'));`);
+  fs.writeFileSync(hook, `import fs from 'node:fs'; let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', () => fs.appendFileSync(new URL('pace-out.jsonl', import.meta.url), JSON.stringify({ point: JSON.parse(s).point, token: process.env.P9_SCRIPT_TOKEN ?? null }) + '\\n'));`);
   const out = () => (fs.existsSync(outFile) ? fs.readFileSync(outFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
   write('hooks.json', JSON.stringify({ scripts: [{ name: 'pace', command: `${process.execPath} ${hook}`, point: 'every', every: 10 }] }));
   const shown = (await call(instance, '/projects/' + project)).body.project.sprints.find((x) => x.lead === sprint).files.find((f) => f.name === 'hooks.json');
