@@ -43,6 +43,7 @@ export async function connect(t, instance, conversation, after = 0) {
   const tool = async (name, args = {}) => JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
   // Waits until the chat's turn has ended, however many 50 s calls that takes.
   const done = async (chat) => { for (;;) { const got = await tool('wait_chat', { chat }); if (!got.timedOut) return got; } };
-  return { conversation, tool, done, cursor };
+  const list = async () => (await client.listTools()).tools.map((x) => x.name); // the tools/list this chat gets
+  return { conversation, tool, done, cursor, list };
 }
 export const rows = async (instance) => (await call(instance, '/chat')).body.conversations;

@@ -53,6 +53,13 @@ export const NOTICES = Object.freeze({ ready: 'note', approval: 'message', quest
 // Asks (asks.mjs): what the user can answer later goes to ask_user, so the agent keeps working; what it needs now does not.
 export const ASKS_NOTE = 'If P9\'s ask_user tool is available: for a question the user can answer later while you keep working (a preference, a choice that can wait, something to check), use ask_user; the answer comes back as their message. Permission prompts, and questions you need answered before you can go on, still go the normal way.';
 export const PATH_NOTE = 'When you name a file or folder, write its full path or its path from this chat\'s folder, never shortened with ..., so P9 shows it as a link the user can open.';
+// Prime (PRIME-PLAN phase 3): a Prime chat's own prompt, appended to the system prompt with the temp folder (or told in its
+// first message when the agent takes no system prompt). Role, tools, intent, rule (c) and the no-blame paragraph.
+export const PRIME_PROMPT = ['P9 Prime: you are the user\'s master chat. The user talks to you; you start, brief and finish worker chats in any of their projects, and they rarely need to open one.',
+  'Tools: open_chat starts a worker in any folder, filed under the project that owns it, without asking the user first. send_chat, read_chat, wait_chat, answer_chat and list_chats follow it; archive_chat when its work is finished. plan_usage and list_providers: spread workers across the user\'s providers and subscriptions so none runs out.',
+  'Brief each worker from the project\'s own notes (its AGENTS.md, plan and decisions) so it can work for a long time without the user.',
+  'Answer a worker\'s question yourself when the answer is not about money, merges, sudo, logins, hardware or deleting: take the recommended option, say which you chose and why, and the user corrects you if needed. For those five, ask the user with ask_user. Never delete: move it aside and say where.',
+  'Mistakes happen, and that\'s fine. When one does, say it plainly, fix it, and move on. I don\'t blame you, get mad at you or talk down to you, and I\'m not keeping score. A mistake you name is worth far more to me than a step you skipped to stay safe. Thank you for the work. I mean it.'].join('\n');
 // A7: what a worker is told when its parent has set no rules of its own (set_rules replaces it).
 export const DEFAULT_RULES = ['Before you start, say in one line which folder you are in and, if it is a git repository, its branch, newest commit and remote.',
   'Do not end your turn while something you started (a build, a test run, a check) is still running: wait for it.',
@@ -2237,7 +2244,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const extra = attachDir ? { additionalDirectories: [filesOf(conversation.id), ...(tmp ? [tmp] : []), ...(repo ? [repo] : [])] } : {};
         // A set folder that is gone, or one cleared while stopped, is told too: a resumed history names the old one.
         const gone = !repo && (repoOf(conversation.id) !== null || repoCleared.delete(conversation.id));
-        const told = [tmp && tmpText(tmp, !!pool), repo ? repoText(repo) : gone && CLEARED].filter(Boolean).join('\n');
+        const told = [api.prime(conversation.id) && PRIME_PROMPT, tmp && tmpText(tmp, !!pool), repo ? repoText(repo) : gone && CLEARED].filter(Boolean).join('\n');
         // The temp folder is told through the connection (ACP systemPrompt, append) when the agent takes it; else once, in its first prompt.
         if (told && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: told }] };
         else if (told) session.tmpNote = told;
@@ -2676,7 +2683,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id); // every pref keyed by the chat, so none outlives it
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id); // every pref keyed by the chat, so none outlives it
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id);
       goals.delete(id); repoCleared.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
@@ -2825,7 +2832,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // A prompt sent into a running unprompted run counts from the prompt, here and in the client. For a running chat only; /next's row counts from it before
       // the chat is read, and after, when its prompt is past the page read. The costed-usage lookup reads only the open
       // segment, so the list stays quick.
-      .map(({ key, ...c }) => { const profile = c.provider === 'claude' ? profileOf(c.id) : null, s = sprintOf(c.id), queue = queueOf(c.parent, key, s, plans); return { ...c, ...s, ...(queue && { queue }), archived: c.archived === 1, sent: c.sent === 1, named: c.named === 1 || !!key || sprintFiles.exists(c.id), waiting: c.waiting === 1, turnAt: c.state === 'turn' || unpromptedOn(c.id) ? c.turnAt : null, ...(unpromptedOn(c.id) && { unprompted: true }), ...(live.get(c.id)?.tasks?.size && { tasks: live.get(c.id).tasks.size, taskList: taskList(live.get(c.id)) }), preview: preview(c.id), askable: api.askable(c.id), ...(api.pinned(c.id) && { pinned: true }), ...(repoOf(c.id) !== null && { repo: repoOf(c.id) }), ...((pausedOf(c.id) || pausedOf(c.parent)) && { paused: true }), ...(closedOf(c.id) && { sprintClosed: true }), ...(profile && { profile }), goal: goalNow(c.id) }; }),
+      .map(({ key, ...c }) => { const profile = c.provider === 'claude' ? profileOf(c.id) : null, s = sprintOf(c.id), queue = queueOf(c.parent, key, s, plans); return { ...c, ...s, ...(queue && { queue }), archived: c.archived === 1, sent: c.sent === 1, named: c.named === 1 || !!key || sprintFiles.exists(c.id), waiting: c.waiting === 1, turnAt: c.state === 'turn' || unpromptedOn(c.id) ? c.turnAt : null, ...(unpromptedOn(c.id) && { unprompted: true }), ...(live.get(c.id)?.tasks?.size && { tasks: live.get(c.id).tasks.size, taskList: taskList(live.get(c.id)) }), preview: preview(c.id), askable: api.askable(c.id), ...(api.prime(c.id) && { prime: true }), ...(api.pinned(c.id) && { pinned: true }), ...(repoOf(c.id) !== null && { repo: repoOf(c.id) }), ...((pausedOf(c.id) || pausedOf(c.parent)) && { paused: true }), ...(closedOf(c.id) && { sprintClosed: true }), ...(profile && { profile }), goal: goalNow(c.id) }; }),
     // folder: where the agent starts, workspace-relative; checked like GET /files/list (threat model row 24).
     // project (N1): the project the user started it in; without a folder it starts in the project's work folder. A chat
     // with no project is a general chat, wherever it starts: its project is never taken from its folder.
@@ -2887,7 +2894,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     async create(body, op, lineage) {
       const project = body?.project === undefined ? null : await projects.record(body.project);
       if (!PROVIDERS.has(body?.provider) || (body.title !== undefined && (typeof body.title !== 'string' || body.title.length > 120))
-          || (body.project !== undefined && !project))
+          || (body.project !== undefined && !project) || (body.prime !== undefined && (body.prime !== true || lineage)))
         return refused(400, 'request-refused');
       // An archived project takes no new chats from any client, Delegate and sprint starts included: their
       // callers in delegate.mjs check first, so nothing is half-made; the project's existing chats keep working.
@@ -2906,7 +2913,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       try { db.prepare("INSERT INTO conversations (id, provider, title, state, created, folder, project, parent, key) VALUES (?, ?, ?, 'idle', ?, ?, ?, ?, ?)").run(id, body.provider, title, Date.now(), folder, project?.id ?? null, lineage?.parent ?? null, lineage?.key ?? null); }
       catch (error) { if ((lineage?.key || lineage?.id) && /UNIQUE/.test(String(error.message))) return refused(409, 'key-taken'); throw error; }
       if (profile) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('profile:' + id, JSON.stringify(profile));
-      emit(id, 'created', { provider: body.provider, title, folder, ...(project && { project: project.id }), ...(profile && { profile }), ...(lineage?.parent && { parent: lineage.parent }), ...(ID.test(op ?? '') && { op }) });
+      // Prime (PRIME-PLAN phase 3): set at create only and never changed, so a chat cannot become Prime mid-way.
+      if (body.prime) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('prime:' + id, 'on');
+      emit(id, 'created', { provider: body.provider, title, folder, ...(body.prime && { prime: true }), ...(project && { project: project.id }), ...(profile && { profile }), ...(lineage?.parent && { parent: lineage.parent }), ...(ID.test(op ?? '') && { op }) });
       return { status: 201, conversation: id };
     },
     // held: the waiting messages this prompt carries (drain), named in its user event so the window drops them.
@@ -3629,6 +3638,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     // Open to questions: the user's own mark on a chat (desktop only, server.mjs), in prefs under askable:<chat>.
     askable: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('askable:' + id)?.value === 'on',
+    // Prime (PRIME-PLAN phase 3): the user's master chat, marked once at create (prefs prime:<chat>).
+    prime: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('prime:' + id)?.value === 'on',
     setAskable(id, body) {
       if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
       if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'on' || typeof body.on !== 'boolean') return refused(400, 'request-refused');

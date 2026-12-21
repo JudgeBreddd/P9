@@ -40,6 +40,7 @@ import {
   SettingsIcon,
   RadioTowerIcon,
   ArrowDownIcon,
+  CrownIcon,
 } from "lucide-react"
 
 import { cn } from "@/lib/utils"
@@ -2393,6 +2394,15 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         <span className="min-w-0 truncate">{newChatIn ? `New chat in ${newChatIn.name}` : "New chat"}</span>
       </Button>
       </div>
+      {/* Prime (PRIME-PLAN phase 3): a chat that starts, briefs and finishes worker chats in any project. Chosen only here, at its start. */}
+      {isLive && (
+        <Button type="button" variant="ghost" size="icon" aria-label="New Prime chat" disabled={liveAway}
+          title="New Prime chat: it starts and runs worker chats in any project for you, without asking before each one"
+          className="size-9 shrink-0 rounded-xl"
+          onClick={() => { store.addChat({ projectId: snap.selectedProjectId === "all" ? null : snap.selectedProjectId, title: "Prime", prime: true } as Parameters<typeof store.addChat>[0]); setPage(null); setMobileDrawer(null); showChat() }}>
+          <CrownIcon className="size-4" />
+        </Button>
+      )}
       {/* Live: the list and the open chat read again, for a window (a phone back from sleep) that looks out of date. */}
       {isLive && (
         <Button type="button" variant="ghost" size="icon" aria-label="Reload chats" title="Reload chats"

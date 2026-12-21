@@ -255,7 +255,9 @@ export function createDelegate({ chat, allowed, usage }) {
   };
 
   const OFF = { error: 'delegate-off', detail: 'The user turned workers off in Settings > Delegation. Do the work in this chat, or ask the user to turn them on.' };
-  const tooMany = (set, caller) => ({ error: 'too-many-chats', detail: 'At most ' + set.max + ' running workers per chat (the user sets this in Settings > Delegation), ' + MAX_DEPTH + ' levels deep. An idle worker still holds its place. To free one you no longer need, call stop_chat with close: true (a plain stop_chat only interrupts its turn).' + counted(caller) });
+  // Prime (PRIME-PLAN phase 3): a Prime chat has no Workers per chat, only the runaway guards (MAX_CHILDREN, MAX_DEPTH).
+  const capOf = (caller, set) => (chat.prime(caller) ? MAX_CHILDREN : Math.min(set.max, MAX_CHILDREN));
+  const tooMany = (set, caller) => ({ error: 'too-many-chats', detail: 'At most ' + capOf(caller, set) + ' running workers per chat' + (chat.prime(caller) ? '' : ' (the user sets this in Settings > Delegation)') + ', ' + MAX_DEPTH + ' levels deep. An idle worker still holds its place. To free one you no longer need, call stop_chat with close: true (a plain stop_chat only interrupts its turn).' + counted(caller) });
   // A stopped worker, or one the idle stop is stopping (#646, waited for here): starting it again needs a free place.
   const stoppedNow = async (id, c) => { if (chat.idleDone) await chat.idleDone(id); return ['stopped', 'moved'].includes((chat.idleDone ? chat.info(id) : c)?.state); };
   // An archived chat takes no turn (shelved below), so it holds no place, whatever its state: the cap counts what
@@ -279,7 +281,7 @@ export function createDelegate({ chat, allowed, usage }) {
   // as when they press Send.
   const full = (parent) => {
     const set = chat.delegation(), lead = sprintLead(parent);
-    if (running(parent, chat.family()) + (holding.get(parent)?.length ?? 0) >= (lead ? MAX_CHILDREN : Math.min(set.max, MAX_CHILDREN))) return lead ? tooManySprint(parent) : tooMany(set, parent);
+    if (running(parent, chat.family()) + (holding.get(parent)?.length ?? 0) >= (lead ? MAX_CHILDREN : capOf(parent, set))) return lead ? tooManySprint(parent) : tooMany(set, parent);
     return null;
   };
   const take = (parent, id) => {
@@ -335,7 +337,7 @@ export function createDelegate({ chat, allowed, usage }) {
     for (let at = family.find((c) => c.id === caller); at?.parent && depth < 50; at = family.find((c) => c.id === at.parent)) depth += 1;
     // A call still being started (the user is being asked, the chat is being made) counts as a worker: two calls at once
     // never pass the limit together.
-    if (depth >= MAX_DEPTH || running(caller, family) + (holding.get(caller)?.length ?? 0) >= (sprintCall ? MAX_CHILDREN : Math.min(set.max, MAX_CHILDREN))) return sprintCall ? tooManySprint(caller) : tooMany(set, caller);
+    if (depth >= MAX_DEPTH || running(caller, family) + (holding.get(caller)?.length ?? 0) >= (sprintCall ? MAX_CHILDREN : capOf(caller, set))) return sprintCall ? tooManySprint(caller) : tooMany(set, caller);
     const kids = holders(caller, family);
     // Settings > Delegation has one row per worker. A new worker takes the first row no running worker of this chat holds.
     // A sprint's chat holds none (-1, what chat.slot reads for a chat that never had one).
@@ -436,7 +438,9 @@ export function createDelegate({ chat, allowed, usage }) {
     const shut = () => shutFor(caller);
     if (shut()) return shut();
     const request = { toolCallId: 'p9-mcp-' + randomUUID(), title: (starts ? 'This chat\'s first worker (Settings > Delegation: Ask me first). ' : '') + ask, kind: 'execute' };
-    if (!approved && !await (starts ? chat.approve(caller, request, signal) : allowed(caller, request, signal))) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+    // Prime (PRIME-PLAN phase 3): the user chose Prime when the chat started, which is the yes for its workers.
+    const prime = chat.prime(caller);
+    if (!approved && !prime && !await (starts ? chat.approve(caller, request, signal) : allowed(caller, request, signal))) return { error: 'not-allowed', detail: 'The user did not allow it.' };
     // Checked again after the user was asked, and again after a worker folder's clone and setup (which can take
     // minutes): the agent lock, Delegation off, a lower limit, this chat's own mode, a cancelled call.
     const still = () => {
@@ -446,7 +450,7 @@ export function createDelegate({ chat, allowed, usage }) {
       if (chat.paused(caller)) return PAUSED; // a Pause pressed while the user was asked or the folder was made
       const now = chat.delegation(), again = modeFor(caller, { provider, mode: null }, startMode(caller, provider, args.mode));
       if (now.start === 'off' && !sprintCall) return OFF;
-      if (running(caller, chat.family()) + holding.get(caller).length - 1 >= (sprintCall ? MAX_CHILDREN : Math.min(now.max, MAX_CHILDREN))) return sprintCall ? tooManySprint(caller) : tooMany(now, caller);
+      if (running(caller, chat.family()) + holding.get(caller).length - 1 >= (sprintCall ? MAX_CHILDREN : capOf(caller, now))) return sprintCall ? tooManySprint(caller) : tooMany(now, caller);
       if (again.error) return again;
       if (again.mode !== picked.mode) return { error: 'not-allowed', detail: 'This chat\'s mode changed while the user was asked. Call open_chat again.' };
       return null;
@@ -477,7 +481,9 @@ export function createDelegate({ chat, allowed, usage }) {
       const after = still(); // the prepared folder is kept: the next open_chat with this key uses it
       if (after) return { ...after, detail: (after.detail ? after.detail + ' ' : '') + 'The worker folder was made and is kept; the worker was not started.' };
     }
-    const made = await chat.create({ provider, title, ...(own ? { folder: WORKER } : folder !== undefined && { folder }), ...(me.project && { project: me.project }), ...profile }, undefined, { parent: caller, key: args.key });
+    // A Prime worker is filed under the project that owns its folder (any project); others under the caller's.
+    const project = (prime && args.folder !== undefined && await chat.projects.chats.owning(args.folder)) || me.project;
+    const made = await chat.create({ provider, title, ...(own ? { folder: WORKER } : folder !== undefined && { folder }), ...(project && { project }), ...profile }, undefined, { parent: caller, key: args.key });
     if (made.status !== 201) return { error: made.error === 'key-taken' || made.error === 'project-archived' ? made.error : args.folder !== undefined ? 'folder-refused' : made.error ?? 'request-refused' };
     chat.setSlot(made.conversation, at);
     if (args.skills !== undefined) chat.projects.setChildSkills(made.conversation, [...new Set(args.skills)]);

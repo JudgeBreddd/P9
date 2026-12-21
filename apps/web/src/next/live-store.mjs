@@ -1001,7 +1001,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // click while one is out makes nothing. agent and title: a chat asked for by name (Bento's Omakase), made on
   // that agent, or not at all when it is not one P9 offers. quiet (the board's chats): the open chat stays open and the Chat
   // screen says nothing; a press while connecting, busy or refused just resolves null (the board offers the prompt to copy).
-  const newChat = ({ projectId = null, agent: asked = null, title = null, quiet = false } = {}) => {
+  // prime (PRIME-PLAN phase 3): the chat starts as Prime, set at create only.
+  const newChat = ({ projectId = null, agent: asked = null, title = null, quiet = false, prime = false } = {}) => {
     const ids = (agentList ?? preload?.agents ?? []).map(a => a.id), last = store('p9-agent-last');
     const agent = asked ?? (ids.includes(last) ? last : ids[0]), project = projectId || null;
     if (stopped || newBusy) return Promise.resolve(null);
@@ -1009,7 +1010,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (!ready || !ids.length) {
       if (quiet) return Promise.resolve(null);
       newWait?.res(null); newSay = 'Connecting to the P9 daemon. Your new chat opens once it answers.'; emit();
-      return new Promise(res => { newWait = { projectId, agent: asked, title, res }; });
+      return new Promise(res => { newWait = { projectId, agent: asked, title, prime, res }; });
     }
     if (!ids.includes(agent)) return Promise.resolve(null);
     newBusy = true; if (!quiet) newSay = null; emit();
@@ -1020,7 +1021,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // A failed read keeps the last good one (the old screen keeps its read); with none, the chat starts on its agent's own.
       if (d?.status === 200 && d.body && typeof d.body === 'object') starts = d.body;
       const op = crypto.randomUUID(), m = making = { op, agent, def: starts?.[agent] ?? null, id: null };
-      return call('create', { op, provider: agent, ...(project && { project }), ...(title && { title }) }).then(r => {
+      return call('create', { op, provider: agent, ...(project && { project }), ...(title && { title }), ...(prime && { prime: true }) }).then(r => {
         newBusy = false;
         const id = r?.status === 201 && r.body?.conversation;
         if (stopped || !id) making = null;
