@@ -436,9 +436,9 @@ test('Worker folders: open_chat with worktree: true starts the worker in a workt
   assert.equal(fs.existsSync(path.join(path.dirname(made.folder), 'item-2')), false);
   // Delegation turned off while a slow setup runs: the worker is not started, and its folder is kept.
   const wait = path.join(instance.workspace, 'wait.mjs'), go = path.join(instance.workspace, 'go');
-  write(wait, `import fs from 'node:fs'; const t = setInterval(() => { if (fs.existsSync(${JSON.stringify(go)})) clearInterval(t); }, 50);\n`);
+  write(wait, `import fs from 'node:fs'; const t = setInterval(() => { if (fs.existsSync(process.argv[2])) clearInterval(t); }, 50);\n`);
   const project = (await call(instance, '/projects', 'POST', { name: 'Site', work: { kind: 'linked', folder: 'repo' } })).body.project;
-  assert.equal((await call(instance, '/projects/' + project.id + '/sprint-settings', 'POST', { source: '', setup: `node "${wait}"` })).status, 200);
+  assert.equal((await call(instance, '/projects/' + project.id + '/sprint-settings', 'POST', { source: '', setup: `node "${wait}" "${go}"` })).status, 200);
   assert.equal((await call(instance, `/chat/${a.conversation}/project`, 'POST', { project: project.id })).status, 200);
   const slow = a.tool('open_chat', { text: 'x', folder: 'repo', worktree: true, key: 'item-3' });
   const folder3 = path.join(path.dirname(made.folder), 'item-3');
@@ -616,7 +616,7 @@ test('Worker folders A1 A4: a project\'s sprint source and setup command are set
   assert.equal((await call(instance, '/projects/' + project.id, 'POST', { sprint: { source: 'https://example.com/a.git', setup: 'x' } })).status, 400);
   const a = await agent(t, instance);
   assert.equal((await call(instance, `/chat/${a.conversation}/project`, 'POST', { project: project.id })).status, 200);
-  // The project's own setup command runs (one an older window sent to /delegation never does, O226).
+  // The project's own setup command runs (one an older window sent to /delegation never does).
   assert.deepEqual((await set({ source: '', setup: 'echo mine> setup.txt' })).body.project.sprint, { source: '', setup: 'echo mine> setup.txt' });
   const made = await a.tool('open_chat', { text: 'cwd', folder: 'repo', worktree: true, key: 'item-1' });
   assert.equal(made.error, undefined, JSON.stringify(made));

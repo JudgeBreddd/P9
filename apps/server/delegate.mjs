@@ -371,8 +371,8 @@ export function createDelegate({ chat, allowed, usage }) {
     // cannot create an unapproved worker"). A sprint lead's (sprintLead above) worker names the key of a valid roles.json row and starts as that row, named for it (the role is the chat
     // name, so each worker is easy to tell apart); anything else is refused before a chat or a slot
     // is taken. A provider, model or effort named that the row does not start is refused by field.
-    // FIX1: a file may tighten, never widen: a chat whose folder has a roles.json starts workers only from its rows (as
-    // before O174), while the Chat settings start rule still applies to it unless it is a sprint lead (a Start record, above).
+    // A file may tighten, never widen: a chat whose folder has a roles.json starts workers only from its rows, while the
+    // Chat settings start rule still applies to it unless it is a sprint lead (a Start record, above).
     const roles = opts.profile === undefined && chat.sprintFiles.exists(caller) ? chat.sprintFiles.read(caller, 'roles.json') : undefined;
     if (opts.profile === undefined && (sprintCall || chat.projects.prepOf(caller) || (roles !== undefined && roles !== null))) {
       let parsed; try { parsed = JSON.parse(roles ?? 'null'); } catch { parsed = null; }
@@ -408,7 +408,7 @@ export function createDelegate({ chat, allowed, usage }) {
     const profile = named !== undefined ? (named ? { profile: named, model: args.model } : null)
       : asProfile ? (asProfile.gone ? { gone: true } : { profile: asProfile.id, model: args.model ?? asProfile.models[0] })
       : args.provider === undefined && me.profile && !me.profile.gone ? { profile: me.profile.id, model: args.model ?? me.profile.model } : null;
-    // O133: what the user set in Settings > New chats start in comes first, then the parent's own, then the agent's default.
+    // What the user set in Settings > New chats start in comes first, then the parent's own, then the agent's default.
     const user = chat.newChatDefaults()[provider] ?? {}, efforts = known?.pickers?.find((o) => o.category === 'thought_level')?.options;
     const model = profile ? undefined : args.model ?? ((known && listed(known.model?.options, user.model)) || (provider === me.provider && listed(known?.model?.options, me.model)) || undefined);
     const effortId = (provider === me.provider && me.effort?.id) || chat.lists()[provider]?.pickers?.find((o) => o.category === 'thought_level')?.id;
@@ -467,7 +467,7 @@ export function createDelegate({ chat, allowed, usage }) {
     let own = null;
     if (args.worktree) {
       // A1, A4: the lead's project may name an address to clone from and its own setup command (the owner's, desktop only);
-      // O226: it is the only setup command.
+      // It is the only setup command.
       const set = me.project ? await chat.projects.sprintSet(me.project) : null;
       // The address decides the repository: a folder passed as well would be dropped without a word, so it is refused.
       if (set?.source && args.folder !== undefined) return { error: 'folder-refused', detail: 'This project\'s sprints are cloned from the address its owner set. Leave folder out.' };
