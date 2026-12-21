@@ -36,9 +36,10 @@ export const editorFor = () => preparedEditor ??= (async () => {
     "const fs = require('fs'), args = process.argv.slice(2), unit = args.find(a => /[.](scope|service)$/.test(a));",
     "if (!unit || !args.some(a => a === 'stop' || a === 'kill')) process.exit(0);",
     // systemd-run's --unit names a scope without its suffix and a service (the server's editor, service: true) with it.
-    `let root; try { root = Number(fs.readFileSync(${JSON.stringify(pids)} + '/' + unit.replace(/[.]scope$/, ''), 'utf8')); } catch { process.exit(0); }`,
+    `const file = ${JSON.stringify(pids)} + '/' + unit.replace(/[.]scope$/, ''); let root; try { root = Number(fs.readFileSync(file, 'utf8')); } catch { process.exit(0); }`,
     "const parent = {}; for (const d of fs.readdirSync('/proc').filter(n => /^[0-9]+$/.test(n))) { try { parent[d] = fs.readFileSync('/proc/' + d + '/stat', 'utf8').replace(/^.*[)] /, '').split(' ')[1]; } catch {} }",
     "const kill = pid => { for (const [child, p] of Object.entries(parent)) if (Number(p) === pid) kill(Number(child)); try { process.kill(pid, 'SIGKILL'); } catch {} };",
-    'kill(root);', ''].join('\n'), { mode: 0o755 });
+    // The pid file goes with the process, so a later stop of the same name cannot kill a reused pid.
+    "kill(root); fs.rmSync(file, { force: true });", ''].join('\n'), { mode: 0o755 });
   return { host: unpacked, path: shims + ':' + process.env.PATH };
 })();
