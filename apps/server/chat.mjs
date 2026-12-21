@@ -142,6 +142,13 @@ const GOAL_LINE = /^\/goal(?:\s[\s\S]*)?$/, GOAL_ASK = /^\/goal\s+(?:status|show
 const GOAL_CONTEXT = '[P9: context for the user\'s next message, which follows at once. Reply only "ok".]';
 const STEERED = `[P9: this message was steered into your running turn. If a tool call of yours just ended with ${CUT_WORDS}, this message is what cut it short: that result is not a stop from the user. Act on this message.]\n\n`;
 const CUT = (by) => `[P9: your last turn was cut short by ${by}, not by the user. A tool call that ended then with ${CUT_WORDS} came from that: it is not a stop from the user.]\n\n`;
+// What a reattached chat carries over (detach, connect): plain values of the session the agent still has open.
+export const KEPT_KEYS = Object.freeze(['sessionId', 'mode', 'models', 'pickers', 'listed', 'mcpToken', 'mcpUrl', 'account', 'keyHash', 'told', 'goalHeld', 'tmpNote']);
+// Whether a chat's MCP token is still accepted. An agent an update kept running calls the HTTP URL it was given;
+// if this daemon could not bind that port again, whoever binds it gets the token, so the token is refused from then on
+// (that agent loses P9's tools until its next start). A relay chat (mcpUrl null) reaches P9 on the private socket.
+// ponytail: a chat kept from a daemon before this change has no mcpUrl and is accepted as before.
+export const tokenTaken = (session, httpMcp) => !session.stopping && (!session.mcpUrl || session.mcpUrl === httpMcp);
 export const acpAsk = (provider, env = process.env) => (/^[12]$/.test(env.P9_ACP_VERSION ?? '') ? Number(env.P9_ACP_VERSION) : Object.hasOwn(ACP_ASK, provider) ? ACP_ASK[provider] : 1); // hasOwn: a built-in name ('constructor') is not an agent
 // O194: _meta advertises claude-agent-acp's opt-in asyncTasks capability (its air-extension.js), so the adapter marks a
 // run it starts with no prompt. Codex and an ACP 2 start (acp-v2.mjs keeps only elicitation) never see it.
@@ -359,8 +366,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   let httpMcp = null; // O316: the loopback MCP URL, set by mcpUrl
   const holders = createHolders(instance ?? 'run'); // an update keeps the agents running (holders.mjs)
   const holderArgv = holders.enabled ? holders.argv : null;
-  // What a reattached chat carries over (detach, connect): plain values of the session the agent still has open.
-  const KEPT = ['sessionId', 'mode', 'models', 'pickers', 'listed', 'mcpToken', 'account', 'keyHash', 'told', 'goalHeld', 'tmpNote'];
+  const KEPT = KEPT_KEYS;
   const db = ledger.db;
   const live = new Map(); // conversation -> { proc, agent, sessionId, exited, turn, pending: Map }
   // A live chat's systemd scope unit, or null. A shared scope counts only while one chat uses it, so a read is never another chat's.
@@ -2095,9 +2101,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     pool?.users.add(session);
     // O316: an agent that takes HTTP MCP calls the daemon's loopback listener itself (server.mjs), so no relay process
     // runs per chat; any other gets the relay. Chosen after initialize, which says what the agent takes.
-    const mcpServers = () => (!socketPath ? []
-      : httpMcp && session.capabilities?.mcpCapabilities?.http ? [{ type: 'http', name: 'p9', url: httpMcp, headers: [{ name: 'x-p9-mcp', value: session.mcpToken }] }]
-      : [{ name: 'p9', command: process.execPath, args: [mcpRelay], env: [{ name: 'P9_MCP_SOCKET', value: socketPath }, { name: 'P9_MCP_TOKEN', value: session.mcpToken }] }]);
+    // mcpUrl: the HTTP URL this agent was given (kept across an update, KEPT), or null for the relay; tokenTaken reads it.
+    const mcpServers = () => {
+      session.mcpUrl = socketPath && httpMcp && session.capabilities?.mcpCapabilities?.http ? httpMcp : null;
+      return !socketPath ? []
+        : session.mcpUrl ? [{ type: 'http', name: 'p9', url: session.mcpUrl, headers: [{ name: 'x-p9-mcp', value: session.mcpToken }] }]
+        : [{ name: 'p9', command: process.execPath, args: [mcpRelay], env: [{ name: 'P9_MCP_SOCKET', value: socketPath }, { name: 'P9_MCP_TOKEN', value: session.mcpToken }] }];
+    };
     session.exited = new Promise((resolve) => {
       const onExit = (code, signal) => {
         resolve();
@@ -2765,7 +2775,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     mcpConversation(token) {
       if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) return null;
       let found = null;
-      for (const [id, session] of live) if (!session.stopping && timingSafeEqual(Buffer.from(session.mcpToken), Buffer.from(token))) found = id;
+      for (const [id, session] of live) if (tokenTaken(session, httpMcp) && timingSafeEqual(Buffer.from(session.mcpToken), Buffer.from(token))) found = id;
       return found;
     },
     // True only when the user picked Allow in that chat's own approval prompt; a stop, the lock or signal end it as false.

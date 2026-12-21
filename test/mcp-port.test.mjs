@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { daemon, restart, ledgerPath } from './helpers.mjs';
+import { tokenTaken, KEPT_KEYS } from '../apps/server/chat.mjs';
 
 test('MCP port: a restart with a fresh state folder listens on the same port', { skip: process.platform === 'win32' }, async (t) => {
   const instance = await daemon(t);
@@ -21,4 +22,16 @@ test('MCP port: a restart with a fresh state folder listens on the same port', {
   const answer = await fetch(`http://127.0.0.1:${first}/mcp`, { method: 'POST' }).catch((e) => e.cause?.code ?? e.message);
   assert.equal(typeof answer, 'object', 'the new daemon answers on the old port: ' + answer);
   assert.ok(second.child.pid);
+});
+
+// B1 (O477): an agent an update kept running calls the URL it was given. When this daemon could not bind that port again,
+// whoever did gets the agent's calls and its token, so the token is refused; a relay chat or a same-port restart keeps it.
+test('MCP port: a kept chat\'s token is refused once the daemon listens on another port than the one its agent calls', () => {
+  const now = 'http://127.0.0.1:40001/mcp', old = 'http://127.0.0.1:40000/mcp';
+  assert.equal(tokenTaken({ mcpUrl: now }, now), true, 'same port: accepted');
+  assert.equal(tokenTaken({ mcpUrl: old }, now), false, 'moved port: refused');
+  assert.equal(tokenTaken({ mcpUrl: old }, null), false, 'no listener now: refused');
+  assert.equal(tokenTaken({ mcpUrl: null }, now), true, 'relay chat: accepted');
+  assert.equal(tokenTaken({ mcpUrl: now, stopping: true }, now), false, 'a stopping chat: refused, as before');
+  assert.ok(KEPT_KEYS.includes('mcpUrl'), 'the URL is kept across an update, beside the token');
 });
