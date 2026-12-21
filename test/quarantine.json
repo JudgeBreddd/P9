@@ -1,8 +1,1 @@
-[
-  {
-    "file": "test/events-runaway.test.mjs",
-    "name": "runaway: an agent near its memory cap writes pressure, and its end at the cap writes capped, with the chat and tool",
-    "row": "O423",
-    "since": "2026-12-12"
-  }
-]
+[]
