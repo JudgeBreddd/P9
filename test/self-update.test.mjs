@@ -4,8 +4,8 @@
 // directly against a tiny daemon that a stand-in systemctl restarts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import http2 from 'node:http';
@@ -284,7 +284,7 @@ test('update, laptop: a checkout one version ahead pushes its HEAD and follows t
   assert.ok(events.every((e) => ['building', 'waiting-turns', 'restarting'].includes(e.phase) && e.version === NEXT), JSON.stringify(events));
   const commit = git('rev-parse', 'HEAD').toString().trim();
   assert.equal((await call(instance, '/update/status')).job.commit, commit);
-  assert.match(await swapCall(instance), new RegExp(' --version ' + NEXT.replace(/\./g, '\\.') + ' '));
+  assert.ok((await swapCall(instance)).includes(' --version ' + NEXT + ' '));
 });
 
 // O301: the laptop's last event says what the remote still lacks, read from the report beside the result, so a poll that
@@ -486,7 +486,8 @@ test('O95: a second switch to the same host while the first still connects leave
 // The swap against a tiny daemon: answers /health on <state>/daemon.sock with its tree's version, or exits at once when
 // its tree has a "broken" file. The stand-in systemctl restarts it from whatever the root folder holds now.
 const TINY = `import { createServer } from 'node:http'; import { readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
-const [state] = process.argv.slice(2), here = new URL('.', import.meta.url).pathname;
+import { fileURLToPath } from 'node:url';
+const [state] = process.argv.slice(2), here = fileURLToPath(new URL('.', import.meta.url));
 if (existsSync(here + 'broken')) process.exit(1);
 if (existsSync(here + 'slow')) await new Promise((resolve) => setTimeout(resolve, 4000));
 const version = JSON.parse(readFileSync(here + 'package.json', 'utf8')).version;
@@ -494,25 +495,27 @@ rmSync(state + '/daemon.sock', { force: true });
 writeFileSync(state + '/desktop.json', JSON.stringify({ cookie: 'c', csrf: 'x', socketPath: state + '/daemon.sock' }));
 createServer((req, res) => res.end(req.headers.cookie === 'p9=c' ? JSON.stringify({ version }) : '{}')).listen(state + '/daemon.sock');
 `;
-async function swapStage(t, { broken = false, slow = false, activeAfter = 0, wait = 5000, pass = null } = {}) {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'p9-swap-'));
+async function swapStage(t, { broken = false, slow = false, activeAfter = 0, wait = 5000, pass = null, prefix = 'p9-swap-' } = {}) {
+  const directory = await mkdtemp(path.join(os.tmpdir(), prefix));
   const source = path.join(directory, 'source'), next = path.join(directory, 'source.new-x'), state = path.join(directory, 'state'), bin = path.join(directory, 'bin');
   await tree(source, VERSION, { 'tiny.mjs': TINY });
   await tree(next, NEXT, { 'tiny.mjs': TINY, ...(broken ? { broken: '' } : {}), ...(slow ? { slow: '' } : {}) });
   await mkdir(state); await mkdir(bin);
   const pid = path.join(directory, 'pid'), log = path.join(directory, 'systemctl.log');
-  const at = path.join(directory, 'restarted');
-  await sh(path.join(bin, 'systemctl'), `[ "$2" = is-active ] && { [ $(( $(date +%s%3N) - $(cat '${at}' 2>/dev/null || echo 0) )) -ge ${activeAfter * 1000} ] && echo active || echo activating; exit 0; }\n`
+  const at = path.join(directory, 'restarted'), gap = path.join(directory, '.config/systemd/user/p9-test.service.d/swap-gap.conf');
+  // daemon-reload is logged, and keeps a copy of the swap's drop-in (gone once the swap ends) as swap-gap.seen.
+  await sh(path.join(bin, 'systemctl'), `[ "$2" = daemon-reload ] && { echo "$*" >> '${log}'; [ -e '${gap}' ] && cp '${gap}' '${gap}.seen'; exit 0; }\n`
+    + `[ "$2" = is-active ] && { [ $(( $(date +%s%3N) - $(cat '${at}' 2>/dev/null || echo 0) )) -ge ${activeAfter * 1000} ] && echo active || echo activating; exit 0; }\n`
     + `date +%s%3N > '${at}'\necho "$*" >> '${log}'\n[ -e '${pid}' ] && kill "$(cat '${pid}')" 2>/dev/null\n`
     + `'${process.execPath}' '${source}/tiny.mjs' '${state}' </dev/null >/dev/null 2>&1 &\necho $! > '${pid}'\n`);
-  t.after(() => { try { process.kill(Number(execFileSync('cat', [pid]).toString())); } catch {} });
+  t.after(() => { try { process.kill(Number(readFileSync(pid, 'utf8'))); } catch {} });
   // The old one running, as the service would be.
   execFileSync(path.join(bin, 'systemctl'), ['--user', 'start', 'test'], { env: process.env });
   const result = path.join(directory, 'result.json');
   const run = () => new Promise((resolve) => spawn(process.execPath, [path.join(root, 'scripts/update-swap.mjs'), '--root', source, '--next', next, '--version', NEXT,
     '--from', VERSION, '--id', 'job', '--state', state, '--result', result, '--service', 'p9-test', '--wait', String(wait), ...(pass ? ['--pass', pass] : [])],
-  { env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH }, stdio: 'ignore' }).on('exit', resolve));
-  return { directory, source, next, result, log, run, pass };
+  { env: { ...process.env, HOME: directory, PATH: bin + path.delimiter + process.env.PATH }, stdio: 'ignore' }).on('exit', resolve));
+  return { directory, source, next, result, log, run, pass, gap };
 }
 const versionOf = async (folder) => JSON.parse(await readFile(path.join(folder, 'package.json'), 'utf8')).version;
 
@@ -525,7 +528,7 @@ test('update swap: the new tree starts healthy, and the old checkout is kept as 
   assert.deepEqual([result.ok, result.id, result.version, result.from], [true, 'job', NEXT, VERSION], JSON.stringify(result));
   assert.deepEqual([await versionOf(stage.source), await versionOf(stage.source + '.previous')], [NEXT, VERSION]);
   assert.deepEqual((await readdir(stage.directory)).filter((n) => n.startsWith('source')).sort(), ['source', 'source.previous']);
-  assert.deepEqual(await lines(stage.log), ['--user start test', '--user restart p9-test']);
+  assert.deepEqual(await lines(stage.log), ['--user start test', '--user daemon-reload', '--user restart p9-test', '--user daemon-reload']);
 });
 
 // Agents survive a server update (holders.mjs): the swap removes the update's pass when it ends, whatever the end, so a
@@ -555,7 +558,29 @@ test('update swap: a new tree that does not start goes aside and the old checkou
   assert.equal(await versionOf(stage.source + '.previous'), '0.0.9', 'the earlier kept copy is back as it was');
   assert.equal(await versionOf(path.join(stage.directory, result.failed)), NEXT);
   assert.ok(result.failed.startsWith('source.failed-' + NEXT + '-'));
-  assert.deepEqual(await lines(stage.log), ['--user start test', '--user restart p9-test', '--user restart p9-test']);
+  assert.deepEqual(await lines(stage.log), ['--user start test', '--user daemon-reload', '--user restart p9-test', '--user restart p9-test', '--user daemon-reload']);
+});
+
+// A swap cut short between its renames (a power cut) leaves no source tree for the unit to start. While the swap runs, its
+// drop-in has the next start put .previous back; with the tree there it does nothing, and the swap's end removes it. The
+// folder name holds what systemd unquotes ($, %, a quote, a space), and the line is split and unquoted as systemd does.
+test('update swap: while it runs, its drop-in puts .previous back at a start that finds no source tree', { skip, timeout: 60000 }, async (t) => {
+  const stage = await swapStage(t, { prefix: 'p9-swap $HOME %h "q" ' });
+  await stage.run();
+  assert.ok(!existsSync(stage.gap), 'removed at the end of the swap');
+  const line = (await readFile(stage.gap + '.seen', 'utf8')).match(/^ExecStartPre=-(.*)$/m)[1].replaceAll('$$', '$').replaceAll('%%', '%');
+  const words = [...line.matchAll(/'([^']*)'|"((?:[^"\\]|\\.)*)"|(\S+)/g)].map(([, single, double, bare]) => single ?? bare ?? double.replace(/\\(.)/g, '$1'));
+  assert.deepEqual(words.slice(-2), [stage.source + '.previous', stage.source], 'both paths come back whole');
+  const start = () => execFileSync(words[0], words.slice(1));
+  start();
+  assert.deepEqual([await versionOf(stage.source), await versionOf(stage.source + '.previous')], [NEXT, VERSION], 'a tree there is left alone');
+  // Cut short after the old tree moved aside and before the new one moved in.
+  await rename(stage.source, stage.source + '.new-y');
+  await rename(stage.source + '.previous', stage.source + '.previous-y');
+  await rename(stage.source + '.new-y', stage.source + '.previous');
+  start();
+  assert.equal(await versionOf(stage.source), NEXT, 'the kept tree is back where the unit starts it');
+  assert.ok(!existsSync(stage.source + '.previous'));
 });
 
 // Review r3 (2026-10-28), findings 1 to 3.
