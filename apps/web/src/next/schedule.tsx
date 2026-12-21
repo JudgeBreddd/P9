@@ -10,13 +10,15 @@ import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { EVERY_MAX, TEXT_MAX, local, often, schedMeta, schedBody, when } from "../schedule-rules.mjs"
 import { say } from "./say"
+import { modes, LOOSE } from "../helpers.mjs"
 
 type Answer = { status: number; body?: any }
-type Sched = { id: string; text: string; by: "you" | "agent"; paused: boolean; chat: string; nextRun: string; everyMinutes?: number; last?: string }
+type Sched = { id: string; text: string; by: "you" | "agent"; paused: boolean; chat: string; nextRun: string; everyMinutes?: number; last?: string; start?: { provider: string; mode?: string } }
 export type ScheduleCalls = {
   schedules: (id: string) => Promise<Answer>
   saveSchedule: (id: string, schedule: object) => Promise<Answer>
   removeSchedule: (id: string, schedule: string, by: string) => Promise<Answer>
+  startable: () => { id: string; name: string }[]
 }
 const why = (r: Answer) => r.body?.detail ?? r.body?.error ?? r.status
 const STALE = 60000 // the card reads the list again this often, as the old card
@@ -95,6 +97,11 @@ export default function ScheduleDialog({ chatId, start, calls, close, editing }:
   const [repeat, setRepeat] = React.useState(false)
   const [at, setAt] = React.useState(() => local(Date.now() + 3600000))
   const [every, setEvery] = React.useState("60")
+  // A new chat each run, on this agent, in this mode ("": the agent's New chats start in, read when it runs).
+  const agents = calls.startable(), first = () => agents.find((a) => a.id === localStorage.getItem("p9-agent-last"))?.id ?? agents[0]?.id ?? ""
+  const [fresh, setFresh] = React.useState(false)
+  const [agent, setAgent] = React.useState(first)
+  const [mode, setMode] = React.useState("")
   const [err, setErr] = React.useState("")
   // While a save is out the form is shut (fields off, Escape and outside clicks refused), as the old dialog.
   const [busy, setBusy] = React.useState(false)
@@ -105,6 +112,7 @@ export default function ScheduleDialog({ chatId, start, calls, close, editing }:
   const pick = (x: Sched | null) => {
     setEdit(x); setErr(""); setText(x ? x.text : start); setRepeat(!!x?.everyMinutes)
     setAt(local(x && !x.everyMinutes ? x.nextRun : Date.now() + 3600000)); setEvery(String(x?.everyMinutes ?? 60))
+    setFresh(!!x?.start); setAgent(x?.start?.provider ?? first()); setMode(x?.start?.mode ?? "")
   }
   const opened = React.useRef(false)
   React.useEffect(() => {
@@ -115,7 +123,7 @@ export default function ScheduleDialog({ chatId, start, calls, close, editing }:
   const submit = async () => {
     if (busy) return
     if (editing && !opened.current) return setErr("This prompt is still being read. Try again in a moment.") // Save would add a new one
-    const { no, schedule } = schedBody({ x: edit, text, repeat, every, at })
+    const { no, schedule } = schedBody({ x: edit, text, repeat, every, at, start: fresh && agent ? { provider: agent, ...(mode && { mode }) } : null })
     if (no) return setErr(no)
     setBusy(true)
     const r = await calls.saveSchedule(chatId, schedule!).finally(() => setBusy(false))
@@ -138,10 +146,34 @@ export default function ScheduleDialog({ chatId, start, calls, close, editing }:
         <form noValidate onSubmit={(e) => { e.preventDefault(); void submit() }} className="contents">
           <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
             <DialogTitle>{edit ? "Edit scheduled prompt" : "Schedule a prompt"}</DialogTitle>
-            <DialogDescription>P9 sends it to this chat as your message, after any turn that is running. It goes while P9 runs, even with this window closed.</DialogDescription>
+            <DialogDescription>{fresh ? "Each time, P9 starts a new chat in this chat's project and sends it as your message, as New chat does." : "P9 sends it to this chat as your message, after any turn that is running."} It goes while P9 runs, even with this window closed.</DialogDescription>
             <label className="flex flex-col gap-1 text-sm">Prompt
               <Textarea name="text" maxLength={TEXT_MAX} rows={4} autoFocus value={text} onChange={(e) => change(setText)(e.target.value)} />
             </label>
+            <div className="flex flex-col gap-1 text-sm">
+              <span>Goes to</span>
+              <ToggleGroup aria-label="Goes to" size="sm" variant="outline" value={[fresh ? "new" : "this"]} onValueChange={(v: string[]) => v[0] && change(setFresh)(v[0] === "new")}>
+                <ToggleGroupItem value="this">This chat</ToggleGroupItem>
+                <ToggleGroupItem value="new" disabled={!agents.length}>A new chat each time</ToggleGroupItem>
+              </ToggleGroup>
+            </div>
+            {fresh && <>
+              <div className="flex flex-col gap-1 text-sm">
+                <span>Agent</span>
+                <ToggleGroup aria-label="Agent" size="sm" variant="outline" className="flex-wrap" value={[agent]} onValueChange={(v: string[]) => v[0] && (change(setAgent)(v[0]), setMode(""))}>
+                  {agents.map((a) => <ToggleGroupItem key={a.id} value={a.id}>{a.name}</ToggleGroupItem>)}
+                </ToggleGroup>
+              </div>
+              <div className="flex flex-col gap-1 text-sm">
+                <span>Mode</span>
+                <ToggleGroup aria-label="Mode" size="sm" variant="outline" className="flex-wrap" value={[mode || "default"]} onValueChange={(v: string[]) => v[0] && change(setMode)(v[0] === "default" ? "" : v[0])}>
+                  <ToggleGroupItem value="default">Your default</ToggleGroupItem>
+                  {((modes as Record<string, string[]>)[agent] ?? []).map((m) => <ToggleGroupItem key={m} value={m}>{m}</ToggleGroupItem>)}
+                </ToggleGroup>
+                <span className="text-xs text-muted-foreground">Your default: Settings &gt; New chats start in, as it is when it runs. Model and effort are that agent's defaults there too. The agent lock still wins.</span>
+                {mode && (LOOSE as Record<string, string>)[mode] && <span role="note" className="text-xs text-destructive">{(LOOSE as Record<string, string>)[mode]}</span>}
+              </div>
+            </>}
             <div className="flex flex-col gap-1 text-sm">
               <span>When</span>
               <ToggleGroup aria-label="When" size="sm" variant="outline" value={[repeat ? "every" : "once"]} onValueChange={(v: string[]) => v[0] && change(setRepeat)(v[0] === "every")}>
