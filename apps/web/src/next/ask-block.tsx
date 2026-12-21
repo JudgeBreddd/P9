@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Panel } from "@/components/ui/panel"
 
@@ -14,6 +15,9 @@ export type UserAsk = {
   question: string
   recommended?: string
   options?: string[]
+  // pick some: the user ticks all or some of options (ticked start ticked); Send answers the ticked ones, one a line, in the order ticked.
+  pick?: "some"
+  ticked?: string[]
   why?: string
   at: string
   state: "open" | "delivering" | "answered" | "withdrawn"
@@ -42,9 +46,10 @@ function AskLine({ ask }: { ask: UserAsk }) {
 
 // The Ask's block, under the message that asked it (place 'chat') or in the Asks list ('list', with jump to its message).
 // Open: the question, why, the recommended answer as the main button, the other options, None of these (always), and a box
-// for an answer in the user's own words; its age while it waits. Answered, being delivered or withdrawn: one line.
+// for an answer in the user's own words; its age while it waits. pick some: the options are tick boxes and one Send. Answered, being delivered or withdrawn: one line.
 export function AskBlock({ ask, onAnswer, onJump }: { ask: UserAsk; onAnswer: (text: string) => void; onJump?: () => void }) {
   const [text, setText] = useState("")
+  const [picked, setPicked] = useState<string[]>(ask.ticked ?? [])
   const [, tick] = useState(0)
   const open = ask.state === "open"
   useEffect(() => {
@@ -55,7 +60,7 @@ export function AskBlock({ ask, onAnswer, onJump }: { ask: UserAsk; onAnswer: (t
   if (!open) return <AskLine ask={ask} />
   const age = ago(Date.parse(ask.at))
   const others = [...new Set(ask.options ?? [])].filter((o) => o !== ask.recommended && o !== NONE)
-  const busy = !!ask.sending
+  const busy = !!ask.sending, some = ask.pick === "some"
   // A long option wraps inside the block instead of widening it; on a touch screen each is a finger's height.
   const choice = "h-auto min-h-8 max-w-full whitespace-normal py-1 text-left pointer-coarse:min-h-11"
   return (
@@ -77,13 +82,26 @@ export function AskBlock({ ask, onAnswer, onJump }: { ask: UserAsk; onAnswer: (t
       <div className="flex min-w-0 flex-col gap-2 px-2.5 pb-2.5">
         <p className="text-sm whitespace-pre-wrap break-words">{ask.question}</p>
         {ask.why && <p className="text-xs whitespace-pre-wrap break-words text-muted-foreground">{ask.why}</p>}
+        {some && (
+          <div className="flex flex-col gap-1.5">
+            {ask.options!.map((o) => (
+              <label key={o} className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
+                <Checkbox checked={picked.includes(o)} className="mt-0.5" onCheckedChange={(v) => setPicked((p) => (v ? [...p, o] : p.filter((x) => x !== o)))} />
+                {o}
+              </label>
+            ))}
+            <Button type="button" disabled={busy || !picked.length} className={choice + " self-start"} onClick={() => onAnswer(picked.join("\n"))}>
+              Send {picked.length} ticked
+            </Button>
+          </div>
+        )}
         <div className="flex min-w-0 flex-wrap gap-1.5">
-          {ask.recommended && (
+          {!some && ask.recommended && (
             <Button type="button" disabled={busy} className={choice} title="Recommended" onClick={() => onAnswer(ask.recommended!)}>
               {ask.recommended}
             </Button>
           )}
-          {others.map((o) => (
+          {!some && others.map((o) => (
             <Button key={o} type="button" variant="outline" disabled={busy} className={choice} onClick={() => onAnswer(o)}>
               {o}
             </Button>
@@ -96,7 +114,7 @@ export function AskBlock({ ask, onAnswer, onJump }: { ask: UserAsk; onAnswer: (t
           className="flex min-w-0 gap-1.5"
           onSubmit={(e) => {
             e.preventDefault()
-            if (text.trim() && !busy) onAnswer(text.trim())
+            if (text.trim() && !busy) onAnswer([...picked, text.trim()].join("\n")) // the ticks stay (picked is empty unless pick some)
           }}
         >
           <Input value={text} maxLength={ANSWER_MAX} disabled={busy} aria-label="Your answer" placeholder="Your own answer" onChange={(e) => setText(e.target.value)} className="pointer-coarse:h-11" />

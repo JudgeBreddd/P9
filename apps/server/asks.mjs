@@ -8,6 +8,7 @@ export const QUESTION_MAX = 500, OPTION_MAX = 120, OPTIONS_MAX = 6, WHY_MAX = 50
 const KEEP_MS = 7 * 24 * 60 * 60_000; // answered and withdrawn Asks are listed this long, then pruned
 const OFF = { error: 'asks-off', detail: 'Asks are off in Settings. Ask in your reply, or as a question that waits.' };
 const VIA = /^(chat|list|widget:[^\n]{1,60})$/;
+export const NONE = 'None of these'; // the Ask's always-there answer (ask-block.tsx)
 const words = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 
 // chat: chat.mjs's api (db, info, lastMode, prompt, create, note, askChanged).
@@ -16,6 +17,9 @@ export function createAsks({ chat, now = () => Date.now() }) {
   db.exec(`CREATE TABLE IF NOT EXISTS asks (id TEXT PRIMARY KEY, chat TEXT NOT NULL, folder TEXT NOT NULL, project TEXT, provider TEXT NOT NULL,
     question TEXT NOT NULL, recommended TEXT, options TEXT, why TEXT, at INTEGER NOT NULL, state TEXT NOT NULL, answer TEXT, answeredAt INTEGER,
     via TEXT, closed INTEGER, withdrawnBy TEXT, mode TEXT, opened TEXT) STRICT`);
+  // ticked: a tick-all-or-some Ask (pick: 'some'), the options it offers ticked. perms: the permissions list its answer becomes
+  // (Prime's hands_off, keyed by the worker's project): one list per key, a new answer replacing the old.
+  for (const column of ['ticked', 'perms']) if (!db.prepare('PRAGMA table_info(asks)').all().some((c) => c.name === column)) db.exec(`ALTER TABLE asks ADD COLUMN ${column} TEXT`);
   // An answer is 'delivering' between its claim and the chat taking it. A restart in that gap leaves the answer unknown:
   // open again, so the user can answer once more (at worst the chat gets it twice; never not at all).
   const reopened = db.prepare("SELECT id FROM asks WHERE state = 'delivering'").all().map((r) => r.id);
@@ -24,7 +28,7 @@ export function createAsks({ chat, now = () => Date.now() }) {
   // opened and mode are internal (deliver); the rest is the Ask as the routes and the 'ask' event show it.
   const shown = (r) => ({ id: r.id, chat: r.chat, folder: r.folder, ...(r.project && { project: r.project }), question: r.question,
     ...(r.recommended && { recommended: r.recommended }), ...(r.options && { options: JSON.parse(r.options) }), ...(r.why && { why: r.why }),
-    at: new Date(r.at).toISOString(), state: r.state, ...(r.answer !== null && { answer: r.answer }),
+    ...(r.ticked !== null && { pick: 'some', ticked: JSON.parse(r.ticked) }), at: new Date(r.at).toISOString(), state: r.state, ...(r.answer !== null && { answer: r.answer }),
     ...(r.answeredAt && { answeredAt: new Date(r.answeredAt).toISOString() }), ...(r.via && { via: r.via }), ...(r.withdrawnBy && { withdrawnBy: r.withdrawnBy }) });
   // The live update (event 'ask', the Ask as shown) goes on the asking chat, or on the new chat an answer opened in its place.
   const push = (id, opened) => { const r = get(id); const at = opened ?? (chat.info(r.chat) ? r.chat : null); if (at) chat.askChanged(at, shown(r)); };
@@ -37,14 +41,19 @@ export function createAsks({ chat, now = () => Date.now() }) {
   const close = (id, set, values) => db.prepare(`UPDATE asks SET ${set}, closed = ? WHERE id = ? AND state = 'open'`).run(...values, now(), id).changes === 1;
   const on = () => db.prepare("SELECT value FROM prefs WHERE key = 'asks'").get()?.value === 'on';
 
-  function ask(caller, args) {
+  // perms (internal, hands_off): the key whose permissions list this Ask's answer becomes.
+  function ask(caller, args, perms) {
     if (!on()) return OFF;
-    const { question, recommended, options, why } = args ?? {};
+    const { question, recommended, options, why, pick, ticked } = args ?? {};
     if (!words(question, QUESTION_MAX)) return { error: 'request-refused', detail: 'question: 1 to ' + QUESTION_MAX + ' characters.' };
     if (recommended !== undefined && !words(recommended, OPTION_MAX)) return { error: 'request-refused', detail: 'recommended: 1 to ' + OPTION_MAX + ' characters.' };
     if (options !== undefined && (!Array.isArray(options) || !options.length || options.length > OPTIONS_MAX || !options.every((o) => words(o, OPTION_MAX))))
       return { error: 'request-refused', detail: 'options: 1 to ' + OPTIONS_MAX + ', each 1 to ' + OPTION_MAX + ' characters.' };
     if (why !== undefined && !words(why, WHY_MAX)) return { error: 'request-refused', detail: 'why: 1 to ' + WHY_MAX + ' characters.' };
+    if (pick !== undefined && !['one', 'some'].includes(pick)) return { error: 'request-refused', detail: 'pick: one or some.' };
+    const some = pick === 'some' || perms !== undefined;
+    if (some && !options) return { error: 'request-refused', detail: 'pick some: options to tick.' };
+    if (ticked !== undefined && (!some || !Array.isArray(ticked) || !ticked.every((o) => options.includes(o)))) return { error: 'request-refused', detail: 'ticked: some of options, with pick some.' };
     const me = chat.info(caller);
     if (!me) return { error: 'chat-not-found' };
     prune();
@@ -52,9 +61,9 @@ export function createAsks({ chat, now = () => Date.now() }) {
       return { error: 'asks-full', detail: 'This chat has ' + OPEN_MAX + ' open Asks. Withdraw one you no longer need (withdraw_ask), or wait for an answer.' };
     const id = randomUUID();
     // mode: the asker's, so a chat opened in its place (deliver) works no wider than the user let it.
-    db.prepare("INSERT INTO asks (id, chat, folder, project, provider, question, recommended, options, why, at, state, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)")
+    db.prepare("INSERT INTO asks (id, chat, folder, project, provider, question, recommended, options, why, at, state, mode, ticked, perms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)")
       .run(id, caller, me.folder ?? '', me.project ?? null, me.provider, question.trim(), recommended?.trim() ?? null, options ? JSON.stringify(options.map((o) => o.trim())) : null, why?.trim() ?? null, now(),
-        me.mode ?? chat.lastMode?.(caller) ?? null);
+        me.mode ?? chat.lastMode?.(caller) ?? null, some ? JSON.stringify((ticked ?? []).map((o) => o.trim())) : null, perms ?? null);
     push(id);
     return { askId: id, detail: 'Asked. Keep working on what it does not touch: the answer comes into this chat as a message from the user.' };
   }
@@ -112,6 +121,11 @@ export function createAsks({ chat, now = () => Date.now() }) {
       return { status: delivered.status ?? 409, error: delivered.error };
     }
     db.prepare("UPDATE asks SET state = 'answered' WHERE id = ?").run(id);
+    // The answer's lines replace the options the Ask offered: the ticked ones (the Ask's Send), or the user's own words;
+    // None of these is none of them. What the list had that the Ask could not offer (too long, or past the cap) stays.
+    if (r.perms !== null) { const offered = JSON.parse(r.options ?? '[]'), kept = perms(r.perms).filter((p) => !offered.includes(p));
+      db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+        .run('perms:' + r.perms, JSON.stringify([...new Set([...(text.trim() === NONE ? [] : text.split('\n').map((l) => l.trim()).filter(Boolean)), ...kept])])); }
     push(id); // the asker's own history ends answered too, archived or not
     if (delivered.opened) push(id, delivered.chat);
     return { ask: shown(get(id)), delivered };
@@ -127,5 +141,6 @@ export function createAsks({ chat, now = () => Date.now() }) {
     db.prepare("INSERT INTO prefs (key, value) VALUES ('asks', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(value ? 'on' : 'off');
     return { on: on() };
   };
-  return { ask, withdraw, answer, list, setOn };
+  const perms = (key) => JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('perms:' + key)?.value ?? '[]');
+  return { ask, withdraw, answer, list, setOn, perms };
 }
