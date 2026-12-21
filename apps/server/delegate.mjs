@@ -534,7 +534,7 @@ export function createDelegate({ chat, allowed, usage }) {
     if (!rows.some((r) => r.key === 'lead')) return { error: 'role-refused', role: 'lead', field: 'key', detail: 'Role lead, key: roles.json has no row with key lead.' };
     const profiles = chat.profiles.list().profiles, checked = [];
     for (const r of rows) { const got = roleOf(r, profiles); if (got.error) return got; checked.push({ key: r.key, ...got }); }
-    // O174: a sprint's chats are not Delegation's, and the runaway guard caps them as it caps every chat.
+    // A sprint's chats are not Delegation's, and the runaway guard caps them as it caps every chat.
     const rest = checked.filter((r) => r.key !== 'lead');
     if (rest.length > MAX_CHILDREN) return { error: 'too-many-roles', detail: `${rest.length} chats under the lead; at most ${MAX_CHILDREN} running workers per sprint chat.` };
     return { folder: parsed.folder, lead: checked.find((r) => r.key === 'lead'), rest };

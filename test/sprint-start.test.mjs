@@ -465,7 +465,7 @@ test('Sprint roles: a worker the lead opens for a role starts on its roles.json 
   console.log('PASS Sprint roles: phone and window started on their roles.json row (haiku/low) under Delegation rows of opus/high, named for the role; opus and high for window were refused by field with nothing made; no key, a key with no row, a bad row, a broken and a missing roles.json were refused with nothing made and no place taken; a plain chat\'s worker took its Delegation row');
 });
 
-// O174: a sprint's chats are not Delegation's. Off and the Delegation rows do not apply to Start sprint
+// A sprint's chats are not Delegation's. Off and the Delegation rows do not apply to Start sprint
 // or to a sprint lead's workers (only the runaway guards do); a plain chat's workers keep all three.
 test('Sprint O174: Start and a sprint lead\'s workers go ahead under Delegation Off, on their role rows; a plain chat beside it keeps Off and its rows', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
