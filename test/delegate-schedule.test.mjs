@@ -312,3 +312,33 @@ test('pause_schedule: the agent lists the person\'s schedule on its chat and pau
   assert.deepEqual(card.map((x) => [x.text, x.by, x.paused]).sort(), [['continue with the plan', 'you', true], ['wake', 'agent', true]], JSON.stringify(card));
   console.log('PASS pause_schedule: the person\'s schedule was listed and paused by the agent, not removed or changed');
 });
+
+// O487: a schedule set with start makes a new, ordinary chat at each run and sends the prompt there as the person's own,
+// in the mode picked for it, or with none picked in Settings > New chats start in. A start the agent cannot run is refused.
+test('O487: a scheduled prompt with start runs in a new chat, in the mode picked, else New chats start in', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const a = await agent(t, instance);
+  const url = `/chat/${a.conversation}/schedules`, soon = (s) => new Date(Date.now() + s * 1000).toISOString();
+  assert.equal((await call(instance, url, 'POST', { text: 'mode', at: soon(60), start: { provider: 'claude', mode: 'Nope' } })).status, 400, 'a mode the agent does not list was taken');
+  assert.equal((await call(instance, url, 'POST', { text: 'mode', at: soon(60), start: { provider: 'nope' } })).status, 400, 'an unknown agent was taken');
+  const own = await a.tool('schedule_prompt', { text: 'wake', at: soon(3600) });
+  assert.equal((await call(instance, url, 'POST', { id: own.id, by: 'agent', start: { provider: 'claude' } })).status, 400, 'the card gave the agent\'s schedule a start');
+  assert.equal((await call(instance, '/start-defaults', 'POST', { set: { claude: { mode: 'Auto' } } })).status, 200);
+  const picked = await call(instance, url, 'POST', { text: 'mode', at: soon(2), start: { provider: 'claude', mode: 'Plan' } });
+  assert.deepEqual(picked.body.start, { provider: 'claude', mode: 'Plan' }, JSON.stringify(picked.body));
+  await call(instance, url, 'POST', { text: 'mode', at: soon(3), start: { provider: 'claude' } });
+  // Each run's own chat: not the chat it was set in, made with the prompt's first line as its title, the text unmarked.
+  const runs = async () => (await call(instance, '/chat/events?after=0')).body.events.filter((e) => e.conversation !== a.conversation && e.type === 'update' && /^mode:/.test(e.data.content?.text ?? ''));
+  for (let i = 0; (await runs()).length < 2 && i < 300; i += 1) await pause(100);
+  const got = await runs();
+  assert.deepEqual(got.map((e) => e.data.content.text).sort(), ['mode:auto', 'mode:plan'], JSON.stringify(got.map((e) => e.data)));
+  assert.equal(new Set(got.map((e) => e.conversation)).size, 2, 'the two runs did not each get a chat of their own');
+  const made = (await call(instance, '/chat')).body;
+  const rows = made.conversations.filter((c) => got.some((e) => e.conversation === c.id));
+  assert.deepEqual(rows.map((c) => [c.title, c.parent ?? null]), [['mode', null], ['mode', null]], JSON.stringify(rows));
+  const typed = (await events(instance, got[0].conversation)).find((e) => e.type === 'user');
+  assert.equal(typed.data.text, 'mode'); assert.notEqual(typed.data.from, 'p9');
+  assert.deepEqual((await call(instance, url)).body.schedules.map((x) => x.text), ['wake'], 'a sent once prompt is still listed');
+  console.log('PASS O487: each run made its own chat, titled "mode", in Plan (picked) and Auto (New chats start in)');
+});

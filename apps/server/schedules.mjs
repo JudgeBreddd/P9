@@ -9,10 +9,12 @@ const MINUTE = 60_000, CHECK_MS = 60_000, AGAIN_MS = 10_000; // the timer is arm
 
 export function createSchedules({ db, fire, wait = () => false, now = () => Date.now() }) {
   db.exec(`CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, owner TEXT NOT NULL, chat TEXT NOT NULL, text TEXT NOT NULL,
-    every INTEGER, next INTEGER NOT NULL, paused INTEGER NOT NULL DEFAULT 0, last TEXT) STRICT`);
+    every INTEGER, next INTEGER NOT NULL, paused INTEGER NOT NULL DEFAULT 0, last TEXT, start TEXT) STRICT`);
+  // O487: start, the new chat each run makes ({ provider, mode? } as JSON; delegate.mjs checks it), else null: sent into chat.
+  if (!db.prepare('PRAGMA table_info(schedules)').all().some((c) => c.name === 'start')) db.exec('ALTER TABLE schedules ADD COLUMN start TEXT');
   let timer = null, firing = false;
   const shown = (row) => ({ id: row.id, chat: row.chat, text: row.text, ...(row.every ? { everyMinutes: row.every } : { once: true }),
-    nextRun: new Date(row.next).toISOString(), paused: Boolean(row.paused), ...(row.last && { last: row.last }) });
+    nextRun: new Date(row.next).toISOString(), paused: Boolean(row.paused), ...(row.last && { last: row.last }), ...(row.start && { start: JSON.parse(row.start) }) });
   const get = (owner, id) => db.prepare('SELECT * FROM schedules WHERE owner = ? AND id = ?').get(owner, id);
 
   function arm() {
@@ -57,21 +59,23 @@ export function createSchedules({ db, fire, wait = () => false, now = () => Date
     const at = args.at === undefined ? undefined : Date.parse(args.at);
     if (at !== undefined && (typeof args.at !== 'string' || !Number.isFinite(at) || at > now() + 366 * 24 * 60 * MINUTE)) return { error: 'request-refused', detail: 'at: an ISO time within a year, like 2026-11-17T09:30:00Z.' };
     if (args.paused !== undefined && typeof args.paused !== 'boolean') return { error: 'request-refused', detail: 'paused: true or false.' };
+    if (args.start !== undefined && args.start !== null && (typeof args.start !== 'object' || Array.isArray(args.start))) return { error: 'request-refused', detail: 'start: the new chat each run makes, or null.' };
+    const start = args.start === undefined ? old?.start ?? null : args.start && JSON.stringify(args.start);
     if (!old) {
       if (args.text === undefined) return { error: 'request-refused', detail: 'text is required.' };
       if (at === undefined && !args.every) return { error: 'request-refused', detail: 'Give at (a time), every (minutes), or both.' };
       if (db.prepare('SELECT count(*) AS n FROM schedules WHERE owner = ?').get(owner).n >= SCHEDULES_MAX) return { error: 'too-many-schedules', detail: 'At most ' + SCHEDULES_MAX + ' per chat: remove_schedule one first.' };
       const id = randomUUID();
-      db.prepare('INSERT INTO schedules (id, owner, chat, text, every, next, paused) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(id, owner, target, args.text, args.every ?? null, at ?? now() + args.every * MINUTE, args.paused ? 1 : 0);
+      db.prepare('INSERT INTO schedules (id, owner, chat, text, every, next, paused, start) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, owner, target, args.text, args.every ?? null, at ?? now() + args.every * MINUTE, args.paused ? 1 : 0, start);
       arm();
       return { action: 'scheduled', ...shown(get(owner, id)) };
     }
     const every = args.every === undefined ? old.every : args.every;
     // Resumed after its time: a recurring one goes on from now, not with every run it missed.
     const next = at ?? (args.paused === false && old.paused && every && old.next < now() ? now() + every * MINUTE : old.next);
-    db.prepare('UPDATE schedules SET text = ?, every = ?, next = ?, paused = ? WHERE id = ?')
-      .run(args.text ?? old.text, every, next, args.paused === undefined ? old.paused : args.paused ? 1 : 0, old.id);
+    db.prepare('UPDATE schedules SET text = ?, every = ?, next = ?, paused = ?, start = ? WHERE id = ?')
+      .run(args.text ?? old.text, every, next, args.paused === undefined ? old.paused : args.paused ? 1 : 0, start, old.id);
     arm();
     return { action: 'changed', ...shown(get(owner, old.id)) };
   }

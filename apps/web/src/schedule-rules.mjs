@@ -9,13 +9,14 @@ export const often = m => m % 1440 === 0 ? (m === 1440 ? 'every day' : `every ${
 export const local = t => { const d = new Date(t); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
 // A row's second line: its plan (or Paused), who set it, and whether it goes to another chat. chatId: the chat shown.
 export const schedMeta = (x, chatId) => [x.paused ? 'Paused' : x.everyMinutes ? `${often(x.everyMinutes)} · next ${when(x.nextRun)}` : `once · ${when(x.nextRun)}`,
-  x.by === 'agent' && 'set by its agent', x.chat !== chatId && 'to another chat'].filter(Boolean).join(' · ');
+  x.by === 'agent' && 'set by its agent', x.start ? 'a new chat each time' : x.chat !== chatId && 'to another chat'].filter(Boolean).join(' · ');
 // The form's check and the body it saves. x: the schedule being edited (null: a new one); at: the datetime-local value.
 // A repeat edited from once (or back) is a new one: the daemon keeps a schedule's every unless told, so it is said here.
-export function schedBody({ x, text, repeat, every, at }) {
+// start (O487): the new chat each run makes ({ provider, mode? }; no mode: New chats start in), or null: sent into this chat.
+export function schedBody({ x, text, repeat, every, at, start = null }) {
   text = text.trim(); const n = Number(every), t = new Date(at), was = !!x?.everyMinutes;
   const no = !text ? 'Write the prompt it sends.' : repeat ? (!Number.isInteger(n) || n < 1 || n > EVERY_MAX ? `Every: whole minutes, 1 to ${EVERY_MAX}.` : null)
     : !at || !(t > Date.now()) ? 'Pick a time still to come.' : null;
   if (no) return { no };
-  return { schedule: { ...(x && { id: x.id }), text, ...(repeat ? { every: n, ...(x && !was && { at: new Date(Date.now() + n * 60000).toISOString() }) } : { at: t.toISOString(), ...(x && was && { every: null }) }) } };
+ return { schedule: { ...(x && { id: x.id }), text, ...((start || x?.start) && { start }), ...(repeat ? { every: n, ...(x && !was && { at: new Date(Date.now() + n * 60000).toISOString() }) } : { at: t.toISOString(), ...(x && was && { every: null }) }) } };
 }
