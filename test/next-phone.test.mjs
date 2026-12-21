@@ -2050,6 +2050,8 @@ test('a phone\'s /next keeps a message typed offline on this phone, through a re
   const took = await page.evaluate(async ([path, body, op, csrf]) => (await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-p9-csrf': csrf, 'x-p9-op': op }, body })).status,
     ['/chat/' + encodeURIComponent(id) + '/prompt', oldBody, oldOp, session.csrf]);
   assert.equal(took, 202);
+  // Its turn ends first: a turn still running answers the queued send turn-running, and that send goes again.
+  await page.getByText('echo:' + words, { exact: true }).waitFor({ timeout: 30000 });
   const ops = [], bodies = [], replayed = [];
   await page.route('**/chat/*/prompt', (r) => { ops.push(r.request().headers()['x-p9-op']); bodies.push(r.request().postData()); return r.fallback(); });
   const seen = (res) => { if (/\/chat\/[^/]+\/prompt$/.test(res.url())) replayed.push(res.headers()['x-p9-replayed'] ?? ''); };
@@ -2061,8 +2063,7 @@ test('a phone\'s /next keeps a message typed offline on this phone, through a re
   assert.equal(ops[0], oldOp, 'the first goes under the 0.1.8 operation ID');
   assert.equal(bodies[0], oldBody, 'with the body 0.1.8 sent, byte for byte');
   assert.equal(replayed[0], '1', 'so the daemon replays it');
-  assert.equal(ops.length, 2);
-  assert.notEqual(ops[1], oldOp, 'the second, same words, gets its own');
+  assert.ok(ops.length >= 2 && ops.slice(1).every((op) => op !== oldOp), 'the second, same words, gets its own: ' + ops.join());
   await page.getByText('echo:' + words, { exact: true }).nth(1).waitFor({ timeout: 30000 });
   assert.equal(await users(words), 2, 'one run for each entry');
   assert.equal(await page.getByText(/^Not sent/).count(), 0);
