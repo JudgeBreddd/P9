@@ -45,6 +45,8 @@ test('heartbeat: serviceSample reads a chat\'s scope memory and its CPU since th
   // 64 KiB of it is page cache the kernel drops first (inactive_file), so not counted.
   await writeFile(path.join(scope, 'memory.current'), '1114112\n');
   await writeFile(path.join(scope, 'memory.stat'), 'anon 1000000\nactive_file 4096\ninactive_file 65536\n');
+  // 256 KiB of it is in swap, still the chat's memory: held at its MemoryHigh, the kernel swaps it out rather than free it.
+  await writeFile(path.join(scope, 'memory.swap.current'), '262144\n');
   await writeFile(path.join(scope, 'memory.max'), '4194304\n');
   // A chat's MemoryHigh, below its MemoryMax, is its cap: the kernel slows it there, and with swap it never gets past.
   await writeFile(path.join(scope, 'memory.high'), '3145728\n');
@@ -66,7 +68,7 @@ test('heartbeat: serviceSample reads a chat\'s scope memory and its CPU since th
   const first = await sample();
   assert.equal(first.lines[0].proc, 'daemon');
   assert.ok(first.lines[0].mem > 0 && Number.isFinite(first.lines[0].cpu));
-  assert.deepEqual(first.lines[1], { proc: 'agent', chat: 'c1', turn: 't1', tool: 'read', mem: 1048576, cap: 3145728, tree: 'p9-chat-a', cpu: null });
+  assert.deepEqual(first.lines[1], { proc: 'agent', chat: 'c1', turn: 't1', tool: 'read', mem: 1310720, cap: 3145728, tree: 'p9-chat-a', cpu: null });
   assert.deepEqual(first.lines[2], { proc: 'agent', chat: 'c2', turn: 't2', tool: null, mem: null, cpu: null, reason: 'no-scope' });
   assert.deepEqual(first.lines[3], { proc: 'agent', chat: 'c3', turn: 't3', tool: null, mem: 2048, cap: null, tree: 'p9-chat-b', cpu: null });
   assert.deepEqual(first.lines[4], { proc: 'agent', chat: 'c4', turn: 't4', tool: 'execute', mem: 2097152, cap: 4194304, tree: status, cpu: null });
