@@ -1,7 +1,7 @@
 // O140: prompts the daemon sends at a time, once or every so many minutes, so they run for as long as the daemon is
 // up. Kept in the ledger's database, so a restart keeps them; a run missed
 // while P9 was down goes once when it is back, not once per missed run. fire(schedule) sends one; what it answered is
-// kept as the schedule's last result. A once prompt is gone from the list as it is sent.
+// kept as the schedule's last result. A once prompt is gone from the list once it is sent; one not sent stays, paused, with why.
 import { randomUUID } from 'node:crypto';
 
 export const SCHEDULE_TEXT_MAX = 4000, SCHEDULES_MAX = 20, EVERY_MIN = 1, EVERY_MAX = 7 * 24 * 60; // minutes
@@ -39,14 +39,17 @@ export function createSchedules({ db, fire, wait = () => false, now = () => Date
           db.prepare('UPDATE schedules SET next = ?, last = ? WHERE id = ?').run(now() + AGAIN_MS, new Date(now()).toISOString() + ' waiting: its sprint is being closed', row.id);
           continue;
         }
-        // Moved on (or gone) before it is sent, so a send that throws or a crash mid-send never sends it twice.
+        // Moved on (or paused) before it is sent, so a send that throws or a crash mid-send never sends it twice. A
+        // once row is removed only when it went; one that was not sent (agent not installed, project gone) stays listed,
+        // paused, with why in last, and Resume tries it again. A crash mid-send leaves it paused at "sending".
         if (row.every) {
           const step = row.every * MINUTE, missed = Math.floor((now() - row.next) / step) + 1;
           db.prepare('UPDATE schedules SET next = ? WHERE id = ?').run(row.next + missed * step, row.id);
-        } else db.prepare('DELETE FROM schedules WHERE id = ?').run(row.id);
+        } else db.prepare('UPDATE schedules SET paused = 1, last = ? WHERE id = ?').run(new Date(now()).toISOString() + ' sending', row.id);
         const sent = await Promise.resolve(fire(row)).catch((error) => ({ error: error?.message ?? 'send-failed' }));
         const last = new Date(now()).toISOString() + ' ' + (sent?.error ? 'not sent: ' + sent.error + (sent.reason ? ' (' + sent.reason + ')' : '') : typeof sent?.sent === 'string' ? sent.sent : 'sent');
-        db.prepare('UPDATE schedules SET last = ? WHERE id = ?').run(last, row.id);
+        if (!row.every && !sent?.error) db.prepare('DELETE FROM schedules WHERE id = ?').run(row.id);
+        else db.prepare('UPDATE schedules SET last = ?' + (row.every ? '' : ', paused = 1') + ' WHERE id = ?').run(last, row.id);
       }
     } finally { firing = false; arm(); }
   }
