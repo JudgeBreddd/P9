@@ -123,8 +123,8 @@ The full threat model, and what I haven't covered, is in [SECURITY.md](SECURITY.
 ## Status and known gaps
 
 **Version 0.1.9, beta.** It's for testers, so expect rough edges, and file what you hit. `p9 doctor` can attach its
-report for you. Pre-releases of the next version come out as nightlies: turn on the **Nightly builds** switch in
-Settings to get them.
+report for you. Once work on the next version starts, its pre-releases come out as nightlies: turn on the
+**Nightly builds** switch in Settings to get them.
 
 **Tested on real machines, every day:**
 - My laptop runs Arch-based CachyOS, my desktop runs Windows 11, and my server runs Ubuntu Server as the remote. The

@@ -1,6 +1,6 @@
 # Upgrading P9
 
-## To 0.1.9
+## To 0.1.9 (beta)
 
 - **Open chats change order once.** The sidebar now keeps open chats in the order you opened them. On the first launch
   after the update nothing is saved yet, so your open chats go from newest first to oldest first, one time. After that
