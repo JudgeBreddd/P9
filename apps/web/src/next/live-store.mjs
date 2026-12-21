@@ -1049,7 +1049,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         const id = r?.status === 201 && r.body?.conversation;
         if (stopped || !id) making = null;
         if (stopped) return null;
-        if (!id) { if (quiet) { emit(); return null; } newSay = NEW_WHY[r?.body?.error] ?? chatFailed('create', r?.body, 0) ?? 'Could not start the chat: ' + String(r?.body?.detail ?? r?.body?.error ?? r?.status ?? 'no answer from P9') + '.'; emit(); return null; }
+        if (!id) { if (quiet) { emit(); return null; } newSay = NEW_WHY[r?.body?.error] ?? chatFailed('create', r?.body, 0) ?? 'Could not start the chat: ' + String(r?.body?.detail ?? r?.body?.error ?? r?.status ?? 'no answer from P9').replace(/\.?$/, '.'); emit(); return null; }
         // Claimed by its 'created' first: the row is the daemon's, and gone if something removed it since (an agent change's
         // delete); the answer never draws it again.
         if (m.id) { if (!chats.has(id)) return null; } else {

@@ -159,6 +159,8 @@ const mcpRelay = fileURLToPath(new URL('./mcp-relay.mjs', import.meta.url));
 const MCP_OPTIONS = [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }];
 export const adapterEntry = (provider) => ADAPTER[provider] ? fileURLToPath(new URL(`../../node_modules/@agentclientprotocol/${ADAPTER[provider]}/dist/index.js`, import.meta.url)) : null;
 const refused = (status, error) => ({ status, error });
+// Refused while another front chat is open (create and unarchive): two would spend one plan unaware of each other.
+const frontOpen = (chat) => ({ ...refused(409, 'front-open'), chat, detail: 'A ' + FRONT_NAME + ' chat is already open. Archive it to start another.' });
 // ACP's authRequired (code -32000) means the agent's own CLI on this computer is not signed in (GitHub issue #4: the
 // window showed only "Authentication required"). Say how to sign in; any other error passes through, cut to 500 chars.
 const SIGN_IN = SIGNED_OUT; // CAT-1: each agent's line, from the catalog
@@ -978,7 +980,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     write(conversation, 'update', held.text === held.data.content.text ? held.data : { ...held.data, content: { ...held.data.content, text: held.text } });
   };
   // strict (with also): if also fails, nothing is written and emit returns false, instead of the event alone.
-  // the front chat's bar (api.planBar): open workers and the newest 5 closed ones, sent only when it differs from the last bar or an
+  // The front chat's bar (api.planBar): open workers and the newest 5 closed ones, sent only when it differs from the last bar or an
   // agent's own plan came since (barSent is cleared in emit). Tagged p9/ledger, so it does not count as using the chat.
   const barSent = new Map();
   const planBar = (id, it = api.ledger(id)) => {
@@ -2699,13 +2701,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // N1: projects in <ownership>/projects (not the state folder, which is RAM on Linux; Item 26).
   const workers = createWorkerFolders({ home: (ownership || state) && path.join(ownership || state, 'sprints') });
   const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles, crashAt,
+    refuseUnarchive: (id) => api.front(id) && api.openFront() && api.openFront() !== id ? frontOpen(api.openFront()) : null,
     changed: () => { projectsSeen++; for (const wake of listeners) wake('projects'); }, // no chat's id: one chat's waiter sleeps on
     stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // #654 r1 1: the archive's stop waits for the settle macro's claim, or it would cancel it
       Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id); // every pref keyed by the chat, so none outlives it
-      const lane = api.backLane(id); // a deleted the front chat's back lane goes with it, after this delete
+      const lane = api.backLane(id); // a deleted front chat's back lane goes with it, after this delete
       if (lane) Promise.resolve().then(() => projects.chats.delete(lane)).catch(() => {});
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id); // the back lane's own rows
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id);
@@ -2916,14 +2919,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     // Delegate lineage is supplied internally.
     async create(body, op, lineage) {
+      // A window or phone one build behind sends the front chat as prime: true, v0.1.9's name for it.
+      if (body?.prime !== undefined && body.front === undefined) { const { prime, ...rest } = body; body = { ...rest, front: prime }; }
       const project = body?.project === undefined ? null : await projects.record(body.project);
       if (!PROVIDERS.has(body?.provider) || (body.title !== undefined && (typeof body.title !== 'string' || body.title.length > 120))
           || (body.project !== undefined && !project) || (body.front !== undefined && (body.front !== true || lineage)))
         return refused(400, 'request-refused');
-      // The front chat: only while its switch is on (Chat settings, off until set), and one open at a time, so two never
-      // spend one plan or ask the user about the same work without knowing of each other.
-      if (body.front && !api.frontOn()) return { ...refused(409, 'front-off'), detail: FRONT_NAME + ' is off. Turn it on in Settings > Chat Focus.' };
-      if (body.front && api.openFront()) return { ...refused(409, 'front-open'), chat: api.openFront(), detail: 'A ' + FRONT_NAME + ' chat is already open. Archive it to start another.' };
       // An archived project takes no new chats from any client, Delegate and sprint starts included: their
       // callers in delegate.mjs check first, so nothing is half-made; the project's existing chats keep working.
       if (project?.archived === true) return refused(409, 'project-archived');
@@ -2936,6 +2937,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // A folder that is not there is folder-unavailable (the window gives folder advice on that code only); a malformed one,
       // or a worker folder asked without its key, is request-refused.
       if (typeof folder !== 'string' || !await there()) return refused(400, typeof folder === 'string' && body.folder !== WORKER ? 'folder-unavailable' : 'request-refused');
+      // The front chat: only while its switch is on (Chat settings, off until set), and one open at a time. Checked after
+      // the last await, so two creates racing from two devices cannot both pass.
+      if (body.front && !api.frontOn()) return { ...refused(409, 'front-off'), detail: FRONT_NAME + ' is off. Turn it on in Settings > Chat Focus.' };
+      if (body.front && api.openFront()) return frontOpen(api.openFront());
       // lineage.id (Start sprint only, never a body field): the lead's chat takes its sprint's id, so the prep's folder is its own.
       const id = lineage?.id ?? randomUUID(), title = body.title?.trim() || (profile ? profile.model.slice(0, 120) : SHORT[body.provider]);
       try { db.prepare("INSERT INTO conversations (id, provider, title, state, created, folder, project, parent, key) VALUES (?, ?, ?, 'idle', ?, ?, ?, ?, ?)").run(id, body.provider, title, Date.now(), folder, project?.id ?? null, lineage?.parent ?? null, lineage?.key ?? null); }
@@ -3690,8 +3695,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       planBar(id, it);
       return it;
     },
-    // the front chat's goal bar: one plan entry per worker, ticked once it is archived. Sent after each ledger write and each of
-    // the front chat's turns, since the bar shows the newest plan and the front chat's own to-do list would otherwise replace it.
+    // The front chat's goal bar: one plan entry per worker, ticked once it is archived. Sent after each ledger write and each of
+    // The front chat's turns, since the bar shows the newest plan and the front chat's own to-do list would otherwise replace it.
     planBar: (id) => planBar(id),
     // A back-lane turn, as a row on its front chat: display only (the agent is never sent an event), collapsed in the window.
     laneRow: (id, data) => emit(id, 'lane', data),
@@ -3746,7 +3751,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const str = (x) => (typeof x === 'string' && x.length <= 200 ? x : ''), agent = (x) => (x === '' || Object.hasOwn(MODES, x ?? ' ') || /^profile:[\w-]{1,80}$/.test(x ?? '') ? x : '');
       const max = Number.isInteger(v?.max) && v.max >= 1 && v.max <= 20 ? v.max : 5;
       // O226: no setup here; a setup an older window saved is kept in prefs and never read (worker folders run the project's).
-      // the front chat (CAPCOM-PLAN phase 3): no Workers per chat, so every chat has 20 rows (the runaway guard's count); a row the user
+      // The front chat (CAPCOM-PLAN phase 3): no Workers per chat, so every chat has 20 rows (the runaway guard's count); a row the user
       // never set is The parent chat's. max is only how many rows the user has set (Settings shows those and one empty).
       return { start: ['off', 'ask', 'agent'].includes(v?.start) ? v.start : 'ask', max,
         workers: Array.from({ length: 20 }, (_, i) => { const x = Array.isArray(v?.workers) && i < max ? v.workers[i] : null, a = agent(x?.agent); return { agent: a, model: a ? str(x?.model) : '', effort: a ? str(x?.effort) : '' }; }) }; },

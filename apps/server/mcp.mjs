@@ -191,7 +191,7 @@ const spaceWords = (subject, error) => (error === 'empty'
   : error instanceof SyntaxError ? { error: 'invalid-json', detail: subject + ' is not valid JSON (' + String(error.message).slice(0, 200) + '). validate_space checks a whole text before you write it.' }
     : { error: 'invalid-space', detail: subject + ' is JSON but not a space: it must be an object with a "sections" list, such as {"sections": []}.' });
 
-// the front chat (CAPCOM-PLAN phase 3): a front chat runs workers, not sprints, so the sprint tools are hidden from it and refused.
+// The front chat (CAPCOM-PLAN phase 3): a front chat runs workers, not sprints, so the sprint tools are hidden from it and refused.
 const SPRINT_ONLY = new Set(TOOLS.map((t) => t.name).filter((name) => name.includes('sprint') || ['ready', 'verdict', 'set_rules'].includes(name)));
 const FRONT_TOOLS = TOOLS.filter((t) => !SPRINT_ONLY.has(t.name));
 // The ledger is the front chat's own: hidden from and refused to every other chat.
@@ -950,7 +950,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         serverInfo: { name: 'p9', title: 'P9 Mission Control', version: pkg.version }, instructions: INSTRUCTIONS };
     }
     if (method === 'ping') return {};
-    // A front chat's back lane is that the front chat to every tool: its list, its workers, its Asks and its ledger.
+    // A front chat's back lane is that front chat to every tool: its list, its workers, its Asks and its ledger.
     const as = chat.laneOf(conversation) ?? conversation;
     if (method === 'tools/list') return { tools: chat.front(as) ? FRONT_TOOLS : PLAIN_TOOLS };
     if (method === 'resources/list') return { resources: RESOURCES };

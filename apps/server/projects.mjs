@@ -57,7 +57,7 @@ async function addNew(folder, name, bytes) {
 export const IN_P9 = ':project-files';
 // settled (U11 hooks): called with a chat just archived, for its settle macro; moved, with a chat moved to another project
 // (its pending hooks are refused).
-export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, settled, moved, recovered, remove, sprintFiles, crashAt, changed = () => {} }) {
+export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, settled, moved, recovered, remove, sprintFiles, crashAt, refuseUnarchive, changed = () => {} }) {
   const folderOf = (id) => path.join(home, id);
   // U11 (O282): one read/write lock per project. Every read-then-save of its record (Locate, Settings, the sprint set)
   // holds it alone; a macro run's preflight (macros.mjs, from its first read of the chat to its first write) shares it, so
@@ -520,6 +520,8 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       if (!only(body, ['archived']) || typeof body.archived !== 'boolean') return refused(400, 'request-refused');
       // The old-chat cleanup has started blanking this chat's events (retention.mjs): it can only finish going.
       if (!body.archived && db.prepare('SELECT 1 FROM prefs WHERE key = ?').get('purging:' + id)) return refused(409, 'being-deleted');
+      // A refusal from the chat layer (one open front chat at a time): the same answer a create gets.
+      const no = !body.archived && refuseUnarchive?.(id); if (no) return no;
       // The flag and its event in one write, so a crash leaves both or neither (never an archive with no history).
       // A failed write leaves neither, and Archive fails (strict), so no window shows an archive the database does not have.
       if (!emit(id, 'archived', { archived: body.archived, ...(auto && { auto }) }, () => { db.prepare('UPDATE conversations SET archived = ? WHERE id = ?').run(body.archived ? 1 : 0, id); crashAt?.('archive-flag'); }, true)) return refused(500, 'archive-failed');
@@ -559,7 +561,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       emit(id, 'deleted', { usage: remove(id) });
       return { status: 200, deleted: id };
     },
-    // the front chat (CAPCOM-PLAN phase 3): the project a worker's folder belongs to, the one whose work folder holds it most closely
+    // The front chat (CAPCOM-PLAN phase 3): the project a worker's folder belongs to, the one whose work folder holds it most closely
     // (unarchived, linked or new; an In P9 project has no folder of its own here). null: no project holds it.
     async owning(folder) {
       if (!home || typeof folder !== 'string' || !folder || folder.startsWith(':')) return null;

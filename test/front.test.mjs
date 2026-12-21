@@ -34,6 +34,19 @@ test('Capcom: set only at create; its prompt rides the system prompt; its tool l
   assert.equal((await call(instance, '/front')).body.open, p.conversation);
   const second = await call(instance, '/chat', 'POST', { provider: 'claude', front: true });
   assert.deepEqual([second.status, second.body.error, second.body.chat], [409, 'front-open', p.conversation], JSON.stringify(second.body));
+  // An archived one makes room, and unarchiving it while another is open is refused the same way.
+  const archive = (id, archived) => call(instance, `/chat/${id}/archive`, 'POST', { archived });
+  assert.equal((await archive(p.conversation, true)).status, 200);
+  const q = await call(instance, '/chat', 'POST', { provider: 'claude', front: true });
+  assert.equal(q.status, 201, JSON.stringify(q.body));
+  const back = await archive(p.conversation, false);
+  assert.deepEqual([back.status, back.body.error, back.body.chat], [409, 'front-open', q.body.conversation], JSON.stringify(back.body));
+  assert.equal((await call(instance, '/front')).body.open, q.body.conversation);
+  assert.equal((await archive(q.body.conversation, true)).status, 200);
+  assert.equal((await archive(p.conversation, false)).status, 200);
+  // A window or phone one build behind still says prime: true, and it still means the front chat.
+  const old = await call(instance, '/chat', 'POST', { provider: 'claude', prime: true });
+  assert.deepEqual([old.status, old.body.error], [409, 'front-open'], JSON.stringify(old.body));
   // A chat marked by v0.1.9 (prefs prime:<chat>, written straight to the database) is one too.
   const db = new DatabaseSync(ledgerPath(instance), { timeout: 5000 });
   try {
