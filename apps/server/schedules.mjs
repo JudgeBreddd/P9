@@ -65,7 +65,7 @@ export function createSchedules({ db, fire, wait = () => false, now = () => Date
     if (!old) {
       if (args.text === undefined) return { error: 'request-refused', detail: 'text is required.' };
       if (at === undefined && !args.every) return { error: 'request-refused', detail: 'Give at (a time), every (minutes), or both.' };
-      if (db.prepare('SELECT count(*) AS n FROM schedules WHERE owner = ?').get(owner).n >= SCHEDULES_MAX) return { error: 'too-many-schedules', detail: 'At most ' + SCHEDULES_MAX + ' per chat: remove_schedule one first.' };
+      if (db.prepare('SELECT count(*) AS n FROM schedules WHERE owner = ?').get(owner).n >= SCHEDULES_MAX) return { error: 'too-many-schedules', detail: owner === 'jobs:' ? 'At most ' + SCHEDULES_MAX + ' jobs: remove one first.' : 'At most ' + SCHEDULES_MAX + ' per chat: remove_schedule one first.' };
       const id = randomUUID();
       db.prepare('INSERT INTO schedules (id, owner, chat, text, every, next, paused, start) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
         .run(id, owner, target, args.text, args.every ?? null, at ?? now() + args.every * MINUTE, args.paused ? 1 : 0, start);

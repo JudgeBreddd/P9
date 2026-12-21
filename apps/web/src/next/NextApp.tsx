@@ -2483,7 +2483,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
           if (action === "settings") setSettingsOpen(true)
           else if (action === "updates") { setSettingsAt({ page: "General", id: "updates" }); setSettingsOpen(true) }
           else if (action === "split") toggleSplit()
-          else if (action === "jobs") setJobsOpen(!jobsOpen)
+          // The clock stays in the page (the narrow window's drawer stays open) so the popover sits on it.
+          else if (action === "jobs") return setJobsOpen(!jobsOpen)
           else if (action === "terminal" && termHere) toggleTerm()
           else { setPage((cur) => (cur === action ? null : action)); if (page !== action) showChat() }
           setMobileDrawer(null)

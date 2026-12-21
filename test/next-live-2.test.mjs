@@ -1691,8 +1691,30 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
   await jobs.locator('[data-slot="job-row"]').getByText(/every day · next .* · P9 · Event Horizon · Claude · Free/).waitFor();
   await jobs.evaluate(e => Promise.all(e.getAnimations({ subtree: true }).map(a => a.finished)));
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT jobs-list ' + (await page.screenshot()).toString('base64'));
+  // An edit that leaves the time alone sends none, so the daemon keeps the job's next run.
+  await jobs.locator('[data-slot="job-row"]').getByRole('button', { name: 'Edit' }).click();
+  await jobs.locator('textarea[name="text"]').fill('Evening digest');
+  await jobs.getByRole('button', { name: 'Save', exact: true }).click();
+  await jobs.locator('textarea[name="text"]').waitFor({ state: 'detached' });
+  const edited = (await calls('jobs')).filter((c) => c.job).at(-1).job;
+  assert.deepEqual([edited.id, edited.text, 'at' in edited], ['j1', 'Evening digest', false], JSON.stringify(edited));
   await page.keyboard.press('Escape');
   await jobs.waitFor({ state: 'detached' });
+  // A narrow desktop window: the sidebar is a drawer, and it stays open so the popover sits on its clock.
+  await page.setViewportSize({ width: 700, height: 800 });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Chats' }), clock = drawer.locator('[data-slot="sidebar-footer-jobs"]');
+  await clock.click();
+  await jobs.locator('[data-slot="job-row"]').waitFor();
+  await jobs.evaluate(e => Promise.all(e.getAnimations({ subtree: true }).map(a => a.finished)));
+  const [cb, jb] = [await clock.boundingBox(), await jobs.boundingBox()];
+  assert.ok(cb && Math.abs(jb.y + jb.height - (cb.y + cb.height)) < 120 && jb.x < cb.x + cb.width + 40, JSON.stringify({ cb, jb }));
+  assert.equal(await drawer.count(), 1, 'the drawer closed under the popover');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT jobs-narrow ' + (await page.screenshot()).toString('base64'));
+  await page.keyboard.press('Escape');
+  await jobs.waitFor({ state: 'detached' });
+  if (await drawer.count()) { await page.keyboard.press('Escape'); await drawer.waitFor({ state: 'detached' }); }
+  await page.setViewportSize({ width: 1440, height: 900 });
   // The foot's button sits where the phone's toasts stack; a pointer left there holds them open over the box.
   await page.mouse.move(700, 100);
   await page.setViewportSize({ width: 390, height: 844 });
