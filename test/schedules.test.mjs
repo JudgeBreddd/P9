@@ -31,7 +31,7 @@ test('O140 FIX1 schedules: a prompt changed, paused or removed while an earlier 
 
 // A failed schedule read keeps the last list and says so: next-live-2's Schedule a prompt dialog test.
 
-// O497: a once prompt or job that was not sent (agent not installed, project gone, a send that throws) stays listed,
+// A once prompt or job that was not sent (agent not installed, project gone, a send that throws) stays listed,
 // paused, with why in last, instead of leaving the list as if it went; Resume sends it again, and once sent it is gone.
 test('O497 schedules: a once prompt that was not sent stays listed, paused, with its error; resumed and sent, it is gone', async () => {
   const sent = [];
