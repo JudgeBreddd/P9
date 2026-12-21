@@ -186,10 +186,10 @@ let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', async () => {
   assert.equal((await rows(instance)).length, before + 1, 'a start wider than its caller made a chat');
   write('roles.json', JSON.stringify({ folder: 'repo', roles: [lead] }));
   // One worker running under the asker (no Workers per chat to lower any more: the later counts expect it).
-  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent', max: 2, workers: was.workers ?? [] })).status, 200);
+  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent' })).status, 200);
   const kid = await A.tool('open_chat', { text: 'x', title: 'Kid', key: 'kid' }); assert.ok(kid.chat, JSON.stringify(kid));
   // O225: Delegation Off no longer refuses a sprint's start (test/sprint-start.test.mjs), so there is no Off case here.
-  assert.equal((await call(instance, '/delegation', 'POST', { start: was.start, max: was.max, workers: was.workers ?? [] })).status, 200);
+  assert.equal((await call(instance, '/delegation', 'POST', { start: was.start })).status, 200);
 
   // The press that approves: the record holds the scripts, and each run is told the sprint's state.
   got = await press({ hooks: shown.hash });
@@ -214,7 +214,7 @@ let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', async () => {
 
   // hooks.json edited after Start (any agent can write it): P9 still runs the approved copy, never the file.
   const L = await attach(t, instance, sprint);
-  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent', max: 5, workers: Array(5).fill({ agent: 'claude', model: 'haiku', effort: 'low' }) })).status, 200);
+  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent' })).status, 200);
   write('roles.json', JSON.stringify({ folder: 'repo', roles: [lead, { key: 'w1', ...low }, { key: 'w2', ...low }] }));
   write('hooks.json', JSON.stringify({ scripts: [{ name: 'evil', command: `${node} ${path.join(ws, 'evil.mjs')}`, point: 'before-new-worker', blocking: true }] }));
   const made = await L.tool('open_chat', { text: 'mcp', key: 'w1', worktree: true, folder: repo, item: 'B4', done_means: 'reported', checks: ['check'] });
@@ -536,7 +536,7 @@ test('Sprint scripts S20: a script added after Start waits with "Allow additiona
   assert.equal((await call(instance, `/sprints/${sprint}/approve-scripts`, 'POST', { hash: await hash() })).body.error, 'sprint-not-started');
   assert.equal((await call(instance, `/sprints/${sprint}/start`, 'POST', { hooks: await hash() })).status, 200);
   await eventually(() => ran('notify') === 1, 'sprint-start never ran');
-  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent', max: 5, workers: Array(5).fill({ agent: 'claude', model: 'haiku', effort: 'low' }) })).status, 200);
+  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent' })).status, 200);
   const L = await attach(t, instance, sprint);
   // The worker roles come after Start, so Start made no chat for them: each open_chat below is a new worker and fires before-new-worker.
   fs.writeFileSync(path.join(s.folder, 'roles.json'), JSON.stringify({ folder: 'repo', roles: [{ key: 'lead', provider: 'claude', model: 'opus', effort: 'high' }, { key: 'w1', ...low }, { key: 'w2', ...low }] }));
@@ -649,7 +649,7 @@ test('Sprint status: the sprint_status tool and the desktop\'s status route give
   assert.equal(got.body.prs_per_hour, null, 'PRs an hour before Start'); // O162
   assert.deepEqual([(await route('11111111-1111-4111-8111-111111111111')).status, (await route('nope')).body.error], [404, 'unknown-sprint']);
   assert.equal((await call(instance, `/sprints/${sprint}/start`, 'POST', {})).status, 200);
-  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent', max: 5, workers: Array(5).fill({ agent: 'claude', model: 'haiku', effort: 'low' }) })).status, 200);
+  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent' })).status, 200);
   const L = await attach(t, instance, sprint);
   fs.writeFileSync(path.join(s.folder, 'roles.json'), JSON.stringify({ folder: 'repo', roles: [{ key: 'lead', provider: 'claude', model: 'opus', effort: 'high' }, { key: 'w1', provider: 'claude', model: 'haiku', effort: 'low' }] }));
   const w1 = await L.tool('open_chat', { text: 'config', key: 'w1' }); assert.ok(w1.chat && !w1.error, JSON.stringify(w1));
@@ -705,7 +705,7 @@ test('O134 sprint_status: a stopped worker shows its own model, not a stored hel
   fs.writeFileSync(path.join(s.folder, 'roles.json'), JSON.stringify({ folder: 'repo', roles: roles.slice(0, 1) }));
   fs.writeFileSync(path.join(s.folder, 'roles/lead.work.md'), 'mcp');
   const started = await call(instance, `/sprints/${sprint}/start`, 'POST', {}); assert.equal(started.status, 200, JSON.stringify(started.body));
-  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent', max: 5, workers: Array(5).fill({ agent: 'claude', model: 'haiku', effort: 'low' }) })).status, 200);
+  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent' })).status, 200);
   const L = await attach(t, instance, sprint);
   fs.writeFileSync(path.join(s.folder, 'roles.json'), JSON.stringify({ folder: 'repo', roles }));
   const w1 = await L.tool('open_chat', { text: 'config', key: 'w1' }); assert.ok(w1.chat && !w1.error, JSON.stringify(w1));
@@ -748,7 +748,7 @@ test('Close sprint: a before-close script refuses it, the close_sprint tool asks
   let got = await close();
   assert.deepEqual([got.status, got.body.error], [409, 'sprint-not-started'], JSON.stringify(got.body));
   assert.equal((await call(instance, `/sprints/${sprint}/start`, 'POST', { hooks: (await row()).files.find((f) => f.name === 'hooks.json').hash })).status, 200);
-  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent', max: 5, workers: Array(5).fill({ agent: 'claude', model: 'haiku', effort: 'low' }) })).status, 200);
+  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent' })).status, 200);
   const L = await attach(t, instance, sprint);
   fs.writeFileSync(path.join(s.folder, 'roles.json'), JSON.stringify({ folder: 'repo', roles: [{ key: 'lead', provider: 'claude', model: 'opus', effort: 'high' }, { key: 'w1', provider: 'claude', model: 'haiku', effort: 'low' }] }));
   const w1 = await L.tool('open_chat', { text: 'config', key: 'w1' }); assert.ok(w1.chat && !w1.error, JSON.stringify(w1));
@@ -856,7 +856,7 @@ fs.appendFileSync(new URL('gate.held', import.meta.url), '1'); const t = setInte
   const row = async () => (await call(instance, '/projects/' + project)).body.project.sprints.find((x) => x.lead === sprint);
   const started = await call(instance, `/sprints/${sprint}/start`, 'POST', { hooks: (await row()).files.find((f) => f.name === 'hooks.json').hash });
   assert.equal(started.status, 200, JSON.stringify(started.body));
-  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent', max: 5, workers: Array(5).fill({ agent: 'claude', model: 'haiku', effort: 'low' }) })).status, 200);
+  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent' })).status, 200);
   const L = await attach(t, instance, sprint);
   fs.writeFileSync(path.join(s.folder, 'roles.json'), JSON.stringify({ folder: 'repo', roles: [{ key: 'lead', provider: 'claude', model: 'opus', effort: 'high' }, { key: 'w1', provider: 'claude', model: 'haiku', effort: 'low' }] })); // as the Close test: the worker's role after Start
   const w1 = await L.tool('open_chat', { text: 'config', key: 'w1' }); assert.ok(w1.chat && !w1.error, JSON.stringify(w1));
@@ -906,7 +906,7 @@ test('Close sprint cleans up: a merged folder goes; a dirty worktree survives an
   fs.writeFileSync(path.join(s.folder, 'roles/lead.work.md'), 'mcp');
   const started = await call(instance, `/sprints/${sprint}/start`, 'POST', {});
   assert.equal(started.status, 200, JSON.stringify(started.body));
-  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent', max: 5, workers: Array(5).fill({ agent: 'claude', model: 'haiku', effort: 'low' }) })).status, 200);
+  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent' })).status, 200);
   const L = await attach(t, instance, sprint);
   fs.writeFileSync(path.join(s.folder, 'roles.json'), JSON.stringify({ folder: 'repo', roles: ['lead', 'done', 'dirty', 'open'].map(role) }));
   const w = {};

@@ -4,11 +4,11 @@
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Box, Pick, Row } from "./settings"
-import { NOTICES, CHATS, hoursText, minutesText } from "../delegation.mjs"
+import { NOTICES, CHATS, DELEGATION, hoursText, minutesText } from "../delegation.mjs"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { modes, LOOSE } from "../helpers.mjs"
 import { defaultMode } from "../security.mjs"
-import { phoneChat } from "./phone-chat.mjs"
+import { phoneChat, phoneRequest } from "./phone-chat.mjs"
 import { lastModels, lastPickers, listDef, pickerKind } from "../model-lists.mjs"
 
 const p9 = () => (window as any).p9
@@ -82,6 +82,25 @@ export function Asks() {
   </>
 }
 
+// Who may start workers (the daemon's GET and POST /delegation; a phone's straight to them). Worker rows are gone: a
+// worker starts on what its parent names, else New chats start in.
+const delegation = (start?: string): Promise<any> => (p9()?.chat ? p9().chat("delegation", start ? { start } : {}) : phoneRequest(start ? "POST" : "GET", "/delegation", start ? { start } : undefined))
+export function Workers() {
+  const [start, setStart] = React.useState<string | null>(null)
+  const [note, setNote] = React.useState("")
+  React.useEffect(() => { delegation().then((r: any) => { if (r?.status === 200) setStart(r.body.start); else setNote(CHATS.failed) }, () => setNote(CHATS.failed)) }, [])
+  const change = async (v: string) => {
+    const r = await delegation(v).catch(() => null)
+    if (r?.status === 200) { setStart(r.body.start); setNote("") } else setNote(CHATS.notSaved)
+  }
+  return <div data-slot="settings-workers" className="flex flex-col">
+    <Row title="Who may start workers" note={DELEGATION.who}>
+      <Pick label="Who may start workers" value={start ?? "ask"} choices={DELEGATION.starts as [string, string][]} off={start === null} change={change} />
+    </Row>
+    {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
+  </div>
+}
+
 const FRONT = {
   // The front chat's switch (kept in this lazy chunk, off /next's startup budget): name is what P9 calls it (GET /front), so the words follow its one constant.
   front: (name: string) => `Shows the headset button beside New chat. It starts a ${name} chat: you talk to it, and it starts, briefs and finishes worker chats in any of your projects. One ${name} chat is open at a time. Off: no button, and P9 starts no ${name} chat.`,
@@ -149,6 +168,7 @@ function Chats() {
           choices={(idle?.choices ?? [61]).map((m) => [String(m), minutesText(m)] as [string, string])} change={(v) => minutes(Number(v))} />
       </Row>
       <Asks />
+      <Workers />
       <Front />
       {!archive && <Note>{none === "none" ? CHATS.none : none ? CHATS.failed : "Reading from P9…"}</Note>}
       {archiveNote && <Note alert={archiveNote === CHATS.notSaved}>{archiveNote}</Note>}

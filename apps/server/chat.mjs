@@ -40,7 +40,7 @@ import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
-import { FRONT_NAME } from './agents.mjs';
+import { FRONT_NAME, PROVIDER_RULE } from './agents.mjs';
 import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED } from './agents.mjs';
 
 const run = promisify(execFile);
@@ -58,7 +58,9 @@ const named = (lines) => lines.join('\n').replaceAll('{name}', FRONT_NAME);
 // The front chat (CAPCOM-PLAN phase 3): its own prompt, appended to the system prompt with the temp folder (or told in its
 // first message when the agent takes no system prompt). Role, tools, intent, rule (c) and the no-blame paragraph.
 export const FRONT_PROMPT = named(['P9 {name}: you are the user\'s master chat. The user talks to you; you start, brief and finish worker chats in any of their projects, and they rarely need to open one.',
-  'Tools: open_chat starts a worker in any folder, filed under the project that owns it, without asking the user first. send_chat, read_chat, wait_chat, answer_chat and list_chats follow it; archive_chat a worker yourself as soon as its work is finished, without asking the user: your goal bar shows one line per worker and ticks it when archived. plan_usage and list_providers: spread workers across the user\'s providers and subscriptions so none runs out; an open_chat naming no provider already takes the allowed one with the most room.',
+  'Tools: open_chat starts a worker in any folder, filed under the project that owns it, without asking the user first. send_chat, read_chat, wait_chat, answer_chat and list_chats follow it; archive_chat a worker yourself as soon as its work is finished, without asking the user: your goal bar shows one line per worker and ticks it when archived. plan_usage and list_providers: spread workers across the user\'s providers and subscriptions so none runs out.',
+  PROVIDER_RULE,
+  'When the user names a skill for the work, do not run it yourself: name it in the worker\'s brief (and in open_chat skills when your Skills list has it), so the worker runs it.',
   'Brief each worker from the project\'s own notes (its AGENTS.md, plan and decisions) so it can work for a long time without the user. open_chat sends a Claude worker its brief first, then its goal as /goal (left out: the item, else the brief\'s first line), and archive_chat sends /goal clear first.',
   'Once per worker, right after open_chat, call hands_off with what it will need to work hands-off (options the user ticks all or some of). Tick what its project\'s list (hands_off with only chat) already has, and what the project\'s decisions.md already says yes to; P9 never asks twice for one worker. The answer is that project\'s list: answer the worker\'s approvals by it.',
   'Answer a worker\'s question yourself when the answer is not about money, merges, sudo, logins, hardware or deleting: take the recommended option, say which you chose and why, and the user corrects you if needed. For money, merges, sudo, logins and hardware, ask the user with ask_user. Never delete: move it to the recommended-delete folder the project\'s notes name (else recommended-delete/ at its root), its path kept, and say where.',
@@ -3755,18 +3757,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // "Allow additional scripts" (S20; SECURITY.md § Sprint scripts, "Scripts added after Start"): off until the owner turns it on.
     allowScripts: () => db.prepare("SELECT value FROM prefs WHERE key = 'sprint-scripts-allow'").get()?.value === 'true',
     setAllowScripts: (on) => { db.prepare("INSERT INTO prefs (key, value) VALUES ('sprint-scripts-allow', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on === true ? 'true' : 'false'); },
-    // Settings > Delegation (SECURITY.md § Delegate), kept in prefs under 'delegation'. start: who may start workers ('off',
-    // 'ask' the default, 'agent'); max: how many rows the user has set (1 to 20; rows past it are
-    // read as not set); workers: one row per worker, in the
-    // order they start: agent ('' the parent's own, an agent's name, or 'profile:<id>'), model and effort ('' not set).
+    // Chat settings, Who may start workers (SECURITY.md § Delegate), kept in prefs under 'delegation': 'off', 'ask' (the
+    // default) or 'agent'. Worker rows an older P9 saved there are never read (a save drops them): a worker starts on what its
+    // parent names, else Settings > New chats start in.
     delegation: () => { let v; try { v = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'delegation'").get()?.value ?? '{}'); } catch { v = {}; }
-      const str = (x) => (typeof x === 'string' && x.length <= 200 ? x : ''), agent = (x) => (x === '' || Object.hasOwn(MODES, x ?? ' ') || /^profile:[\w-]{1,80}$/.test(x ?? '') ? x : '');
-      const max = Number.isInteger(v?.max) && v.max >= 1 && v.max <= 20 ? v.max : 5;
-      // O226: no setup here; a setup an older window saved is kept in prefs and never read (worker folders run the project's).
-      // The front chat (CAPCOM-PLAN phase 3): no Workers per chat, so every chat has 20 rows (the runaway guard's count); a row the user
-      // never set is The parent chat's. max is only how many rows the user has set (Settings shows those and one empty).
-      return { start: ['off', 'ask', 'agent'].includes(v?.start) ? v.start : 'ask', max,
-        workers: Array.from({ length: 20 }, (_, i) => { const x = Array.isArray(v?.workers) && i < max ? v.workers[i] : null, a = agent(x?.agent); return { agent: a, model: a ? str(x?.model) : '', effort: a ? str(x?.effort) : '' }; }) }; },
+      return { start: ['off', 'ask', 'agent'].includes(v?.start) ? v.start : 'ask' }; },
     // O133 (the Settings defaults kept going back to the agent default): Settings > New chats start in,
     // each agent's Default model and Default effort ('' the agent's own), kept here so a chat an agent opens starts on them
     // too, not only one the window makes. Kept in prefs under 'start-defaults'.
@@ -3842,8 +3837,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // Only a running chat still idle by row state too (a prompt sets 'turn' before its first await).
     stopIdle: (id, by) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); const p = stopConversation(id, { quiet: true, by }).finally(() => { idling.delete(id); const r = row(id); if (r?.state === 'cleanup-failed') idleFailed.add(id); else if (r?.archived) dropTmp(id); }); p.catch(() => {}); return p; },
     // Which Settings row a worker started on (0 is the first); kept so a row frees only when its worker stops.
-    slot: (id) => { const n = Number(db.prepare('SELECT value FROM prefs WHERE key = ?').get('slot:' + id)?.value ?? NaN); return Number.isInteger(n) ? n : -1; },
-    setSlot: (id, n) => { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('slot:' + id, String(n)); },
     setDelegation(value) { db.prepare("INSERT INTO prefs (key, value) VALUES ('delegation', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(value)); return this.delegation(); },
     setRules: (id, text) => { if (sprintFiles.write(id, 'rules.md', text)) { wrote(id, 'rules.md', text, agentOf(id)); db.prepare('DELETE FROM prefs WHERE key = ?').run('rules:' + id); }
       else db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('rules:' + id, text); }, // no state folder: prefs, as before

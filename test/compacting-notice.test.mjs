@@ -23,7 +23,7 @@ async function until(check, ms) {
 
 test('O139: a worker compacting after its turn tells its parent it will continue; the end line comes when it stops', { timeout: 240000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async ({ workspace }) => { fs.writeFileSync(path.join(workspace, 'profile.log'), ''); return { args: ['--acp-override', fake] }; });
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const { body: { conversation: lead } } = await call(instance, '/chat', 'POST', { provider: 'claude' });
   await call(instance, `/chat/${lead}/prompt`, 'POST', { text: 'mcp' });

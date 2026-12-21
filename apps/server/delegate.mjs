@@ -13,7 +13,7 @@ import { createAsks, QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, WHY_MAX, OPEN_MAX } 
 import { quote, TOO_LONG } from './macro-tools.mjs';
 import { decide } from './carry.mjs';
 import { usageReport } from './limits.mjs';
-import { TIER, AUTO, CATALOG, AGENT_IDS, SHORT, GOALS, PROFILE_AGENT, FRONT_NAME } from './agents.mjs';
+import { TIER, AUTO, CATALOG, AGENT_IDS, SHORT, GOALS, PROFILE_AGENT, FRONT_NAME, PROVIDER_RULE } from './agents.mjs';
 import { EVERY_MAX, SCHEDULES_MAX, SCHEDULE_TEXT_MAX, createSchedules } from './schedules.mjs';
 import { MAX_FILE, SENT, hashOf, notesLine, planItems } from './sprint-files.mjs';
 import { BLOCKING, EVERY_MAX as SCRIPT_EVERY_MAX, EVERY_MIN as SCRIPT_EVERY_MIN, POINTS, REPORTED as SCRIPT_REPORTED, createHooks, parse as parseScripts, said as scriptSaid } from './sprint-hooks.mjs';
@@ -67,7 +67,7 @@ export const DELEGATE_TOOLS = (input) => {
     ledger: 'Do not record a choice that was the user\'s to make (money, merges, sudo, logins, hardware, deleting).',
   };
   return [
-    ['open_chat', 'Start a worker: a new chat in your project that begins work on text. Left out, provider, model and effort are what the user set for that worker (Settings > Delegation), else yours. A ' + FRONT_NAME + ' chat leaving all three out gets the free row whose plan has the most room (plan_usage); its ledger line says why. Named, each must be what one of the user\'s free Settings > Delegation rows starts; anything else is refused (delegation-refused, naming the field and what the rows allow), never swapped. mode and folder are yours. The user also sets how many workers you may have running at once. mode may be narrower '
+    ['open_chat', 'Start a worker: a new chat in your project that begins work on text. Left out, provider is yours and model and effort are what the user set for new chats (Settings > New chats start in), else yours. Any provider P9 runs may be named (list_providers), a profile as profile:<id>; one signed out or at 0% of its plan left is refused (provider-refused, with the reason), never swapped. Pick it by room left (plan_usage) and the task\'s size: a quick task can run on a plan with little left, a long one needs a plan with much more. mode and folder are yours. At most ' + MAX_CHILDREN + ' of your workers run at once. mode may be narrower '
       + 'than yours, never wider. The same key from you returns the chat it made before instead of a second one. The user is asked first, except in Unrestricted mode. '
       + 'rules replaces your sprint rules (see set_rules). Returns the chat\'s ID, the folder it works in and your sprint\'s folder: sprint.md there is your plan to fill in, rules.md your sprint rules, '
       + 'roles/<key>.instructions.md what a worker gets at its start and roles/<key>.rules.md what it gets with your rules; notes/<key>.md (notes/<chat ID>.md without a key) is the worker\'s own. Follow it with wait_chat.',
@@ -115,7 +115,7 @@ export const DELEGATE_TOOLS = (input) => {
     input({ chat, text: { type: 'string' }, when: { type: 'string', enum: ['auto', 'steer', 'queue', 'note'] },
       replaces: { type: 'string', description: 'The held ID of your own earlier message still waiting for the turn to end (returned as held): this one replaces it, and it is marked replaced, not sent.' },
       key: { type: 'string', description: 'The role this worker now does: 1 to 64 of a-z 0-9 . _ -, not shaped like a chat ID' },
-      model: { type: 'string', description: 'A worker you started runs on this model from this message on: one a Settings > Delegation row (in a sprint, a roles.json row) starts. Not while it works, not with a note, not for a profile chat.' },
+      model: { type: 'string', description: 'A worker you started runs on this model from this message on: one the agent lists (in a sprint, one a roles.json row starts). Not while it works, not with a note, not for a profile chat.' },
       effort: { type: 'string', description: 'The same for its effort.' } }, ['chat', 'text'])],
     ['wait_chat', 'Wait until a chat\'s turn ends, or it asks for an approval or an answer, or timeoutMs passes (default and most: ' + WAIT_MS + '). Returns state (working, idle, '
       + 'stopped or failed), ended, waiting (the open approval or question, or null), timedOut, last (the end of its newest reply) and goal ({ objective, status }) when its agent keeps one. A timeout stops nothing: call it again. '
@@ -129,7 +129,7 @@ export const DELEGATE_TOOLS = (input) => {
       input({ chat, close: { type: 'boolean' } }, ['chat'])],
     ['archive_chat', 'Move a chat you started to Archived when its work is done (archived: false brings it back). Nothing is deleted at once: the user can open or unarchive it, until the Delete archived chats after setting (30 days unless changed) deletes it. A chat that is working or waiting on an answer is refused: stop it first. One still running (a background command) is stopped as it is archived, with the chats it started, and is refused while one of those is working. A refusal names the chat that blocked it (chat), lists in stopped the chats already stopped, and in archived any of those it archived.',
       input({ chat, archived: { type: 'boolean' } }, ['chat'])],
-    ['ledger', FRONT_NAME + ' only: what each of your workers has open and what was chosen for the user. Each worker has title, status (P9 sets it on each event, and so can you), open and at, and provider and why when P9 chose its provider by plan room. choice records "' + FRONT_NAME + ' chose <choice> (rule c)"; chat with status sets that worker\'s line. Returns the whole ledger.',
+    ['ledger', FRONT_NAME + ' only: what each of your workers has open and what was chosen for the user. Each worker has title, status (P9 sets it on each event, and so can you), open and at. choice records "' + FRONT_NAME + ' chose <choice> (rule c)"; chat with status sets that worker\'s line. Returns the whole ledger.',
       input({ choice: { type: 'string', maxLength: 500 }, chat, status: { type: 'string', maxLength: 300 } }, [])],
     ['hands_off', FRONT_NAME + ' only: once per worker, ask the user what it needs to be hands-off, as options the user ticks all or some of (an Ask on this chat). '
       + 'The answer becomes the permissions list of the worker\'s project, replacing the one before. Tick in ticked what that list already has, and what the '
@@ -141,7 +141,7 @@ export const DELEGATE_TOOLS = (input) => {
       input({ chat, title: { type: 'string', maxLength: 120, description: 'The new name: 1 to 120 characters, one line.' } }, ['title'])],
     ['list_chats', 'The chats you can reach: your project\'s and the ones you started. Each has id, title, provider, state, waiting, askable (ask_chat may ask it), model, plan (the pool in plan_usage it spends; null when it spends none P9 reads: a local profile, or a cloud profile whose key is not the key that owns that pool\'s Usage row), context (tokens used and the window\'s size, or null), spent (what it has used so far: inputTokens, outputTokens and cachedTokens of its prompted turns and of the runs Claude Code started itself, costUsd of every run, and turns, or null until it reports any), budget (the US dollars open_chat gave it, or null), active (when it was last used), parent, key and preview, paused: true while its sprint is paused, held: true while its lead holds it (pause_sprint with chat), and goal ({ objective, status }) when its agent keeps one.', input({})],
     ['list_providers', 'What can be named as provider, in open_chat and in a sprint\'s roles.json: ' + AGENT_IDS.join(', ') + ' with the models and efforts each offers (null until P9 has read that agent\'s list), and each provider profile the user made in Settings as profile:<id> with its name and models. '
-      + 'A profile takes Claude\'s efforts. It says what exists, not what you may start: open_chat still starts only what a free Settings > Delegation row starts.', input({})],
+      + 'A profile takes Claude\'s efforts. open_chat may start any of them; plan_usage says how much room each has left.', input({})],
     ['plan_usage', 'Every provider\'s plan use, from the same source as the user\'s Usage page: providers has one key per provider P9 runs, null when nothing is recorded or it is signed out (signedOut lists those). '
       + 'Each reading has its windows (fiveHour, sevenDay, and models: a week window per model family when the plan has them), each with usedPercent, resetsAt (ms), windowMins, pace (ahead: used faster than the window passes; on; headroom: used slower; null with no reset ahead) and projected (% used at the reset at the rate since a reading of the same window 35-90 min old and no higher, else at the average since the window began; null with no reset ahead, under 35 min of the window gone, or a stale reading), '
       + 'asOf and ageMs (how old the reading is), stale (older than that provider\'s limit) pool (the plan it counts against: two providers with one pool share one allowance) and sharedWith (the other providers on that pool, with or without a reading).', input({})],
@@ -272,7 +272,7 @@ export function createDelegate({ chat, allowed, usage }) {
     return ceiling === undefined ? undefined : tierOf(provider, want) <= ceiling ? want : under(provider, ceiling);
   };
 
-  const OFF = { error: 'delegate-off', detail: 'The user turned workers off in Settings > Delegation. Do the work in this chat, or ask the user to turn them on.' };
+  const OFF = { error: 'delegate-off', detail: 'The user turned workers off in Settings > Chat Focus (Who may start workers). Do the work in this chat, or ask the user to turn them on.' };
   const tooMany = (caller) => ({ error: 'too-many-chats', detail: 'At most ' + MAX_CHILDREN + ' running workers per chat, ' + MAX_DEPTH + ' levels deep. An idle worker still holds its place. To free one you no longer need, call stop_chat with close: true (a plain stop_chat only interrupts its turn).' + counted(caller) });
   // A stopped worker, or one the idle stop is stopping (#646, waited for here): starting it again needs a free place.
   const stoppedNow = async (id, c) => { if (chat.idleDone) await chat.idleDone(id); return ['stopped', 'moved'].includes((chat.idleDone ? chat.info(id) : c)?.state); };
@@ -282,13 +282,13 @@ export function createDelegate({ chat, allowed, usage }) {
   const running = (caller, family) => holders(caller, family).length;
   const counted = (caller) => caller ? ' Counted now: ' + (holders(caller, chat.family()).map((c) => c.id + ' (' + (c.title || 'untitled') + ', ' + c.state + ')').join(', ') || 'none') + '.' : '';
   // O174: a sprint lead is a chat with a Start record (sprint-start:<id>, its plan hash), open and not closed. Its chats are
-  // the sprint's, not Delegation's: Settings > Delegation's Off and rows (places) do not apply to them,
+  // the sprint's: the Chat settings Off does not apply to them,
   // only the runaway guards. FIX1: only startSprint writes that record, after the user's Start press or the user's yes to
   // an agent's start_sprint (approveRows only adds to one that exists). It is in P9's own store, keyed by the chat's id,
   // so no file write (set_rules, sprint_setup_save, a worker's folder) can make a chat a lead: a roles.json alone does not.
   const sprintLead = (id) => Boolean(chat.projects.started(id)?.plan) && !chat.projects.closed(id);
   const tooManySprint = (caller) => ({ error: 'too-many-chats', detail: 'At most ' + MAX_CHILDREN + ' running workers per sprint chat, ' + MAX_DEPTH + ' levels deep. An idle worker still holds its place. To free one you no longer need, call stop_chat with close: true (a plain stop_chat only interrupts its turn).' + counted(caller) });
-  const holding = new Map(); // parent -> Settings rows being started right now, so two calls at once never take one row
+  const holding = new Map(); // parent -> workers being started right now, counted against the cap so two calls at once cannot pass it
   // daemon-7: a stopped worker started again (send_chat, ask_chat) takes a place under the worker cap from the check
   // until its start is through, held like open_chat's, so two starts at once never pass the limit together. Its own row
   // is the one held. Returns tooMany, or the place with its release.
@@ -300,8 +300,8 @@ export function createDelegate({ chat, allowed, usage }) {
     if (running(parent, chat.family()) + (holding.get(parent)?.length ?? 0) >= MAX_CHILDREN) return lead ? tooManySprint(parent) : tooMany(parent);
     return null;
   };
-  const take = (parent, id) => {
-    const row = chat.slot(id), over = full(parent);
+  const take = (parent) => {
+    const row = {}, over = full(parent); // a token: only the count of held starts matters
     if (over) return over;
     holding.set(parent, [...(holding.get(parent) ?? []), row]);
     return { release: () => { const left = holding.get(parent); left.splice(left.indexOf(row), 1); if (!left.length) holding.delete(parent); } };
@@ -319,8 +319,8 @@ export function createDelegate({ chat, allowed, usage }) {
     // An archived project starts no worker. Read first, so the sync checks below see the state after this await.
     const away = chat.info(caller)?.project ? (await chat.projects.record(chat.info(caller).project))?.archived === true : false;
     const mine = args.skills !== undefined && chat.info(caller) ? (await chat.projects.skillsFor(chat.info(caller))).map((s) => s.name) : [];
-    // The front chat's plan readings (plan_usage's), read here so no await falls between choosing a row and holding it.
-    const limits = usage && chat.front?.(caller) ? (await Promise.resolve().then(usage).catch(() => null))?.limits ?? null : null;
+    // Plan readings (plan_usage's), read only when a provider is named: a signed-out one, or one at 0% left, is refused.
+    const limits = usage && args?.provider !== undefined ? (await Promise.resolve().then(usage).catch(() => null))?.limits ?? null : null;
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
     if (chat.paused(caller)) return PAUSED;
     const me = chat.info(caller);
@@ -349,25 +349,28 @@ export function createDelegate({ chat, allowed, usage }) {
     if (away) return { error: 'project-archived', detail: 'This project is archived. Unarchive it before starting a chat.' };
     // A sprint call: Start sprint's own (it passes the role's profile) or a sprint lead's (O174).
     const sprintCall = opts.profile !== undefined || sprintLead(caller);
-    // Settings > Delegation, Who may start workers: Off refuses every new delegate worker; a sprint's chats are not Delegation's.
+    // Chat settings, Who may start workers: Off refuses every new delegate worker; a sprint's chats are not under it.
     if (set.start === 'off' && !sprintCall) return OFF;
     let depth = 0;
     for (let at = family.find((c) => c.id === caller); at?.parent && depth < 50; at = family.find((c) => c.id === at.parent)) depth += 1;
     // A call still being started (the user is being asked, the chat is being made) counts as a worker: two calls at once
     // never pass the limit together.
     if (depth >= MAX_DEPTH || running(caller, family) + (holding.get(caller)?.length ?? 0) >= MAX_CHILDREN) return sprintCall ? tooManySprint(caller) : tooMany(caller);
-    const kids = holders(caller, family);
-    // Settings > Delegation has one row per worker. A new worker takes the first row no running worker of this chat holds.
-    // A sprint's chat holds none (-1, what chat.slot reads for a chat that never had one).
-    const taken = new Set([...kids.map((c) => chat.slot(c.id)), ...(holding.get(caller) ?? [])]);
-    let at = 0; while (taken.has(at)) at += 1;
-    if (sprintCall) at = -1;
-    // A sprint's workers come only from its role rows, never from Settings > Delegation (OPEN-ITEMS 0.1.9: "the parent
+    // A worker starting holds a place under the cap until it is made (-1: no Settings row; rows are gone).
+    const at = -1;
+    // Any provider P9 runs may be named (a profile too); one signed out, or with a fresh reading at 0% left, is refused
+    // with the reason, never swapped. Which provider fits the task is the caller's call (plan_usage).
+    if (!sprintCall && opts.profile === undefined && args.provider !== undefined && limits) {
+      const id = args.provider.startsWith('profile:') ? null : args.provider;
+      if (id && (limits.signedOut ?? []).includes(id)) return { error: 'provider-refused', field: 'provider', detail: `${id} is signed out. Name another provider (plan_usage), or ask the user to sign in.` };
+      if (id && roomOf(limits[id]) === 0) return { error: 'provider-refused', field: 'provider', detail: `${id} has 0% of its plan left. Name another provider (plan_usage).` };
+    }
+    // A sprint's workers come only from its role rows, never from what a call names (OPEN-ITEMS 0.1.9: "the parent
     // cannot create an unapproved worker"). A sprint lead's (sprintLead above) worker names the key of a valid roles.json row and starts as that row, named for it (the role is the chat
     // name, so each worker is easy to tell apart); anything else is refused before a chat or a slot
     // is taken. A provider, model or effort named that the row does not start is refused by field.
-    // FIX1: a file may tighten, never widen: a chat whose folder has a roles.json starts workers only from its rows (as
-    // before O174), while Delegation's limits still apply to it unless it is a sprint lead (a Start record, above).
+    // A file may tighten, never widen: a chat whose folder has a roles.json starts workers only from its rows, while the
+    // Chat settings start rule still applies to it unless it is a sprint lead (a Start record, above).
     const roles = opts.profile === undefined && chat.sprintFiles.exists(caller) ? chat.sprintFiles.read(caller, 'roles.json') : undefined;
     if (opts.profile === undefined && (sprintCall || chat.projects.prepOf(caller) || (roles !== undefined && roles !== null))) {
       let parsed; try { parsed = JSON.parse(roles ?? 'null'); } catch { parsed = null; }
@@ -386,91 +389,54 @@ export function createDelegate({ chat, allowed, usage }) {
       args = { ...args, ...has, title: row.key, ...(args.mode === undefined && role.mode && { mode: role.mode }) };
       opts = { ...opts, profile: role.profile };
     }
-    // The front chat (CAPCOM-PLAN phase 7): with no provider, model or effort named, its worker takes the free row whose plan has the
-    // most room (100 less its fuller window). When the first free row has no fresh reading (a profile, a signed-out or
-    // stale plan), row order stands: the user put it first and nothing says it is short. The ledger keeps which and why.
-    let chose;
-    if (limits && !sprintCall && !['provider', 'model', 'effort'].some((k) => args[k] !== undefined)) {
-      const free = set.workers.map((row, i) => { const w = pick(row, me, {}, undefined); return { i, provider: w.provider, room: w.profile ? null : roomOf(limits[w.provider]) }; })
-        .filter((r) => !taken.has(r.i));
-      const read = free[0]?.room == null ? [] : free.filter((r) => r.room !== null).sort((a, b) => b.room - a.room || a.i - b.i);
-      if (read.length) { at = read[0].i; chose = { provider: read[0].provider, why: 'most plan room: ' + [...new Set(read.map((r) => `${r.provider} ${r.room}% left`))].join(', ') }; }
-    }
-    // Delegate (not Start sprint, which passes its role rows as opts.profile): a worker is only what a Settings row starts
-    // (SECURITY.md § Delegate). A named provider, model or effort picks the first free row that starts exactly that; none
-    // is refused by field, never swapped for something near it.
-    if (opts.profile === undefined && ['provider', 'model', 'effort'].some((k) => args[k] !== undefined)) {
-      // as: a row that starts on a provider profile also answers to profile:<id> (list_providers); claude still finds it, as before.
-      const free = set.workers.map((row, i) => { const w = pick(row, me, {}, undefined); return { i, ...seen(w), ...(w.profile && { as: 'profile:' + w.profile.profile }) }; }).filter((r) => !taken.has(r.i));
-      let fit = free;
-      for (const k of ['provider', 'model', 'effort']) {
-        if (args[k] === undefined) continue;
-        const next = fit.filter((r) => r[k] === args[k] || (k === 'provider' && r.as === args[k]));
-        if (!next.length) {
-          const allowed = [...new Set(fit.map((r) => (k === 'provider' && r.as) || (r[k] ?? 'the agent\'s default (leave ' + k + ' out)')))], given = ['provider', 'model'].filter((x) => x !== k && args[x] !== undefined && fit !== free);
-          return { error: 'delegation-refused', field: k, detail: `${k} "${args[k]}" is not one the user allows: no free Settings > Delegation row starts it${given.length ? ' with ' + given.map((x) => `${x} "${args[x]}"`).join(' and ') : ''}. `
-            + `Allowed ${k}: ${allowed.join(', ') || 'none (no free row)'}. Leave provider, model and effort out to start the next row as the user set it, or ask the user to change Settings > Delegation.` };
-        }
-        fit = next;
-      }
-      at = fit[0].i;
-      args = { ...args, provider: undefined, model: undefined, effort: undefined };
-    }
     holding.set(caller, [...(holding.get(caller) ?? []), at]);
-    try { return await startWorker(caller, args, signal, { me, family, set, depth, at, sprintCall, chose, ...opts }); }
+    try { return await startWorker(caller, args, signal, { me, family, set, depth, sprintCall, ...opts }); }
     // One entry out, not every equal one: a sprint call holds -1, and two may be starting at once.
     finally { const left = holding.get(caller); left.splice(left.indexOf(at), 1); if (!left.length) holding.delete(caller); }
   }
-  // What a worker starts on: from a Settings row (args empty), or from what the call named (Start sprint's role rows).
-  function pick(row = { agent: '', model: '', effort: '' }, me, args, named) {
-    // A row on a provider profile that was removed since says nothing: the worker starts like a row left on "the parent's".
-    const rowProfile = row.agent.startsWith('profile:') ? chat.profiles.list().profiles.find((p) => p.id === row.agent.slice(8)) ?? null : null;
-    const rowProvider = row.agent.startsWith('profile:') ? (rowProfile ? 'claude' : '') : row.agent;
-    // Each of provider, model and effort: what the call passed, else that worker's row in Settings, else the parent's own.
-    const provider = args.provider ?? (rowProvider || me.provider), known = chat.lists()[provider];
-    // The row's model and effort belong to the row's agent: they say nothing when the call named another, or the row names none.
-    const mine = rowProvider && rowProvider === provider ? row : null;
-    // A Settings pick the agent no longer lists is passed over, never an error: the next in line is used.
+  // What a worker starts on: what the call named, else the Chat focus default (Settings > New chats start in), else the
+  // parent's own. A provider named as profile:<id> starts Claude on that profile; one the user removed is refused (gone).
+  function pick(me, args, named) {
+    const asProfile = named === undefined && args.provider?.startsWith('profile:') ? chat.profiles.list().profiles.find((p) => p.id === args.provider.slice(8)) ?? { gone: true } : null;
+    const provider = asProfile ? 'claude' : args.provider ?? me.provider, known = chat.lists()[provider];
+    // A default the agent no longer lists is passed over, never an error: the next in line is used.
     const listed = (options, value) => value && (!options || options.some((o) => o.value === value)) ? value : '';
-    const dflt = { model: !mine ? '' : rowProfile ? (rowProfile.models.includes(row.model) ? row.model : rowProfile.models[0]) : listed(known?.model?.options, row.model),
-      effort: mine ? listed(known?.pickers?.find((o) => o.category === 'thought_level')?.options, row.effort) : '' };
-    // A row on a profile starts the worker on that profile. With no row of its own, a profile chat's worker stays on its
-    // parent's profile and model (a profile chat's model is fixed for the chat).
-    // Start sprint (named is set, null for a built-in agent): the row's provider is final, never a Settings or parent profile.
-    const profile = named !== undefined ? (named ? { profile: named, model: args.model } : null) : mine && rowProfile ? { profile: rowProfile.id, model: args.model ?? dflt.model }
-      : !mine && provider === me.provider && me.profile && !me.profile.gone ? { profile: me.profile.id, model: args.model ?? me.profile.model } : null;
-    // O133: what the user set in Settings > New chats start in comes next, before the agent's own default.
+    // Start sprint (named is set, null for a built-in agent): the role's provider is final, never a parent profile. With
+    // nothing named, a profile chat's worker stays on its parent's profile and model (a profile chat's model is fixed).
+    const profile = named !== undefined ? (named ? { profile: named, model: args.model } : null)
+      : asProfile ? (asProfile.gone ? { gone: true } : { profile: asProfile.id, model: args.model ?? asProfile.models[0] })
+      : args.provider === undefined && me.profile && !me.profile.gone ? { profile: me.profile.id, model: args.model ?? me.profile.model } : null;
+    // What the user set in Settings > New chats start in comes first, then the parent's own, then the agent's default.
     const user = chat.newChatDefaults()[provider] ?? {}, efforts = known?.pickers?.find((o) => o.category === 'thought_level')?.options;
-    const model = profile ? undefined : args.model ?? (dflt.model || (provider === me.provider && listed(known?.model?.options, me.model)) || (known && listed(known.model?.options, user.model)) || undefined);
+    const model = profile ? undefined : args.model ?? ((known && listed(known.model?.options, user.model)) || (provider === me.provider && listed(known?.model?.options, me.model)) || undefined);
     const effortId = (provider === me.provider && me.effort?.id) || chat.lists()[provider]?.pickers?.find((o) => o.category === 'thought_level')?.id;
     // PD-1 (f): the parent's effort was picked for the parent's model, so only a worker on that same model takes it.
     // No model is one model: a parent that reports none (null, or '' from an agent's empty current) and a worker that names none.
     const sameModel = provider === me.provider && (profile ? profile.model === me.profile?.model : !me.profile && (model || null) === (me.model || null));
-    const effort = args.effort ?? ((effortId && dflt.effort) || (sameModel ? me.effort?.value : undefined) ||(effortId && efforts && listed(efforts, user.effort)) || undefined);
-    return { provider, known, rowProfile, mine, profile, model, effortId, effort };
+    const effort = args.effort ?? ((effortId && efforts && listed(efforts, user.effort)) || (sameModel ? me.effort?.value : undefined) || undefined);
+    return { provider, known, profile, model, effortId, effort };
   }
-  // The provider, model and effort a pick sends, as a parent would name them.
-  const seen = (w) => ({ provider: w.provider, model: w.profile ? w.profile.model : w.model, effort: w.effortId ? w.effort : undefined });
-  async function startWorker(caller, args, signal, { me, family, set, depth, at, sprintCall = false, approved = false, profile: named, chose }) {
-    const { provider, rowProfile, mine, profile, model, effortId, effort } = pick(set.workers[at], me, args, named);
+  async function startWorker(caller, args, signal, { me, family, set, depth, sprintCall = false, approved = false, profile: named }) {
+    const { provider, profile, model, effortId, effort } = pick(me, args, named);
+    if (profile?.gone) return { error: 'provider-refused', field: 'provider', detail: `${args.provider}: no provider profile by that id (list_providers).` };
     const asked = startMode(caller, provider, args.mode), picked = modeFor(caller, { provider, mode: null }, asked);
     if (picked.error) return picked;
     if (args.effort !== undefined && !effortId) return { error: 'effort-unknown', detail: 'That agent\'s effort list is not known yet; leave effort out.' };
     const folder = args.folder ?? (me.folder.startsWith(':') ? undefined : me.folder); // ':…' is a project's own files: the project places the chat
     const title = args.title ?? args.text.trim().split('\n')[0].slice(0, 60);
-    const ask = 'P9 Delegate: start a ' + (named !== undefined ? (named ? 'profile' : SHORT[provider]) : profile ? quote(rowProfile && mine ? rowProfile.name : me.profile.name) : SHORT[provider]) + ' worker ' + quote(title) + ' in mode ' + quote(picked.mode)
+    const ask = 'P9 Delegate: start a ' + (named !== undefined ? (named ? 'profile' : SHORT[provider]) : profile ? quote(chat.profiles.list().profiles.find((p) => p.id === profile.profile)?.name ?? 'profile') : SHORT[provider]) + ' worker ' + quote(title) + ' in mode ' + quote(picked.mode)
       + (args.folder ? ', folder ' + quote(args.folder) : '') + '. Its task: ' + quote(args.text.slice(0, 600)) + (args.text.length > 600 ? '...' : '');
     // Ask me first (the default): the user is asked before the first worker of a chat the user started (O225: not a sprint's start),
     // in every mode, Unrestricted too. Later ones, and Agent decides, follow the same check as every acting P9 tool.
     const starts = set.start === 'ask' && depth === 0 && !family.some((c) => c.parent === caller);
     const shut = () => shutFor(caller);
     if (shut()) return shut();
-    const request = { toolCallId: 'p9-mcp-' + randomUUID(), title: (starts ? 'This chat\'s first worker (Settings > Delegation: Ask me first). ' : '') + ask, kind: 'execute' };
+    const request = { toolCallId: 'p9-mcp-' + randomUUID(), title: (starts ? 'This chat\'s first worker (Settings > Chat Focus: Ask me first). ' : '') + ask, kind: 'execute' };
     // The front chat (CAPCOM-PLAN phase 3): the user chose a front chat when the chat started, which is the yes for its workers.
     const front = chat.front(caller);
     if (!approved && !front && !await (starts ? chat.approve(caller, request, signal) : allowed(caller, request, signal))) return { error: 'not-allowed', detail: 'The user did not allow it.' };
     // Checked again after the user was asked, and again after a worker folder's clone and setup (which can take
-    // minutes): the agent lock, Delegation off, a lower limit, this chat's own mode, a cancelled call.
+    // minutes): the agent lock, workers turned off, the cap, this chat's own mode, a cancelled call.
     const still = () => {
       if (signal?.aborted) return { error: 'cancelled' };
       if (chat.lock(caller).on) return { error: 'agent-lock-on' };
@@ -497,7 +463,7 @@ export function createDelegate({ chat, allowed, usage }) {
     let own = null;
     if (args.worktree) {
       // A1, A4: the lead's project may name an address to clone from and its own setup command (the owner's, desktop only);
-      // O226: it is the only setup command, Settings > Delegation has none.
+      // It is the only setup command.
       const set = me.project ? await chat.projects.sprintSet(me.project) : null;
       // The address decides the repository: a folder passed as well would be dropped without a word, so it is refused.
       if (set?.source && args.folder !== undefined) return { error: 'folder-refused', detail: 'This project\'s sprints are cloned from the address its owner set. Leave folder out.' };
@@ -513,11 +479,10 @@ export function createDelegate({ chat, allowed, usage }) {
     const project = (front && args.folder !== undefined && await chat.projects.chats.owning(args.folder)) || me.project;
     const made = await chat.create({ provider, title, ...(own ? { folder: WORKER } : folder !== undefined && { folder }), ...(project && { project }), ...profile }, undefined, { parent: caller, key: args.key });
     if (made.status !== 201) return { error: made.error === 'key-taken' || made.error === 'project-archived' ? made.error : args.folder !== undefined ? 'folder-refused' : made.error ?? 'request-refused' };
-    chat.setSlot(made.conversation, at);
     if (args.skills !== undefined) chat.projects.setChildSkills(made.conversation, [...new Set(args.skills)]);
     if (args.item) chat.setSprint(made.conversation, { task: { item: args.item, doneMeans: args.done_means, checks: args.checks } });
     if (args.budget !== undefined) chat.setSprint(made.conversation, { budget: args.budget });
-    if (front) chat.ledger(caller, (l) => { l.workers[made.conversation] = { title, status: 'started', open: true, at: Date.now(), ...(chose && { provider: chose.provider, why: chose.why }) }; });
+    if (front) chat.ledger(caller, (l) => { l.workers[made.conversation] = { title, status: 'started', open: true, at: Date.now() }; });
     if (args.rules !== undefined) chat.setRules(caller, args.rules);
     // Every worker's notes file, under its key or, with none, its chat ID; a keyed worker's role files too. Its
     // instructions and where its notes are ride with its first delivered message; its role rules with every lead message.
@@ -536,7 +501,7 @@ export function createDelegate({ chat, allowed, usage }) {
       briefing.delete(made.conversation);
       return { error: sent.error ?? 'chat-not-sendable', chat: made.conversation, detail: 'The chat was made, but the message was not sent; send_chat can try again.' };
     }
-    return { chat: made.conversation, title, provider, worker: at + 1, mode: picked.mode, folder: await chat.startFolder(made.conversation), ...(sprint && { sprint }) };
+    return { chat: made.conversation, title, provider, mode: picked.mode, folder: await chat.startFolder(made.conversation), ...(sprint && { sprint }) };
   }
 
   // Start sprint (SECURITY.md § Start sprint): one press makes the lead's chat (its id is the sprint's) and, staggered,
@@ -555,7 +520,7 @@ export function createDelegate({ chat, allowed, usage }) {
     if (!Object.hasOwn(TIER, provider)) return no('provider', row.provider ? `P9 cannot start "${row.provider}" (${AGENT_IDS.join(', ')} or profile:<id> of a provider profile in Settings).` : 'not set.');
     const known = chat.lists()[provider], picker = known?.pickers?.find((o) => o.category === 'thought_level');
     if (!row.model) return no('model', 'not set.');
-    if (profile ? !profile.models.includes(row.model) : !known?.model?.options) return no('model', profile ? `the profile ${profile.name} does not list "${row.model}".` : `P9 has not read ${provider}'s model list yet; open Settings > Delegation once, then start again.`);
+    if (profile ? !profile.models.includes(row.model) : !known?.model?.options) return no('model', profile ? `the profile ${profile.name} does not list "${row.model}".` : `P9 has not read ${provider}'s model list yet; start a chat on it once, then start again.`);
     if (!profile && !known.model.options.some((o) => o.value === row.model)) return no('model', `${provider} does not offer "${row.model}".`);
     if (picker ? !picker.options?.some((o) => o.value === row.effort) : row.effort !== '') return no('effort', picker ? `${provider} has no effort "${row.effort}" (${picker.options.map((o) => o.value).join(', ')}).` : `${provider} has no effort setting; leave it empty.`);
     if (row.mode !== undefined && tierOf(provider, row.mode) === undefined) return no('mode', 'one of ' + Object.keys(TIER[provider]).join(', ') + '.');
@@ -1136,7 +1101,7 @@ export function createDelegate({ chat, allowed, usage }) {
     if (chat.lock(s.owner).on) return { error: 'agent-lock-on' };
     if (shelved(s.owner)) return SHELVED;
     const me = chat.info(s.owner);
-    const place = me?.parent && ['stopped', 'moved'].includes(me.state) ? take(me.parent, s.owner) : null;
+    const place = me?.parent && ['stopped', 'moved'].includes(me.state) ? take(me.parent) : null;
     if (place?.error) return place;
     const sent = await chat.prompt(s.owner, { text: '[P9: your scheduled prompt ' + s.id + ' (list_schedules). It is not a message from the user.]\n\n' + s.text, when: 'queue' }, undefined, 'p9').finally(() => place?.release());
     return sent.status === 202 || sent.status === 200 ? { sent: sent.when === 'pause' ? 'kept for the sprint\'s resume' : true } : { error: sent.error ?? 'refused' };
@@ -1213,8 +1178,8 @@ export function createDelegate({ chat, allowed, usage }) {
   }
 
   // I3 (SECURITY.md § Delegate): send_chat's model and effort, for a worker the caller started, from its next turn. Allowed
-  // is what open_chat allows, never swapped for a near one: a value some row starts on the worker's agent, its sprint's
-  // roles.json rows (not the lead's) where open_chat reads them, else Settings > Delegation's, any row (the worker keeps its own).
+  // is what open_chat allows, never swapped for a near one: in a sprint, a value some roles.json row (not the lead's) starts
+  // on the worker's agent; outside one, anything (the agent refuses a model it does not list).
   function repick(caller, target, args) {
     if (target.parent !== caller) return { error: 'request-refused', detail: 'Only the chat that started a worker can change its model or effort.' };
     if (stateOf(target) === 'working') return { error: 'turn-running', detail: 'A running turn keeps its model and effort. wait_chat, then send them: they apply from its next turn.' };
@@ -1223,15 +1188,15 @@ export function createDelegate({ chat, allowed, usage }) {
     if (args.effort !== undefined && !effortId) return { error: 'effort-unknown', detail: 'That agent\'s effort list is not known yet; leave effort out.' };
     const roles = chat.sprintFiles.exists(caller) ? chat.sprintFiles.read(caller, 'roles.json') : undefined;
     const sprint = sprintLead(caller) || chat.projects.prepOf(caller) || (roles !== undefined && roles !== null);
+    // Outside a sprint any model and effort the agent lists may be picked (no Settings rows); a sprint's roles.json bounds it.
+    const change = { ...(args.model !== undefined && { model: args.model }), ...(args.effort !== undefined && { config: { [effortId]: args.effort } }) };
+    if (!sprint) return change;
     let rows;
-    if (sprint) {
+    {
       let parsed; try { parsed = JSON.parse(roles ?? 'null'); } catch { parsed = null; }
       const profiles = chat.profiles.list().profiles;
       rows = (Array.isArray(parsed?.roles) ? parsed.roles : []).filter((r) => r && typeof r === 'object' && r.key !== 'lead').map((r) => roleOf(r, profiles)).filter((r) => !r.error)
         .map((r) => ({ provider: r.provider, profile: r.profile, model: r.model, effort: r.effortId ? r.effort : undefined }));
-    } else {
-      const me = chat.info(caller);
-      rows = chat.delegation().workers.map((row) => { const w = pick(row, me, {}, undefined); return { ...seen(w), profile: w.profile?.profile ?? null }; });
     }
     let fit = rows.filter((r) => r.provider === target.provider && r.profile === (target.profile?.id ?? null));
     // The pair the worker would run on is checked, not only the fields named: the one left out stays what it is now (the
@@ -1243,12 +1208,12 @@ export function createDelegate({ chat, allowed, usage }) {
       const next = fit.filter((r) => r[k] === want[k]);
       if (!next.length) {
         const allowed = [...new Set(fit.map((r) => r[k]).filter(Boolean))].join(', ') || 'none';
-        return { error: sprint ? 'role-refused' : 'delegation-refused', ...(sprint && { role: target.key ?? null }), field: k,
-          detail: `${k} "${want[k]}"${args[k] === undefined ? ' (what it runs on now)' : ''} is not one the user allows for this worker: no ${sprint ? 'roles.json row (but the lead\'s)' : 'Settings > Delegation row'} starts it${k === 'effort' && !target.profile ? ` with model "${want.model}"` : ''}. Allowed ${k}: ${allowed}.` };
+        return { error: 'role-refused', role: target.key ?? null, field: k,
+          detail: `${k} "${want[k]}"${args[k] === undefined ? ' (what it runs on now)' : ''} is not one the user allows for this worker: no roles.json row (but the lead's) starts it${k === 'effort' && !target.profile ? ` with model "${want.model}"` : ''}. Allowed ${k}: ${allowed}.` };
       }
       fit = next;
     }
-    return { ...(args.model !== undefined && { model: args.model }), ...(args.effort !== undefined && { config: { [effortId]: args.effort } }) };
+    return change;
   }
   async function sendChat(caller, args) {
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
@@ -1302,7 +1267,7 @@ export function createDelegate({ chat, allowed, usage }) {
     }
     // F8: a stopped worker gave up its place, so starting it again needs a free one, like open_chat. A worker that is
     // idle or waiting on an answer still holds its place and is never refused here.
-    const place = target.parent && await stoppedNow(args.chat, target) ? take(target.parent, args.chat) : null;
+    const place = target.parent && await stoppedNow(args.chat, target) ? take(target.parent) : null;
     if (place?.error) { if (told) chat.rekey(args.chat, target.key ?? null); return place; }
     const sent = await chat.prompt(args.chat, { text: args.text, ...(told && { notice: told }), mode: picked.mode, ...re, ...(args.when && args.when !== 'auto' && { when: args.when }), ...(args.replaces !== undefined && { replaces: args.replaces }) }, undefined, caller).finally(() => place?.release());
     // A message not taken puts the old key back, so a retry re-keys and the notice still goes out with it.
@@ -1451,7 +1416,7 @@ export function createDelegate({ chat, allowed, usage }) {
     // A stopped worker starts again to compact, so it takes a place under the worker cap like send_chat (daemon-7),
     // held until the start is through and released on every outcome.
     const target = chat.info(args.chat);
-    const place = target?.parent && await stoppedNow(args.chat, target) ? take(target.parent, args.chat) : null;
+    const place = target?.parent && await stoppedNow(args.chat, target) ? take(target.parent) : null;
     if (place?.error) return place;
     const result = await chat.command(args.chat, '/compact', caller).finally(() => place?.release());
     return result.status === 202 ? { chat: args.chat, action: 'compacting' } : { error: result.error };
@@ -1611,7 +1576,7 @@ export function createDelegate({ chat, allowed, usage }) {
       // S13: a paused sprint's worker takes no question (chat.mjs refuses it too); said now, not as an answer that never came.
       if (chat.paused(it?.parent)) return { error: 'sprint-paused', detail: 'That chat\'s sprint is paused. Ask again once the user resumes it, or work it out yourself.' };
       // daemon-7: a question to a stopped worker starts it again, so it needs a free place under its parent's limit.
-      const place = it?.parent && await stoppedNow(args.chat, it) ? take(it.parent, args.chat) : null;
+      const place = it?.parent && await stoppedNow(args.chat, it) ? take(it.parent) : null;
       if (place?.error) return { ...place, detail: 'That chat is a stopped worker and its parent is at the limit of ' + MAX_CHILDREN + ' running workers. Ask again later, or work it out yourself.' };
       const asked = chat.ask(args.chat, args.text, caller, () => beside()), mine = open = { chat: args.chat, waits: 0 };
       asked.sent.finally(() => place?.release()).catch(() => {});
@@ -1826,8 +1791,9 @@ export function createDelegate({ chat, allowed, usage }) {
     const lane = await laneFor(front), mode = chat.info(front)?.mode ?? chat.lastMode?.(front) ?? undefined; // never wider than its front chat
     const taken = line.slice(0, 1000);
     laneIn.set(lane, [...laneIn.get(lane) ?? [], taken]); // before the prompt: its turn may end before the prompt returns
-    let sent = await chat.prompt(lane, { text: line, ...(mode && { mode }) }, undefined, 'p9');
-    if (sent.status === 409) sent = await chat.prompt(lane, { text: line, when: 'queue', ...(mode && { mode }) }, undefined, 'p9');
+    const text = line + '\n' + PROVIDER_RULE; // every event, so the rule outlives a compaction (the row keeps the event alone)
+    let sent = await chat.prompt(lane, { text, ...(mode && { mode }) }, undefined, 'p9');
+    if (sent.status === 409) sent = await chat.prompt(lane, { text, when: 'queue', ...(mode && { mode }) }, undefined, 'p9');
     if (!(sent.status < 300)) { laneIn.set(lane, (laneIn.get(lane) ?? []).filter((x) => x !== taken)); throw new Error(sent.error ?? 'lane-refused'); }
   }
   function laneEnded(front, lane) {

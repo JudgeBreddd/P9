@@ -124,7 +124,7 @@ async function reconnect(t, instance, conversation) {
 
 test('Sprint files: open_chat makes the plan and a keyed worker\'s files; rules.md is the sprint rules; instructions and the notes path ride once; role rules with every lead message; the project page edits them', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   fs.mkdirSync(path.join(instance.workspace, 'site'));
   const project = (await call(instance, '/projects', 'POST', { name: 'Site', work: { kind: 'linked', folder: 'site' } })).body.project.id;
@@ -200,7 +200,7 @@ test('Sprint files: open_chat makes the plan and a keyed worker\'s files; rules.
 
 test('Sprint files: a worker\'s instructions and notes path wait for a message that reaches it, through a failed start, a retry and a daemon restart', { timeout: 180000 }, async (t) => {
   let instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);
   const logFile = path.join(instance.workspace, 'rules.log'), refuse = path.join(instance.workspace, 'signed-out');
@@ -237,7 +237,7 @@ test('Sprint files: a worker\'s instructions and notes path wait for a message t
 
 test('Sprint files: after a compaction the worker is told its notes path again, once per compaction; a worker\'s notes read through its chat', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);
   const logFile = path.join(instance.workspace, 'rules.log');
@@ -282,7 +282,7 @@ test('Sprint files: after a compaction the worker is told its notes path again, 
 
 test('Sprint files: O215 a compaction inside the turn that carries the start block tells the notes path again with the next message', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);
   const logFile = path.join(instance.workspace, 'rules.log');
@@ -303,7 +303,7 @@ test('Sprint files: O215 a compaction inside the turn that carries the start blo
 
 test('Sprint files: O215 a start turn that compacts and then fails keeps its start block, notes line once, for the next message', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);
   const logFile = path.join(instance.workspace, 'rules.log');
@@ -323,7 +323,7 @@ test('Sprint files: O215 a start turn that compacts and then fails keeps its sta
 
 test('Sprint files: a chat with no parent is not told a notes path', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);
   const w = await a.tool('open_chat', { text: 'hello', title: 'One', key: 'w1' });
@@ -339,7 +339,7 @@ test('Sprint files: a chat with no parent is not told a notes path', { timeout: 
 
 test('Sprint files: notes path told once per compaction, not with every message after it', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);
   const logFile = path.join(instance.workspace, 'rules.log');
@@ -360,7 +360,7 @@ test('Sprint files: notes path told once per compaction, not with every message 
 
 test('Sprint files: a prompt that failed after its session started keeps the start block for the next message', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);
   const logFile = path.join(instance.workspace, 'rules.log');
@@ -382,7 +382,7 @@ test('Sprint files: a prompt that failed after its session started keeps the sta
 
 test('Sprint files: a steer still unconfirmed when its turn ends keeps the next message from sending the start block again', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);
   const logFile = path.join(instance.workspace, 'rules.log');
@@ -412,7 +412,7 @@ test('Sprint files: a steer still unconfirmed when its turn ends keeps the next 
 
 test('Sprint files: a key shaped like a chat ID is refused, so two workers never share a notes file', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);
   // A key shaped like a chat ID would share an unkeyed worker's notes/<chat ID>.md: refused, nothing made.
@@ -427,7 +427,7 @@ test('Sprint files: a key shaped like a chat ID is refused, so two workers never
 
 test('Sprint files: O82 send_chat key re-keys a reused worker, so that message and the next carry the new role\'s rules', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);
   // A worker from an earlier phase, keyed for the reviewer's role.

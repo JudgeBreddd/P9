@@ -9,10 +9,12 @@ import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelc
 export const fake = path.join(root, 'test/fake-acp-agent.mjs');
 // profile.log in the workspace: the stand-in writes there what provider settings each agent start was given (a hash, never the key).
 // env: O188's P9_WAKE_AFTER_MS for a test that needs the worker's late wake sooner than 10 min.
-export const boot = (t, env) => daemon(t, undefined, false, async ({ workspace }) => { fs.writeFileSync(path.join(workspace, 'profile.log'), ''); return { args: ['--acp-override', fake], ...(env && { env }) }; });
-// Settings > Delegation starts on Ask me first; these tests are about the tools, so they run on Agent decides (the
+// .codex/auth.json in the test home: Codex counts as signed in, so a worker named on it is not refused as signed out.
+export const boot = (t, env) => daemon(t, undefined, false, async ({ workspace }) => { fs.writeFileSync(path.join(workspace, 'profile.log'), '');
+  fs.mkdirSync(path.join(path.dirname(workspace), '.codex'), { recursive: true }); fs.writeFileSync(path.join(path.dirname(workspace), '.codex', 'auth.json'), '{}'); return { args: ['--acp-override', fake], ...(env && { env }) }; });
+// Who may start workers (Settings > Chat Focus) starts on Ask me first; these tests are about the tools, so they run on Agent decides (the
 // Delegation test in delegate.test.mjs boots without it).
-export const start = async (t, env) => { const instance = await boot(t, env); await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] }); return instance; };
+export const start = async (t, env) => { const instance = await boot(t, env); await call(instance, '/delegation', 'POST', { start: 'agent' }); return instance; };
 export const call = (instance, route, method = 'GET', body) => http({ socketPath: instance.credentials.socketPath, route, method,
   headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
   .then((result) => ({ ...result, body: result.text ? JSON.parse(result.text) : null }));

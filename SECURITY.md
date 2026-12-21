@@ -732,8 +732,8 @@ Settings on the desktop. P9 ships no preset and no key. Codex chats have no prof
 - **What an agent can read.** `list_providers` (§ Delegate) gives a chat's agent each
   profile's id, name and model names, and nothing else of it: what it needs to name a profile
   in `open_chat` or in a sprint's roles.json, the same choice the desktop's pickers give you.
-  Naming one starts nothing you did not allow: `open_chat` still starts only what a free
-  Settings > Delegation row starts, and a sprint still starts only on your press.
+  Naming one starts nothing you did not allow: `open_chat` is still under Who may start workers
+  (Settings > Chat Focus), and a sprint still starts only on your press.
 - **What the page gets back.** Name, base URL, model names, and whether a key or a command
   is set. Never the key, and never the command's output. A saved key cannot be read back:
   it can only be replaced or removed.
@@ -847,13 +847,12 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   no verdict counts as use when it was made). A message or Sprint View note from you to a chat the
   check archived brings it back, with its lead and workers (your own archive stays). Nothing is deleted, and no agent can set it or start the check.
 - **Notices to a parent (O197).** P9's notices (a worker's ready report, approval, question, compacting or turn end, and a sprint's pause or resume) go as a note, which starts no turn, unless Settings > Notices sets that kind to message (by default approvals and questions); a notice set to message may start a turn only in an open parent, never a stopped or archived one. Only the desktop sets it.
-- **A worker is only what Settings > Delegation allows.** You set each worker's agent, model and
-  effort in Settings > Delegation, one row per worker (a row left on "the parent's" allows the
-  parent's own). `open_chat` left without them starts the next free row as you set it. A provider,
-  model or effort the agent names must be what one of your free rows starts, and that row is used;
-  anything else is refused (`delegation-refused`, naming the field and the values your rows allow),
-  never swapped for something near it, and nothing starts. Start sprint is not bound by these rows:
-  a sprint's chats come from its own roles.
+- **A worker starts on what its parent names.** Settings has no worker rows. `open_chat` may name
+  any provider P9 runs (a profile as `profile:<id>`), model and effort; left out, the worker starts on
+  Settings > New chats start in for its agent, else its parent's, else the agent's default. A provider
+  that is signed out, or whose fresh plan reading has 0% left, is refused (`provider-refused`, with the
+  reason), never swapped for another, and nothing starts. Start sprint is not bound by this: a sprint's
+  chats come from its own roles.
 - **A worker is never wider than its parent.** It starts in the parent's mode unless a narrower
   one is asked for; a wider one is refused (`mode-escalation`) and nothing starts. A message from
   a chat starts a turn no wider than the sender's mode, and a chat that is working in a wider
@@ -869,9 +868,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   changes: the worker takes the parent's mode.
 - **A worker's model and effort (I3).** `send_chat` with `model` or `effort` moves a worker to them from that
   message's turn on, only for the chat that started it, only while it is idle or stopped (a running turn keeps its own),
-  never with a note, and only to a value some row starts on its agent, checked as `open_chat` checks it: a roles.json row
-  other than the lead's in a sprint, else a Settings > Delegation row. Anything else is refused by field, never swapped;
-  a provider profile chat refuses any model.
+  never with a note. In a sprint it moves only to what a roles.json row other than the lead's starts; anything else is
+  refused by field, never swapped. Outside a sprint any model and effort may be named. A provider profile chat refuses any model.
 - **Notes (`send_chat` with `when: note`).** A note passes information on and asks for nothing: a
   result, a branch that is ready, something found. It is the one message that is not held to the
   sender's mode, and the one that reaches a worker's parent when the two share no project. What
@@ -1021,10 +1019,10 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   like `run_script`. The same key from the same parent returns the chat it already made and asks
   nothing. A chat has at most 20 running workers, 3 levels deep (the worker cap; Settings has no
   setting for it).
-- **The Delegation setting.** Settings > Delegation, "Who may start workers", has three values, kept
+- **Who may start workers.** Settings > Chat Focus, "Who may start workers", has three values, kept
   in the daemon and read on every `open_chat`. **Off**: every new worker is refused
   (`delegate-off`); chats already started keep running and can still be read, sent to and stopped.
-  Delegation has no hold over a sprint (O225): Off never refuses a sprint's start, from your press or
+  It has no hold over a sprint (O225): Off never refuses a sprint's start, from your press or
   from an agent's `start_sprint`, which asks you every time (§ Start sprint).
   **Ask me first** (the default): P9 asks you in the parent chat before that chat's first
   worker, in every mode, Unrestricted included; your Allow covers that chat's later workers,
@@ -1044,32 +1042,26 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   are refused at once (nobody sees its window). A tool of the lane's that asks you first (`answer_chat` on a worker's
   approval, `run_script` and the like) asks in Prime's chat; with Prime stopped it is refused (`prime-stopped`), never
   run unasked. In Unrestricted mode nothing asks, as for any chat.
-- **The worker cap, and what each worker runs on.** One chat may have at most 20 workers running at
-  once. The same section holds one row per worker, the rows set and one empty after them: an agent (the parent's own, Claude, Codex, or
-  one of your provider profiles), a model and an effort. A chat's new worker takes the first row
-  no running worker of that chat holds, and keeps it until it is stopped. A row left empty, and any worker past the last row set, runs on the parent's
-  own agent. Past the cap `open_chat` is refused (`too-many-chats`). A stopped worker
+- **The worker cap.** One chat may have at most 20 workers running at
+  once. What each runs on is what its parent names (§ A worker starts on what its parent names). Past the cap `open_chat` is refused (`too-many-chats`). A stopped worker
   has given up its place: `send_chat` to it, or another chat's `ask_chat`, starts it again only
   while its parent is under the limit, and is refused the same way otherwise (a note is still
   taken). The place is held from that check until the start is through, so two starts at once
   never pass the limit together. A worker that is idle
   or waiting on an answer keeps its place, so a message to it is never refused for the limit.
-  What the call
-  names still wins over the row, then the row, then the parent's own: the rows are your
-  defaults, not a fence, and the tool's text tells the agent to name its own only when you asked.
-  A pick the agent no longer lists, or a profile you removed, is passed over.
-- **A sprint's chats are not Delegation's (O174).** A sprint lead is a chat with a Start record: the plan
+  A saved default the agent no longer lists is passed over; a profile you removed, named, is refused (`provider-refused`).
+- **A sprint's chats are not under Who may start workers (O174).** A sprint lead is a chat with a Start record: the plan
   hash P9 keeps, in its own store and keyed by the chat's id, when you press Start or say yes to an agent's
   `start_sprint`; a closed sprint's lead is not one. No file makes a chat a lead: `set_rules` and `sprint_setup_save`
   let any chat, a worker included, make its own sprint folder and write its `roles.json` without asking, and that chat
-  stays Delegation's (Off, the worker cap and its rows apply); its file only narrows it, to workers from its rows. Start
-  sprint's chats and every worker a sprint lead opens start from the sprint's role rows (§ Start sprint), and Settings
-  > Delegation does not apply to them: Off does not refuse them, they take none of a delegating chat's places, and they hold
-  none of its rows, so a delegate worker running beside a sprint keeps every place and row. Only the runaway guards
+  stays under Who may start workers (Off and the worker cap apply); its file only narrows it, to workers from its rows. Start
+  sprint's chats and every worker a sprint lead opens start from the sprint's role rows (§ Start sprint), and Who may
+  start workers does not apply to them: Off does not refuse them, and they take none of a delegating chat's places, so a
+  delegate worker running beside a sprint keeps every place. Only the runaway guards
   apply: at most 20 running workers per chat, 3 levels deep. A worker the lead adds mid-sprint must have its row in
   `roles.json` first; `open_chat` then asks you as it asks for any worker (above), unless the chat runs Unrestricted.
   A chat that calls `start_sprint` is not a sprint lead: the lead it starts is that chat's worker, under the worker
-  cap (Off does not refuse it, O225). A worker inside a sprint is not a lead either: its own workers are Delegation's.
+  cap (Off does not refuse it, O225). A worker inside a sprint is not a lead either: its own workers are under Who may start workers.
 - **A worker's approval, shown in the parent chat.** While a worker waits on an approval or
   a question, the desktop also draws it in the chat that started it, labelled with the
   worker's title. It is the same request, not a copy: your answer there is sent as your own
@@ -1166,15 +1158,15 @@ A chat that starts a worker with `open_chat` may ask for the worker to get its o
   never fetches on its own except when it cleans up (below), and a fetch uses your git sign-in like a push.
 - **The setup command.** One command you type, run in each new worker folder before its worker starts (for example
   installing packages). It is the project's (the project page, on the desktop: the same desktop-only route
-  as its sprint source); a lead chat in a project without one, or in no project, gets none, and Settings > Delegation
-  has none (O226; one an older version saved there is never run). Only you set it: no agent tool, no file in the
+  as its sprint source); a lead chat in a project without one, or in no project, gets none, and `/delegation`
+  keeps none (O226; one an older version sent there is never run). Only you set it: no agent tool, no file in the
   repository and no phone request can set or change it, and an empty field runs nothing. It runs through your shell, in that folder, with the allow-listed
   environment, for at most 15 minutes, as a process tree P9 owns (Windows: a kill-on-close Job Object, which also ends
   what the shell leaves running when it exits; elsewhere a process group). At that limit the whole tree is stopped and
   P9 waits, briefly, for the stop to be confirmed before it answers or starts anything else in that sprint; a stop it
   cannot confirm is told to the agent as such. If it fails or runs out of time the worker is not started, the folder is
   kept, and the agent is told the exit code and the end of its output. Clone and setup can take minutes, so after them P9 checks again that the agent lock is
-  off, Delegation is on, the worker limit allows one more and the chat's mode is the same; if not, the worker is not
+  off, Who may start workers is not Off, the worker limit allows one more and the chat's mode is the same; if not, the worker is not
   started and the folder is kept for the next try. A folder P9 cannot resolve is refused before git runs. It runs without asking you each time: typing it is
   the permission, in every mode except while the agent lock is on, which refuses `open_chat` first.
 - **Clean-up removes a whole worker folder, and keeps one only for work git can see.** Cleaning a sprint's folders removes a worker folder only when it has nothing
@@ -1369,17 +1361,16 @@ You prepare a sprint before any of its chats exists, then one press starts it. W
   row's chat under it, one by one with a short pause between them. A row other than `review` gets a worker folder
   (§ Worker folders): a clone and worktree as `open_chat` makes them, from the project's address or the folder
   `roles.json` names (checked as `open_chat` checks a folder). Each chat starts on exactly its row's agent, model and
-  effort; a row naming `claude` or `codex` never runs on a provider profile, not one from Settings > Delegation's rows
-  nor the lead's own. Your press counts as the yes for each of them, so P9 does not ask again per chat. Everything else
+  effort; a row naming `claude` or `codex` never runs on a provider profile, not the lead's own. Your press counts as the yes for each of them, so P9 does not ask again per chat. Everything else
   `open_chat` checks for a sprint's chat still applies: the agent lock, 20 workers, 3 levels deep, and a
   chat under the lead never runs in a wider mode than the lead. Without a mode in its row, the lead starts in its
   agent's default (Claude Auto, Codex Auto review) from your press, and in the calling chat's own mode from an agent's
   call. An agent's call never makes a lead wider than the chat that called: a wider row is refused. From an agent's
   call the lead is that chat's worker under the same limits: it takes a place under the worker cap from before you
   are asked until it is made, a chat 3 levels deep cannot start one (nor one 2 deep a sprint with chats under its lead),
-  and after your yes P9 checks the agent lock, the worker cap and the modes again before it makes anything. Delegation
-  Off refuses no start, from an agent's call or your press (O225: the start asks you every time); from your own press
-  the calling chat's places do not apply either (§ A sprint's chats are not Delegation's).
+  and after your yes P9 checks the agent lock, the worker cap and the modes again before it makes anything. Who may start
+  workers Off refuses no start, from an agent's call or your press (O225: the start asks you every time); from your own press
+  the calling chat's places do not apply either (§ A sprint's chats are not under Who may start workers).
 - **A chat running before Start (O207).** A chat whose sprint folder its first `open_chat` made has no Start record,
   so the worker cap counts its workers. The same press, or your yes to `start_sprint`, adopts it: that chat is kept as
   the lead as it is (no new chat, nothing sent to it again), a worker under it whose key is a row's is kept as that
@@ -1399,10 +1390,10 @@ You prepare a sprint before any of its chats exists, then one press starts it. W
   one that did is sent nothing. A P9 restart in the middle of that first turn counts as not reached, so that chat may
   read its work twice. Two presses at the same time:
   the second is refused while the first runs.
-- **Workers a lead opens later.** A sprint's workers come only from its role rows, never from Settings > Delegation.
+- **Workers a lead opens later.** A sprint's workers come only from its role rows, never from what the lead names.
   A sprint lead, and any chat whose sprint New sprint made or whose sprint folder has a `roles.json`, starts workers
-  only from those rows (a file only narrows: Delegation's limits leave only a chat with a Start record, § A sprint's
-  chats are not Delegation's). Its `open_chat` must name the key of a `roles.json` row; the
+  only from those rows (a file only narrows: Who may start workers lets go only of a chat with a Start record, § A sprint's
+  chats are not under Who may start workers). Its `open_chat` must name the key of a `roles.json` row; the
   worker starts on exactly that row and is named for it. No key, a key with no row, a missing or broken `roles.json`
   or a row P9 cannot start is refused by its role and field before any chat is made or any worker place is taken.
   A worker the plan has no role for needs a role row in Sprint Setup first.

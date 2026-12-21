@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { start, call, agent, connect, rows, until, events } from './delegate-helpers.mjs';
+import { PROVIDER_RULE } from '../apps/server/agents.mjs';
 
 const said = (instance, chat, words, after) => until(instance, (e) => e.conversation === chat && e.data?.content?.text?.includes(words), after);
 const laneRow = (instance, front, after) => until(instance, (e) => e.conversation === front && e.type === 'lane', after);
@@ -122,7 +123,7 @@ test('Capcom lanes: Capcom stopped, its lane still sends workers their next step
   const instance = await start(t, { P9_WAKE_AFTER_MS: '1500' });
   const p = await agent(t, instance, { front: true });
   // On Codex, which keeps no goal, its task is the bare word 'mcp' (a Claude worker's comes after its brief label).
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [{ agent: 'codex', model: '', effort: '' }] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   const made = await p.tool('open_chat', { text: 'mcp', title: 'W3', provider: 'codex' });
   const w = await connect(t, instance, made.chat);
   const first = await laneRow(instance, p.conversation, p.cursor);
@@ -130,6 +131,10 @@ test('Capcom lanes: Capcom stopped, its lane still sends workers their next step
   // The late wake (here 1.5 s) never gives the lane a second turn for the same end, nor rewrites the worker's line.
   await new Promise((resolve) => setTimeout(resolve, 4000));
   assert.equal((await events(instance, lane)).filter((e) => e.type === 'user').length, 1, 'the late wake ran the lane again');
+  // Each event the lane gets carries the provider rule after it, so the lane picks a provider as Capcom would.
+  const told = (await events(instance, lane)).find((e) => e.type === 'user')?.data;
+  const toldText = told?.text ?? told?.content?.text ?? '';
+  assert.ok(toldText.endsWith('\n' + PROVIDER_RULE), 'the lane\'s event did not end with the provider rule: ' + JSON.stringify(told).slice(-300));
   assert.match((await p.tool('ledger')).workers[made.chat].status, /^ended: mcp:/);
   // A worker asks its Capcom nothing with ask_chat (only send_chat, which its lane takes).
   assert.match((await w.tool('ask_chat', { chat: p.conversation, text: 'which colour?' })).error, /^(not-a-peer|chat-not-found)$/);

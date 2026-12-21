@@ -33,7 +33,7 @@ test('Capcom brief: a Claude worker gets its brief, then its /goal alone; archiv
   await aimed(instance, w4);
   assert.equal((await said(instance, w4))[1], '/goal Fix the login');
   // A Codex worker keeps no goal: it gets the brief alone.
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [...Array(3).fill({ agent: 'claude', model: '', effort: '' }), { agent: 'codex', model: '', effort: '' }] }); // W1, W2 and W4 hold the first three
+  await call(instance, '/delegation', 'POST', { start: 'agent' }); // W1, W2 and W4 hold the first three
   const cx = await open(instance, p, { text: 'hello', title: 'CX', provider: 'codex' });
   assert.deepEqual(await said(instance, cx), ['hello'], 'no /goal for an agent that keeps none');
   await pause(4000); // past the end hold, so W1's last end has reached the back lane

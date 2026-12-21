@@ -35,7 +35,7 @@ const SCRIPT = (name) => `[P9: from sprint script ${name}, not from the user.]\n
 test('archive: a sprint script\'s message to a chat archived after it was sent never reaches the agent, on every path; the owner\'s still go', { timeout: 300000 }, async (t) => {
   // P9_NOTE_MS: a start's project-note read takes 1.5 s; P9_SHELL_START_MS: so does its start snapshot, which a steer waits for.
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')], env: { P9_NOTE_MS: '1500', P9_SHELL_START_MS: '1500' } }));
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 5, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const events = async (id) => (await call(instance, '/chat/events?after=0&only=' + id)).body.events;
   const repo = path.join(instance.workspace, 'repo');

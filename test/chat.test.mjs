@@ -708,7 +708,7 @@ test('agent images: kept with their own data only; SVG, remote, bad alphabet, ov
   const shown = hit.data.content.map(({ content }) => content.type === 'image' ? Object.keys(content).join() + ':' + content.mimeType + ':' + content.data.length : content.text.trim().slice(0, 16));
   const note = '[image not shown';
   assert.deepEqual(shown, ['type,mimeType,data:image/png:' + hit.data.content[0].content.data.length, note, note, note, note, ...Array(3).fill(shown[0]), note]);
-  assert.ok(hit.data.content[0].content.data.length > 50 && !JSON.stringify(hit.data).includes('example.com'));
+  assert.ok(hit.data.content[0].content.data.length > 50 && !/example\.com/.test(JSON.stringify(hit.data)));
   console.log('PASS agent images: 4 PNGs kept as sent, SVG, remote-only, bad alphabet, 8 MiB+ and the fifth image each a note, no address kept');
 });
 
@@ -1807,7 +1807,7 @@ test('O134 FIX1: a chat\'s own one-model config after a longer list is kept on r
 // is still the model shown. Planted while the daemon runs, before anything has read either chat's gauge.
 test('O134 gauge: list_chats skips a stored helper config and still shows a chat\'s own one-model config', async (t) => {
   const instance = await start(t);
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const lead = await create(instance);
   assert.equal((await call(instance, `/chat/${lead}/prompt`, 'POST', { text: 'mcp' })).status, 202);

@@ -17,7 +17,7 @@ const call = (instance, route, method = 'GET', body) => http({ socketPath: insta
 
 test('sprint-owner-v: a v line carries Role: owner, is the owner\'s own queue and ring, closes on the owner\'s click, and is never a worker\'s', { timeout: 240000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }));
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 5, workers: [] });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const events = async (id) => (await call(instance, '/chat/events?after=0&only=' + id)).body.events;
   // P9 reads a provider's model list when one of its chats opens; Start refuses a role whose model it has not seen.
