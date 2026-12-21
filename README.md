@@ -4,7 +4,7 @@ All of your favorite ways to work with agents, edit your code and run your syste
 own machine. It's a desktop chat app with the power of coding agents behind it. It has a VSCodium editor with your
 extensions, and the agents keep working after you close the window.
 
-![P9 Chat focus: the chat list, a chat asking for your decision, its goal line, and the Workspace card with macros and the 5-hour and 7-day usage pace](docs/brand/p9-next-chat.png)
+![P9 in six frames: Chat focus, Dev focus with a file open, the Bento board, a sprint, Usage pace, and Chat on a phone](docs/brand/p9-tour.gif)
 
 <sub>Recorded on fake data: P9's seeded demo store, with no real chats or accounts.</sub>
 
