@@ -369,7 +369,7 @@ test('O494: a scheduled job starts a new chat in its project, in its mode, at ea
   const row = (await call(instance, '/chat')).body.conversations.find((c) => c.id === run.conversation);
   assert.deepEqual([row.title, row.project, row.parent ?? null], ['job run', project, null], JSON.stringify(row));
   assert.notEqual(run.data.from, 'p9');
-  const mode = async () => (await events(instance, run.conversation)).find((e) => e.type === 'update' && /^mode:/.test(e.data.content?.text ?? ''));
+  const mode = async () => (await call(instance, '/chat/events?after=0')).body.events.find((e) => e.conversation === run.conversation && e.type === 'update' && /^mode:/.test(e.data.content?.text ?? ''));
   for (let i = 0; !(await mode()) && i < 300; i += 1) await pause(100);
   assert.equal((await mode())?.data.content.text, 'mode:plan');
   const left = (await call(instance, '/jobs')).body.jobs;
