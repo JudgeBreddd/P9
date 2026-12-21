@@ -86,6 +86,7 @@ export default function Jobs({ store, projects: all, project, close }: { store: 
             <Button type="button" size="xs" disabled={!agents.length || !projects.length} onClick={() => open("new")}>Add job</Button>
           </div>
           <p className="text-xs text-muted-foreground">Each run starts a new chat, set up the same way every time, while P9 runs.</p>
+          {(!agents.length || !projects.length) && <p className="text-xs text-muted-foreground">{!projects.length ? "Add a project first: each run starts its chat in one." : "No agent can start a chat here."}</p>}
           {readErr && <span className="text-xs text-muted-foreground">Couldn't read the jobs; the list may be out of date.</span>}
           {list && !list.length && <p className="text-sm text-muted-foreground">No jobs yet.</p>}
           <ul className="flex flex-col gap-1">

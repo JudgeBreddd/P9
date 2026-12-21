@@ -397,11 +397,12 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   const foot = page.getByRole('dialog', { name: 'Chats' }).locator('[data-slot="sidebar-footer"]');
   assert.deepEqual(await foot.getByRole('button').allInnerTexts(), ['Settings', 'Scheduled jobs'], 'the drawer foot is Settings and Scheduled jobs only');
   await shot(page, 'phone-next-nav-drawer');
-  // Scheduled jobs opens over the drawer, inside the phone's width, and its form can be filled there.
+  // Scheduled jobs opens over the drawer, inside the phone's width; with no project yet it says to add one.
   await foot.getByRole('button', { name: 'Scheduled jobs' }).click();
   const jobs = page.locator('[data-slot="jobs"]');
-  await jobs.getByRole('button', { name: 'Add job' }).click();
-  await jobs.locator('textarea[name="text"]').fill('Morning digest');
+  await jobs.getByText('Add a project first').waitFor();
+  assert.equal(await jobs.getByRole('button', { name: 'Add job' }).isDisabled(), true);
+  await jobs.evaluate(e => Promise.all(e.getAnimations({ subtree: true }).map(a => a.finished)));
   const box = await jobs.boundingBox();
   assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0, JSON.stringify(box));
   await shot(page, 'phone-next-jobs');
