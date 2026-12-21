@@ -115,7 +115,7 @@ test('c18 row 66: the phone turns the agent lock and File protection on and off 
   assert.equal((await post('/files', { path: 'phone-made.txt', content: 'x' })).status, 201);
   // Who may start workers is the phone's too, through the same checks as the desktop's.
   assert.deepEqual([(await server.remote('/delegation', { session })).status, (await post('/delegation', { start: 'agent' })).status, (await post('/delegation', { start: 'all' })).status], [200, 200, 400]);
-  assert.deepEqual((await server.desk('/delegation')).body, { start: 'agent', cap: 20 }, 'the phone\'s save reached the daemon');
+  assert.deepEqual((await server.desk('/delegation')).body, { start: 'agent' }, 'the phone\'s save reached the daemon');
   assert.deepEqual([(await server.remote('/notices', { session })).status, (await post('/notices', { set: { ended: 'message' } })).status], [404, 404], 'Settings > Notices is the desktop\'s (O197)');
   assert.equal((await post('/sprints/' + (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation + '/clean', {})).status, 404, 'worker-folder clean-up is the desktop\'s');
   // A project the phone itself made: its sprint source and setup command are still the desktop's to set.

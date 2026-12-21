@@ -983,11 +983,9 @@ test('Delegate: a waiting note survives a P9 restart and goes with the chat\'s n
 test('Delegate: Chat settings, Who may start workers: Ask me first asks before a chat\'s first worker even in Unrestricted; Off refuses; a worker starts on the provider, model and effort open_chat names (a profile too); no more workers than the runaway guard', { timeout: 180000 }, async (t) => {
   const instance = await boot(t, { P9_MAX_CHILDREN: '5' }); // the runaway guard at 5, so five workers reach it
   const set = (start) => call(instance, '/delegation', 'POST', { start });
-  assert.deepEqual((await call(instance, '/delegation')).body, { start: 'ask', cap: 20 }, 'a new install does not start on Ask me first, 20 workers per chat');
-  for (const bad of [{}, { start: 'always' }, { start: 'ask', extra: 1 }, { cap: 0 }, { cap: 21 }, { cap: '3' }, { cap: 2.5 }]) assert.equal((await call(instance, '/delegation', 'POST', bad)).status, 400, JSON.stringify(bad));
-  assert.deepEqual((await call(instance, '/delegation')).body, { start: 'ask', cap: 20 }, 'a refused shape was kept');
-  // Workers per chat alone: start is kept.
-  assert.deepEqual((await call(instance, '/delegation', 'POST', { cap: 20 })).body, { start: 'ask', cap: 20 });
+  assert.deepEqual((await call(instance, '/delegation')).body, { start: 'ask' }, 'a new install does not start on Ask me first');
+  for (const bad of [{}, { start: 'always' }, { start: 'ask', extra: 1 }]) assert.equal((await call(instance, '/delegation', 'POST', bad)).status, 400, JSON.stringify(bad));
+  assert.equal((await call(instance, '/delegation')).body.start, 'ask', 'a refused shape was kept');
 
   // Unrestricted: no acting P9 tool asks. The start of a sprint still does.
   await call(instance, '/file-protection', 'POST', { on: false });
@@ -1028,7 +1026,7 @@ test('Delegate: Chat settings, Who may start workers: Ask me first asks before a
   assert.equal((await a.tool('read_chat', { chat: second.chat })).error, undefined);
 
   // No rows: what the call names is what the worker starts on.
-  assert.deepEqual((await set('agent')).body, { start: 'agent', cap: 20 });
+  assert.deepEqual((await set('agent')).body, { start: 'agent' });
   const third = await a.tool('open_chat', { text: 'config', title: 'Third', model: 'opus', effort: 'high' });
   assert.equal(third.error, undefined, JSON.stringify(third));
   assert.equal(third.worker, undefined, 'a worker number came back with no rows');
@@ -1042,14 +1040,9 @@ test('Delegate: Chat settings, Who may start workers: Ask me first asks before a
   // The runaway guard (5 here): five are running, so a sixth is refused in words the agent can act on, and Settings is not named.
   const sixth = await a.tool('open_chat', { text: 'config', title: 'Sixth' });
   assert.equal(sixth.error, 'too-many-chats');
-  assert.match(sixth.detail, /^At most 5 running workers per chat \(Workers per chat in Settings > Chat Focus\), 3 levels deep\./);
+  assert.match(sixth.detail, /^At most 5 running workers per chat, 3 levels deep\./);
+  assert.doesNotMatch(sixth.detail, /Settings/);
   assert.equal((await rows(instance)).length, 6);
-  // Workers per chat: its 20 is over the guard (5 here), so the guard held above. Set to 3, with 5 running: refused in
-  // its own number, so the lower of the two is the one counted; start is kept.
-  assert.deepEqual((await call(instance, '/delegation', 'POST', { cap: 3 })).body, { start: 'agent', cap: 3 });
-  assert.match((await a.tool('open_chat', { text: 'config', title: 'Over' })).detail, /^At most 3 running workers per chat/);
-  assert.deepEqual((await call(instance, '/delegation', 'POST', { cap: 20 })).body, { start: 'agent', cap: 20 });
-  assert.equal((await rows(instance)).length, 6, 'a refused start made a chat');
   // A stopped worker frees its place: a worker named on Codex starts on Codex.
   await a.tool('stop_chat', { chat: first.chat, close: true });
   const other = await a.tool('open_chat', { text: 'config', title: 'Other agent', provider: 'codex' });

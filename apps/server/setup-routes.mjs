@@ -224,14 +224,10 @@ export function setupRoutes(outer) {
   // Chat settings, Who may start workers, on the desktop and a paired phone.
   outer.api.get('/delegation', (c) => c.json(outer.chat.delegation()));
   outer.api.post('/delegation', async (c) => {
-    // start, cap (Workers per chat, 1 to 20) or both; the one left out is kept. An older window's save still sends max,
-    // workers and setup: taken, and only start is kept (no rows are read).
+    // An older window's save still sends max, workers and setup: taken, and only start is kept (no rows are read).
     const body = await outer.json(c);
-    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => !['start', 'cap', 'max', 'workers', 'setup'].includes(k))
-      || (body.start === undefined && body.cap === undefined) || (body.start !== undefined && !['off', 'ask', 'agent'].includes(body.start))
-      || (body.cap !== undefined && !(Number.isInteger(body.cap) && body.cap >= 1 && body.cap <= 20))) return c.json({ error: 'request-refused' }, 400);
-    const now = outer.chat.delegation();
-    return c.json(outer.chat.setDelegation({ start: body.start ?? now.start, cap: body.cap ?? now.cap }));
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => !['start', 'max', 'workers', 'setup'].includes(k)) || !['off', 'ask', 'agent'].includes(body.start)) return c.json({ error: 'request-refused' }, 400);
+    return c.json(outer.chat.setDelegation({ start: body.start }));
   });
   // Desktop only, Settings > New chats start in (O133): each agent's Default model and Default effort; O137: and Default mode
   // ('' clears it; else one of that agent's own mode names), which a worker started under Unrestricted starts in.

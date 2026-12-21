@@ -29,7 +29,7 @@ export const ROW_KEYS = ['key', 'provider', 'model', 'effort', 'mode', 'owns'], 
 const WAIT_MS = 50_000; // ponytail: below both agents' MCP call limit as the spec read it; not measured against a real agent yet
 const NOTE_MAX = 20_000; // one note (send_chat when: 'note')
 export const READ_MAX = 20_000; // read_chat: the text of one page, and of one event (chat.mjs merges no reply run past it)
-// The runaway guard: the ceiling of Workers per chat (Chat settings, cap() below), and a sprint lead's only cap. P9_MAX_CHILDREN lowers it under the test
+// The only cap on workers (the front chat, CAPCOM-PLAN phase 3: Workers per chat is gone). P9_MAX_CHILDREN lowers it under the test
 // home only, so a race test needs two workers, not twenty.
 const MAX_CHILDREN = process.env.P9_TEST_HOME && Number(process.env.P9_MAX_CHILDREN) > 0 ? Number(process.env.P9_MAX_CHILDREN) : 20, MAX_DEPTH = 3; // ponytail: a runaway guard, not a tuned limit
 const MAX_RULES = 8000;
@@ -67,7 +67,7 @@ export const DELEGATE_TOOLS = (input) => {
     ledger: 'Do not record a choice that was the user\'s to make (money, merges, sudo, logins, hardware, deleting).',
   };
   return [
-    ['open_chat', 'Start a worker: a new chat in your project that begins work on text. Left out, provider is yours and model and effort are what the user set for new chats (Settings > New chats start in), else yours. Any provider P9 runs may be named (list_providers), a profile as profile:<id>; one signed out or at 0% of its plan left is refused (provider-refused, with the reason), never swapped. Pick it by room left (plan_usage) and the task\'s size: a quick task can run on a plan with little left, a long one needs a plan with much more. mode and folder are yours. At most the user\'s Workers per chat (Settings > Chat Focus, up to ' + MAX_CHILDREN + ') of your workers run at once. mode may be narrower '
+    ['open_chat', 'Start a worker: a new chat in your project that begins work on text. Left out, provider is yours and model and effort are what the user set for new chats (Settings > New chats start in), else yours. Any provider P9 runs may be named (list_providers), a profile as profile:<id>; one signed out or at 0% of its plan left is refused (provider-refused, with the reason), never swapped. Pick it by room left (plan_usage) and the task\'s size: a quick task can run on a plan with little left, a long one needs a plan with much more. mode and folder are yours. At most ' + MAX_CHILDREN + ' of your workers run at once. mode may be narrower '
       + 'than yours, never wider. The same key from you returns the chat it made before instead of a second one. The user is asked first, except in Unrestricted mode. '
       + 'rules replaces your sprint rules (see set_rules). Returns the chat\'s ID, the folder it works in and your sprint\'s folder: sprint.md there is your plan to fill in, rules.md your sprint rules, '
       + 'roles/<key>.instructions.md what a worker gets at its start and roles/<key>.rules.md what it gets with your rules; notes/<key>.md (notes/<chat ID>.md without a key) is the worker\'s own. Follow it with wait_chat.',
@@ -273,9 +273,7 @@ export function createDelegate({ chat, allowed, usage }) {
   };
 
   const OFF = { error: 'delegate-off', detail: 'The user turned workers off in Settings > Chat Focus (Who may start workers). Do the work in this chat, or ask the user to turn them on.' };
-  // Workers per chat (Chat settings), never over the runaway guard. A sprint lead's chats are under the guard alone.
-  const cap = () => Math.min(MAX_CHILDREN, chat.delegation().cap ?? MAX_CHILDREN);
-  const tooMany = (caller) => ({ error: 'too-many-chats', detail: 'At most ' + cap() + ' running workers per chat (Workers per chat in Settings > Chat Focus), ' + MAX_DEPTH + ' levels deep. An idle worker still holds its place. To free one you no longer need, call stop_chat with close: true (a plain stop_chat only interrupts its turn).' + counted(caller) });
+  const tooMany = (caller) => ({ error: 'too-many-chats', detail: 'At most ' + MAX_CHILDREN + ' running workers per chat, ' + MAX_DEPTH + ' levels deep. An idle worker still holds its place. To free one you no longer need, call stop_chat with close: true (a plain stop_chat only interrupts its turn).' + counted(caller) });
   // A stopped worker, or one the idle stop is stopping (#646, waited for here): starting it again needs a free place.
   const stoppedNow = async (id, c) => { if (chat.idleDone) await chat.idleDone(id); return ['stopped', 'moved'].includes((chat.idleDone ? chat.info(id) : c)?.state); };
   // An archived chat takes no turn (shelved below), so it holds no place, whatever its state: the cap counts what
@@ -299,7 +297,7 @@ export function createDelegate({ chat, allowed, usage }) {
   // as when they press Send.
   const full = (parent) => {
     const lead = sprintLead(parent);
-    if (running(parent, chat.family()) + (holding.get(parent)?.length ?? 0) >= (lead ? MAX_CHILDREN : cap())) return lead ? tooManySprint(parent) : tooMany(parent);
+    if (running(parent, chat.family()) + (holding.get(parent)?.length ?? 0) >= MAX_CHILDREN) return lead ? tooManySprint(parent) : tooMany(parent);
     return null;
   };
   const take = (parent, id) => {
@@ -357,7 +355,7 @@ export function createDelegate({ chat, allowed, usage }) {
     for (let at = family.find((c) => c.id === caller); at?.parent && depth < 50; at = family.find((c) => c.id === at.parent)) depth += 1;
     // A call still being started (the user is being asked, the chat is being made) counts as a worker: two calls at once
     // never pass the limit together.
-    if (depth >= MAX_DEPTH || running(caller, family) + (holding.get(caller)?.length ?? 0) >= (sprintCall ? MAX_CHILDREN : cap())) return sprintCall ? tooManySprint(caller) : tooMany(caller);
+    if (depth >= MAX_DEPTH || running(caller, family) + (holding.get(caller)?.length ?? 0) >= MAX_CHILDREN) return sprintCall ? tooManySprint(caller) : tooMany(caller);
     // A worker starting holds a place under the cap until it is made (-1: no Settings row; rows are gone).
     const at = -1;
     // Any provider P9 runs may be named (a profile too); one signed out, or with a fresh reading at 0% left, is refused
@@ -448,7 +446,7 @@ export function createDelegate({ chat, allowed, usage }) {
       if (chat.paused(caller)) return PAUSED; // a Pause pressed while the user was asked or the folder was made
       const now = chat.delegation(), again = modeFor(caller, { provider, mode: null }, startMode(caller, provider, args.mode));
       if (now.start === 'off' && !sprintCall) return OFF;
-      if (running(caller, chat.family()) + holding.get(caller).length - 1 >= (sprintCall ? MAX_CHILDREN : cap())) return sprintCall ? tooManySprint(caller) : tooMany(caller);
+      if (running(caller, chat.family()) + holding.get(caller).length - 1 >= MAX_CHILDREN) return sprintCall ? tooManySprint(caller) : tooMany(caller);
       if (again.error) return again;
       if (again.mode !== picked.mode) return { error: 'not-allowed', detail: 'This chat\'s mode changed while the user was asked. Call open_chat again.' };
       return null;
@@ -659,7 +657,7 @@ export function createDelegate({ chat, allowed, usage }) {
         const family = chat.family();
         let depth = 0;
         for (let at = family.find((c) => c.id === caller); at?.parent && depth < 50; at = family.find((c) => c.id === at.parent)) depth += 1;
-        if (depth + (roles.rest.length ? 1 : 0) >= MAX_DEPTH || running(caller, family) + (holding.get(caller)?.length ?? 0) >= cap()) return tooMany(caller);
+        if (depth + (roles.rest.length ? 1 : 0) >= MAX_DEPTH || running(caller, family) + (holding.get(caller)?.length ?? 0) >= MAX_CHILDREN) return tooMany(caller);
         reserved = 'sprint:' + sprint;
         holding.set(caller, [...(holding.get(caller) ?? []), reserved]);
       }
@@ -678,7 +676,7 @@ export function createDelegate({ chat, allowed, usage }) {
         if (caller && chat.lock(caller).on) return { error: 'agent-lock-on' };
         if (chat.paused(sprint) || (caller && chat.paused(caller))) return PAUSED;
         // The place held is this start's own, so it does not count against it.
-        if (reserved && running(caller, chat.family()) + holding.get(caller).length - 1 >= cap()) return tooMany(caller);
+        if (reserved && running(caller, chat.family()) + holding.get(caller).length - 1 >= MAX_CHILDREN) return tooMany(caller);
         ({ leadMode, ...refusal } = modes());
         return refusal.error ? refusal : null;
       };
@@ -1558,7 +1556,7 @@ export function createDelegate({ chat, allowed, usage }) {
       if (chat.paused(it?.parent)) return { error: 'sprint-paused', detail: 'That chat\'s sprint is paused. Ask again once the user resumes it, or work it out yourself.' };
       // daemon-7: a question to a stopped worker starts it again, so it needs a free place under its parent's limit.
       const place = it?.parent && await stoppedNow(args.chat, it) ? take(it.parent, args.chat) : null;
-      if (place?.error) return { ...place, detail: 'That chat is a stopped worker and its parent is at its limit of running workers. Ask again later, or work it out yourself.' };
+      if (place?.error) return { ...place, detail: 'That chat is a stopped worker and its parent is at the limit of ' + MAX_CHILDREN + ' running workers. Ask again later, or work it out yourself.' };
       const asked = chat.ask(args.chat, args.text, caller, () => beside()), mine = open = { chat: args.chat, waits: 0 };
       asked.sent.finally(() => place?.release()).catch(() => {});
       mine.dropped = new Promise((resolve) => { mine.drop = resolve; });

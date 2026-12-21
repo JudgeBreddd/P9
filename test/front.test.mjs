@@ -81,7 +81,7 @@ test('Capcom: open_chat starts a worker in another project with no approval and 
   for (let i = 2; i <= 20; i += 1) assert.ok((await p.tool('open_chat', { text: 'hello', title: 'W' + i })).chat, 'worker ' + i);
   const over = await p.tool('open_chat', { text: 'hello', title: 'W21' });
   assert.equal(over.error, 'too-many-chats', JSON.stringify(over));
-  assert.match(over.detail, /^At most 20 running workers per chat \(Workers per chat in Settings > Chat Focus\), 3 levels deep/);
+  assert.match(over.detail, /^At most 20 running workers per chat, 3 levels deep/);
   // A plain chat in the same folder: the user is still asked (rejected here).
   const pending = n.tool('open_chat', { text: 'hello', title: 'N1', folder: 'other' });
   const ask = await until(instance, (e) => e.conversation === n.conversation && e.type === 'approval', n.cursor);
