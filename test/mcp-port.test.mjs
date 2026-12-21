@@ -24,7 +24,7 @@ test('MCP port: a restart with a fresh state folder listens on the same port', {
   assert.ok(second.child.pid);
 });
 
-// B1 (O477): an agent an update kept running calls the URL it was given. When this daemon could not bind that port again,
+// An agent an update kept running calls the URL it was given. When this daemon could not bind that port again,
 // whoever did gets the agent's calls and its token, so the token is refused; a relay chat or a same-port restart keeps it.
 test('MCP port: a kept chat\'s token is refused once the daemon listens on another port than the one its agent calls', () => {
   const now = 'http://127.0.0.1:40001/mcp', old = 'http://127.0.0.1:40000/mcp';
