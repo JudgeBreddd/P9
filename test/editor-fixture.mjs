@@ -25,7 +25,7 @@ export const editorFor = () => preparedEditor ??= (async () => {
   process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
   await mkdir(unpacked); await mkdir(shims);
   assert.equal(spawnSync('tar', ['-xzf', path.join(fixtures, 'reh.tar.gz'), '-C', unpacked]).status, 0);
-  // Stand-ins for the user manager: systemd-run records which process is the scope's, and systemctl stop/kill ends it and its children.
+  // Stand-ins for the user manager: systemd-run records which process is the scope's or service's, and systemctl stop/kill ends it and its children.
   const pids = path.join(dir, 'pids'); await mkdir(pids);
   await writeFile(path.join(shims, 'systemd-run'), [`#!${process.execPath}`,
     "const fs = require('fs'), { spawn } = require('child_process');",
@@ -33,9 +33,10 @@ export const editorFor = () => preparedEditor ??= (async () => {
     `fs.writeFileSync(${JSON.stringify(pids)} + '/' + unit, String(process.pid));`,
     "spawn(args[at], args.slice(at + 1), { stdio: 'inherit' }).on('exit', code => process.exit(code ?? 1));", ''].join('\n'), { mode: 0o755 });
   await writeFile(path.join(shims, 'systemctl'), [`#!${process.execPath}`,
-    "const fs = require('fs'), args = process.argv.slice(2), unit = args.find(a => a.endsWith('.scope'));",
+    "const fs = require('fs'), args = process.argv.slice(2), unit = args.find(a => /[.](scope|service)$/.test(a));",
     "if (!unit || !args.some(a => a === 'stop' || a === 'kill')) process.exit(0);",
-    `let root; try { root = Number(fs.readFileSync(${JSON.stringify(pids)} + '/' + unit.slice(0, -6), 'utf8')); } catch { process.exit(0); }`,
+    // systemd-run's --unit names a scope without its suffix and a service (the server's editor, service: true) with it.
+    `let root; try { root = Number(fs.readFileSync(${JSON.stringify(pids)} + '/' + unit.replace(/[.]scope$/, ''), 'utf8')); } catch { process.exit(0); }`,
     "const parent = {}; for (const d of fs.readdirSync('/proc').filter(n => /^[0-9]+$/.test(n))) { try { parent[d] = fs.readFileSync('/proc/' + d + '/stat', 'utf8').replace(/^.*[)] /, '').split(' ')[1]; } catch {} }",
     "const kill = pid => { for (const [child, p] of Object.entries(parent)) if (Number(p) === pid) kill(Number(child)); try { process.kill(pid, 'SIGKILL'); } catch {} };",
     'kill(root);', ''].join('\n'), { mode: 0o755 });
