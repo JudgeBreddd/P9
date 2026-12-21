@@ -230,6 +230,11 @@ test('publishes only while this build is still the newest code: a rerun after a 
     assert.match(publishCheck({ ...at, released: ['v0.1.9-beta.22'], compare }), /not ahead of it$/, String(compare));
   }
   assert.equal(publishCheck({ ...at, released: ['v0.1.9-beta.22', 'v0.1.8'], compare: 'ahead' }), null);
+  // A stable patch cut from an older tag, off main: the next x.y.z's betas still publish; behind it, or a beta off main, still refused.
+  assert.equal(publishCheck({ ...at, tag: 'v0.1.11-beta.1', released: ['v0.1.9', 'v0.1.10'], compare: 'diverged' }), null);
+  assert.match(publishCheck({ ...at, tag: 'v0.1.11-beta.1', released: ['v0.1.10'], compare: 'behind' }), /behind against v0\.1\.10, not ahead/);
+  assert.match(publishCheck({ ...at, tag: 'v0.1.11-beta.2', released: ['v0.1.11-beta.1'], compare: 'diverged' }), /diverged against v0\.1\.11-beta\.1/);
+  assert.equal(nextNightly({ version: '0.1.11-beta.0', head, tests: green, full, tags, released: ['v0.1.9', 'v0.1.10'], compare: null }).tag, 'v0.1.11-beta.1');
   assert.equal(publishCheck({ ...at, released: [] }), null);
   // Main moved off this commit (rewritten): refused even with nothing published.
   for (const onMain of ['behind', 'diverged', null]) assert.match(publishCheck({ ...at, onMain, released: [] }), /no longer main's code$/, String(onMain));
