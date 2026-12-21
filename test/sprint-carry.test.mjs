@@ -48,7 +48,7 @@ function world(t, { paused = false, withReviewer = true, started = true } = {}) 
       sprint: (id) => store.get(id) ?? {}, setSprint: (id, patch) => store.set(id, { ...(store.get(id) ?? {}), ...patch }),
       startFolder: async () => folder, gauge: () => ({}), pin: () => {}, turnEnded: () => {}, acts: () => 0, reply: () => 'done for now',
       note: async (id, text) => { notes.push([id, text]); }, prompt: async (id, body) => { if (refuse > 0) { refuse -= 1; refused.push([id, body.text]); return { status: 503, error: 'restarting' }; } prompts.push([id, body.text]); return { status: 202 }; },
-      settled: (hook) => { settled.push(hook); }, restarted: () => restarted,
+      settled: (hook) => { settled.push(hook); }, restarted: () => restarted, prime: () => false, laneOf: () => null,
       projects: { started: (id) => (started && id === lead ? { plan: 'hash', at: 1 } : null), closed: () => null }, paused: () => paused,
     };
     const tools = createDelegate({ chat });

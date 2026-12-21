@@ -1,0 +1,157 @@
+// Prime's two lanes (PRIME-PLAN.md phase 4): a Prime chat's worker events go to its back lane, a hidden chat whose tools
+// act as that Prime, and never into the chat the user talks in; the lane's turns are rows on Prime; the ledger keeps
+// each worker's line and the choices made for the user. A plain parent keeps today's note.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { start, call, agent, connect, rows, until, events } from './delegate-helpers.mjs';
+
+const said = (instance, chat, words, after) => until(instance, (e) => e.conversation === chat && e.data?.content?.text?.includes(words), after);
+const laneRow = (instance, prime, after) => until(instance, (e) => e.conversation === prime && e.type === 'lane', after);
+// What reached the chat the user talks in: a message or note from P9, or an agent line the stand-in says for a note it was given.
+const leaked = async (instance, prime, after) => (await events(instance, prime)).filter((e) => e.cursor > after
+  && ((['user', 'note', 'held'].includes(e.type) && /\[p9\]/.test(e.data?.text ?? '')) || /^note:/.test(e.data?.content?.text ?? '')));
+
+test('Prime lanes: a worker that ends during Prime\'s turn reaches only the back lane, which runs once; the ledger has its line', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  const p = await agent(t, instance, { prime: true });
+  await call(instance, `/chat/${p.conversation}/prompt`, 'POST', { text: 'cwd' });
+  const reply = (await said(instance, p.conversation, 'cwd:')).hit.data.content.text, where = reply.slice(reply.indexOf('/'));
+  await call(instance, `/chat/${p.conversation}/prompt`, 'POST', { text: 'gate' });
+  const gating = await said(instance, p.conversation, 'gating');
+  const made = await p.tool('open_chat', { text: 'hello', title: 'W1' });
+  assert.ok(made.chat, JSON.stringify(made));
+  assert.deepEqual((await p.tool('ledger')).workers[made.chat], { ...(await p.tool('ledger')).workers[made.chat], title: 'W1', open: true });
+  const row = await laneRow(instance, p.conversation, gating.cursor);
+  const lane = row.hit.data.lane;
+  assert.deepEqual(row.hit.data.events, ['[p9] W1 ended its turn: echo:hello'], 'the lane took the end line');
+  assert.match(row.hit.data.reply, /echo:\[p9\] W1 ended its turn: echo:hello/, 'the row carries what the lane said');
+  // Prime's turn is still running and gained nothing; its next turn gets nothing either.
+  assert.equal((await rows(instance)).find((c) => c.id === p.conversation).state, 'turn');
+  assert.deepEqual(await leaked(instance, p.conversation, gating.cursor), []);
+  fs.writeFileSync(path.join(where, 'go'), '');
+  await said(instance, p.conversation, 'gate', gating.cursor);
+  await call(instance, `/chat/${p.conversation}/prompt`, 'POST', { text: 'next' });
+  await said(instance, p.conversation, 'echo:next', gating.cursor);
+  assert.deepEqual(await leaked(instance, p.conversation, gating.cursor), [], 'the end reached Prime\'s next turn');
+  // The lane ran once, is in no list, and the ledger has the worker's new line.
+  const taken = (await events(instance, lane)).filter((e) => e.type === 'user');
+  assert.equal(taken.length, 1, 'the lane ran ' + taken.length + ' times');
+  assert.ok(!(await rows(instance)).some((c) => c.id === lane), 'the lane is in the chat list');
+  const line = (await p.tool('ledger')).workers[made.chat];
+  assert.equal(line.status, 'ended: echo:hello');
+  console.log('PASS Prime lanes: end line went to lane ' + lane + ' once; Prime got nothing; ledger: ' + JSON.stringify(line));
+});
+
+test('Prime lanes: the back lane answers a worker\'s question as Prime and logs "Prime chose X (rule c)"; a merge question becomes Prime\'s Ask', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/asks/setting', 'POST', { on: true });
+  const p = await agent(t, instance, { prime: true });
+  const made = await p.tool('open_chat', { text: 'mcp', title: 'W2' });
+  const first = await laneRow(instance, p.conversation, p.cursor);
+  const lane = first.hit.data.lane;
+  // The lane's agent: its MCP client, which P9 treats as Prime.
+  await call(instance, `/chat/${lane}/prompt`, 'POST', { text: 'mcp' });
+  const l = await connect(t, instance, lane, first.cursor);
+  const mine = await laneRow(instance, p.conversation, first.cursor); // the lane's own 'mcp' turn
+  assert.ok((await l.list()).includes('ledger'), 'the lane does not have Prime\'s tools');
+  await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'ask' });
+  const asked = await laneRow(instance, p.conversation, mine.cursor);
+  assert.match(asked.hit.data.events[0], /^\[p9\] W2 is waiting on a question: Pick a colour\. answer_chat request /);
+  assert.equal((await p.tool('ledger')).workers[made.chat].status, 'waiting on a question');
+  const request = JSON.parse(asked.hit.data.events[0].match(/answer_chat request ("[^"]+")/)[1]);
+  assert.deepEqual(await l.tool('answer_chat', { chat: made.chat, request, answer: { action: 'accept', content: { colour: 'red' } } }), { chat: made.chat, action: 'answered' });
+  await said(instance, made.chat, 'ask:{"action":"accept","content":{"colour":"red"}}');
+  const kept = await l.tool('ledger', { choice: 'red for W2\'s colour' });
+  assert.equal(kept.choices.at(-1).text, 'Prime chose red for W2\'s colour (rule c)');
+  // A merge question is the user's: the lane asks it as Prime, so the Ask is on Prime's chat.
+  const ask = await l.tool('ask_user', { question: 'W2 asks: merge PR #1 into main?' });
+  assert.ok(ask.askId, JSON.stringify(ask));
+  const open = await until(instance, (e) => e.type === 'ask' && e.data?.id === ask.askId);
+  assert.equal(open.hit.conversation, p.conversation, 'the Ask is not Prime\'s');
+  // Every worker event went to the lane; Prime's own chat gained none.
+  assert.deepEqual(await leaked(instance, p.conversation, p.cursor), []);
+  // Nobody sees the lane, so an approval it asks is refused at once instead of waiting forever.
+  const at = (await call(instance, '/chat/events?after=0')).body.cursor;
+  await call(instance, `/chat/${lane}/prompt`, 'POST', { text: 'permission' });
+  await until(instance, (e) => e.conversation === lane && e.type === 'lock-rejected', at);
+  assert.match((await said(instance, lane, 'permission:', at)).hit.data.content.text, /^permission:(reject|cancelled)/);
+  // A plain chat has no ledger tool and is refused it.
+  const n = await agent(t, instance);
+  assert.ok(!(await n.list()).includes('ledger'));
+  await assert.rejects(() => n.tool('ledger'), /Unknown tool/);
+  console.log('PASS Prime lanes: lane answered W2 red as Prime, logged "' + kept.choices.at(-1).text + '"; merge Ask ' + ask.askId + ' is on Prime; the lane\'s own approval was refused');
+});
+
+test('Prime lanes: a plain parent still gets today\'s note when its worker ends', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const a = await agent(t, instance);
+  const made = await a.tool('open_chat', { text: 'hello', title: 'Kid' });
+  assert.ok(made.chat, JSON.stringify(made));
+  const note = await until(instance, (e) => e.conversation === a.conversation && e.type === 'note' && e.data.from === 'p9', a.cursor);
+  assert.equal(note.hit.data.text, '[p9] Kid ended its turn: echo:hello');
+  assert.ok(!(await events(instance, a.conversation)).some((e) => e.type === 'lane'), 'a plain chat got a lane row');
+  console.log('PASS Prime lanes: plain parent got "' + note.hit.data.text + '" as a note');
+});
+
+test('Prime lanes: the back lane\'s turns are collapsed rows on Prime\'s chat; one opens to what the lane did', { timeout: 240000 }, async (t) => {
+  const { setupNext } = await import('./composer-setup.mjs');
+  const { page, instance, errors } = await setupNext(t, 'lanes');
+  const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ type: 'png' })).toString('base64')); };
+  const p = await agent(t, instance, { prime: true, title: 'Prime' });
+  for (const title of ['W1', 'W2']) {
+    const after = (await call(instance, '/chat/events?after=0')).body.cursor;
+    assert.ok((await p.tool('open_chat', { text: 'hello', title })).chat);
+    await laneRow(instance, p.conversation, after);
+  }
+  await page.getByText('Prime', { exact: true }).first().click();
+  const row = page.getByText(/^Back lane · W1 ended its turn/).first();
+  await row.waitFor({ timeout: 20000 });
+  await page.getByText(/^Back lane · W2 ended its turn/).first().waitFor({ timeout: 20000 });
+  await shot('lanes-collapsed');
+  await row.click();
+  await page.getByText(/echo:\[p9\] W1 ended its turn: echo:hello/).first().waitFor({ timeout: 10000 });
+  await shot('lanes-opened');
+  assert.deepEqual(errors, []);
+  console.log('PASS Prime lanes rows: two collapsed back-lane rows on Prime; W1\'s opened to the lane\'s reply');
+});
+
+test('Prime lanes: Prime stopped, its lane still sends workers their next step; no late second lane turn; a worker cannot ask_chat its Prime; Prime\'s delete takes its lane', { timeout: 180000 }, async (t) => {
+  const instance = await start(t, { P9_WAKE_AFTER_MS: '1500' });
+  const p = await agent(t, instance, { prime: true });
+  const made = await p.tool('open_chat', { text: 'mcp', title: 'W3' });
+  const w = await connect(t, instance, made.chat);
+  const first = await laneRow(instance, p.conversation, p.cursor);
+  const lane = first.hit.data.lane;
+  // The late wake (here 1.5 s) never gives the lane a second turn for the same end, nor rewrites the worker's line.
+  await new Promise((resolve) => setTimeout(resolve, 4000));
+  assert.equal((await events(instance, lane)).filter((e) => e.type === 'user').length, 1, 'the late wake ran the lane again');
+  assert.match((await p.tool('ledger')).workers[made.chat].status, /^ended: mcp:/);
+  // A worker asks its Prime nothing with ask_chat (only send_chat, which its lane takes).
+  assert.match((await w.tool('ask_chat', { chat: p.conversation, text: 'which colour?' })).error, /^(not-a-peer|chat-not-found)$/);
+  assert.equal((await w.tool('send_chat', { chat: lane, text: 'hi lane' })).error, 'chat-not-found', 'a worker reached the hidden lane');
+  // Prime stops; its lane acts as it all the same.
+  await call(instance, `/chat/${lane}/prompt`, 'POST', { text: 'mcp' });
+  const l = await connect(t, instance, lane, first.cursor);
+  await call(instance, `/chat/${p.conversation}/stop`, 'POST', {});
+  await until(instance, (e) => e.conversation === p.conversation && ['stopped', 'closed', 'exited'].includes(e.type), first.cursor);
+  const sent = await l.tool('send_chat', { chat: made.chat, text: 'hello again' });
+  assert.ok(!sent.error, 'the lane of a stopped Prime could not send: ' + JSON.stringify(sent));
+  await said(instance, made.chat, 'echo:hello again');
+  // The worker waits on an approval; answering it would ask the user in Prime, which is stopped, so the lane is told
+  // that (File protection is on here), not that the user said no.
+  const at = (await call(instance, '/chat/events?after=0')).body.cursor;
+  assert.ok(!(await l.tool('send_chat', { chat: made.chat, text: 'permission' })).error);
+  const waits = await laneRow(instance, p.conversation, at);
+  const line = waits.hit.data.events.find((x) => /waiting on an approval/.test(x));
+  assert.ok(line, JSON.stringify(waits.hit.data.events));
+  const request = JSON.parse(line.match(/answer_chat request ("[^"]+")/)[1]);
+  const asked = await l.tool('answer_chat', { chat: made.chat, request, answer: { optionId: 'allow' } });
+  assert.equal(asked.error, 'prime-stopped', JSON.stringify(asked));
+  // Deleting Prime deletes its lane.
+  assert.equal((await call(instance, `/chat/${p.conversation}/delete`, 'POST', {})).status, 200);
+  await until(instance, (e) => e.conversation === lane && e.type === 'deleted', first.cursor);
+  console.log('PASS Prime lanes stopped: one lane turn per end; ask_chat to Prime ' + 'refused; stopped Prime\'s lane sent "hello again"; answer_chat said ' + asked.error + '; lane ' + lane + ' deleted with Prime');
+});

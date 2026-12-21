@@ -1032,6 +1032,18 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   changed from Settings only, on the desktop or a paired phone (`GET`/`POST /delegation`, behind the phone's session,
   CSRF and op ledger, as the agent lock is); no MCP tool reads or writes it. A setting never
   widens a mode: the mode rule above is unchanged.
+- **Prime and its back lane.** A chat started as Prime (the crown beside New chat, set at create only) starts
+  workers in any project without the start question and has no sprint tools. Its workers' events (an end, a failure,
+  an approval or question they wait on, a compaction, a message to it) never reach the chat you talk in: each goes to its
+  back lane, a chat P9 makes for it on its first event, on its provider and folder, shown in no chat list. The lane's
+  tools act as that Prime chat and nothing wider: its mode, its workers, its Asks (an `ask_user` from the lane is an Ask
+  on Prime's chat) and its ledger, under the same agent lock, modes and worker cap. Each lane turn's end shows on Prime's
+  chat as a collapsed row (what the lane was sent and its reply); the agent is never sent it. The ledger (`ledger`, Prime
+  only) keeps each worker's line and the choices made for you, in P9's own database; it is deleted with the chat, and
+  so is the lane. Each lane turn runs in Prime's own mode (its last one when Prime is stopped). The lane's own approvals
+  are refused at once (nobody sees its window). A tool of the lane's that asks you first (`answer_chat` on a worker's
+  approval, `run_script` and the like) asks in Prime's chat; with Prime stopped it is refused (`prime-stopped`), never
+  run unasked. In Unrestricted mode nothing asks, as for any chat.
 - **The worker cap, and what each worker runs on.** One chat may have at most 20 workers running at
   once. The same section holds one row per worker, the rows set and one empty after them: an agent (the parent's own, Claude, Codex, or
   one of your provider profiles), a model and an effort. A chat's new worker takes the first row

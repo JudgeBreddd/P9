@@ -129,6 +129,13 @@ export function toMessages(s, titleOf = () => null, skip = null) {
       return;
     }
     if (e.t === 'plan') return;
+    // A back-lane turn: one collapsed row named by the event it took; opened, the events and what the lane did.
+    if (e.t === 'lane') {
+      const first = (e.events[0] ?? 'A message from you').replace(/^\[p9\] /, '').split('\n')[0].slice(0, 120);
+      out.push({ id, role: 'steps', steps: [{ id, label: 'Back lane · ' + first + (e.events.length > 1 ? ` (+${e.events.length - 1})` : ''), status: 'done', detail: [...e.events, '', e.reply].join('\n').trim(), detailLabel: 'What the back lane did' }] });
+      steps = null;
+      return;
+    }
     // An open ask is drawn last (below), so it does not split the steps around its place into two groups side by side.
     if (e.t !== 'approval' && e.t !== 'question') steps = null;
     if (e.t === 'user') {

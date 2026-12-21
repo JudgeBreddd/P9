@@ -60,6 +60,12 @@ export const PRIME_PROMPT = ['P9 Prime: you are the user\'s master chat. The use
   'Brief each worker from the project\'s own notes (its AGENTS.md, plan and decisions) so it can work for a long time without the user.',
   'Answer a worker\'s question yourself when the answer is not about money, merges, sudo, logins, hardware or deleting: take the recommended option, say which you chose and why, and the user corrects you if needed. For money, merges, sudo, logins and hardware, ask the user with ask_user. Never delete: move it aside and say where.',
   'Mistakes happen, and that\'s fine. When one does, say it plainly, fix it, and move on. I don\'t blame you, get mad at you or talk down to you, and I\'m not keeping score. A mistake you name is worth far more to me than a step you skipped to stay safe. Thank you for the work. I mean it.'].join('\n');
+// The back lane: a hidden chat that takes a Prime chat's worker events, so none reaches the chat the
+// user talks in. Its tools act as its Prime (mcp.mjs), so it answers Prime's workers and asks the user as Prime.
+export const LANE_PROMPT = ['P9 back lane: you are the back lane of a Prime chat. Each message is an event from one of its worker chats; the user never reads this chat, and your tools act as that Prime chat.',
+  'Handle the event and end your turn: a question or approval the worker waits on, answer it with answer_chat when it is not about money, merges, sudo, logins, hardware or deleting: take the recommended option and record it with ledger { choice } (it is kept as "Prime chose <choice> (rule c)"). For money, merges, sudo, logins and hardware, ask the user with ask_user and say which worker asks. A worker that ended or failed: read_chat, then set its line with ledger { chat, status } and send it its next step if its work is not done.',
+  'Nobody can answer an approval of yours here, so each is refused: for anything that needs one, ask the user with ask_user. A tool that asks the user first (answer_chat on an approval, run_script and the like) asks in the Prime chat while it runs; when it says Prime is stopped, ask_user instead.',
+  'End with one short line that says what you did.'].join('\n');
 // A7: what a worker is told when its parent has set no rules of its own (set_rules replaces it).
 export const DEFAULT_RULES = ['Before you start, say in one line which folder you are in and, if it is a git repository, its branch, newest commit and remote.',
   'Do not end your turn while something you started (a build, a test run, a check) is still running: wait for it.',
@@ -2103,7 +2109,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // signal (P9 MCP approvals only): the tool call was cancelled or its relay went away, so the prompt is withdrawn.
     const ask = (kind) => (request, signal) => new Promise((resolve) => {
       // session.solo: a turn answering another chat's question acts on nothing, whatever the chat's own mode allows.
-      if (kind === 'approval' && (locked || session.solo)) { emit(conversation.id, 'lock-rejected', { toolCall: trim(request.toolCall), ...(!locked && { ask: true }) }); return resolve(reject(request)); }
+      // A back lane is in no window, so nobody could answer its approval: refused at once, never left waiting.
+      if (kind === 'approval' && (locked || session.solo || api.laneOf(conversation.id))) { emit(conversation.id, 'lock-rejected', { toolCall: trim(request.toolCall), ...(!locked && { ask: true }) }); return resolve(reject(request)); }
       const id = randomUUID(), form = kind === 'question' ? formSpec(request.requestedSchema) : undefined;
       const withdraw = () => { if (!session.pending.has(id)) return; session.pending.get(id).resolve(null); emit(conversation.id, 'answered', { request: id, answer: { outcome: { outcome: 'cancelled' } } }); };
       session.pending.set(id, { kind, request, form, withdraw, resolve: (answer) => {
@@ -2244,7 +2251,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const extra = attachDir ? { additionalDirectories: [filesOf(conversation.id), ...(tmp ? [tmp] : []), ...(repo ? [repo] : [])] } : {};
         // A set folder that is gone, or one cleared while stopped, is told too: a resumed history names the old one.
         const gone = !repo && (repoOf(conversation.id) !== null || repoCleared.delete(conversation.id));
-        const told = [api.prime(conversation.id) && PRIME_PROMPT, tmp && tmpText(tmp, !!pool), repo ? repoText(repo) : gone && CLEARED].filter(Boolean).join('\n');
+        const told = [api.prime(conversation.id) && PRIME_PROMPT, api.laneOf(conversation.id) && LANE_PROMPT, tmp && tmpText(tmp, !!pool), repo ? repoText(repo) : gone && CLEARED].filter(Boolean).join('\n');
         // The temp folder is told through the connection (ACP systemPrompt, append) when the agent takes it; else once, in its first prompt.
         if (told && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: told }] };
         else if (told) session.tmpNote = told;
@@ -2684,6 +2691,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id); // every pref keyed by the chat, so none outlives it
+      const lane = api.backLane(id); // a deleted Prime's back lane goes with it, after this delete
+      if (lane) Promise.resolve().then(() => projects.chats.delete(lane)).catch(() => {});
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id); // the back lane's own rows
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id);
       goals.delete(id); repoCleared.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
@@ -2915,6 +2925,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (profile) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('profile:' + id, JSON.stringify(profile));
       // Prime (PRIME-PLAN phase 3): set at create only and never changed, so a chat cannot become Prime mid-way.
       if (body.prime) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('prime:' + id, 'on');
+      // The back lane: marked before anything is told of it, and no window is (it is in no list).
+      if (lineage?.lane) { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?), (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('lane:' + id, lineage.lane, 'backlane:' + lineage.lane, id); return { status: 201, conversation: id }; }
       emit(id, 'created', { provider: body.provider, title, folder, ...(body.prime && { prime: true }), ...(project && { project: project.id }), ...(profile && { profile }), ...(lineage?.parent && { parent: lineage.parent }), ...(ID.test(op ?? '') && { op }) });
       return { status: 201, conversation: id };
     },
@@ -3640,6 +3652,21 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     askable: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('askable:' + id)?.value === 'on',
     // Prime (PRIME-PLAN phase 3): the user's master chat, marked once at create (prefs prime:<chat>).
     prime: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('prime:' + id)?.value === 'on',
+    // The back lane: laneOf(lane) is its Prime, backLane(prime) its lane; both null when there is none.
+    laneOf: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('lane:' + id)?.value ?? null,
+    backLane: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('backlane:' + id)?.value ?? null,
+    // A Prime chat's ledger (prefs ledger:<prime>): { workers: { <chat>: { title, status, open, at } }, choices: [{ at, text }] }.
+    // change(ledger) edits it in place; the newest 200 choices are kept.
+    ledger(id, change) {
+      const read = () => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('ledger:' + id)?.value ?? 'null') ?? { workers: {}, choices: [] }; } catch { return { workers: {}, choices: [] }; } };
+      const it = read();
+      if (!change) return it;
+      change(it); it.choices = it.choices.slice(-200);
+      db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('ledger:' + id, JSON.stringify(it));
+      return it;
+    },
+    // A back-lane turn, as a row on its Prime chat: display only (the agent is never sent an event), collapsed in the window.
+    laneRow: (id, data) => emit(id, 'lane', data),
     setAskable(id, body) {
       if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
       if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'on' || typeof body.on !== 'boolean') return refused(400, 'request-refused');
