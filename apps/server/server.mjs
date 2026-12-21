@@ -652,7 +652,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Mission Control files too, through the desktop's own handlers, behind its session, CSRF and the op ledger.
   api.post('/agent-lock', async (c) => reply(c, await chat.setLock(await json(c))));
   // ?lists=fresh (O47): a window or phone asks, and the first ask of a daemon run reads each agent's lists fresh.
-  api.get('/chat', (c) => c.json({ conversations: chat.list(), lists: chat.lists(c.req.query('lists') === 'fresh') }));
+  api.get('/chat', (c) => c.json({ conversations: chat.list().filter((c) => !chat.laneOf(c.id)), lists: chat.lists(c.req.query('lists') === 'fresh') }));
   // O48p (threat model row O48p): the phone's New chat names each provider profile. Id, name and model names only; the
   // rest of a profile is the desktop's (/profiles below).
   api.get('/profiles/names', (c) => reply(c, chat.profiles.names()));

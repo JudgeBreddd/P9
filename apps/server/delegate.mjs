@@ -233,14 +233,14 @@ export function createDelegate({ chat, allowed, usage }) {
   const reach = (caller, target, own = false) => {
     if (!ID.test(target ?? '') || target === caller) return null;
     const family = chat.family(), me = family.find((c) => c.id === caller), it = family.find((c) => c.id === target);
-    if (!me || !it) return null;
+    if (!me || !it || chat.laneOf?.(target)) return null; // a back lane is reached only as its Prime
     const mine = below(family, caller).includes(target);
     return mine || (!own && me.project && me.project === it.project) ? { mine, family } : null;
   };
   const lastLine = (reply) => reply.split('\n').map((line) => line.trim()).filter(Boolean).at(-1) ?? '';
   // The mode a message from caller may run target in: the target's own, brought down to the caller's tier.
   const modeFor = (caller, target, asked) => {
-    const mine = chat.info(caller), ceiling = tierOf(mine.provider, mine.mode);
+    const info = chat.info(caller), mine = { ...info, mode: info.mode ?? chat.lastMode?.(caller) ?? null }, ceiling = tierOf(mine.provider, mine.mode); // stopped (a back lane's Prime): its last mode
     if (ceiling === undefined) return { error: 'mode-unknown', detail: 'Your own mode is not known yet; send again.' };
     const want = asked ?? (target.mode && tierOf(target.provider, target.mode) <= ceiling ? target.mode
       : target.provider === mine.provider ? mine.mode : under(target.provider, ceiling));
@@ -255,7 +255,7 @@ export function createDelegate({ chat, allowed, usage }) {
   // its parent (a narrower parent's own mode). Restricted, it takes the parent's mode, as before (modeFor).
   const startMode = (caller, provider, asked) => {
     if (asked !== undefined || !chat.loose?.(caller) || !AUTO[provider]) return asked;
-    const mine = chat.info(caller), ceiling = tierOf(mine.provider, mine.mode), want = chat.newChatDefaults?.()[provider]?.mode || AUTO[provider];
+    const mine = chat.info(caller), ceiling = tierOf(mine.provider, mine.mode ?? chat.lastMode?.(caller)), want = chat.newChatDefaults?.()[provider]?.mode || AUTO[provider];
     return ceiling === undefined ? undefined : tierOf(provider, want) <= ceiling ? want : under(provider, ceiling);
   };
 
@@ -1181,10 +1181,16 @@ export function createDelegate({ chat, allowed, usage }) {
       return { error: 'request-refused', detail: 'key: 1 to 64 of a-z 0-9 . _ -, not shaped like a chat ID, and only with a message that asks for work, never a note.' };
     if (['model', 'effort'].some((k) => args[k] !== undefined && (!text(args[k], 200) || args.when === 'note')))
       return { error: 'request-refused', detail: 'model and effort: 1 to 200 characters, and only with a message that asks for work, never a note.' };
-    // Phase 4: a worker's message or note to its Prime goes to Prime's back lane, never into the chat the user talks in.
+    // A worker's message or note to its Prime goes to Prime's back lane, never into the chat the user talks in. A note
+    // waits there for the lane's next turn; when, key, model and effort are the lane's own, so they are not taken.
     if (args.chat && chat.info(caller)?.parent === args.chat && chat.prime(args.chat)) {
-      await toLane(args.chat, 'message', `[p9] ${chat.info(caller).title} says: ${args.text.slice(0, 4000)}`, caller);
-      return { chat: args.chat, sent: 'to its back lane' };
+      const line = `[p9] ${chat.info(caller).title} says: ${args.text}`;
+      if (args.when === 'note') {
+        const noted = await chat.note(await laneFor(args.chat), line, caller);
+        return noted.status === 202 ? { chat: args.chat, sent: 'as a note to its back lane' } : { error: 'chat-not-sendable', reason: noted.error };
+      }
+      await toLane(args.chat, 'message', line, caller);
+      return { chat: args.chat, sent: 'to its back lane', ...(['when', 'key', 'model', 'effort'].some((k) => args[k] !== undefined) && { detail: 'when, key, model and effort are not used for a message to your Prime.' }) };
     }
     // A note asks for nothing and starts nothing, so it has no mode and is not held to the sender's: it reaches what
     // send_chat reaches, and a worker's parent always (SECURITY.md § Delegate, "Notes").
@@ -1455,7 +1461,7 @@ export function createDelegate({ chat, allowed, usage }) {
   const planOf = (c) => (chat.profileOf?.(c.id) ? chat.profileAccount?.(c.id) ?? null : CATALOG.find((a) => a.id === c.provider)?.usage.pool ?? null);
   function listChats(caller) {
     const family = chat.family(), me = family.find((c) => c.id === caller), mine = below(family, caller);
-    const rows = chat.list().filter((c) => c.id !== caller && !c.archived && (mine.includes(c.id) || (me?.project && c.project === me.project)));
+    const rows = chat.list().filter((c) => c.id !== caller && !c.archived && !chat.laneOf?.(c.id) && (mine.includes(c.id) || (me?.project && c.project === me.project)));
     // O267b: a worker the caller holds is given past the first 200 too, so its usage watch can release it. An archived one
     // is not: it starts no turn, so release waits until it is brought back (then it is listed held, and the watch sees it).
     const held = (c) => c.parent === caller && chat.paused?.(c.id) && !isLead(c.id);
@@ -1658,6 +1664,7 @@ export function createDelegate({ chat, allowed, usage }) {
     // O188: by default the end is a note (starts no turn) and the parent is prompted only if the worker is still stopped
     // WAKE_AFTER_MS later. O197: set to message, the end line prompts the parent now; the late wake then replaces it if still waiting.
     notify(parent.id, 'ended', '[p9] ' + child.title + ' ended its turn: ' + last, id); // its key is the late wake's: a newer one replaces it while it waits
+    if (chat.prime(parent.id)) return; // its back lane took the end now; a second turn 10 min later would only repeat it
     setTimeout(() => {
       const child = chat.info(id), parent = child?.parent && chat.info(child.parent);
       if (endGen.get(id) !== gen || !child || child.state === 'turn' || child.compacting || chat.acts(id) !== acts || chat.sprint(id).ready || chat.activeTaskTurn(id)) return;
@@ -1670,7 +1677,7 @@ export function createDelegate({ chat, allowed, usage }) {
   // the parent is open and not stopped, as for wake; otherwise, and by default for all but approvals and questions, as a note.
   // key: a newer message with the same key replaces one still waiting (a worker's newest of that kind, as for wake).
   function notify(at, kind, text, key) {
-    if (chat.prime(at)) return void toLane(at, kind, text, key).catch(() => {});
+    if (chat.prime(at) && !shelved(at)) return void lane(at, kind, text, key);
     const parent = chat.info(at);
     if (chat.notices?.()[kind] === 'message' && parent && !shelved(at) && ['running', 'turn'].includes(parent.state)) return void wake(parent, key, text);
     chat.note(at, text, 'p9').catch(() => {});
@@ -1678,20 +1685,23 @@ export function createDelegate({ chat, allowed, usage }) {
   // A line that starts the parent's turn: steered into a running one, else queued after it.
   // FIX1 (O125 point 2): the first send carries replaces too, and the held ID is kept from either path (steer held while a tool runs, or the 409 queue).
   function wake(parent, id, line) {
-    if (chat.prime(parent.id)) return void toLane(parent.id, / failed; /.test(line) ? 'failed' : 'stopped', line, id).catch(() => {});
+    if (chat.prime(parent.id)) return void lane(parent.id, / failed; /.test(line) ? 'failed' : 'stopped', line, id);
     const replacing = waitingNote.has(id) ? { replaces: waitingNote.get(id) } : {};
     chat.prompt(parent.id, { text: line, ...(parent.state === 'turn' && { when: 'steer' }), ...replacing }, undefined, 'p9')
       .then((sent) => (sent.status === 409 ? chat.prompt(parent.id, { text: line, when: 'queue', ...replacing }, undefined, 'p9') : sent))
       .then((sent) => { if (id === undefined) return; if (sent.held) waitingNote.set(id, sent.held); else waitingNote.delete(id); }).catch(() => {}); // no key: nothing to replace later
   }
 
-  // Phase 4 (PRIME-PLAN): Prime's two lanes. Each worker event of a Prime chat goes to its back lane, a hidden chat (no
+  // Prime's two lanes. Each worker event of a Prime chat goes to its back lane, a hidden chat (no
   // parent, in no list, chat.mjs) whose tools act as Prime (mcp.mjs); the chat the user talks in is never sent one. The
   // lane is made on the first event, on Prime's provider and folder (ponytail: not its Claude profile). Each event sets
   // the worker's ledger line first, so a lane that fails still leaves it right. A lane turn's end is a row on Prime.
   const up = (id) => chat.prime(id) || ['running', 'turn'].includes(chat.info(id)?.state); // a parent that takes events now
   const STATUS = { ended: 'ended its turn', failed: 'failed', stopped: 'stopped', approval: 'waiting on an approval', question: 'waiting on a question', compacting: 'compacting', ready: 'ready' };
-  const laneIn = new Map(), making = new Map(); // lane -> the event lines sent since its last row; prime -> its lane being made
+  // lane -> the event lines its running turn took, and those queued behind it (its next turn's); prime -> its lane being made
+  const laneIn = new Map(), laneNext = new Map(), making = new Map();
+  // An event no lane could take (one could not be made, or its turn was refused) is a note on Prime, never lost.
+  const lane = (prime, kind, line, key) => void toLane(prime, kind, line, key).catch(() => chat.note(prime, line, 'p9').catch(() => {}));
   const laneFor = (prime) => {
     const had = chat.backLane(prime);
     if (had && chat.info(had)) return Promise.resolve(had);
@@ -1708,14 +1718,16 @@ export function createDelegate({ chat, allowed, usage }) {
       const w = l.workers[worker] ??= { title: chat.info(worker)?.title ?? worker, open: true };
       w.status = kind === 'ended' ? 'ended: ' + line.replace(/^\[p9\] .*? ended its turn: /s, '').slice(0, 300) : STATUS[kind]; w.at = Date.now();
     });
-    const lane = await laneFor(prime);
-    laneIn.set(lane, [...laneIn.get(lane) ?? [], line.slice(0, 1000)]);
-    const sent = await chat.prompt(lane, { text: line }, undefined, 'p9');
-    if (sent.status === 409) await chat.prompt(lane, { text: line, when: 'queue' }, undefined, 'p9');
+    const lane = await laneFor(prime), mode = chat.info(prime)?.mode ?? chat.lastMode?.(prime) ?? undefined; // never wider than Prime
+    const add = (to) => to.set(lane, [...to.get(lane) ?? [], line.slice(0, 1000)]);
+    let sent = await chat.prompt(lane, { text: line, ...(mode && { mode }) }, undefined, 'p9');
+    if (sent.status === 409) { sent = await chat.prompt(lane, { text: line, when: 'queue', ...(mode && { mode }) }, undefined, 'p9'); if (sent.status < 300) add(laneNext); }
+    else if (sent.status < 300) add(laneIn);
+    if (!(sent.status < 300)) throw new Error(sent.error ?? 'lane-refused');
   }
   function laneEnded(prime, lane) {
     const events = laneIn.get(lane) ?? [];
-    laneIn.delete(lane);
+    laneIn.set(lane, laneNext.get(lane) ?? []); laneNext.delete(lane);
     chat.laneRow(prime, { lane, events, reply: chat.reply(lane).slice(-4000) });
   }
   function ledgerTool(caller, args) {

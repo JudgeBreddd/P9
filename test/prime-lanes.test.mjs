@@ -117,3 +117,41 @@ test('Prime lanes: the back lane\'s turns are collapsed rows on Prime\'s chat; o
   assert.deepEqual(errors, []);
   console.log('PASS Prime lanes rows: two collapsed back-lane rows on Prime; W1\'s opened to the lane\'s reply');
 });
+
+test('Prime lanes: Prime stopped, its lane still sends workers their next step; no late second lane turn; a worker cannot ask_chat its Prime; Prime\'s delete takes its lane', { timeout: 180000 }, async (t) => {
+  const instance = await start(t, { P9_WAKE_AFTER_MS: '1500' });
+  const p = await agent(t, instance, { prime: true });
+  const made = await p.tool('open_chat', { text: 'mcp', title: 'W3' });
+  const w = await connect(t, instance, made.chat);
+  const first = await laneRow(instance, p.conversation, p.cursor);
+  const lane = first.hit.data.lane;
+  // The late wake (here 1.5 s) never gives the lane a second turn for the same end, nor rewrites the worker's line.
+  await new Promise((resolve) => setTimeout(resolve, 4000));
+  assert.equal((await events(instance, lane)).filter((e) => e.type === 'user').length, 1, 'the late wake ran the lane again');
+  assert.match((await p.tool('ledger')).workers[made.chat].status, /^ended: mcp:/);
+  // A worker asks its Prime nothing with ask_chat (only send_chat, which its lane takes).
+  assert.match((await w.tool('ask_chat', { chat: p.conversation, text: 'which colour?' })).error, /^(not-a-peer|chat-not-found)$/);
+  assert.equal((await w.tool('send_chat', { chat: lane, text: 'hi lane' })).error, 'chat-not-found', 'a worker reached the hidden lane');
+  // Prime stops; its lane acts as it all the same.
+  await call(instance, `/chat/${lane}/prompt`, 'POST', { text: 'mcp' });
+  const l = await connect(t, instance, lane, first.cursor);
+  await call(instance, `/chat/${p.conversation}/stop`, 'POST', {});
+  await until(instance, (e) => e.conversation === p.conversation && ['stopped', 'closed', 'exited'].includes(e.type), first.cursor);
+  const sent = await l.tool('send_chat', { chat: made.chat, text: 'hello again' });
+  assert.ok(!sent.error, 'the lane of a stopped Prime could not send: ' + JSON.stringify(sent));
+  await said(instance, made.chat, 'echo:hello again');
+  // The worker waits on an approval; answering it would ask the user in Prime, which is stopped, so the lane is told
+  // that (File protection is on here), not that the user said no.
+  const at = (await call(instance, '/chat/events?after=0')).body.cursor;
+  assert.ok(!(await l.tool('send_chat', { chat: made.chat, text: 'permission' })).error);
+  const waits = await laneRow(instance, p.conversation, at);
+  const line = waits.hit.data.events.find((x) => /waiting on an approval/.test(x));
+  assert.ok(line, JSON.stringify(waits.hit.data.events));
+  const request = JSON.parse(line.match(/answer_chat request ("[^"]+")/)[1]);
+  const asked = await l.tool('answer_chat', { chat: made.chat, request, answer: { optionId: 'allow' } });
+  assert.equal(asked.error, 'prime-stopped', JSON.stringify(asked));
+  // Deleting Prime deletes its lane.
+  assert.equal((await call(instance, `/chat/${p.conversation}/delete`, 'POST', {})).status, 200);
+  await until(instance, (e) => e.conversation === lane && e.type === 'deleted', first.cursor);
+  console.log('PASS Prime lanes stopped: one lane turn per end; ask_chat to Prime ' + 'refused; stopped Prime\'s lane sent "hello again"; answer_chat said ' + asked.error + '; lane ' + lane + ' deleted with Prime');
+});
