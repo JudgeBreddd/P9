@@ -16,11 +16,17 @@ export const ASK_MAX = 500;
 export const AGENTS = [];
 // Every catalog agent's short name by id, installed or not (a usage window can belong to either), filled with AGENTS.
 export const NAMES = { claude: 'Claude', codex: 'Codex' }; // the seed until GET /agents answers, as the other name maps
+// Each agent's mode that acts without asking (the catalog's tier 4), filled with AGENTS: what askAgent's loosest starts in.
+export const LOOSEST = {};
 export async function loadAgents(bridge) {
   const read = (action) => Promise.resolve().then(() => bridge.chat(action, {})).catch(() => null);
   const [r, setup] = await Promise.all([read('agents'), read('setup')]);
   const list = r?.status === 200 && Array.isArray(r.body?.agents) ? r.body.agents.filter((a) => /^[a-z0-9-]+$/.test(a?.id ?? '')) : [];
-  for (const a of list) NAMES[a.id] = String(a.short || a.name || a.id).slice(0, 60);
+  for (const a of list) {
+    NAMES[a.id] = String(a.short || a.name || a.id).slice(0, 60);
+    const m = [a.modes].flat().find((x) => x?.tier === 4 && x.name)?.name;
+    if (m) LOOSEST[a.id] = m; else delete LOOSEST[a.id];
+  }
   const has = setup?.status === 200 && setup.body && typeof setup.body === 'object' ? setup.body : null;
   const installed = has ? list.filter((a) => has[a.id + 'Cli'] === true || has[a.id] === true) : [];
   // Review #660 round 2: signed-in agents first (setup's <id>), so the automatic pick never puts an agent that is only
@@ -82,13 +88,16 @@ const ok = (r) => Number(r?.status) >= 200 && Number(r?.status) < 300;
 
 // -> { how: 'sent', chat } when P9 made the chat and sent the prompt; else { how: 'copy', chat? } (no p9.chat, or P9
 // refused; chat is set when the chat was made but the prompt was refused, so the user can paste it there).
-// start: the host's own new-chat path (P9's shell: k9-board.mjs startChat), which starts the chat the way New chat does
+// start: the host's own new-chat path (P9's desktop: NextApp.tsx startBoardChat), which starts the chat the way New chat does
 // and sends the prompt the way the chat box does, in the mode the user set for that agent. Without one (K9 on its own),
 // the chat is made and the prompt sent with P9's chat calls directly.
-export async function askAgent(bridge, text, { provider = AGENTS[0]?.id, title = 'Omakase', start = null } = {}) {
+// loosest: the chat runs in the agent's mode that acts without asking (LOOSEST), whatever New chats start in, for a send
+// whose work the user already approved; the daemon's agent lock still overrides it. An agent with none listed keeps New chat's.
+export async function askAgent(bridge, text, { provider = AGENTS[0]?.id, title = 'Omakase', start = null, loosest = false } = {}) {
   if (!provider) return { how: 'copy' };
+  const mode = loosest ? LOOSEST[provider] : undefined;
   if (typeof start === 'function') {
-    const r = await Promise.resolve().then(() => start({ agent: provider, title, text })).catch(() => null);
+    const r = await Promise.resolve().then(() => start({ agent: provider, title, text, ...(mode && { mode }) })).catch(() => null);
     return r?.how === 'sent' && ID.test(r.chat ?? '') ? r : { how: 'copy', ...(ID.test(r?.chat ?? '') && { chat: r.chat }) };
   }
   if (typeof bridge?.chat !== 'function') return { how: 'copy' };
@@ -96,7 +105,7 @@ export async function askAgent(bridge, text, { provider = AGENTS[0]?.id, title =
   const made = await call('create', { provider, title });
   const chat = made?.body?.conversation;
   if (!ok(made) || !ID.test(chat ?? '')) return { how: 'copy' };
-  return ok(await call('prompt', { id: chat, text })) ? { how: 'sent', chat } : { how: 'copy', chat };
+  return ok(await call('prompt', { id: chat, text, ...(mode && { mode }) })) ? { how: 'sent', chat } : { how: 'copy', chat };
 }
 
 // The chat's first answer, read once it is sent: an agent that does not start (not installed on this computer, the

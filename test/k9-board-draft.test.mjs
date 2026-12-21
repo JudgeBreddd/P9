@@ -1499,7 +1499,7 @@ test('Waiting on you: Save starts no chat; Save and start a chat starts one thro
     const ov = { space: [wait], scripts: [], apps: [], pages: [], queue: [item, home], invalid: [], spaces: [], spaceName: null, board, waiting: '_waiting', icmFiles: false, primary: null };
     window.calls = []; window.started = [];
     const bridge = { mission: async (action, body) => { window.calls.push(action); return action === 'overview' ? { status: 200, body: structuredClone(ov) } : action === 'answer' ? { status: 200, body: {} } : { status: 404, body: {} }; },
-      chat: async (action) => { window.calls.push('chat:' + action); return action === 'setup' ? { status: 200, body: { workspace: '/w', writable: true, claude: true, codex: false, agy: false, claudeCli: true, codexCli: false, agyCli: false, tmux: null, found: {} } } : action === 'agents' ? { status: 200, body: { agents: [{ id: 'claude', name: 'Claude' }] } } : { status: 500, body: {} }; } };
+      chat: async (action) => { window.calls.push('chat:' + action); return action === 'setup' ? { status: 200, body: { workspace: '/w', writable: true, claude: true, codex: false, agy: false, claudeCli: true, codexCli: false, agyCli: false, tmux: null, found: {} } } : action === 'agents' ? { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'Default', tier: 1 }, { name: 'Bypass permissions', tier: 4 }] }] } } : { status: 500, body: {} }; } };
     const mem = {}, storage = { getItem: (k) => mem[k] ?? null, setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
     const startChat = async (ask) => { window.started.push(ask); return { how: 'sent', chat: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' }; };
     await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, startChat, openChat: () => {} });
@@ -1516,11 +1516,13 @@ test('Waiting on you: Save starts no chat; Save and start a chat starts one thro
   assert.ok(!(await page.evaluate(() => window.calls)).some((c) => c === 'chat:create' || c === 'chat:prompt'), 'nor asks the bridge for one');
   await page.locator('[data-k9w="open"][data-p="home"]').click();
   await page.locator('[data-q="home-gutters.md"] textarea').fill('Yes');
+  assert.match(await page.locator('[data-k9w="savechat"]').first().getAttribute('title') ?? '', /acts without asking/, 'the button says so before it is pressed');
   await page.locator('[data-k9w="savechat"]').click();
   await page.waitForFunction(() => window.started.length, null, { timeout: 10000 });
   const got = await page.evaluate(() => ({ started: window.started, calls: window.calls }));
   assert.equal(got.started[0].title, 'Waiting: home');
   assert.match(got.started[0].text, /home-gutters\.md/);
+  assert.equal(got.started[0].mode, 'Bypass permissions', 'the answers approved the work: the chat runs in the mode that acts without asking');
   assert.ok(!got.calls.some((c) => c === 'chat:create' || c === 'chat:prompt'), 'no bare create beside it: ' + got.calls.join(','));
   await page.getByText('started a Claude chat').waitFor({ timeout: 5000 });
 });
