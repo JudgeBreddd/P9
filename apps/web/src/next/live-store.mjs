@@ -568,7 +568,16 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const QK = 'p9-queue:', qGoing = new Set(), qDone = new Set(), qBusy = new Set(), qWait = new Map();
   const offline = () => globalThis.navigator?.onLine === false;
   // qDone: sent, or taken back, even if storage refused the write that removes it, so it never goes twice.
-  const localQ = id => { try { const a = JSON.parse(localStorage.getItem(QK + id) ?? '[]'); return Array.isArray(a) ? a.filter(x => typeof x?.text === 'string' && typeof x.qid === 'string' && !qDone.has(x.qid)) : []; } catch { return []; } };
+  // 0.1.8's desktop kept its queue as plain strings under the same key. Each gets a qid made from its chat, position and
+  // words, so every read and every window sends it under the same operation ID with nothing saved first: a failed save
+  // cannot drop it, and two windows draining it at once are replayed by the daemon, not sent twice. The first send's
+  // keepQ writes the rest back as objects.
+  // A UUID-shaped FNV-1a hash (the daemon takes only UUID operation IDs). ponytail: not random, so only for 0.1.8's strings.
+  const oldQid = t => { let h = ''; for (let k = 0; k < 4; k++) { let x = 0x811c9dc5 ^ k; for (let j = 0; j < t.length; j++) x = Math.imul(x ^ t.charCodeAt(j), 16777619); h += (x >>> 0).toString(16).padStart(8, '0'); }
+    return h.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-'); };
+  const localQ = id => { try { let a = JSON.parse(localStorage.getItem(QK + id) ?? '[]'); if (!Array.isArray(a)) return [];
+    a = a.map((x, i) => typeof x === 'string' ? { qid: oldQid(id + '\0' + i + '\0' + x), text: x, at: Date.now() } : x);
+    return a.filter(x => typeof x?.text === 'string' && typeof x.qid === 'string' && !qDone.has(x.qid)); } catch { return []; } };
   const keepQ = (id, items) => { try { if (items.length) localStorage.setItem(QK + id, JSON.stringify(items)); else localStorage.removeItem(QK + id); return true; } catch { return false; } };
   const phoneQueue = id => localQ(id).map(q => ({ id: `${id}:local:${q.qid}`, role: 'user', text: q.text,
     author: qGoing.has(q.qid) ? 'Sending…' : offline() ? 'Queued on this phone until it is online' : chats.get(id)?.pending ? 'Queued until you answer' : 'Queued on this phone',
