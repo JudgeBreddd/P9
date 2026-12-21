@@ -6,9 +6,10 @@
 // --pass: the update's one-time pass (apps/server/holders.mjs), which kept the agents running across the restart. It is
 // removed at the end whatever the result: a later restart stops them. With no P9 left running (neither version came up)
 // the agents are stopped here too, so none runs on with nothing watching it.
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { request } from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -17,9 +18,14 @@ const { values: a } = parseArgs({ options: Object.fromEntries(['root', 'next', '
 const START_MS = Number(a.wait ?? 60_000), stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const previous = a.root + '.previous', older = a.root + '.previous-' + stamp, failed = a.root + '.failed-' + a.version + '-' + stamp;
 const steps = [];
+const gap = path.join(os.homedir(), '.config', 'systemd', 'user', a.service.replace(/\.service$/, '') + '.service.d', 'swap-gap.conf');
+const reload = () => execFileSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore', timeout: 30_000 });
 // result.steps leave the server (the laptop shows them): file names only, never where they are (a URL stays whole).
 const say = (line) => { steps.push(new Date().toISOString() + ' ' + line.replace(/(^|[\s'"(=])(\/[^\s'",:)]+)/g, (_, before, p) => before + path.basename(p))); };
 const done = (result) => {
+  if (existsSync(gap)) {
+    try { rmSync(gap, { force: true }); reload(); } catch (error) { say('swap-gap.conf not removed: ' + error.message.split('\n')[0]); }
+  }
   if (a.pass) {
     try { rmSync(a.pass, { force: true }); } catch {}
     if (['rollback-failed', 'rollback-start-failed'].includes(result.reason)) {
@@ -57,11 +63,28 @@ async function startsAs(version) {
   return false;
 }
 
+// A swap cut short between two of the renames below (a power cut) leaves no <root> for the unit to start, and nothing of
+// P9 runs to put it right. So while the swap runs, a drop-in has every start of the service move <root>.previous back when
+// <root> is missing; with <root> there it does nothing. done() removes it, so a checkout moved by hand later is left alone.
+// Synced to disk before the renames, as they are what it guards. A failure only costs that safety net.
+try {
+  const quote = (value) => '"' + value.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%').replaceAll('$', () => '$$') + '"';
+  mkdirSync(path.dirname(gap), { recursive: true });
+  const fd = openSync(gap + '.tmp', 'w', 0o600);
+  try { writeSync(fd, `[Service]\nExecStartPre=-/bin/sh -c 'test -e "$$1" || exec mv -T -- "$$0" "$$1"' ${quote(previous)} ${quote(a.root)}\n`); fsyncSync(fd); } finally { closeSync(fd); }
+  renameSync(gap + '.tmp', gap);
+  try { reload(); } catch (error) { rmSync(gap, { force: true }); throw error; }
+  say('while it runs, the service puts ' + path.basename(previous) + ' back if the swap is cut short (swap-gap.conf)');
+} catch (error) { say('no swap-gap.conf: ' + error.message.split('\n')[0]); }
+// A start of the service between two renames can run the drop-in, which moves <root>.previous back first: a rename whose
+// source is gone and whose target is there was done for it.
+const put = (from, to) => { try { renameSync(from, to); } catch (error) { if (existsSync(from) || !existsSync(to)) throw error; } };
+
 try {
   // The checkout kept from the last update moves aside until this one is healthy.
   if (existsSync(previous)) renameSync(previous, older);
   renameSync(a.root, previous);
-  try { renameSync(a.next, a.root); } catch (error) { renameSync(previous, a.root); if (existsSync(older)) renameSync(older, previous); throw error; }
+  try { renameSync(a.next, a.root); } catch (error) { put(previous, a.root); if (existsSync(older)) renameSync(older, previous); throw error; }
   say('swapped ' + a.from + ' for ' + a.version);
 } catch (error) {
   say('swap failed: ' + error.message);
@@ -75,7 +98,7 @@ if (await startsAs(a.version)) {
 }
 try {
   renameSync(a.root, failed);
-  renameSync(previous, a.root);
+  put(previous, a.root);
   if (existsSync(older)) renameSync(older, previous);
   say('put ' + a.from + ' back; the new tree is ' + path.basename(failed));
 } catch (error) {
