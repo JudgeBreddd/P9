@@ -4,7 +4,7 @@
 // directly against a tiny daemon that a stand-in systemctl restarts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -511,7 +511,7 @@ async function swapStage(t, { broken = false, slow = false, activeAfter = 0, wai
   const result = path.join(directory, 'result.json');
   const run = () => new Promise((resolve) => spawn(process.execPath, [path.join(root, 'scripts/update-swap.mjs'), '--root', source, '--next', next, '--version', NEXT,
     '--from', VERSION, '--id', 'job', '--state', state, '--result', result, '--service', 'p9-test', '--wait', String(wait), ...(pass ? ['--pass', pass] : [])],
-  { env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH }, stdio: 'ignore' }).on('exit', resolve));
+  { env: { ...process.env, HOME: directory, PATH: bin + path.delimiter + process.env.PATH }, stdio: 'ignore' }).on('exit', resolve));
   return { directory, source, next, result, log, run, pass };
 }
 const versionOf = async (folder) => JSON.parse(await readFile(path.join(folder, 'package.json'), 'utf8')).version;
@@ -525,7 +525,7 @@ test('update swap: the new tree starts healthy, and the old checkout is kept as 
   assert.deepEqual([result.ok, result.id, result.version, result.from], [true, 'job', NEXT, VERSION], JSON.stringify(result));
   assert.deepEqual([await versionOf(stage.source), await versionOf(stage.source + '.previous')], [NEXT, VERSION]);
   assert.deepEqual((await readdir(stage.directory)).filter((n) => n.startsWith('source')).sort(), ['source', 'source.previous']);
-  assert.deepEqual(await lines(stage.log), ['--user start test', '--user restart p9-test']);
+  assert.deepEqual(await lines(stage.log), ['--user start test', '--user daemon-reload', '--user restart p9-test']);
 });
 
 // Agents survive a server update (holders.mjs): the swap removes the update's pass when it ends, whatever the end, so a
@@ -555,7 +555,31 @@ test('update swap: a new tree that does not start goes aside and the old checkou
   assert.equal(await versionOf(stage.source + '.previous'), '0.0.9', 'the earlier kept copy is back as it was');
   assert.equal(await versionOf(path.join(stage.directory, result.failed)), NEXT);
   assert.ok(result.failed.startsWith('source.failed-' + NEXT + '-'));
-  assert.deepEqual(await lines(stage.log), ['--user start test', '--user restart p9-test', '--user restart p9-test']);
+  assert.deepEqual(await lines(stage.log), ['--user start test', '--user daemon-reload', '--user restart p9-test', '--user restart p9-test']);
+});
+
+// A swap cut short between its renames (a power cut) leaves no source tree for the unit to start. The drop-in the swap
+// writes first has the next start put .previous back; with the tree there it does nothing, and a second swap rewrites nothing.
+test('update swap: its drop-in puts .previous back at the next start when a cut swap left no source tree', { skip, timeout: 60000 }, async (t) => {
+  const stage = await swapStage(t);
+  await stage.run();
+  const conf = path.join(stage.directory, '.config/systemd/user/p9-test.service.d/swap-gap.conf');
+  const pre = (await readFile(conf, 'utf8')).match(/^ExecStartPre=-(.*)$/m)[1].replaceAll('$$', '$');
+  const start = () => execFileSync('/bin/sh', ['-c', pre]);
+  start();
+  assert.deepEqual([await versionOf(stage.source), await versionOf(stage.source + '.previous')], [NEXT, VERSION], 'a tree there is left alone');
+  // Cut short after the old tree moved aside and before the new one moved in.
+  await rename(stage.source, stage.source + '.new-y');
+  await rename(stage.source + '.previous', stage.source + '.previous-y');
+  await rename(stage.source + '.new-y', stage.source + '.previous');
+  start();
+  assert.equal(await versionOf(stage.source), NEXT, 'the kept tree is back where the unit starts it');
+  assert.ok(!existsSync(stage.source + '.previous'));
+  const next = path.join(stage.directory, 'source.new-x');
+  await tree(next, NEXT, { 'tiny.mjs': TINY });
+  const log = (await lines(stage.log)).length;
+  await stage.run();
+  assert.ok(!(await lines(stage.log)).slice(log).includes('--user daemon-reload'), 'the same drop-in is not written or reloaded again');
 });
 
 // Review r3 (2026-10-28), findings 1 to 3.

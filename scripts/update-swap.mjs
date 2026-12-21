@@ -6,9 +6,10 @@
 // --pass: the update's one-time pass (apps/server/holders.mjs), which kept the agents running across the restart. It is
 // removed at the end whatever the result: a later restart stops them. With no P9 left running (neither version came up)
 // the agents are stopped here too, so none runs on with nothing watching it.
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { request } from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -56,6 +57,21 @@ async function startsAs(version) {
   say('no /health with ' + version + ' within ' + START_MS / 1000 + ' s');
   return false;
 }
+
+// A swap cut short between two of the renames below (a power cut) leaves no <root> for the unit to start, and nothing of
+// P9 runs to put it right. So before the first rename, a drop-in has every start of the service move <root>.previous back
+// when <root> is missing; with <root> there it does nothing. Written once; a failure only costs that safety net.
+try {
+  const dir = path.join(os.homedir(), '.config', 'systemd', 'user', a.service.replace(/\.service$/, '') + '.service.d'), file = path.join(dir, 'swap-gap.conf');
+  const quote = (value) => '"' + value.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%').replaceAll('$', () => '$$') + '"';
+  const text = `[Service]\nExecStartPre=-/bin/sh -c 'test -e "$$1" || exec mv -T -- "$$0" "$$1"' ${quote(previous)} ${quote(a.root)}\n`;
+  if (!existsSync(file) || readFileSync(file, 'utf8') !== text) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, text, { mode: 0o600 });
+    execFileSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore', timeout: 30_000 });
+    say('the service now puts ' + path.basename(previous) + ' back if a swap is cut short (swap-gap.conf)');
+  }
+} catch (error) { say('no swap-gap.conf: ' + error.message.split('\n')[0]); }
 
 try {
   // The checkout kept from the last update moves aside until this one is healthy.
