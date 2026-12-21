@@ -442,10 +442,14 @@ export async function createDesktop({ state, open } = {}) {
     const save = () => { try { writeState(startFile, start); } catch (error) { line('update-state.json not written: ' + error.message); } };
     // The count is saved now and cleared only once the launcher has started: a launcher that does not start leaves it, so
     // the next start of this version goes back again at once. skip goes in now: a launcher reported as not started may
-    // still run, and the version it puts back must not be offered this one again.
+    // still run, and the version it puts back must not be offered this one again. A second launcher in a row that does not
+    // start (skip already names this version) clears it as a started one would, so P9 opens again and tries after 2 more
+    // failed starts instead of quitting at every start.
+    const retry = start.skip === version;
     start.skip = version;
     save();
     const started = (text) => { rolledBack(start, version); save(); line(text); };
+    const notStarted = (text) => { if (retry) { rolledBack(start, version); save(); } line(text); };
     line(`rollback: ${version} failed 2 starts, going back to ${to}`);
     const { file, args, env, launcher } = launcherCommand({ to, from: version });
     // The exact command, and the names (not values) of what it inherits: the CI step replays it.
@@ -456,7 +460,7 @@ export async function createDesktop({ state, open } = {}) {
       // outside libuv's job, so ending the hop with the app does not end it. Pipes, not a log file: an inherited fd would
       // cost the hop its CREATE_NO_WINDOW. Not 'close': the launcher inherits the pipes' handles and holds them open.
       let output = '', errors = '', finished = false;
-      const done = (text, ok) => { if (finished) return; finished = true; clearTimeout(timer); (ok ? started : line)(text); app.exit(0); };
+      const done = (text, ok) => { if (finished) return; finished = true; clearTimeout(timer); (ok ? started : notStarted)(text); app.exit(0); };
       const timer = setTimeout(() => done('rollback launcher did not start: the hop did not answer in 60 s'), 60000);
       try {
         const hop = spawn(file, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env });
@@ -479,8 +483,8 @@ export async function createDesktop({ state, open } = {}) {
     try {
       const child = spawn(file, args, { detached: true, stdio: ['ignore', out, out], windowsHide: true, env });
       child.on('spawn', () => { started(`rollback launcher started (pid ${child.pid})`); child.unref(); app.exit(0); });
-      child.on('error', error => { line('rollback launcher did not start: ' + error.message); app.exit(0); });
-    } catch (error) { line('rollback launcher did not start: ' + error.message); app.exit(0); }
+      child.on('error', error => { notStarted('rollback launcher did not start: ' + error.message); app.exit(0); });
+    } catch (error) { notStarted('rollback launcher did not start: ' + error.message); app.exit(0); }
   };
   // A deliberate quit (the user quits or closes the last window) before the start is healthy clears it; a crash emits no
   // event, so it still counts at the next start. Sync: Electron does not wait for promises on quit. session-end is a Windows
