@@ -52,6 +52,9 @@ export function publishCheck({ tag, head, released, compare = null, onMain = nul
   if (!newest) return null;
   if (newest === tag) return `${tag} is already published`;
   if (later(releaseKey(newest), releaseKey(tag))) return `${newest}, newer than ${tag}, is already published`;
+  // A stable patch of an older x.y.z is cut from its tag, off main, so main has diverged from it (v0.1.10 off v0.1.9).
+  const [n, t] = [releaseKey(newest), releaseKey(tag)];
+  if (compare === 'diverged' && n[3] === Infinity && later(t.slice(0, 3), n.slice(0, 3))) return null;
   if (compare !== 'ahead') return `${tag}'s commit ${head} is ${compare ?? 'not compared'} against ${newest}, not ahead of it`;
   return null;
 }
