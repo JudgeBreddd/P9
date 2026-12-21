@@ -3,10 +3,11 @@
 // 5 MB. A box's words and quotes are one record and its files another, written only when the files list itself changed,
 // so typing beside a photo never copies the photo again. A box with nothing in it is removed. Never throws: a browser
 // without storage keeps the box in memory only.
-const DB = 'p9-next-drafts', STORE = 'chats', FILES = 'files';
+const DB = 'p9-next-drafts', FILES = 'files';
+export const STORE = 'chats';
 
 // Resolves true once the transaction on one store completed, false when it failed or there is no storage.
-function store(name, mode, use) {
+export function store(name, mode, use) {
   return new Promise((resolve) => {
     let open;
     try { open = indexedDB.open(DB, 2); } catch { return resolve(false); }
@@ -28,13 +29,13 @@ function store(name, mode, use) {
 const strip = (xs) => (xs ?? []).map(({ back: _, ...x }) => x);
 // What a box is, to tell a change: its words and quotes as text (both small), its files by the list itself (a box's
 // files list is replaced, never changed in place, so the same list is the same files).
-const sigOf = (d) => {
+export const sigOf = (d) => {
   const text = d?.text ?? '', quotes = strip(d?.quotes), files = d?.files?.length ? d.files : null;
   return text.trim() || quotes.length || files ? { words: JSON.stringify([text, quotes]), files, text, quotes } : null;
 };
 
 // last: what storage holds, by chat (files: the list written, or null for none).
-const last = new Map();
+export const last = new Map();
 // A box emptied by a send is marked here at once (localStorage writes before the call returns), and the mark goes
 // when storage has deleted it. A page killed before that delete lands reads the box back on load: one still the same as
 // its mark is the one sent, so it is dropped and not offered again. A box changed since then is kept.
@@ -61,17 +62,8 @@ export async function readKept() {
     out[id] = d;
     if (sig) last.set(id, { words: sig.words, files: sig.files });
   }
-  // The 0.1.8 phone page kept one chat's unsent words as p9-draft ({id, text}). It comes in once, as this chat's box. A
-  // box /next already holds for that chat is newer (typed after the update) and wins. The old key goes even when the box
-  // store refused the write: from here the box owns the words, and a key left behind would bring them back after a send.
-  // ponytail: 0.1.8's p9-mission-draft and its IndexedDB p9-attached photos are not brought in (Mission and attaching moved).
-  let old = null;
-  try { old = JSON.parse(localStorage.getItem('p9-draft') ?? 'null'); } catch { /* unreadable: dropped below */ }
-  if (old !== null) {
-    const ok = typeof old?.id === 'string' && typeof old.text === 'string' && old.text.trim() && !(old.id in out) && !(old.id in all);
-    if (ok) { await store(STORE, 'readwrite', (s) => s.put({ text: old.text, chips: [] }, old.id)); out[old.id] = { text: old.text }; last.set(old.id, { words: sigOf(out[old.id]).words, files: null }); }
-    try { localStorage.removeItem('p9-draft'); } catch { /* storage refused: read again next load, where the box wins */ }
-  }
+  // The 0.1.8 phone page's unsent words (old-phone.mjs), loaded only when it left some.
+  try { if (localStorage.getItem('p9-draft') != null) await (await import('./old-phone.mjs')).oldDraft(out, all); } catch { /* no storage, or not loaded: read again next load */ }
   // A mark whose box storage no longer holds is spent: the delete landed but the page died before clearing it. Left,
   // it would drop a later unsent box with the same words.
   for (const id of Object.keys(cleared)) if (!(id in all)) mark(id, null);
@@ -113,7 +105,6 @@ export function writeKept(drafts) {
 // The 0.1.8 phone page's kept workspace file (p9-file-draft), or null: one from a Mission note (root) or an outside folder
 // (place) is not one /next can open, so it reads as none. The phone opens on Files for it and Files takes it in.
 export function oldFileDraft() {
-  let old = null;
-  try { old = JSON.parse(localStorage.getItem('p9-file-draft') ?? 'null'); } catch { return null; }
-  return typeof old?.path === 'string' && typeof old.hash === 'string' && typeof old.text === 'string' && old.root == null && old.place == null ? old : null;
+  try { const o = JSON.parse(localStorage.getItem('p9-file-draft')); if (typeof o.path == 'string' && typeof o.hash == 'string' && typeof o.text == 'string' && o.root == null && o.place == null) return o; } catch { /* none, or unreadable */ }
+  return null;
 }
