@@ -6753,13 +6753,13 @@ test('/next: Settings → Chat Focus has Provider profiles: add, edit and remove
   assert.deepEqual(errors, []);
 });
 
-test('/next: Settings → Chat Focus has Who may start workers through the daemon; General has Sprints and no Delegation rows', { timeout: 60000 }, async (t) => {
+test('/next: Settings → Chat Focus has Who may start workers and Workers per chat through the daemon; General has Sprints and no Delegation rows', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
     window.calls = []; window.refuse = false;
-    let set = { start: 'ask' };
+    let set = { start: 'ask', cap: 20 };
     window.p9 = {
       version: '0.1.9',
       getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true }),
@@ -6774,7 +6774,7 @@ test('/next: Settings → Chat Focus has Who may start workers through the daemo
           if (!Object.keys(body).length) return { status: 200, body: set };
           window.calls.push(body);
           if (window.refuse) return { status: 400, body: { error: 'refused' } };
-          set = body; return { status: 200, body: set };
+          set = { ...set, ...body }; return { status: 200, body: set };
         }
         if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
         return new Promise(() => {});
@@ -6800,7 +6800,14 @@ test('/next: Settings → Chat Focus has Who may start workers through the daemo
   await pick.click(); await page.getByRole('menuitemradio').first().waitFor();
   assert.deepEqual(await page.getByRole('menuitemradio').allTextContents(), ['Off', 'Ask me first', 'Agent decides']);
   await page.keyboard.press('Escape'); await page.getByRole('menu').waitFor({ state: 'detached' });
-  assert.equal(await g.getByRole('button').count(), 1, 'the workers setting has more than its one pick');
+  // Workers per chat: 1 to 20, read as 20; a pick saves only the cap.
+  const cap = g.getByRole('button', { name: 'Workers per chat', exact: true });
+  assert.equal(await cap.getAttribute('data-value'), '20');
+  await cap.click(); await page.getByRole('menuitemradio').first().waitFor();
+  assert.deepEqual(await page.getByRole('menuitemradio').allTextContents(), Array.from({ length: 20 }, (_, i) => String(i + 1)));
+  await page.getByRole('menuitemradio', { name: '5', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="settings-workers"] button[aria-label="Workers per chat"]')?.dataset.value === '5');
+  assert.equal(await g.getByRole('button').count(), 2, 'the workers settings are more than their two picks');
   if (!process.env.GITHUB_ACTIONS) { await g.scrollIntoViewIfNeeded(); await page.waitForTimeout(800); console.log('P9_SHOT workers ' + (await page.screenshot()).toString('base64')); }
   await choose('Agent decides'); await settled('agent');
   // A refusal keeps what P9 has and says so.
@@ -6808,7 +6815,7 @@ test('/next: Settings → Chat Focus has Who may start workers through the daemo
   await choose('Off');
   await g.getByText('Not saved: P9 did not take it. Try again in a moment.').waitFor();
   await settled('agent');
-  assert.deepEqual(await page.evaluate(() => window.calls), [{ start: 'agent' }, { start: 'off' }]);
+  assert.deepEqual(await page.evaluate(() => window.calls), [{ cap: 5 }, { start: 'agent' }, { start: 'off' }]);
   assert.deepEqual(errors, []);
 });
 

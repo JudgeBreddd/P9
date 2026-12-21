@@ -292,8 +292,12 @@ test('a phone\'s Settings shows only General, with what a phone can use (Who may
   await page.getByRole('menuitemradio', { name: 'Agent decides', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('[data-slot="settings-workers"] [aria-label="Who may start workers"]')?.getAttribute('data-value') === 'agent', null, { timeout: 10000 });
   assert.equal((await server.desk('/delegation')).body.start, 'agent', 'the phone\'s change reached the daemon');
-  // No worker rows: the one pick is all there is.
-  assert.equal(await deleg.getByRole('button').count(), 1);
+  // Workers per chat, saved from the phone. No worker rows: the two picks are all there is.
+  await deleg.getByRole('button', { name: 'Workers per chat' }).click();
+  await page.getByRole('menuitemradio', { name: '3', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="settings-workers"] [aria-label="Workers per chat"]')?.getAttribute('data-value') === '3', null, { timeout: 10000 });
+  assert.deepEqual((await server.desk('/delegation')).body, { start: 'agent', cap: 3 }, 'the phone\'s cap reached the daemon');
+  assert.equal(await deleg.getByRole('button').count(), 2);
   assert.equal(await win.locator('[data-slot="settings-delegation"]').count(), 0, 'the phone still has a Delegation section');
   assert.equal(await win.getByText('Pets', { exact: true }).count(), 0);
   // Asks: the phone reads the daemon's switch and turns it on and off, as the desktop's Chat Focus page does.
