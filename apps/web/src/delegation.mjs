@@ -41,7 +41,7 @@ export const CHATS = {
   info: 'Archive unused chats after: a chat unused that long moves to Archived, which brings it back. Delete archived chats after: an archived chat left that long is deleted.',
   deleteOld: 'An archived chat unused this long is deleted. Pinned and scheduled chats are kept.',
   archive: 'Checked every hour, on the chats of the P9 this window is connected to. Used means a message or the agent\'s work, not opening the chat. A chat and its workers count as one. Never archived: a chat that is working or waiting on you, or one with a scheduled prompt.',
-  idle: 'Frees the memory a running chat\'s agent holds. Its next message starts it again where it left off. Checked every 5 minutes. Claude chats only for now. A chat and its workers stop together, once none of them is working, waiting on you, running a background task or set for a scheduled prompt. An archived chat stops once it is idle, whatever this is set to.',
+  idle: 'Frees the memory a running chat\'s agent holds. Its next message starts it again where it left off. Checked every 5 minutes. Claude chats only for now. A chat and its workers stop together, once none of them is working, waiting on you, running a background task, running a command its agent left in the background (until P9\'s memory is at its limit) or set for a scheduled prompt. An archived chat stops once it is idle, whatever this is set to.',
   none: 'The P9 this window is on does not have this setting yet. Update it, then open Settings again.',
   failed: 'P9 did not answer. Open Settings again to retry.',
   idleNone: 'Stop idle chats: the P9 this window is on does not have it yet.',

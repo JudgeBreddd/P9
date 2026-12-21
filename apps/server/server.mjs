@@ -192,10 +192,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const memory = startMemoryGuard({ dir: testing ? process.env.P9_TEST_SLICE : findCgroup().slice,
     // Under the test home it checks only when a test asks, so a slow test machine says nothing to other tests' screens.
     everyMs: testing ? Number(process.env.P9_MEMORY_CHECK_MS) || 0 : undefined,
-    act: () => {
+    // Never in Settings > Chats: no chat stops for memory until the cap is at its limit (AT), where P9 itself slows down.
+    // At the limit a job its agent left running (idle-stop.mjs scopeJob: a build tool's daemon too) holds no chat.
+    act: (level) => {
       const list = chat.list(undefined, chat.liveFamily()), byId = new Map(list.map((c) => [c.id, c]));
       const live = list.filter((c) => chat.isLive(c.id)).map((c) => ({ id: c.id, state: c.state }));
-      return { live, stopped: stopUnused({ chat, db: ledger.db, oldest: 1, list }).map((id) => ({ id, title: byId.get(id)?.title })) };
+      if (level !== 'at' && !chat.stopAfter()) return { live, stopped: [] };
+      return { live, stopped: stopUnused({ chat, db: ledger.db, oldest: 1, list, ...(level === 'at' ? { job: () => false } : {}) }).map((id) => ({ id, title: byId.get(id)?.title })) };
     } });
   // archived = done with: stop it once idle. Archives in one turn (the unused-chats check's many) share one pass.
   let archivedNow = null;
