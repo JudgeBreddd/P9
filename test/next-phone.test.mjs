@@ -391,12 +391,22 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Files', 'Terminal', 'Bento']);
   assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');
   // The bottom tabs are the phone's one way around: no top switcher (and so no Dev), and the Chats drawer's foot holds
-  // Settings only, not Usage, Terminal or Split view again.
+  // Settings and Scheduled jobs only, not Usage, Terminal or Split view again.
   assert.equal(await page.locator('[data-slot="focus-switcher"]').count(), 0, 'no top switcher on a phone');
   await page.getByRole('button', { name: 'Open threads sidebar' }).click();
   const foot = page.getByRole('dialog', { name: 'Chats' }).locator('[data-slot="sidebar-footer"]');
-  assert.deepEqual(await foot.getByRole('button').allInnerTexts(), ['Settings'], 'the drawer foot is Settings only');
+  assert.deepEqual(await foot.getByRole('button').allInnerTexts(), ['Settings', 'Scheduled jobs'], 'the drawer foot is Settings and Scheduled jobs only');
   await shot(page, 'phone-next-nav-drawer');
+  // Scheduled jobs opens over the drawer, inside the phone's width, and its form can be filled there.
+  await foot.getByRole('button', { name: 'Scheduled jobs' }).click();
+  const jobs = page.locator('[data-slot="jobs"]');
+  await jobs.getByRole('button', { name: 'Add job' }).click();
+  await jobs.locator('textarea[name="text"]').fill('Morning digest');
+  const box = await jobs.boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0, JSON.stringify(box));
+  await shot(page, 'phone-next-jobs');
+  await page.keyboard.press('Escape');
+  await jobs.waitFor({ state: 'detached' });
   await page.keyboard.press('Escape');
   await page.getByRole('dialog', { name: 'Chats' }).waitFor({ state: 'detached' });
   await shot(page, 'phone-next-nav-top');
