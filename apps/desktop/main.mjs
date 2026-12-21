@@ -12,6 +12,7 @@ import { startHeartbeat } from '../server/heartbeat.mjs';
 import { health, daemonRequest, windowsTask, repairWindowsTask, restartWindowsTask, restartLinuxService, repairLinuxService, unitFor, appImageService, useInstalledDaemon, answered, AGENT_START_MS, failedReply } from '../../scripts/teh.mjs';
 import { sshLogin, makeKey, installKey } from './ssh-login.mjs';
 import { offerInstalled } from './installed-offer.mjs';
+import { versionNote } from './use-installed.mjs';
 import { droppedFolder } from './dropped-folder.mjs';
 import { connectServer, forwardPath, restartServer, startServer, stopServer, sshHosts, serverFolder, probeServer, remoteMode, remoteDeps, HOST, PASSWORD, useKey, forgetPassword, sweepAsks } from './remote.mjs';
 import { updateServer, updateAsker, slimOnce } from './server-update.mjs';
@@ -648,8 +649,7 @@ export async function createDesktop({ state, open } = {}) {
       const h = state && await health(state);
       // O135: an update can leave the service on another daemon (a unit or drop-in naming an older copy). Say which, and where
       // it runs from (/health from; a daemon older than #261 has none), instead of Daemon connected.
-      const other = h?.version && h.version !== ownVersion && [`Daemon ${h.version}, not ${ownVersion}` + (h.from ? ': ' + h.from : ''),
-        `This window is P9 ${ownVersion}, but its background service still runs ${h.version}` + (h.from ? ' from ' + h.from : '') + '. Updating P9 did not move it; start the service from the installed P9 to use ' + ownVersion + '.'];
+      const other = versionNote(ownVersion, h, missingLib);
       if (h?.status === 'ok') return { status: 'ok', ...(h.savedWorkspace ? { savedWorkspace: h.savedWorkspace, workspace: h.workspace } : {}), ...(other && { note: other }) };
     } catch {}
     if (process.platform !== 'win32' || !state) return { status: 'unavailable', ...(missingLib && { reason: 'missing-library', library: missingLib }) };

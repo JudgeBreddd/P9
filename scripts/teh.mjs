@@ -202,7 +202,9 @@ export function repairWindowsTask(resources, workspace, unit = 'p9-foundation') 
 // and when current changes only it and the one it replaced are kept (a rollback goes back to that). source: the
 // resources/daemon folder. Returns { version, previous }. The launcher is copied as is the first time; after that as
 // p9-launch.sh.next, which the app promotes after a healthy start (AU5, apps/desktop/rollback.mjs promoteLauncher).
-export async function stageDaemon(source, share) {
+// check(target): run on the copy before anything names it; a non-null answer (a missing library) returns { version,
+// previous, missing } with daemon/current, the launcher and the kept versions untouched, so a restart still runs the old one.
+export async function stageDaemon(source, share, check = async () => null) {
   const version = JSON.parse(await readFile(path.join(source, 'package.json'), 'utf8')).version;
   if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) throw new Error('version-unreadable');
   const daemons = path.join(share, 'daemon'), target = path.join(daemons, version), current = path.join(daemons, 'current');
@@ -213,13 +215,15 @@ export async function stageDaemon(source, share) {
     await writeFile(path.join(target + '.tmp', '.complete'), '');
     await rename(target + '.tmp', target);
   }
+  const previous = (await readFile(current, 'utf8').catch(() => '')).trim();
+  const missing = await check(target);
+  if (missing) return { version, previous, missing };
   const first = path.join(share, 'launcher', 'p9-launch.sh');
   const launcher = await stat(first).then(() => first + '.next', () => first);
   await mkdir(path.dirname(first), { recursive: true, mode: 0o700 });
   await copyFile(path.join(target, 'scripts', 'launcher', 'p9-launch.sh'), launcher + '.tmp');
   await chmod(launcher + '.tmp', 0o755);
   await rename(launcher + '.tmp', launcher);
-  const previous = (await readFile(current, 'utf8').catch(() => '')).trim();
   await writeFile(current + '.tmp', version);
   await rename(current + '.tmp', current);
   // A second start of the same version keeps the one before it.
@@ -297,18 +301,18 @@ export async function appImageService(resources, image = process.env.APPIMAGE) {
   const share = path.join(os.homedir(), '.local', 'share', 'p9'), log = path.join(share, 'service-install.log');
   const say = (text) => appendFile(log, new Date().toISOString() + ' ' + text + '\n').catch(() => {});
   try {
-    const { version, previous } = await stageDaemon(path.join(resources, 'daemon'), share);
-    const unit = await readFile(path.join(os.homedir(), '.config', 'systemd', 'user', 'p9-foundation.service'), 'utf8').catch(() => null);
-    const dir = path.join(share, 'daemon', version);
     // The AppImage's own folders on PATH are gone once it quits; the unit keeps the rest (install-service.mjs).
     const env = { ...process.env, PATH: (process.env.PATH ?? '').split(':').filter((entry) => !process.env.APPDIR || !entry.startsWith(process.env.APPDIR)).join(':') };
+    // The staged node is run once before daemon/current names it. A system library it cannot load (libatomic1 on a
+    // minimal Ubuntu) is named here and returned, so the window says which package to install instead of "daemon
+    // unavailable", and a restart before that still runs the version before it.
+    const { version, previous, missing } = await stageDaemon(path.join(resources, 'daemon'), share, (dir) => new Promise((resolve) => execFile(path.join(dir, 'node'), ['--version'], { env, timeout: 30_000 },
+      (error, stdout, stderr) => resolve(error ? say('node --version of ' + path.basename(dir) + ': failed ' + stderr.trim()).then(() => missingLibrary(stderr)) : null))));
+    const unit = await readFile(path.join(os.homedir(), '.config', 'systemd', 'user', 'p9-foundation.service'), 'utf8').catch(() => null);
+    const dir = path.join(share, 'daemon', version);
     const run = (file, args) => new Promise((resolve) => execFile(file, args, { env, timeout: 60_000 }, (error, stdout, stderr) =>
       say(path.basename(file) + ' ' + path.basename(args[0]) + ': ' + (error ? 'failed ' : 'ok ') + stdout + stderr).then(() => resolve(!error))));
     await say('daemon ' + version + ', before it ' + (previous || 'none'));
-    // O22: the staged node is run once first. A system library it cannot load (libatomic1 on a minimal Ubuntu) is named
-    // here and returned, so the window says which package to install instead of "daemon unavailable".
-    const missing = await new Promise((resolve) => execFile(path.join(dir, 'node'), ['--version'], { env, timeout: 30_000 },
-      (error, stdout, stderr) => resolve(error ? say('node --version: failed ' + stderr.trim()).then(() => missingLibrary(stderr)) : null)));
     if (missing) { await say('missing library: ' + missing + ' (on Ubuntu: sudo apt install ' + missing + ')'); return { missing }; }
     await say('p9 command: ' + await writeCommand().catch((error) => 'not written: ' + error.message));
     // K7: the daemon cannot start without tmux. A system tmux wins; with none, the AppImage's pinned copy goes into P9's
