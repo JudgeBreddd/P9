@@ -42,6 +42,8 @@ export type SidebarThread = {
   archived?: boolean
   pinned?: boolean
   askable?: boolean
+  /** A small icon before the title, marking a kind of chat (an app's own, e.g. a headset); the app gives it its label. */
+  titleIcon?: React.ReactNode
   canStop?: boolean
   /** Steps in under the chat that started it: the row is indented, at most three steps on screen. */
   depth?: number
@@ -121,6 +123,7 @@ function ThreadCard({
       {/* Line 2: normal-weight chat title + agent icon or running status */}
       <div className="flex w-full items-center justify-between gap-2">
         <span data-slot="thread-title" className="min-w-0 flex-1 truncate text-[12.5px] font-normal text-foreground">
+          {thread.titleIcon && <span data-slot="thread-title-icon" className="mr-1 inline-flex align-[-2px] text-muted-foreground [&_svg]:size-3.5">{thread.titleIcon}</span>}
           {thread.title}
         </span>
         {running ? (

@@ -4,6 +4,7 @@
 export const WHATS_NEW = {
   version: '0.2.0-beta.0',
   changes: [
-    "Prime: workers report to Prime in a back lane, and its goal bar ticks each worker off once it is archived.",
+    "Prime is now Capcom: a headset button, off until you turn it on in Settings > Chat Focus. One Capcom chat at a time.",
+    "Capcom: workers report in a back lane, and its goal bar ticks each one off once it is archived.",
   ],
 };

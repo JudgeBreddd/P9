@@ -18,7 +18,7 @@ export function createAsks({ chat, now = () => Date.now() }) {
     question TEXT NOT NULL, recommended TEXT, options TEXT, why TEXT, at INTEGER NOT NULL, state TEXT NOT NULL, answer TEXT, answeredAt INTEGER,
     via TEXT, closed INTEGER, withdrawnBy TEXT, mode TEXT, opened TEXT) STRICT`);
   // ticked: a tick-all-or-some Ask (pick: 'some'), the options it offers ticked. perms: the permissions list its answer becomes
-  // (Prime's hands_off, keyed by the worker's project): one list per key, a new answer replacing the old.
+  // (the front chat's hands_off, keyed by the worker's project): one list per key, a new answer replacing the old.
   for (const column of ['ticked', 'perms']) if (!db.prepare('PRAGMA table_info(asks)').all().some((c) => c.name === column)) db.exec(`ALTER TABLE asks ADD COLUMN ${column} TEXT`);
   // An answer is 'delivering' between its claim and the chat taking it. A restart in that gap leaves the answer unknown:
   // open again, so the user can answer once more (at worst the chat gets it twice; never not at all).

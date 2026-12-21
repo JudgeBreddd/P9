@@ -27,6 +27,8 @@ export const NEXT_ACTIONS = [
   'answerAsk',
   'withdrawAsk',
   'asksSetting',
+  'front',
+  'frontSetting',
   'events',
   'search',
   'notes',
@@ -210,6 +212,9 @@ export const chatRoutes = (AGENT_IDS) => {
     answerAsk: ({ id: item, text, via }) => uuid(item) && ['POST', `/asks/${item}/answer`, { text, via }],
     withdrawAsk: ({ id: item }) => uuid(item) && ['POST', `/asks/${item}/withdraw`, {}],
     asksSetting: ({ on }) => typeof on === 'boolean' && ['POST', '/asks/setting', { on }],
+    // The front chat (chat.mjs): its switch, name and the open one; and the switch saved.
+    front: () => ['GET', '/front'],
+    frontSetting: ({ on }) => typeof on === 'boolean' && ['POST', '/front/setting', { on }],
     idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],
   };
 };

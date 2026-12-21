@@ -6851,7 +6851,7 @@ test('/next: Settings → General has Delegation and Sprints: each worker\'s pro
   // A pick's menu: its choices, or one chosen by its name.
   const options = async name => { await page.getByRole('menu').waitFor({ state: 'detached' }); await pick(name).click(); await page.getByRole('menuitemradio').first().waitFor(); const all = await page.getByRole('menuitemradio').allTextContents(); await page.keyboard.press('Escape'); await page.getByRole('menu').waitFor({ state: 'detached' }); return all; };
   const choose = async (name, item) => { await page.getByRole('menu').waitFor({ state: 'detached' }); await pick(name).click(); await page.getByRole('menuitemradio', { name: item, exact: true }).click(); };
-  // Read from the daemon: Ask me first, 2 rows set and one empty row after them (no Workers per chat: Prime); Worker 2's
+  // Read from the daemon: Ask me first, 2 rows set and one empty row after them (no Workers per chat: the front chat); Worker 2's
   // saved model is still shown though Codex lists none yet.
   await settled('Who may start workers', 'ask'); await settled('Worker 3 agent', '');
   assert.equal(await pick('Workers per chat').count(), 0); assert.equal(await pick('Worker 4 agent').count(), 0);

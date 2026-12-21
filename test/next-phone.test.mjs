@@ -12,6 +12,7 @@ import { beforeLogin, phoneChat, shownChat, toLogin } from '../apps/web/src/next
 import { csrfToken } from '../apps/web/src/csrf.mjs';
 import { fileImageError } from '../apps/web/src/helpers.mjs';
 import { WIZ_ERR } from '../apps/web/src/wiz-err.mjs';
+import { FRONT_NAME } from '../apps/server/agents.mjs';
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
 
@@ -291,7 +292,7 @@ test('a phone\'s Settings shows only General, with what a phone can use (Delegat
   await page.getByRole('menuitemradio', { name: 'Agent decides', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('[data-slot="settings-delegation"] [aria-label="Who may start workers"]')?.getAttribute('data-value') === 'agent', null, { timeout: 10000 });
   assert.equal((await server.desk('/delegation')).body.start, 'agent', 'the phone\'s change reached the daemon');
-  // No Workers per chat (Prime): no row set yet, so one empty row to set.
+  // No Workers per chat (the front chat): no row set yet, so one empty row to set.
   assert.equal(await deleg.getByRole('button', { name: 'Workers per chat' }).count(), 0);
   assert.deepEqual([await deleg.getByText('Worker 1', { exact: true }).count(), await deleg.getByText('Worker 2', { exact: true }).count()], [1, 0]);
   assert.equal(await win.getByText('Pets', { exact: true }).count(), 0);
@@ -308,6 +309,36 @@ test('a phone\'s Settings shows only General, with what a phone can use (Delegat
   await reaches(was);
   assert.equal((await server.desk('/asks')).body.on, was, 'and back');
   assert.deepEqual(refused, [], 'Settings asked nothing the daemon refuses a phone');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone shows the front chat\'s headset on its row, its header and the button that opens it, and its switch in Settings', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  assert.equal((await server.desk('/front/setting', 'POST', { on: true })).status, 200);
+  const made = await server.desk('/chat', 'POST', { provider: 'claude', front: true, title: FRONT_NAME });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  assert.equal((await server.desk('/chat/' + made.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+  const { device, session } = await signedIn(t, server, 'next-front');
+  const { page } = device;
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  await page.locator('[data-slot="chat-front"]').waitFor({ timeout: 10000 });
+  await shot(page, 'phone-front-header');
+  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+  await page.locator('[data-slot="thread-front"]').waitFor({ timeout: 10000 });
+  await page.waitForFunction((name) => document.querySelector('[data-slot="front-button"]')?.getAttribute('aria-label') === 'Open ' + name, FRONT_NAME, { timeout: 10000 });
+  await shot(page, 'phone-front-row');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const box = page.locator('[data-slot="settings-window"]').getByRole('checkbox', { name: FRONT_NAME });
+  await box.waitFor({ timeout: 10000 });
+  await box.scrollIntoViewIfNeeded();
+  assert.equal(await box.isChecked(), true);
+  await shot(page, 'phone-front-switch');
   assert.deepEqual(errors, []);
 });
 

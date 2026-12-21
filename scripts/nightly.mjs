@@ -42,6 +42,13 @@ const releaseKey = name => {
 };
 const later = (a, b) => { const i = a.findIndex((x, j) => x !== b[j]); return i >= 0 && a[i] > b[i]; };
 export const newestRelease = released => released.filter(releaseKey).reduce((a, b) => (!a || later(releaseKey(b), releaseKey(a)) ? b : a), null);
+// The newest published release below version, or null: what a build of version updates over. A release branch's patch
+// (0.1.10) is below main's newer betas (0.2.0-beta.n). Main's own x.y.z-beta.0 is above its x.y.z's betas (the nightly it
+// is about to cut follows them); an x.y.z-rc.n or other prerelease is below them.
+export const newestBelow = (released, version) => {
+  const key = releaseKey('v' + version) ?? [...version.replace(/-.*$/, '').split('.').map(Number), /-beta\.0$/.test(version) ? Infinity : 0];
+  return newestRelease(released.filter(name => releaseKey(name) && later(key, releaseKey(name))));
+};
 
 // Right before a draft goes public, from live answers: a rerun of failed jobs keeps the gate's old ones, so an older
 // build could otherwise go out after a newer nightly. tag/head: this build. released: published tag names now.
@@ -188,8 +195,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       released: names(false), drafts: names(true), compare: compare || null, full: fullRun(JSON.parse(full || '[]')) });
     console.log(answer.stop ? `go=false\nstop=${answer.stop}` : `go=true\nversion=${answer.version}\ntag=${answer.tag}\nlast=${answer.last ?? ''}`);
   } else if (command === 'newest') {
-    // newest <releases json>: the newest published release's tag (stable or nightly, any x.y.z), or nothing.
-    console.log(newestRelease(JSON.parse(args[0]).filter(r => !r.isDraft).map(r => r.tagName)) ?? '');
+    // newest <releases json> [version]: the newest published release's tag (stable or nightly, any x.y.z), or with a
+    // version the newest below it; or nothing.
+    const released = JSON.parse(args[0]).filter(r => !r.isDraft).map(r => r.tagName);
+    console.log((args[1] ? newestBelow(released, args[1]) : newestRelease(released)) ?? '');
   } else if (command === 'publish-check') {
     // publish-check <tag> <head> <releases json> <compare to newest, or ''> <compare to main>: the refusal, exit 1; or nothing.
     const [tag, head, releases, compare, onMain] = args;

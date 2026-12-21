@@ -52,7 +52,7 @@ test('ready refuses incomplete evidence and dirty folders', { timeout: 10000 }, 
   const notes = [], cards = []; let endTurn;
   const chat = { lock: () => ({ on: false }), info: () => ({ parent, state: 'turn' }), activeTaskTurn: () => 'turn-1', sprint: () => state, startFolder: async () => folder,
     setSprint: (_, patch) => Object.assign(state, patch), gauge: () => ({ context: { used: 7 } }),
-    note: async (...args) => notes.push(args), pin: (_, data) => cards.push(data), turnEnded: (fn) => { endTurn ??= fn; }, settled: () => {}, prime: () => false, laneOf: () => null, restarted: async () => ({ chats: [], storm: false }) };
+    note: async (...args) => notes.push(args), pin: (_, data) => cards.push(data), turnEnded: (fn) => { endTurn ??= fn; }, settled: () => {}, front: () => false, laneOf: () => null, restarted: async () => ({ chats: [], storm: false }) };
   const tools = createDelegate({ chat });
   const hasGitFacts = existsSync(fileURLToPath(new URL('../apps/server/worker-folders.mjs', import.meta.url)));
   // O147: ready records the commit sent, so it must be one the folder's git has (head); without worker-folders.mjs it is a claim.

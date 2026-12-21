@@ -1,5 +1,5 @@
-// Prime's briefing (PRIME-PLAN.md phase 6): a Claude worker gets its brief, then its /goal alone; archive_chat sends /goal clear
-// first; Prime asks what a worker needs to be hands-off once per worker (hands_off, a tick-all-or-some Ask), and the
+// Capcom's briefing (CAPCOM-PLAN.md phase 6): a Claude worker gets its brief, then its /goal alone; archive_chat sends /goal clear
+// first; Capcom asks what a worker needs to be hands-off once per worker (hands_off, a tick-all-or-some Ask), and the
 // answer is that project's one permissions list, a new answer replacing the old.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,9 +18,9 @@ const open = async (instance, p, args) => {
   return made.chat;
 };
 
-test('Prime brief: a Claude worker gets its brief, then its /goal alone; archive sends /goal clear first', { timeout: 180000 }, async (t) => {
+test('Capcom brief: a Claude worker gets its brief, then its /goal alone; archive sends /goal clear first', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
-  const p = await agent(t, instance, { prime: true });
+  const p = await agent(t, instance, { front: true });
   const w1 = await open(instance, p, { text: 'hello', title: 'W1', goal: 'Build the thing' });
   await aimed(instance, w1);
   assert.deepEqual((await said(instance, w1)).slice(0, 2), [BRIEF + 'hello', '/goal Build the thing'], 'the brief first, then the /goal alone');
@@ -55,12 +55,12 @@ test('Prime brief: a Claude worker gets its brief, then its /goal alone; archive
   const kid = await plain.tool('open_chat', { text: 'hello', title: 'Kid' });
   await until(instance, (e) => e.conversation === kid.chat && e.data?.content?.text === 'echo:hello');
   assert.deepEqual(await said(instance, kid.chat), ['hello']);
-  console.log('PASS Prime brief: W1 said ' + JSON.stringify(w1Said) + '; W2 goal from its first line; a plain worker gets none');
+  console.log('PASS Capcom brief: W1 said ' + JSON.stringify(w1Said) + '; W2 goal from its first line; a plain worker gets none');
 });
 
-test('Prime brief: wait_chat keeps a briefed worker working until its /goal turn ends; a brief stopped gets no /goal', { timeout: 180000 }, async (t) => {
+test('Capcom brief: wait_chat keeps a briefed worker working until its /goal turn ends; a brief stopped gets no /goal', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
-  const p = await agent(t, instance, { prime: true });
+  const p = await agent(t, instance, { front: true });
   const made = await p.tool('open_chat', { text: 'hello', title: 'W6' });
   const waited = await p.tool('wait_chat', { chat: made.chat });
   assert.deepEqual([waited.ended, waited.last], [true, 'goal sent'], 'the brief\'s "ok" is not the worker\'s end');
@@ -74,13 +74,13 @@ test('Prime brief: wait_chat keeps a briefed worker working until its /goal turn
   await until(instance, (e) => e.conversation === p.conversation && e.type === 'lane', after); // its end reached the back lane
   await pause(2000);
   assert.ok(!(await said(instance, slow.chat)).some((t) => t.startsWith('/goal')), JSON.stringify(await said(instance, slow.chat)));
-  console.log('PASS Prime brief: wait_chat ended on ' + JSON.stringify(waited.last) + '; a stopped brief got no /goal');
+  console.log('PASS Capcom brief: wait_chat ended on ' + JSON.stringify(waited.last) + '; a stopped brief got no /goal');
 });
 
-test('Prime brief: the hands-off Ask goes once per worker, and a second answer replaces the project\'s list', { timeout: 180000 }, async (t) => {
+test('Capcom brief: the hands-off Ask goes once per worker, and a second answer replaces the project\'s list', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/asks/setting', 'POST', { on: true });
-  const p = await agent(t, instance, { prime: true });
+  const p = await agent(t, instance, { front: true });
   const w1 = await open(instance, p, { text: 'hello', title: 'W1' });
   const w2 = await open(instance, p, { text: 'hello', title: 'W2' });
   const first = await p.tool('hands_off', { chat: w1, options: ['Run tests', 'Push branches', 'Edit files'], ticked: ['Run tests'] });
@@ -91,7 +91,7 @@ test('Prime brief: the hands-off Ask goes once per worker, and a second answer r
   const asks = (await call(instance, '/asks?chat=' + p.conversation)).body.asks;
   assert.equal(asks.length, 1, 'one Ask, not two');
   assert.deepEqual([asks[0].pick, asks[0].ticked], ['some', ['Run tests']]);
-  // Not Prime: refused, and not listed to a plain chat.
+  // Not Capcom: refused, and not listed to a plain chat.
   const plain = await agent(t, instance);
   await assert.rejects(() => plain.tool('hands_off', { chat: w1 }), /Unknown tool/);
   // The answer (the ticked ones, one a line) is the project's list.
@@ -110,7 +110,7 @@ test('Prime brief: the hands-off Ask goes once per worker, and a second answer r
   const w3 = await open(instance, p, { text: 'hello', title: 'W3' });
   assert.equal((await p.tool('hands_off', { chat: w3, options: ['A'], ticked: ['B'] })).error, 'request-refused');
   // A typed answer too long for an option, and a list past the option cap, never lock the project out: the Ask offers
-  // what fits beside Prime's options, and the answer keeps what it could not offer.
+  // what fits beside Capcom's options, and the answer keeps what it could not offer.
   const long = 'Run any command in the repo and push to any branch, '.repeat(4).trim();
   const third = await p.tool('hands_off', { chat: w3, options: ['A1'] });
   assert.ok((await call(instance, `/asks/${third.askId}/answer`, 'POST', { text: [long, 'A1', 'A2', 'A3', 'A4', 'A5', 'A6'].join('\n'), via: 'list' })).status < 300);
@@ -120,19 +120,19 @@ test('Prime brief: the hands-off Ask goes once per worker, and a second answer r
   assert.deepEqual((await call(instance, '/asks?chat=' + p.conversation)).body.asks.find((a) => a.id === fourth.askId).options, ['A1', 'A2', 'A3', 'A4', 'A5', 'New']);
   assert.ok((await call(instance, `/asks/${fourth.askId}/answer`, 'POST', { text: 'New', via: 'list' })).status < 300);
   assert.deepEqual((await p.tool('hands_off', { chat: w5 })).perms, ['New', long, 'A6'], 'what the Ask could not offer is kept');
-  console.log('PASS Prime brief: one hands-off Ask per worker; list ' + JSON.stringify(['Run tests', 'Push branches']) + ' replaced by ' + JSON.stringify(['Edit files']));
+  console.log('PASS Capcom brief: one hands-off Ask per worker; list ' + JSON.stringify(['Run tests', 'Push branches']) + ' replaced by ' + JSON.stringify(['Edit files']));
 });
 
-test('Prime brief: the hands-off Ask shows tick boxes, the list\'s options ticked, and sends the ticked ones', { timeout: 240000 }, async (t) => {
+test('Capcom brief: the hands-off Ask shows tick boxes, the list\'s options ticked, and sends the ticked ones', { timeout: 240000 }, async (t) => {
   const { setupNext } = await import('./composer-setup.mjs');
   const { page, instance, errors } = await setupNext(t, 'handsoff');
   const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ type: 'png' })).toString('base64')); };
   await call(instance, '/asks/setting', 'POST', { on: true });
-  const p = await agent(t, instance, { prime: true, title: 'Prime' });
+  const p = await agent(t, instance, { front: true, title: 'Capcom' });
   const w1 = await open(instance, p, { text: 'hello', title: 'W1' });
   const asked = await p.tool('hands_off', { chat: w1, options: ['Run tests', 'Push branches', 'Edit files'], ticked: ['Run tests'] });
   assert.ok(asked.askId, JSON.stringify(asked));
-  await page.getByText('Prime', { exact: true }).first().click();
+  await page.getByText('Capcom', { exact: true }).first().click();
   const send = page.getByRole('button', { name: 'Send 1 ticked' });
   await send.waitFor({ timeout: 20000 });
   assert.equal(await page.getByRole('checkbox', { name: 'Run tests' }).getAttribute('aria-checked'), 'true');
@@ -152,5 +152,5 @@ test('Prime brief: the hands-off Ask shows tick boxes, the list\'s options ticke
   await page.getByText(/You answered: Run tests/).nth(1).waitFor({ timeout: 20000 });
   assert.deepEqual((await p.tool('hands_off', { chat: w2 })).perms, ['Run tests', 'Edit files', 'Read logs']);
   assert.deepEqual(errors, []);
-  console.log('PASS Prime brief shot: tick boxes, Run tests pre-ticked, Edit files ticked, list saved');
+  console.log('PASS Capcom brief shot: tick boxes, Run tests pre-ticked, Edit files ticked, list saved');
 });
