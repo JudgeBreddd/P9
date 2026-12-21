@@ -297,6 +297,16 @@ function takeKept(): string | null {
   let kept: { drafts?: unknown; shown?: unknown } | null = null
   try { kept = JSON.parse(localStorage.getItem(KEPT) ?? "null") } catch {}
   localStorage.removeItem(KEPT)
+  // The 0.1.8 phone page kept its one open file as p9-file-draft ({path, root, hash, content, text}): it comes in once,
+  // as this list's one draft, over the version it was read as, so Save still refuses a file changed on disk meanwhile.
+  try {
+    const old = JSON.parse(localStorage.getItem("p9-file-draft") ?? "null")
+    localStorage.removeItem("p9-file-draft")
+    if (typeof old?.path === "string" && typeof old.hash === "string" && typeof old.text === "string") {
+      const key = (typeof old.root === "string" ? old.root : "") + "\0" + old.path
+      kept = { drafts: [...(Array.isArray(kept?.drafts) ? kept.drafts : []), [key, { text: old.text, saved: typeof old.content === "string" ? old.content : "", hash: old.hash }]], shown: kept?.shown ?? key }
+    }
+  } catch {}
   if (!kept || !Array.isArray(kept.drafts)) return null
   for (const [key, d] of kept.drafts as [unknown, Doc][]) if (typeof key === "string" && typeof d?.text === "string" && typeof d.saved === "string" && typeof d.hash === "string") docs.set(key, { text: d.text, saved: d.saved, hash: d.hash })
   return typeof kept.shown === "string" ? kept.shown : null

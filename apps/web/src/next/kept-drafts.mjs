@@ -61,6 +61,17 @@ export async function readKept() {
     out[id] = d;
     if (sig) last.set(id, { words: sig.words, files: sig.files });
   }
+  // The 0.1.8 phone page kept one chat's unsent words as p9-draft ({id, text}). It comes in once: written here as
+  // this chat's box before the old key goes, so a page killed in between reads it again. A box /next already holds for
+  // that chat is newer (typed after the update) and wins.
+  // ponytail: 0.1.8's p9-mission-draft and its IndexedDB p9-attached photos are not brought in (Mission and attaching moved).
+  let old = null;
+  try { old = JSON.parse(localStorage.getItem('p9-draft') ?? 'null'); } catch { /* unreadable: dropped below */ }
+  if (old !== null) {
+    const ok = typeof old?.id === 'string' && typeof old.text === 'string' && old.text.trim() && !(old.id in out) && !(old.id in all);
+    if (!ok || await store(STORE, 'readwrite', (s) => s.put({ text: old.text, chips: [] }, old.id))) try { localStorage.removeItem('p9-draft'); } catch { /* kept for next load */ }
+    if (ok) { out[old.id] = { text: old.text }; last.set(old.id, { words: sigOf(out[old.id]).words, files: null }); }
+  }
   // A mark whose box storage no longer holds is spent: the delete landed but the page died before clearing it. Left,
   // it would drop a later unsent box with the same words.
   for (const id of Object.keys(cleared)) if (!(id in all)) mark(id, null);
