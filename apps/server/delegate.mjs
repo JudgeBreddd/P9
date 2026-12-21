@@ -1124,6 +1124,7 @@ export function createDelegate({ chat, allowed, usage }) {
       if (stop) return stop;
       // The person's own words: with an approval or question open in the chat, it declines it as their typed message does
       // (their scheduled backstop unsticks a chat waiting on them while they are away); else it waits for the turn's end.
+      if (s.start) return startRun(s);
       const sent = await chat.prompt(s.chat, { text: s.text, ...(!chat.info(s.chat)?.asks?.length && { when: 'queue' }) });
       return sent.status === 202 || sent.status === 200 ? { sent: true } : { error: sent.error ?? 'refused' };
     }
@@ -1138,6 +1139,18 @@ export function createDelegate({ chat, allowed, usage }) {
     const sent = await chat.prompt(s.owner, { text: '[P9: your scheduled prompt ' + s.id + ' (list_schedules). It is not a message from the user.]\n\n' + s.text, when: 'queue' }, undefined, 'p9').finally(() => place?.release());
     return sent.status === 202 || sent.status === 200 ? { sent: sent.when === 'pause' ? 'kept for the sprint\'s resume' : true } : { error: sent.error ?? 'refused' };
   } }) : null;
+  // A schedule with start makes a new chat at each run, as New chat does: same project, the agent's saved Default model
+  // and effort (lists' mark), the mode picked for it or else Settings > New chats start in; the prompt goes as the person's own.
+  async function startRun(s) {
+    const st = JSON.parse(s.start), project = chat.info(s.chat)?.project, names = chat.modeNames(st.provider);
+    // An agent P9 does not ship that is gone from this computer: no run, rather than a dead chat at every run.
+    if (!(await chat.installed(st.provider))) return { error: 'agent-not-installed' };
+    const made = await chat.create({ provider: st.provider, title: s.text.split('\n').find((l) => l.trim()).trim().slice(0, 120), ...(project && { project }) });
+    if (made.status !== 201) return { error: made.error ?? 'request-refused' };
+    const mark = chat.lists()[st.provider]?.mark, mode = [st.mode, chat.newChatDefaults()[st.provider]?.mode].find((m) => names.includes(m));
+    const sent = await chat.prompt(made.conversation, { text: s.text, ...(mode && { mode }), ...(mark?.model && { model: mark.model }), ...(mark?.pickers && { config: mark.pickers }) });
+    return sent.status === 202 || sent.status === 200 ? { sent: 'in a new chat ' + made.conversation } : { error: sent.error ?? 'refused' };
+  }
   const NO_SCHEDULES = { error: 'schedules-unavailable' };
   // Asks (asks.mjs): no database, none, as for schedules.
   const userAsks = chat.db ? createAsks({ chat }) : null, NO_ASKS = { error: 'asks-unavailable' };
@@ -1149,7 +1162,9 @@ export function createDelegate({ chat, allowed, usage }) {
       ? { schedules: [...schedules.list(USER + id).map((x) => ({ ...x, by: 'you' })), ...schedules.list(id).map((x) => ({ ...x, by: 'agent' }))] } : NO_SCHEDULES),
     save: (id, args) => {
       if (!chat.info(id)) return { status: 404, error: 'unknown-conversation' };
-      if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some((k) => !['id', 'by', 'text', 'at', 'every', 'paused'].includes(k))
+      if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some((k) => !['id', 'by', 'text', 'at', 'every', 'paused', 'start'].includes(k))
+        || (args.start != null && (typeof args.start !== 'object' || Object.keys(args.start).some((k) => !['provider', 'mode'].includes(k)) || !chat.modeNames(args.start.provider).length
+          || (args.start.mode !== undefined && !chat.modeNames(args.start.provider).includes(args.start.mode))))
         || (args.by !== undefined && !['you', 'agent'].includes(args.by)) || (args.by === 'agent' && (args.id === undefined || Object.keys(args).some((k) => !['id', 'by', 'paused'].includes(k)))))
         return { status: 400, error: 'request-refused' };
       const { by, ...rest } = args;
@@ -1162,6 +1177,8 @@ export function createDelegate({ chat, allowed, usage }) {
   };
   function schedulePrompt(caller, args) {
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
+    // A new chat at each run is set only from the person's Schedule dialog.
+    if (args && 'start' in args) return { error: 'request-refused', detail: 'start is set only by the person, in the Schedule dialog.' };
     const target = args.chat ?? caller;
     if (args.id === undefined && target !== caller && !reach(caller, target)) return { error: 'chat-not-found' };
     if (args.id !== undefined && args.chat !== undefined) return { error: 'request-refused', detail: 'A schedule keeps its chat: remove it and schedule a new one.' };

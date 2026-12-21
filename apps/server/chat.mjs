@@ -2822,6 +2822,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // up by the later of it and said, so a chat that needs a look comes up once while its output never moves it.
     // lists (O47): { agent: { model, pickers, def, at, state } | null }; state 'loading' while this run's one fresh read is on.
     writeOnce, ownWriter,
+    installed: async (provider) => Boolean(adapterOverride || ADAPTER[provider] || await found(BINARY[provider]).catch(() => false)),
     lists: (fresh) => { if (fresh) freshLists(); return Object.fromEntries(Object.keys(MODES).map((agent) => [agent, lists[agent] || readState[agent] ? { ...lists[agent], mark: markOf(agent, lists[agent]), state: readState[agent] ?? 'kept' } : null])); },
     offeredModes: () => offered, // review 670 #6
     search, // O200

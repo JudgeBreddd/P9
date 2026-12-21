@@ -1584,6 +1584,7 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 9 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }] } };
       if (action === 'schedules' && window.schedFail) return { status: 503, body: { error: 'daemon-unavailable' } };
       if (action === 'schedules') return { status: 200, body: { schedules: SCHEDS } };
       if (action === 'saveSchedule' || action === 'removeSchedule') return { status: 200, body: {} };
@@ -1649,6 +1650,21 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
   await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
   await dlg.waitFor({ state: 'detached' });
   assert.deepEqual((await calls('saveSchedule')).at(-1), { id: A, schedule: { text: 'Ping', every: 30 } });
+  // A new chat each time carries start, the agent and the mode picked; Your default leaves the mode out.
+  await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
+  await dlg.locator('textarea[name="text"]').fill('Nightly check');
+  await dlg.getByRole('button', { name: 'Repeat' }).click();
+  await dlg.getByRole('button', { name: 'A new chat each time' }).click();
+  await dlg.getByText(/starts a new chat in this chat's project/).waitFor();
+  const agentId = await dlg.getByRole('group', { name: 'Agent' }).getByRole('button', { pressed: true }).innerText();
+  assert.equal(await dlg.getByRole('group', { name: 'Mode' }).getByRole('button', { name: 'Your default', pressed: true }).count(), 1, 'the mode does not start on Your default');
+  const modeBtn = dlg.getByRole('group', { name: 'Mode' }).getByRole('button').nth(1), modeName = await modeBtn.innerText();
+  await modeBtn.click();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT schedule-new-chat ' + (await page.screenshot()).toString('base64'));
+  await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await dlg.waitFor({ state: 'detached' });
+  assert.equal(agentId, 'Claude', 'the agent does not start on the one New chat would pick');
+  assert.deepEqual((await calls('saveSchedule')).at(-1), { id: A, schedule: { text: 'Nightly check', start: { provider: 'claude', mode: modeName }, every: 60 } });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
   await dlg.locator('[data-slot="schedule-row"]').nth(1).waitFor();
