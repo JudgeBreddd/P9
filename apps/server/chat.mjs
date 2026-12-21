@@ -18,7 +18,7 @@ import { childEnv } from './child-env.mjs';
 import { agentDirs, claudeWindow } from './limits.mjs';
 import { imageType, protection } from '../../packages/files/index.mjs';
 import { authority, captureAuthority, stillAuthorized } from './authority.mjs';
-import { launchTree, endTree, hasUserManager, memoryDelegated, atCap, descendants, stillAlive, sweepJobFiles } from './process-tree.mjs';
+import { launchTree, endTree, hasUserManager, memoryDelegated, atCap, descendants, sweepJobFiles } from './process-tree.mjs';
 import events from './events.cjs';
 import { createHolders, heldChild } from './holders.mjs';
 export const UNCAPPED = 'P9: this chat runs without its 4 GB memory cap, because this user has no systemd user manager P9 can reach '
@@ -376,15 +376,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // a subagent's) leaves the older one still named.
   const toolNow = (s) => [...(s.toolKinds ?? [])].reverse().find(([call]) => s.tools.has(call))?.[1] ?? null;
   // The black box (events.cjs, beside p9.db): how a chat's own agent tree ended, never a shared process's (many chats').
-  // capped: it ended at its memory cap. escaped: a process the agent started, listed before the Stop, outlived it; named
-  // by its program only. Only a tree with no scope or job can leave one.
+  // capped: it ended at its memory cap. escaped: a process the agent started, listed before the Stop, outlived the group's
+  // signals and had to be ended by pid (endTree); named by its program only. Only a tree with no scope or job can leave one.
   const blackBox = ownership ? path.join(ownership, 'p9-events.jsonl') : null;
-  function treeEnded(id, proc, context, result, exitCode, before = []) {
+  function treeEnded(id, proc, context, exitCode) {
     if (!blackBox) return;
     // mem: at a kill or failed allocation the peak is the memory it ended at; at a Stop, the memory it was stopped at.
     const { oom, hit, now, peak, max } = proc.cap ?? {};
     if (atCap(proc.cap)) events.record(blackBox, { proc: 'agent', kind: 'capped', chat: id, ...context, reason: oom || hit ? 'oom-kill' : 'at-cap', mem: (oom || hit ? peak ?? now : now) ?? max, exitCode });
-    if (result === 'stopped') for (const left of stillAlive(before).slice(0, 20)) events.record(blackBox, { proc: 'agent', kind: 'escaped', chat: id, exe: left.name });
+    for (const left of (proc.escaped ?? []).slice(0, 20)) events.record(blackBox, { proc: 'agent', kind: 'escaped', chat: id, exe: left.name });
   }
   // A2 step 5 (goal, server half): an agent that keeps a goal (claude-agent-acp: /goal in a prompt or _session/goal) sends
   // it to a client that declares the _meta extension clientCapabilities has, as session_info_update _meta.jetbrains.air.goal:
@@ -2126,7 +2126,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         emit(conversation.id, 'exited', { code, signal });
         session.stopping = true;
         setState(conversation.id, 'stopping');
-        stops.set(conversation.id, (pool ? (pool.users.delete(session), retirePool(pool)) : endTree(proc).then((result) => { treeEnded(conversation.id, proc, context, result, code); return result; })).then((result) => settle(conversation.id, proc, result)).finally(() => stops.delete(conversation.id)));
+        stops.set(conversation.id, (pool ? (pool.users.delete(session), retirePool(pool)) : endTree(proc).then((result) => { treeEnded(conversation.id, proc, context, code); return result; })).then((result) => settle(conversation.id, proc, result)).finally(() => stops.delete(conversation.id)));
       };
       const onError = () => { if (!proc.child.pid) resolve(); };
       proc.child.once('exit', onExit);
@@ -2398,8 +2398,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (session.shared) return leavePool(session.shared, session);
     session.proc.child.stdin.end();
     await Promise.race([session.exited, wait(1000)]);
-    const result = await endTree(session.proc);
-    treeEnded(id, session.proc, context, result, session.proc.child.exitCode, before);
+    const result = await endTree(session.proc, before);
+    treeEnded(id, session.proc, context, session.proc.child.exitCode);
     return result;
   }
 
