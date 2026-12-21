@@ -61,6 +61,7 @@ export const DELEGATE_TOOLS = (input) => {
     ask_user: 'Do not use it for a destructive action (deleting, overwriting, force-pushing): ask in your reply and wait for the yes.',
     withdraw_ask: 'Do not withdraw an Ask to dodge an answer you expect to dislike.',
     resume_sprint: 'Do not resume a sprint the user paused unless the user asked you to.',
+    ledger: 'Do not record a choice that was the user\'s to make (money, merges, sudo, logins, hardware, deleting).',
   };
   return [
     ['open_chat', 'Start a worker: a new chat in your project that begins work on text. Left out, provider, model and effort are what the user set for that worker (Settings > Delegation), else yours. Named, each must be what one of the user\'s free Settings > Delegation rows starts; anything else is refused (delegation-refused, naming the field and what the rows allow), never swapped. mode and folder are yours. The user also sets how many workers you may have running at once. mode may be narrower '
@@ -123,6 +124,8 @@ export const DELEGATE_TOOLS = (input) => {
       input({ chat, close: { type: 'boolean' } }, ['chat'])],
     ['archive_chat', 'Move a chat you started to Archived when its work is done (archived: false brings it back). Nothing is deleted at once: the user can open or unarchive it, until the Delete archived chats after setting (30 days unless changed) deletes it. A chat that is working or waiting on an answer is refused: stop it first. One still running (a background command) is stopped as it is archived, with the chats it started, and is refused while one of those is working. A refusal names the chat that blocked it (chat), lists in stopped the chats already stopped, and in archived any of those it archived.',
       input({ chat, archived: { type: 'boolean' } }, ['chat'])],
+    ['ledger', 'Prime only: what each of your workers has open and what was chosen for the user. Each worker has title, status (P9 sets it on each event, and so can you), open and at. choice records "Prime chose <choice> (rule c)"; chat with status sets that worker\'s line. Returns the whole ledger.',
+      input({ choice: { type: 'string', maxLength: 500 }, chat, status: { type: 'string', maxLength: 300 } }, [])],
     ['compact_chat', 'Compact a chat you started once its work is finished, so restarting it later is cheap when its cache has gone cold. P9 sends that agent its own /compact as the whole message, with nothing in front. Only while it is idle: a chat in a turn or waiting on an answer is refused (turn-running).',
       input({ chat }, ['chat'])],
     ['rename_chat', 'Rename a chat you started, or your own chat (no chat), so the list and the sprint card name the work it does now. The user can rename it again; P9 no longer names it from its first message.',
@@ -489,6 +492,7 @@ export function createDelegate({ chat, allowed, usage }) {
     if (args.skills !== undefined) chat.projects.setChildSkills(made.conversation, [...new Set(args.skills)]);
     if (args.item) chat.setSprint(made.conversation, { task: { item: args.item, doneMeans: args.done_means, checks: args.checks } });
     if (args.budget !== undefined) chat.setSprint(made.conversation, { budget: args.budget });
+    if (prime) chat.ledger(caller, (l) => { l.workers[made.conversation] = { title, status: 'started', open: true, at: Date.now() }; });
     if (args.rules !== undefined) chat.setRules(caller, args.rules);
     // Every worker's notes file, under its key or, with none, its chat ID; a keyed worker's role files too. Its
     // instructions and where its notes are ride with its first delivered message; its role rules with every lead message.
@@ -1177,6 +1181,11 @@ export function createDelegate({ chat, allowed, usage }) {
       return { error: 'request-refused', detail: 'key: 1 to 64 of a-z 0-9 . _ -, not shaped like a chat ID, and only with a message that asks for work, never a note.' };
     if (['model', 'effort'].some((k) => args[k] !== undefined && (!text(args[k], 200) || args.when === 'note')))
       return { error: 'request-refused', detail: 'model and effort: 1 to 200 characters, and only with a message that asks for work, never a note.' };
+    // Phase 4: a worker's message or note to its Prime goes to Prime's back lane, never into the chat the user talks in.
+    if (args.chat && chat.info(caller)?.parent === args.chat && chat.prime(args.chat)) {
+      await toLane(args.chat, 'message', `[p9] ${chat.info(caller).title} says: ${args.text.slice(0, 4000)}`, caller);
+      return { chat: args.chat, sent: 'to its back lane' };
+    }
     // A note asks for nothing and starts nothing, so it has no mode and is not held to the sender's: it reaches what
     // send_chat reaches, and a worker's parent always (SECURITY.md § Delegate, "Notes").
     if (args.when === 'note') {
@@ -1609,7 +1618,7 @@ export function createDelegate({ chat, allowed, usage }) {
   // what answer_chat needs, unless the parent is already in wait_chat on it (that returns the same waiting).
   chat.asked?.((id, ask) => {
     const child = chat.info(id), at = child?.parent;
-    if (!at || waiting.has(at + ':' + id) || shelved(at) || !['running', 'turn'].includes(chat.info(at)?.state)) return; // like the end line: never starts a stopped chat
+    if (!at || waiting.has(at + ':' + id) || shelved(at) || !up(at)) return; // like the end line: never starts a stopped chat
     const q = (s) => JSON.stringify(String(s));
     const how = ask.kind === 'approval' ? `{ "optionId": one of ${(ask.options ?? []).map((o) => q(o.optionId)).join(', ')} }`
       : `{ "action": "accept", "content": { ${(ask.form?.fields ?? []).map((f) => q(f.key) + ': ...').join(', ')} } } or { "action": "decline" }`;
@@ -1618,7 +1627,8 @@ export function createDelegate({ chat, allowed, usage }) {
   chat.turnEnded?.((id, turn, solo) => { if (!solo) { endGen.set(id, (endGen.get(id) ?? 0) + 1); turnEnds.set(id, [turnEnds.get(id)?.[1] ?? 0, Date.now()]); } });
   // FIX3 (CI, sprint-pause): whether the parent was running at the end is read at the end, like waited. A parent that was
   // stopped then (after a restart, say) and started within END_HOLD_MS gets no end line steered into its new turn.
-  chat.settled((id, ok, how) => { const at = chat.info(id)?.parent, waited = Boolean(at && waiting.has(at + ':' + id)), live = Boolean(at && ['running', 'turn'].includes(chat.info(at)?.state)), gen = (endGen.get(id) ?? 0) + 1; endGen.set(id, gen);
+  chat.settled((id, ok, how) => { const lead = chat.laneOf(id); if (lead) return void laneEnded(lead, id);
+    const at = chat.info(id)?.parent, waited = Boolean(at && waiting.has(at + ':' + id)), live = Boolean(at && up(at)), gen = (endGen.get(id) ?? 0) + 1; endGen.set(id, gen);
     // O188 FIX1 (Reviewer): the activity count is read at the end, not after the hold, so a tool the worker starts inside the hold still cancels the wake.
     const acts = chat.acts(id);
     const ended = Date.now(), sentToLead = (toLead.get(id) ?? -1) > (turnEnds.get(id)?.[0] ?? 0); // O193: anything but a note to the lead since its prompt
@@ -1639,11 +1649,11 @@ export function createDelegate({ chat, allowed, usage }) {
     if (!child) return void endGen.delete(id);
     if (chat.sprint(id).ready || chat.activeTaskTurn(id)) return;
     if (child.compacting) {
-      if (parent && !shelved(parent.id) && ['running', 'turn'].includes(parent.state)) notify(parent.id, 'compacting', '[p9] ' + child.title + ' is compacting and will continue.', id + ':compacting');
+      if (parent && !shelved(parent.id) && up(parent.id)) notify(parent.id, 'compacting', '[p9] ' + child.title + ' is compacting and will continue.', id + ':compacting');
       return;
     }
     const last = first;
-    if (!live || !parent || shelved(parent.id) || waited || waiting.has(parent.id + ':' + id) || !['running', 'turn'].includes(parent.state)) return;
+    if (!live || !parent || shelved(parent.id) || waited || waiting.has(parent.id + ':' + id) || !up(parent.id)) return;
     if (!ok) return void wake(parent, id, '[p9] ' + child.title + ' failed; read_chat shows why.');
     // O188: by default the end is a note (starts no turn) and the parent is prompted only if the worker is still stopped
     // WAKE_AFTER_MS later. O197: set to message, the end line prompts the parent now; the late wake then replaces it if still waiting.
@@ -1651,7 +1661,7 @@ export function createDelegate({ chat, allowed, usage }) {
     setTimeout(() => {
       const child = chat.info(id), parent = child?.parent && chat.info(child.parent);
       if (endGen.get(id) !== gen || !child || child.state === 'turn' || child.compacting || chat.acts(id) !== acts || chat.sprint(id).ready || chat.activeTaskTurn(id)) return;
-      if (!parent || shelved(parent.id) || waiting.has(parent.id + ':' + id) || !['running', 'turn'].includes(parent.state)) return;
+      if (!parent || shelved(parent.id) || waiting.has(parent.id + ':' + id) || !up(parent.id)) return;
       if (inSprint(parent.id)) return void carry(parent.id, { type: 'idle', chat: id, ended, sentToLead }).catch(() => {}); // O193
       wake(parent, id, '[p9] ' + child.title + ' has been stopped 10 min: ' + last);
     }, WAKE_AFTER_MS).unref?.();
@@ -1660,6 +1670,7 @@ export function createDelegate({ chat, allowed, usage }) {
   // the parent is open and not stopped, as for wake; otherwise, and by default for all but approvals and questions, as a note.
   // key: a newer message with the same key replaces one still waiting (a worker's newest of that kind, as for wake).
   function notify(at, kind, text, key) {
+    if (chat.prime(at)) return void toLane(at, kind, text, key).catch(() => {});
     const parent = chat.info(at);
     if (chat.notices?.()[kind] === 'message' && parent && !shelved(at) && ['running', 'turn'].includes(parent.state)) return void wake(parent, key, text);
     chat.note(at, text, 'p9').catch(() => {});
@@ -1667,10 +1678,55 @@ export function createDelegate({ chat, allowed, usage }) {
   // A line that starts the parent's turn: steered into a running one, else queued after it.
   // FIX1 (O125 point 2): the first send carries replaces too, and the held ID is kept from either path (steer held while a tool runs, or the 409 queue).
   function wake(parent, id, line) {
+    if (chat.prime(parent.id)) return void toLane(parent.id, / failed; /.test(line) ? 'failed' : 'stopped', line, id).catch(() => {});
     const replacing = waitingNote.has(id) ? { replaces: waitingNote.get(id) } : {};
     chat.prompt(parent.id, { text: line, ...(parent.state === 'turn' && { when: 'steer' }), ...replacing }, undefined, 'p9')
       .then((sent) => (sent.status === 409 ? chat.prompt(parent.id, { text: line, when: 'queue', ...replacing }, undefined, 'p9') : sent))
       .then((sent) => { if (id === undefined) return; if (sent.held) waitingNote.set(id, sent.held); else waitingNote.delete(id); }).catch(() => {}); // no key: nothing to replace later
+  }
+
+  // Phase 4 (PRIME-PLAN): Prime's two lanes. Each worker event of a Prime chat goes to its back lane, a hidden chat (no
+  // parent, in no list, chat.mjs) whose tools act as Prime (mcp.mjs); the chat the user talks in is never sent one. The
+  // lane is made on the first event, on Prime's provider and folder (ponytail: not its Claude profile). Each event sets
+  // the worker's ledger line first, so a lane that fails still leaves it right. A lane turn's end is a row on Prime.
+  const up = (id) => chat.prime(id) || ['running', 'turn'].includes(chat.info(id)?.state); // a parent that takes events now
+  const STATUS = { ended: 'ended its turn', failed: 'failed', stopped: 'stopped', approval: 'waiting on an approval', question: 'waiting on a question', compacting: 'compacting', ready: 'ready' };
+  const laneIn = new Map(), making = new Map(); // lane -> the event lines sent since its last row; prime -> its lane being made
+  const laneFor = (prime) => {
+    const had = chat.backLane(prime);
+    if (had && chat.info(had)) return Promise.resolve(had);
+    if (!making.has(prime)) {
+      const p = chat.info(prime);
+      making.set(prime, chat.create({ provider: p.provider, title: ('Back lane: ' + p.title).slice(0, 120), folder: p.folder, ...(p.project && { project: p.project }) }, undefined, { lane: prime })
+        .then((made) => { if (!made.conversation) throw new Error(made.error ?? 'lane-not-made'); return made.conversation; }).finally(() => making.delete(prime)));
+    }
+    return making.get(prime);
+  };
+  async function toLane(prime, kind, line, key) {
+    const worker = String(key ?? '').split(':')[0];
+    if (STATUS[kind] && ID.test(worker)) chat.ledger(prime, (l) => {
+      const w = l.workers[worker] ??= { title: chat.info(worker)?.title ?? worker, open: true };
+      w.status = kind === 'ended' ? 'ended: ' + line.replace(/^\[p9\] .*? ended its turn: /s, '').slice(0, 300) : STATUS[kind]; w.at = Date.now();
+    });
+    const lane = await laneFor(prime);
+    laneIn.set(lane, [...laneIn.get(lane) ?? [], line.slice(0, 1000)]);
+    const sent = await chat.prompt(lane, { text: line }, undefined, 'p9');
+    if (sent.status === 409) await chat.prompt(lane, { text: line, when: 'queue' }, undefined, 'p9');
+  }
+  function laneEnded(prime, lane) {
+    const events = laneIn.get(lane) ?? [];
+    laneIn.delete(lane);
+    chat.laneRow(prime, { lane, events, reply: chat.reply(lane).slice(-4000) });
+  }
+  function ledgerTool(caller, args) {
+    if (!chat.prime(caller)) return { error: 'request-refused', detail: 'Only a Prime chat keeps a ledger.' };
+    if (args.choice !== undefined && !text(args.choice, 500)) return { error: 'request-refused', detail: 'choice: 1 to 500 characters.' };
+    if ((args.chat !== undefined || args.status !== undefined) && !(text(args.status, 300) && reach(caller, args.chat)?.mine)) return { error: 'request-refused', detail: 'chat and status together: one of your workers and 1 to 300 characters.' };
+    if (args.choice !== undefined || args.status !== undefined) chat.ledger(caller, (l) => {
+      if (args.choice !== undefined) l.choices.push({ at: Date.now(), text: 'Prime chose ' + args.choice.trim() + ' (rule c)' });
+      if (args.status !== undefined) Object.assign(l.workers[args.chat] ??= { title: chat.info(args.chat)?.title, open: true }, { status: args.status, at: Date.now() });
+    });
+    return chat.ledger(caller);
   }
 
   // A restart (SECURITY.md § Delegate): the chat at the top of each sprint that had a chat cut mid-turn gets one line and
@@ -1715,6 +1771,7 @@ export function createDelegate({ chat, allowed, usage }) {
     read_chat: (args, caller) => readChat(caller, args),
     stop_chat: (args, caller) => stopChat(caller, args),
     archive_chat: (args, caller) => archiveChat(caller, args),
+    ledger: (args, caller) => ledgerTool(caller, args),
     compact_chat: (args, caller) => compactChat(caller, args),
     rename_chat: (args, caller) => renameChat(caller, args),
     list_chats: (args, caller) => listChats(caller),
