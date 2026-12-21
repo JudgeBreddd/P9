@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { daemon, root } from './helpers.mjs';
-import { call, agent, fake, pause, rows } from './delegate-helpers.mjs';
+import { call, agent, fake, pause, rows, events } from './delegate-helpers.mjs';
 
 const usage = ['--usage-sdk', path.join(root, 'test/fake-claude-sdk.mjs'), '--codex-usage', path.join(root, 'test/fake-codex-app-server.mjs')];
 const read = async (instance, ready) => {
@@ -32,12 +32,18 @@ test('Capcom pool: Codex named at 0% of its plan left is refused with the reason
   assert.deepEqual([refused.error, refused.field], ['provider-refused', 'provider'], JSON.stringify(refused));
   assert.match(refused.detail, /^codex has 0% of its plan left\. Name another provider \(plan_usage\)\.$/);
   assert.equal((await rows(instance)).length, count, 'a refused provider made a chat');
-  const made = await p.tool('open_chat', { text: 'hello', title: 'W2' });
+  // Settings > New chats start in for Claude: the worker named nothing, so it runs on that default.
+  const seen = (await call(instance, '/chat', 'POST', { provider: 'claude', title: 'Seen' })).body.conversation;
+  await call(instance, `/chat/${seen}/prompt`, 'POST', { text: 'hi' });
+  for (const end = Date.now() + 20000; !(await events(instance, seen)).some((e) => e.type === 'config');) { assert.ok(Date.now() < end, 'Claude\'s lists'); await pause(100); }
+  assert.equal((await call(instance, '/start-defaults', 'POST', { set: { claude: { effort: 'low' } } })).status, 200);
+  const made = await p.tool('open_chat', { text: 'config', title: 'W2' });
   assert.ok(made.chat, JSON.stringify(made));
   assert.equal((await rows(instance)).find((c) => c.id === made.chat)?.provider, 'claude', 'a worker with no provider named left its parent\'s');
+  assert.match((await p.done(made.chat)).last, /config:model=[^,]*,effort=low,/, 'the worker did not run on the New chats start in default');
   const line = (await p.tool('ledger')).workers[made.chat];
   assert.deepEqual([line.provider, line.why], [undefined, undefined], 'the ledger still says which row and why: ' + JSON.stringify(line));
-  console.log('PASS Capcom pool: codex at 0% refused (' + refused.detail + '), W2 on claude, the parent\'s');
+  console.log('PASS Capcom pool: codex at 0% refused (' + refused.detail + '), W2 on claude, the parent\'s, at the saved default effort low');
 });
 
 test('Capcom pool: Codex named while signed out is refused with the reason; Claude named starts', { timeout: 120000 }, async (t) => {
