@@ -2012,12 +2012,19 @@ test('a phone\'s /next keeps a message typed offline on this phone, through a re
   assert.equal(await page.evaluate((k) => localStorage.getItem(k), stray), strayItem, 'the other chat\'s queue is kept');
   assert.equal(await queued.count(), 0);
   await page.unroute('**/chat/*/prompt');
-  // 0.1.8's desktop kept the same key as plain strings. After the upgrade such a message is sent once, not dropped.
+  // 0.1.8's desktop kept the same key as plain strings. After the upgrade such a message is sent once, not dropped, and a
+  // send that got no answer goes again under the same operation ID, with nothing saved in between.
+  const oldOps = [];
+  await page.route('**/chat/*/prompt', (r) => { oldOps.push(r.request().headers()['x-p9-op']); return oldOps.length === 1 ? r.abort() : r.continue(); });
   await page.evaluate((k) => localStorage.setItem(k, JSON.stringify(['queued in 0.1.8'])), key);
   await page.reload();
   await page.getByText('echo:queued in 0.1.8', { exact: true }).waitFor({ timeout: 30000 });
   await page.waitForFunction((k) => !localStorage.getItem(k), key, { timeout: 15000 });
+  await page.unroute('**/chat/*/prompt');
   assert.equal(await users('queued in 0.1.8'), 1, 'the 0.1.8 message is sent once');
+  assert.equal(oldOps.length, 2, 'the unanswered send went again');
+  assert.match(oldOps[0], /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.equal(oldOps[1], oldOps[0], 'under the same operation ID');
 
   // An approval is open: a message sent now declines it and goes, as on the desktop (it unsticks a chat waiting on the
   // person, which their scheduled messages rely on).
