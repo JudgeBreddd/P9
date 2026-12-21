@@ -153,6 +153,20 @@ async function scopeCap(unit) {
   } catch { return null; }
 }
 
+// A process in a chat's scope that its agent no longer owns: one whose parent is outside the scope (a `nohup` or `setsid`
+// job whose shell exited is handed to the user manager), other than the scope's first process (the agent, whose parent is
+// P9 or, after an update kept it, the user manager). Its pid, or null. Stopping the chat stops the scope, so that job ends
+// with it (idle-stop.mjs). dir: the scope's cgroup folder; proc: /proc (a test passes its own).
+export function scopeJob(dir, proc = '/proc') {
+  let pids = [];
+  try { pids = readFileSync(path.join(dir, 'cgroup.procs'), 'utf8').split('\n').filter(Boolean); } catch { return null; }
+  const procs = new Map(pids.map((pid) => [Number(pid), procStat(Number(pid), proc)]).filter(([, p]) => p && p.state !== 'Z'));
+  // The first process by start time; a child started in the same clock tick has its parent in the scope anyway.
+  const first = Math.min(...[...procs.values()].map((p) => Number(p.start)));
+  for (const [pid, p] of procs) if (Number(p.start) !== first && !procs.has(p.ppid)) return pid;
+  return null;
+}
+
 // The status file a watched job's host wrote last: { mem, peak, limit, hit, cpu100ns }, or null when it never wrote one.
 export function jobStatus(file) {
   try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; }
@@ -178,9 +192,9 @@ export function descendants(root) {
   return found.map(({ pid, start }) => ({ pid, start, name: program(pid) }));
 }
 export const stillAlive = (list) => list.filter(({ pid, start }) => { const now = procStat(pid); return now && now.start === start && now.state !== 'Z'; });
-function procStat(pid) {
+function procStat(pid, proc = '/proc') {
   try {
-    const text = readFileSync(`/proc/${pid}/stat`, 'utf8'), close = text.lastIndexOf(')');
+    const text = readFileSync(`${proc}/${pid}/stat`, 'utf8'), close = text.lastIndexOf(')');
     const rest = text.slice(close + 2).split(' ');
     return { pid, name: text.slice(text.indexOf('(') + 1, close), state: rest[0], ppid: Number(rest[1]), start: rest[19] };
   } catch { return null; }
