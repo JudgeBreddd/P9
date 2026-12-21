@@ -974,6 +974,8 @@ jobs:
           $record = Get-Content (Join-Path $p9 'rollback.json') -Raw | ConvertFrom-Json
           if ($record.from -ne $bad -or $record.to -ne $good -or $record.installer -ne 'kept') { throw "rollback.json is not $bad to $good with the kept installer" }
           if (-not $record.shown) { throw 'rollback.json does not say the notice was shown' }
+          # Both builds read the same schema, so the launcher's p9.db step runs the kept copy's ledger.mjs and leaves it.
+          if (-not (Select-String -Path (Join-Path $p9 'rollback.log') -Pattern 'p9\.db not rolled back: state-current' -Quiet)) { throw 'rollback.log has no p9.db line from the kept ledger.mjs' }
           if ((Get-Content $installed -Raw | ConvertFrom-Json).version -ne $good) { throw "the installed version is not $good again" }
           if ((Get-Content (Join-Path $p9 'daemon\current') -Raw).Trim() -ne $good) { throw "daemon\current is not $good again" }
           if ((State).skip -ne $bad) { throw "update-state.json does not skip $bad" }

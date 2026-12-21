@@ -17,6 +17,15 @@ version_ok() {
   esac
 }
 
+# Rolls p9.db back with the given daemon copy's own ledger.mjs and prints what it did; never fails the rollback.
+ledger_back() {
+  "$1/node" -e 'const [daemon, file] = process.argv.slice(1);
+    import(require("node:url").pathToFileURL(daemon + "/apps/server/ledger.mjs")).then(({ rollbackLedger }) => {
+      const used = rollbackLedger(file);
+      console.log(used ? "p9.db rolled back from " + used : "p9.db: no copy from before the migration");
+    }).catch((error) => console.log("p9.db not rolled back: " + String(error?.message ?? error).split("\n")[0]));' "$1" "$2" 2>/dev/null || echo "p9.db not rolled back: node failed"
+}
+
 if [ "${1:-}" = --rollback ]; then
   [ $# -eq 5 ] || { echo "p9-launch: refused" >&2; exit 1; }
   to=$2 from=$3 image=$4 pid=$5
@@ -36,7 +45,12 @@ if [ "${1:-}" = --rollback ]; then
     printf %s "$to" >"$base/daemon/current.tmp" && mv -f -- "$base/daemon/current.tmp" "$base/daemon/current"
     # Only a unit that runs this launcher (a source checkout's is left alone, as teh.mjs appImageService does).
     if grep -qF -- "$base/launcher/p9-launch.sh" "$HOME/.config/systemd/user/p9-foundation.service" 2>/dev/null; then
-      systemctl --user restart p9-foundation.service || say "the daemon did not restart"
+      # The version gone back to refuses a p9.db the newer one migrated: with the daemon stopped, its own rollbackLedger
+      # (its ledger.mjs, so its schema) puts back the copy taken before that migration, and says so in rollback.log.
+      # p9.db is swapped only under a stopped daemon: one still writing would lose what it writes to the old file.
+      if systemctl --user stop p9-foundation.service; then say "$(ledger_back "$base/daemon/$to" "$HOME/.local/state/p9-foundation/p9.db")"
+      else say "the daemon did not stop; p9.db left as is"; fi
+      systemctl --user start p9-foundation.service || say "the daemon did not restart"
     fi
   fi
   printf '{"from":"%s","to":"%s","at":"%s","installer":"kept"}\n' "$from" "$to" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$base/rollback.json"
