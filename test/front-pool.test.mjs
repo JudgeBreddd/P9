@@ -48,7 +48,7 @@ test('Capcom pool: Codex named at 0% of its plan left is refused with the reason
   console.log('PASS Capcom pool: codex at 0% refused (' + refused.detail + '), W2 on claude, the parent\'s, at the saved default effort low');
 });
 
-test('Capcom pool: Codex named while signed out is refused with the reason; Claude named starts', { timeout: 120000 }, async (t) => {
+test('Capcom pool: Codex named while signed out is refused with the reason; Claude named starts; signed in, Codex named starts on Codex', { timeout: 120000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake, ...usage] }));
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   await read(instance, (l) => l.claude && l.signedOut?.includes('codex'));
@@ -58,5 +58,11 @@ test('Capcom pool: Codex named while signed out is refused with the reason; Clau
   assert.match(out.detail, /^codex is signed out\. Name another provider \(plan_usage\), or ask the user to sign in\.$/);
   const made = await p.tool('open_chat', { text: 'hello', title: 'W2', provider: 'claude' });
   assert.ok(made.chat, JSON.stringify(made));
-  console.log('PASS Capcom pool: signed-out codex refused (' + out.detail + '), claude named started');
+  // Signed in (12% and 88% used: room left), Codex named starts on Codex.
+  await mkdir(path.join(instance.directory, '.codex'), { recursive: true });
+  await writeFile(path.join(instance.directory, '.codex', 'auth.json'), '{}');
+  await read(instance, (l) => !l.signedOut?.includes('codex') && l.codex?.sevenDay);
+  const codex = await p.tool('open_chat', { text: 'hello', title: 'W3', provider: 'codex' });
+  assert.equal((await rows(instance)).find((c) => c.id === codex.chat)?.provider, 'codex', JSON.stringify(codex));
+  console.log('PASS Capcom pool: signed-out codex refused (' + out.detail + '), claude named started; signed in, codex named started on codex');
 });
