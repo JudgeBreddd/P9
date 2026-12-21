@@ -1633,7 +1633,11 @@ export function createDelegate({ chat, allowed, usage }) {
   chat.turnEnded?.((id, turn, solo) => { if (!solo) { endGen.set(id, (endGen.get(id) ?? 0) + 1); turnEnds.set(id, [turnEnds.get(id)?.[1] ?? 0, Date.now()]); } });
   // FIX3 (CI, sprint-pause): whether the parent was running at the end is read at the end, like waited. A parent that was
   // stopped then (after a restart, say) and started within END_HOLD_MS gets no end line steered into its new turn.
+  // A Prime's worker archived (by Prime or the user): its line on Prime's bar is ticked.
+  chat.archived?.((id) => { const prime = chat.info(id)?.parent;
+    if (prime && chat.prime?.(prime) && chat.info(id)?.archived) chat.ledger(prime, (l) => { const w = l.workers[id]; if (w) Object.assign(w, { open: false, status: 'done', at: Date.now() }); }); });
   chat.settled((id, ok, how) => { const lead = chat.laneOf(id); if (lead) return void laneEnded(lead, id);
+    if (chat.prime?.(id)) chat.planBar(id);
     const at = chat.info(id)?.parent, waited = Boolean(at && waiting.has(at + ':' + id)), live = Boolean(at && up(at)), gen = (endGen.get(id) ?? 0) + 1; endGen.set(id, gen);
     // O188 FIX1 (Reviewer): the activity count is read at the end, not after the hold, so a tool the worker starts inside the hold still cancels the wake.
     const acts = chat.acts(id);

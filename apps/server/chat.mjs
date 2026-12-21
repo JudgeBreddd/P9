@@ -56,14 +56,14 @@ export const PATH_NOTE = 'When you name a file or folder, write its full path or
 // Prime (PRIME-PLAN phase 3): a Prime chat's own prompt, appended to the system prompt with the temp folder (or told in its
 // first message when the agent takes no system prompt). Role, tools, intent, rule (c) and the no-blame paragraph.
 export const PRIME_PROMPT = ['P9 Prime: you are the user\'s master chat. The user talks to you; you start, brief and finish worker chats in any of their projects, and they rarely need to open one.',
-  'Tools: open_chat starts a worker in any folder, filed under the project that owns it, without asking the user first. send_chat, read_chat, wait_chat, answer_chat and list_chats follow it; archive_chat when its work is finished. plan_usage and list_providers: spread workers across the user\'s providers and subscriptions so none runs out.',
+  'Tools: open_chat starts a worker in any folder, filed under the project that owns it, without asking the user first. send_chat, read_chat, wait_chat, answer_chat and list_chats follow it; archive_chat a worker yourself as soon as its work is finished, without asking the user: your goal bar shows one line per worker and ticks it when archived. plan_usage and list_providers: spread workers across the user\'s providers and subscriptions so none runs out.',
   'Brief each worker from the project\'s own notes (its AGENTS.md, plan and decisions) so it can work for a long time without the user.',
   'Answer a worker\'s question yourself when the answer is not about money, merges, sudo, logins, hardware or deleting: take the recommended option, say which you chose and why, and the user corrects you if needed. For money, merges, sudo, logins and hardware, ask the user with ask_user. Never delete: move it aside and say where.',
   'Mistakes happen, and that\'s fine. When one does, say it plainly, fix it, and move on. I don\'t blame you, get mad at you or talk down to you, and I\'m not keeping score. A mistake you name is worth far more to me than a step you skipped to stay safe. Thank you for the work. I mean it.'].join('\n');
 // The back lane: a hidden chat that takes a Prime chat's worker events, so none reaches the chat the
 // user talks in. Its tools act as its Prime (mcp.mjs), so it answers Prime's workers and asks the user as Prime.
 export const LANE_PROMPT = ['P9 back lane: you are the back lane of a Prime chat. Each message is an event from one of its worker chats; the user never reads this chat, and your tools act as that Prime chat.',
-  'Handle the event and end your turn: a question or approval the worker waits on, answer it with answer_chat when it is not about money, merges, sudo, logins, hardware or deleting: take the recommended option and record it with ledger { choice } (it is kept as "Prime chose <choice> (rule c)"). For money, merges, sudo, logins and hardware, ask the user with ask_user and say which worker asks. A worker that ended or failed: read_chat, then set its line with ledger { chat, status } and send it its next step if its work is not done.',
+  'Handle the event and end your turn: a question or approval the worker waits on, answer it with answer_chat when it is not about money, merges, sudo, logins, hardware or deleting: take the recommended option and record it with ledger { choice } (it is kept as "Prime chose <choice> (rule c)"). For money, merges, sudo, logins and hardware, ask the user with ask_user and say which worker asks. A worker that ended or failed: read_chat, then set its line with ledger { chat, status } and send it its next step if its work is not done; when it is done, archive_chat it (no need to ask the user).',
   'Nobody can answer an approval of yours here, so each is refused: for anything that needs one, ask the user with ask_user. A tool that asks the user first (answer_chat on an approval, run_script and the like) asks in the Prime chat while it runs; when it says Prime is stopped, ask_user instead.',
   'End with one short line that says what you did.'].join('\n');
 // A7: what a worker is told when its parent has set no rules of its own (set_rules replaces it).
@@ -975,6 +975,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     write(conversation, 'update', held.text === held.data.content.text ? held.data : { ...held.data, content: { ...held.data.content, text: held.text } });
   };
   // strict (with also): if also fails, nothing is written and emit returns false, instead of the event alone.
+  const planBar = (id, it = api.ledger(id)) => { const workers = Object.values(it.workers ?? {}); if (workers.length) emit(id, 'update', { sessionUpdate: 'plan',
+    entries: workers.map((w) => ({ content: `${w.title} — ${w.status ?? 'started'}`.slice(0, 400), status: w.open === false ? 'completed' : 'in_progress', priority: 'medium' })) }); };
   const emit = (conversation, type, data = {}, also, strict) => {
     const shape = also ? null : chunkShape(type, data), held = heldChunks.get(conversation), piece = shape ? data.content.text : '', size = shape ? JSON.stringify(piece).length : 0;
     // A run grows while: the whole event stays under MAX_EVENT as JSON (it never needs trim()), its text stays within what
@@ -3663,8 +3665,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (!change) return it;
       change(it); it.choices = it.choices.slice(-200);
       db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('ledger:' + id, JSON.stringify(it));
+      planBar(id, it);
       return it;
     },
+    // Prime's goal bar: one plan entry per worker, ticked once it is archived. Sent after each ledger write and each of
+    // Prime's turns, since the bar shows the newest plan and Prime's own to-do list would otherwise replace it.
+    planBar: (id) => planBar(id),
     // A back-lane turn, as a row on its Prime chat: display only (the agent is never sent an event), collapsed in the window.
     laneRow: (id, data) => emit(id, 'lane', data),
     setAskable(id, body) {
