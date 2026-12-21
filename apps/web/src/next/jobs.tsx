@@ -49,7 +49,7 @@ export default function Jobs({ store, projects: all, project, close }: { store: 
     setReadErr(!ok); if (ok) setList(r.body.jobs)
   }, [store])
   React.useEffect(() => { void refresh() }, [refresh])
-  const open = (x: Job | "new") => {
+  const edit = (x: Job | "new") => {
     const j = x === "new" ? null : x, a = j?.start.provider ?? first()
     setForm(x); setErr(""); setText(j?.text ?? ""); setProj(j?.start.project ?? project ?? projects[0]?.id ?? "")
     setAt(local(j ? j.nextRun : Date.now() + 3600000)); setEvery(j?.everyMinutes ?? 0); setAgent(a)
@@ -83,7 +83,7 @@ export default function Jobs({ store, projects: all, project, close }: { store: 
         {!form ? (<>
           <div className="flex items-center justify-between">
             <PopoverTitle>Scheduled jobs</PopoverTitle>
-            <Button type="button" size="xs" disabled={!agents.length || !projects.length} onClick={() => open("new")}>Add job</Button>
+            <Button type="button" size="xs" disabled={!agents.length || !projects.length} onClick={() => edit("new")}>Add job</Button>
           </div>
           <p className="text-xs text-muted-foreground">Each run starts a new chat, set up the same way every time, while P9 runs.</p>
           {(!agents.length || !projects.length) && <p className="text-xs text-muted-foreground">{!projects.length ? "Add a project first: each run starts its chat in one." : "No agent can start a chat here."}</p>}
@@ -99,7 +99,7 @@ export default function Jobs({ store, projects: all, project, close }: { store: 
                   {x.last && <span className="truncate text-xs text-muted-foreground" title={x.last}>Last: {x.last.replace(/^\S+ /, "")}</span>}
                 </span>
                 <span className="flex shrink-0 gap-0.5">
-                  <Button type="button" variant="ghost" size="xs" disabled={acting === x.id} onClick={() => open(x)}>Edit</Button>
+                  <Button type="button" variant="ghost" size="xs" disabled={acting === x.id} onClick={() => edit(x)}>Edit</Button>
                   <Button type="button" variant="ghost" size="xs" disabled={acting === x.id} onClick={() => act(x.id, () => store.jobs({ id: x.id, paused: !x.paused }), "Not changed")}>{x.paused ? "Resume" : "Pause"}</Button>
                   <Button type="button" variant="ghost" size="xs" disabled={acting === x.id} onClick={() => act(x.id, () => store.jobs(x.id), "Not removed")}>Remove</Button>
                 </span>
