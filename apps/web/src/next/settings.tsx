@@ -233,11 +233,16 @@ function Delegation({ runners }: { runners: () => Runners }) {
     setBusy(false)
     if (r?.status === 200) { setD(r.body); setNote("") } else setNote(DELEGATION.notSaved)
   }
+  // No Workers per chat (Prime, PRIME-PLAN phase 3): the rows set so far and one empty row to set next, up to 20. A row
+  // left empty is The parent chat's, as every row past the ones saved, so trailing empty rows are not saved.
+  const blank = { agent: "", model: "", effort: "" }
+  const setRows = (ws: Worker[]) => { let n = ws.length; while (n && !ws[n - 1].agent) n -= 1; return ws.slice(0, n) }
+  const shown = d ? (setRows(d.workers).length < 20 ? [...setRows(d.workers), blank] : setRows(d.workers)) : []
   const change = (patch: Partial<Deleg>) => {
-    const next = { ...d!, ...patch }
-    send({ ...next, workers: Array.from({ length: next.max }, (_, i) => next.workers[i] ?? { agent: "", model: "", effort: "" }) })
+    const next = { ...d!, ...patch }, workers = setRows(next.workers)
+    send({ ...next, max: Math.max(1, workers.length), workers })
   }
-  const setWorker = (i: number, w: Partial<Worker>) => change({ workers: d!.workers.map((x, k) => (k === i ? { ...x, ...w } : x)) })
+  const setWorker = (i: number, w: Partial<Worker>) => change({ workers: shown.map((x, k) => (k === i ? { ...x, ...w } : x)) })
   const off = !d || busy
   return (
     <div data-slot="settings-delegation" className="flex flex-col divide-y divide-border">
@@ -246,12 +251,9 @@ function Delegation({ runners }: { runners: () => Runners }) {
       <Row title="Who may start workers" note={DELEGATION.who}>
         <Pick label="Who may start workers" value={d?.start ?? "ask"} choices={DELEGATION.starts as [string, string][]} off={off} change={(start) => change({ start })} />
       </Row>
-      <Row title="Workers per chat" note={DELEGATION.perChat}>
-        <Pick label="Workers per chat" value={String(d?.max ?? 5)} choices={Array.from({ length: 20 }, (_, i) => [String(i + 1), String(i + 1)] as [string, string])} off={off}
-          change={(v) => change({ max: Number(v) })} />
-      </Row>
+      <p className="py-2 text-xs text-muted-foreground">{DELEGATION.rows}</p>
       {!d && <p className="py-2 text-xs text-muted-foreground">Reading from P9…</p>}
-      {d?.workers.map((w, i) => {
+      {shown.map((w, i) => {
         const { a, models, efforts, empty } = runnerChoices({ profiles, lastModels, lastPickers, pickerKind }, w) as { a: string; models: [string, string][]; efforts: [string, string][]; empty: boolean }
         const label = `Worker ${i + 1}`
         return (

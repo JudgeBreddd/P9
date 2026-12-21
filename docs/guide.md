@@ -171,7 +171,7 @@ In **Settings → Delegation**, choose who may start a sprint (a chat and its wo
 - **Ask me first** asks before the first worker of a chat you started, even in Unrestricted mode. Later worker-start requests follow the agent's mode and approval rules.
 - **Agent decides** follows the agent's mode and approval rules without that first question.
 
-Set **Workers per chat** to limit workers not yet stopped, including idle workers, and choose an agent, model and effort for each worker row. A stopped worker frees its row. These rows are defaults, not a fence: P9 tells the agent to request different settings only when you ask, but does not enforce that instruction. A worker starts no wider than its parent and in the same project; new messages are capped at the sender's current mode. Narrowing the parent does not interrupt a worker's running turn. The agent can set sprint rules that P9 includes with messages to workers it started directly; those rules do not change permissions.
+Choose an agent, model and effort for each worker row. Settings shows the rows you have set and one empty row to set next. A chat's first worker runs on Worker 1, the next on Worker 2; a stopped worker frees its row, and a row left empty runs on the parent chat's agent. A chat may have up to 20 workers not yet stopped, including idle workers, 3 levels deep. These rows are defaults, not a fence: P9 tells the agent to request different settings only when you ask, but does not enforce that instruction. A worker starts no wider than its parent and in the same project; new messages are capped at the sender's current mode. Narrowing the parent does not interrupt a worker's running turn. The agent can set sprint rules that P9 includes with messages to workers it started directly; those rules do not change permissions.
 
 **The task on a worker.** A worker can be started with the task as more than its first message: an **item** (a short name for the work), **done means** and **checks** — a list of lines, up to 50. Name any one of the three and all three are needed. The worker's first message then starts with the item, what done means and the checks.
 
@@ -199,7 +199,7 @@ Every answer arrives with a line from P9 that tells the asking agent what an ans
 | After a P9 restart | Chats and history remain; P9 normally sends the sprint's top chat one line about interrupted chats, starting a turn there, but does not resend the interrupted work; repeated restarts suppress the notice | Managed by the agent |
 | Send a follow-up | Open the worker chat and send a message | Managed by the agent |
 | Provider | A worker row can choose an available agent or provider profile; a profile worker and every command it runs can read that profile's key | Managed by the agent |
-| Workers per chat limit | Applies | Does not control agent-managed sub-agents |
+| Worker limit (20 per chat) | Applies | Does not control agent-managed sub-agents |
 
 ### Agent lock
 

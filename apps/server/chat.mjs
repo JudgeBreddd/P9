@@ -3690,8 +3690,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const str = (x) => (typeof x === 'string' && x.length <= 200 ? x : ''), agent = (x) => (x === '' || Object.hasOwn(MODES, x ?? ' ') || /^profile:[\w-]{1,80}$/.test(x ?? '') ? x : '');
       const max = Number.isInteger(v?.max) && v.max >= 1 && v.max <= 20 ? v.max : 5;
       // O226: no setup here; a setup an older window saved is kept in prefs and never read (worker folders run the project's).
+      // Prime (PRIME-PLAN phase 3): no Workers per chat, so every chat has 20 rows (the runaway guard's count); a row the user
+      // never set is The parent chat's. max is only how many rows the user has set (Settings shows those and one empty).
       return { start: ['off', 'ask', 'agent'].includes(v?.start) ? v.start : 'ask', max,
-        workers: Array.from({ length: max }, (_, i) => { const x = Array.isArray(v?.workers) ? v.workers[i] : null, a = agent(x?.agent); return { agent: a, model: a ? str(x?.model) : '', effort: a ? str(x?.effort) : '' }; }) }; },
+        workers: Array.from({ length: 20 }, (_, i) => { const x = Array.isArray(v?.workers) ? v.workers[i] : null, a = agent(x?.agent); return { agent: a, model: a ? str(x?.model) : '', effort: a ? str(x?.effort) : '' }; }) }; },
     // O133 (the Settings defaults kept going back to the agent default): Settings > New chats start in,
     // each agent's Default model and Default effort ('' the agent's own), kept here so a chat an agent opens starts on them
     // too, not only one the window makes. Kept in prefs under 'start-defaults'.
