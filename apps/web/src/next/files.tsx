@@ -3,6 +3,7 @@
 // choice) or as an image. FileTree and FileEditor read only through a Files object, so the phone's Files view (PhoneFiles,
 // over this origin's /files routes) uses them too. Loaded on first open.
 import * as React from "react"
+import { oldFileDraft } from "./kept-drafts.mjs"
 import { ChevronDownIcon, ChevronRightIcon, FilePlusIcon, FileTextIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, MoreHorizontalIcon, PencilIcon, Trash2Icon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -297,13 +298,15 @@ function takeKept(): string | null {
   let kept: { drafts?: unknown; shown?: unknown } | null = null
   try { kept = JSON.parse(localStorage.getItem(KEPT) ?? "null") } catch {}
   localStorage.removeItem(KEPT)
-  // The 0.1.8 phone page kept its one open file as p9-file-draft ({path, root, hash, content, text}): it comes in once,
-  // as this list's one draft, over the version it was read as, so Save still refuses a file changed on disk meanwhile.
+  // The 0.1.8 phone page kept its one open file as p9-file-draft ({path, root, place, hash, content, text}): a workspace
+  // file comes in once, as this list's one draft, over the version it was read as, so Save still refuses a file changed
+  // on disk meanwhile.
+  // ponytail: one from a Mission note (root) or an outside folder (place) stays in storage, unread: /next keys neither.
   try {
-    const old = JSON.parse(localStorage.getItem("p9-file-draft") ?? "null")
-    localStorage.removeItem("p9-file-draft")
-    if (typeof old?.path === "string" && typeof old.hash === "string" && typeof old.text === "string") {
-      const key = (typeof old.root === "string" ? old.root : "") + "\0" + old.path
+    const old = oldFileDraft()
+    if (old) {
+      localStorage.removeItem("p9-file-draft")
+      const key = "\0" + old.path
       kept = { drafts: [...(Array.isArray(kept?.drafts) ? kept.drafts : []), [key, { text: old.text, saved: typeof old.content === "string" ? old.content : "", hash: old.hash }]], shown: kept?.shown ?? key }
     }
   } catch {}

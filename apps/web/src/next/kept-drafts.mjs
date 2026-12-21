@@ -61,16 +61,16 @@ export async function readKept() {
     out[id] = d;
     if (sig) last.set(id, { words: sig.words, files: sig.files });
   }
-  // The 0.1.8 phone page kept one chat's unsent words as p9-draft ({id, text}). It comes in once: written here as
-  // this chat's box before the old key goes, so a page killed in between reads it again. A box /next already holds for
-  // that chat is newer (typed after the update) and wins.
+  // The 0.1.8 phone page kept one chat's unsent words as p9-draft ({id, text}). It comes in once, as this chat's box. A
+  // box /next already holds for that chat is newer (typed after the update) and wins. The old key goes even when the box
+  // store refused the write: from here the box owns the words, and a key left behind would bring them back after a send.
   // ponytail: 0.1.8's p9-mission-draft and its IndexedDB p9-attached photos are not brought in (Mission and attaching moved).
   let old = null;
   try { old = JSON.parse(localStorage.getItem('p9-draft') ?? 'null'); } catch { /* unreadable: dropped below */ }
   if (old !== null) {
     const ok = typeof old?.id === 'string' && typeof old.text === 'string' && old.text.trim() && !(old.id in out) && !(old.id in all);
-    if (!ok || await store(STORE, 'readwrite', (s) => s.put({ text: old.text, chips: [] }, old.id))) try { localStorage.removeItem('p9-draft'); } catch { /* kept for next load */ }
-    if (ok) { out[old.id] = { text: old.text }; last.set(old.id, { words: sigOf(out[old.id]).words, files: null }); }
+    if (ok) { await store(STORE, 'readwrite', (s) => s.put({ text: old.text, chips: [] }, old.id)); out[old.id] = { text: old.text }; last.set(old.id, { words: sigOf(out[old.id]).words, files: null }); }
+    try { localStorage.removeItem('p9-draft'); } catch { /* storage refused: read again next load, where the box wins */ }
   }
   // A mark whose box storage no longer holds is spent: the delete landed but the page died before clearing it. Left,
   // it would drop a later unsent box with the same words.
@@ -108,4 +108,12 @@ export function writeKept(drafts) {
     if (files) writes.push(store(FILES, 'readwrite', (f) => (sig.files ? f.put(strip(sig.files), id) : f.delete(id))));
   }
   return Promise.all(writes);
+}
+
+// The 0.1.8 phone page's kept workspace file (p9-file-draft), or null: one from a Mission note (root) or an outside folder
+// (place) is not one /next can open, so it reads as none. The phone opens on Files for it and Files takes it in.
+export function oldFileDraft() {
+  let old = null;
+  try { old = JSON.parse(localStorage.getItem('p9-file-draft') ?? 'null'); } catch { return null; }
+  return typeof old?.path === 'string' && typeof old.hash === 'string' && typeof old.text === 'string' && old.root == null && old.place == null ? old : null;
 }

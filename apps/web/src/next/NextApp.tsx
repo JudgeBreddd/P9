@@ -146,7 +146,7 @@ import { ChatSearch, type SearchHit } from "./chat-search"
 import { Box, MAINTAIN, SettingsWindow, focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings"
 import { MAINTENANCE } from "../maintenance.mjs"
 import { tellMode } from "./session-mode"
-import { readKept, writeKept } from "./kept-drafts.mjs"
+import { oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
 const ChatPet = lazy(() => import("./pets"))
 import { SetupHost, firstStart, openSetup, setupStore } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
@@ -797,7 +797,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const [openFolders, setOpenFolders] = React.useState<Record<string, boolean>>({ apps: true, scripts: false })
   // Footer pages: Settings, Usage, Terminal and Split view open in the reading column; real pages wire in Part 2.
   // A phone back from a sign-in with drafts kept opens on Files, where they come back (files.tsx KEPT; not imported, files.tsx loads on first use).
-  const [page, setPage] = React.useState<FooterPage | null>(() => (isPhone && (localStorage.getItem("p9-next-file-drafts") || localStorage.getItem("p9-file-draft")) ? "files" : null))
+  const [page, setPage] = React.useState<FooterPage | null>(() => (isPhone && (localStorage.getItem("p9-next-file-drafts") || oldFileDraft()) ? "files" : null))
   // The desktop terminal, as the old screen's: each focus remembers whether it shows it, and Chat and Bento float it
   // until it is docked (Dev docks it only). A browser has no terminal, so its footer Terminal stays the page that says so.
   const termHere = !isPhone && !pane && !!(window as { p9?: { terminalOpen?: unknown } }).p9?.terminalOpen
