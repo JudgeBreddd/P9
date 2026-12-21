@@ -1588,6 +1588,8 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
       if (action === 'schedules' && window.schedFail) return { status: 503, body: { error: 'daemon-unavailable' } };
       if (action === 'schedules') return { status: 200, body: { schedules: SCHEDS } };
       if (action === 'saveSchedule' || action === 'removeSchedule') return { status: 200, body: {} };
+      if (action === 'jobs') return { status: 200, body: { jobs: window.JOBS || [] } };
+      if (action === 'saveJob' || action === 'removeJob') return { status: 200, body: {} };
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY, SCHEDS });
@@ -1665,6 +1667,32 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
   await dlg.waitFor({ state: 'detached' });
   assert.equal(agentId, 'Claude', 'the agent does not start on the one New chat would pick');
   assert.deepEqual((await calls('saveSchedule')).at(-1), { id: A, schedule: { text: 'Nightly check', start: { provider: 'claude', mode: modeName }, every: 60 } });
+  // The sidebar's Scheduled jobs: the clock in its foot opens the popover; Add job sets the project, time, repeat, agent and
+  // permissions, and saves them all with the job.
+  await page.locator('[data-slot="sidebar-footer-jobs"]').click();
+  const jobs = page.locator('[data-slot="jobs"]');
+  await jobs.getByText('No jobs yet.').waitFor();
+  await jobs.getByRole('button', { name: 'Add job' }).click();
+  await jobs.locator('textarea[name="text"]').fill('Morning digest');
+  await jobs.getByRole('button', { name: 'Every day' }).click();
+  await jobs.getByRole('button', { name: 'Permissions' }).click();
+  await page.getByRole('menuitemradio', { name: 'Free' }).click();
+  await jobs.getByRole('note').waitFor();
+  assert.equal(await jobs.count(), 1, 'picking from a menu closed the popover');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT jobs-form ' + (await page.screenshot()).toString('base64'));
+  await jobs.getByRole('button', { name: 'Add', exact: true }).click();
+  await jobs.getByText('No jobs yet.').waitFor();
+  const job = (await calls('saveJob')).at(-1).job;
+  assert.deepEqual([job.text, job.every, job.start], ['Morning digest', 1440, { provider: 'claude', project: 'p1', mode: 'Free' }], JSON.stringify(job));
+  assert.ok(Date.parse(job.at) > Date.now(), job.at);
+  await page.evaluate(() => { window.JOBS = [{ id: 'j1', text: 'Morning digest', paused: false, nextRun: new Date(Date.now() + 3600000).toISOString(), everyMinutes: 1440, start: { provider: 'claude', project: 'p1', mode: 'Free' } }]; });
+  await page.locator('[data-slot="sidebar-footer-jobs"]').click();
+  await jobs.waitFor({ state: 'detached' });
+  await page.locator('[data-slot="sidebar-footer-jobs"]').click();
+  await jobs.locator('[data-slot="job-row"]').getByText(/every day · next .* · P9 · Event Horizon · Claude · Free/).waitFor();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT jobs-list ' + (await page.screenshot()).toString('base64'));
+  await page.keyboard.press('Escape');
+  await jobs.waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
   await dlg.locator('[data-slot="schedule-row"]').nth(1).waitFor();

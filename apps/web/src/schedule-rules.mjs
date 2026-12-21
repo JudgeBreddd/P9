@@ -21,3 +21,15 @@ export function schedBody({ x, text, repeat, every, at, start = null }) {
   if (no) return { no };
   return { schedule: { ...(x && { id: x.id }), text, ...((start || x?.start) && { start }), ...(repeat ? { every: n, ...(x && !was && { at: new Date(Date.now() + n * 60000).toISOString() }) } : { at: t.toISOString(), ...(x && was && { every: null }) }) } };
 }
+// The sidebar's Scheduled jobs (next/jobs.tsx): the repeats offered, and the form's check and the body it saves.
+// at: the datetime-local first run; every: minutes, 0 for once; start: the new chat's agent, model, effort, mode and project.
+// ponytail: every day is 1440 minutes, so a daylight-saving change moves its hour; a calendar repeat would need a cron field.
+export const REPEATS = [[0, 'Once'], [60, 'Every hour'], [1440, 'Every day'], [10080, 'Every week']];
+/** @param {{ x: any, text: string, at: string, every: number, start: Record<string, string> }} a */
+export function jobBody({ x, text, at, every, start }) {
+  text = text.trim(); const t = new Date(at);
+  const no = !text ? 'Write the prompt it sends.' : !start.project ? 'Pick a project.' : !at || !(t > Date.now()) ? 'Pick a time still to come.' : null;
+  if (no) return { no };
+  const st = Object.fromEntries(Object.entries(start).filter(([, v]) => v));
+  return { job: { ...(x && { id: x.id }), text, at: t.toISOString(), ...(every ? { every } : x && { every: null }), start: st } };
+}

@@ -10,7 +10,8 @@ const MINUTE = 60_000, CHECK_MS = 60_000, AGAIN_MS = 10_000; // the timer is arm
 export function createSchedules({ db, fire, wait = () => false, now = () => Date.now() }) {
   db.exec(`CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, owner TEXT NOT NULL, chat TEXT NOT NULL, text TEXT NOT NULL,
     every INTEGER, next INTEGER NOT NULL, paused INTEGER NOT NULL DEFAULT 0, last TEXT, start TEXT) STRICT`);
-  // start: the new chat each run makes ({ provider, mode? } as JSON; delegate.mjs checks it), else null: sent into chat.
+  // start: the new chat each run makes ({ provider, mode?, and for a job model?, effort?, project? } as JSON; delegate.mjs
+  // checks it), else null: sent into chat. A job has no chat ('').
   if (!db.prepare('PRAGMA table_info(schedules)').all().some((c) => c.name === 'start')) db.exec('ALTER TABLE schedules ADD COLUMN start TEXT');
   let timer = null, firing = false;
   const shown = (row) => ({ id: row.id, chat: row.chat, text: row.text, ...(row.every ? { everyMinutes: row.every } : { once: true }),

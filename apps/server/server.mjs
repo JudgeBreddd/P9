@@ -821,6 +821,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/schedules', (c) => planned(c, mcp.ownerSchedules.list(c.req.param('id'))));
   api.post('/chat/:id/schedules', async (c) => planned(c, mcp.ownerSchedules.save(c.req.param('id'), await json(c).catch(() => null))));
   api.delete('/chat/:id/schedules/:sid', (c) => planned(c, mcp.ownerSchedules.remove(c.req.param('id'), c.req.param('sid'), c.req.query('by'))));
+  // The sidebar's Scheduled jobs (delegate.mjs jobs), set in no chat; the phone the same.
+  api.get('/jobs', (c) => planned(c, mcp.jobs.list()));
+  api.post('/jobs', async (c) => planned(c, mcp.jobs.save(await json(c).catch(() => null))));
+  api.delete('/jobs/:sid', (c) => planned(c, mcp.jobs.remove(c.req.param('sid'))));
   // Asks (asks.mjs): the open questions agents put to the user, answered or dismissed here and delivered to the chat that
   // asked. The phone answers and turns Asks on or off as the desktop does.
   const asked = (c, r) => (mcp.ownerAsks ? planned(c, r) : c.json({ error: 'asks-unavailable' }, 503));

@@ -152,6 +152,7 @@ import { SetupHost, firstStart, openSetup, setupStore } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = lazy(() => import("./macro-form"))
 const ScheduleDialog = lazy(() => import("./schedule"))
+const Jobs = lazy(() => import("./jobs"))
 const ScheduledSection = lazy(() => import("./schedule").then((m) => ({ default: m.ScheduledSection })))
 const SprintScripts = lazy(() => import("./sprint-scripts"))
 const SprintPage = lazy(() => import("./sprint-page"))
@@ -644,7 +645,7 @@ function useMediaQuery(query: string): boolean {
 
 // Settings is its own window (settings.tsx); Files and Bento are the phone's tabs, and a phone's Terminal is its real one.
 // Split view is not a page: it opens a second chat beside the first.
-type FooterPage = Exclude<SidebarFooterAction, "settings" | "updates" | "split"> | "files" | "bento"
+type FooterPage = Exclude<SidebarFooterAction, "settings" | "updates" | "split" | "jobs"> | "files" | "bento"
 // A Mission focus left from before shows Bento, and keeps Bento's terminal.
 const termFocus = (f: string) => (f === "mission" ? "bento" : f)
 const PAGE_COPY: Record<Exclude<FooterPage, "usage" | "files" | "bento">, { title: string; body: string }> = { // usage: usage-page.tsx, files: files.tsx
@@ -1092,6 +1093,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const [macroOut, setMacroOut] = React.useState<import("./macro-form").MacroOut | null>(null)
   // The schedule dialog for a live chat, started from the box's text (the old card's Schedule a prompt…).
   const [sched, setSched] = React.useState<{ id: string; start: string; editing?: string } | null>(null)
+  // The sidebar's Scheduled jobs popover, on the foot button that opened it.
+  const [jobsAt, setJobsAt] = React.useState<Element | null>(null)
   const [schedStamp, setSchedStamp] = React.useState(0) // the card's Scheduled list reads again when the dialog closes
   const openMacro = (id: string | null) => {
     const project = (store as any).macroProject?.()
@@ -2470,6 +2473,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             onClick={() => { setSettingsOpen(true); setMobileDrawer(null) }} className="text-muted-foreground">
             <SettingsIcon />Settings
           </Button>
+          <Button type="button" variant="ghost" size="sm" data-slot="sidebar-footer-jobs" aria-pressed={!!jobsAt}
+            onClick={(e) => setJobsAt(jobsAt ? null : e.currentTarget)} className="text-muted-foreground">Scheduled jobs</Button>
         </div>
       ) : <SidebarFooter
         update={update}
@@ -2478,6 +2483,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
           if (action === "settings") setSettingsOpen(true)
           else if (action === "updates") { setSettingsAt({ page: "General", id: "updates" }); setSettingsOpen(true) }
           else if (action === "split") toggleSplit()
+          else if (action === "jobs") setJobsAt((now) => now ? null : document.querySelector('[data-slot="sidebar-footer-jobs"]'))
           else if (action === "terminal" && termHere) toggleTerm()
           else { setPage((cur) => (cur === action ? null : action)); if (page !== action) showChat() }
           setMobileDrawer(null)
@@ -3814,6 +3820,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setPage(null); setProjectPage(null) }} />
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
+        {jobsAt && <React.Suspense fallback={null}><Jobs anchor={jobsAt} calls={store as any} project={activeChat?.projectId ?? undefined} close={() => setJobsAt(null)}
+          projects={(snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived)} /></React.Suspense>}
         <SettingsWindow skills={skillsApi} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={runners}

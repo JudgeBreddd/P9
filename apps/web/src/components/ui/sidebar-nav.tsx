@@ -3,6 +3,7 @@ import {
   BotIcon,
   PinIcon,
   ChartNoAxesColumnIcon,
+  CalendarClockIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   CircleArrowUpIcon,
@@ -276,13 +277,14 @@ export function SidebarNav({
   )
 }
 
-/* Quiet single-row icon footer: Usage, Terminal, Split view, Settings. */
-export type SidebarFooterAction = "usage" | "terminal" | "split" | "updates" | "settings"
+/* Quiet single-row icon footer: Usage, Terminal, Split view, Scheduled jobs, Updates, Settings. */
+export type SidebarFooterAction = "usage" | "terminal" | "split" | "jobs" | "updates" | "settings"
 
 const FOOTER_ITEMS: { id: SidebarFooterAction; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "usage", label: "Usage", Icon: ChartNoAxesColumnIcon },
   { id: "terminal", label: "Terminal", Icon: TerminalIcon },
   { id: "split", label: "Split view", Icon: Columns2Icon },
+  { id: "jobs", label: "Scheduled jobs", Icon: CalendarClockIcon },
   { id: "updates", label: "Updates", Icon: CircleArrowUpIcon },
   { id: "settings", label: "Settings", Icon: SettingsIcon },
 ]
