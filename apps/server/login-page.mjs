@@ -38,6 +38,8 @@ function done(result) {
   const chat = /^#chat=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(location.hash) ? location.hash : '';
   location.replace('/next/' + chat);
 }
+// Clear any cached phone snapshot whenever the login page loads (session expired, revoked, or locked).
+try { localStorage.removeItem('p9-phone-cache-v1'); } catch {}
 // P2: the phone app sent us here because its session ended; say so, and that nothing typed was lost.
 if (sessionStorage.getItem('p9-ended')) status('Your sign-in ended. Log in again: what you typed is kept.');
 document.getElementById('login').onclick = async () => {

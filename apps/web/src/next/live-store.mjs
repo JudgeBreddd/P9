@@ -16,6 +16,9 @@ import { ownPrompts } from './prompt-recall.mjs';
 import { isReport, openReport, reportKey, SHUT } from '../pinned.mjs';
 import { fillAgents, sentMode, startMode, NO_MOVE, LOOSEST } from '../security.mjs';
 import { lastModels, lastPickers, listState, listsAt, listDef, listMark, takeLists, newLists, pickerKind } from '../model-lists.mjs';
+import { readPhoneCache, writePhoneCache } from './phone-cache.mjs';
+const PHONE_TAIL = 30;
+const isRemotePhone = () => !globalThis.window?.p9?.chat && !!globalThis.document?.querySelector?.('meta[name="p9-remote"]');
 
 // Names until GET /agents answers; loadAgents adds every catalog agent's short name.
 const NAMES = { claude: 'Claude', codex: 'Codex' };
@@ -51,6 +54,7 @@ const stepStatus = s => s === 'completed' || s === 'ended' ? 'done' : s === 'fai
 const SETTLES = ['turn-end', 'moving', 'exited', 'stopped', 'interrupted'];
 const endTools = (s) => { for (const e of s.events) if (e.t === 'tool' && e.status !== 'completed' && e.status !== 'failed') e.status = 'ended'; };
 export const apply = (s, ev, into, on) => { const d = ev.data;
+  if (ev.type === 'user' && s.events?.length) { const i = s.events.findIndex(x => x.opt != null && x.text === (d?.text ?? '')); if (i >= 0) s.events.splice(i, 1); }
   if (ev.type !== 'ask') { const r = applyEvent(s, ev, into, on); if (SETTLES.includes(ev.type) || (ev.type === 'error' && d?.ends)) { endTools(s); s.endSeen = true; } return r; }
   if (raises(ev.type, d)) s.raised = Math.max(s.raised || 0, ev.at);
   if (d?.chat === s.id && typeof d.id === 'string') { const e = s.events.find(x => x.t === 'userAsk' && x.ask.id === d.id); if (e) e.ask = d; else s.events.push({ t: 'userAsk', ask: d, at: ev.at }); } };
@@ -200,6 +204,16 @@ const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Upda
 // usage: the plan windows' read (window.p9.usage) for the card (live-card.mjs). pickFolder: the window's folder picker.
 export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCap = globalThis.window?.p9?.sendCap || 600000, preload = globalThis.window?.p9?.agents, usage = globalThis.window?.p9?.usage, pickFolder = globalThis.window?.p9?.pickFolder) {
   const chats = new Map(), listeners = new Set();
+  const cachedTails = new Map();
+  let cachedConvs = null, cacheTimer = null, prefetching = false, userPicked = false;
+  const saveCache = () => {
+    if (!isRemotePhone() || stopped) return;
+    if (cacheTimer) return;
+    cacheTimer = setTimeout(() => {
+      cacheTimer = null;
+      if (!stopped && cachedConvs) writePhoneCache({ active, conversations: cachedConvs, tails: Object.fromEntries(cachedTails) });
+    }, 250);
+  };
   // Kept by chat ID, not on the chat, since a read replaces the chat's object: sends on their way (Sending…), the last
   // send's promise (a chat's sends go one at a time, in order, as the old screen sends them), the last refusal, the asks
   // answered, and the words of an answer that failed (cleared when its retry goes through).
@@ -319,7 +333,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Picked for you: the chat last written in that is not archived, else any; a pin does not open it first.
   const pick = () => { const o = order().sort((a, b) => saidAt(b) - saidAt(a)); return o.find(s => !s.archived)?.id ?? o[0]?.id ?? null; };
   // emit may open a linked chat instead (want); then that one's history is read, not this one's.
-  const show = id => { const was = active; active = id; newSay = null; if (chats.get(id)) chats.get(id).quiet = false; if (was !== id) drop(was); emit(); if (id && active === id) load(chats.get(id)); };
+  const show = id => { const was = active; active = id; newSay = null; if (chats.get(id)) chats.get(id).quiet = false; if (was !== id) { drop(was); saveCache(); } emit(); if (id && active === id) load(chats.get(id)); };
   // A chat left on no pane, grown past one page (Show earlier, or a long run while open), keeps only what an unopened one
   // would: its newest TAIL boxes and its open asks; it is read again when opened. One page or less stays loaded, so
   // switching between two chats does not read each again.
@@ -339,7 +353,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // so a reload or a restored tab opens what you picked, not the link again.
   const dropLink = () => { want = null; if (linked()) try { history.replaceState(history.state, '', location.pathname + location.search); } catch {} };
   // A chat you choose (a pick, a search result, a notice, New chat).
-  const openChat = id => { dropLink(); show(id); };
+  const openChat = id => { if (!ready) userPicked = true; dropLink(); show(id); };
   const onHash = () => { want = linked(); emit(); };
   globalThis.addEventListener?.('hashchange', onHash);
   // The unseen marks, under the old screen's key so either screen keeps what the other set: done, a turn ended with the chat
@@ -709,15 +723,28 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // A chat's newest TAIL events up to the live cursor, then what came in while they loaded, on a fresh copy that keeps
   // the list's fields (title, named, pin, archive, project, the asks and run it said were open; its history and the
   // events after it update them). more: the daemon left older events out (tailed). A failed read keeps trying and says why.
-  const load = async (s, until = cursor, buf = []) => {
-    if (!s || s.reading || s.loaded) return;
+  const prefetchRecent = async () => {
+    if (!isRemotePhone() || prefetching || stopped) return;
+    prefetching = true;
+    try {
+      const top = order().filter(c => !c.archived && c.id !== active && (!c.loaded || c.stale) && !c.reading).slice(0, 2);
+      for (const c of top) {
+        if (stopped || chats.get(c.id) !== c || (c.loaded && !c.stale) || c.reading) continue;
+        await load(c, cursor, [], true);
+      }
+    } finally { prefetching = false; }
+  };
+  const load = async (s, until = cursor, buf = [], bg = false) => {
+    if (!s || s.reading || (s.loaded && !s.stale)) return;
     s.reading = true; s.buf = buf;
+    const pageTail = isRemotePhone() ? PHONE_TAIL : TAIL;
     let r;
     for (;;) {
-      r = await call('events', { after: 0, only: [s.id], until, tail: TAIL });
+      r = await call('events', { after: 0, only: [s.id], until, tail: pageTail });
       if (chats.get(s.id) !== s || stopped) return;
       if (r?.status === 200 && Array.isArray(r.body?.events)) break;
       if (r?.status === 400) { r = null; break; } // the old screen's rule: a refused ID leaves the chat empty, not stuck
+      if (bg) { s.reading = false; return; }
       if (s.loadError !== why(r)) { s.loadError = why(r); emit(); }
       await pause(2000);
       if (chats.get(s.id) !== s || stopped) return;
@@ -725,20 +752,29 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A move that landed during this read brought its whole history through the buffer, past the page: read again through
     // moved-in, keeping only what came after it.
     const mv = s.buf.findLast(e => e.type === 'moved-in');
-    if (mv) { s.reading = false; return load(s, mv.cursor, s.buf.slice(s.buf.indexOf(mv) + 1)); }
-    const was = picks(s), f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true, endSeen: false };
+    if (mv) { s.reading = false; return load(s, mv.cursor, s.buf.slice(s.buf.indexOf(mv) + 1), bg); }
+    const was = picks(s), opts = s.events.filter(e => e.opt != null);
+    const f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true, stale: false, endSeen: false };
     tailed(f, r?.body ?? { events: [] });
     for (const ev of r?.body.events ?? []) try { apply(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
     if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
     f.tasks = s.tasks; // likewise the list's count of background tasks: the tail's last one may be from a process now gone
     f.taskList = s.taskList;
     for (const ev of s.buf) try { apply(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
+    for (const o of opts) if (!f.events.some(e => e.t === 'user' && e.text === o.text)) f.events.push(o);
     settle(f, was);
     if (chats.get(s.id) === s) chats.set(s.id, f);
+    if (isRemotePhone() && r?.body?.events) {
+      cachedTails.delete(s.id);
+      cachedTails.set(s.id, { events: r.body.events.slice(-40), more: r.body.more?.[s.id] });
+      while (cachedTails.size > 5) cachedTails.delete(cachedTails.keys().next().value);
+      saveCache();
+    }
     // An open edit whose message left in events this read skipped is settled here; one still waiting meets its newest words.
     // A save in flight is settled by its answer instead.
     for (const e of [...edits.values()]) if (e.chat === s.id) { const h = f.held.find(h => h.id === e.held); if (h) editSeen(e, { id: h.id, text: h.text }); else if (e.saving == null) editGone(e, false); }
     emit();
+    if (!bg && s.id === active && isRemotePhone()) setTimeout(prefetchRecent, 50);
   };
   // Show earlier (the old screen's, chat-events.mjs): the TAIL events before the oldest one loaded go in front of what is
   // drawn. A failed read keeps the transcript and the button and says why; a reload meanwhile drops the page.
@@ -879,8 +915,18 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The head cursor first, then the list: any event after the head applies on top of the list's chats (the old jump's order).
   // Every chat goes back to a stub; the shown one reads its newest events again (show). False (and why) when a read failed.
   const readNow = async () => {
-    const head = await call('events', { after: 0, only: [], tail: TAIL }), l = await call('list', {});
-    if (stopped) return true;
+    const pageTail = isRemotePhone() ? PHONE_TAIL : TAIL;
+    let head, l;
+    if (isRemotePhone()) {
+      l = await call('list', {});
+      if (stopped) return true;
+      if (l?.status === 200 && Number.isSafeInteger(l.body?.cursor)) head = { status: 200, body: { cursor: l.body.cursor, memory: l.body.memory } };
+      else { head = await call('events', { after: 0, only: [], tail: pageTail }); l = await call('list', {}); if (stopped) return true; }
+    } else {
+      head = await call('events', { after: 0, only: [], tail: pageTail });
+      l = await call('list', {});
+      if (stopped) return true;
+    }
     if (head?.status !== 200 || l?.status !== 200) { error = why(head?.status === 200 ? l : head); emit(); return false; }
     era++; cursor = head.body.cursor; memory = head.body.memory?.txt ?? null;
     // The picks made for the next message are the user's, not the daemon's: a rebuilt chat keeps them.
@@ -888,8 +934,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     for (const c of l.body.conversations ?? []) {
       const o = was.get(c.id), s = stubOf(c);
       if (o) for (const k of ['modelPick', 'pick', 'modePick']) if (o[k] !== undefined) s[k] = o[k];
+      // Keep cached/loaded events on screen while the fresh tail loads in the background so reopening never flashes blank.
+      if (o?.loaded && isRemotePhone()) Object.assign(s, { events: o.events, held: o.held ?? [], more: o.more, early: o.early, loaded: true, stale: true });
       chats.set(c.id, s);
     }
+    cachedConvs = l.body.conversations ?? [];
+    saveCache();
     readLists(l.body.lists);
     // The open Asks, once here and after each catch-up, not waited on; their changes come as 'ask' events (no polling),
     // and one that came while the list was read is newer than the list. A daemon without Asks answers 404: none.
@@ -916,11 +966,32 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (await readNow() && !stopped) { error = null; card.refresh(); loadProjects(); readArchived(); show(chats.has(active) ? active : pick()); }
   })().finally(() => { catching = null; });
   const run = async () => {
+    // Hydrate phone cache immediately so reopening on a slow cellular link paints in milliseconds while fresh data syncs.
+    if (isRemotePhone()) {
+      const cached = readPhoneCache();
+      if (cached?.conversations?.length) {
+        for (const c of cached.conversations) {
+          const s = stubOf(c), t = cached.tails?.[c.id];
+          if (t?.events?.length) {
+            for (const ev of t.events) try { apply(s, ev, null, { lists: newLists, commands: on.commands }); } catch {}
+            s.loaded = true; s.stale = true; s.more = t.more;
+            cachedTails.set(c.id, t);
+          }
+          chats.set(c.id, s);
+        }
+        cachedConvs = cached.conversations;
+        const pick0 = pick();
+        if (pick0) active = pick0;
+        emit();
+      }
+      loadProjects(); loadAgents(); loadProfiles();
+    }
     while (!(await readNow())) await pause(2000);
     if (stopped) return;
     error = null; if (!ready) setTimeout(drainAll); ready = true;
-    loadProjects(); loadAgents(); loadProfiles(); readArchived();
-    show(pick()); flushNew();
+    if (!isRemotePhone()) { loadProjects(); loadAgents(); loadProfiles(); }
+    readArchived();
+    show(userPicked && chats.has(active) ? active : pick()); flushNew();
     // The live poll: a failed one says so above the chat (what is drawn stays) until one goes through.
     while (!stopped) {
       // The daemon holds it up to 8 s: one with no answer after 20 (a link a phone's sleep cut) is dropped and asked again, and
@@ -999,6 +1070,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
     // What the latest send carried, once accepted, is what every later message runs after: only that record ends picks (s.taken).
     const no = sendNo.set(id, (sendNo.get(id) ?? 0) + 1).get(id); s.taken = null;
+    const optimistic = !files.length && !macro && !when && !s.pending && !s.held?.length && text.trim();
+    if (optimistic) s.events.push({ t: 'user', text, at: Date.now(), opt: no });
     s.earlierError = null; s.swapNote = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
     // cargo: files or a keep, which go back with the message's text if the daemon hands it back.
     const cargo = files.length || keep !== undefined;
@@ -1011,6 +1084,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const { r, start } = await body().then(b => b.failed ? { r: b.failed, start: Date.now() } : liveCall(chat, 'prompt', b, sendCap)).catch(() => ({ r: {}, start: Date.now() }));
       code = r.body?.error;
       if (code === 'handed-off') handed.add(id); else if (r.status === 200 || r.status === 202) { handed.delete(id); taking.delete(id); }
+      if (r.status === 202 && r.body?.held) {
+        const cur = chats.get(id);
+        if (optimistic && cur) cur.events = cur.events.filter(e => e.opt !== no);
+      }
       if (r.status === 202 && r.body?.held && taken.get(r.body.held) === undefined) { if (!ours.has(id)) ours.set(id, new Set()); ours.get(id).add(r.body.held); }
       if (r.status === 202 && cargo && r.body?.held) { const h = r.body.held, was = taken.get(h), p = parked.get(h); taken.delete(h); if (p) { p.files = files; p.keep = keep; flush(id, false); } else if (was && !stopped) back(id, '', files); else if (was === undefined) carry.set(h, { files, keep }); }
       return r.status === 200 || r.status === 202 ? null : chatFailed('prompt', r.body, Date.now() - start, macro) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}).${macro ? '' : ' It is back in the box.'}`;
@@ -1023,6 +1100,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (cargo && !filing.set(id, filing.get(id) - 1).get(id)) flush(id, true);
       if (how === 'idle' && why) { if (!stopped) emit(); return code || 'outcome-unknown'; }
       if (why) {
+        const cur = chats.get(id);
+        if (optimistic && cur) cur.events = cur.events.filter(e => e.opt !== no);
         refused.set(id, why); failedAnswer.delete(id);
         const put = () => back(id, text, files, keep);
         if (!stopped && !macro) if (code === 'turn-stopping' && ours.get(id)?.size) { const l = later.get(id) ?? { backs: [], t: setTimeout(() => { ours.delete(id); behind(id, true); }, STOP_WAIT) }; l.backs.push(put); later.set(id, l); } else put();

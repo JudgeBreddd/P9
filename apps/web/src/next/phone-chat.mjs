@@ -3,6 +3,7 @@
 // and refuses a phone the desktop-only routes itself. Answers { status, body }, as the window's bridge does (liveCall).
 import { chatRoutes, NEXT_ACTIONS, uuid } from '../../../desktop/chat-routes.mjs';
 import { csrfToken } from '../csrf.mjs';
+import { clearPhoneCache } from './phone-cache.mjs';
 
 const refused = { status: 400, body: { error: 'request-refused' } };
 // Reads the live store makes on its own that the daemon refuses every phone (server.mjs: no /profiles on the phone's
@@ -19,8 +20,8 @@ export const shownChat = /** @type {{ id: string | null }} */ ({ id: null });
 export function toLogin() {
   const chat = shownChat.id;
   return Promise.allSettled([...beforeLogin].map((keep) => { try { return keep(); } catch {} })).then(() => {
-    // The login page says the sign-in ended (p9-ended), and the token kept for a reopened app goes with the session (csrf.mjs).
-    try { sessionStorage.setItem('p9-ended', '1'); localStorage.removeItem('p9-csrf'); } catch {}
+    // The login page says the sign-in ended (p9-ended), and the token and local phone cache go with the session.
+    try { sessionStorage.setItem('p9-ended', '1'); localStorage.removeItem('p9-csrf'); clearPhoneCache(); } catch {}
     location.replace('/login' + (/^[0-9a-f-]{36}$/i.test(chat ?? '') ? '#chat=' + chat : ''));
   });
 }
@@ -44,6 +45,7 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
   }
   // Left on the next task: the caller gets the 401 first, so a refused send is back in its box before the boxes are kept.
   if (response.status === 401) setTimeout(leave);
+  if (response.status === 423) clearPhoneCache();
   return { status: response.status, body: answer };
 }
 
