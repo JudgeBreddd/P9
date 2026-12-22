@@ -55,12 +55,19 @@ test('GitHub references in chat open a view with the status, checks, comments an
   for (const width of [1440, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     const reply = 'Review #13. Keep `#14` as code. [The old PR #15](https://github.com/example/shop/pull/15).';
-    const history = HISTORY.map(e => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: reply } } } : e);
+    const history = HISTORY.map(e => {
+      if (e.cursor === 1) return { ...e, data: { text: 'Start with #12 and keep `#16` as code.' } };
+      return e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: reply } } } : e;
+    });
     await page.addInitScript(({ LIST, history }) => {
       window.p9 = { chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }] } };
         if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        if (action === 'githubReference' && body.number === 12) return { status: 200, body: {
+          repo: 'example/shop', number: 12, kind: 'issue', url: 'https://github.com/example/shop/issues/12',
+          title: 'Track card checkout', state: 'OPEN', body: 'A checkout issue.', comments: [],
+        } };
         if (action === 'githubReference' && body.number === 13) return { status: 200, body: body.diff ? { diff: 'diff --git a/app.js b/app.js' } : {
           repo: 'example/shop', number: 13, kind: 'pull', url: 'https://github.com/example/shop/pull/13', title: 'Fix card checkout', state: 'OPEN',
           body: 'Cards should keep their prices.', checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [{ id: 1, author: 'reviewer', body: 'Looks good.' }],
@@ -69,6 +76,12 @@ test('GitHub references in chat open a view with the status, checks, comments an
       } };
     }, { LIST, history });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByRole('button', { name: '#12', exact: true }).click({ timeout: 15000 });
+    const issue = page.getByRole('dialog', { name: '#12 Track card checkout' });
+    await issue.getByText('A checkout issue.').waitFor();
+    assert.equal(await page.getByRole('button', { name: '#16', exact: true }).count(), 0);
+    await page.keyboard.press('Escape');
+    await issue.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: '#13', exact: true }).click({ timeout: 15000 });
     assert.equal(await page.getByRole('button', { name: /^#1[45]$/ }).count(), 0);
     const dialog = page.getByRole('dialog', { name: '#13 Fix card checkout' });

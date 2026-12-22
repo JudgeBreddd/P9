@@ -110,7 +110,7 @@ import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { askingChat } from "../phone-projects.mjs"
 import type { GithubAnswer } from "./github-reference-dialog"
 import { ProjectPage } from "./project-page"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf } from "../helpers.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf } from "../helpers.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
@@ -353,17 +353,18 @@ onCodeColours(redrawReplies)
 const subscribeColours = (f: () => void) => (colourSubs.add(f), () => { colourSubs.delete(f) })
 let pathsSeen = 0
 const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
-function Markdown({ text, chat, linkReferences }: { text: string; chat?: string; linkReferences?: (html: string) => string }) {
+function GitHubText({ text }: { text: string }) {
+  React.useSyncExternalStore(subscribeColours, repliesVersion)
+  return <span dangerouslySetInnerHTML={{ __html: pathAsk.links(esc(text), undefined, true) }} />
+}
+function Markdown({ text, chat, github }: { text: string; chat?: string; github?: boolean }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
   // a found path only re-marks links; the parse waits for a new text or a late code colour.
   const colours = v.slice(0, v.lastIndexOf("/"))
   // Top-level fences are CodeView parts (Phase 8); a fence inside a list or quote stays in the HTML with its Copy button.
   const parsed = React.useMemo(() => mdParts(mdReply, text).map((p: any) => p.html === undefined ? p : { html: copyCode(p.html.trim()).replaceAll("data-copycode>", "data-copycode data-no-quote>") }), [text, colours])
-  const parts = React.useMemo(() => parsed.map((p: any) => {
-    if (p.html === undefined) return p
-    const html = pathAsk.links(p.html, chat)
-    return { html: linkReferences ? linkReferences(html) : html }
-  }), [parsed, chat, v, linkReferences])
+  const parts = React.useMemo(() => parsed.map((p: any) => p.html === undefined
+    ? p : { html: pathAsk.links(p.html, chat, github) }), [parsed, chat, v, github])
   return (
     <div data-part data-md>
       {parts.map((p: any, i: number) => p.html === undefined
@@ -1269,15 +1270,11 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   }, [drafts, keepDrafts])
   const [githubRef, setGithubRef] = React.useState<{ chat: string; number: number; repo: string } | null>(null)
   const githubRepo = (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === activeChat?.projectId)?.github?.repo
-  const [referenceLinks, setReferenceLinks] = React.useState<typeof import("./github-reference.mjs")>()
-  React.useEffect(() => {
-    if (githubRepo && !isPhone && !referenceLinks) void import("./github-reference.mjs").then(setReferenceLinks, () => {})
-  }, [githubRepo, isPhone, referenceLinks])
   React.useEffect(() => setGithubRef(null), [activeId, githubRepo])
   const showGithub = (number: number) => {
     if (activeChat && githubRepo && !isPhone) setGithubRef({ chat: activeChat.id, number, repo: githubRepo })
   }
-  const replyGithub = (event: React.MouseEvent) => {
+  const clickReference = (event: React.MouseEvent) => {
     const button = (event.target as HTMLElement).closest<HTMLElement>("[data-github-reference]")
     if (button) showGithub(Number(button.dataset.githubReference))
   }
@@ -3351,11 +3348,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                           const edit = msg.held && activeChat && (store as HeldEdits).heldEdit?.(msg.held.id)
                           return edit && msg.held && activeChat
                             ? <HeldEdit key={edit.was} store={store as HeldEdits} chat={activeChat.id} held={msg.held.id} edit={edit} />
-                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}>{githubRepo && !isPhone && referenceLinks
-                              ? referenceLinks.referenceParts(msg.text ?? "").map((part, i) => typeof part === "number"
-                                ? <Button key={i} type="button" variant="link" className="h-auto p-0 align-baseline font-normal underline" onClick={() => showGithub(part)}>#{part}</Button>
-                                : part)
-                              : msg.text}</div>
+                            : <div className="whitespace-pre-wrap" data-cur={msg.cur} onClick={clickReference}>{githubRepo && !isPhone
+                              ? <GitHubText text={msg.text ?? ""} /> : msg.text}</div>
                         })()}
                         {pictures(msg.images, "Sent picture")}
                         {msg.attached && msg.attached.length > 0 && (
@@ -3391,9 +3385,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                       )}
                     </div>
                     <div data-reply={msg.ask ? undefined : msg.id} data-cur={msg.cur} className={cn("text-sm leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
-                      <div onClick={replyGithub}>{msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? chip(p.artifact, k)
-                        : <Markdown key={k} text={p.text} chat={activeChat?.id} linkReferences={githubRepo && !isPhone ? referenceLinks?.linkReferences : undefined} />))
-                        : <Markdown text={msg.text ?? ""} chat={activeChat?.id} linkReferences={githubRepo && !isPhone ? referenceLinks?.linkReferences : undefined} />}</div>
+                      <div onClick={clickReference}>{msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? chip(p.artifact, k)
+                        : <Markdown key={k} text={p.text} chat={activeChat?.id} github={!!githubRepo && !isPhone} />))
+                        : <Markdown text={msg.text ?? ""} chat={activeChat?.id} github={!!githubRepo && !isPhone} />}</div>
                     </div>
                     {pictures(msg.images, `Picture from ${msg.author ?? "the agent"}`)}
                     {msg.ask && (

@@ -198,11 +198,15 @@ const mdText = { html: t => esc(t.text), image: t => esc(t.text), code: coloured
 // none of it; that reply draws again when it arrives (codeColoursVersion). The desktop or the phone sets
 // ask(chat, list): the daemon's found list (or null), usable(entry): what this screen opens, redraw(chat); the desktop
 // also outer. chat-paths.mjs fills text, code (the marks) and links(html, chat), and marks a markdown link to a path.
-/** @type {{ ask: ((chat: string, paths: string[]) => Promise<any[] | null>) | null, usable: (f: any) => boolean, redraw: (chat: string) => void, outer?: any, text?: any, code?: any, links: (html: string, chat: any) => string }} */
-export const pathAsk = { ask: null, usable: () => false, redraw: () => {}, links: html => html };
+/** @type {{ ask: ((chat: string, paths: string[]) => Promise<any[] | null>) | null, usable: (f: any) => boolean, redraw: (chat: string) => void, outer?: any, text?: any, code?: any, links: (html: string, chat: any, github?: boolean) => string }} */
 let pathsAsked;
+const loadChatPaths = () => pathsAsked ??= import('./chat-paths.mjs').then(codeColoursBump, () => {});
+export const pathAsk = { ask: null, usable: () => false, redraw: () => {}, links: (html, _chat, github) => {
+  if (github) void loadChatPaths();
+  return html;
+} };
 /** @param {'text' | 'code'} k */
-const pathHook = k => t => pathAsk[k] ? pathAsk[k](t) : (pathsAsked ??= import('./chat-paths.mjs').then(codeColoursBump, () => {}), false);
+const pathHook = k => t => pathAsk[k] ? pathAsk[k](t) : (loadChatPaths(), false);
 export const md = new Marked({ gfm: true, breaks: true, async: false, renderer: { ...mdText, link: textLink } });
 // Item 19: a fenced block marked as an artifact (artifact.mjs) is a chip that opens it, never the code in place.
 // Phase 8: a reply's top-level fenced blocks are drawn by next/code-view.tsx; mdParts cuts a reply into its HTML runs

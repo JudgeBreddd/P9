@@ -1,6 +1,7 @@
 // F10 b: file paths in a chat's reply, marked and turned into links once the daemon finds them (POST /chat/:id/paths).
 // helpers.mjs loads this with the first reply drawn (its pathAsk holds what the desktop or the phone set), so none of it is
 // in the shell's startup JS; the phone imports it directly.
+import { linkReferences } from './next/github-reference.mjs';
 import { esc, pathAsk, mdReply, webLink } from './helpers.mjs';
 
 // F10 b: a word in a reply that looks like a file path (in backticks, or plain text) is marked data-path; pathLinks turns
@@ -108,7 +109,10 @@ if (outer) {
     if (s && (e.type === 'click' || e.key === 'Enter')) { e.preventDefault(); openPath(s, b.dataset.path); } };
   document.addEventListener('click', go); document.addEventListener('keydown', go);
 }
-Object.assign(pathAsk, { text: pathText, code: pathCode, links: pathLinks });
+Object.assign(pathAsk, { text: pathText, code: pathCode, links: (html, chat, github) => {
+  const linked = pathLinks(html, chat);
+  return github ? linkReferences(linked) : linked;
+} });
 // A web address keeps the renderer helpers.mjs set: returning false falls back to it.
 const replyLink = function (t) { return !webLink(t.href) && pathLink.call(this, t); };
 mdReply.use({ renderer: { link: replyLink } });
