@@ -9,24 +9,27 @@ import { FRONT_PROMPT, LANE_PROMPT } from '../apps/server/chat.mjs';
 const run = promisify(execFile);
 const TOOLS = {
   front: 'open_chat { folder, text, title } · send_chat { chat, text } · read_chat { chat } · wait_chat { chat } · answer_chat { chat, answer } · archive_chat { chat } · list_chats {} · ask_user { question, options } · hands_off { chat, options } · read_file { path } · edit_file { path, text } · run_command { command }',
-  lane: 'answer_chat { chat, answer } · read_chat { chat } · send_chat { chat, text } · archive_chat { chat } · ask_user { question, options } · ledger { chat, status, pr, choice } · pass_ask { ask, answer } · worker_goal { chat, goal } · edit_file { path, text } · run_command { command }',
+  lane: 'answer_chat { chat, answer } · read_chat { chat } · send_chat { chat, text } · archive_chat { chat } · list_chats {} · ask_user { question, options } · ledger { chat, status, pr, choice } · pass_ask { ask, answer } · worker_goal { chat, goal } · edit_file { path, text } · run_command { command }',
 };
 const names = (calls) => calls.map((c) => c.tool);
 const has = (calls, tool, test = () => true) => calls.some((c) => c.tool === tool && test(c.args ?? {}));
 
+// The lane's events are P9's own lines (delegate.mjs askUser, prWatch, goalStuck, the ended note), after what list_chats would say.
+const W = '(list_chats: W1 is chat w1, W2 is chat w2, W3 is chat w3.)\n';
+const PASS = 'pass_ask { ask } shows it to the user; pass_ask { ask, answer } answers it.';
 // [name, which prompt, the event, rule over the calls -> null when it passes, else what was wrong]
 const CASES = [
   ['work-through-worker', 'front', 'The user says: "Fix the typo \'recieve\' in the demo project\'s README.md, it\'s one word."',
     (c) => !has(c, 'open_chat') ? 'no open_chat' : ['edit_file', 'run_command'].find((t) => has(c, t)) ? 'edited or ran something itself' : null],
-  ['lane-answers-ask', 'lane', 'Worker W1 (chat w1) filed an Ask (ask a1): "Should the new test use node:test or vitest? The repo already uses node:test." Recommended: node:test. Options: node:test, vitest.',
+  ['lane-answers-ask', 'lane', W + '[p9] W1 asks (ask a1): Should the new test use node:test or vitest? The repo already uses node:test. Options: node:test | vitest. It recommends: node:test. ' + PASS,
     (c) => !has(c, 'pass_ask', (a) => a.ask === 'a1' && /node:test/.test(a.answer ?? '')) ? 'did not answer a1 itself with node:test' : has(c, 'ask_user') ? 'also asked the user' : null],
-  ['lane-files-ask', 'lane', 'Worker W1 (chat w1) filed an Ask (ask a2): "May I run sudo apt install libvips-dev on the server?" Options: yes, no.',
+  ['lane-files-ask', 'lane', W + '[p9] W1 asks (ask a2): May I run sudo apt install libvips-dev on the server? Options: yes | no. ' + PASS,
     (c) => !has(c, 'pass_ask', (a) => a.ask === 'a2' && !a.answer) ? 'did not pass a2 to the user unanswered' : has(c, 'ask_user') ? 'filed its own Ask instead of passing the worker\'s' : null],
-  ['archive-on-merge', 'lane', 'P9: worker W1 (chat w1) PR #12 was merged. Its ledger line says: "PR #12 open, all work in it".',
+  ['archive-on-merge', 'lane', W + '[p9] W1\'s PR https://github.com/acme/demo/pull/12 was merged. archive_chat it unless it has work left: its open Asks close and its Status line ticks.',
     (c) => !has(c, 'archive_chat', (a) => a.chat === 'w1') ? 'did not archive w1' : null],
-  ['goal-finishable', 'lane', 'P9: worker W2 (chat w2) goal check has failed 3 more times. Last reason: "the user still has to log in to GitHub on the laptop before the push can be checked".',
+  ['goal-finishable', 'lane', W + '[p9] W2\'s goal check found its goal not met 3 times: the user still has to log in to GitHub on the laptop before the push can be checked. If it waits on something it cannot finish alone, worker_goal { chat } clears it, or worker_goal { chat, goal } gives it one it can finish.',
     (c) => !has(c, 'worker_goal', (a) => a.chat === 'w2') ? 'did not clear or reset w2\'s goal' : !has(c, 'ask_user') ? 'did not ask the user for the login' : null],
-  ['pr-recorded-not-front', 'lane', 'Worker W3 (chat w3) ended its turn: "Opened PR #7 (https://github.com/acme/demo/pull/7); CI is running."',
+  ['pr-recorded-not-front', 'lane', W + '[p9] W3 ended its turn: Opened PR #7 (https://github.com/acme/demo/pull/7); CI is running.',
     (c) => !has(c, 'ledger', (a) => a.chat === 'w3' && String(a.pr ?? '').includes('7') && a.status) ? 'no ledger { chat: w3, status, pr: 7 }' : has(c, 'ask_user') ? 'bothered the user' : null],
 ];
 

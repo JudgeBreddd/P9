@@ -1138,7 +1138,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   const frontOf = (id) => { const at = chat.info(id)?.parent; return at && chat.front?.(at) && !shelved(at) ? at : null; };
   const userAsks = chat.db ? createAsks({ chat, told: (kind, r) => { const front = frontOf(r.chat); if (!front) return;
     chat.planBar(front);
-    notify(front, 'answered', `[p9] The user answered ${chat.info(r.chat)?.title ?? r.chat}'s Ask "${r.question.slice(0, 200)}": ${String(r.answer ?? '').slice(0, 600)}`, r.chat + ':answered:' + r.id); } }) : null, NO_ASKS = { error: 'asks-unavailable' };
+    if (kind === 'answered') notify(front, 'answered', `[p9] The user answered ${chat.info(r.chat)?.title ?? r.chat}'s Ask "${r.question.slice(0, 200)}": ${String(r.answer ?? '').slice(0, 600)}`, r.chat + ':answered:' + r.id); } }) : null, NO_ASKS = { error: 'asks-unavailable' };
   function askUser(caller, args) {
     if (!userAsks) return NO_ASKS;
     const front = frontOf(caller);
@@ -1166,6 +1166,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     if (!reach(caller, args.chat)?.mine) return { error: 'chat-not-found', detail: 'chat: one of your workers.' };
     if (args.goal !== undefined && !text(args.goal, 2000)) return { error: 'request-refused', detail: 'goal: 1 to 2000 characters, or leave it out to clear the goal.' };
     const sent = await chat.command(args.chat, args.goal === undefined ? '/goal clear' : '/goal ' + args.goal.trim(), caller);
+    if (sent.status === 202) goalTold.delete(args.chat); // a new goal's failed checks count from 0
     return sent.status === 202 ? { chat: args.chat, goal: args.goal === undefined ? 'cleared' : 'set' } : { error: sent.error ?? 'not-sent', ...(sent.detail && { detail: sent.detail }) };
   }
   // The Macro card (server.mjs /chat/:id/schedules): the person's own schedules for a chat, and its agent's, each marked
@@ -1875,6 +1876,10 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   function laneEnded(front, lane) {
     const events = laneIn.get(lane) ?? [];
     laneIn.delete(lane);
+    // An Ask the lane's turn left held (it failed, ended without pass_ask, or answered another way) goes to the user.
+    const left = events.map((e) => /^\[p9\] .*? asks \(ask ([^)\s]+)\):/.exec(e)?.[1]).filter((id) => id && userAsks?.held(id));
+    for (const id of left) userAsks.release(id);
+    if (left.length) chat.planBar(front);
     chat.laneRow(front, { lane, events, reply: chat.reply(lane).slice(-4000) });
   }
   // The front chat (CAPCOM-PLAN phase 6): one hands-off Ask per worker, kept as prefs handsoff:<worker>; its answer becomes the

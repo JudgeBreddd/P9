@@ -13,7 +13,8 @@ export const NONE = 'None of these'; // the Ask's always-there answer (ask-block
 const words = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 
 // chat: chat.mjs's api (db, info, lastMode, prompt, create, note, askChanged).
-// told(kind, ask): 'answered' after the user's answer is delivered (not the front chat's own, via capcom).
+// told(kind, ask): 'answered' after the user's answer is delivered (not the front chat's own, via capcom); 'changed' when an
+// Ask is withdrawn or open again after a failed delivery.
 export function createAsks({ chat, now = () => Date.now(), told = () => {} }) {
   const { db } = chat;
   db.exec(`CREATE TABLE IF NOT EXISTS asks (id TEXT PRIMARY KEY, chat TEXT NOT NULL, folder TEXT NOT NULL, project TEXT, provider TEXT NOT NULL,
@@ -79,6 +80,7 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {} }) {
     if (by === 'agent' && r.chat !== caller) return { status: 403, error: 'not-your-ask', detail: 'Only the chat that asked withdraws it.' };
     if (!close(id, "state = 'withdrawn', withdrawnBy = ?", [by])) return taken(id);
     push(id);
+    told('changed', get(id));
     if (by === 'user' && chat.info(r.chat)) chat.note(r.chat, 'The user dismissed your Ask without answering it: ' + r.question, 'p9').catch(() => {});
     return { ask: shown(get(id)) };
   }
@@ -122,6 +124,7 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {} }) {
     if (delivered.error) { // not delivered: open again, and say so to every window, so the user can answer once more
       db.prepare("UPDATE asks SET state = 'open', answer = NULL, answeredAt = NULL, via = NULL, closed = NULL WHERE id = ?").run(id);
       push(id);
+      told('changed', get(id));
       return { status: delivered.status ?? 409, error: delivered.error };
     }
     db.prepare("UPDATE asks SET state = 'answered' WHERE id = ?").run(id);

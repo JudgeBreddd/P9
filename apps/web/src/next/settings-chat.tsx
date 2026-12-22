@@ -110,7 +110,7 @@ const FRONT = {
   failed: 'P9 did not answer. Open Settings again to retry.',
   // Its two system prompts, each editable (the most delicate part: the user may rewrite them freely).
   prompts: { front: (name: string) => `${name}'s prompt`, lane: () => 'Back lane prompt' } as Record<string, (name: string) => string>,
-  reach: { front: (name: string) => `Reaches the next ${name} chat you start.`, lane: () => 'Reaches the back lane at its next event.' } as Record<string, (name: string) => string>,
+  reach: { front: (name: string) => `Reaches a ${name} chat at its next start.`, lane: () => 'Reaches the back lane at its next event.' } as Record<string, (name: string) => string>,
   changed: 'Differs from the shipped prompt.',
 }
 type Prompt = { text: string; shipped: string; changed: boolean }

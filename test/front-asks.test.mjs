@@ -12,6 +12,9 @@ import { start, call, agent, connect, until, events, rows } from './delegate-hel
 const said = (instance, chat, words, after) => until(instance, (e) => e.conversation === chat && e.data?.content?.text?.includes(words), after);
 const laneRow = (instance, front, after) => until(instance, (e) => e.conversation === front && e.type === 'lane', after);
 const laneSaid = (instance, front, words, after) => until(instance, (e) => e.conversation === front && e.type === 'lane' && e.data.events.some((x) => x.includes(words)), after);
+const reached = (instance, lane, id, after) => until(instance, (e) => e.conversation === lane && e.type === 'user' && (e.data?.text ?? '').includes(`(ask ${id})`), after);
+// The lane's turn stays open while this file is there (fake-acp-agent.mjs), as a real lane's turn is while it reads an Ask.
+const hold = (instance, on) => (on ? fs.writeFileSync(path.join(instance.workspace, 'lane-hold'), '') : fs.rmSync(path.join(instance.workspace, 'lane-hold'), { force: true }));
 const cursor = async (instance) => (await call(instance, '/chat/events?after=0')).body.cursor;
 const leaked = async (instance, front, after) => (await events(instance, front)).filter((e) => e.cursor > after
   && ((['user', 'note', 'held'].includes(e.type) && /\[p9\]/.test(e.data?.text ?? '')) || /^note:/.test(e.data?.content?.text ?? '')));
@@ -37,12 +40,12 @@ async function setUp(t, instance) {
 
 test('Capcom Asks: a worker\'s Ask waits for the back lane; passed on, the user sees it and answers the worker; the lane hears the answer; Capcom\'s chat gets nothing', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
-  const { p, l, w, worker, at } = await setUp(t, instance);
+  const { p, l, w, worker, lane, at } = await setUp(t, instance);
+  hold(instance, true);
   const asked = await w.tool('ask_user', { question: 'Pick a colour?', recommended: 'red' });
   assert.ok(asked.askId, JSON.stringify(asked));
   assert.match(asked.detail, /Capcom chat reads it first/);
-  const row = await laneSaid(instance, p.conversation, `W1 asks (ask ${asked.askId}): Pick a colour?`, at);
-  assert.match(row.hit.data.events.find((x) => x.includes('asks (ask')), /It recommends: red\..*pass_ask \{ ask \}/);
+  await reached(instance, lane, asked.askId, at);
   // Held: in no list, not even all, and no bell (no 'ask' event).
   assert.ok(!(await call(instance, '/asks')).body.asks.some((a) => a.id === asked.askId), 'the user sees a held Ask');
   assert.ok(!(await call(instance, '/asks?state=all')).body.asks.some((a) => a.id === asked.askId), 'state=all shows a held Ask');
@@ -55,6 +58,9 @@ test('Capcom Asks: a worker\'s Ask waits for the back lane; passed on, the user 
   await until(instance, (e) => e.type === 'ask' && e.data?.id === asked.askId && e.data.state === 'open');
   assert.ok((await call(instance, '/asks')).body.asks.some((a) => a.id === asked.askId), 'the passed Ask is not in the list');
   assert.equal((await l.tool('pass_ask', { ask: asked.askId })).error, 'ask-not-found', 'an Ask passed twice');
+  hold(instance, false);
+  const row = await laneSaid(instance, p.conversation, `W1 asks (ask ${asked.askId}): Pick a colour?`, at);
+  assert.match(row.hit.data.events.find((x) => x.includes('asks (ask')), /It recommends: red\..*pass_ask \{ ask \}/);
   // The Status bar: W1's line needs the user.
   const needs = (await bar(instance, p.conversation)).find((x) => x.content.startsWith('W1'));
   assert.equal(needs._meta?.['p9/needs'], 'answer its Ask', JSON.stringify(needs));
@@ -70,9 +76,10 @@ test('Capcom Asks: a worker\'s Ask waits for the back lane; passed on, the user 
 
 test('Capcom Asks: the lane answers an Ask itself, marked as Capcom\'s, and hears no answer event; archiving the worker withdraws its held Ask', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
-  const { p, l, w, worker, at } = await setUp(t, instance);
+  const { p, l, w, worker, lane, at } = await setUp(t, instance);
+  hold(instance, true);
   const asked = await w.tool('ask_user', { question: 'Tabs or spaces?' });
-  await laneSaid(instance, p.conversation, `ask ${asked.askId}`, at);
+  await reached(instance, lane, asked.askId, at);
   const before = await cursor(instance);
   const out = await l.tool('pass_ask', { ask: asked.askId, answer: 'Spaces, as the repo does.' });
   assert.ok(!out.error, JSON.stringify(out));
@@ -80,14 +87,31 @@ test('Capcom Asks: the lane answers an Ask itself, marked as Capcom\'s, and hear
   assert.match(got.hit.data.content.text, /Spaces, as the repo does\.\n\n\(answered by your Capcom chat, not the user\)/);
   await new Promise((r) => setTimeout(r, 1000));
   assert.ok(!(await events(instance, p.conversation)).some((e) => e.cursor > before && e.type === 'lane' && e.data.events.some((x) => x.includes('The user answered'))), 'Capcom\'s own answer came back as the user\'s');
+  hold(instance, false);
+  await laneSaid(instance, p.conversation, `ask ${asked.askId}`, at);
   // A held Ask closes with its worker.
+  hold(instance, true);
   const second = await w.tool('ask_user', { question: 'Which branch?' });
-  await laneSaid(instance, p.conversation, `ask ${second.askId}`, before);
+  await reached(instance, lane, second.askId, before);
   assert.ok(!(await p.tool('archive_chat', { chat: worker })).error);
   const closed = (await call(instance, '/asks?state=all')).body.asks.find((a) => a.id === second.askId);
   assert.equal(closed?.state, 'withdrawn', JSON.stringify(closed));
   assert.equal((await l.tool('pass_ask', { ask: second.askId })).error, 'ask-not-found');
+  hold(instance, false);
   console.log('PASS Capcom Asks: the lane answered as Capcom; the archive withdrew the held Ask');
+});
+
+test('Capcom Asks: a lane turn that ends without passing an Ask on shows it to the user; withdrawn, its Status line no longer needs the user', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  const { p, w, at } = await setUp(t, instance);
+  const asked = await w.tool('ask_user', { question: 'Left held?' });
+  await laneSaid(instance, p.conversation, `ask ${asked.askId}`, at); // the lane's turn ended, with no pass_ask
+  await until(instance, (e) => e.type === 'ask' && e.data?.id === asked.askId && e.data.state === 'open', at);
+  assert.ok((await call(instance, '/asks')).body.asks.some((a) => a.id === asked.askId), 'a held Ask the lane left is not in the list');
+  assert.equal((await bar(instance, p.conversation)).find((x) => x.content.startsWith('W1'))._meta?.['p9/needs'], 'answer its Ask');
+  assert.equal((await call(instance, `/asks/${asked.askId}/withdraw`, 'POST', {})).status, 200);
+  assert.ok(!(await bar(instance, p.conversation)).find((x) => x.content.startsWith('W1'))._meta?.['p9/needs'], 'a withdrawn Ask still needs the user');
+  console.log('PASS Capcom Asks: a left Ask opened for the user; withdrawn, the bar let it go');
 });
 
 test('Capcom Status: a recorded PR shows "merge PR #N" with its link; P9 sees it merged and tells the lane; a goal check failing 3 times is a lane event and worker_goal clears it', { timeout: 180000 }, async (t) => {
@@ -124,6 +148,11 @@ test('Capcom Status: a recorded PR shows "merge PR #N" with its link; P9 sees it
   assert.deepEqual(await p.tool('worker_goal', { chat: made.chat }), { chat: made.chat, goal: 'cleared' });
   await until(instance, (e) => e.conversation === made.chat && e.data?.sessionUpdate === 'session_info_update' && e.data._meta?.jetbrains?.air?.goal === null, after);
   assert.equal((await rows(instance)).find((c) => c.id === made.chat).goal ?? null, null);
+  // A new goal from the lane counts its failed checks from 0: its 3rd is an event again.
+  assert.deepEqual(await p.tool('worker_goal', { chat: made.chat, goal: 'ship it again' }), { chat: made.chat, goal: 'set' });
+  after = await cursor(instance);
+  await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'goal-check 3 still waits' });
+  await laneSaid(instance, p.conversation, 'W1\'s goal check found its goal not met 3 times: still waits', after);
   console.log('PASS Capcom Status: PR line, merge event, goal event, worker_goal');
 });
 

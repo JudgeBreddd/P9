@@ -467,6 +467,8 @@ const connection = acp.connectAgent(stream, {
     if (text === 'mode') { await say('mode:' + mode); return { stopReason: 'end_turn' }; }
     // O130: a helper agent's settings, as claude-agent-acp sends them (ledger 596371/596374): one model each, only the first
     // tagged with the helper's tool call. The session itself stays on its model.
+    // A lane-hold file keeps a turn given a worker's Ask open until the file goes: the back lane is still at it, its Ask held.
+    if (text.includes(' asks (ask ') && existsSync('lane-hold')) { while (existsSync('lane-hold')) await new Promise((resolve) => setTimeout(resolve, 25)); await say('lane let go'); return { stopReason: 'end_turn' }; }
     if (text === 'helper') {
       const one = (id, value, extra = {}) => ({ id, name: id, type: 'select', currentValue: value, options: [{ value, name: value }], ...extra });
       for (const [configOptions, _meta] of [[[one('agent', 'web-fetch')]], [[one('model', 'haiku', { category: 'model' })], { claudeCode: { parentToolUseId: 'toolu_helper' } }],
