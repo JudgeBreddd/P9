@@ -150,6 +150,7 @@ import { tellMode } from "./session-mode"
 import { oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
 const ChatPet = lazy(() => import("./pets"))
 import { SetupHost, firstStart, openSetup, setupStore } from "./setup-open"
+import { ThreadPeek } from "./thread-peek"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = lazy(() => import("./macro-form"))
 const ScheduleDialog = lazy(() => import("./schedule"))
@@ -1909,8 +1910,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // The front chat's row wears the headset (sidebar-nav's titleIcon), labelled with its name.
   const headset = <HeadsetIcon data-slot="thread-front" role="img" aria-label={front?.name || undefined} />
   const threads = families.sort((a, b) => Number(b[0].pinned) - Number(a[0].pinned)).flat() // pinned first in either store
-    .map((c) => (c.front ? { ...c, titleIcon: headset } : c))
-  const archivedThreads = visibleChats.filter((c) => c.archived)
+    .map((c) => ({ ...c, ...(c.front && { titleIcon: headset }), peek: () => <ThreadPeek c={c} /> }))
+  const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, peek: () => <ThreadPeek c={c} /> }))
 
   // The chat row's ⋯ menu (live): the old screen's items and words. Move and Archive say so with an Undo for 6 s.
   const [rowNote, setRowNote] = React.useState<{ text: string; undo?: () => void } | null>(null)

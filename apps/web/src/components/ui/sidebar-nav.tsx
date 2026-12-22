@@ -28,6 +28,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 
 export type SidebarThread = {
   id: string
@@ -51,6 +52,8 @@ export type SidebarThread = {
   pr?: { number: number; draft: boolean; checks: string | null; title: string } | null
   /** Its agent's open Asks, waiting on the user's answer while it works: a count beside the age. */
   asks?: number
+  /** What a pointer resting on the row shows in a card beside it (the app fills it); read only while the card is open. */
+  peek?: () => React.ReactNode
 }
 
 function AgentIcon({ agent }: { agent?: string }) {
@@ -89,7 +92,7 @@ function ThreadCard({
   drag?: boolean
 }) {
   const running = thread.state === "running"
-  return (
+  const row = (
     <div data-slot="sidebar-thread" data-depth={thread.depth || undefined} className="group/thread relative" style={thread.depth ? { marginLeft: Math.min(thread.depth, 3) * 12 } : undefined}
       draggable={drag || undefined} onDragStart={drag ? (e) => { e.dataTransfer.setData(CHAT_DRAG, thread.id); e.dataTransfer.effectAllowed = "move" } : undefined}>
     <Button
@@ -149,6 +152,17 @@ function ThreadCard({
     </Button>
     {menu}
     </div>
+  )
+  if (!thread.peek) return row
+  // A hover card (the loaded Popover, opened by hover): only a mouse resting on the row opens it,
+  // beside the sidebar; a click or tap selects the chat as before, and never pins the card open.
+  return (
+    <Popover onOpenChange={(open, d) => { if (open && d.reason !== "trigger-hover") d.cancel() }}>
+      <PopoverTrigger openOnHover delay={500} closeDelay={100} nativeButton={false} render={row} />
+      <PopoverContent data-slot="thread-peek" side="right" align="start" sideOffset={8} initialFocus={false} finalFocus={false}>
+        {thread.peek()}
+      </PopoverContent>
+    </Popover>
   )
 }
 
