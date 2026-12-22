@@ -8,6 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { start, call, agent, connect, until, events, rows } from './delegate-helpers.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { ledgerPath } from './helpers.mjs';
 
 const said = (instance, chat, words, after) => until(instance, (e) => e.conversation === chat && e.data?.content?.text?.includes(words), after);
 const laneRow = (instance, front, after) => until(instance, (e) => e.conversation === front && e.type === 'lane', after);
@@ -112,6 +114,25 @@ test('Capcom Asks: a lane turn that ends without passing an Ask on shows it to t
   assert.equal((await call(instance, `/asks/${asked.askId}/withdraw`, 'POST', {})).status, 200);
   assert.ok(!(await bar(instance, p.conversation)).find((x) => x.content.startsWith('W1'))._meta?.['p9/needs'], 'a withdrawn Ask still needs the user');
   console.log('PASS Capcom Asks: a left Ask opened for the user; withdrawn, the bar let it go');
+});
+
+test('Capcom titles: Capcom\'s chat and its back lane keep their names after their agents title them', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  const p = await agent(t, instance, { front: true });
+  await p.tool('open_chat', { text: 'hello', title: 'W1' });
+  const lane = (await laneRow(instance, p.conversation, p.cursor)).hit.data.lane;
+  // The lane is in no list: its title is read from P9's store.
+  const titleOf = async (id) => { const db = new DatabaseSync(ledgerPath(instance), { timeout: 5000 }); try { return db.prepare('SELECT title FROM conversations WHERE id = ?').get(id).title; } finally { db.close(); } };
+  const before = { front: await titleOf(p.conversation), lane: await titleOf(lane) };
+  assert.match(before.lane, /^Back lane: /);
+  for (const id of [p.conversation, lane]) {
+    const at = await cursor(instance);
+    await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'title Launchbay slow first startup' });
+    await until(instance, (e) => e.conversation === id && (e.data?.sessionUpdate ?? e.data?.update?.sessionUpdate) === 'session_info_update', at); // the agent sent its title
+  }
+  await new Promise((r) => setTimeout(r, 500));
+  assert.deepEqual({ front: await titleOf(p.conversation), lane: await titleOf(lane) }, before);
+  console.log('PASS Capcom titles: kept', JSON.stringify(before));
 });
 
 test('Capcom Status: a recorded PR shows "merge PR #N" with its link; P9 sees it merged and tells the lane; a goal check failing 3 times is a lane event and worker_goal clears it', { timeout: 180000 }, async (t) => {
