@@ -158,6 +158,7 @@
   "next-remote-notices.test.mjs": 5,
   "next-split-view.test.mjs": 12,
   "next-stick.test.mjs": 1,
+  "next-thread-peek.test.mjs": 6,
   "nightly.test.mjs": 4,
   "no-local-paths.test.mjs": 1,
   "no-sample-data.test.mjs": 22,
