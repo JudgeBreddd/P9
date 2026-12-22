@@ -24,6 +24,8 @@ const ALLOW = {
   'apps/web/src/sprint-view-rules.mjs': 1,
   // next/live-store.mjs: a chat started on a provider profile runs Claude (PROFILE_AGENT); the browser cannot import agents.mjs.
   'apps/web/src/next/live-store.mjs': 1,
+  // capcom-evals.mjs: a by-hand eval runner that calls `claude -p` on the host (Capcom's prompts are checked on Claude).
+  'scripts/capcom-evals.mjs': 1,
 };
 // ponytail: a count per file, not per line, so a literal moved inside an allowed file passes; the count still stops a new one.
 const LITERAL = /(['"`])(?:claude|codex)\1/g;
