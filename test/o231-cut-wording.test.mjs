@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { once } from 'node:events';
-import { restart } from './helpers.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { restart, ledgerPath } from './helpers.mjs';
 import { start, call, until, pause, agent } from './delegate-helpers.mjs';
 
 const WORDS = '"The user doesn\'t want to take this action right now. STOP what you are doing and wait for the user"';
@@ -94,7 +95,12 @@ test('O231 failed prompt: a prompt that failed after taking the restart line lea
   const made = await a.tool('open_chat', { text: 'slow', title: 'Worker' });
   const dir = path.resolve(instance.workspace, made.folder ?? '.');
   await until(instance, (e) => e.conversation === made.chat && e.type === 'user');
-  instance.child.kill('SIGTERM'); await once(instance.child, 'exit'); instance = await restart(t, instance, 'state-2');
+  instance.child.kill('SIGTERM'); await once(instance.child, 'exit');
+  // The third start in 10 minutes: the worker does not come back on its own, so the line waits for the next prompt.
+  const db = new DatabaseSync(ledgerPath(instance));
+  db.prepare("INSERT INTO prefs (key, value) VALUES ('starts', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify([Date.now(), Date.now()]));
+  db.close();
+  instance = await restart(t, instance, 'state-2');
   await call(instance, '/chat');
   let mark = await cursor(instance);
   assert.equal((await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'auth-required' })).status, 202);
