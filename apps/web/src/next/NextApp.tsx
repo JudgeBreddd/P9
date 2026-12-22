@@ -3790,7 +3790,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
           <div className="flex items-center gap-2">
             {/* The white P9 square (the app icon's look), in the theme's colour: a theme with a second tone (--glow2) makes
                 it two-toned; P9's own colours keep it white. */}
-            <span data-slot="brand-mark" aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[linear-gradient(135deg,var(--primary),var(--glow2,var(--primary)))] font-mono text-[11px] font-bold text-primary-foreground">
+            <span data-slot="brand-mark" aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[linear-gradient(135deg,var(--primary),var(--glow2,var(--primary)))] font-mono text-xs font-bold text-primary-foreground">
               P9
             </span>
             <span className="hidden text-[13.5px] font-semibold tracking-tight text-foreground sm:inline">
