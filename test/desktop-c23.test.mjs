@@ -42,13 +42,21 @@ test('D11: a Dev Focus that could not start keeps one editor view while the layo
   console.log('PASS D11');
 });
 
-test('D12: the brand mark is the real P9 logo', { timeout: 90000 }, async (t) => {
+test('D12: the brand mark is the P9 square in the theme\'s colours', { timeout: 90000 }, async (t) => {
   const { page } = await launch(t);
-  // The brand file that reads at this size (docs/brand/icon-simplified-256.png at 64 px), loaded; not a text square.
   const mark = page.locator('header [data-slot="brand-mark"]');
-  await mark.evaluate((el) => el.decode());
-  const got = await mark.evaluate((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), new URL(el.src).pathname, el.naturalWidth]; });
-  assert.deepEqual(got, [24, 24, '/p9-mark.png', 64]);
-  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT c23-d12 ' + (await page.screenshot({ clip: { x: 0, y: 0, width: 400, height: 60 } })).toString('base64'));
+  const read = () => mark.evaluate((el) => { const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    return { size: [Math.round(r.width), Math.round(r.height)], text: el.textContent.trim(), bg: cs.backgroundImage, fg: cs.color }; });
+  const own = await read();
+  assert.deepEqual([own.size, own.text], [[24, 24], 'P9']);
+  // P9's own colours: one tone, both stops the light ink.
+  const stops = (bg) => bg.match(/(?:rgb|oklch|color)\([^)]*\)/g) ?? [];
+  assert.equal(new Set(stops(own.bg)).size, 1, own.bg);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT c23-d12-own ' + (await page.screenshot({ clip: { x: 0, y: 0, width: 400, height: 60 } })).toString('base64'));
+  // A theme with a second tone makes the square two-toned.
+  await page.evaluate(() => { document.documentElement.classList.add('dark'); document.documentElement.dataset.theme = 'midnight'; });
+  const two = await read();
+  assert.equal(new Set(stops(two.bg)).size, 2, two.bg);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT c23-d12-midnight ' + (await page.screenshot({ clip: { x: 0, y: 0, width: 400, height: 60 } })).toString('base64'));
   console.log('PASS D12');
 });
