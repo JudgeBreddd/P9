@@ -1577,7 +1577,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       // The words where the hit's lines are, else their first place in the message (Markdown may have changed the lines).
       const { nodes, full } = replyNodes(el), low = full.toLowerCase(), said = h.text ?? "", lead = said.startsWith("…") ? 1 : 0
       const lines = low.indexOf(said.slice(lead).replace(/…$/, "").toLowerCase())
-      flash(nodes, lines >= 0 && said ? lines + (h.at ?? 0) - lead : low.indexOf(words.toLowerCase()), words.length, 2000)
+      const n = h.n ?? words.length // the daemon's n: words said in any order flash at the one the hit is at
+      flash(nodes, lines >= 0 && said ? lines + (h.at ?? 0) - lead : low.indexOf(words.toLowerCase()), n, 2000)
       return
     }
   }
