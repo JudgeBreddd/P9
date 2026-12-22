@@ -58,7 +58,7 @@ const turns = new Set(), background = new Set(), inbox = new Map(), openMarks = 
 const deliver = (sessionId, text) => new Promise((done) => { if (!inbox.has(sessionId)) inbox.set(sessionId, []); inbox.get(sessionId).push({ text, done }); });
 const take = async (sessionId, say) => { const got = inbox.get(sessionId)?.splice(0) ?? []; for (const m of got) { await say('got:' + m.text); m.done(); } return got.length; };
 // A7: P9's sprint rules block is not the message: it goes to rules.log (one JSON string a line) and the commands below never see it.
-const SPRINT = /^\[P9: (sprint )?rules from the chat/; // a front chat's worker gets them as 'rules'
+const SPRINT = /^\[P9: (sprint rules|rules from the chat)/; // a front chat's worker gets them as "rules from the chat"
 const FROM = '[P9: from another chat';
 const NOTE = '[P9: a note from another chat'; // P9's parked end notes (O188) arrive as '[p9] <title> ended its turn: ...\n\n' blocks and are not the message either; // a note's sender line; a note that waited is one block, line and text // the sender label, to from.log the same way
 const sprintRules = (prompt) => { for (const block of prompt) if (block.type === 'text') { if (SPRINT.test(block.text)) appendFileSync('rules.log', JSON.stringify(block.text) + '\n'); if (block.text.startsWith(FROM)) appendFileSync('from.log', JSON.stringify(block.text) + '\n'); if (START.some((s) => block.text.startsWith(s))) appendFileSync('start.log', JSON.stringify(block.text) + '\n'); if (CUTS.some((c) => block.text.startsWith(c))) appendFileSync('cut.log', JSON.stringify(block.text) + '\n'); } };
