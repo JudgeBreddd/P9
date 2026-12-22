@@ -1,5 +1,6 @@
 import * as React from "react"
 import { GIT_WHY, METHOD } from "../git-state.mjs"
+import { liveCall } from "../live-call.mjs"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 
@@ -146,12 +147,19 @@ function GithubReferenceDialog({ number, read, merge, close, openLink }: {
 
 type GithubStore = {
   githubReference: (chat: string, number: number, diff?: true) => Promise<GithubAnswer>
-  githubMerge: (chat: string, number: number, action: GithubMerge) => Promise<GithubAnswer>
+  /** Marks the open chat's git stale and reads its PR again (after a merge). */
+  gitPr: () => void
 }
 
 // Mounted by NextApp only while a desktop chat of a linked project is open (keyed by chat and repository, so either
 // changing closes the view). A #N reference button in the chat, or the Git card's View PR (the "p9-github" event),
 // opens that number here; kept out of NextApp so none of it is parsed before /next is usable.
+// The merge call goes from here, not from the store, so /next parses none of it at start (sprint-page.tsx's way); a merge
+// that went through marks the chat's git stale and reads its PR again.
+const mergeOn = (id: string, number: number, merge: GithubMerge, store: GithubStore): Promise<GithubAnswer> =>
+  liveCall((a: string, b: object) => (window as any).p9.chat(a, b), "githubMerge", { id, number, merge })
+    .then((x: { r: GithubAnswer }) => { if (x.r?.status === 200) store.gitPr(); return x.r }, () => ({}))
+
 export default function GithubReferences({ chat, store, openLink }: { chat: string; store: GithubStore; openLink: (url: string) => void }) {
   const [number, setNumber] = React.useState<number | null>(null)
   React.useEffect(() => {
@@ -165,5 +173,5 @@ export default function GithubReferences({ chat, store, openLink }: { chat: stri
     return () => { document.removeEventListener("click", click); window.removeEventListener("p9-github", ask) }
   }, [])
   return number ? <GithubReferenceDialog key={number} number={number} close={() => setNumber(null)}
-    read={(diff) => store.githubReference(chat, number, diff)} merge={(action) => store.githubMerge(chat, number, action)} openLink={openLink} /> : null
+    read={(diff) => store.githubReference(chat, number, diff)} merge={(merge) => mergeOn(chat, number, merge, store)} openLink={openLink} /> : null
 }

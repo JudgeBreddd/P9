@@ -72,9 +72,9 @@ export const projectRoutes = (uuid) => {
     goalLine: ({ id, text, ...rest }) => uuid(id) && typeof text === 'string' && !Object.keys(rest).length && ['POST', `/chat/${id}/goal-line`, { text }],
     // Git actions (SECURITY.md § Git actions): the card's git state and one commit on the chat's folder.
     gitStatus: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/git`],
-    githubMerge: ({ id, number, repo, prHead, confirm, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && typeof repo === 'string'
-      && typeof prHead === 'string' && (confirm === undefined || typeof confirm === 'string') && !Object.keys(rest).length
-      && ['POST', `/chat/${id}/github/${number}/merge`, { repo, prHead, ...(confirm !== undefined && { confirm }) }],
+    // merge: { repo, prHead, confirm? }, checked by the server (git-actions.mjs mergeReference), as gitAct's act is.
+    githubMerge: ({ id, number, merge, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && body(merge) && !Object.keys(rest).length
+      && ['POST', `/chat/${id}/github/${number}/merge`, merge],
     githubReference: ({ id, number, diff, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (diff === undefined || diff === true) && !Object.keys(rest).length
       && ['GET', `/chat/${id}/github/${number}${diff ? '?diff=1' : ''}`],
     gitPr: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/git/pr`],

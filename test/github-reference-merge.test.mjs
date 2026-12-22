@@ -66,8 +66,8 @@ test('the PR viewer confirms a merge before sending the reviewed head', { timeou
           canMerge: !merged, head: sha, url: `https://github.com/${repo}/pull/13`, comments: [], checks: [],
         } };
         if (action === 'githubMerge') {
-          window.mergeCalls.push(body);
-          if (body.confirm === 'approved') { merged = true; return { status: 200, body: { merged } }; }
+          window.mergeCalls.push(body.merge);
+          if (body.merge.confirm === 'approved') { merged = true; return { status: 200, body: { merged } }; }
           return { status: 409, body: { error: 'confirm-merge', token: 'approved', title: 'Update prices', repo, base: 'main', method: 'squash', prHead: sha } };
         }
         return new Promise(() => {});
@@ -105,9 +105,9 @@ test('after new commits refuse a merge, the PR viewer reads the PR again and pin
         repo, number: 13, title: 'Update prices', kind: 'pull', state: 'OPEN', canMerge: true, head, url: `https://github.com/${repo}/pull/13`, comments: [], checks: [],
       } };
       if (action === 'githubMerge') {
-        window.mergeCalls.push(body.prHead);
-        if (body.prHead === old) { head = moved; return { status: 409, body: { error: 'pr-moved' } }; }
-        return { status: 409, body: { error: 'confirm-merge', token: 't', title: 'Update prices', repo, base: 'main', method: 'squash', prHead: body.prHead } };
+        window.mergeCalls.push(body.merge.prHead);
+        if (body.merge.prHead === old) { head = moved; return { status: 409, body: { error: 'pr-moved' } }; }
+        return { status: 409, body: { error: 'confirm-merge', token: 't', title: 'Update prices', repo, base: 'main', method: 'squash', prHead: body.merge.prHead } };
       }
       return new Promise(() => {});
     } };
