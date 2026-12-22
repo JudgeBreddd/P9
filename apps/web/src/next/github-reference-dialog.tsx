@@ -1,4 +1,5 @@
 import * as React from "react"
+import { liveCall } from "../live-call.mjs"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 
@@ -97,12 +98,14 @@ function GithubReferenceDialog({ number, read, close, openLink }: {
   )
 }
 
-type GithubStore = { githubReference: (chat: string, number: number, diff?: true) => Promise<GithubAnswer> }
+// The view's calls go from here, not from the store, so /next parses none of them at start (sprint-page.tsx's way).
+const call = (action: string, body: object): Promise<GithubAnswer> =>
+  liveCall((a: string, b: object) => (window as any).p9.chat(a, b), action, body).then((x: { r: GithubAnswer }) => x.r, () => ({}))
 
 // Mounted by NextApp only while a desktop chat of a linked project is open (keyed by chat and repository, so either
 // changing closes the view). A #N reference button in the chat, or the Git card's View PR (the "p9-github" event),
 // opens that number here; kept out of NextApp so none of it is parsed before /next is usable.
-export default function GithubReferences({ chat, store, openLink }: { chat: string; store: GithubStore; openLink: (url: string) => void }) {
+export default function GithubReferences({ chat, openLink }: { chat: string; openLink: (url: string) => void }) {
   const [number, setNumber] = React.useState<number | null>(null)
   React.useEffect(() => {
     const click = (event: MouseEvent) => {
@@ -115,5 +118,5 @@ export default function GithubReferences({ chat, store, openLink }: { chat: stri
     return () => { document.removeEventListener("click", click); window.removeEventListener("p9-github", ask) }
   }, [])
   return number ? <GithubReferenceDialog key={number} number={number} close={() => setNumber(null)}
-    read={(diff) => store.githubReference(chat, number, diff)} openLink={openLink} /> : null
+    read={(diff) => call("githubReference", { id: chat, number, ...(diff && { diff: true }) })} openLink={openLink} /> : null
 }
