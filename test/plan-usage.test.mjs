@@ -94,13 +94,14 @@ test('plan_usage: the size is learned from this P9\'s own turns, and a plan with
   // Three days, a reading each hour, a 1-point rise every second hour. big's turn is 1M units (600k in + 80k out x 5) and
   // lands the hour before its rise shows (a flat pair, the rise in the next); late's turn lands in the rise's own pair.
   // small's turns are a tenth of big's, and small rises 10 points overnight with no turn here (use outside this P9).
-  // big also has a profile's run (another account), which spends none of its plan.
-  for (const [id, input, output] of [['big', 600_000, 80_000], ['small', 60_000, 8_000], ['late', 600_000, 80_000]]) {
+  // big also has a profile's run (another account), which spends none of its plan. burst runs two turns in back-to-back
+  // hours, each rise showing an hour late, so one rise takes both turns and the next has none waiting: still 1M a point.
+  for (const [id, input, output] of [['big', 600_000, 80_000], ['small', 60_000, 8_000], ['late', 600_000, 80_000], ['burst', 600_000, 80_000]]) {
     let used = 0;
     for (let day = 3; day >= 1; day--) for (let h = 0; h <= 12; h++) {
       const at = NOW - day * 24 * HOUR + h * HOUR;
-      if (id === 'late' ? h % 2 === 0 && h > 0 : h % 2 === 1) turn.run(id, at - MIN, input, output, 0, 0);
-      if (h % 2 === 0 && h > 0) used += 1;
+      if (id === 'burst' ? h % 4 === 1 || h % 4 === 2 : id === 'late' ? h % 2 === 0 && h > 0 : h % 2 === 1) turn.run(id, at - MIN, input, output, 0, 0);
+      if (id === 'burst' ? h % 4 === 2 || h % 4 === 3 : h % 2 === 0 && h > 0) used += 1;
       if (id === 'big' && h === 3) profileTurn.run(id, at - MIN, 50_000_000);
       if (id === 'small' && day === 2 && h === 0) used += 10; // overnight, between readings with no work waiting
       reading.run(id, used, resets, at);
@@ -109,7 +110,7 @@ test('plan_usage: the size is learned from this P9\'s own turns, and a plan with
   reading.run('fresh', 5, resets, NOW - HOUR); reading.run('fresh', 9, resets, NOW - 30 * MIN); turn.run('fresh', NOW - 40 * MIN, 1000, 0, 0, 0);
   L.close(); T.close();
   const sizes = measurePlanSizes({ limitsFile, turnsFile, now: NOW });
-  assert.deepEqual(sizes, { big: { unitsPerPercent: 1_000_000, days: 3 }, fresh: null, late: { unitsPerPercent: 1_000_000, days: 3 }, small: { unitsPerPercent: 100_000, days: 3 } }, 'one point of big (and of late, read a poll late) holds 1M units, of small 100k; fresh has under 3 days');
+  assert.deepEqual(sizes, { big: { unitsPerPercent: 1_000_000, days: 3 }, burst: { unitsPerPercent: 1_000_000, days: 3 }, fresh: null, late: { unitsPerPercent: 1_000_000, days: 3 }, small: { unitsPerPercent: 100_000, days: 3 } }, 'one point of big (and of late, read a poll late) holds 1M units, of small 100k; fresh has under 3 days');
   const week = (used) => ({ sevenDay: { usedPercent: used, resetsAt: resets, windowMins: 10080 }, asOf: NOW - MIN, stale: false });
   const got = report({ big: week(60), small: week(30), fresh: week(9), signedOut: [] }, NOW, sizes).providers;
   assert.deepEqual([got.big.workLeft, got.small.workLeft, got.fresh.workLeft, got.fresh.size], [40_000_000, 7_000_000, null, null], 'big at 40% left holds more than small at 70%');

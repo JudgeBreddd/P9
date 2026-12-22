@@ -4,7 +4,7 @@
 // pair of readings in one window (same reset), the units of that provider's turns that ended between them over the points
 // the % rose; only pairs where P9 had a turn count, since a % that rose with none here is use outside this P9 (another
 // machine, the vendor's own app). Work that has not moved the % yet (a flat pair, or a reading that shows it one poll
-// late) carries to the next rise in that window. Only turns that spend the plan count: a profile's run on another account
+// late) carries to the next rise in that window; a rise is outside use only with no turn in its pair or the one before. Only turns that spend the plan count: a profile's run on another account
 // does not, and providers on one pool (agents.mjs usage.pool) share their turns, as they share the %. Each day's units over
 // its points; the size is the median of the days with 3 points or more, over the last 21 days, so a plan the vendor
 // changed is relearned. Fewer than 3 such days: null (not known yet). Read-only; measured at most once every 10 minutes.
@@ -28,16 +28,18 @@ export function measurePlanSizes({ limitsFile, turnsFile, now = Date.now() }) {
     const byPool = Map.groupBy(spent, (t) => poolOf(t.provider));
     for (const [provider, rows] of Map.groupBy(readings, (r) => r.provider)) {
       const mine = byPool.get(poolOf(provider)) ?? [], days = new Map();
-      let i = 0, carried = 0;
+      let i = 0, carried = 0, before = 0; // before: the previous pair's units
       for (let k = 1; k < rows.length; k++) {
         const a = rows[k - 1], b = rows[k];
         while (i < mine.length && mine[i].at <= a.at) i++;
         let units = 0;
         for (let j = i; j < mine.length && mine[j].at <= b.at; j++) units += mine[j].units;
+        const last = before; before = units;
         if (a.resets !== b.resets || b.used < a.used) { carried = 0; continue; } // a new window
         carried += units;
-        if (b.used === a.used || carried <= 0) continue; // flat: the work waits for the next rise; a rise with none: use outside this P9
-        units = carried; carried = 0;
+        if (b.used === a.used) continue; // flat: the work waits for the next rise
+        if (!units && !last && !carried) continue; // a rise with no work here in this pair or the one before: use outside this P9
+        units = carried; carried = 0; // may be 0: a late rise of work an earlier rise already took
         const day = Math.floor(b.at / DAY), d = days.get(day) ?? { units: 0, points: 0 };
         d.units += units; d.points += b.used - a.used; days.set(day, d);
       }
