@@ -17,7 +17,7 @@ const run = promisify(execFile);
 // units: the P9 daemons installed here (default: this one, when service says installed). logs: { name: mtime } in the update folder.
 async function fake({ platform = 'linux', service = { installed: true, running: true }, health = { version: VERSION }, files = {}, state, watch = null, appRunning = false, fix = {},
   unitState = '/run/user/1/p9-foundation', from = 'the default', units, workspace = null, installer = true, logs = {}, job = null, memory = null, system = null, journal = '', setup = null, probe, database = null,
-  root, after = {} } = {}) {
+  root, after = {}, offer } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-doctor-')), share = path.join(home, 'share'), profile = path.join(home, 'profile');
   await mkdir(share, { recursive: true }); await mkdir(profile, { recursive: true });
   if (state) await writeFile(path.join(profile, 'update-state.json'), JSON.stringify(state));
@@ -40,7 +40,11 @@ async function fake({ platform = 'linux', service = { installed: true, running: 
     memory: async () => { if (now.memory instanceof Error) throw now.memory; return now.memory; }, system: async () => system, journal: async () => journal,
     setup: async () => setup, probe: async () => probe, database: async (deep) => (database ? { ...database, deep } : null),
     watch: async () => watch, appRunning: async () => appRunning,
-    fixes: Object.fromEntries(['restart', 'repair', 'rollback', 'end'].map((act) => [act, async (arg) => { done.push(arg ? [act, arg] : act); after[act]?.(now); return fix[act] ?? {}; }])),
+    // offer: GET /update/latest's answer (update.mjs check), or an Error; none: a computer without the check.
+    ...(offer === undefined ? {} : { updateCheck: async () => { if (offer instanceof Error) throw offer; return offer; } }),
+    fixes: { ...Object.fromEntries(['restart', 'repair', 'rollback', 'end'].map((act) => [act, async (arg) => { done.push(arg ? [act, arg] : act); after[act]?.(now); return fix[act] ?? {}; }])),
+      // The server update: fix.update is the events server-update.mjs tells, the last one its answer.
+      update: async (version, tell) => { done.push(['update', version]); for (const event of fix.update ?? []) tell(event); return fix.update?.at(-1) ?? { phase: 'current' }; } },
   };
   return { c, done, share, profile };
 }
@@ -126,6 +130,44 @@ test('doctor fixes: asked one by one at a terminal, all with --yes, none when no
   f = await fake(); out = '';
   assert.equal(await runDoctor({ c: f.c, out: (t) => { out += t; }, ask: async () => assert.fail('nothing to ask') }), 0);
   assert.match(out, /Nothing wrong found\./);
+});
+
+// The server update from p9 doctor: a newer release is a note, asked at the end at a terminal only, then the desktop's path.
+test('doctor update: a newer release is a note asked at the end, never under --yes, and none while it runs, after a failed try or with no server', async () => {
+  const NEXT = '9.9.9', offer = { version: VERSION, supported: true, latest: NEXT, newer: true };
+  const steps = [{ phase: 'downloading', host: 'this server', version: NEXT }, { phase: 'waiting-turns', host: 'this server', version: NEXT, turns: 2 },
+    { phase: 'waiting-turns', host: 'this server', version: NEXT, turns: 2 }, { phase: 'done', host: 'this server', version: NEXT }];
+  let f = await fake({ offer, fix: { update: steps } }), out = '';
+  const asked = [];
+  assert.equal(await runDoctor({ c: f.c, out: (t) => { out += t; }, ask: async (q) => { asked.push(q); return 'y'; } }), 0);
+  assert.match(out, new RegExp(`! P9 ${NEXT} is out; this server runs P9 ${VERSION.replace(/\./g, '\\.')}\\.\n    Note: Update it: run p9 doctor in a terminal`));
+  assert.deepEqual(asked, [`Update P9 on this server to ${NEXT}? It waits for running turns to finish, then restarts. y/n `]);
+  assert.deepEqual(f.done, [['update', NEXT]]);
+  assert.match(out, /P9 on this server is downloading 9\.9\.9 from GitHub Releases\.\n {2}P9 on this server will update to 9\.9\.9: waiting for 2 chats to finish their turn\.\n {2}P9 on this server is now 9\.9\.9\.\n/);
+  assert.equal(out.match(/waiting for 2 chats/g).length, 1, 'a step said once');
+
+  for (const [why, options] of [['--yes', { yes: true }], ['n', { ask: async () => 'n' }], ['no terminal', {}]]) {
+    f = await fake({ offer });
+    await runDoctor({ c: f.c, out: () => {}, ...options });
+    assert.deepEqual(f.done, [], why + ': no update');
+  }
+  // A rolled-back result is told by the desktop's path; an answer with nothing told says so.
+  f = await fake({ offer, fix: { update: [{ phase: 'rolled-back', host: 'this server', version: NEXT, reason: 'start-failed', rolledBack: true }] } }); out = '';
+  await runDoctor({ c: f.c, out: (t) => { out += t; }, ask: async () => 'y' });
+  assert.match(out, /did not start on 9\.9\.9 and went back to its old copy \(start-failed\)/);
+  f = await fake({ offer }); out = '';
+  await runDoctor({ c: f.c, out: (t) => { out += t; }, ask: async () => 'y' });
+  assert.match(out, /Not updated \(current\)\. Run p9 doctor again to check\./);
+
+  const note = async (options) => format(await diagnose((await fake(options)).c));
+  for (const [why, answer] of [['current', { ...offer, latest: VERSION, newer: false }], ['running', { ...offer, job: { phase: 'building', version: NEXT } }],
+    ['tried', { ...offer, tried: { phase: 'rolled-back', reason: 'start-failed' } }], ['unsupported', { ...offer, supported: false }]])
+    assert.doesNotMatch(await note({ offer: answer }), /is out/, why);
+  assert.match(await note({ offer: { ...offer, job: { phase: 'failed', version: NEXT, error: 'download-failed' } } }), /9\.9\.9 is out/, 'a lost download is offered again');
+  assert.match(await note({ offer: { ...offer, error: 'check-failed: HTTP 403' } }), /– Could not check for a newer P9: check-failed: HTTP 403\./);
+  assert.match(await note({ offer: new Error('timeout') }), /– Could not check for a newer P9: timeout\./);
+  const down = await note({ offer, health: code('ECONNREFUSED') });
+  assert.match(down, /– The check for a newer P9 is skipped: it needs the server above\./); assert.doesNotMatch(down, /is out/);
 });
 
 test('doctor fixes: going back waits for the app to quit; the agent offer names only the agents found', async () => {

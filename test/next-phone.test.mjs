@@ -391,6 +391,52 @@ test('a phone\'s /next Settings switches the agent lock, File protection and Unr
   assert.deepEqual(errors.filter((e) => e !== 'private words'), []);
 });
 
+// The daemon's /update answers are stood in for (test/self-update.test.mjs runs the real ones): what the row shows in each.
+test('a phone\'s /next Settings updates P9: a failed check, both versions in the confirm, the steps, then the page loads again', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-phone-update');
+  const FROM = '0.1.10', TO = '0.2.0-beta.3';
+  let answer = { status: 503, body: { error: 'daemon-unavailable' } };
+  const posted = [];
+  await page.route('**/update', (r) => r.request().method() === 'POST'
+    ? (posted.push(r.request().postData()), r.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ id: 'u1', phase: 'downloading' }) }))
+    : r.fulfill({ status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body) }));
+  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const win = page.locator('[data-slot="settings-window"]');
+  const again = win.getByRole('button', { name: 'Check again', exact: true });
+  await again.waitFor({ timeout: 10000 });
+  // The row sits low in a scrolling window: centre it so each shot shows its whole note.
+  const centre = () => win.getByText('Update P9', { exact: true }).evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await win.getByText('Could not check for a newer P9 (daemon-unavailable).').waitFor();
+  await centre(); await shot(page, 'phone-next-settings-update-error');
+
+  answer = { status: 200, body: { version: FROM, supported: true, latest: TO, newer: true } };
+  await again.click();
+  const update = win.getByRole('button', { name: 'Update', exact: true });
+  await update.waitFor({ timeout: 10000 });
+  await win.getByText(`P9 ${TO} is out (this server runs ${FROM}). The update waits for running turns to finish, then restarts.`).waitFor();
+  await centre(); await shot(page, 'phone-next-settings-update');
+  const asked = [];
+  page.on('dialog', (d) => { asked.push(d.message()); void (asked.length === 1 ? d.dismiss() : d.accept()); });
+  await update.click();
+  await page.waitForTimeout(300);
+  assert.deepEqual(posted, [], 'Cancel sends nothing');
+  assert.equal(asked[0], `Update P9 on this server to ${TO}?\n\nThis server runs P9 ${FROM}. It waits for running turns to finish, then restarts. Cancel leaves it on ${FROM}.`);
+
+  answer = { status: 200, body: { ...answer.body, job: { id: 'u1', phase: 'waiting-turns', version: TO, turns: 2 } } };
+  await update.click();
+  await win.getByText(`P9 on this server will update to ${TO}: waiting for 2 chats to finish their turn.`).waitFor({ timeout: 10000 });
+  assert.deepEqual(posted, ['{}'], 'one POST, naming no version');
+  assert.equal(await win.getByRole('button', { name: 'Updating…', exact: true }).isDisabled(), true);
+  await centre(); await shot(page, 'phone-next-settings-update-waiting');
+  // Through the restart nothing answers; then the server names the new version and the page loads its new build.
+  answer = { status: 503, body: { error: 'daemon-unavailable' } };
+  await win.getByText(`P9 on this server is restarting on ${TO}.`).waitFor({ timeout: 10000 });
+  answer = { status: 200, body: { version: TO, supported: true, latest: TO, newer: false } };
+  await page.waitForEvent('load', { timeout: 15000 });
+  assert.deepEqual(errors, []);
+});
+
 test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits, saves, previews, changes folder and keeps drafts', { timeout: 120000 }, async (t) => {
   let outside;
   const server = await remoteDaemon(t, { setup: async (paths) => {

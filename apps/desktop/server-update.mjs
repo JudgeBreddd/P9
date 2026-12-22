@@ -2,7 +2,7 @@
 // On a connect to a server whose P9 is older, a source checkout pushes `git archive HEAD` in pieces; a packaged app (no
 // checkout) asks the server to download its version's release source. Then it follows the server's turn wait, build and
 // restart until /health names the new version or the swap says it rolled back. A server newer than this app is never
-// touched: the window is told to update the app instead.
+// touched: the window is told to update the app instead. p9 doctor runs the same packaged path for the newest release.
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { daemonRequest } from '../../scripts/teh.mjs';
-import { newer } from '../server/update.mjs';
+import { newer, triedBefore } from '../server/update.mjs';
 import { PIECE } from '../server/pieces.mjs';
 
 // Following an update: every 2 s for the first minute (a quick update looks quick), then every 10 s (review item 25).
@@ -120,16 +120,10 @@ export async function updateServer({ state, check, version, checkout, host, tell
   if (status?.status === 404) return tell({ phase: 'too-old', host, server: health.version, app: target.version }) ?? { phase: 'too-old' };
   if (status?.status !== 200) return { phase: 'unknown' };
   if (!status.body.supported) return tell({ phase: 'unsupported', host, server: health.version, app: target.version }) ?? { phase: 'unsupported' };
-  // A version this server already tried and could not start or build is not sent again on every connect (each try is a
-  // rebuild, and a rollback two restarts): only a newer target tries again. A lost piece or download does retry.
-  const { job: prior, result: tried } = status.body;
-  if (tried?.version === target.version && !tried.ok) {
-    const event = { phase: 'rolled-back', host, version: target.version, reason: tried.reason, rolledBack: tried.rolledBack, steps: names(tried.steps) };
-    tell(event);
-    return event;
-  }
-  if (prior?.phase === 'failed' && prior.version === target.version && !['incomplete', 'download-failed'].includes(prior.error)) {
-    const event = { phase: 'failed', host, version: target.version, error: prior.error, log: prior.logTail };
+  // A version this server already tried and could not start or build is not sent again on every connect (update.mjs).
+  const again = triedBefore(status.body, target.version);
+  if (again) {
+    const event = { ...again, host, version: target.version, ...(again.steps ? { steps: names(again.steps) } : {}) };
     tell(event);
     return event;
   }

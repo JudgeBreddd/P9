@@ -14,7 +14,7 @@ import { openSetup } from "./setup-open"
 import { MAINTENANCE, NIGHTLY_NOTE, opens, updateLine } from "../maintenance.mjs"
 import { serviceNote } from "../wiz-err.mjs"
 import { PING_NOTE } from "../helpers.mjs"
-import { FILE_PROTECTION_RISK } from "../../../../packages/protocol/index.mjs"
+import { FILE_PROTECTION_RISK, serverUpdateNotice } from "../../../../packages/protocol/index.mjs"
 import { phoneRequest } from "./phone-chat.mjs"
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
 import { applyTheme } from "./look"
@@ -267,6 +267,61 @@ export const MAINTAIN: Record<string, (busy?: Busy) => unknown> = {
   mtReload: () => location.reload(), mtRestart: (b = () => {}) => service(false, b), mtRepair: (b = () => {}) => service(true, b), mtRebuild: (b = () => {}) => rebuild(b),
 }
 
+// GET /update on the phone (update.mjs check): this server's version, the newest release for it, and the update's state.
+type Offer = { version: string; supported: boolean; latest: string | null; newer: boolean; error?: string; tried?: { phase: string; reason?: string; rolledBack?: boolean }
+  job?: { id: string; phase: string; version: string; turns: number; error?: string }; result?: { id: string; ok: boolean } }
+const HERE = "this server", notice = (e: object) => serverUpdateNotice({ host: HERE, ...e })?.a.txt as string | undefined
+// The phone's Update (threat model row 62): the desktop's server update, started here. The daemon picks the release; the
+// page follows the steps and loads again once the server answers with the new version.
+function PhoneUpdate() {
+  const [o, setO] = React.useState<Offer | null>(null), [lost, setLost] = React.useState<string | null>(null)
+  const [busy, setBusy] = React.useState(false), [follow, setFollow] = React.useState<{ id: string; from: string; to: string } | null>(null)
+  const load = React.useCallback(() => phoneRequest("GET", "/update").then((r) => {
+    if (r.status === 200) { setO(r.body); setLost(null) } else setLost(r.body?.error ?? "HTTP " + r.status)
+  }), [])
+  React.useEffect(() => { void load() }, [load])
+  const running = !!o?.job && o.job.phase !== "failed"
+  // An update under way (started here, by p9 doctor or a desktop) is followed; through the restart nothing answers for a while.
+  React.useEffect(() => { if (running && !follow) setFollow({ id: o!.job!.id, from: o!.version, to: o!.job!.version }) }, [running, follow, o])
+  React.useEffect(() => {
+    if (!follow) return
+    const t = setInterval(load, 3000)
+    return () => clearInterval(t)
+  }, [follow, load])
+  React.useEffect(() => {
+    if (!follow || !o) return
+    if (o.version !== follow.from) location.reload()
+    else if (o.result?.id === follow.id || (o.job?.id === follow.id && o.job.phase === "failed")) setFollow(null)
+  }, [o, follow])
+  const start = async () => {
+    if (!o?.latest || !confirm(`Update P9 on this server to ${o.latest}?\n\nThis server runs P9 ${o.version}. It waits for running turns to finish, then restarts. Cancel leaves it on ${o.version}.`)) return
+    setBusy(true)
+    const r = await phoneRequest("POST", "/update", {})
+    setBusy(false)
+    if (r.status === 202) setFollow({ id: r.body.id, from: o.version, to: o.latest })
+    else say({ kind: "not updated", txt: "Could not update P9 (" + (r.body?.error ?? "HTTP " + r.status) + (r.body?.reason ? ": " + r.body.reason : "") + ")", level: "bad" }, true)
+    void load()
+  }
+  const failed = o?.job?.phase === "failed" ? o.job : null
+  const [note, bad, act]: [string | undefined, boolean, string | null] = !o && !lost ? ["Checking for a newer P9…", false, null]
+    : follow && lost ? [notice({ phase: "restarting", version: follow.to }), false, null]
+    : follow && !running ? ["Starting the update to P9 " + follow.to + "…", false, null]
+    : lost || !o ? ["Could not check for a newer P9 (" + lost + ").", true, "Check again"]
+    : running ? [notice(o.job!) ?? "P9 on this server is updating to " + o.job!.version + ".", false, null]
+    : o.tried ? [notice({ ...o.tried, error: o.tried.reason, version: o.latest }) + " P9 does not try this version again; the next release it does.", true, null]
+    : failed ? [notice({ phase: "failed", version: failed.version, error: failed.error }), true, o.newer && o.supported ? "Try again" : null]
+    : o.error ? ["Could not check for a newer P9 (" + o.error + "). This server runs P9 " + o.version + ".", true, "Check again"]
+    : o.newer && !o.supported ? [notice({ phase: "unsupported", server: o.version }), true, null]
+    : o.newer ? [`P9 ${o.latest} is out (this server runs ${o.version}). The update waits for running turns to finish, then restarts.`, false, "Update"]
+    : ["This server runs P9 " + o.version + "; no newer release is out.", false, null]
+  return (
+    <Row title="Update P9" note={note} bad={bad}>
+      {act && <Button variant={act === "Update" ? "default" : "outline"} size="sm" disabled={busy} onClick={() => (act === "Check again" ? void load() : start())}>{busy ? "Starting…" : act}</Button>}
+      {!act && (running || follow) && <Button variant="outline" size="sm" disabled>Updating…</Button>}
+    </Row>
+  )
+}
+
 // The old screen's Maintenance group (maintenance.mjs): the Updates row, the Nightly switch and the fixes, each where this
 // window offers it. Refresh Mission is left out: /next has no Mission.
 type Updates = { state: string; nightly?: boolean } & Record<string, unknown>
@@ -308,6 +363,7 @@ function Maintenance({ show }: { show?: boolean }) {
           <Button variant="outline" size="sm" disabled={busy === m.id || (phone && build?.running)} onClick={run[m.id]}>{(busy === "mtRebuild" || (phone && build?.running)) && m.id === "mtRebuild" ? "Rebuilding…" : m.label.split(" ")[0]}</Button>
         </Row>
       ))}
+      {phone && <PhoneUpdate />}
       {phone && build?.available === false && <Row title={MAINTENANCE.find((m) => m.id === "mtRebuild")!.label} note={"Rebuild + reload is for a P9 that runs from its source code. This machine runs an installed build."}>{null}</Row>}
     </div>
   )

@@ -4,7 +4,7 @@ export const MAX_BYTES = 2 * 1024 * 1024;
 export const PINS_BYTES = MAX_BYTES / 2;
 // Remote listener only (phase 10): the login page and passkey ceremonies. Everything else needs a device session.
 export const PUBLIC_ROUTES = Object.freeze(['/login', '/login.js', '/auth']);
-export const ROUTES = Object.freeze(['/health', '/files', '/mission', '/scripts', '/runs', '/apps', '/pages', '/terminals', '/chat', '/usage', '/anymouse', '/phone', '/next', '/_astro', '/manifest.webmanifest', '/sw.js', '/rebuild', '/stop-all', '/agent-lock', '/agents', '/file-protection', '/setup/settings', '/frame', '/projects', '/sprints', '/asks']);
+export const ROUTES = Object.freeze(['/health', '/files', '/mission', '/scripts', '/runs', '/apps', '/pages', '/terminals', '/chat', '/usage', '/anymouse', '/phone', '/next', '/_astro', '/manifest.webmanifest', '/sw.js', '/rebuild', '/update', '/stop-all', '/agent-lock', '/agents', '/file-protection', '/setup/settings', '/frame', '/projects', '/sprints', '/asks']);
 // Item 19 (threat model row 65): the artifact frame page's CSP, desktop (p9://frame/) and phone (/frame/) alike; each adds its
 // frame-ancestors. The page is also framed with sandbox="allow-scripts": an opaque origin, no network, no forms, no top navigation.
 export const FRAME_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'";
@@ -97,3 +97,33 @@ export const PROGRAM = /\.(exe|com|scr|msi|msix|msp|appx|appxbundle|lnk|url|pif|
 // The chat row shows it and the daemon keeps a too-big call's command as it (chat.mjs inputKept).
 const shellWord = (x) => /^[\w@%+=:,./-]+$/.test(x) ? x : `'${x.replace(/'/g, `'\\''`)}'`;
 export const shellLine = (list) => list.map(shellWord).join(' ');
+
+// The server update's steps (apps/desktop/server-update.mjs, the phone's Update, p9 doctor): each step's notice, in P9's words.
+// keep: an end, or a server newer than this app, stays in the Notification Center until opened; the steps show at once.
+export function serverUpdateNotice(u) {
+  if (!u) return null;
+  const on = 'P9 on ' + u.host;
+  // A failure's words come from the desktop (server-update.mjs failureWords); an older desktop sends the code alone.
+  const why = u.why ?? u.error;
+  const say = {
+    downloading: [on + ' is downloading ' + u.version + ' from GitHub Releases.', 'ok'],
+    building: [on + ' is building ' + u.version + ' beside the running copy.', 'ok'],
+    'waiting-turns': [on + ' will update to ' + u.version + ': waiting for ' + u.turns + ' chat' + (u.turns === 1 ? '' : 's') + ' to finish ' + (u.turns === 1 ? 'its' : 'their') + ' turn.', 'ok'],
+    restarting: [on + ' is restarting on ' + u.version + '.', 'ok'],
+    done: [on + ' is now ' + u.version + '.', 'ok', true],
+    'rolled-back': [on + (u.rolledBack ? ' did not start on ' + u.version + ' and went back to its old copy (' + u.reason + ').' : ' did not start on ' + u.version + ' and could not go back by itself (' + u.reason + '): see journalctl --user -u p9-foundation on the remote (or journalctl _SYSTEMD_USER_UNIT=p9-foundation.service where the journal is kept in memory).'), 'bad', true],
+    failed: [on + ' was not updated to ' + u.version + ': ' + why + '. It runs on as before.', 'bad', true],
+    'timed-out': [on + ' did not finish updating to ' + u.version + ' within ' + u.minutes + ' minutes. Connect again to see where it stands.', 'bad', true],
+    'too-old': [on + ' runs ' + u.server + ', too old to update itself. Update it once by hand, in a terminal on ' + u.host + ' (from the folder P9 was cloned into):', 'bad', true],
+    'app-older': ['The remote runs P9 ' + u.server + '; this app is ' + u.app + '. Update this app (Settings > Updates).', 'bad', true],
+    // A connection that dropped on its own: a notification. Disconnecting, or quitting with a Temporary
+    // remote, closes it on purpose and says nothing; the remote stays in the machine menu either way.
+    dropped: ['Lost the connection to ' + u.host + ' for 30 seconds. P9 keeps trying to connect again.', 'bad', true],
+    unsupported: [on + ' cannot update itself (it is not a source checkout run by systemd). It stays on ' + u.server + '.', 'bad', true],
+  }[u.phase];
+  if (!say) return null;
+  // A remote before 0.1.6: the steps in a dialog at once, then connect again and it updates itself from then on.
+  const steps = u.phase === 'too-old' ? ['git pull', 'pnpm install --frozen-lockfile', 'pnpm build', 'bash scripts/install.sh', 'systemctl --user restart p9-foundation'] : null;
+  const a = { kind: u.phase === 'dropped' ? 'remote' : 'remote update', txt: say[0], level: say[1], ...(steps ? { steps, after: 'Then connect again: from 0.1.6 on, it updates itself when you connect.' } : {}), ...(u.fix ? { start: u.fix } : {}) };
+  return { a, keep: !!say[2] };
+}

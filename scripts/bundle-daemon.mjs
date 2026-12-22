@@ -80,8 +80,9 @@ export async function bundleDaemon(root, out, platform) {
   // windows.mjs and child-env.mjs) and reads the update state through rollback.mjs, which links an
   // issue through anymouse.mjs. Both import only Node's standard library and each other. It also reads the chat database's
   // schema (ledger.mjs, inlined in main.mjs, so copied whole), the slice name (process-tree.mjs, imports child-env.mjs and heartbeat.mjs) and
-  // tests Server mode (desktop/remote.mjs, imports scripts/teh.mjs, which every package puts beside it).
-  for (const file of ['rollback.mjs', 'remote.mjs']) await cp(path.join(root, 'apps', 'desktop', file), path.join(out, 'apps', 'desktop', file));
+  // tests Server mode (desktop/remote.mjs, imports scripts/teh.mjs, which every package puts beside it). It updates the
+  // server as the app does (desktop/server-update.mjs, imports teh.mjs, update.mjs and pieces.mjs).
+  for (const file of ['rollback.mjs', 'remote.mjs', 'server-update.mjs']) await cp(path.join(root, 'apps', 'desktop', file), path.join(out, 'apps', 'desktop', file));
   const modulesDir = path.join(out, 'node_modules');
   const claudeAcp = await packageDir(root, '@agentclientprotocol/claude-agent-acp');
   modules.push(...await bundle(path.join(claudeAcp, 'dist', 'index.js'), path.join(modulesDir, '@agentclientprotocol', 'claude-agent-acp', 'dist', 'index.js')));

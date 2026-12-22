@@ -3,7 +3,8 @@
 // release's source archive; either way it is unpacked and built beside the running checkout (<root>.new-<id>), never in it.
 // When no chat is mid-turn, new starts are held and scripts/update-swap.mjs, started outside this service by systemd-run,
 // swaps the folders, restarts the service and puts the old checkout back if the new one does not answer with its version.
-// Desktop routes only, never the phone's. Never an older or equal version: the check is here, not only on the laptop.
+// The phone and p9 doctor start the same update with no laptop: this daemon picks the newest GitHub release itself
+// (latest below) and downloads it as for a packaged app. Never an older or equal version: the check is here, not only on the laptop.
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream, existsSync } from 'node:fs';
@@ -24,6 +25,9 @@ const BUILD_MS = 20 * 60_000, TURN_POLL_MS = 2000, LOG_TAIL = 4000;
 // version to answer /health once its service is active (a slow machine's first start builds caches).
 const TURN_LIMIT_MS = 2 * 60 * 60_000, START_WAIT_MS = 5 * 60_000;
 export const ARCHIVE = 'https://github.com/JudgeBreddd/P9/archive/refs/tags/';
+// The published releases, newest first, no token (60 asks an hour per address; one ask is kept LATEST_MS).
+export const RELEASES = 'https://api.github.com/repos/JudgeBreddd/P9/releases?per_page=100';
+const LATEST_MS = 5 * 60_000;
 const SWAP = fileURLToPath(new URL('../../scripts/update-swap.mjs', import.meta.url));
 const refused = (status, error, extra) => ({ status, error, ...extra });
 // The service's PATH is systemd's default, which has no pnpm: install.sh puts it beside this node or in ~/.local/bin.
@@ -45,6 +49,25 @@ export function newer(a, b) {
   return false;
 }
 
+// A version this server already tried and could not build or start is not tried again on its own (each try is a rebuild,
+// and a rollback two restarts): only a newer one is. A lost piece or download does try again. body: status()'s answer.
+// -> { phase: 'rolled-back', ... } from the swap's result, { phase: 'failed', ... } from this run's job, or null.
+export function triedBefore(body, version) {
+  const { job, result } = body ?? {};
+  if (result?.version === version && !result.ok) return { phase: 'rolled-back', reason: result.reason, rolledBack: result.rolledBack, steps: result.steps };
+  if (job?.phase === 'failed' && job.version === version && !['incomplete', 'download-failed'].includes(job.error)) return { phase: 'failed', error: job.error, log: job.logTail };
+  return null;
+}
+
+// The newest release in a GitHub releases list: never a draft, and a pre-release only for a server on a pre-release
+// (a beta follows the betas, a stable release only the stable ones, as the app's Nightly switch picks for itself).
+export function newestRelease(list, version) {
+  const beta = !!VERSION.exec(version)?.[4];
+  return (Array.isArray(list) ? list : []).filter((r) => r && !r.draft && (beta || !r.prerelease))
+    .map((r) => /^v(.+)$/.exec(String(r.tag_name))?.[1]).filter((v) => v && VERSION.test(v))
+    .reduce((best, v) => (!best || newer(v, best) ? v : best), null);
+}
+
 // ~/.local/bin/p9 as install.sh writes it (its write_command) runs the copy the service runs. One that names another
 // copy's scripts/p9.mjs (a second install into ~/p9 that nothing updates) is pointed at root, with node, the node this daemon
 // runs on. Another program's p9, the AppImage's (it follows daemon/current itself) or none is left alone. home: the test home
@@ -60,10 +83,19 @@ export async function repointCommand(root, node = process.execPath, home = proce
 
 // root: the checkout this daemon runs from. version: its package.json version (what /health says). archive: where a
 // packaged app's version is downloaded from. unit: the service the swap restarts, this daemon's own.
-export function createUpdate({ ownership, state, chat, lifecycle, version, root, archive = ARCHIVE, unit = unitOf(state), turnLimit = TURN_LIMIT_MS }) {
+// releases: where the newest release is read from (latest).
+export function createUpdate({ ownership, state, chat, lifecycle, version, root, archive = ARCHIVE, releases = RELEASES, unit = unitOf(state), turnLimit = TURN_LIMIT_MS }) {
   const folder = ownership && path.join(ownership, 'update'), busy = new Set();
   const parent = path.dirname(root), base = path.basename(root);
-  let job = null;
+  let job = null, seen = null;
+  // The newest release for this server, or throws; one ask kept LATEST_MS, so a phone reopening Settings asks GitHub once.
+  async function newestHere() {
+    if (seen && Date.now() - seen.at < LATEST_MS) return seen.version;
+    const response = await fetch(releases, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'P9' }, signal: AbortSignal.timeout(15_000) });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    seen = { at: Date.now(), version: newestRelease(await response.json(), version) };
+    return seen.version;
+  }
   // A run killed mid-update leaves its staging and half-built tree; nothing resumes them.
   const swept = (async () => {
     if (!folder) return;
@@ -189,13 +221,19 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       }
     } catch (error) { await fail('update-failed', { detail: String(error?.message ?? error).slice(0, 300) }); }
   }
+  async function status() {
+    const result = folder && await readFile(path.join(folder, 'result.json'), 'utf8').then(JSON.parse).catch(() => null);
+    const report = folder && await readFile(path.join(folder, 'missing.json'), 'utf8').then(JSON.parse).catch(() => null);
+    const current = job && (({ log, ...rest }) => ({ ...rest, logTail: job.phase === 'failed' ? log.slice(-1500) : undefined }))(job);
+    return { status: 200, version, supported: supported(), ...(current ? { job: current } : {}), ...(result ? { result } : {}), ...(report ? { report } : {}) };
+  }
   function start(id, target, commit, archiveFile) {
     job = { id, phase: 'building', version: target, ...(commit ? { commit } : {}), from: version, turns: 0, missing: [], log: '', started: Date.now() };
     prepare(archiveFile);
     return { status: 202, id, phase: job.phase };
   }
 
-  return {
+  const self = {
     async part(id, body) {
       await swept;
       if (!ID.test(id ?? '') || !validPiece(body?.offset, body?.data)) return refused(400, 'request-refused');
@@ -245,13 +283,30 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       return { status: 202, id, phase: job.phase };
     },
     // The update under way in this run, or else the last swap's result (it outlives the restart; the job does not).
-    async status() {
-      const result = folder && await readFile(path.join(folder, 'result.json'), 'utf8').then(JSON.parse).catch(() => null);
-      const report = folder && await readFile(path.join(folder, 'missing.json'), 'utf8').then(JSON.parse).catch(() => null);
-      const current = job && (({ log, ...rest }) => ({ ...rest, logTail: job.phase === 'failed' ? log.slice(-1500) : undefined }))(job);
-      return { status: 200, version, supported: supported(), ...(current ? { job: current } : {}), ...(result ? { result } : {}), ...(report ? { report } : {}) };
+    status,
+    // For the phone and p9 doctor: the newest release, whether it is newer than this server, and the update's state.
+    // The job and result without the build log or step lines, which name files on this server.
+    async check() {
+      const now = await status();
+      let found = null, error;
+      try { found = await newestHere(); } catch (e) { error = 'check-failed: ' + String(e?.message ?? e).slice(0, 100); }
+      const offer = !!found && newer(found, version), again = offer ? triedBefore(now, found) : null;
+      return { status: 200, version, supported: now.supported, latest: found, newer: offer, ...(error ? { error } : {}),
+        ...(again ? { tried: { phase: again.phase, reason: again.reason ?? again.error, rolledBack: again.rolledBack } } : {}),
+        ...(now.job ? { job: { id: now.job.id, phase: now.job.phase, version: now.job.version, turns: now.job.turns, error: now.job.error } } : {}),
+        ...(now.result ? { result: { id: now.result.id, ok: now.result.ok, version: now.result.version, reason: now.result.reason, at: now.result.at } } : {}) };
+    },
+    // The phone's Update: the newest release, through fetch's path. The phone names no version: this daemon picks it.
+    async latest() {
+      let found;
+      try { found = await newestHere(); } catch { return refused(502, 'check-failed'); }
+      if (!found || !newer(found, version)) return refused(409, 'not-newer', { version });
+      const again = triedBefore(await status(), found);
+      if (again) return refused(409, 'tried-before', { version: found, phase: again.phase, reason: again.reason ?? again.error });
+      return self.fetch({ version: found });
     },
     // For the phone's Mission tab: what it says while the server is updating.
     brief: () => (active() ? { phase: job.phase, version: job.version, turns: job.turns } : null),
   };
+  return self;
 }

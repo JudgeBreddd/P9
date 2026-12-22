@@ -325,6 +325,15 @@ enrollment mutation; a missing or different Origin is 403.
   `remoteOrigin`. A lost phone is cut off by revoking it from the desktop. It takes only settings.json keys; a value those checks refuse writes
   nothing and shows its reason under its box. Saves run one at a time, and each lands by a temporary file and a
   rename, so a quick second save never drops the first. `/health` on TCP leaves out the workspace path.
+- **Update P9 from the phone (threat model row 62).** Settings > Maintenance > Update P9 starts the server update the
+  desktop starts on connect, behind the phone's session, CSRF check, Origin check and operation ledger. `GET /update`
+  answers this server's version, the newest release for it, and the update's phase and result, with no build log, step
+  lines or file paths. `POST /update` takes an empty body: the phone names no version. The daemon picks the newest
+  GitHub release (a beta server takes betas and releases, a stable one releases only), refuses one that is not newer or
+  that it already tried and could not build or start, and then runs `/update/fetch`'s path: the release's source
+  archive, the build beside the running copy, the wait for running turns, the swap and its rollback. The other
+  `/update/*` routes stay on the Unix socket only. Anyone holding your unlocked, signed-in phone can update P9 to a
+  newer release, never pick or downgrade one; `p9 doctor` on the computer does the same over the Unix socket.
 - **Rate limit and audit.** 10 failed logins in a sliding 5-minute window close
   `POST /auth/login/options`, `/auth/login/verify`, `/auth/enroll`,
   `/auth/enroll/:id/options` and `/auth/enroll/:id/verify` with 429. It is one global
@@ -2321,6 +2330,10 @@ in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28,
   nothing and P9 asks again the next time it opens); see Auto-update
   below (threat model row 39). A source checkout never does. On Windows, a rollback (threat model row 40) can download the
   installer of the version you had from that release on GitHub, when it was not kept.
+- **Server update check.** The phone's Settings and `p9 doctor` have the daemon ask `https://api.github.com` for P9's
+  release list (no token, one call kept 5 minutes), then download the chosen release's source archive from
+  `https://github.com` (see "Update P9 from the phone" above). Only when the phone's Settings opens or `p9 doctor`
+  runs; never at startup or on a timer. GitHub learns the server's IP address and when.
 - **Bento's community widgets.** Opening Bento's Add panel (or its Try again) has the daemon read
   `community/widgets` on P9's GitHub main branch: main's commit and the folder list from `https://api.github.com` (no
   token, 2 calls, kept 5 minutes unless a widget failed to load), then each widget's `widget.json` and `card.html` at that commit from
