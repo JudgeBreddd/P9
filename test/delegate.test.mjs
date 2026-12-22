@@ -659,6 +659,7 @@ test('Delegate: only a worker\'s parent gets the line that a relayed Ask answer 
   const RELAY = 'This chat started you: when it passes on the user\'s own answer';
   assert.equal(lines.length, 2, JSON.stringify(lines));
   assert.ok(lines[0].includes(`(chat ${a.conversation})`) && lines[0].includes(RELAY), 'the parent\'s line: ' + lines[0]);
+  assert.ok(lines[0].includes('Keep their words and the Ask out of PRs, commits and issues.'), 'the relay line does not keep the quote out of PRs: ' + lines[0]);
   assert.ok(lines[1].includes(`(chat ${b.conversation})`) && !lines[1].includes(RELAY), 'a peer\'s line: ' + lines[1]);
   console.log('PASS relayed Ask answer: the parent\'s message says its relayed Ask answer is the user\'s; a peer\'s does not');
 });
