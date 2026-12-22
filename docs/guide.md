@@ -23,6 +23,8 @@ The repository is public, so downloading and updating need no GitHub account. Ev
 
 It installs for your user only and registers a per-user Scheduled Task, `P9 Foundation`, for the daemon; it runs on battery too. On the first install the workspace is a new, empty `%USERPROFILE%\P9`; an update keeps the folder the task already has. To use another folder, run `resources\daemon\scripts\install-windows.ps1 -Workspace <folder>` from the install folder in PowerShell (it replaces the task). The task runs a small launcher from `%LOCALAPPDATA%\P9\launcher`, which starts the daemon copy in `%LOCALAPPDATA%\P9\daemon\<version>` (the newest two are kept). The installer also puts `p9` on your PATH, for [`p9 doctor`](#p9-doctor).
 
+A terminal window that flashes up and takes the focus now and then, with Antigravity signed in, is agy's own background updater. Set the user environment variable `AGY_CLI_DISABLE_AUTO_UPDATE` to `true` (Settings > System > About > Advanced system settings > Environment Variables) and restart P9: agy then stops updating itself, so run `agy update` now and then instead.
+
 ### Linux AppImage
 
 1. Download `p9-event-horizon-<version>-linux-x86_64.AppImage` (x64 only).
