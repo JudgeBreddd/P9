@@ -32,7 +32,7 @@ import { createLifecycle } from './lifecycle.mjs';
 import { createTerminals } from './terminals.mjs';
 import { createMacros, attachLine } from './macros.mjs';
 import { createProcessRunner } from './macro-process.mjs';
-import { createGit } from './git-actions.mjs';
+import { createGit, githubCheckout } from './git-actions.mjs';
 import { previewSock } from './preview-sock.mjs';
 import { createAuth, SESSION_MS } from './auth.mjs';
 import { agentDirs, claudeWindow, planLimits, usageReport } from './limits.mjs';
@@ -812,6 +812,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/shots/:cursor/:n', (c) => reply(c, chat.shot(c.req.param('id'), c.req.param('cursor'), c.req.param('n'))));
   // U11 Macros: the list on both listeners (the phone runs them); editing a project's macros is the desktop's.
   const desktop = (c, fn) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : fn());
+  api.post('/projects/:id/github', async (c) => desktop(c, async () => reply(c,
+    await chat.projects.setGithub(c.req.param('id'), await json(c), async (folder) => githubCheckout(folder, await chat.checkedFolder(folder))))));
   api.get('/projects/:id/macros', async (c) => reply(c, await macros.list(c.req.param('id'))));
   // rev: an edit's, the entry as the form opened it; the rest is the macro.
   api.put('/projects/:id/macros/:mid', async (c) => desktop(c, async () => { const { rev, ...body } = Object(await json(c));

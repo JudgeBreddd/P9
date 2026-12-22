@@ -34,7 +34,7 @@ export const NEXT_ACTIONS = [
   'notes',
   'projects',
   'project',
-  'updateProject', 'locateProject',
+  'updateProject', 'locateProject', 'projectGithub',
   'deleteProject',
   'addProjectFile',
   'removeProjectFile',

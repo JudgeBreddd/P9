@@ -2579,6 +2579,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     const macrosShown = shows("macros", snap.macros.some((m: { running?: boolean }) => m.running))
     const showUsage = on("usage") || on("context")
     const repoSet = typeof activeChat?.repo === "string"
+    const github = (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === activeChat?.projectId)?.github
     const pickRepo = (clear?: boolean) => void (store as { pickRepo?: (id: string, clear?: boolean) => Promise<void> }).pickRepo?.(snap.activeChatId!, clear)
     // One checklist, opened by right-clicking the card or by the button in its header (keyboard users).
     const cardChecklist = (M: {
@@ -2607,8 +2608,15 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         <M.Item onClick={() => setCardHidden([])} className="text-[12.5px]">
           Reset to default
         </M.Item>
-        {/* The chat's git repository, when the one P9's git rows and the agent should use is not the chat's folder. */}
-        {isLive && snap.activeChatId && !isPhone && (
+        {isLive && snap.activeChatId && !isPhone && github && (
+          <>
+            <M.Separator />
+            <M.Item onClick={() => setProjectPage(activeChat!.projectId)} className="text-xs">
+              GitHub repository: {github.repo}
+            </M.Item>
+          </>
+        )}
+        {isLive && snap.activeChatId && !isPhone && !github && (
           <>
             <M.Separator />
             <M.Item onClick={() => pickRepo()} className="text-xs">
@@ -3132,6 +3140,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 folderSprints={!isPhone}
                 newSprint={"live" in snap && !isPhone ? (id, title) => (store as unknown as { newSprint: (id: string, t: string) => Promise<{ status?: number; body?: { sprint?: string; error?: string } }> }).newSprint(id, title) : undefined}
                 sprintSettings={"live" in snap && !isPhone ? (id, source, setup) => (store as unknown as { sprintSettings: (id: string, s: string, u: string) => Promise<any> }).sprintSettings(id, source, setup) : undefined}
+                projectGithub={isLive && !isPhone ? (id, unlink) => (store as unknown as {
+                  projectGithub: (id: string, unlink: boolean) => Promise<{ status?: number; body?: { project?: never; error?: string } } | null | undefined>
+                }).projectGithub(id, unlink) : undefined}
                 chats={chats}
                 onOpenChat={handleSelectThread}
                 onNewChat={() => { store.addChat({ projectId: projectPage }); setProjectPage(null) }}

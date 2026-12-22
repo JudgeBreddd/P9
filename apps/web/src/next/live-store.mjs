@@ -667,6 +667,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const was = picks(s), mode0 = s.mode;
     try { apply(s, ev, null, on); } catch {}
     // A mode the user picked, taken by the chat as it happens, is said in the chat (the old screen's turnEnd notice).
+    if (ev.type === 'project') card.gitMoved(s);
     if (ev.type === 'mode' && s.modePick && s.mode !== mode0 && s.mode === s.modePick) s.events.push({ t: 'notice', text: `Mode is now ${s.mode}.`, at: ev.at });
     if (ev.type === 'turn-end') { card.turnEnded(s); stops.get(s.id)?.end(); finished(s); }
     if (ev.type === 'error' || (ev.type === 'exited' && ev.data?.code)) { unseen[s.id] = 'failed'; keepUnseen(); }
@@ -772,8 +773,17 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       for (;;) {
         const r = await call('projects', {});
         if (stopped) break;
-        if (r?.status === 200 && Array.isArray(r.body?.projects)) { projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder, work: p.work }));
-          shelved = r.body.projects.filter(p => p.archived).map(p => ({ id: p.id, name: p.name })); emit(); break; }
+        if (r?.status === 200 && Array.isArray(r.body?.projects)) {
+          const bindings = new Map(projects.map(p => [p.id, p.github]));
+          const changed = new Set(r.body.projects.filter(p => {
+            const before = bindings.get(p.id), after = p.github;
+            return before?.folder !== after?.folder || before?.repo !== after?.repo;
+          }).map(p => p.id));
+          projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder, work: p.work, ...(p.github && { github: p.github }) }));
+          shelved = r.body.projects.filter(p => p.archived).map(p => ({ id: p.id, name: p.name }));
+          for (const chat of chats.values()) if (changed.has(chat.project)) card.gitMoved(chat);
+          emit(); break;
+        }
         await pause(2000);
       }
     } while (projectsAgain && !stopped);
@@ -1168,6 +1178,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       return save;
     },
     // Locate…: a project whose folder moved points at the picked one; its chats in the old folder start in the new one.
+    async projectGithub(id, unlink) {
+      const folder = unlink ? null : await this.pickDir('GitHub checkout', 'Link checkout', 'repo');
+      if (folder === undefined || (!unlink && folder === null)) return folder;
+      const r = await call('projectGithub', { id, folder });
+      if (r?.status === 200) loadProjects();
+      return r;
+    },
     locateProject: (id, folder) => call('locateProject', { id, folder }).then(r => { if (r?.status === 200) loadProjects(); return r; }),
     deleteProject: id => call('deleteProject', { id }).then(r => { if (r?.status === 200) loadProjects(); return r; }),
     // New project (next/new-project.tsx, the old screen's dialog): the list is read again once one is made.

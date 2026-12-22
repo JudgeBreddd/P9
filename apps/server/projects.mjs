@@ -123,6 +123,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     return filesOf(id);
   }
   const pref = (key) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? 'null'); } catch { return null; } };
+  const githubOf = (id) => ID.test(id ?? '') ? pref('project-github:' + id) : null;
   const prepOf = (sprint) => (ID.test(sprint ?? '') ? pref('prep:' + sprint) : null);
   const started = (sprint) => (ID.test(sprint ?? '') ? pref('sprint-start:' + sprint) : null);
   // Close sprint's record: { at, by, record } (delegate.mjs, closeSprint). Kept here, not in the sprint's folder, which an agent can write.
@@ -165,7 +166,8 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       const other = name === value.id ? null : await record(name);
       if (other && other.work.kind !== 'p9' && path.resolve(workspace, other.work.folder) === where) sharedWith.push({ id: other.id, name: other.name });
     }
-    return { id: value.id, name: value.name, about: value.about, archived: value.archived === true, created: value.created,
+    const github = githubOf(value.id);
+    return { ...(github && { github }), id: value.id, name: value.name, about: value.about, archived: value.archived === true, created: value.created,
       work: { kind: value.work.kind, folder: value.work.kind === 'p9' ? null : value.work.folder }, found: entries !== null,
       agentFiles: (entries ?? []).filter((entry) => !entry.dir && AGENT_FILES.includes(entry.name)).map((entry) => entry.name), chats,
       ...(full && { instructions: await instructions(value.id), files: await files(value.id), skills: await listIn(skillsOf(value.id), onOf(value.skills)), sharedWith, sprints, sprint: sprintOf(value) }) };
@@ -198,6 +200,18 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     setup: typeof value.sprint?.setup === 'string' && value.sprint.setup.length <= 2000 ? value.sprint.setup : '' });
 
   const store = {
+    githubOf,
+    setGithub: (id, body, inspect) => locked(id, async () => {
+      const value = await record(id);
+      if (!value) return refused(404, 'unknown-project');
+      if (!only(body, ['folder']) || !(body.folder === null || text(body.folder, 4096))) return refused(400, 'request-refused');
+      const folder = body.folder;
+      const choice = folder === null ? null : await inspect(folder);
+      if (choice?.error) return refused(409, choice.error);
+      put('project-github:' + id, choice);
+      changed();
+      return { status: 200, project: await view(value) };
+    }),
     async sprintSet(id) { const value = await record(id); return value ? sprintOf(value) : null; },
     setSprintSet: (id, body) => locked(id, async () => {
       const value = await record(id);
@@ -295,6 +309,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
         moved.push(chat);
       }
       await rm(folderOf(id), { recursive: true, force: true });
+      db.prepare('DELETE FROM prefs WHERE key = ?').run('project-github:' + id);
       changed();
       return { status: 200, deleted: id, moved };
     },

@@ -71,6 +71,20 @@ export function githubRepo(url) {
   return m && !m[1].startsWith('-') ? m[1] + '/' + m[2] : null;
 }
 
+async function remoteUrl(cwd, remote) {
+  const r = await look(cwd, ['remote', 'get-url', '--all', remote]);
+  return r.code === 0 ? r.stdout.replace(/\n$/, '') : '';
+}
+const sameRepo = (url, repo) => githubRepo(url)?.toLowerCase() === repo.toLowerCase();
+
+export async function githubCheckout(folder, cwd) {
+  if (!cwd) return { error: 'folder-unavailable' };
+  const root = await look(cwd, ['rev-parse', '--show-toplevel']);
+  if (root.code !== 0 || path.normalize(root.stdout.trim()) !== path.normalize(cwd)) return { error: 'checkout-root-required' };
+  const repo = githubRepo(await remoteUrl(cwd, 'origin'));
+  return repo && !repo.split('/').some(part => part === '.' || part === '..') ? { repo, folder } : { error: 'github-origin-required' };
+}
+
 // The status read (it may compare file contents, where git would run a clean filter) reads a frozen copy of the config
 // holding only the keys below, in a stand-in common git folder beside the real one whose folders are the real ones:
 // no filter, fsmonitor, hook, remote URL or program setting is ever in what it reads, and an edit to the repository's
@@ -131,14 +145,20 @@ export function createGit({ link, writer = null }) {
   async function folderOf(id) {
     const row = UUID.test(id ?? '') ? link.row(id) : null;
     if (!row) return { status: 404, body: { error: 'not-found' } };
-    try { return { cwd: await (link.gitCwd ?? link.cwd)(row) }; } catch { return { status: 409, body: { error: 'folder-unavailable' } }; }
+    const github = link.githubOf?.(row);
+    try {
+      if (github) return { cwd: await link.gitCheckout(github.folder), github };
+      return { cwd: await (link.gitCwd ?? link.cwd)(row) };
+    } catch { return refuse(409, github ? 'linked-checkout-unavailable' : 'folder-unavailable'); }
   }
 
   // The chat folder's repository, read from its top folder (root): status paths are relative to it, and every action
   // runs there, so a chat linked to a package inside a bigger repository names the same files the card listed.
-  async function read(cwd) {
+  async function read(cwd, github) {
     const top = await look(cwd, ['rev-parse', '--show-toplevel']);
     if (top.code === 'missing') return { error: 'git-missing' };
+    if (github && (top.code !== 0 || path.normalize(top.stdout.trim()) !== path.normalize(cwd)
+      || !sameRepo(await remoteUrl(cwd, 'origin'), github.repo))) return { error: 'linked-repo-changed' };
     if (top.code !== 0) return { error: /not a git repository/i.test(top.out) ? 'not-a-repo' : 'status-failed' };
     const root = top.stdout.trim(); cwd = root;
     const fz = await frozen(cwd); if (!fz) return { error: 'status-failed' };
@@ -188,7 +208,7 @@ export function createGit({ link, writer = null }) {
     if ((!st.upstream || st.gone) && st.branch) st.ahead = st.branch === defaultBranch ? 0 : aheadOfDefault;
     const isDefault = !!st.branch && st.branch === defaultBranch;
     const out = { ...st, root, op, stamp, unmerged: st.files.some(x => x.unmerged), files: st.files.slice(0, LIMITS.files), more: Math.max(0, st.files.length - LIMITS.files), remote,
-      upRemote: remotes.includes(upRemote) ? upRemote : null, upBranch: upBranch || null, upLocal: !!upRemote && !remotes.includes(upRemote), defaultBranch, isDefault, aheadOfDefault };
+      ...(github && { github: github.repo }), upRemote: remotes.includes(upRemote) ? upRemote : null, upBranch: upBranch || null, upLocal: !!upRemote && !remotes.includes(upRemote), defaultBranch, isDefault, aheadOfDefault };
     // Why Push would refuse this branch's destination (push-elsewhere, many-urls...), so the card says it before a click.
     out.pushBlock = out.branch && remote ? (await destination(root, out)).error ?? null : null;
     return out;
@@ -215,12 +235,13 @@ export function createGit({ link, writer = null }) {
     // The push turns redirects off for this exact URL (http.<url>.followRedirects, below); git matches that key to a URL
     // with a transport prefix only after dropping the prefix, so such a URL is not pushed.
     if (/^[A-Za-z][A-Za-z0-9+.-]*::/.test(urls[0])) return { error: 'odd-url', remote };
+    if (st.github && !sameRepo(urls[0], st.github)) return { error: 'linked-remote-mismatch', remote };
     return { remote, ref, url: urls[0] };
   }
 
   async function status(id) {
     const f = await folderOf(id); if (!f.cwd) return f;
-    return { status: 200, body: await read(f.cwd) };
+    return { status: 200, body: await read(f.cwd, f.github) };
   }
 
   const refuse = (status, error, extra = {}) => ({ status, body: { error, ...extra } });
@@ -247,7 +268,7 @@ export function createGit({ link, writer = null }) {
     if (b.newBranch !== undefined && !(str(b.newBranch, 255) && b.newBranch && !b.newBranch.startsWith('-'))) return refuse(400, 'bad-new-branch');
     const nb = b.newBranch ?? null;
     const f = await folderOf(id); if (!f.cwd) return f;
-    const first = await read(f.cwd);
+    const first = await read(f.cwd, f.github);
     if (first.error) return refuse(409, first.error);
     if (nb) {
       const cf = await look(first.root, ['check-ref-format', '--branch', nb]);
@@ -268,7 +289,7 @@ export function createGit({ link, writer = null }) {
       const gi = await look(cwd, ['rev-parse', '--git-path', 'index']); if (gi.code !== 0) return refuse(409, 'status-failed');
       const theirs = path.resolve(cwd, gi.stdout.trim());
       try { held = await open(theirs + '.lock', 'wx'); lock = theirs + '.lock'; } catch (e) { return refuse(409, e.code === 'EEXIST' ? 'index-locked' : 'status-failed'); }
-      const st = await read(cwd); // read again under the lock: what is checked is what the commit starts from
+      const st = await read(cwd, f.github); // read again under the lock: what is checked is what the commit starts from
       if (st.error) return refuse(409, st.error);
       // Nothing is changed when the checkout is not the folder, branch and commit the person saw.
       if (st.root !== b.root) return refuse(409, 'folder-moved', { now: st.root });
@@ -352,7 +373,7 @@ export function createGit({ link, writer = null }) {
       try { headHeld = await open(headFile + '.lock', 'wx'); headLock = headFile + '.lock'; } catch { /* left as it is */ }
       const still = await look(cwd, ['symbolic-ref', '--quiet', 'HEAD']);
       if (!headLock || still.stdout.trim() !== 'refs/heads/' + b.branch) {
-        const now = await read(cwd);
+        const now = await read(cwd, f.github);
         return { status: 200, body: { done, commit, ...(nb ? { branch: nb } : {}), moved: true, git: now.error ? null : now } };
       }
       const next = index + '.next';
@@ -388,7 +409,7 @@ export function createGit({ link, writer = null }) {
         else switched = String(sw.out ?? '').trim().split('\n').slice(-3).join(' ').slice(0, 300) || false;
       }
       await git(['hook', 'run', '--ignore-missing', 'post-commit'], { env: { GIT_EDITOR: ':' } }); // on the person's index; its result changes nothing, as with git commit
-      const now = await read(cwd);
+      const now = await read(cwd, f.github);
       return { status: 200, body: { done, commit, ...(nb ? { branch: nb, switched } : {}), git: now.error ? null : now } };
     } finally {
       await held?.close().catch(() => {}); await headHeld?.close().catch(() => {});
@@ -418,7 +439,7 @@ export function createGit({ link, writer = null }) {
     if (writing.has(id)) return refuse(409, 'writing');
     writing.add(id);
     try {
-      const st = await read(f.cwd);
+      const st = await read(f.cwd, f.github);
       if (st.error) return refuse(409, st.error);
       const who = writer.who(id);
       if (!who?.provider) return refuse(409, 'writer-unavailable');
@@ -483,7 +504,7 @@ export function createGit({ link, writer = null }) {
     if (!(typeof b.head === 'string' && /^[0-9a-f]{40,64}$/.test(b.head))) return refuse(400, 'bad-head');
     if (b.confirm !== undefined && !str(b.confirm, 64)) return refuse(400, 'bad-confirm');
     const f = await folderOf(id); if (!f.cwd) return f;
-    const st = await read(f.cwd);
+    const st = await read(f.cwd, f.github);
     if (st.error) return refuse(409, st.error);
     const cwd = st.root;
     if (busy.has(cwd)) return refuse(409, 'busy');
@@ -532,7 +553,7 @@ export function createGit({ link, writer = null }) {
         const k = `branch.${st.branch}.`, cfg = (key, v) => run('git', ['config', k + key, v], { cwd });
         tracked = (await cfg('remote', remote)).code === 0 && (await cfg('merge', 'refs/heads/' + ref)).code === 0;
       }
-      const now = await read(cwd);
+      const now = await read(cwd, f.github);
       return { status: 200, body: { done: ['push'], remote, ref, tracked, git: now.error ? null : now } };
     } finally { busy.delete(cwd); }
   }
@@ -546,7 +567,7 @@ export function createGit({ link, writer = null }) {
     if (!str(b.root, 4096)) return refuse(400, 'bad-root');
     if (b.head !== null && !(typeof b.head === 'string' && /^[0-9a-f]{40,64}$/.test(b.head))) return refuse(400, 'bad-head');
     const f = await folderOf(id); if (!f.cwd) return f;
-    const st = await read(f.cwd);
+    const st = await read(f.cwd, f.github);
     if (st.error) return refuse(409, st.error);
     const cwd = st.root;
     if (busy.has(cwd)) return refuse(409, 'busy');
@@ -559,6 +580,7 @@ export function createGit({ link, writer = null }) {
       if (st.unmerged) return refuse(409, 'unmerged');
       if (st.upLocal) return refuse(409, 'local-upstream');
       if (!st.upRemote || !st.upBranch) return refuse(409, 'no-upstream');
+      if (st.github && !sameRepo(await remoteUrl(cwd, st.upRemote), st.github)) return refuse(409, 'linked-remote-mismatch');
       // The upstream's branch by its full name, so no tag or other ref of that name is taken; git moves the tracking
       // ref by the remote's own fetch refspec, and FETCH_HEAD names what came.
       const env = { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK };
@@ -568,18 +590,18 @@ export function createGit({ link, writer = null }) {
       if (fh.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'fetch', output: fh.out, done: ['fetch'] } };
       const tip = fh.stdout.trim();
       if (tip === st.head || (st.head && (await look(cwd, ['merge-base', '--is-ancestor', tip, st.head])).code === 0)) {
-        const now = await read(cwd); return { status: 200, body: { done: ['fetch'], upToDate: true, git: now.error ? null : now } };
+        const now = await read(cwd, f.github); return { status: 200, body: { done: ['fetch'], upToDate: true, git: now.error ? null : now } };
       }
       if (st.head && (await look(cwd, ['merge-base', '--is-ancestor', st.head, tip])).code !== 0) {
-        const now = await read(cwd); return { status: 409, body: { error: 'diverged', done: ['fetch'], git: now.error ? null : now } };
+        const now = await read(cwd, f.github); return { status: 409, body: { error: 'diverged', done: ['fetch'], git: now.error ? null : now } };
       }
       // Read again just before: the checkout must still be the branch and commit the card saw.
       // ponytail: a switch in the milliseconds between this check and git merge's own locks is not caught.
-      const again = await read(cwd);
+      const again = await read(cwd, f.github);
       if (again.error || again.branch !== b.branch || again.head !== b.head) return { status: 409, body: { error: 'branch-moved', done: ['fetch'], now: again.branch ?? null } };
       const m = await run('git', ['merge', '--ff-only', '--no-squash', '--no-autostash', '--no-edit', '--no-stat', tip], { cwd, timeout: LIMITS.actionMs, env: { GIT_EDITOR: ':' } });
       if (m.code !== 0) return { status: 409, body: { error: /would be overwritten|untracked working tree files/i.test(m.out) ? 'pull-dirty' : 'step-failed', step: 'merge', output: m.out, done: ['fetch'] } };
-      const now = await read(cwd);
+      const now = await read(cwd, f.github);
       return { status: 200, body: { done: ['fetch', 'merge'], from: st.head, to: tip, git: now.error ? null : now } };
     } finally { busy.delete(cwd); }
   }
@@ -593,7 +615,7 @@ export function createGit({ link, writer = null }) {
   // local git reads before them run on their own status limit (LIMITS.statusMs each), so the whole can take that much longer.
   async function pr(id) {
     const f = await folderOf(id); if (!f.cwd) return f;
-    const st = await read(f.cwd);
+    const st = await read(f.cwd, f.github);
     if (st.error) return refuse(409, st.error);
     const d = await dest(st), r = await prRead(st, d, Date.now() + LIMITS.prMs);
     // A found PR's state (the sidebar's hover, the card's PR row): one GraphQL read; a failed read leaves it out.
@@ -641,7 +663,7 @@ export function createGit({ link, writer = null }) {
     if (!(typeof b.prHead === 'string' && /^[0-9a-f]{40,64}$/.test(b.prHead))) return refuse(400, 'bad-head');
     if (b.confirm !== undefined && !str(b.confirm, 64)) return refuse(400, 'bad-confirm');
     const f = await folderOf(id); if (!f.cwd) return f;
-    const st = await read(f.cwd);
+    const st = await read(f.cwd, f.github);
     if (st.error) return refuse(409, st.error);
     const cwd = st.root;
     if (busy.has(cwd)) return refuse(409, 'busy');
@@ -680,7 +702,7 @@ export function createGit({ link, writer = null }) {
   // Null while the chat's folder, its status and its push destination are still d's (and the head, when given);
   // else { now: the branch checked out now }.
   async function movedFrom(id, cwd, d, head) {
-    const f = await folderOf(id), now = f.cwd ? await read(f.cwd) : { error: 'moved' };
+    const f = await folderOf(id), now = f.cwd ? await read(f.cwd, f.github) : { error: 'moved' };
     const same = f.cwd === cwd && !now.error && (head === undefined || now.head === head) && JSON.stringify(await dest(now)) === JSON.stringify(d);
     return same ? null : { now: now.branch ?? null };
   }
@@ -706,7 +728,8 @@ export function createGit({ link, writer = null }) {
     // repository answers for the branch, so none is asked.
     const [u, fu, pu, w] = await Promise.all([look(st.root, ['remote', 'get-url', '--push', '--all', src]), look(st.root, ['remote', 'get-url', src]), look(st.root, ['config', '--get-all', `remote.${src}.pushurl`]), look(st.root, ['config', '--get', `remote.${src}.url`])]);
     const lines = (x) => x.code === 0 ? x.stdout.split('\n').filter(y => y.trim()) : [], urls = lines(u), wrote = lines(pu);
-    const out = { key, src, branch, urls };
+    const out = { key, src, branch, urls, ...(st.github && { github: st.github }) };
+    if (st.github && !sameRepo(urls.join('\n'), st.github)) return { ...out, repo: null, gh: 'linked-remote-mismatch' };
     if (urls.length > 1 || wrote.length > 1) return { ...out, repo: null, gh: 'several' };
     const asWritten = urls.length && fu.code === 0 && fu.stdout.trim() === urls[0].trim() ? githubRepo(wrote[0] ?? (w.code === 0 ? w.stdout : '')) : null;
     const repo = (urls.length && githubRepo(urls[0])) || asWritten || null;
@@ -739,7 +762,7 @@ export function createGit({ link, writer = null }) {
     if (v.code !== 0) return { key, repo, gh: why(v), pr: null };
     const [name, par] = v.stdout.trim().split(' ');
     canon = githubRepo('https://github.com/' + name);
-    const parent = par ? githubRepo('https://github.com/' + par) : null;
+    const parent = par && !st.github ? githubRepo('https://github.com/' + par) : null;
     if (!canon) return { key, repo, gh: 'error', pr: null };
     owner = canon.split('/')[0];
     // Pushed: GitHub's own branch is this commit (not this clone's tracking ref, which a push from another clone or a
@@ -766,7 +789,7 @@ export function createGit({ link, writer = null }) {
     if (!(typeof b.head === 'string' && /^[0-9a-f]{40,64}$/.test(b.head))) return refuse(400, 'bad-head');
     if (b.confirm !== undefined && !(str(b.confirm, 64) && str(b.title, 256) && b.title.trim() && str(b.body ?? '', LIMITS.prBody) && typeof (b.draft ?? false) === 'boolean')) return refuse(400, 'bad-pr');
     const f = await folderOf(id); if (!f.cwd) return f;
-    const st = await read(f.cwd);
+    const st = await read(f.cwd, f.github);
     if (st.error) return refuse(409, st.error);
     const cwd = st.root;
     if (busy.has(cwd)) return refuse(409, 'busy');

@@ -24,6 +24,7 @@ type Project = {
   about?: string
   work: { kind: string; folder: string | null }
   found: boolean
+  github?: { repo: string; folder: string }
   agentFiles?: string[] // the folder's own agent instruction files (AGENTS.md, CLAUDE.md…), read by the agents themselves
   instructions?: string
   files?: { name: string; size: number }[]
@@ -104,7 +105,7 @@ function Field({ label, value, placeholder, onSave, className }: {
   )
 }
 
-export function ProjectPage({ id, read, update, remove, addFile, removeFile, skills, onSprint, onAskSprint, onScripts, folderSprints, newSprint, sprintSettings, chats, onOpenChat, onNewChat, onClose, onArchive, locate, onOpenFolder }: {
+export function ProjectPage({ id, read, update, remove, addFile, removeFile, skills, onSprint, onAskSprint, onScripts, folderSprints, newSprint, sprintSettings, projectGithub, chats, onOpenChat, onNewChat, onClose, onArchive, locate, onOpenFolder }: {
   id: string
   read: (id: string) => Promise<Read>
   update: (id: string, body: Record<string, string>) => Promise<Read>
@@ -120,6 +121,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   // serves those routes to the desktop alone; missing on a phone.
   newSprint?: (id: string, title: string) => Promise<{ status?: number; body?: { sprint?: string; error?: string } }>
   sprintSettings?: (id: string, source: string, setup: string) => Promise<Read>
+  projectGithub?: (id: string, unlink: boolean) => Promise<Read | null | undefined>
   chats: Row[]
   onOpenChat: (id: string) => void
   onNewChat: () => void
@@ -136,6 +138,8 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   const [all, setAll] = React.useState(false)
   const [tries, setTries] = React.useState(0)
   const [note, setNote] = React.useState("")
+  const [githubBusy, setGithubBusy] = React.useState(false)
+  const [githubError, setGithubError] = React.useState("")
   const [found, setFound] = React.useState("") // Locate…'s answer, under the folder line it fixed
   const [editing, setEditing] = React.useState(false)
   const [text, setText] = React.useState("")
@@ -229,6 +233,22 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   // A refusal shows beside the button that was pressed (the dialog, the settings), not in the header scrolled away.
   const [mkErr, setMkErr] = React.useState(""), [spErr, setSpErr] = React.useState("")
   const refused = (r: Read) => (ERR as Record<string, string>)[r?.body?.error ?? ""] ?? `That did not work (${r?.body?.error ?? r?.status ?? "no answer from P9"}).`
+  const changeGithub = async (unlink: boolean) => {
+    if (!projectGithub) return
+    setGithubError("")
+    setGithubBusy(true)
+    try {
+      const r = await projectGithub(id, unlink)
+      if (r === undefined) return
+      if (r?.status === 200 && r.body?.project) return adopt(r.body.project)
+      const why: Record<string, string> = {
+        "folder-unavailable": "Choose a checkout P9 can access.",
+        "checkout-root-required": "Choose the checkout’s top folder.",
+        "github-origin-required": "Choose a checkout with a single GitHub origin URL.",
+      }
+      setGithubError(r === null ? why["folder-unavailable"] : why[r.body?.error ?? ""] ?? refused(r))
+    } finally { setGithubBusy(false) }
+  }
   const makeSprint = async () => {
     const title = naming?.trim()
     if (!p || !newSprint || !title) return
@@ -370,6 +390,26 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                 }}>Locate…</Button>
               )}
             </div>
+          )}
+
+          {(projectGithub || p.github) && (
+            <section aria-labelledby="pj-github" className="flex flex-col gap-1.5">
+              <h2 id="pj-github" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">GitHub</h2>
+              {p.github ? (
+                <>
+                  <p className="break-all text-sm text-foreground">{p.github.repo}</p>
+                  <p className="break-all font-mono text-xs text-muted-foreground">{p.github.folder || "Workspace"}</p>
+                  <p className="text-xs text-muted-foreground">Git and pull requests stay inside this repository, not a fork’s parent.</p>
+                </>
+              ) : <p className="text-sm text-muted-foreground">The Git panel uses each chat’s repository.</p>}
+              {projectGithub && <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" size="sm" disabled={githubBusy} onClick={() => void changeGithub(false)}>
+                  {p.github ? "Change checkout…" : "Link GitHub checkout…"}
+                </Button>
+                {p.github && <Button type="button" variant="ghost" size="sm" disabled={githubBusy} onClick={() => void changeGithub(true)}>Unlink</Button>}
+              </div>}
+              {githubError && <p role="alert" className="text-xs text-destructive">{githubError}</p>}
+            </section>
           )}
 
           <section aria-labelledby="pj-instr" className="flex flex-col gap-1.5">

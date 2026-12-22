@@ -3608,6 +3608,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       row: (id) => (ID.test(id ?? '') ? row(id) : null), cwd: (conversation) => startOf(conversation),
       // Git actions run in the chat's git repository folder when one is set (a gone or refused one is unavailable, never
       // the chat folder's repository in its place), else where the chat starts.
+      githubOf: (conversation) => projects.githubOf(conversation.project),
+      gitCheckout: async (folder) => { await folderCheck(folder); return folderPath(folder); },
       gitCwd: async (conversation) => { const repo = repoOf(conversation.id); if (repo === null) return startOf(conversation); await folderCheck(repo); return folderPath(repo); },
       projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null, lock: (id) => projects.lock(id, true),
       record: appendEvent, flush: flushChunks, publish, park: parkStrict,
