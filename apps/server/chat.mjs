@@ -574,7 +574,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (want.length < 2 || want.length > 200) return { status: 400, error: 'bad-query' };
     // Words in any order: a saying matches when it holds the whole query, or else every word of it somewhere. A hit is at the
     // query where it is said whole, else at the longest word (n: how long the marked words are, for the window's flash).
-    const words = [...new Set(want.split(/\s+/))], longest = words.reduce((a, w) => (w.length > a.length ? w : a));
+    // One-letter words are left out (they are in almost every saying), unless the query has nothing longer.
+    const split = [...new Set(want.split(/\s+/))], long = split.filter((w) => [...w].length > 1);
+    const words = long.length ? long : split, longest = words.reduce((a, w) => (w.length > a.length ? w : a));
     const needleOf = (low) => (low.includes(want) ? want : words.length > 1 && words.every((w) => low.includes(w)) ? longest : null);
     const found = new Map(), replies = new Map(), per = new Map(), hits = [], run = ++searches;
     let start = Date.now();
@@ -586,7 +588,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // kept: how much of the end is the newer part's start, already matched (a match starting there is not counted again).
     const check = (id, pieces, who, by, kept = 0) => {
       const joined = pieces.map((p) => p.text).join(''), low = joined.toLowerCase(), end = joined.length - kept;
-      // ponytail: a long reply matched in 64 KB parts needs every word in one part; a word only in another part does not count.
+      // ponytail: a long reply read without the index (a new index, or only short words) is matched in 64 KB parts: every
+      // word must be in one part, and a hit's word must start outside the head carried from the newer part. Through the
+      // index the reply is matched whole.
       const needle = needleOf(low), n = needle?.length ?? 0;
       const last = needle && end > 0 ? low.lastIndexOf(needle, end - 1) : -1;
       if (full(id)) { more ||= last >= 0; return; }

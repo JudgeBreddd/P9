@@ -33,7 +33,9 @@ export function ChatSearch({ chats, search, pick, className, autoFocus, onClose 
   const [found, setFound] = React.useState<{ words: string; hits: SearchHit[]; note: string } | null>(null)
   const asked = React.useRef(0) // only the newest answer is shown
   const box = React.useRef<HTMLDivElement>(null)
-  const words = q.trim(), each = [...new Set(words.toLowerCase().split(/\s+/).filter(Boolean))]
+  // One-letter words are left out unless nothing longer was typed, as the daemon does.
+  const words = q.trim(), split = [...new Set(words.toLowerCase().split(/\s+/).filter(Boolean))]
+  const each = split.some((w) => [...w].length > 1) ? split.filter((w) => [...w].length > 1) : split
 
   React.useEffect(() => {
     const n = ++asked.current
