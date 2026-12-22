@@ -3,15 +3,19 @@
 // output + 0.1 x cache read + 2 x cache write) from telemetry.db's turns; the % is usage-limits.db's 7-day window. For each
 // pair of readings in one window (same reset), the units of that provider's turns that ended between them over the points
 // the % rose; only pairs where P9 had a turn count, since a % that rose with none here is use outside this P9 (another
-// machine, the vendor's own app). Each day's units over its points; the size is the median of the days with 3 points or
-// more, over the last 21 days, so a plan the vendor changed is relearned. Fewer than 3 such days: null (not known yet).
-// Read-only; opened and closed per call, at most once every 10 minutes (cached).
+// machine, the vendor's own app). Work that has not moved the % yet (a flat pair, or a reading that shows it one poll
+// late) carries to the next rise in that window. Only turns that spend the plan count: a profile's run on another account
+// does not, and providers on one pool (agents.mjs usage.pool) share their turns, as they share the %. Each day's units over
+// its points; the size is the median of the days with 3 points or more, over the last 21 days, so a plan the vendor
+// changed is relearned. Fewer than 3 such days: null (not known yet). Read-only; measured at most once every 10 minutes.
 import { DatabaseSync } from 'node:sqlite';
+import { CATALOG } from './agents.mjs';
 
 const DAY = 86_400_000, SPAN = 21 * DAY, MIN_POINTS = 3, MIN_DAYS = 3, EVERY = 10 * 60_000;
 const UNITS = 'coalesce(input_tokens,0) + 5 * coalesce(output_tokens,0) + 0.1 * coalesce(cached_read_tokens,0) + 2 * coalesce(cached_write_tokens,0)';
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-const open = (file) => { try { return new DatabaseSync(file, { readOnly: true }); } catch { return null; } };
+const open = (file) => { try { const db = new DatabaseSync(file, { readOnly: true }); db.exec('PRAGMA busy_timeout = 1000'); return db; } catch { return null; } };
+const poolOf = (id) => CATALOG.find((a) => a.id === id)?.usage.pool ?? id;
 
 // { <provider>: { unitsPerPercent, days } | null } for every provider with 7-day readings; {} when either file cannot be read.
 export function measurePlanSizes({ limitsFile, turnsFile, now = Date.now() }) {
@@ -20,17 +24,20 @@ export function measurePlanSizes({ limitsFile, turnsFile, now = Date.now() }) {
     if (!limits || !turns) return {};
     const since = now - SPAN, out = {};
     const readings = limits.prepare("SELECT provider, as_of AS at, used_pct AS used, resets_at AS resets FROM limits WHERE win = 'sevenDay' AND as_of > ? ORDER BY provider, as_of").all(since);
-    const spent = turns.prepare(`SELECT provider, end_at AS at, ${UNITS} AS units FROM turns WHERE end_at > ? AND provider IS NOT NULL ORDER BY end_at`).all(since);
-    const byProvider = Map.groupBy(spent, (t) => t.provider);
+    const spent = turns.prepare(`SELECT provider, end_at AS at, ${UNITS} AS units FROM turns WHERE end_at > ? AND provider IS NOT NULL AND coalesce(profile, 0) = 0 ORDER BY end_at`).all(since);
+    const byPool = Map.groupBy(spent, (t) => poolOf(t.provider));
     for (const [provider, rows] of Map.groupBy(readings, (r) => r.provider)) {
-      const mine = byProvider.get(provider) ?? [], days = new Map();
-      let i = 0;
+      const mine = byPool.get(poolOf(provider)) ?? [], days = new Map();
+      let i = 0, carried = 0;
       for (let k = 1; k < rows.length; k++) {
         const a = rows[k - 1], b = rows[k];
         while (i < mine.length && mine[i].at <= a.at) i++;
         let units = 0;
         for (let j = i; j < mine.length && mine[j].at <= b.at; j++) units += mine[j].units;
-        if (a.resets !== b.resets || b.used < a.used || units <= 0) continue; // a flat pair's work counts toward the next rise
+        if (a.resets !== b.resets || b.used < a.used) { carried = 0; continue; } // a new window
+        carried += units;
+        if (b.used === a.used || carried <= 0) continue; // flat: the work waits for the next rise; a rise with none: use outside this P9
+        units = carried; carried = 0;
         const day = Math.floor(b.at / DAY), d = days.get(day) ?? { units: 0, points: 0 };
         d.units += units; d.points += b.used - a.used; days.set(day, d);
       }
@@ -44,5 +51,6 @@ export function measurePlanSizes({ limitsFile, turnsFile, now = Date.now() }) {
 // A cached measurePlanSizes: measured again only after EVERY.
 export function planSizes({ limitsFile, turnsFile, now = Date.now }) {
   let at = -Infinity, last = {};
-  return () => { const t = now(); if (t - at >= EVERY) { last = measurePlanSizes({ limitsFile, turnsFile, now: t }); at = t; } return last; };
+  // An empty answer (a file not there yet, a read that failed) is not kept: the next call measures again.
+  return () => { const t = now(); if (t - at >= EVERY) { last = measurePlanSizes({ limitsFile, turnsFile, now: t }); at = Object.keys(last).length ? t : -Infinity; } return last; };
 }

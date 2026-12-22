@@ -88,24 +88,28 @@ test('plan_usage: the size is learned from this P9\'s own turns, and a plan with
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-plan-size-')), limitsFile = path.join(dir, 'usage-limits.db'), turnsFile = path.join(dir, 'telemetry.db');
   const L = new DatabaseSync(limitsFile), T = new DatabaseSync(turnsFile);
   L.exec('CREATE TABLE limits (provider TEXT, win TEXT, used_pct REAL, resets_at INTEGER, as_of INTEGER)');
-  T.exec('CREATE TABLE turns (provider TEXT, end_at INTEGER, input_tokens INTEGER, output_tokens INTEGER, cached_read_tokens INTEGER, cached_write_tokens INTEGER)');
-  const reading = L.prepare("INSERT INTO limits VALUES (?, 'sevenDay', ?, ?, ?)"), turn = T.prepare('INSERT INTO turns VALUES (?, ?, ?, ?, ?, ?)');
+  T.exec('CREATE TABLE turns (provider TEXT, end_at INTEGER, input_tokens INTEGER, output_tokens INTEGER, cached_read_tokens INTEGER, cached_write_tokens INTEGER, profile INTEGER)');
+  const reading = L.prepare("INSERT INTO limits VALUES (?, 'sevenDay', ?, ?, ?)"), turn = T.prepare('INSERT INTO turns VALUES (?, ?, ?, ?, ?, ?, 0)'), profileTurn = T.prepare('INSERT INTO turns VALUES (?, ?, ?, 0, 0, 0, 1)');
   const resets = NOW + 3 * 24 * HOUR;
-  // Three days; each hour of six the % rises 1 point and P9 ran a turn: big's turn is 1M units (600k in + 80k out x 5),
-  // small's a tenth of that. small also rises once with no turn here (use outside this P9), which is not counted.
-  for (const [id, input, output] of [['big', 600_000, 80_000], ['small', 60_000, 8_000]]) {
+  // Three days, a reading each hour, a 1-point rise every second hour. big's turn is 1M units (600k in + 80k out x 5) and
+  // lands the hour before its rise shows (a flat pair, the rise in the next); late's turn lands in the rise's own pair.
+  // small's turns are a tenth of big's, and small rises 10 points overnight with no turn here (use outside this P9).
+  // big also has a profile's run (another account), which spends none of its plan.
+  for (const [id, input, output] of [['big', 600_000, 80_000], ['small', 60_000, 8_000], ['late', 600_000, 80_000]]) {
     let used = 0;
-    for (let day = 3; day >= 1; day--) for (let h = 0; h <= 6; h++) {
+    for (let day = 3; day >= 1; day--) for (let h = 0; h <= 12; h++) {
       const at = NOW - day * 24 * HOUR + h * HOUR;
-      if (h > 0) { used += 1; turn.run(id, at - MIN, input, output, 0, 0); }
+      if (id === 'late' ? h % 2 === 0 && h > 0 : h % 2 === 1) turn.run(id, at - MIN, input, output, 0, 0);
+      if (h % 2 === 0 && h > 0) used += 1;
+      if (id === 'big' && h === 3) profileTurn.run(id, at - MIN, 50_000_000);
+      if (id === 'small' && day === 2 && h === 0) used += 10; // overnight, between readings with no work waiting
       reading.run(id, used, resets, at);
     }
-    if (id === 'small') { reading.run(id, used + 10, resets, NOW - 12 * HOUR); }
   }
   reading.run('fresh', 5, resets, NOW - HOUR); reading.run('fresh', 9, resets, NOW - 30 * MIN); turn.run('fresh', NOW - 40 * MIN, 1000, 0, 0, 0);
   L.close(); T.close();
   const sizes = measurePlanSizes({ limitsFile, turnsFile, now: NOW });
-  assert.deepEqual(sizes, { big: { unitsPerPercent: 1_000_000, days: 3 }, fresh: null, small: { unitsPerPercent: 100_000, days: 3 } }, 'one point of big holds 1M units, of small 100k; fresh has under 3 days');
+  assert.deepEqual(sizes, { big: { unitsPerPercent: 1_000_000, days: 3 }, fresh: null, late: { unitsPerPercent: 1_000_000, days: 3 }, small: { unitsPerPercent: 100_000, days: 3 } }, 'one point of big (and of late, read a poll late) holds 1M units, of small 100k; fresh has under 3 days');
   const week = (used) => ({ sevenDay: { usedPercent: used, resetsAt: resets, windowMins: 10080 }, asOf: NOW - MIN, stale: false });
   const got = report({ big: week(60), small: week(30), fresh: week(9), signedOut: [] }, NOW, sizes).providers;
   assert.deepEqual([got.big.workLeft, got.small.workLeft, got.fresh.workLeft, got.fresh.size], [40_000_000, 7_000_000, null, null], 'big at 40% left holds more than small at 70%');
