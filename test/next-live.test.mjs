@@ -670,6 +670,19 @@ test('live store: a chat\'s read that fails says why and reads again to the same
   assert.deepEqual(reads, [8, 8, 8, 8, 8], 'every read asks up to the cursor it started at');
 });
 
+test('live store: the front chat keeps its headset and its name when New chat drew its row before the daemon\'s created', async (t) => {
+  const b = bridge(), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
+  // A's row is already drawn, as New chat draws one from the create's answer; then the daemon's created marks it the front chat.
+  b.push(ev(10, A, 'created', { provider: 'claude', title: 'Capcom', folder: '', front: true }));
+  let s = await until(store, s => s.chats.find(c => c.id === A)?.front);
+  assert.equal(s.chats.find(c => c.id === A).title, 'Capcom');
+  b.push(ev(11, A, 'update', { sessionUpdate: 'session_info_update', title: 'Antigravity set_mode, effort default, git remote' }), chunk(12, A, 'ok'));
+  s = await until(store, s => s.chats.find(c => c.id === A).messages.at(-1)?.text === 'ok');
+  assert.equal(s.chats.find(c => c.id === A).title, 'Capcom', "the agent's title does not rename the front chat");
+});
+
 test('live store: a named title stays, a waiting or running chat is Working, notes say who sent them', async (t) => {
   const D = '44444444-4444-4444-8444-444444444444', E = '55555555-5555-4555-8555-555555555555';
   const list = [{ ...LIST[0], title: 'My name', named: true, waiting: true }, LIST[1], { id: D, provider: 'codex', title: 'Bg', folder: '/w', created: T0, used: T0, state: 'running', unprompted: true },

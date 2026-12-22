@@ -653,8 +653,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (ev.type === 'created') {
       const d = ev.data ?? {}, c = chats.get(ev.conversation), st = stubOf({ id: ev.conversation, ...d, created: ev.at });
       // An agent change's create hides the rows that come in meanwhile; New chat's own row (its op) is never one of them.
+      // A row New chat drew from the create's answer first takes the front mark here too (else the front chat has no headset until a reload).
       if (creating && !c && !(making && d.op === making.op)) hidden.add(ev.conversation);
-      if (!c) chats.set(ev.conversation, { ...st, loaded: true }); else for (const k of ['title', 'named', 'project', 'folder', 'created']) if (d[k] !== undefined) c[k] = st[k];
+      if (!c) chats.set(ev.conversation, { ...st, loaded: true }); else for (const k of ['title', 'named', 'project', 'folder', 'created', 'front']) if (d[k] !== undefined) c[k] = st[k];
       if (making && d.op === making.op) claim(making, ev.conversation);
       return;
     }
