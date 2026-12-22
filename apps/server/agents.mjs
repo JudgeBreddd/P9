@@ -76,7 +76,7 @@ export const AUTO = each((a) => a.auto);
 export const FRONT_NAME = 'Capcom';
 // The provider rule, in the front chat's prompt and on every back-lane event (an agent that takes no system prompt, or one
 // that compacted, still has it in front of it).
-export const PROVIDER_RULE = FRONT_NAME + ' provider rule: name each worker\'s provider by its room left (plan_usage) and the task\'s size. A quick task can run on a plan with little left; a long one needs much more. Any signed-in provider may be named; one signed out or at 0% left is refused.';
+export const PROVIDER_RULE = FRONT_NAME + ' provider rule: name each worker\'s provider by its work left (plan_usage workLeft; by % left only where a size is not known) and the task\'s size. Plans differ in size, so a lower % left can hold more work. A quick task can run on a plan with little left; a long one needs much more. Any signed-in provider may be named; one signed out or at 0% left is refused.';
 export const GOALS = each((a) => a.goals === true); // keeps a /goal until it finds it met (the front chat's workers, delegate.mjs)
 export const API_PRICED = each((a) => a.usage.apiPrice === true);
 export const LOGIN = each((a) => Object.freeze([...a.login.args]));
