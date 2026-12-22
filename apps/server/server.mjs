@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { gzipSync } from 'node:zlib';
 import { execFile } from 'node:child_process';
 import { readdir, readFile as readAsset, writeFile, rename, stat, access, mkdir, open, realpath, link, unlink, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -285,6 +286,21 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // The routes both listeners serve. Device management is desktop-only and the login routes are remote-only.
   const api = new Hono();
   api.onError(onError);
+  // Compress large read-only JSON API responses when the client accepts gzip (skip x-p9-op writes so operations() stores plain JSON).
+  api.use('*', async (c, next) => {
+    await next();
+    if (c.req.header('x-p9-op') || !c.req.header('accept-encoding')?.includes('gzip')) return;
+    const res = c.res;
+    if (!res || res.headers.get('content-encoding') || !res.headers.get('content-type')?.startsWith('application/json')) return;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length < 2048) { c.res = new Response(buf, { status: res.status, headers: res.headers }); return; }
+    const gz = gzipSync(buf, { level: 1 });
+    const headers = new Headers(res.headers);
+    headers.set('content-encoding', 'gzip');
+    headers.set('content-length', String(gz.length));
+    headers.append('vary', 'Accept-Encoding');
+    c.res = new Response(gz, { status: res.status, headers });
+  });
   // F2: health hides the workspace path from phones. Row 24 separately exposes a chat's starting path to authenticated phones.
   // savedWorkspace: the folder the task or unit names, when it was not there at start and this run uses the default (main.mjs).
   // version: the daemon's own; the installed app counts a start healthy only when it matches its own (AU5, rollback.mjs).

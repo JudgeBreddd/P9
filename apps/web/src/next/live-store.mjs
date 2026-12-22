@@ -325,7 +325,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // switching between two chats does not read each again.
   const drop = id => {
     const s = chats.get(id);
-    if (!s?.loaded || s.reading || s.fetching || panes.has(id) || !(s.pages || s.events.length > TAIL)) return;
+    if (!s?.loaded || s.reading || s.fetching || panes.has(id) || !(s.pages || s.events.length > TAIL * 2)) return;
     if ([...edits.values()].some(e => e.chat === id)) return;
     const ask = e => e.t === 'userAsk' || e.t === 'approval' || e.t === 'question';
     s.events = s.events.filter((e, i, all) => i >= all.length - TAIL || ask(e));

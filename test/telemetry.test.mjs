@@ -401,14 +401,17 @@ test('#1250 item 11: a start resumes from the saved replay state, mid-turn inclu
   write(ledger, METRIC.slice(cut));
   const second = await replay(ledgerFile, file);
   assert.equal(second.resumedAt, cut, JSON.stringify(second));
-  assert.equal(second.replayedEvents, METRIC.length - cut, 'only the events after the saved cursor are read');
+  // Telemetry replay skips streamed text/thought chunks and seeks them per turn, so count only replayed rows.
+  const isChunk = ([, type, data]) => type === 'update' && (data?.sessionUpdate === 'agent_message_chunk' || data?.sessionUpdate === 'agent_thought_chunk');
+  const count = (xs) => xs.filter((e) => !isChunk(e)).length;
+  assert.equal(second.replayedEvents, count(METRIC.slice(cut)), 'only the events after the saved cursor are read');
   assert.deepEqual(rows(file), EXPECTED);
   // Other code (here: the saved version changed) or a ledger that no longer has the saved event: a full replay, same rows.
   const db = new DatabaseSync(file);
   db.exec("UPDATE checkpoints SET version = 'other'"); db.close();
   const third = await replay(ledgerFile, file);
   assert.equal(third.resumedAt, undefined);
-  assert.equal(third.replayedEvents, METRIC.length);
+  assert.equal(third.replayedEvents, count(METRIC));
   assert.deepEqual(rows(file), EXPECTED);
   await replay(ledgerFile, path.join(dir, 'whole.db'));
   assert.deepEqual(rows(path.join(dir, 'whole.db')), EXPECTED);

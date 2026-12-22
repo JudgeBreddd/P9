@@ -618,6 +618,7 @@ function runWorker({ ledgerFile, file, workspace, always }) {
     }
   };
   let clean = false; // the last pass read to the ledger's end with every output applied: its state may be saved
+  let nextMem = null, metaPage = null, maxCur = null;
   const pass = () => {
     const began = Date.now();
     clean = false;
@@ -625,7 +626,22 @@ function runWorker({ ledgerFile, file, workspace, always }) {
     try {
       ledger ??= new DatabaseSync(ledgerFile, { readOnly: true });
       page ??= ledger.prepare(SELECT);
+      // When capture is off (and not forced by always), skip scanning chat messages and tool updates until the next memory control event.
+      nextMem ??= ledger.prepare("SELECT cursor FROM events WHERE conversation = ? AND cursor > ? AND type = 'memory' ORDER BY cursor LIMIT 1");
+      metaPage ??= ledger.prepare("SELECT cursor, conversation, type, at, CASE WHEN NOT json_valid(data) THEN '{}' WHEN type = 'created' THEN json_object('provider', data ->> '$.provider', 'folder', data ->> '$.folder', 'project', data ->> '$.project') WHEN type = 'project' THEN json_object('project', data ->> '$.project') WHEN type = 'memory' THEN data ELSE '{}' END AS data FROM events WHERE cursor > ? AND cursor <= ? AND type IN ('memory', 'created', 'project', 'deleted') ORDER BY cursor LIMIT 5000");
+      maxCur ??= ledger.prepare('SELECT COALESCE(MAX(cursor), 0) AS n FROM events');
       for (;;) {
+        if (!state.on && !always && ![...state.conversations.values()].some((c) => c.open)) {
+          const until = Number(nextMem.get(MEMORY_CONVERSATION, state.cursor)?.cursor ?? maxCur.get().n);
+          if (until <= state.cursor) break;
+          const rows = metaPage.all(state.cursor, until);
+          const outputs = [];
+          for (const row of rows) for (const output of capture(state, row, ctx)) if (output.cursor > done && !(output.deleteChat && !store.db && !existsSync(file))) outputs.push(output);
+          stats.replayedEvents += rows.length;
+          if (outputs.length && !write(outputs, state.cursor)) { state = freshState(); failed = true; break; }
+          if (rows.length < 5000) state.cursor = Math.max(state.cursor, until);
+          continue;
+        }
         const rows = page.all(state.cursor);
         if (!rows.length) break;
         const outputs = [];

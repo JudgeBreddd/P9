@@ -16,8 +16,12 @@ test('GET /chat on 36 chats over 200 MB: waiting and preview by the phone\'s rul
   t.after(() => rm(dir, { recursive: true, force: true }));
   const ledger = openLedger(path.join(dir, 'ledger.db'));
   const db = ledger.db;
+  let listSql = '';
+  const origPrepare = db.prepare.bind(db);
+  db.prepare = (sql) => { if (/AS named/.test(sql)) listSql = sql; return origPrepare(sql); };
   const chat = createChat({ ledger, workspace: dir, adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'),
     instance: 'list-' + process.pid, lifecycle: createLifecycle() });
+  db.prepare = origPrepare;
   t.after(() => chat.shutdown());
 
   const id = (n) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
@@ -85,15 +89,13 @@ test('GET /chat on 36 chats over 200 MB: waiting and preview by the phone\'s rul
 
   // #1250: named reads events_renamed. Without it, EXISTS walked every event of each chat never renamed (624 ms of 700 on a
   // 4.2M-event ledger); these chats have too few events for the timing below to show it, so the plan is checked.
-  let listSql = '';
-  const prepare = db.prepare.bind(db);
-  db.prepare = (sql) => { if (/AS turnAt/.test(sql)) listSql = sql; return prepare(sql); };
   const times = [];
-  try { for (let i = 0; i < 7; i++) { const start = performance.now(); chat.list(); times.push(performance.now() - start); } } finally { db.prepare = prepare; }
+  for (let i = 0; i < 7; i++) { const start = performance.now(); chat.list(); times.push(performance.now() - start); }
   times.sort((a, b) => a - b);
   console.log('P9_TIME chat-list ' + JSON.stringify({ chats: 37, mb: Math.round(bytes / 1e6), events: db.prepare('SELECT count(*) AS n FROM events').get().n,
     medianMs: Math.round(times[3]), maxMs: Math.round(times[6]) }));
   assert.ok(times[3] < 250, 'list() median ' + times[3] + ' ms on 36 chats over 200 MB');
+  assert.ok(listSql, 'chat.mjs prepared the list metadata query');
   const plan = db.prepare('EXPLAIN QUERY PLAN ' + listSql).all().map((row) => row.detail).join('; ');
   assert.match(plan, /USING (COVERING )?INDEX events_renamed/, plan);
 

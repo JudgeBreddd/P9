@@ -195,6 +195,12 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   db.exec("CREATE INDEX IF NOT EXISTS events_held_all ON events (conversation, cursor) WHERE type IN ('held', 'held-text')");
   db.exec("CREATE INDEX IF NOT EXISTS events_asks ON events (conversation, cursor) WHERE type IN ('approval', 'question')");
   db.exec(`CREATE INDEX IF NOT EXISTS events_plan ON events (conversation, cursor) WHERE type = 'update' AND instr(data, '"sessionUpdate":"plan"') > 0`);
+  // usage() reads only turn-end, usage, deleted, and usage_update (or malformed) updates; a partial index avoids a full-ledger scan on cold starts.
+  db.exec(`CREATE INDEX IF NOT EXISTS events_usage ON events (cursor) WHERE type IN ('turn-end', 'usage', 'deleted') OR (type = 'update' AND (instr(data, 'usage_update') > 0 OR NOT json_valid(data)))`);
+  // memory.mjs fast-forwards past chat content when capture is off by reading only lifecycle and memory control events.
+  db.exec(`CREATE INDEX IF NOT EXISTS events_lifecycle ON events (cursor) WHERE type IN ('memory', 'created', 'project', 'deleted')`);
+  // telemetry.mjs replays turn lifecycle and tool events without scanning millions of streamed text chunks.
+  db.exec(`CREATE INDEX IF NOT EXISTS events_telemetry ON events (cursor) WHERE type IN ('turn-end', 'error', 'exited', 'interrupted', 'user', 'config', 'created', 'approval', 'question', 'answered', 'deleted') OR (type = 'update' AND (instr(data, '"tool_call"') > 0 OR (instr(data, '"tool_call_update"') > 0 AND (instr(data, '"completed"') > 0 OR instr(data, '"failed"') > 0))))`);
   // chat search's index (chat.mjs), one row per prompt or reply with its text in a trigram FTS table. Outside
   // MIGRATIONS like the indexes above: an older build leaves it alone and chat.mjs catches it up from search_state's cursor.
   // contentless: the text is not stored twice, only its trigrams; a delete takes those (forgetSearch below).
@@ -231,9 +237,10 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     // E5: only rows after the last fold, and only updates that can be usage (or are malformed: those count as discarded).
     // Agent chunks, images included, are skipped in SQL instead of parsed. JSON.stringify never escapes 'usage_update'.
     // O35: a deleted chat's 'deleted' event carries what it had spent, so the totals keep it once its own rows are gone.
-    usage: db.prepare("SELECT e.cursor, e.conversation, e.type, c.provider, p.value AS profile, e.data, e.at FROM events e LEFT JOIN conversations c ON c.id = e.conversation"
-      + " LEFT JOIN prefs p ON p.key = 'profile:' || e.conversation"
-      + " WHERE e.cursor > ? AND (e.type IN ('turn-end', 'usage', 'deleted') OR e.type = 'update' AND (instr(e.data, 'usage_update') > 0 OR NOT json_valid(e.data))) ORDER BY e.cursor"),
+    usage: db.prepare("SELECT cursor, conversation, type, data, at FROM events"
+      + " WHERE cursor > ? AND (type IN ('turn-end', 'usage', 'deleted') OR (type = 'update' AND (instr(data, 'usage_update') > 0 OR NOT json_valid(data)))) ORDER BY cursor"),
+    usageProviders: db.prepare('SELECT id, provider FROM conversations'),
+    usageProfiles: db.prepare("SELECT key, value FROM prefs WHERE key LIKE 'profile:%'"),
     spent: db.prepare("SELECT cursor, conversation, type, NULL AS provider, data, at FROM events WHERE conversation = ? AND cursor > ?"
       + " AND (type IN ('turn-end', 'usage') OR type = 'update' AND (instr(data, 'usage_update') > 0 OR NOT json_valid(data))) ORDER BY cursor"),
     // O35: the photo hashes a chat's messages name (sent, steered or held), and which of those any other event still names.
@@ -242,8 +249,8 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     named: db.prepare("SELECT DISTINCT i.value ->> '$.hash' AS hash FROM events e, json_each(CASE WHEN json_valid(e.data) THEN e.data ELSE '{}' END, '$.images') i"
       + " WHERE e.type IN ('user', 'held') AND instr(e.data, '\"images\"') AND i.value ->> '$.hash' IN (SELECT value FROM json_each(?))"),
     // P20, the tail read: a chat's events newest first, with only what a block count needs (malformed data reads as none).
-    back: db.prepare("SELECT cursor, type, CASE WHEN json_valid(data) THEN json_extract(data, '$.sessionUpdate') END AS u,"
-      + " CASE WHEN json_valid(data) THEN json_extract(data, '$.stopReason') END AS r FROM events WHERE conversation = ? AND cursor <= ? ORDER BY cursor DESC LIMIT ?"),
+    back: db.prepare("SELECT cursor, type, CASE WHEN type = 'update' AND json_valid(data) THEN json_extract(data, '$.sessionUpdate') END AS u,"
+      + " CASE WHEN type = 'turn-end' AND json_valid(data) THEN json_extract(data, '$.stopReason') END AS r FROM events WHERE conversation = ? AND cursor <= ? ORDER BY cursor DESC LIMIT ?"),
     span: db.prepare('SELECT cursor, conversation, type, data, at FROM events WHERE conversation = ? AND cursor >= ? AND cursor <= ? ORDER BY cursor'),
     kept: db.prepare("SELECT cursor, conversation, type, data, at FROM events WHERE conversation = ? AND cursor < ? AND type IN ('card', 'unpin', 'config')"),
     asks: db.prepare(`SELECT cursor, conversation, type, data, at FROM events a WHERE a.cursor < $from AND ${openAsk('$chat', '$top')}`),
@@ -295,6 +302,13 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   // reply's usage (stored on turn-end), and usage_update {used, size, cost: {amount, currency}} where cost is the
   // session's running total, so each conversation counts its latest cost once. add folds one row into a fold.
   const count = (value) => value === undefined || value === null || (Number.isSafeInteger(value) && value >= 0);
+  const foldUsage = () => {
+    const rows = statements.usage.all(fold.cursor);
+    if (!rows.length) return;
+    const providers = new Map(statements.usageProviders.all().map((r) => [r.id, r.provider]));
+    const profiles = new Map(statements.usageProfiles.all().map((r) => [r.key.slice('profile:'.length), r.value]));
+    for (const row of rows) { row.provider = providers.get(row.conversation); row.profile = profiles.get(row.conversation); add(fold, row); }
+  };
   const add = (into, row) => {
     into.cursor = row.cursor;
     let data;
@@ -390,7 +404,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     // Events are append-only, so the fold so far is kept and each call reads only the rows after it (E5). A delete
     // starts it again (remove).
     usage() {
-      for (const row of statements.usage.all(fold.cursor)) add(fold, row);
+      foldUsage();
       keep();
       const { totals, contexts, costs, latest, samples, discarded, claudeLive } = fold;
       const sum = (map) => { let n = 0; for (const amount of map.values()) n += amount; return n; };
@@ -423,7 +437,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       let profile = null;
       try { const p = JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('profile:' + id)?.value ?? 'null'); if (typeof p?.id === 'string') profile = { id: p.id, name: String(p.name) }; } catch {}
       // The running fold reads up to now first, so every row of this chat is in it when it gives them back below.
-      for (const row of statements.usage.all(fold.cursor)) add(fold, row);
+      foldUsage();
       let unused;
       db.exec('BEGIN');
       try {

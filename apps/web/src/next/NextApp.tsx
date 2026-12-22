@@ -45,7 +45,9 @@ import {
 
 import { cn } from "@/lib/utils"
 import { AskCard } from "@/components/ui/ask-card"
-import { QuestionForm, QUEUED_HINT, type QuestionField } from "./question-form"
+import type { QuestionField } from "./question-form"
+const QuestionForm = lazy(() => import("./question-form").then((m) => ({ default: m.QuestionForm })))
+const QUEUED_HINT = "A message sent now waits on this phone and goes once you answer this."
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import type { PictureAt } from "./picture-view"
@@ -118,7 +120,7 @@ import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
-import { CodeView } from "@/components/ui/code-view"
+const CodeView = lazy(() => import("@/components/ui/code-view").then((m) => ({ default: m.CodeView })))
 import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
 import { WHATS_NEW } from "../whats-new.mjs"
@@ -148,7 +150,9 @@ import { MODAL } from "./over-view"
 import { Bell, restart as restartP9 } from "./bell"
 import { wireRemoteNotices } from "./remote-notices"
 import { ChatSearch, type SearchHit } from "./chat-search"
-import { Box, MAINTAIN, SettingsWindow, focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings"
+import { Box, focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
+const SettingsWindow = lazy(() => import("./settings").then((m) => ({ default: m.SettingsWindow })))
+const MAINTAIN_IDS = new Set(["mtReload", "mtRestart", "mtRepair", "mtRebuild"])
 import { MAINTENANCE } from "../maintenance.mjs"
 import { tellMode } from "./session-mode"
 import { oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
@@ -360,18 +364,28 @@ function GitHubText({ text }: { text: string }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
   return React.useMemo(() => <span dangerouslySetInnerHTML={{ __html: pathAsk.links(esc(text), undefined, true) }} />, [text, v])
 }
+const mdCache = new Map<string, any[]>()
+function parseMarkdown(text: string, colours: string) {
+  const key = colours + "\0" + text
+  const hit = mdCache.get(key)
+  if (hit) { mdCache.delete(key); mdCache.set(key, hit); return hit }
+  const out = mdParts(mdReply, text).map((p: any) => p.html === undefined ? p : { html: copyCode(p.html.trim()).replaceAll("data-copycode>", "data-copycode data-no-quote>") })
+  mdCache.set(key, out)
+  if (mdCache.size > 400) mdCache.delete(mdCache.keys().next().value!)
+  return out
+}
 function Markdown({ text, chat, github }: { text: string; chat?: string; github?: boolean }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
   // a found path only re-marks links; the parse waits for a new text or a late code colour.
   const colours = v.slice(0, v.lastIndexOf("/"))
   // Top-level fences are CodeView parts (Phase 8); a fence inside a list or quote stays in the HTML with its Copy button.
-  const parsed = React.useMemo(() => mdParts(mdReply, text).map((p: any) => p.html === undefined ? p : { html: copyCode(p.html.trim()).replaceAll("data-copycode>", "data-copycode data-no-quote>") }), [text, colours])
+  const parsed = React.useMemo(() => parseMarkdown(text, colours), [text, colours])
   const parts = React.useMemo(() => parsed.map((p: any) => p.html === undefined
     ? p : { html: pathAsk.links(p.html, chat, github) }), [parsed, chat, v, github])
   return (
     <div data-part data-md>
       {parts.map((p: any, i: number) => p.html === undefined
-        ? <CodeView key={i} code={p.code} language={p.lang} closed={p.closed} className="my-2" />
+        ? <React.Suspense key={i} fallback={<pre className="my-2 overflow-x-auto rounded-md border border-border bg-muted/40 p-3 font-mono text-xs">{p.code}</pre>}><CodeView code={p.code} language={p.lang} closed={p.closed} className="my-2" /></React.Suspense>
         : <div key={i} data-run className="contents" dangerouslySetInnerHTML={{ __html: p.html }} />)}
     </div>
   )
@@ -922,7 +936,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       }],
       ["Toggle chat split", () => splitRef.current(), { when: () => store.getState().focus === "chat" && matchMedia("(min-width: 48rem)").matches }],
       // Settings > Maintenance's fixes, each where this window offers it (Refresh Mission: /next has no Mission).
-      ...MAINTENANCE.filter((m) => MAINTAIN[m.id] && m.when()).map((m) => [m.label, () => void MAINTAIN[m.id]()] as const))
+      ...MAINTENANCE.filter((m) => MAINTAIN_IDS.has(m.id) && m.when()).map((m) => [m.label, () => void import("./settings").then((s) => s.MAINTAIN[m.id]?.())] as const))
     return c
   }, [])
   React.useEffect(() => {
@@ -3395,7 +3409,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                           msg.ask.fields ? (
                             <AskCard eyebrow={msg.ask.sending ? "Sending your answer…" : msg.ask.from ? "Worker asks" : "Needs your answer"} question={msg.ask.question}>
                               {workerHint(msg.ask.from)}
-                              <QuestionForm
+                              <React.Suspense fallback={null}><QuestionForm
                                 key={msg.id}
                                 draft={[msg.id, msg.ask.question, ...msg.ask.fields.map((f) => f.key)].join("\n")}
                                 sending={msg.ask.sending}
@@ -3405,7 +3419,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                                 onAnswer={(vals, touched) =>
                                   activeChat && store.answerQuestion(activeChat.id, msg.id, vals, touched)
                                 }
-                              />
+                              /></React.Suspense>
                             </AskCard>
                           ) : (
                             <AskCard
@@ -3872,11 +3886,11 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         {jobsOpen && <React.Suspense fallback={null}><Jobs store={store as any} projects={snap.projects} project={activeChat?.projectId} close={() => setJobsOpen(false)} /></React.Suspense>}
-        <SettingsWindow skills={skillsApi} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
+        {settingsOpen && <React.Suspense fallback={null}><SettingsWindow skills={skillsApi} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={runners}
           reloadProfiles={() => (store as { reloadProfiles?: () => unknown }).reloadProfiles?.()}
-          stop={(store as { stopAll?: () => void }).stopAll} />
+          stop={(store as { stopAll?: () => void }).stopAll} /></React.Suspense>}
         <Button
           type="button"
           variant="ghost"
