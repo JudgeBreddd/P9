@@ -62,9 +62,9 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     if (!open) return
     setNotes({}); setName(null); setPicked(null); setCode(""); setPw({}); setRemoteCommand(null); started.current = {}; setI(0); moved.current = false
     void p9().getStatus?.().then((st: any) => setMode(st?.mode ?? ""), () => {})
-    // The usage ping, only in a build with an address: asked on the You step, saved as No the moment it is asked, so
-    // leaving it unticked is No (the old screen's wizard does the same).
-    void p9().ping?.().then((p: { address: boolean; on: boolean }) => { setPing(p); if (p?.address && !p.on) p9().ping(false).catch(() => {}) }, () => {})
+    // The usage ping, only in a build with an address: asked on the You step, ticked, saved as yes the moment it is asked
+    // (once: an answer from this round is left as it is), so leaving it ticked is yes and unticking is no.
+    void p9().ping?.().then((p: { address: boolean; on: boolean; asked?: boolean }) => { setPing(p); if (p?.address && !p.asked) p9().ping(true).then(setPing, () => {}) }, () => {})
     const at = setupStore.startAt()
     // The read picks the step the wizard opens on, unless the user has already moved on (a slow read must not take them
     // back) or this open has closed (a late read from an earlier open must not pick the next open's step).

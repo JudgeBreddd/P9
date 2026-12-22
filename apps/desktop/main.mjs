@@ -42,7 +42,7 @@ import { petsIpc } from './pets-ipc.mjs';
 import { devIpc } from './dev-ipc.mjs';
 import { changeWorkspace } from './workspace-change.mjs';
 import { localService } from './local-service.mjs';
-import { pingStore, pingUrl, sendPing } from './ping.mjs';
+import { pingStore, pingUrl, quiet, sendPing } from './ping.mjs';
 import { chatRoutes as makeChatRoutes, uuid, NEXT_ACTIONS, NEXT_MISSION } from './chat-routes.mjs';
 
 // The window's one page; every IPC handler that serves the page checks the asking frame is this address.
@@ -1387,12 +1387,13 @@ export async function createDesktop({ state, open } = {}) {
     devView?.webContents.setZoomFactor(settings.zoom);
     return settings;
   });
-  // The usage ping's switch. No argument reads it ({ address, on }); a boolean sets it. A build with no address has none.
-  const ping = pingStore(path.join(app.getPath('userData'), 'p9-ping.json')), pingAt = pingUrl(app.isPackaged ? process.resourcesPath : process.env.P9_PING_RESOURCES); // a source checkout: only a test's folder
+  // The usage ping's switch. No argument reads it ({ address, on, asked }); a boolean sets it. A build with no address has none.
+  const ping = pingStore(path.join(app.getPath('userData'), 'p9-ping.json')), pingAt = quiet(process.env, app.isPackaged) ? Promise.resolve(null) : pingUrl(app.isPackaged ? process.resourcesPath : process.env.P9_PING_RESOURCES); // a source checkout: only a test's folder. DO_NOT_TRACK: no ping and no switch
   ipcMain.handle('p9:ping', async (event, ...args) => {
     if (!fromPage(event) || args.length > 1 || (args.length && typeof args[0] !== 'boolean')) throw new Error('ipc-sender-refused');
     if (!await pingAt) return { address: false, on: false };
-    return { address: true, on: (args.length ? await ping.set(args[0]) : await ping.read()).on };
+    const state = args.length ? await ping.set(args[0]) : await ping.read();
+    return { address: true, on: state.on, asked: !!state.asked };
   });
   pingAt.then(url => sendPing({ store: ping, url, version: ownVersion })).then(said => said === 'sent' && console.log('P9: usage ping sent'));
   petsIpc(outer);
@@ -1474,11 +1475,11 @@ export async function createDesktop({ state, open } = {}) {
   ipcMain.handle('p9:whats-new', async (event, ...args) => {
     if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');
     const answer = whatsNew; whatsNew = null;
-    // An install from before the usage ping is asked once, here. The answer is saved as off as it is asked, so closing
-    // the window is No and it is never asked again; ticking the box says yes.
+    // An install not yet asked in this round is asked once, here, with the box ticked: the yes is saved as it is asked,
+    // so closing the window keeps it on and it is never asked again; unticking says no.
     if (!answer || !await pingAt || await ping.answered()) return answer;
     // A save that fails skips the ask (asked again at the next update) and never costs the What's new window.
-    return await ping.set(false).then(() => ({ ...answer, ping: true }), () => answer);
+    return await ping.set(true).then(() => ({ ...answer, ping: true }), () => answer);
   });
   ipcMain.handle('p9:open-updates', async (event, ...args) => {
     if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');

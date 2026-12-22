@@ -7896,7 +7896,7 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
       setSettings: async s => { const f = st(); f.saved.push(s.name); put(f); return s; },
       getStatus: async () => ({ mode: '', status: 'ok' }),
       // The usage ping in a build with an address: each call kept (a read is 'read'), the answer saved.
-      ping: async (...on) => { const f = st(); f.pings = [...(f.pings || []), on.length ? on[0] : 'read']; if (on.length) f.pingOn = on[0]; put(f); return { address: true, on: !!f.pingOn }; },
+      ping: async (...on) => { const f = st(); f.pings = [...(f.pings || []), on.length ? on[0] : 'read']; if (on.length) { f.pingOn = on[0]; f.pingAsked = true } put(f); return { address: true, on: !!f.pingOn, asked: !!f.pingAsked }; },
       // The agent's sign-in: Claude's takes a pasted code, Codex's shows a one-time code; Cancel ends it unsigned.
       agentLogin: async (action, agent, code) => { const f = st(); f.asked.push([action, agent, code].filter(x => x !== undefined).join(' '));
         if (action === 'start') f.login[agent] = { running: true, url: true, code: agent === 'codex' ? 'ABCD-12345' : null, exit: null };
@@ -8011,13 +8011,14 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
   // Your name, saved as it is left; then done lists each check.
   await wiz.getByRole('button', { name: 'Next' }).click();
   await wiz.getByLabel('Your name').fill('  Ada\u200b ');
-  // The usage ping is asked here once, saved as No the moment it is asked; ticking it saves yes.
+  // The usage ping is asked here once, ticked, saved as yes the moment it is asked; unticking it saves no.
   const pingBox = wiz.getByRole('checkbox', { name: 'Send a usage ping' });
-  assert.equal(await pingBox.getAttribute('aria-checked'), 'false');
-  await page.waitForFunction(() => window.fake.get().pings?.includes(false));
+  await page.waitForFunction(() => window.fake.get().pings?.includes(true));
+  await pingBox.and(page.locator('[aria-checked="true"]')).waitFor(); // ticked when asked
   await pingBox.click();
-  await page.waitForFunction(() => window.fake.get().pingOn === true);
-  assert.equal(await pingBox.getAttribute('aria-checked'), 'true');
+  await page.waitForFunction(() => window.fake.get().pingOn === false);
+  await pingBox.and(page.locator('[aria-checked="false"]')).waitFor();
+  assert.deepEqual((await page.evaluate(() => window.fake.get().pings)).filter(x => x !== 'read'), [true, false], 'asked once: one yes, then the no');
   await wiz.getByRole('button', { name: 'Next' }).click();
   await wiz.and(page.locator('[data-step="done"]')).waitFor();
   await page.waitForFunction(() => window.fake.get().saved.at(-1) === 'Ada');

@@ -177,6 +177,8 @@ jobs:
       tag: ${{ needs.gate.outputs.tag }}
       version: ${{ needs.gate.outputs.version }}
       notes: ${{ needs.gate.outputs.notes }}
+    secrets:
+      P9_PING_URL: ${{ secrets.P9_PING_URL }}
 
   publish:
     needs: [gate, installers]

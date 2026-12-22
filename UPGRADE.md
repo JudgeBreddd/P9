@@ -1,5 +1,11 @@
 # Upgrading P9
 
+## To 0.2.0 (beta)
+
+- **The usage ping is on by default, and you are asked once more.** The What's new window after the update shows it
+  ticked: close it to keep it on, or untick it first to keep it off. Settings → Privacy changes it later, and
+  `DO_NOT_TRACK=1` turns it off for good. What it sends: `SECURITY.md` § Usage ping.
+
 ## To 0.1.9 (beta)
 
 - **Open chats change order once.** The sidebar now keeps open chats in the order you opened them. On the first launch

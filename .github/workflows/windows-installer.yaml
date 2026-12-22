@@ -49,6 +49,11 @@ on:
         description: The update list this build's what's-new carries, a JSON array of lines
         type: string
         required: true
+    # A called workflow gets none of its caller's secrets: without this a nightly builds with no usage ping address,
+    # so its installs show no Privacy switch.
+    secrets:
+      P9_PING_URL:
+        required: false
 
 permissions:
   contents: write
