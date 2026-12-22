@@ -227,8 +227,8 @@ function StartsIn() {
   const [ask, setAsk] = React.useState<{ a: string; m: string } | null>(null)
   const [note, setNote] = React.useState("")
   // Each agent by the catalog's name (its short name first); read here, so the startup bundle carries none of it.
-  const [NAMES, setNames] = React.useState<Record<string, string>>({})
-  React.useEffect(() => { p9().chat("agents", {}).then((r: any) => { if (Array.isArray(r?.body?.agents)) setNames(Object.fromEntries(r.body.agents.map((a: any) => [a.id, a.short || a.name || a.id]))) }, () => {}) }, [])
+  const [agentsById, setAgentsById] = React.useState<Record<string, { name: string; effortDefaultFrom?: string }>>({})
+  React.useEffect(() => { p9().chat("agents", {}).then((r: any) => { if (Array.isArray(r?.body?.agents)) setAgentsById(Object.fromEntries(r.body.agents.map((a: any) => [a.id, { name: a.short || a.name || a.id, effortDefaultFrom: a.effortDefaultFrom }]))) }, () => {}) }, [])
   // The daemon counts up rev with each save it applies: the highest answer is what it kept, whatever order they arrive in.
   const rev = React.useRef(-1)
   // What the daemon kept goes to the open chats' menus too ("(Default)" on what a new chat starts on).
@@ -257,11 +257,15 @@ function StartsIn() {
       <Heading title="New chats start in" info={STARTS_INFO} />
       {!agents.length && <Note>Waiting for the agents' modes from P9; open Settings again in a moment.</Note>}
       {agents.map((a) => {
-        const name = NAMES[a] ?? a, effort = (lastPickers as Record<string, any[]>)[a]?.find((p) => pickerKind(p) === "effort")
+        const name = agentsById[a]?.name ?? a, effort = (lastPickers as Record<string, any[]>)[a]?.find((p) => pickerKind(p) === "effort")
         const ml: Opt[] = (lastModels as Record<string, { options: Opt[] }>)[a]?.options ?? [], el: Opt[] = effort?.options ?? []
         // Which one the agent's own default is, unless its name already says so.
         const own = (list: Opt[], v?: string) => { const n = list.find((o) => o.value === v)?.name; return n && !/default/i.test(n) ? ` (${n})` : "" }
         const def = (listDef as Record<string, any>)[a]
+        const fallback = agentsById[a]?.effortDefaultFrom
+        const defaultEffortLabel = fallback && starts?.[fallback]?.effort
+          ? `Use ${agentsById[fallback]?.name ?? fallback}'s default effort`
+          : "Agent's default" + own(el, def?.pickers?.[effort?.id])
         return (
           <Row key={a} title={name} note={ml.length || el.length ? undefined : `Start one ${name} chat first: its models and efforts are listed here after that.`}>
             <div className="flex flex-wrap justify-end gap-1.5">
@@ -270,7 +274,7 @@ function StartsIn() {
               <Pick label={`Default model for ${name}`} value={starts?.[a]?.model ?? ""} off={!starts} change={(v) => save(a, "model", v)}
                 choices={[["", "Agent's default" + own(ml, def?.model)], ...ml.map((o) => [o.value, o.name] as [string, string])]} />
               <Pick label={`Default effort for ${name}`} value={starts?.[a]?.effort ?? ""} off={!starts} change={(v) => save(a, "effort", v)}
-                choices={[["", "Agent's default" + own(el, def?.pickers?.[effort?.id])], ...el.map((o) => [o.value, o.name] as [string, string])]} />
+                choices={[["", defaultEffortLabel], ...el.map((o) => [o.value, o.name] as [string, string])]} />
             </div>
           </Row>
         )
@@ -279,7 +283,7 @@ function StartsIn() {
       {note && <Note alert>{note}</Note>}
       <Dialog open={!!ask} onOpenChange={(open) => { if (!open) answer("no") }}>
         <DialogContent data-slot="starts-ask" showCloseButton={false} className="sm:max-w-md">
-          <DialogTitle className="text-destructive">{ask && `Turn on ${ask.m} for ${NAMES[ask.a] ?? ask.a}?`}</DialogTitle>
+          <DialogTitle className="text-destructive">{ask && `Turn on ${ask.m} for ${agentsById[ask.a]?.name ?? ask.a}?`}</DialogTitle>
           <DialogDescription>{ask && (LOOSE as Record<string, string>)[ask.m]}</DialogDescription>
           <p className="text-xs text-muted-foreground">New chats start in it. The agent lock in Settings still overrides it.</p>
           <DialogFooter>
