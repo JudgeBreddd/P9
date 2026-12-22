@@ -81,3 +81,34 @@ test('plan_usage: through the daemon, an agent and GET /usage/plan read the numb
   assert.ok(codex.ageMs >= 0 && codex.ageMs < 30000, 'read just now');
   console.log('PASS plan_usage through the daemon: ' + JSON.stringify([codex.fiveHour.usedPercent, codex.fiveHour.pace, codex.ageMs]));
 });
+
+test('plan_usage: the size is learned from this P9\'s own turns, and a plan with a lower % left but a bigger size has more work left', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { measurePlanSizes } = await import('../apps/server/plan-size.mjs');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-plan-size-')), limitsFile = path.join(dir, 'usage-limits.db'), turnsFile = path.join(dir, 'telemetry.db');
+  const L = new DatabaseSync(limitsFile), T = new DatabaseSync(turnsFile);
+  L.exec('CREATE TABLE limits (provider TEXT, win TEXT, used_pct REAL, resets_at INTEGER, as_of INTEGER)');
+  T.exec('CREATE TABLE turns (provider TEXT, end_at INTEGER, input_tokens INTEGER, output_tokens INTEGER, cached_read_tokens INTEGER, cached_write_tokens INTEGER)');
+  const reading = L.prepare("INSERT INTO limits VALUES (?, 'sevenDay', ?, ?, ?)"), turn = T.prepare('INSERT INTO turns VALUES (?, ?, ?, ?, ?, ?)');
+  const resets = NOW + 3 * 24 * HOUR;
+  // Three days; each hour of six the % rises 1 point and P9 ran a turn: big's turn is 1M units (600k in + 80k out x 5),
+  // small's 100k. small also rises 10 points in one stretch with no turn here (use outside this P9), which is not counted.
+  for (const [id, input, output] of [['big', 600_000, 80_000], ['small', 60_000, 8_000]]) {
+    let used = 0;
+    for (let day = 3; day >= 1; day--) for (let h = 0; h <= 6; h++) {
+      const at = NOW - day * 24 * HOUR + h * HOUR;
+      if (h > 0) { used += 1; turn.run(id, at - MIN, input, output, 0, 0); }
+      reading.run(id, used, resets, at);
+    }
+    if (id === 'small') { reading.run(id, used + 10, resets, NOW - 12 * HOUR); }
+  }
+  reading.run('fresh', 5, resets, NOW - HOUR); reading.run('fresh', 9, resets, NOW - 30 * MIN); turn.run('fresh', NOW - 40 * MIN, 1000, 0, 0, 0);
+  L.close(); T.close();
+  const sizes = measurePlanSizes({ limitsFile, turnsFile, now: NOW });
+  assert.deepEqual(sizes, { big: { unitsPerPercent: 1_000_000, days: 3 }, fresh: null, small: { unitsPerPercent: 100_000, days: 3 } }, 'one point of big holds 1M units, of small 100k; fresh has under 3 days');
+  const week = (used) => ({ sevenDay: { usedPercent: used, resetsAt: resets, windowMins: 10080 }, asOf: NOW - MIN, stale: false });
+  const got = report({ big: week(60), small: week(30), fresh: week(9), signedOut: [] }, NOW, sizes).providers;
+  assert.deepEqual([got.big.workLeft, got.small.workLeft, got.fresh.workLeft, got.fresh.size], [40_000_000, 7_000_000, null, null], 'big at 40% left holds more than small at 70%');
+  assert.equal(report({ big: { ...week(60), stale: true } }, NOW, sizes).providers.big.workLeft, null, 'a stale reading has no work left');
+  assert.deepEqual(measurePlanSizes({ limitsFile: path.join(dir, 'none.db'), turnsFile, now: NOW }), {}, 'no readings file: nothing known');
+});
