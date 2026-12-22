@@ -180,8 +180,22 @@ test('A worker is put only in a mode its agent offers here: AGY without Auto is 
   const { body: { conversation } } = await call(instance, '/chat', 'POST', { provider: 'claude' });
   await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp', mode: 'Bypass permissions' });
   const a = await connect(t, instance, conversation);
+  // Restricted, the first AGY worker on this computer (its mode list not read yet) under the Bypass parent: never wider than
+  // AGY's own worker mode, so it does not get an Auto its session may not list. Its session lists default, accept-edits and
+  // plan (no auto), as agy does where its sandbox is not rolled out.
+  await call(instance, '/file-protection', 'POST', { on: true });
+  let seen = a.cursor; // each call waits for its own approval, never the one before
+  const restricted = async (title) => {
+    const pending = a.tool('open_chat', { text: 'mode', title, provider: 'agy' });
+    const asked = await until(instance, (event) => event.conversation === a.conversation && event.type === 'approval', seen);
+    seen = asked.cursor;
+    await call(instance, `/chat/${a.conversation}/answer`, 'POST', { request: asked.hit.data.request, answer: { optionId: 'allow' } });
+    const made = await pending;
+    assert.equal(made.mode, 'Accept edits', JSON.stringify(made));
+    assert.equal((await a.done(made.chat)).last, 'mode:accept-edits');
+  };
+  await restricted('Agy 0');
   await call(instance, '/file-protection', 'POST', { on: false }); // Unrestricted: open_chat does not ask
-  // A first AGY worker: its session lists default, accept-edits and plan (no auto), as agy does where its sandbox is not rolled out.
   const first = await a.tool('open_chat', { text: 'mode', title: 'Agy 1', provider: 'agy' });
   assert.equal(first.mode, 'Accept edits', JSON.stringify(first));
   assert.equal((await a.done(first.chat)).last, 'mode:accept-edits');
@@ -195,14 +209,15 @@ test('A worker is put only in a mode its agent offers here: AGY without Auto is 
   const wide = await a.tool('open_chat', { text: 'mode', title: 'Agy 3', provider: 'agy' });
   assert.equal(wide.mode, 'Accept edits', JSON.stringify(wide));
   assert.equal((await a.done(wide.chat)).last, 'mode:accept-edits');
-  // Restricted, the worker takes the widest mode AGY offers under the Bypass parent, never Auto.
+  // A scheduled job is refused a mode AGY does not offer when it is saved, not swapped at each run.
+  const at = new Date(Date.now() + 3600 * 1000).toISOString();
+  assert.equal((await call(instance, '/jobs', 'POST', { text: 'job', at, start: { provider: 'agy', mode: 'Auto' } })).status, 400);
+  const job = await call(instance, '/jobs', 'POST', { text: 'job', at, start: { provider: 'agy', mode: 'Accept edits' } });
+  assert.equal(job.status, 200, JSON.stringify(job.body));
+  assert.equal((await call(instance, '/jobs/' + job.body.id, 'DELETE')).status, 200);
+  // Restricted, once the list is read: the widest mode AGY offers under the Bypass parent, never Auto.
   await call(instance, '/file-protection', 'POST', { on: true });
-  const pending = a.tool('open_chat', { text: 'mode', title: 'Agy 4', provider: 'agy' });
-  const asked = await until(instance, (event) => event.conversation === a.conversation && event.type === 'approval', a.cursor);
-  await call(instance, `/chat/${a.conversation}/answer`, 'POST', { request: asked.hit.data.request, answer: { optionId: 'allow' } });
-  const kept = await pending;
-  assert.equal(kept.mode, 'Accept edits', JSON.stringify(kept));
-  assert.equal((await a.done(kept.chat)).last, 'mode:accept-edits');
+  await restricted('Agy 4');
 });
 
 test('Delegate: send, wait, read, list and stop reach a chat\'s own workers; another chat sees none of them; an approval stays the user\'s; the lock refuses', { timeout: 180000 }, async (t) => {

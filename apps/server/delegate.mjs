@@ -241,8 +241,11 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   const waiting = new Map(); // 'caller:chat' -> how many wait_chat calls that caller has open on that chat
   const tierOf = (provider, mode) => TIER[provider]?.[mode];
   // A mode a worker may be put in: one its agent offers on this computer (agy lists no Auto where its sandbox is not rolled
-  // out, and refuses it). While that list is unknown every catalog mode passes, and the agent's own answer decides.
-  const runsIn = (provider, mode) => (offersMode(provider, MODES[provider]?.[mode], chat.offeredModes?.()) === false ? undefined : tierOf(provider, mode));
+  // out, and refuses it). While that list is unknown, only modes up to the agent's own worker mode (auto), which it offers.
+  const runsIn = (provider, mode) => {
+    const tier = tierOf(provider, mode), offered = offersMode(provider, MODES[provider]?.[mode], chat.offeredModes?.());
+    return offered === false || offered === null && !(tier <= tierOf(provider, AUTO[provider])) ? undefined : tier;
+  };
   const modesOf = (provider) => Object.keys(TIER[provider]).filter((m) => runsIn(provider, m) !== undefined);
   // The widest mode of provider at or under tier.
   const under = (provider, tier) => modesOf(provider).filter((m) => TIER[provider][m] <= tier).sort((a, b) => TIER[provider][b] - TIER[provider][a])[0];
@@ -1183,7 +1186,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       if (!chat.info(id)) return { status: 404, error: 'unknown-conversation' };
       if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some((k) => !['id', 'by', 'text', 'at', 'every', 'paused', 'start'].includes(k))
         || (args.start != null && (typeof args.start !== 'object' || Object.keys(args.start).some((k) => !['provider', 'mode'].includes(k)) || !chat.modeNames(args.start.provider).length
-          || (args.start.mode !== undefined && !chat.modeNames(args.start.provider).includes(args.start.mode))))
+          || (args.start.mode !== undefined && runsIn(args.start.provider, args.start.mode) === undefined)))
         || (args.by !== undefined && !['you', 'agent'].includes(args.by)) || (args.by === 'agent' && (args.id === undefined || Object.keys(args).some((k) => !['id', 'by', 'paused'].includes(k)))))
         return { status: 400, error: 'request-refused' };
       const { by, ...rest } = args;
@@ -1199,7 +1202,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // lists when it runs (one it no longer offers: Settings' default), so here only their shape.
   const word = (v) => typeof v === 'string' && v.length > 0 && v.length <= 200;
   const jobStart = (st) => st && typeof st === 'object' && !Array.isArray(st) && !Object.keys(st).some((k) => !['provider', 'mode', 'model', 'effort', 'project'].includes(k))
-    && chat.modeNames(st.provider).length && (st.mode === undefined || chat.modeNames(st.provider).includes(st.mode))
+    && chat.modeNames(st.provider).length && (st.mode === undefined || runsIn(st.provider, st.mode) !== undefined)
     && ['model', 'effort', 'project'].every((k) => st[k] === undefined || word(st[k]));
   const jobs = {
     list: () => (schedules ? { jobs: schedules.list(JOBS) } : NO_SCHEDULES),
