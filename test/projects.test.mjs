@@ -165,6 +165,25 @@ test('project Git uses its linked GitHub checkout until unlinked', { timeout: 12
   assert.equal((await status()).branch, 'workspace');
 });
 
+test('a workspace reached through a symlink links its GitHub checkout', { timeout: 120000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async (paths) => {
+    const real = paths.workspace;
+    paths.workspace = path.join(paths.directory, 'workspace-link');
+    await symlink(real, paths.workspace);
+    return { args: ['--acp-override', fake] };
+  });
+  const checkout = path.join(instance.workspace, 'checkout');
+  await mkdir(checkout);
+  await mkdir(path.join(instance.workspace, 'site'));
+  execFileSync('git', ['init', '-b', 'app'], { cwd: checkout, stdio: 'pipe' });
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/example/app.git'], { cwd: checkout, stdio: 'pipe' });
+  const { project } = (await call(instance, '/projects', 'POST', { name: 'Site', work: { kind: 'linked', folder: 'site' } })).body;
+  const chat = (await call(instance, '/chat', 'POST', { provider: 'claude', project: project.id })).body.conversation;
+  const linked = await call(instance, `/projects/${project.id}/github`, 'POST', { folder: 'checkout' });
+  assert.equal(linked.status, 200, linked.text);
+  assert.equal((await call(instance, `/chat/${chat}/git`)).body.branch, 'app');
+});
+
 test('a project renamed or deleted wakes a waiting live poll, and its reply counts the change', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   const made = await call(instance, '/projects', 'POST', { name: 'Before', work: { kind: 'p9' } });

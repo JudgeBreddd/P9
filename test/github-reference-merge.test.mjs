@@ -87,3 +87,38 @@ test('the PR viewer confirms a merge before sending the reviewed head', { timeou
     await page.close();
   }
 });
+
+test('after new commits refuse a merge, the PR viewer reads the PR again and pins its new head', { timeout: 60000 }, async (t) => {
+  const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const repo = 'example/shop', old = 'a'.repeat(40), moved = 'b'.repeat(40);
+  const history = HISTORY.map(e => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: 'Review #13.' } } } : e);
+  await page.addInitScript(({ LIST, history, repo, old, moved }) => {
+    window.mergeCalls = [];
+    let head = old;
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo, folder: 'checkout' } }] } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'githubReference') return { status: 200, body: {
+        repo, number: 13, title: 'Update prices', kind: 'pull', state: 'OPEN', canMerge: true, head, url: `https://github.com/${repo}/pull/13`, comments: [], checks: [],
+      } };
+      if (action === 'githubMerge') {
+        window.mergeCalls.push(body.prHead);
+        if (body.prHead === old) { head = moved; return { status: 409, body: { error: 'pr-moved' } }; }
+        return { status: 409, body: { error: 'confirm-merge', token: 't', title: 'Update prices', repo, base: 'main', method: 'squash', prHead: body.prHead } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { LIST, history, repo, old, moved });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('button', { name: '#13', exact: true }).click({ timeout: 15000 });
+  const dialog = page.getByRole('dialog', { name: '#13 Update prices' });
+  await dialog.getByRole('button', { name: 'Merge pull request…' }).click();
+  await page.waitForFunction(() => window.mergeCalls.length === 1);
+  await dialog.getByRole('button', { name: 'Merge pull request…' }).click();
+  await dialog.getByRole('region', { name: 'Confirm merge' }).getByText('bbbbbbb').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.mergeCalls), [old, moved]);
+  await page.close();
+});

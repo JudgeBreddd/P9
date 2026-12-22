@@ -78,6 +78,8 @@ export default function GithubReferenceDialog({ number, read, merge, close, open
       } else {
         const why = reply.body?.error ?? ""
         setMergeError(messages[why] ?? (GIT_WHY as Record<string, string>)[why] ?? "GitHub did not confirm the merge.")
+        // new commits since this was read: read the PR again so the next Merge pins the new head
+        if (why === "pr-moved") setAttempt((n) => n + 1)
       }
     }
   }

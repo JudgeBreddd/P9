@@ -17,7 +17,11 @@ test('GitHub references read only the linked repository and expose PR checks, co
     'repos/example/shop/issues/13': { title: 'PR title', state: 'open', body: 'PR description', pull_request: {}, user: { login: 'author' } },
     'repos/example/shop/issues/12/comments?per_page=30': [],
     'repos/example/shop/issues/13/comments?per_page=30': [{ id: 1, body: 'Looks good', user: { login: 'reviewer' } }],
-    'repos/example/shop/pulls/13/comments?per_page=30': [{ id: 2, path: 'app.js', body: 'Inline comment', user: { login: 'reviewer' } }],
+    'repos/example/shop/pulls/13/comments?per_page=30&sort=created&direction=desc': [{ id: 2, path: 'app.js', body: 'Inline comment', user: { login: 'reviewer' } }],
+    // 31 comments: the viewer reads the last page, so the newest one is shown.
+    'repos/example/shop/issues/14': { title: 'Busy issue', state: 'open', body: '', comments: 31, user: { login: 'author' } },
+    'repos/example/shop/issues/14/comments?per_page=30&page=1': Array.from({ length: 30 }, (_, i) => ({ id: 100 + i, body: 'old ' + i, user: { login: 'bot' } })),
+    'repos/example/shop/issues/14/comments?per_page=30&page=2': [{ id: 200, body: 'newest', user: { login: 'bot' } }],
     graphql: { data: { repository: { squashMergeAllowed: true, pullRequest: {
       id: 'PR_13', state: 'OPEN', headRefOid: head, baseRefName: 'main', commits: { nodes: [{ commit: {
         statusCheckRollup: { state: 'SUCCESS', contexts: { nodes: [{ name: 'Build', conclusion: 'SUCCESS' }] } },
@@ -43,6 +47,8 @@ console.log(JSON.stringify(responses[args[0]]));`;
   assert.deepEqual([pr.status, pr.kind, pr.state, pr.head, pr.checks], [200, 'pull', 'OPEN', head, [{ name: 'Build', state: 'SUCCESS' }]]);
   assert.deepEqual(pr.comments.map((c) => c.body), ['Looks good', 'Inline comment']);
   assert.match((await git.reference(id, '13', true)).diff, /^diff --git/);
+  const busy = await git.reference(id, '14');
+  assert.deepEqual([busy.status, busy.comments.length, busy.comments[0].body, busy.comments.at(-1)?.body, busy.commentsIncomplete], [200, 30, 'old 1', 'newest', true]);
   assert.equal((await git.reference(id, '12/../../user')).status, 400);
   assert.equal((await git.reference(id, '99')).status, 404);
   github = null;
