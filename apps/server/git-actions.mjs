@@ -679,11 +679,18 @@ export function createGit({ link, writer = null }) {
       const value = JSON.parse(response.stdout);
       if (typeof value.title !== 'string') return refuse(502, 'gh-error');
       const kind = value.pull_request ? 'pull' : 'issue';
-      const commentsOf = async (route) => {
-        const r = await api([`${route}/comments?per_page=30`]);
-        if (r.code !== 0) return null;
+      // The newest 30: issue comments by their last page (the issue's count), review comments newest-first then
+      // turned back to oldest-first, so a busy PR shows its latest review and CI result.
+      const pages = Math.max(1, Math.ceil((Number(value.comments) || 0) / 30));
+      const commentsOf = async (route, newestFirst) => {
         try {
-          return JSON.parse(r.stdout).slice(0, 30).map(c => ({
+          const read = (query) => api([`${route}/comments?per_page=30${query}`]).then((r) => r.code === 0 ? JSON.parse(r.stdout) : null);
+          // the last two pages, since the last one can hold a single comment
+          const got = newestFirst ? [await read('&sort=created&direction=desc')]
+            : await Promise.all(pages > 1 ? [read(`&page=${pages - 1}`), read(`&page=${pages}`)] : [read('')]);
+          if (got.some((list) => !Array.isArray(list))) return null;
+          const list = newestFirst ? got[0].slice(0, 30).reverse() : got.flat().slice(-30);
+          return list.map(c => ({
             id: c.id, body: String(c.body ?? '').slice(0, 12_000), author: String(c.user?.login ?? '').slice(0, 100),
             ...(typeof c.path === 'string' && { path: c.path.slice(0, 4096) }),
           }));
@@ -691,7 +698,7 @@ export function createGit({ link, writer = null }) {
       };
       const isPull = kind === 'pull';
       const [comments, inline, det] = await Promise.all([
-        commentsOf(issue), isPull ? commentsOf(pull) : [],
+        commentsOf(issue, false), isPull ? commentsOf(pull, true) : [],
         isPull ? detail({ pr: { repo, number }, api }, true) : null,
       ]);
       if (!current()) return refuse(409, 'github-link-changed');
@@ -700,7 +707,7 @@ export function createGit({ link, writer = null }) {
         title: value.title.slice(0, 500), state: det?.state ?? (value.state === 'open' ? 'OPEN' : 'CLOSED'),
         body: String(value.body ?? '').slice(0, 60_000), draft: det?.isDraft ?? value.draft === true,
         checks: det?.checkList ?? null, head: det?.headOid ?? null, base: det?.base ?? null,
-        comments: [...(comments ?? []), ...(inline ?? [])], commentsIncomplete: comments === null || inline === null || comments.length === 30 || inline.length === 30,
+        comments: [...(comments ?? []), ...(inline ?? [])], commentsIncomplete: comments === null || inline === null || pages > 1 || inline.length === 30,
       } };
     } catch { return refuse(502, 'gh-error'); }
   }
