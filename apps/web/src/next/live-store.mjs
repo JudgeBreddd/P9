@@ -916,11 +916,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Every chat goes back to a stub; the shown one reads its newest events again (show). False (and why) when a read failed.
   const readNow = async () => {
     const pageTail = isRemotePhone() ? PHONE_TAIL : TAIL;
-    let l = await call('list', {}), head = null;
-    if (stopped) return true;
-    // New daemons return head cursor (read before chat.list) in GET /chat for a single ordered round-trip; older ones use head then list.
-    if (l?.status === 200 && Number.isSafeInteger(l.body?.cursor)) {
-      head = { status: 200, body: { cursor: l.body.cursor, memory: l.body.memory } };
+    let head, l;
+    if (isRemotePhone()) {
+      l = await call('list', {});
+      if (stopped) return true;
+      if (l?.status === 200 && Number.isSafeInteger(l.body?.cursor)) head = { status: 200, body: { cursor: l.body.cursor, memory: l.body.memory } };
+      else { head = await call('events', { after: 0, only: [], tail: pageTail }); l = await call('list', {}); if (stopped) return true; }
     } else {
       head = await call('events', { after: 0, only: [], tail: pageTail });
       l = await call('list', {});
