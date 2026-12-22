@@ -20,7 +20,7 @@ own instance name, so a P9 already running on the machine keeps its chats. Runni
 
 ```sh
 pnpm install --frozen-lockfile        # once per worktree
-node test/systemd/survive-update.mjs  # 13 checks; a word as the first argument runs only the checks whose name has it
+node test/systemd/survive-update.mjs  # 14 checks; a word as the first argument runs only the checks whose name has it
 node --test-name-pattern="Stop ends everything|long poll open stops|Stop and a prompt sent during startup|shutdown during startup recovery|during a slow Stop" test/chat.test.mjs
 ```
 
@@ -36,6 +36,7 @@ proven by `/goal`, which the stand-in keeps only in memory.
 | Way P9 goes down | Expected |
 |---|---|
 | Update (pass written, P9 restarts) | agent, goal and sleeper kept; a new turn runs in the same scope; Stop then ends it all |
+| Update in the middle of a turn | the turn finishes on the new P9; at its end the chat starts again on this version with its goal |
 | Update during an open approval | the new P9 asks again; the turn ends with the answer, its last reply before its end |
 | Update with a shared (pooled) agent | both chats kept and answering |
 | Plain restart, no pass | agent and sleeper stopped |
@@ -49,4 +50,4 @@ proven by `/goal`, which the stand-in keeps only in memory.
 | A desktop (not run as a systemd service, so no update ever writes a pass) | no holder process at all; stopped |
 | No user manager (a container) | no scope; recorded only, as before this change (row O318) |
 
-Last full run: 2026-12-10, a Linux server with a user manager, 13 of 13, plus the 5 `chat.test.mjs` tests.
+Last full run: 2026-12-22, a Linux server with a user manager, 14 of 14, plus the 5 `chat.test.mjs` tests.
