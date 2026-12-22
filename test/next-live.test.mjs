@@ -4477,6 +4477,7 @@ test('/next draws a question as its form, and Submit answer sends what was picke
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Deploy where?', { exact: true }).waitFor({ timeout: 15000 });
   const card = page.locator('[data-slot="question-form"]');
+  await card.waitFor(); // the form is a lazy chunk: the question's words are drawn before it
   assert.equal(await card.getByText('Anything to add').count(), 1, 'a field\'s hint is drawn');
   await card.getByRole('button', { name: 'Dev' }).click();
   await card.getByRole('button', { name: 'Beta' }).click();
