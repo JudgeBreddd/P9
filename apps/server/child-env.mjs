@@ -9,7 +9,7 @@ const ALLOW = new Set(['HOME', 'USER', 'LOGNAME', 'SHELL', 'PATH', 'LANG', 'LANG
   'LC_ALL', 'LC_CTYPE', 'LC_COLLATE', 'LC_MESSAGES', 'LC_MONETARY', 'LC_NUMERIC', 'LC_TIME', 'LC_ADDRESS',
   'LC_IDENTIFICATION', 'LC_MEASUREMENT', 'LC_NAME', 'LC_PAPER', 'LC_TELEPHONE',
   // agy's only off switch for its background updater, which on Windows opens `agy --version` in a console of its own
-  // (windowsHide does not reach agy's grandchild) and so takes the focus once in a while. The owner sets it; P9 passes it.
+  // (windowsHide does not reach agy's grandchild) and so takes the focus once in a while. Set by whoever runs P9, never by P9 itself.
   'AGY_CLI_DISABLE_AUTO_UPDATE']);
 
 // PD-2: what the package-manager and download starts (server.mjs build, update.mjs update, setup-routes.mjs agents fetch)
