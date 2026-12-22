@@ -81,7 +81,6 @@ test('chat search: the words in any order find the chat, read through the index 
     assert.equal(any.text.slice(any.at, any.at + any.n), 'permissions', file + ': the hit is at its longest word');
     assert.equal(whole.text.slice(whole.at, whole.at + whole.n), 'BENTO AGENT PERMISSIONS', file + ': said whole, the phrase is the hit');
     assert.deepEqual(Object.keys(found(await chat.search('permissions  bento'))).sort(), [id(1), id(3)], file + ': the words reversed, two spaces between');
-    assert.deepEqual(Object.keys(found(await chat.search('x bento'))).sort(), [id(1), id(2), id(3)], file + ': a one-letter word is left out');
   }
 });
 

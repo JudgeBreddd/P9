@@ -574,9 +574,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (want.length < 2 || want.length > 200) return { status: 400, error: 'bad-query' };
     // Words in any order: a saying matches when it holds the whole query, or else every word of it somewhere. A hit is at the
     // query where it is said whole, else at the longest word (n: how long the marked words are, for the window's flash).
-    // One-letter words are left out (they are in almost every saying), unless the query has nothing longer.
-    const split = [...new Set(want.split(/\s+/))], long = split.filter((w) => [...w].length > 1);
-    const words = long.length ? long : split, longest = words.reduce((a, w) => (w.length > a.length ? w : a));
+    const words = [...new Set(want.split(/\s+/))], longest = words.reduce((a, w) => (w.length > a.length ? w : a));
     const needleOf = (low) => (low.includes(want) ? want : words.every((w) => low.includes(w)) ? longest : null);
     const found = new Map(), replies = new Map(), per = new Map(), hits = [], run = ++searches;
     let start = Date.now();
