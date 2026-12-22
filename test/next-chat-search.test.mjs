@@ -42,9 +42,10 @@ test('the top search lists what was said in Claude and Codex chats in a dropdown
   const codex = (await server.desk('/chat', 'POST', { provider: 'codex', title: 'Codex talk' })).body.conversation;
   await turn(codex, 'a quokka for the other agent');
   assert.equal((await server.desk('/chat/' + codex + '/archive', 'POST', { archived: true })).status, 200);
-  // Said in any order, never as the phrase searched; and a chat whose title holds the words, archived.
+  // Said in any order, never as the phrase searched, with Markdown that the drawn reply loses (so a pick finds its words
+  // by the hit's own words, not its lines); and a chat whose title holds the words, archived.
   const jobs = (await server.desk('/chat', 'POST', { provider: 'claude', title: 'Scheduled jobs' })).body.conversation;
-  await turn(jobs, "Bento's Waiting starts the chat in the agent's loosest mode, so no permissions prompt stops it");
+  await turn(jobs, "**Bento's** Waiting starts the chat in the agent's loosest mode, so no permissions prompt stops it");
   const titled = (await server.desk('/chat', 'POST', { provider: 'claude', title: 'Permissions for the Bento agent' })).body.conversation;
   assert.equal((await server.desk('/chat/' + titled + '/archive', 'POST', { archived: true })).status, 200);
 
