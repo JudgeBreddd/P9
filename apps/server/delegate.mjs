@@ -13,7 +13,7 @@ import { createAsks, QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, WHY_MAX, OPEN_MAX } 
 import { quote, TOO_LONG } from './macro-tools.mjs';
 import { decide } from './carry.mjs';
 import { usageReport } from './limits.mjs';
-import { TIER, AUTO, CATALOG, AGENT_IDS, SHORT, GOALS, PROFILE_AGENT, FRONT_NAME, PROVIDER_RULE } from './agents.mjs';
+import { TIER, AUTO, MODES, offersMode, CATALOG, AGENT_IDS, SHORT, GOALS, PROFILE_AGENT, FRONT_NAME, PROVIDER_RULE } from './agents.mjs';
 import { EVERY_MAX, SCHEDULES_MAX, SCHEDULE_TEXT_MAX, createSchedules } from './schedules.mjs';
 import { MAX_FILE, SENT, hashOf, notesLine, planItems } from './sprint-files.mjs';
 import { BLOCKING, EVERY_MAX as SCRIPT_EVERY_MAX, EVERY_MIN as SCRIPT_EVERY_MIN, POINTS, REPORTED as SCRIPT_REPORTED, createHooks, parse as parseScripts, said as scriptSaid } from './sprint-hooks.mjs';
@@ -240,8 +240,12 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   const readyTurns = new Map();
   const waiting = new Map(); // 'caller:chat' -> how many wait_chat calls that caller has open on that chat
   const tierOf = (provider, mode) => TIER[provider]?.[mode];
+  // A mode a worker may be put in: one its agent offers on this computer (agy lists no Auto where its sandbox is not rolled
+  // out, and refuses it). While that list is unknown every catalog mode passes, and the agent's own answer decides.
+  const runsIn = (provider, mode) => (offersMode(provider, MODES[provider]?.[mode], chat.offeredModes?.()) === false ? undefined : tierOf(provider, mode));
+  const modesOf = (provider) => Object.keys(TIER[provider]).filter((m) => runsIn(provider, m) !== undefined);
   // The widest mode of provider at or under tier.
-  const under = (provider, tier) => Object.entries(TIER[provider]).filter(([, t]) => t <= tier).sort((a, b) => b[1] - a[1])[0]?.[0];
+  const under = (provider, tier) => modesOf(provider).filter((m) => TIER[provider][m] <= tier).sort((a, b) => TIER[provider][b] - TIER[provider][a])[0];
   // The chats a caller started, directly or through one of them.
   const below = (family, id) => {
     const found = [];
@@ -266,8 +270,8 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     if (ceiling === undefined) return { error: 'mode-unknown', detail: 'Your own mode is not known yet; send again.' };
     const want = asked ?? (target.mode && tierOf(target.provider, target.mode) <= ceiling ? target.mode
       : target.provider === mine.provider ? mine.mode : under(target.provider, ceiling));
-    const tier = tierOf(target.provider, want);
-    if (tier === undefined) return { error: 'request-refused', detail: 'mode: one of ' + Object.keys(TIER[target.provider]).join(', ') };
+    const tier = runsIn(target.provider, want);
+    if (tier === undefined) return { error: 'request-refused', detail: 'mode: one of ' + modesOf(target.provider).join(', ') };
     if (tier > ceiling) return { error: 'mode-escalation', detail: 'A worker is never wider than you: your mode is ' + mine.mode + '.' };
     return { mode: want, ceiling };
   };
@@ -278,7 +282,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   const startMode = (caller, provider, asked) => {
     if (asked !== undefined || !chat.loose?.(caller) || !AUTO[provider]) return asked;
     const mine = chat.info(caller), ceiling = tierOf(mine.provider, mine.mode ?? chat.lastMode?.(caller)), want = chat.newChatDefaults?.()[provider]?.mode || AUTO[provider];
-    return ceiling === undefined ? undefined : tierOf(provider, want) <= ceiling ? want : under(provider, ceiling);
+    return ceiling === undefined ? undefined : runsIn(provider, want) <= ceiling ? want : under(provider, ceiling);
   };
 
   const OFF = { error: 'delegate-off', detail: 'The user turned workers off in Settings > Chat Focus (Who may start workers). Do the work in this chat, or ask the user to turn them on.' };
@@ -532,7 +536,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     if (profile ? !profile.models.includes(row.model) : !known?.model?.options) return no('model', profile ? `the profile ${profile.name} does not list "${row.model}".` : `P9 has not read ${provider}'s model list yet; start a chat on it once, then start again.`);
     if (!profile && !known.model.options.some((o) => o.value === row.model)) return no('model', `${provider} does not offer "${row.model}".`);
     if (picker ? !picker.options?.some((o) => o.value === row.effort) : row.effort !== '') return no('effort', picker ? `${provider} has no effort "${row.effort}" (${picker.options.map((o) => o.value).join(', ')}).` : `${provider} has no effort setting; leave it empty.`);
-    if (row.mode !== undefined && tierOf(provider, row.mode) === undefined) return no('mode', 'one of ' + Object.keys(TIER[provider]).join(', ') + '.');
+    if (row.mode !== undefined && runsIn(provider, row.mode) === undefined) return no('mode', 'one of ' + modesOf(provider).join(', ') + '.');
     return { provider, profile: profile?.id ?? null, model: row.model, effort: row.effort, effortId: picker?.id ?? null, mode: row.mode, owns: row.owns };
   }
   // The roles file read and every row checked, nothing made: { folder, lead, rest } or a refusal.
@@ -588,7 +592,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       if (!ID.test(id)) continue; // P9's own
       const s = chat.info(id), name = s && (s.mode ?? chat.lastMode(id)), ceiling = name ? tierOf(s.provider, name) : undefined;
       if (ceiling === undefined) return { error: s ? 'mode-unknown' : 'chat-not-found' };
-      if (!(tierOf(target.provider, mode) <= ceiling)) mode = target.provider === s.provider ? name : under(target.provider, ceiling);
+      if (!(runsIn(target.provider, mode) <= ceiling)) mode = target.provider === s.provider ? name : under(target.provider, ceiling);
     }
     return { mode };
   }
@@ -1118,12 +1122,12 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // A schedule with start makes a new chat at each run, as New chat does: same project, the agent's saved Default model
   // and effort (lists' mark), the mode picked for it or else Settings > New chats start in; the prompt goes as the person's own.
   async function startRun(s) {
-    const st = JSON.parse(s.start), project = st.project ?? chat.info(s.chat)?.project, names = chat.modeNames(st.provider);
+    const st = JSON.parse(s.start), project = st.project ?? chat.info(s.chat)?.project;
     // An agent P9 does not ship that is gone from this computer: no run, rather than a dead chat at every run.
     if (!(await chat.installed(st.provider))) return { error: 'agent-not-installed' };
     const made = await chat.create({ provider: st.provider, title: s.text.split('\n').find((l) => l.trim()).trim().slice(0, 120), ...(project && { project }) });
     if (made.status !== 201) return { error: made.error ?? 'request-refused' };
-    const l = chat.lists()[st.provider], mark = l?.mark, mode = [st.mode, chat.newChatDefaults()[st.provider]?.mode].find((m) => names.includes(m));
+    const l = chat.lists()[st.provider], mark = l?.mark, mode = [st.mode, chat.newChatDefaults()[st.provider]?.mode].find((m) => runsIn(st.provider, m) !== undefined);
     // A job's own model and effort, while the agent still offers them; else the Settings default (mark), as New chat.
     const offered = (list, v) => Boolean(v) && Array.isArray(list) && list.some((o) => o?.value === v);
     const effort = l?.pickers?.find((p) => p.category === 'thought_level' || !p.category && /effort|thought/i.test(p.id + p.name));

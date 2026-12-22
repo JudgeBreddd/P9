@@ -126,8 +126,10 @@ const provider = (what, params) => {
   if (key === 'wrong-key') throw acp.RequestError.authRequired();
 };
 const called = (what) => { if (existsSync('calls.log')) appendFileSync('calls.log', process.argv[2] + ' ' + what + '\n'); };
-const configOptions = () => [{ id: 'mode', name: 'Mode', type: 'select', currentValue: mode,
-  options: [{ value: 'agent', name: 'Agent' }, { value: 'workspace-write', name: 'Workspace write' }] },
+// As agy, the modes agy lists where its terminal sandbox is not rolled out (no auto), and it refuses any other.
+const MODE_OPTIONS = process.argv[2] === 'agy' ? ['default', 'accept-edits', 'plan'].map((value) => ({ value, name: value }))
+  : [{ value: 'agent', name: 'Agent' }, { value: 'workspace-write', name: 'Workspace write' }];
+const configOptions = () => [{ id: 'mode', name: 'Mode', type: 'select', currentValue: mode, options: MODE_OPTIONS },
   // PD-1: no-model in the workspace: a model list with no current model (P9's model: null for the chat).
   { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: existsSync('no-model') ? null : model,
     options: [...(listedModels() ?? [{ value: 'default', name: 'Default (recommended)' }, { group: 'more', name: 'More', options: [{ value: 'opus', name: 'Opus' }, { value: 'haiku', name: 'Haiku' }] }]), ...(custom ? [{ value: custom, name: 'Custom model' }] : [])] },
@@ -245,6 +247,7 @@ const connection = acp.connectAgent(stream, {
       if (params.configId === 'model' && existsSync('hang-model')) { writeFileSync('config-started', ''); while (existsSync('hang-model')) await new Promise((resolve) => setTimeout(resolve, 25)); }
       if (params.configId === 'mode' && existsSync('hang-mode') && [String(params.value), ''].includes(readFileSync('hang-mode', 'utf8').trim())) { writeFileSync('config-started', ''); while (existsSync('hang-mode')) await new Promise((resolve) => setTimeout(resolve, 25)); }
       if (params.configId === 'mode' && existsSync('fail-mode') && readFileSync('fail-mode', 'utf8').trim() === String(params.value)) throw new Error('mode refused');
+      if (params.configId === 'mode' && process.argv[2] === 'agy' && !MODE_OPTIONS.some((o) => o.value === params.value)) throw new Error('Auto mode is not available');
       const answer = await this.setOne(params);
       if (existsSync('order.log')) appendFileSync('order.log', 'set ' + params.configId + '=' + params.value + '\n');
       return existsSync('quiet-config') ? {} : answer;
