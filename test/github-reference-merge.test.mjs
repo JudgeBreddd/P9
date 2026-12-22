@@ -5,6 +5,14 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createGit } from '../apps/server/git-actions.mjs';
+import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
+
+test('the desktop sends a PR merge as a POST and refuses one asking for the diff too', () => {
+  const { githubReference } = chatRoutes([]), id = randomUUID(), merge = { repo: 'example/shop', prHead: 'a'.repeat(40) };
+  assert.deepEqual(githubReference({ id, number: 13, merge }), ['POST', `/chat/${id}/github/13/merge`, merge]);
+  assert.deepEqual(githubReference({ id, number: 13, diff: true }), ['GET', `/chat/${id}/github/13?diff=1`, undefined]);
+  for (const bad of [{ diff: true, merge }, { merge: null }, { merge: [] }]) assert.equal(githubReference({ id, number: 13, ...bad }), false);
+});
 
 test('merging a numbered GitHub pull request requires confirmation and the reviewed head', async (t) => {
   const bin = await mkdtemp(path.join(tmpdir(), 'p9-github-merge-'));
