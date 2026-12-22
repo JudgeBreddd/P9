@@ -631,7 +631,7 @@ function runWorker({ ledgerFile, file, workspace, always }) {
       metaPage ??= ledger.prepare("SELECT cursor, conversation, type, at, CASE WHEN NOT json_valid(data) THEN '{}' WHEN type = 'created' THEN json_object('provider', data ->> '$.provider', 'folder', data ->> '$.folder', 'project', data ->> '$.project') WHEN type = 'project' THEN json_object('project', data ->> '$.project') WHEN type = 'memory' THEN data ELSE '{}' END AS data FROM events WHERE cursor > ? AND cursor <= ? AND type IN ('memory', 'created', 'project', 'deleted') ORDER BY cursor LIMIT 5000");
       maxCur ??= ledger.prepare('SELECT COALESCE(MAX(cursor), 0) AS n FROM events');
       for (;;) {
-        if (!state.on && !always) {
+        if (!state.on && !always && ![...state.conversations.values()].some((c) => c.open)) {
           const until = Number(nextMem.get(MEMORY_CONVERSATION, state.cursor)?.cursor ?? maxCur.get().n);
           if (until <= state.cursor) break;
           const rows = metaPage.all(state.cursor, until);

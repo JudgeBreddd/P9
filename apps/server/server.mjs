@@ -286,10 +286,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // The routes both listeners serve. Device management is desktop-only and the login routes are remote-only.
   const api = new Hono();
   api.onError(onError);
-  // Compress large JSON API responses when the client accepts gzip (e.g. /chat list and /chat/events tails).
+  // Compress large read-only JSON API responses when the client accepts gzip (skip x-p9-op writes so operations() stores plain JSON).
   api.use('*', async (c, next) => {
     await next();
-    if (!c.req.header('accept-encoding')?.includes('gzip')) return;
+    if (c.req.header('x-p9-op') || !c.req.header('accept-encoding')?.includes('gzip')) return;
     const res = c.res;
     if (!res || res.headers.get('content-encoding') || !res.headers.get('content-type')?.startsWith('application/json')) return;
     const buf = Buffer.from(await res.arrayBuffer());

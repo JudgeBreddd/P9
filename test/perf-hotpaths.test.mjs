@@ -3,20 +3,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { createChat } from '../apps/server/chat.mjs';
 import { createLifecycle } from '../apps/server/lifecycle.mjs';
-import { startMemory } from '../apps/server/memory.mjs';
+import { startMemory, MEMORY_CONVERSATION } from '../apps/server/memory.mjs';
 import { startTelemetry } from '../apps/server/telemetry.mjs';
 import { applyEvent } from '../apps/web/src/chat-events.mjs';
 
-const tempDir = () => mkdtempSync(path.join(os.tmpdir(), 'p9-perf-test-'));
+const tempDir = (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'p9-perf-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
 
 test('chat.list cache updates when events append, prefs change, or chats are deleted', async (t) => {
-  const dir = tempDir();
+  const dir = tempDir(t);
   const ledger = openLedger(path.join(dir, 'p9.db'));
   const chat = createChat({ ledger, workspace: dir, adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'), instance: 'perf', lifecycle: createLifecycle() });
   t.after(() => chat.shutdown());
@@ -47,8 +51,8 @@ test('chat.list cache updates when events append, prefs change, or chats are del
   assert.equal(rows[0].named, true);
 });
 
-test('ledger.usage uses the events_usage partial index and matches expected totals', () => {
-  const dir = tempDir();
+test('ledger.usage uses the events_usage partial index and matches expected totals', (t) => {
+  const dir = tempDir(t);
   const ledger = openLedger(path.join(dir, 'p9.db'));
   const id = '22222222-2222-4222-8222-222222222222';
   ledger.db.prepare('INSERT INTO conversations (id, provider, title, state, created) VALUES (?, ?, ?, ?, ?)').run(id, 'claude', 'U', 'idle', Date.now());
@@ -70,7 +74,7 @@ test('ledger.usage uses the events_usage partial index and matches expected tota
 });
 
 test('chat.search early-skip preserves top 50 hits, every matching chat in matches, and more flag', async (t) => {
-  const dir = tempDir();
+  const dir = tempDir(t);
   const ledger = openLedger(path.join(dir, 'p9.db'));
   const chat = createChat({ ledger, workspace: dir, adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'), instance: 'perf', lifecycle: createLifecycle() });
   t.after(() => chat.shutdown());
@@ -91,8 +95,8 @@ test('chat.search early-skip preserves top 50 hits, every matching chat in match
   for (let i = 1; i < res.hits.length; i++) assert.ok(res.hits[i - 1].cursor >= res.hits[i].cursor);
 });
 
-test('memory worker fast-forwards when capture is off and resumes when switched on', async (t) => {
-  const dir = tempDir();
+test('memory worker fast-forwards when capture is off and still closes a turn opened before switch-off', async (t) => {
+  const dir = tempDir(t);
   const file = path.join(dir, 'p9.db');
   const ledger = openLedger(file);
   const id = '44444444-4444-4444-8444-444444444444';
@@ -104,12 +108,27 @@ test('memory worker fast-forwards when capture is off and resumes when switched 
   const mem = startMemory({ ledgerFile: file, file: path.join(dir, 'memory.db'), workspace: dir });
   t.after(() => mem.close());
   await mem.idle();
-  // Capture is off: fast-forward skipped all 30 chunk events and only read the 1 created event.
   assert.ok(mem.stats().replayedEvents < 5, `expected fast-forward (<5 events), got ${mem.stats().replayedEvents}`);
+
+  // Turn memory on, open a turn, switch memory off mid-turn, then finish the turn: must still close and record it.
+  const l2 = openLedger(file);
+  l2.append(MEMORY_CONVERSATION, 'memory', { action: 'switch', on: true });
+  l2.append(id, 'user', { text: 'remember this turn' });
+  l2.append(MEMORY_CONVERSATION, 'memory', { action: 'switch', on: false });
+  l2.db.close();
+  mem.push({ type: 'turn-end' });
+  await mem.idle();
+  const l3 = openLedger(file);
+  l3.append(id, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'answer text' } });
+  l3.append(id, 'turn-end', { stopReason: 'end_turn' });
+  l3.db.close();
+  mem.push({ type: 'turn-end' });
+  await mem.idle();
+  assert.equal(mem.stats().recordsWritten, 1, 'turn opened while memory was on must still be recorded after switch-off');
 });
 
-test('telemetry worker derives first_output_ms from chunks without scanning all chunks', async (t) => {
-  const dir = tempDir();
+test('telemetry worker derives first_output_ms accurately, ignores non-chunk substrings, and backfills open turns', async (t) => {
+  const dir = tempDir(t);
   const file = path.join(dir, 'p9.db');
   const ledger = openLedger(file);
   const id = '55555555-5555-4555-8555-555555555555';
@@ -117,22 +136,33 @@ test('telemetry worker derives first_output_ms from chunks without scanning all 
   const ins = ledger.db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
   ins.run(id, 'created', JSON.stringify({ provider: 'claude', folder: '' }), 1000);
   ins.run(id, 'user', JSON.stringify({ text: 'hi' }), 2000);
+  // Non-chunk update whose payload text mentions "agent_message_chunk" must NOT match firstChunk.
+  ins.run(id, 'update', JSON.stringify({ sessionUpdate: 'tool_call_update', toolCallId: 't0', status: 'in_progress', rawOutput: '"agent_message_chunk"' }), 2010);
   ins.run(id, 'update', JSON.stringify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'a' } }), 2150);
   ins.run(id, 'update', JSON.stringify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'b' } }), 2300);
   ins.run(id, 'turn-end', JSON.stringify({ stopReason: 'end_turn' }), 2500);
+  // Open turn with a chunk before catchUp ends; turn-end arrives live afterwards.
+  ins.run(id, 'user', JSON.stringify({ text: 'second' }), 3000);
+  ins.run(id, 'update', JSON.stringify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'live' } }), 3120);
   ledger.db.close();
 
   const tel = startTelemetry({ ledgerFile: file, file: path.join(dir, 'telemetry.db'), cgroup: {}, sampleMs: 3_600_000 });
   t.after(() => tel.close());
   await tel.idle();
   assert.equal(tel.stats().rowsWritten, 1);
+  // Now deliver turn-end on the live path for the open second turn.
+  tel.push({ cursor: 9, conversation: id, type: 'turn-end', at: 3500, data: { stopReason: 'end_turn' } });
+  await tel.idle();
+  assert.equal(tel.stats().rowsWritten, 2);
   const { DatabaseSync } = await import('node:sqlite');
   const tdb = new DatabaseSync(path.join(dir, 'telemetry.db'), { readOnly: true });
-  const row = tdb.prepare('SELECT first_output_ms, total_ms, outcome FROM turns').get();
+  const rows = tdb.prepare('SELECT first_output_ms, total_ms, outcome FROM turns ORDER BY key').all();
   tdb.close();
-  assert.equal(row.first_output_ms, 150);
-  assert.equal(row.total_ms, 500);
-  assert.equal(row.outcome, 'finished');
+  assert.equal(rows[0].first_output_ms, 150);
+  assert.equal(rows[0].total_ms, 500);
+  assert.equal(rows[0].outcome, 'finished');
+  assert.equal(rows[1].first_output_ms, 120);
+  assert.equal(rows[1].total_ms, 500);
 });
 
 test('applyEvent O(1) tool index updates tools, ignores duplicates, and preserves settle behavior', () => {

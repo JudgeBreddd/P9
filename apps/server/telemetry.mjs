@@ -541,9 +541,11 @@ function runWorker({ ledgerFile, file, samplesFile, delayMs, cgroup, sampleMs, c
           OR (type = 'update' AND (instr(data, '"tool_call"') > 0 OR (instr(data, '"tool_call_update"') > 0 AND (instr(data, '"completed"') > 0 OR instr(data, '"failed"') > 0)))))
         ORDER BY cursor LIMIT 5000`);
       const firstChunk = ledger.prepare(`SELECT at FROM events WHERE conversation = ? AND cursor > ? AND cursor < ? AND type = 'update'
-        AND (instr(data, '"agent_message_chunk"') > 0 OR instr(data, '"agent_thought_chunk"') > 0) ORDER BY cursor LIMIT 1`);
+        AND (instr(data, '"agent_message_chunk"') > 0 OR instr(data, '"agent_thought_chunk"') > 0)
+        AND json_valid(data) AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'agent_thought_chunk') ORDER BY cursor LIMIT 1`);
       const lastChunk = ledger.prepare(`SELECT at FROM events WHERE conversation = ? AND cursor > ? AND cursor < ? AND type = 'update'
-        AND (instr(data, '"agent_message_chunk"') > 0 OR instr(data, '"agent_thought_chunk"') > 0) ORDER BY cursor DESC LIMIT 1`);
+        AND (instr(data, '"agent_message_chunk"') > 0 OR instr(data, '"agent_thought_chunk"') > 0)
+        AND json_valid(data) AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'agent_thought_chunk') ORDER BY cursor DESC LIMIT 1`);
       const maxCur = ledger.prepare('SELECT COALESCE(MAX(cursor), 0) AS n FROM events');
       for (;;) {
         const events = page.all(state.cursor);
@@ -572,6 +574,14 @@ function runWorker({ ledgerFile, file, samplesFile, delayMs, cgroup, sampleMs, c
         stats.replayedEvents += events.length;
         write(rows);
         forget(events);
+      }
+      // Backfill chunk timestamps for turns still open at the end of catchUp so a later live turn-end keeps first_output_ms and last.
+      for (const [conv, chat] of state.conversations) {
+        if (!chat.open) continue;
+        const first = firstChunk.get(conv, chat.open.key, state.cursor + 1);
+        if (first && (chat.open.output === null || Number(first.at) < chat.open.output)) chat.open.output = Number(first.at);
+        const last = lastChunk.get(conv, chat.open.key, state.cursor + 1);
+        if (last && Number(last.at) > chat.open.last) chat.open.last = Number(last.at);
       }
       if (fromStart && stats.droppedRows === dropped) whole = dropped;
       if (isWhole()) turns.stamp();
