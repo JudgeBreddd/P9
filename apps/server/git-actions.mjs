@@ -41,6 +41,8 @@ function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env: x = {} }) 
 // Reads: no hooks, no fsmonitor, no optional locks, and no transport at all (an empty allowlist wins over every
 // protocol setting the repository has), so a partial clone missing a blob fails the read instead of fetching it.
 const QUIET = ['-c', 'core.hooksPath=' + devNull, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'protocol.allow=never'];
+const ghWhy = (r) => r.code === 'missing' ? 'missing' : /gh auth login|not logged in|authenticat/i.test(r.out) ? 'signed-out' : 'error';
+const ghApi = (args, options) => run('gh', ['api', '--hostname', 'github.com', ...args], options);
 const look = (cwd, args, env = {}, input) => run('git', [...QUIET, ...args], { cwd, timeout: LIMITS.statusMs, input, env: { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', ...env } });
 
 // A URL as the card may show it: any user name, password, query or fragment in it (where a token can sit) left out.
@@ -631,8 +633,8 @@ export function createGit({ link, writer = null }) {
   // { id, state, isDraft, mergeable, review, checks (the head's rollup), failing: [{ name, url }] (at most 20), headOid,
   // base, methods (the repository's allowed merge methods, squash first) }, or null when GitHub did not answer as expected.
   const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
-  const DETAIL = 'query($o:String!,$n:String!,$k:Int!){repository(owner:$o,name:$n){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed pullRequest(number:$k){id state isDraft mergeable reviewDecision headRefOid baseRefName commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name conclusion detailsUrl} ... on StatusContext{context state targetUrl}}}}}}}}}}';
-  async function detail(r) {
+  const DETAIL = 'query($o:String!,$n:String!,$k:Int!){repository(owner:$o,name:$n){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed pullRequest(number:$k){id state isDraft mergeable reviewDecision headRefOid baseRefName commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion detailsUrl} ... on StatusContext{context state targetUrl}}}}}}}}}}';
+  async function detail(r, allChecks = false) {
     const [o, n] = r.pr.repo.split('/');
     const x = await r.api(['graphql', '-f', 'query=' + DETAIL, '-f', `o=${o}`, '-f', `n=${n}`, '-F', `k=${r.pr.number}`]);
     if (x.code !== 0) return null;
@@ -643,10 +645,71 @@ export function createGit({ link, writer = null }) {
       const url = (u) => typeof u === 'string' && /^https:\/\//.test(u) ? u : null;
       const failing = (roll?.contexts?.nodes ?? []).filter(c => FAILED.has(c?.conclusion ?? c?.state))
         .map(c => ({ name: String(c.name ?? c.context ?? '').slice(0, 200), url: url(c.detailsUrl ?? c.targetUrl) })).slice(0, 20);
+      const checkList = (roll?.contexts?.nodes ?? []).slice(0, 100).map(c => ({
+        name: String(c?.name ?? c?.context ?? '').slice(0, 200),
+        state: word(c?.conclusion ?? c?.state ?? c?.status, /^[A-Z_]+$/) ?? 'PENDING',
+      }));
       const methods = [repo.squashMergeAllowed && 'squash', repo.mergeCommitAllowed && 'merge', repo.rebaseMergeAllowed && 'rebase'].filter(Boolean);
       return { id: p.id, state: p.state, isDraft: !!p.isDraft, mergeable: word(p.mergeable, /^[A-Z_]+$/), review: word(p.reviewDecision, /^[A-Z_]+$/),
-        checks: word(roll?.state, /^[A-Z_]+$/), failing, headOid: p.headRefOid, base: String(p.baseRefName ?? ''), methods };
+        checks: word(roll?.state, /^[A-Z_]+$/), ...(allChecks && { checkList }), failing, headOid: p.headRefOid, base: String(p.baseRefName ?? ''), methods };
     } catch { return null; }
+  }
+
+  async function reference(id, number, diff) {
+    if (!/^[1-9][0-9]{0,9}$/.test(number) || Number(number) > 2147483647) return refuse(400, 'bad-pr');
+    const row = UUID.test(id ?? '') ? link.row(id) : null;
+    if (!row) return refuse(404, 'not-found');
+    const repo = link.githubOf?.(row)?.repo;
+    if (!repo) return refuse(409, 'github-not-linked');
+    const end = Date.now() + LIMITS.prMs;
+    const api = (args) => ghApi(args, { timeout: Math.max(1, end - Date.now()) });
+    const issue = `repos/${repo}/issues/${number}`, pull = `repos/${repo}/pulls/${number}`;
+    const response = await api(diff ? ['-H', 'Accept:application/vnd.github.diff', pull] : [issue]);
+    const current = () => {
+      const now = link.row(id);
+      return now && link.githubOf?.(now)?.repo === repo;
+    };
+    if (!current()) return refuse(409, 'github-link-changed');
+    if (response.code !== 0) {
+      if (/HTTP 404\b/.test(response.out)) return refuse(404, 'github-reference-unavailable');
+      return refuse(502, 'gh-' + ghWhy(response));
+    }
+    if (diff) return { status: 200, body: { diff: response.stdout.slice(0, 250_000), truncated: response.stdout.length > 250_000 } };
+    try {
+      const value = JSON.parse(response.stdout);
+      if (typeof value.title !== 'string') return refuse(502, 'gh-error');
+      const kind = value.pull_request ? 'pull' : 'issue';
+      // The newest 30: issue comments by their last page (the issue's count), review comments newest-first then
+      // turned back to oldest-first, so a busy PR shows its latest review and CI result.
+      const pages = Math.max(1, Math.ceil((Number(value.comments) || 0) / 30));
+      const commentsOf = async (route, newestFirst) => {
+        try {
+          const read = (query) => api([`${route}/comments?per_page=30${query}`]).then((r) => r.code === 0 ? JSON.parse(r.stdout) : null);
+          // the last two pages, since the last one can hold a single comment
+          const got = newestFirst ? [await read('&sort=created&direction=desc')]
+            : await Promise.all(pages > 1 ? [read(`&page=${pages - 1}`), read(`&page=${pages}`)] : [read('')]);
+          if (got.some((list) => !Array.isArray(list))) return null;
+          const list = newestFirst ? got[0].slice(0, 30).reverse() : got.flat().slice(-30);
+          return list.map(c => ({
+            id: c.id, body: String(c.body ?? '').slice(0, 12_000), author: String(c.user?.login ?? '').slice(0, 100),
+            ...(typeof c.path === 'string' && { path: c.path.slice(0, 4096) }),
+          }));
+        } catch { return null; }
+      };
+      const isPull = kind === 'pull';
+      const [comments, inline, det] = await Promise.all([
+        commentsOf(issue, false), isPull ? commentsOf(pull, true) : [],
+        isPull ? detail({ pr: { repo, number }, api }, true) : null,
+      ]);
+      if (!current()) return refuse(409, 'github-link-changed');
+      return { status: 200, body: {
+        repo, number: Number(number), kind, url: `https://github.com/${repo}/${kind === 'pull' ? 'pull' : 'issues'}/${number}`,
+        title: value.title.slice(0, 500), state: det?.state ?? (value.state === 'open' ? 'OPEN' : 'CLOSED'),
+        body: String(value.body ?? '').slice(0, 60_000), draft: det?.isDraft ?? value.draft === true,
+        checks: det?.checkList ?? null, head: det?.headOid ?? null, base: det?.base ?? null,
+        comments: [...(comments ?? []), ...(inline ?? [])], commentsIncomplete: comments === null || inline === null || pages > 1 || inline.length === 30,
+      } };
+    } catch { return refuse(502, 'gh-error'); }
   }
 
   // body: { action: 'merge' | 'ready', root, branch (what the card showed), number, prHead (the PR's head commit the row
@@ -743,8 +806,8 @@ export function createGit({ link, writer = null }) {
     if (d.gh) return { key, repo: null, gh: d.gh, pr: null };
     const lc = (x) => String(x ?? '').toLowerCase();
     // ms: a call's own budget (the create, and the branch read just before it), else what is left of the read's.
-    const api = (args, input, ms) => run('gh', ['api', '--hostname', 'github.com', ...args], { cwd: st.root, timeout: ms ?? left(), input });
-    const why = (r) => r.code === 'missing' ? 'missing' : /gh auth login|not logged in|authenticat/i.test(r.out) ? 'signed-out' : 'error';
+    const api = (args, input, ms) => ghApi(args, { cwd: st.root, timeout: ms ?? left(), input });
+    const why = ghWhy;
     let owner, canon;
     const open = async (base) => {
       const r = await api(['--method', 'GET', `repos/${base}/pulls`, '-f', 'state=open', '-f', `head=${owner}:${branch}`, '-f', 'per_page=30']);
@@ -848,5 +911,5 @@ export function createGit({ link, writer = null }) {
 
   // As server.mjs's reply() takes it: { status, ...body }.
   const flat = ({ status, body }) => ({ status, ...body });
-  return { status: (id) => status(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
+  return { reference: (id, number, diff) => reference(id, number, diff).then(flat), status: (id) => status(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
 }

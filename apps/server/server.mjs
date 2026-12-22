@@ -848,6 +848,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Git actions (SECURITY.md § Git actions): the chat folder's status and the card's commit; desktop-only (no MCP
   // tool or phone reaches it).
   api.get('/chat/:id/git', async (c) => desktop(c, async () => reply(c, await git.status(c.req.param('id')))));
+  api.get('/chat/:id/github/:number', async (c) => desktop(c, async () => reply(c,
+    await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1'))));
   api.get('/chat/:id/git/pr', async (c) => desktop(c, async () => reply(c, await git.pr(c.req.param('id')))));
   api.post('/chat/:id/git', async (c) => desktop(c, async () => reply(c, await git.act(c.req.param('id'), await json(c).catch(() => null)))));
   // Output (the card): a P9 terminal attached to the running run's own session (SECURITY.md § Macros). exec: the terminal
