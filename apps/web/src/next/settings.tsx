@@ -5,7 +5,6 @@ import * as React from "react"
 import { lazy } from "./lazy"
 import { ChevronDownIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
@@ -19,6 +18,8 @@ import { FILE_PROTECTION_RISK } from "../../../../packages/protocol/index.mjs"
 import { phoneRequest } from "./phone-chat.mjs"
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
 import { applyTheme } from "./look"
+import { Box, PAGES, cleanName, focusOn, onPhone, save, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
+export { Box, PAGES, cleanName, focusOn, onPhone, save, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt }
 
 const ChatFocusPage = lazy(() => import("./settings-chat"))
 const PhoneAsks = lazy(() => import("./settings-chat").then((m) => ({ default: m.Asks })))
@@ -32,42 +33,7 @@ const Pets = lazy(() => import("./pets").then((m) => ({ default: m.PetsGroup }))
 const BentoPage = lazy(() => import("./settings-bento"))
 const Sessions = lazy(() => import("./session-controls"))
 const Sprints = lazy(() => import("./settings-delegation"))
-// Mission Control's page is Bento's on /next (Bento replaces Mission): its switch and its files.
-export const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Bento", "Remote Connect"] as const
-// Settings opened at one row (a send limit): its page, then that row focused (a new object for each ask).
-export type SettingsAt = { page: (typeof PAGES)[number]; id: string }
-type Saved = { zoom: number; name: string } & Record<string, unknown>
 const p9 = () => (window as any).p9
-// A phone: no preload and a remote page (NextApp's onPhone); a plain browser (the preview) has neither the routes nor p9.
-export const onPhone = () => !p9() && !!document.querySelector('meta[name="p9-remote"]')
-
-let saved: Saved | null = null
-const listeners = new Set<() => void>()
-const set = (s: Saved) => { saved = s; listeners.forEach((fn) => fn()) }
-let loading = false
-// One read for the window's life: only this window and the old screen change these, and the old screen is not open.
-export const settings = {
-  get: () => saved,
-  subscribe: (fn: () => void) => {
-    if (!loading && p9()?.getSettings) { loading = true; p9().getSettings().then(set, () => { loading = false }) }
-    listeners.add(fn)
-    return () => void listeners.delete(fn)
-  },
-}
-// Every save builds on the last change asked for, not the last one saved: a second change before the first is back
-// (a zoom step, the name saved on blur and then a zoom click) would otherwise send the first one's old value and undo it.
-// The newest ask, once answered, clears it.
-let want: Saved | null = null, asks = 0
-// A function patch reads that same last change (Pets changes one focus inside the pet object).
-export const save = (patch: Partial<Saved> | ((now: Saved) => Partial<Saved>)) => {
-  const mine = ++asks, now = want ?? saved!
-  want = { ...now, ...(typeof patch === "function" ? patch(now) : patch) }
-  return p9().setSettings(want).then(set, () => say({ kind: "not saved", txt: "P9 did not save that setting; try again in a moment.", level: "warn" }, true))
-    .finally(() => { if (mine === asks) want = null })
-}
-export const zoomNow = () => (want ?? saved!).zoom
-export const zoomTo = (z: number) => save({ zoom: Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10 })
-export const cleanName = (v: string) => v.replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, 40)
 
 export function Row({ title, note, bad, children }: { title: string; note?: string; bad?: boolean; children: React.ReactNode }) {
   return (
@@ -79,13 +45,6 @@ export function Row({ title, note, bad, children }: { title: string; note?: stri
       {children}
     </div>
   )
-}
-// The old Focus modes rows, one on each mode's page. /next has no Mission: Bento stands for both, so it
-// shows while either is on (an older file has Mission on and no Bento) and its switch sets both. At least one stays on.
-export type Focus = "chat" | "dev" | "bento"
-export const focusOn = (s: Saved | null, f: Focus) => {
-  const on = s?.focus as Record<string, boolean> | undefined
-  return !on || (f === "bento" ? !!(on.bento || on.mission) : on[f] !== false)
 }
 const FOCUS_ROWS: Record<Focus, [string, string]> = {
   chat: ["Chat Focus", "Chats with your agents. Off: the Chat button leaves the top bar."],
@@ -99,17 +58,6 @@ export function FocusBox({ f }: { f: Focus }) {
   return (
     <Box title={FOCUS_ROWS[f][0]} note={last ? "The last one on stays on." : FOCUS_ROWS[f][1]} on={on} busy={last}
       change={(v) => save((now) => ({ focus: { ...(now.focus as object), ...(f === "bento" ? { bento: v, mission: v } : { [f]: v }) } }))} />
-  )
-}
-export function Box({ title, note, on, busy, change }: { title: string; note: string; on: boolean; busy: boolean; change: (v: boolean) => void }) {
-  return (
-    <label className="flex items-center gap-3 py-2">
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-sm font-medium">{title}</span>
-        <span className="text-xs text-muted-foreground">{note}</span>
-      </span>
-      <Checkbox aria-label={title} checked={on} disabled={busy} onCheckedChange={(v) => change(!!v)} />
-    </label>
   )
 }
 
@@ -193,7 +141,6 @@ function General({ follow, runners, close, stop, show, updates }: { follow: (on:
   )
 }
 
-export type Runners = { agents: { id: string; name: string }[]; profiles: { id: string; name: string; models: string[]; baseUrl: string; secret?: "key" | "command" | "none" }[] }
 export function Pick({ label, value, choices, off, change }: { label: string; value: string; choices: [string, string][]; off: boolean; change: (v: string) => void }) {
   // A saved value no longer offered (a model the agent dropped) is still shown, as the old screen does.
   const all = value && !choices.some(([v]) => v === value) ? [...choices, [value, value] as [string, string]] : choices

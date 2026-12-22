@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { say } from "./say"
-import { settings } from "./settings"
+import { settings } from "./settings-core"
 import { phoneRequest } from "./phone-chat.mjs"
 
 export type Item = { name: string; title: string; project: string; age: string; hash: string; content: string }

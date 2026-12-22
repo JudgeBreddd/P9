@@ -537,12 +537,38 @@ function runWorker({ ledgerFile, file, samplesFile, delayMs, cgroup, sampleMs, c
         WHEN type = 'update' THEN json_object('sessionUpdate', data ->> '$.sessionUpdate', 'toolCallId', data ->> '$.toolCallId',
           'kind', data ->> '$.kind', 'status', data ->> '$.status')
         WHEN type = 'user' THEN json_object('steered', data ->> '$.steered') ELSE data END AS data
-        FROM events WHERE cursor > ? AND type IN (${list([...RELEVANT])}) ORDER BY cursor LIMIT 5000`);
+        FROM events WHERE cursor > ? AND (type IN ('turn-end', 'error', 'exited', 'interrupted', 'user', 'config', 'created', 'approval', 'question', 'answered', 'deleted')
+          OR (type = 'update' AND (instr(data, '"tool_call"') > 0 OR (instr(data, '"tool_call_update"') > 0 AND (instr(data, '"completed"') > 0 OR instr(data, '"failed"') > 0)))))
+        ORDER BY cursor LIMIT 5000`);
+      const firstChunk = ledger.prepare(`SELECT at FROM events WHERE conversation = ? AND cursor > ? AND cursor < ? AND type = 'update'
+        AND (instr(data, '"agent_message_chunk"') > 0 OR instr(data, '"agent_thought_chunk"') > 0) ORDER BY cursor LIMIT 1`);
+      const lastChunk = ledger.prepare(`SELECT at FROM events WHERE conversation = ? AND cursor > ? AND cursor < ? AND type = 'update'
+        AND (instr(data, '"agent_message_chunk"') > 0 OR instr(data, '"agent_thought_chunk"') > 0) ORDER BY cursor DESC LIMIT 1`);
+      const maxCur = ledger.prepare('SELECT COALESCE(MAX(cursor), 0) AS n FROM events');
       for (;;) {
         const events = page.all(state.cursor);
-        if (!events.length) break;
+        if (!events.length) { state.cursor = Math.max(state.cursor, Number(maxCur.get().n)); break; }
         const rows = [];
-        for (const event of events) { rows.push(...derive(state, project(event))); state.cursor = Math.max(state.cursor, Number(event.cursor)); }
+        for (const event of events) {
+          const derived = derive(state, project(event));
+          for (const r of derived) {
+            if (!r.unprompted && r.end_cursor > r.key) {
+              const first = firstChunk.get(r.conversation, r.key, r.end_cursor);
+              if (first && (r.first_output_ms === null || Number(first.at) - r.start_at < r.first_output_ms)) {
+                r.first_output_ms = Number(first.at) - r.start_at;
+              }
+              if (r.outcome === 'cut-off') {
+                const last = lastChunk.get(r.conversation, r.key, r.end_cursor);
+                if (last && Number(last.at) > r.end_at) {
+                  r.end_at = Number(last.at);
+                  r.total_ms = r.end_at - r.start_at;
+                }
+              }
+            }
+          }
+          rows.push(...derived);
+          state.cursor = Math.max(state.cursor, Number(event.cursor));
+        }
         stats.replayedEvents += events.length;
         write(rows);
         forget(events);

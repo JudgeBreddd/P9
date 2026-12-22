@@ -8,7 +8,9 @@ import { BellIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { alertWindow, notices, say, type Notice } from "./say"
-import { ReviewWindow, waiting, type Review } from "./waiting"
+import { lazy } from "./lazy"
+import { waiting, type Review } from "./waiting"
+const ReviewWindow = lazy(() => import("./waiting").then((m) => ({ default: m.ReviewWindow })))
 import { openSetup, useSetupRow } from "./setup-open"
 import { setupApply } from "./remote-notices"
 import { SETUP_NAMES, WINDOW_ONLY } from "../helpers.mjs"
@@ -143,7 +145,7 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
           )}
         </DialogContent>
       </Dialog>
-      <ReviewWindow at={review} set={setReview} back={() => { setReview(null); setShown(true) }} />
+      {review && <React.Suspense fallback={null}><ReviewWindow at={review} set={setReview} back={() => { setReview(null); setShown(true) }} /></React.Suspense>}
       <Dialog open={!!open} onOpenChange={(o) => { if (!o) alertWindow.close() }}>
         {win && (
           <DialogContent data-slot="alert-window" data-level={win.a.level ?? ""} className="sm:max-w-md">

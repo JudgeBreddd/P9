@@ -122,13 +122,24 @@ const mine = d => !d.from && !d.info && !d.command;
 // never written in from when it was made, or the one whose turn ended or that asked something since (raised), whichever
 // came later. An agent's output never moves a row. Opening a chat for you picks by said alone.
 export const said = s => s.said || s.created || 0, top = s => Math.max(said(s), s.raised || 0), recent = (a, b) => !!b.pinned - !!a.pinned || top(b) - top(a);
+// O(1) tool lookup per chat's events array; kept in a WeakMap so s.events stays a plain array.
+const toolIndexes = new WeakMap();
+const toolsOf = (events) => {
+  let map = toolIndexes.get(events);
+  if (!map) {
+    map = new Map();
+    for (const e of events) if (e.t === 'tool' && e.id != null) map.set(e.id, e);
+    toolIndexes.set(events, map);
+  }
+  return map;
+};
 export function applyEvent(s, ev, into, on = {}) {
   const d = ev.data;
   // Last used, as the daemon's list counts it (History's order); a stub's older history can load after newer events.
   if (!NOT_USE.includes(ev.type) && !d?._meta?.['p9/ledger']) s.used = Math.max(s.used || 0, ev.at); // The front chat's bar is not use
   if (raises(ev.type, d)) s.raised = Math.max(s.raised || 0, ev.at);
   const last = s.events[s.events.length - 1], notice = text => s.events.push({ t: 'notice', text });
-  const settle = () => { s.working = s.prompted = false; s.turnAt = s.pending = null; s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); };
+  const settle = () => { s.working = s.prompted = false; s.turnAt = s.pending = null; if (s.events.some(e => e.t === 'approval' || e.t === 'question')) s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); };
   switch (ev.type) {
     case 'user': if (mine(d) && !d.held?.length) s.said = Math.max(s.said || 0, ev.at); if (typeof d.note === 'string') notice('P9 told the agent: ' + d.note.trim()); s.events.push({ t: 'user', text: d.text, images: d.images, files: d.files, at: ev.at, ...(ev.cursor != null && { cur: ev.cursor }), ...(d.ask && { ask: d.from ?? true }), ...(d.info && { info: d.from ?? true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }), ...(d.repeat === true && { repeat: true }) }); if (!s.profile?.gone) s.state = 'running'; s.turnAt = s.prompted && s.turnAt || ev.at; s.working = s.prompted = s.sent = true; if (!into) on.turn?.(s);
       if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); if (typeof d.macro === 'string') on.macroList?.(s, d.macroProject); break; // a macro's message recorded marks the last run
@@ -182,14 +193,14 @@ export function applyEvent(s, ev, into, on = {}) {
         const t = d.sessionUpdate === 'agent_message_chunk' ? 'agent' : 'thought', text = d.content?.type === 'text' ? d.content.text : '', img = t === 'agent' && imgSrc(d.content), warn = t === 'agent' && agentWarning(text);
         if (warn) s.events.push({ t: 'warn', text: warn }); // the adapter's warning, a notice line above the reply (helpers.mjs)
         else { const to = last?.t === t ? last : t === 'agent' && sameReply(s.events, d.messageId); if (to) { to.text += text; if (img) (to.images ||= []).push(img); } else s.events.push({ t, text, at: ev.at, ...(ev.cursor != null && { cur: ev.cursor }), ...(img && { images: [img] }), ...(t === 'agent' && d.messageId != null && { mid: d.messageId }) }); }
-      } else if (d.sessionUpdate === 'tool_call' && d.toolCallId != null && s.events.some(e => e.t === 'tool' && e.id === d.toolCallId)) { /* after a compaction the adapter sends earlier calls again, pending, each followed by its update: the row it has is kept, not drawn twice and left pending */ }
-      else if (d.sessionUpdate === 'tool_call') { const tool = { t: 'tool', id: d.toolCallId, at: ev.at, status: typeof d.status === 'string' ? d.status : 'pending', title: String(d.title || 'Tool call'), kind: d.kind, diff: toolDiff(d.content), output: toolText(d.content), input: inputText(d.rawInput), images: toolImages(d.content), plan: planText(d), ...(d._meta?.claudeCode?.parentToolUseId && { sub: true }) }; tool.files = editFiles(d, tool); s.events.push(tool);
+      } else if (d.sessionUpdate === 'tool_call' && d.toolCallId != null && toolsOf(s.events).has(d.toolCallId)) { /* after a compaction the adapter sends earlier calls again, pending, each followed by its update: the row it has is kept, not drawn twice and left pending */ }
+      else if (d.sessionUpdate === 'tool_call') { const tool = { t: 'tool', id: d.toolCallId, at: ev.at, status: typeof d.status === 'string' ? d.status : 'pending', title: String(d.title || 'Tool call'), kind: d.kind, diff: toolDiff(d.content), output: toolText(d.content), input: inputText(d.rawInput), images: toolImages(d.content), plan: planText(d), ...(d._meta?.claudeCode?.parentToolUseId && { sub: true }) }; tool.files = editFiles(d, tool); s.events.push(tool); if (tool.id != null) toolsOf(s.events).set(tool.id, tool);
         const l = s.loose?.get(d.toolCallId); if (l) { s.loose.delete(d.toolCallId); putLoose(tool, l); } }
       // A command's streamed output comes as pieces to add; a failed or killed one's exit, a tag. One whose
       // call is not loaded (above the chat's newest blocks, or not drawn yet) is kept (s.loose) for when its row is drawn:
       // the row's own tool_call (a repeat after a compaction too, whose updates Show earlier carries up) or Show earlier.
       // ponytail: kept while the chat is open, as a row's ups are; a call that never loads keeps its updates in memory.
-      else if (d.sessionUpdate === 'tool_call_update') { const tool = s.events.find(e => e.t === 'tool' && e.id === d.toolCallId); if (tool) { toolUpdate(tool, d); upKept(tool.ups ??= [], d); } else if (d.toolCallId != null && rowTakes(d)) { const l = s.loose ??= new Map(); if (!l.has(d.toolCallId)) l.set(d.toolCallId, []); upKept(l.get(d.toolCallId), d); } }
+      else if (d.sessionUpdate === 'tool_call_update') { const tool = d.toolCallId != null ? toolsOf(s.events).get(d.toolCallId) : undefined; if (tool) { toolUpdate(tool, d); upKept(tool.ups ??= [], d); } else if (d.toolCallId != null && rowTakes(d)) { const l = s.loose ??= new Map(); if (!l.has(d.toolCallId)) l.set(d.toolCallId, []); upKept(l.get(d.toolCallId), d); } }
       else if (d.sessionUpdate === 'available_commands_update' && Array.isArray(d.availableCommands)) { s.commands = d.availableCommands.slice(0, 1000).map(c => ({ name: String(c?.name ?? ''), desc: String(c?.description ?? '') })).filter(c => c.name); on.commands?.(s.agent, s.commands); }
       // The agent's own title only on a chat the user never named, nor on a sprint chat's role name (the list's named, sprintFields),
       // nor on the front chat, which keeps its name (the daemon keeps it too, chat.mjs session_info_update).

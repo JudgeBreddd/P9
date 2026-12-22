@@ -181,6 +181,7 @@
   "passkey-attestation.test.mjs": 1,
   "path-links.test.mjs": 36,
   "perf-daemon.test.mjs": 8,
+  "perf-hotpaths.test.mjs": 2,
   "phone-c18.test.mjs": 33,
   "phone-c23.test.mjs": 31,
   "phone-errors.test.mjs": 7,

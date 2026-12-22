@@ -457,6 +457,29 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const line = String(text ?? '').trim().split('\n')[0].trim();
     return line.length > 100 ? line.slice(0, 99) + '…' : line;
   };
+  // Prepared statements and per-chat event-metadata cache for chat.list(), keyed on each chat's newest event cursor.
+  const listMetaCache = new Map();
+  const listBaseCols = 'id, provider, title, state, created, folder, project, archived, parent, key, COALESCE((SELECT MAX(cursor) FROM events WHERE conversation = c.id), 0) AS maxCur';
+  const listBaseAll = db.prepare(`SELECT ${listBaseCols} FROM conversations c`);
+  const listBaseOnly = db.prepare(`SELECT ${listBaseCols} FROM conversations c WHERE c.id IN (SELECT value FROM json_each(?))`);
+  const allPrefsStmt = db.prepare('SELECT key, value FROM prefs');
+  const listMetaStmt = db.prepare(`SELECT
+    COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) AND NOT (type = 'update' AND data LIKE '%"p9/ledger"%') ORDER BY cursor DESC LIMIT 1), ?2) AS used,
+    EXISTS (SELECT 1 FROM events WHERE conversation = ?1 AND type = 'user') AS sent,
+    NULLIF(MAX(COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND COALESCE(json_array_length(data, '$.held'), 0) = 0 ORDER BY cursor DESC LIMIT 1), 0),
+      COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type = 'held' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND data ->> '$.again' IS NULL ORDER BY cursor DESC LIMIT 1), 0)), 0) AS said,
+    (SELECT at FROM events WHERE conversation = ?1 AND type IN (${RAISE.map((t) => `'${t}'`).join(', ')}) AND (type <> 'error' OR (json_valid(data) AND data ->> '$.ends' = 1)) AND (type <> 'ask' OR (json_valid(data) AND data ->> '$.state' = 'open')) ORDER BY cursor DESC LIMIT 1) AS raised,
+    EXISTS (SELECT 1 FROM events WHERE conversation = ?1 AND type = 'renamed') AS named,
+    EXISTS (SELECT 1 FROM events a WHERE ${openAsk('?1')}) AS waiting`);
+  const turnAtStmt = db.prepare(`SELECT COALESCE(
+      (SELECT at FROM events WHERE conversation = ?1 AND type = 'user' AND cursor > e.n ORDER BY cursor LIMIT 1),
+      (SELECT at FROM events WHERE conversation = ?1 AND type = 'update' AND json_valid(data)
+          AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'agent_thought_chunk', 'tool_call')
+          AND cursor > COALESCE((SELECT cursor FROM events WHERE conversation = ?1 AND type = 'update' AND cursor > e.n AND json_valid(data)
+            AND data ->> '$.sessionUpdate' = 'usage_update' AND data ->> '$.cost' IS NOT NULL ORDER BY cursor DESC LIMIT 1), e.n)
+        ORDER BY cursor LIMIT 1)) AS turnAt
+    FROM (SELECT COALESCE((SELECT cursor FROM events WHERE conversation = ?1 AND (type IN ('turn-end', 'interrupted', 'exited', 'stopped', 'closed')
+      OR (type = 'error' AND json_valid(data) AND data ->> '$.ends')) ORDER BY cursor DESC LIMIT 1), 0) AS n) e`);
   // Search finds a chat by what was said in it (prompts and the agent's replies, every agent: the ledger holds them
   // all), not only by its title. A reply's chunks are joined before matching, so a word split across two chunks matches; a
   // reply ends at its prompt or at the end of a turn (an unprompted turn has no prompt), never joined to the one before.
@@ -492,7 +515,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     OR (type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
     AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%')) ORDER BY cursor`);
   const replyPieces = db.prepare(`SELECT cursor, json_extract(${valid}, '$.content.text') AS text FROM events WHERE conversation = ? AND cursor >= ? AND cursor < ?
-    AND type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk' AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%' ORDER BY cursor`);
+    AND type = 'update' AND instr(data, '"agent_message_chunk"') > 0 AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk' AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%' ORDER BY cursor`);
   const promptAt = db.prepare("SELECT data FROM events WHERE cursor = ? AND conversation = ? AND type = 'user'");
   const searchOpen = db.prepare('SELECT conversation AS id, lo, hi FROM search_sayings WHERE hi IS NULL');
   const searchHits = db.prepare('SELECT s.conversation AS id, s.lo, s.hi FROM search_text t JOIN search_sayings s ON s.id = t.rowid WHERE search_text MATCH ?');
@@ -550,7 +573,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // One catch-up at a time; every search after the first build waits for it (normally the few events since the last one).
   const indexing = () => {
     if (building) return building;
-    const run = (async () => {
+    let done = false, run;
+    run = (async () => {
       try {
         while (!indexFailed && indexPage()) {
           await new Promise((resolve) => setImmediate(resolve));
@@ -558,10 +582,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         }
         indexBuilt = true;
       } catch { indexFailed = true; }
+      finally { done = true; if (run && building === run) building = null; }
     })();
-    building = run; // run never rejects
-    run.finally(() => { if (building === run) building = null; });
-    return building;
+    if (!done) building = run; // run never rejects
+    return run;
   };
   // Kept current in the background: a few seconds after a prompt or a reply's end is written, so a search waits only
   // for the events of those few seconds, not for everything since the last search.
@@ -629,9 +653,18 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (indexable && indexBuilt && !indexFailed) {
       const all = indexed.map((w) => '"' + w.replaceAll('"', '""') + '"').join(' AND ');
       const candidates = [...searchOpen.all(), ...searchHits.all(all)].sort((x, y) => (y.hi ?? Infinity) - (x.hi ?? Infinity) || y.lo - x.lo);
-      let n = 0;
+      let n = 0, topCut = 0, cutAt = 0;
+      const refreshCut = () => {
+        if (hits.length <= HITS || hits.length === cutAt) return;
+        const cursors = hits.map((h) => h.cursor).sort((a, b) => b - a);
+        topCut = cursors[HITS - 1];
+        cutAt = hits.length;
+      };
       for (const { id, lo, hi } of candidates) {
         if (full(id)) { more ||= hi != null; continue; } // an open reply is listed whether it matches or not
+        // Once we already have more than HITS matches (so more is true) and this chat already has its newest snippet,
+        // any older candidate strictly below the HITS-th highest hit cursor cannot affect matches, hits, or more.
+        if (hits.length > HITS && found.has(id) && hi != null && hi < topCut) continue;
         if (lo === hi) {
           const row = promptAt.get(lo, id);
           let d = null;
@@ -642,6 +675,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const pieces = replyPieces.all(id, lo, hi ?? Number.MAX_SAFE_INTEGER).filter((p) => typeof p.text === 'string');
           if (pieces.length) check(id, pieces, 'agent', null);
         }
+        refreshCut();
         if (++n % 200 === 0) {
           if (Date.now() - start > cap) { partial = true; break; }
           await new Promise((resolve) => setImmediate(resolve));
@@ -2752,7 +2786,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const lane = api.backLane(id); // a deleted front chat's back lane goes with it, after this delete
       if (lane) Promise.resolve().then(() => projects.chats.delete(lane)).catch(() => {});
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id); // the back lane's own rows
-      gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id);
+      gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id); listMetaCache.delete(id);
       goals.delete(id); repoCleared.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
       try { dropTmp(id); } catch {} // #633: a folder left behind never fails the delete
@@ -2874,35 +2908,53 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // A chat an update kept (reattach): a bridge to finish its work on the old version, stopped at its first idle point (idle-stop.mjs).
     kept: (id) => !!live.get(id)?.kept,
     // only: just these chat IDs (a caller that needs a few chats skips every other chat's per-row reads).
-    list: (plans = new Map(), only = null) => db.prepare(`SELECT id, provider, title, state, created, folder, project, archived, parent, key,
-        COALESCE((SELECT at FROM events WHERE conversation = c.id AND type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) AND NOT (type = 'update' AND data LIKE '%"p9/ledger"%') ORDER BY cursor DESC LIMIT 1), created) AS used,
-        EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'user') AS sent,
-        NULLIF(MAX(COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND COALESCE(json_array_length(data, '$.held'), 0) = 0 ORDER BY cursor DESC LIMIT 1), 0),
-          COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'held' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND data ->> '$.again' IS NULL ORDER BY cursor DESC LIMIT 1), 0)), 0) AS said,
-        (SELECT at FROM events WHERE conversation = c.id AND type IN (${RAISE.map((t) => `'${t}'`).join(', ')}) AND (type <> 'error' OR (json_valid(data) AND data ->> '$.ends' = 1)) AND (type <> 'ask' OR (json_valid(data) AND data ->> '$.state' = 'open')) ORDER BY cursor DESC LIMIT 1) AS raised,
-        EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'renamed') AS named,
-        EXISTS (SELECT 1 FROM events a WHERE ${openAsk('c.id')}) AS waiting,
-        (SELECT COALESCE(
-            (SELECT at FROM events WHERE conversation = c.id AND type = 'user' AND cursor > e.n ORDER BY cursor LIMIT 1),
-            (SELECT at FROM events WHERE conversation = c.id AND type = 'update' AND json_valid(data)
-                AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'agent_thought_chunk', 'tool_call')
-                AND cursor > COALESCE((SELECT cursor FROM events WHERE conversation = c.id AND type = 'update' AND cursor > e.n AND json_valid(data)
-                  AND data ->> '$.sessionUpdate' = 'usage_update' AND data ->> '$.cost' IS NOT NULL ORDER BY cursor DESC LIMIT 1), e.n)
-              ORDER BY cursor LIMIT 1))
-          FROM (SELECT COALESCE((SELECT cursor FROM events WHERE conversation = c.id AND (type IN ('turn-end', 'interrupted', 'exited', 'stopped', 'closed')
-            OR (type = 'error' AND json_valid(data) AND data ->> '$.ends')) ORDER BY cursor DESC LIMIT 1), 0) AS n) e) AS turnAt
-      FROM conversations c ${only ? 'WHERE c.id IN (SELECT value FROM json_each(?))' : ''} ORDER BY used DESC, created DESC`).all(...(only ? [JSON.stringify([...only])] : []))
-      // named: the title stays over the agent's (the user's rename, or O172 a sprint chat's role name, as the title update above).
-      // unprompted (O253): a run nobody prompted is open (its state stays 'idle'), so a list row not loaded yet says Working.
-      // waiting: a question or approval not answered since the chat's last turn ended (the phone's own rule), so
-      // the phone's list says Needs you for a chat whose events it has not read.
-      // turnAt: when the open turn started, by the client's rule (chat-events.mjs, case 'update'): the first prompt after the
-      // last end (an error ends a turn only with ends, as the client's case 'error'; a retried 529 does not); with none, the
-      // first agent output after the later of the last end and the last costed usage_update (an unprompted run ends there).
-      // A prompt sent into a running unprompted run counts from the prompt, here and in the client. For a running chat only; /next's row counts from it before
-      // the chat is read, and after, when its prompt is past the page read. The costed-usage lookup reads only the open
-      // segment, so the list stays quick.
-      .map(({ key, ...c }) => { const profile = c.provider === 'claude' ? profileOf(c.id) : null, s = sprintOf(c.id), queue = queueOf(c.parent, key, s, plans); return { ...c, ...s, ...(queue && { queue }), archived: c.archived === 1, sent: c.sent === 1, named: c.named === 1 || !!key || sprintFiles.exists(c.id), waiting: c.waiting === 1, turnAt: c.state === 'turn' || unpromptedOn(c.id) ? c.turnAt : null, ...(unpromptedOn(c.id) && { unprompted: true }), ...(live.get(c.id)?.tasks?.size && { tasks: live.get(c.id).tasks.size, taskList: taskList(live.get(c.id)) }), preview: preview(c.id), askable: api.askable(c.id), ...(api.front(c.id) && { front: true }), ...(api.pinned(c.id) && { pinned: true }), ...(repoOf(c.id) !== null && { repo: repoOf(c.id) }), ...((pausedOf(c.id) || pausedOf(c.parent)) && { paused: true }), ...(closedOf(c.id) && { sprintClosed: true }), ...(profile && { profile }), goal: goalNow(c.id) }; }),
+    list: (plans = new Map(), only = null) => {
+      const base = only ? listBaseOnly.all(JSON.stringify([...only])) : listBaseAll.all();
+      const prefMap = new Map(allPrefsStmt.all().map((r) => [r.key, r.value]));
+      const rows = base.map(({ key, maxCur, ...c }) => {
+        let meta = listMetaCache.get(c.id);
+        if (!meta || meta.maxCur !== maxCur) {
+          const m = listMetaStmt.get(c.id, c.created);
+          meta = { maxCur, used: m.used, sent: m.sent === 1, said: m.said, raised: m.raised, named: m.named === 1, waiting: m.waiting === 1, preview: preview(c.id) };
+          listMetaCache.set(c.id, meta);
+        }
+        const rawProfile = c.provider === 'claude' ? prefMap.get('profile:' + c.id) : undefined;
+        let profile = null;
+        if (rawProfile !== undefined) {
+          try { const kept = JSON.parse(rawProfile); if (kept && typeof kept.id === 'string') profile = { id: kept.id, name: String(kept.name), model: String(kept.model), gone: !profiles.get(kept.id) }; } catch {}
+        }
+        let s = {};
+        const rawSprint = prefMap.get('sprint:' + c.id);
+        if (rawSprint !== undefined) { try { s = JSON.parse(rawSprint) || {}; } catch {} }
+        const queue = queueOf(c.parent, key, s, plans);
+        const unprompted = unpromptedOn(c.id);
+        const running = c.state === 'turn' || unprompted;
+        const turnAt = running ? (turnAtStmt.get(c.id)?.turnAt ?? null) : null;
+        const session = live.get(c.id);
+        const repo = prefMap.get('repo:' + c.id) ?? null;
+        const paused = prefMap.has('paused:' + c.id) || (c.parent && prefMap.has('paused:' + c.parent));
+        return {
+          ...c, ...s, ...(queue && { queue }),
+          used: meta.used, sent: meta.sent, said: meta.said, raised: meta.raised,
+          archived: c.archived === 1,
+          named: meta.named || !!key || sprintFiles.exists(c.id),
+          waiting: meta.waiting,
+          turnAt,
+          ...(unprompted && { unprompted: true }),
+          ...(session?.tasks?.size && { tasks: session.tasks.size, taskList: taskList(session) }),
+          preview: meta.preview,
+          askable: prefMap.get('askable:' + c.id) === 'on',
+          ...(prefMap.get('prime:' + c.id) === 'on' && { front: true }),
+          ...(prefMap.get('pinned:' + c.id) === 'on' && { pinned: true }),
+          ...(repo !== null && { repo }),
+          ...(paused && { paused: true }),
+          ...(prefMap.has('sprint-close:' + c.id) && { sprintClosed: true }),
+          ...(profile && { profile }),
+          goal: goalNow(c.id),
+        };
+      });
+      return rows.sort((a, b) => (b.used - a.used) || (b.created - a.created));
+    },
     // folder: where the agent starts, workspace-relative; checked like GET /files/list (threat model row 24).
     // project (N1): the project the user started it in; without a folder it starts in the project's work folder. A chat
     // with no project is a general chat, wherever it starts: its project is never taken from its folder.
