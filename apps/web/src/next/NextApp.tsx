@@ -354,8 +354,9 @@ const subscribeColours = (f: () => void) => (colourSubs.add(f), () => { colourSu
 let pathsSeen = 0
 const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
 function GitHubText({ text }: { text: string }) {
-  React.useSyncExternalStore(subscribeColours, repliesVersion)
-  return <span dangerouslySetInnerHTML={{ __html: pathAsk.links(esc(text), undefined, true) }} />
+  const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
+  const html = React.useMemo(() => pathAsk.links(esc(text), undefined, true), [text, v])
+  return <span dangerouslySetInnerHTML={{ __html: html }} />
 }
 function Markdown({ text, chat, github }: { text: string; chat?: string; github?: boolean }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
