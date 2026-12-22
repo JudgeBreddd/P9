@@ -54,7 +54,11 @@ jobs:
             miss "**Test:** add a test under \`$TEST_DIR\`, or a line \`No test: <why>\` in the description."
           fi
           DENY=$(grep -nE -- "$BODY_DENY" body.md | cut -c1-120 || true)
-          [ -z "$DENY" ] || miss "**Local paths:** the description names a path on your machine or a run id: \`$DENY\`"
+          [ -z "$DENY" ] || miss "**Description:** it says what changed and how it was tested; no path on your machine, run id or internal discussion: \`$DENY\`"
+          # The squash commit's message is built from the PR's commit messages, so they meet the same rule.
+          gh api "repos/$REPO/pulls/$PR/commits" --paginate --jq '.[].commit.message' > commits.txt
+          DENY=$(grep -nE -- "$BODY_DENY" commits.txt | cut -c1-120 || true)
+          [ -z "$DENY" ] || miss "**Commit messages:** reword the commit that says: \`$DENY\`"
           check_extra
 
           MARK='<!-- pr-ready -->'
