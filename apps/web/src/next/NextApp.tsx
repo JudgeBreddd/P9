@@ -108,7 +108,6 @@ import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs
 import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { askingChat } from "../phone-projects.mjs"
-import { linkReferences, referenceParts } from "./github-reference.mjs"
 import type { GithubAnswer } from "./github-reference-dialog"
 import { ProjectPage } from "./project-page"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf } from "../helpers.mjs"
@@ -354,7 +353,7 @@ onCodeColours(redrawReplies)
 const subscribeColours = (f: () => void) => (colourSubs.add(f), () => { colourSubs.delete(f) })
 let pathsSeen = 0
 const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
-function Markdown({ text, chat, github }: { text: string; chat?: string; github?: boolean }) {
+function Markdown({ text, chat, linkReferences }: { text: string; chat?: string; linkReferences?: (html: string) => string }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
   // a found path only re-marks links; the parse waits for a new text or a late code colour.
   const colours = v.slice(0, v.lastIndexOf("/"))
@@ -363,8 +362,8 @@ function Markdown({ text, chat, github }: { text: string; chat?: string; github?
   const parts = React.useMemo(() => parsed.map((p: any) => {
     if (p.html === undefined) return p
     const html = pathAsk.links(p.html, chat)
-    return { html: github ? linkReferences(html) : html }
-  }), [parsed, chat, v, github])
+    return { html: linkReferences ? linkReferences(html) : html }
+  }), [parsed, chat, v, linkReferences])
   return (
     <div data-part data-md>
       {parts.map((p: any, i: number) => p.html === undefined
@@ -1270,6 +1269,11 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   }, [drafts, keepDrafts])
   const [githubRef, setGithubRef] = React.useState<{ chat: string; number: number; repo: string } | null>(null)
   const githubRepo = (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === activeChat?.projectId)?.github?.repo
+  const [referenceLinks, setReferenceLinks] = React.useState<typeof import("./github-reference.mjs")>()
+  React.useEffect(() => {
+    if (githubRepo && !isPhone && !referenceLinks) void import("./github-reference.mjs").then(setReferenceLinks, () => {})
+  }, [githubRepo, isPhone, referenceLinks])
+  React.useEffect(() => setGithubRef(null), [activeId, githubRepo])
   const showGithub = (number: number) => {
     if (activeChat && githubRepo && !isPhone) setGithubRef({ chat: activeChat.id, number, repo: githubRepo })
   }
@@ -3347,8 +3351,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                           const edit = msg.held && activeChat && (store as HeldEdits).heldEdit?.(msg.held.id)
                           return edit && msg.held && activeChat
                             ? <HeldEdit key={edit.was} store={store as HeldEdits} chat={activeChat.id} held={msg.held.id} edit={edit} />
-                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}>{githubRepo && !isPhone
-                              ? referenceParts(msg.text ?? "").map((part, i) => typeof part === "number"
+                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}>{githubRepo && !isPhone && referenceLinks
+                              ? referenceLinks.referenceParts(msg.text ?? "").map((part, i) => typeof part === "number"
                                 ? <Button key={i} type="button" variant="link" className="h-auto p-0 align-baseline font-normal underline" onClick={() => showGithub(part)}>#{part}</Button>
                                 : part)
                               : msg.text}</div>
@@ -3388,8 +3392,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                     </div>
                     <div data-reply={msg.ask ? undefined : msg.id} data-cur={msg.cur} className={cn("text-sm leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
                       <div onClick={replyGithub}>{msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? chip(p.artifact, k)
-                        : <Markdown key={k} text={p.text} chat={activeChat?.id} github={!!githubRepo && !isPhone} />))
-                        : <Markdown text={msg.text ?? ""} chat={activeChat?.id} github={!!githubRepo && !isPhone} />}</div>
+                        : <Markdown key={k} text={p.text} chat={activeChat?.id} linkReferences={githubRepo && !isPhone ? referenceLinks?.linkReferences : undefined} />))
+                        : <Markdown text={msg.text ?? ""} chat={activeChat?.id} linkReferences={githubRepo && !isPhone ? referenceLinks?.linkReferences : undefined} />}</div>
                     </div>
                     {pictures(msg.images, `Picture from ${msg.author ?? "the agent"}`)}
                     {msg.ask && (
