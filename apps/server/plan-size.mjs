@@ -14,12 +14,12 @@ import { CATALOG } from './agents.mjs';
 const DAY = 86_400_000, SPAN = 21 * DAY, MIN_POINTS = 3, MIN_DAYS = 3, EVERY = 10 * 60_000;
 const UNITS = 'coalesce(input_tokens,0) + 5 * coalesce(output_tokens,0) + 0.1 * coalesce(cached_read_tokens,0) + 2 * coalesce(cached_write_tokens,0)';
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-const open = (file) => { try { const db = new DatabaseSync(file, { readOnly: true }); db.exec('PRAGMA busy_timeout = 1000'); return db; } catch { return null; } };
+const readDb = (file) => { try { const db = new DatabaseSync(file, { readOnly: true }); db.exec('PRAGMA busy_timeout = 1000'); return db; } catch { return null; } };
 const poolOf = (id) => CATALOG.find((a) => a.id === id)?.usage.pool ?? id;
 
 // { <provider>: { unitsPerPercent, days } | null } for every provider with 7-day readings; {} when either file cannot be read.
 export function measurePlanSizes({ limitsFile, turnsFile, now = Date.now() }) {
-  const limits = open(limitsFile), turns = open(turnsFile);
+  const limits = readDb(limitsFile), turns = readDb(turnsFile);
   try {
     if (!limits || !turns) return {};
     const since = now - SPAN, out = {};
