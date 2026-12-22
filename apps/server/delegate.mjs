@@ -67,7 +67,7 @@ export const DELEGATE_TOOLS = (input) => {
     ledger: 'Do not record a choice that was the user\'s to make (money, merges, sudo, logins, hardware, deleting).',
   };
   return [
-    ['open_chat', 'Start a worker: a new chat in your project that begins work on text. Left out, provider is yours and model and effort are what the user set for new chats (Settings > New chats start in), else yours. Any provider P9 runs may be named (list_providers), a profile as profile:<id>; one signed out or at 0% of its plan left is refused (provider-refused, with the reason), never swapped. Pick it by room left (plan_usage) and the task\'s size: a quick task can run on a plan with little left, a long one needs a plan with much more. mode and folder are yours. At most ' + MAX_CHILDREN + ' of your workers run at once. mode may be narrower '
+    ['open_chat', 'Start a worker: a new chat in your project that begins work on text. Left out, provider is yours and model and effort are what the user set for new chats (Settings > New chats start in), else yours. Any provider P9 runs may be named (list_providers), a profile as profile:<id>; one signed out or at 0% of its plan left is refused (provider-refused, with the reason), never swapped. Pick it by work left (plan_usage workLeft; plans differ in size, so a lower % left can hold more; by % left where a size is not known) and the task\'s size: a quick task can run on a plan with little left, a long one needs a plan with much more. mode and folder are yours. At most ' + MAX_CHILDREN + ' of your workers run at once. mode may be narrower '
       + 'than yours, never wider. The same key from you returns the chat it made before instead of a second one. The user is asked first, except in Unrestricted mode. '
       + 'rules replaces your sprint rules (see set_rules). Returns the chat\'s ID, the folder it works in and your sprint\'s folder: sprint.md there is your plan to fill in, rules.md your sprint rules, '
       + 'roles/<key>.instructions.md what a worker gets at its start and roles/<key>.rules.md what it gets with your rules; notes/<key>.md (notes/<chat ID>.md without a key) is the worker\'s own. Follow it with wait_chat.',
@@ -148,7 +148,9 @@ export const DELEGATE_TOOLS = (input) => {
       + 'A profile takes Claude\'s efforts. open_chat may start any of them; plan_usage says how much room each has left.', input({})],
     ['plan_usage', 'Every provider\'s plan use, from the same source as the user\'s Usage page: providers has one key per provider P9 runs, null when nothing is recorded or it is signed out (signedOut lists those). '
       + 'Each reading has its windows (fiveHour, sevenDay, and models: a week window per model family when the plan has them), each with usedPercent, resetsAt (ms), windowMins, pace (ahead: used faster than the window passes; on; headroom: used slower; null with no reset ahead) and projected (% used at the reset at the rate since a reading of the same window 35-90 min old and no higher, else at the average since the window began; null with no reset ahead, under 35 min of the window gone, or a stale reading), '
-      + 'asOf and ageMs (how old the reading is), stale (older than that provider\'s limit) pool (the plan it counts against: two providers with one pool share one allowance) and sharedWith (the other providers on that pool, with or without a reading).', input({})],
+      + 'asOf and ageMs (how old the reading is), stale (older than that provider\'s limit) pool (the plan it counts against: two providers with one pool share one allowance) and sharedWith (the other providers on that pool, with or without a reading). '
+      + 'size is how much work 1% of that plan\'s week holds, learned from this P9\'s own turns: { unitsPerPercent (units: input tokens + 5 x output + 0.1 x cache read + 2 x cache write), days (how many days it was measured on) }, or null while it is not known yet (under 3 days of use here). '
+      + 'workLeft is the week\'s % left times unitsPerPercent (null with no size or a stale reading): plans differ in size, so a plan with a lower % left can hold more work. Providers on one pool share one workLeft, never to be added up. The 5-hour window still caps a burst.', input({})],
     ['ask_chat', 'Ask a chat beside you in your project one question and get its answer: for when it already knows something you would have to work out again. Only a chat the user opened to questions '
       + '(list_chats: askable), never your parent or a chat you started (use send_chat for those). It answers after whatever it is doing, in a read-only turn of its own: it can look, it cannot edit, run or '
       + 'ask another chat, so give it everything it needs in text. One question at a time. Returns answered: true with reply, or answered: false while it is still busy: call ask_chat again with no '
@@ -1983,7 +1985,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     rename_chat: (args, caller) => renameChat(caller, args),
     list_chats: (args, caller) => listChats(caller),
     list_providers: () => listProviders(),
-    plan_usage: async () => usageReport(usage ? (await usage())?.limits : null),
+    plan_usage: async () => { const now = usage ? await usage() : null; return usageReport(now?.limits ?? null, Date.now(), now?.planSizes); },
     set_rules: (args, caller) => setRules(caller, args),
     answer_chat: (args, caller, signal) => answerChat(caller, args, signal),
     ask_chat: (args, caller, signal) => askChat(caller, args, signal),

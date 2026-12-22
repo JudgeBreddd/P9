@@ -155,9 +155,13 @@ export const paceState = (w, now = Date.now()) => paceOf(w, 0, now)?.state ?? nu
 
 // USE-1: the plan_usage tool's answer from /usage's limits: one key per catalog agent (null when nothing is recorded or it
 // is signed out), each window with its pace, and ageMs, how old the reading is. Numbers and P9's own words only.
-export function usageReport(limits, now = Date.now()) {
+// sizes (plan-size.mjs): each provider's learned size; a reading gets size ({ unitsPerPercent, days } or null: not known yet)
+// and workLeft (its 7-day % left times unitsPerPercent; null with no size, no 7-day window or a stale reading).
+export function usageReport(limits, now = Date.now(), sizes = {}) {
+  const sized = (id, r) => { const size = sizes?.[id] ?? null, week = r.sevenDay?.usedPercent;
+    return { size, workLeft: size && !r.stale && Number.isFinite(week) ? Math.round(Math.max(0, 100 - week) * size.unitsPerPercent) : null }; };
   const paced = (w) => w && typeof w === 'object' && Number.isFinite(w.usedPercent) ? { ...w, pace: paceState(w, now) } : w;
   const { signedOut = [], ...agents } = limits ?? {};
   return { providers: Object.fromEntries(Object.entries(agents).map(([id, r]) => [id, r && { ...Object.fromEntries(Object.entries(r)
-    .map(([k, v]) => [k, Array.isArray(v) ? v.map(paced) : paced(v)])), ageMs: Math.max(0, now - r.asOf) }])), signedOut };
+    .map(([k, v]) => [k, Array.isArray(v) ? v.map(paced) : paced(v)])), ageMs: Math.max(0, now - r.asOf), ...sized(id, r) }])), signedOut };
 }
