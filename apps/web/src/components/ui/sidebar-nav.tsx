@@ -28,7 +28,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 
 export type SidebarThread = {
   id: string
@@ -154,17 +154,20 @@ function ThreadCard({
     </div>
   )
   if (!thread.peek) return row
-  // A hover card (the loaded Popover, opened by hover): only a mouse resting on the row opens it,
-  // beside the sidebar; a click or tap selects the chat as before, and never pins the card open. The row stays a
-  // plain box (no button role, not a tab stop): its own chat button and More button are what a keyboard or reader uses.
+  // A hover card on Base UI's Tooltip (already loaded; it adds no role or tab stop to the row): a mouse resting on the
+  // row opens it beside the sidebar. A press anywhere on the row (select, the More menu, the start of a drag) cancels a
+  // pending open and closes an open card, so it never pins open, never pops up beside a menu, and never covers a drop.
   return (
-    <Popover onOpenChange={(open, d) => { if (open && d.reason !== "trigger-hover") d.cancel() }}>
-      <PopoverTrigger openOnHover delay={500} closeDelay={100} nativeButton={false} render={row}
-        role={undefined} tabIndex={undefined} aria-haspopup={undefined} aria-expanded={undefined} aria-controls={undefined} />
-      <PopoverContent data-slot="thread-peek" side="right" align="start" sideOffset={8} initialFocus={false} finalFocus={false}>
-        {thread.peek()}
-      </PopoverContent>
-    </Popover>
+    <TooltipPrimitive.Root>
+      <TooltipPrimitive.Trigger delay={500} closeDelay={100} render={row} />
+      <TooltipPrimitive.Portal>
+        <TooltipPrimitive.Positioner side="right" align="start" sideOffset={8} className="isolate z-50">
+          <TooltipPrimitive.Popup data-slot="thread-peek" className="z-50 flex w-72 flex-col rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden">
+            {thread.peek()}
+          </TooltipPrimitive.Popup>
+        </TooltipPrimitive.Positioner>
+      </TooltipPrimitive.Portal>
+    </TooltipPrimitive.Root>
   )
 }
 

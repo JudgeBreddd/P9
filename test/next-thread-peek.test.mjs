@@ -1,5 +1,6 @@
 // A sidebar row's hover card on a real daemon: a mouse resting on a chat's row opens a card beside it with the full title,
-// its project, agent and status; leaving the row closes it, and a click still opens the chat.
+// its project, agent and status; leaving the row closes it, a click still opens the chat, and a press on its More
+// button or a drag of the row never brings the card up.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -52,5 +53,24 @@ test('a sidebar row\'s hover card shows the full title, project, agent and statu
   await card.waitFor({ state: 'detached', timeout: 5000 });
   await row.click();
   await page.waitForFunction((id) => document.querySelector('[data-slot="thread-scroll"]')?.dataset.threadChat === id, id, { timeout: 10000 });
+
+  // A press before the card shows cancels it: the More menu opens alone, and the card never comes up beside it.
+  await row.hover();
+  await page.waitForTimeout(100);
+  await page.getByRole('button', { name: 'More for ' + title, exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Archive' }).waitFor({ timeout: 5000 });
+  await page.waitForTimeout(900);
+  assert.equal(await card.count(), 0, 'no hover card beside the open menu');
+  await page.keyboard.press('Escape');
+
+  // A drag of the row toward the chat pane, held past the card's delay, never opens it (it would cover the drop).
+  const box = await row.boundingBox();
+  await page.mouse.move(box.x + 40, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 200, box.y + box.height / 2, { steps: 5 });
+  await page.mouse.move(700, 400, { steps: 10 });
+  await page.waitForTimeout(900);
+  assert.equal(await card.count(), 0, 'no hover card during a drag');
+  await page.mouse.up();
   assert.deepEqual(errors, []);
 });

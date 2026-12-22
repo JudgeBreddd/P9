@@ -20,7 +20,7 @@ export function ThreadPeek({ c }: { c: Peek }) {
     ["Project", c.projectName],
     ...(c.branch ? [["Branch", c.branch] as [string, string]] : []),
     ["Agent", c.model ? `${c.agent} · ${c.model}` : c.agent],
-    ["Status", `${STATE[c.state]}${c.asks ? ` · ${c.asks === 1 ? "1 Ask" : `${c.asks} Asks`} open` : ""}${c.updated ? ` · ${c.updated === "now" ? "active now" : `last active ${c.updated} ago`}` : ""}`],
+    ["Status", `${STATE[c.state]}${c.asks ? ` · ${c.asks === 1 ? "1 Ask" : `${c.asks} Asks`} open` : ""}${c.updated ? ` · ${c.updated === "now" ? "active now" : /^\d+[mhd]$/.test(c.updated) ? `last active ${c.updated} ago` : `last active ${c.updated}`}` : ""}`],
     ...(c.goal ? [["Goal", `${c.goal.title} (${done} of ${c.goal.steps.length} done)`] as [string, string]] : []),
     ...(c.pr ? [["PR", `#${c.pr.number}${c.pr.draft ? " (draft)" : ""} ${c.pr.title}`] as [string, string]] : []),
   ]
