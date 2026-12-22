@@ -19,7 +19,9 @@ test('O265: Set again sends a stored active goal back once after a restart; a st
   const goal = (action) => call(instance, `/chat/${kid}/goal`, 'POST', { action });
   const agentSaid = (objective, from) => until(instance, (e) => e.conversation === kid && e.type === 'update' && e.data?._meta?.jetbrains?.air
     && Object.hasOwn(e.data._meta.jetbrains.air, 'goal') && (objective === null ? e.data._meta.jetbrains.air.goal === null : e.data._meta.jetbrains.air.goal?.objective === objective), from);
-  const again = async (name) => { instance.child.kill('SIGTERM'); await once(instance.child, 'exit'); instance = await restart(t, instance, name); };
+  // The chat is stopped first: a restart sets a goal its running agent held again on its own (restart-come-back.test.mjs),
+  // so this covers the line's own Set again, for a chat the restart did not start.
+  const again = async (name) => { await call(instance, `/chat/${kid}/stop`, 'POST', {}); instance.child.kill('SIGTERM'); await once(instance.child, 'exit'); instance = await restart(t, instance, name); };
   // Nothing stored: nothing to set again.
   assert.equal((await goal('set')).status, 409, 'a chat with no goal set one');
   assert.equal((await goal('bogus')).status, 400);

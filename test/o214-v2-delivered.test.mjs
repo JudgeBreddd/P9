@@ -78,6 +78,8 @@ test('O214 v2 (Codex): after that restart, a next turn that fails (signed out) d
   const { instance, s } = await sprint(t, 'test/fake-acp-v2-agent.mjs', 'codex', ['lead'], 'slow');
   assert.equal((await call(instance, `/sprints/${s.sprint}/start`, 'POST', {})).status, 200);
   const second = await crash(t, instance, s.sprint);
+  // The first message arrived, so P9 starts the lead again on its own: the next turn is the user's after that one ends.
+  await until(second, s.sprint, (e) => e.type === 'turn-end');
   await call(second, `/chat/${s.sprint}/prompt`, 'POST', { text: 'fail' });
   await until(second, s.sprint, (e) => e.type === 'error');
   const again = await call(second, `/sprints/${s.sprint}/start`, 'POST', {});

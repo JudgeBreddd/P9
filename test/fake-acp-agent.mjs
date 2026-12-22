@@ -508,6 +508,8 @@ const connection = acp.connectAgent(stream, {
     // 'goal-pad <json>' sends the goal with 70 KB of other _meta, so the update is over P9's stored-event size.
     // O265: '/goal <objective>' and '/goal clear' alone in the prompt, as claude-agent-acp's goalUpdateFromPrompt reads them.
     const goalReply = await goalSays(sessionId, firstText(params.prompt));
+    // '/goal slow': a goal run is one long turn, so it waits for a cancel as "slow" does.
+    if (goalReply && firstText(params.prompt) === '/goal slow') { cancelled.delete(sessionId); await say(goalReply); while (!cancelled.has(sessionId)) await new Promise((resolve) => setTimeout(resolve, 20)); return { stopReason: 'cancelled' }; }
     if (goalReply) { await say(goalReply); return { stopReason: 'end_turn' }; }
     if (text.startsWith('goal ') || text.startsWith('goal-raw ') || text.startsWith('goal-pad ')) {
       const raw = text.startsWith('goal-raw '), pad = text.startsWith('goal-pad '), value = JSON.parse(text.slice(text.indexOf(' ') + 1));

@@ -1935,8 +1935,8 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     return chat.ledger(caller);
   }
 
-  // A restart (SECURITY.md § Delegate): the chat at the top of each sprint that had a chat cut mid-turn gets one line and
-  // so one turn. P9 resends nothing; a sprint that was idle is not touched; none on the third start in 10 minutes.
+  // A restart (SECURITY.md § Delegate): a chat cut mid-turn starts again on its own (chat.mjs comeBack). The chat at the
+  // top of each sprint that had one cut and not started again gets one line and so one turn; none on the third start in 10 minutes.
   chat.restarted().then(({ chats, storm }) => {
     const all = new Map(chat.family().map((c) => [c.id, c])), tops = new Map();
     const top = (c) => { for (let i = 0; i < 10 && c.parent && all.has(c.parent); i += 1) c = all.get(c.parent); return c; };
@@ -1948,7 +1948,8 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     if (!storm) for (const c of chat.family()) if (inSprint(c.id)) carry(c.id, { type: 'start' }).catch(() => {}); // O193
     if (!storm) for (const [id, titles] of tops) {
       if (shelved(id)) continue; // an archived chat is started by nothing, P9's own lines included
-      chat.prompt(id, { text: `[p9] P9 restarted. Interrupted mid-turn: ${titles.slice(0, 20).join(', ').slice(0, 1000)}. Not resent.` }, undefined, 'p9').catch(() => {});
+      if (chat.projects?.started?.(id) && !chat.delivered(id)) continue; // a sprint lead's first message may not have arrived: Start sends it again, and a line here would count it delivered
+      chat.prompt(id, { text: `[p9] P9 restarted. Interrupted mid-turn and not started again: ${titles.slice(0, 20).join(', ').slice(0, 1000)}.` }, undefined, 'p9').catch(() => {});
     }
   }).catch(() => {});
 

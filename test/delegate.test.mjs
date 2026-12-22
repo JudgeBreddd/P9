@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { once } from 'node:events';
-import { daemon, restart } from './helpers.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { daemon, restart, ledgerPath } from './helpers.mjs';
 import { DELEGATE_TOOLS, createDelegate } from '../apps/server/delegate.mjs';
 // The shared setup (a daemon on the stand-in agent, routes, events, an MCP client per chat): delegate-helpers.mjs.
 import { fake, boot, start, call, pause, until, events, agent, connect, rows } from './delegate-helpers.mjs';
@@ -983,7 +984,7 @@ test('Delegate: sprint rules ride with every message a parent\'s agent sends its
   console.log('PASS Delegate sprint rules: default on the first message, set_rules on the next and on a steer, none on the user\'s, none when empty; list_chats context ' + JSON.stringify(row.context) + ', model ' + row.model + ', spent ' + JSON.stringify(spent));
 });
 
-test('Delegate: after a restart the top chat of a sprint that was cut mid-turn gets one line and one turn; an idle sprint is not started; the third start in 10 minutes wakes nothing', { timeout: 240000 }, async (t) => {
+test('Delegate: after a restart a worker cut mid-turn starts again on its own and its lead is not woken; one cut again during that start is not, and its lead is told; the third start in 10 minutes starts nothing', { timeout: 300000 }, async (t) => {
   let instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const busy = await agent(t, instance), idle = await agent(t, instance);
@@ -991,28 +992,59 @@ test('Delegate: after a restart the top chat of a sprint that was cut mid-turn g
   const rested = await idle.tool('open_chat', { text: 'hello', title: 'Idle kid' });
   await idle.done(rested.chat);
   await until(instance, (event) => event.conversation === kid.chat && event.type === 'user');
-  const again = async (signal, name) => { instance.child.kill(signal); await once(instance.child, 'exit'); instance = await restart(t, instance, name); };
-  const started = async (id, from) => (await events(instance, id)).filter((e) => e.cursor > from && e.type === 'connected').length;
-  let mark = (await call(instance, '/chat/events?after=0')).body.cursor;
-  // An ordinary stop and start (SIGTERM), the way an update restarts P9.
-  await again('SIGTERM', 'state-2');
-  const line = '[p9] P9 restarted. Interrupted mid-turn: Busy kid. Not resent.';
-  const woke = async (id) => (await notices(instance, id)).filter((text) => text.startsWith('[p9] P9 restarted'));
-  await until(instance, (event) => event.conversation === busy.conversation && event.data?.content?.text === 'echo:' + line, mark);
+  // starts: how many other starts the ledger counts in the last 10 minutes when the next one comes (3 in all: nothing starts).
+  const again = async (signal, name, starts) => {
+    instance.child.kill(signal); await once(instance.child, 'exit');
+    const db = new DatabaseSync(ledgerPath(instance));
+    db.prepare("INSERT INTO prefs (key, value) VALUES ('starts', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(Array(starts).fill(Date.now())));
+    db.close();
+    instance = await restart(t, instance, name);
+  };
+  const started = async (id, from) => (await events(instance, id)).filter((e) => e.cursor > from && ['connected', 'resumed'].includes(e.type)).length;
+  const now = async () => (await call(instance, '/chat/events?after=0')).body.cursor;
+  const woke = async (id) => (await notices(instance, id)).filter((text) => text.startsWith('[p9] P9 restarted. Interrupted'));
+  const ended = (id, from) => until(instance, (e) => e.conversation === id && e.type === 'turn-end', from);
+  let mark = await now();
+  // An ordinary stop and start (SIGTERM), the way an update with no holders restarts P9: the worker goes on by itself.
+  await again('SIGTERM', 'state-2', 0);
+  await ended(kid.chat, mark);
+  assert.ok((await notices(instance, kid.chat)).at(-1)?.endsWith('[p9] P9 restarted while you were at work. Go on where you left off.'), 'the worker was not asked to go on');
   await pause(1500);
-  assert.deepEqual(await woke(busy.conversation), [line]);
-  assert.deepEqual(await woke(idle.conversation), [], 'an idle sprint was told');
-  assert.deepEqual([await started(kid.chat, mark), await started(idle.conversation, mark), await started(rested.chat, mark)], [0, 0, 0], 'a chat other than the top one was started');
-  // Third start inside 10 minutes, this time killed outright with the worker mid-turn again: nothing is woken.
+  assert.deepEqual([await woke(busy.conversation), await woke(idle.conversation)], [[], []], 'a lead was woken');
+  assert.deepEqual([await started(kid.chat, mark), await started(idle.conversation, mark), await started(rested.chat, mark), await started(busy.conversation, mark)], [1, 0, 0, 0], 'only the cut worker starts');
+  // Its goal run (one long turn) is cut by a restart, started again with its goal, and cut again during that: not started a
+  // third time, and its lead gets one line naming it.
+  mark = await now();
+  await call(instance, `/chat/${kid.chat}/prompt`, 'POST', { text: 'goal {"objective":"slow","status":"active"}' });
+  await ended(kid.chat, mark);
+  mark = await now();
   await call(instance, `/chat/${kid.chat}/prompt`, 'POST', { text: 'slow' });
-  await until(instance, (event) => event.conversation === kid.chat && event.type === 'user', mark);
-  mark = (await call(instance, '/chat/events?after=0')).body.cursor;
-  await again('SIGKILL', 'state-3');
+  await until(instance, (e) => e.conversation === kid.chat && e.data?.content?.text === 'working', mark);
+  mark = await now();
+  await again('SIGTERM', 'state-3', 0);
+  await until(instance, (e) => e.conversation === kid.chat && e.data?.content?.text === 'goal sent', mark);
+  // The lead is mid-turn too: it comes back on its own, and the line naming the worker still reaches it.
+  mark = await now();
+  await call(instance, `/chat/${busy.conversation}/prompt`, 'POST', { text: 'slow' });
+  await until(instance, (e) => e.conversation === busy.conversation && e.data?.content?.text === 'working', mark);
+  mark = await now();
+  await again('SIGKILL', 'state-4', 0);
+  const line = '[p9] P9 restarted. Interrupted mid-turn and not started again: Busy kid.';
+  for (let i = 0; i < 100 && !(await woke(busy.conversation)).includes(line); i += 1) await pause(200);
+  assert.deepEqual(await woke(busy.conversation), [line], 'a lead that came back was not told of its worker');
+  assert.equal(await started(kid.chat, mark), 0, 'a worker cut again during its start after a restart was started again');
+  // The third start inside 10 minutes, killed outright with the worker mid-turn again: nothing starts, nobody is told.
+  mark = await now();
+  await call(instance, `/chat/${kid.chat}/prompt`, 'POST', { text: 'slow' });
+  await until(instance, (e) => e.conversation === kid.chat && e.data?.content?.text === 'working', mark);
+  mark = await now();
+  await again('SIGKILL', 'state-5', 2);
   await call(instance, '/chat'); // answers once the start-up sweep is done
   await pause(3000);
   assert.equal((await events(instance, kid.chat)).filter((e) => e.cursor > mark && e.type === 'interrupted' && e.data.reason === 'daemon-restart').length, 1, 'the kill was not seen as a restart mid-turn');
+  assert.equal(await started(kid.chat, mark), 0, 'the third start in 10 minutes started the worker');
   assert.deepEqual(await woke(busy.conversation), [line], 'the third start in 10 minutes woke the sprint');
-  console.log('PASS Delegate restart wake: one line to the working sprint\'s top chat after a SIGTERM restart, no chat of the idle sprint started, none on the third start');
+  console.log('PASS Delegate restart: the cut worker went on by itself with no lead woken, one cut again was not started and its lead told once, nothing on the third start');
 });
 
 // daemon-5: a note waiting for a chat's next prompt survives a P9 restart, keeps its sender, and goes once.

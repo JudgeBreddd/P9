@@ -214,6 +214,7 @@
   "remote-speed.test.mjs": 49,
   "remote.test.mjs": 509,
   "rename-wins.test.mjs": 4,
+  "restart-come-back.test.mjs": 12,
   "retention.test.mjs": 4,
   "rollback.test.mjs": 1,
   "save-faults.test.mjs": 6,
