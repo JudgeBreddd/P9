@@ -14,11 +14,11 @@ import path from 'node:path';
 import net from 'node:net';
 import { chromium, _electron } from '@playwright/test';
 import { daemon, remoteDaemon, http, authenticated, root, passkeyDevice, enrollDevice } from './helpers.mjs';
-import { newer } from '../apps/server/update.mjs';
+import { failureWords, newer, newestRelease, releasesAsk, triedBefore } from '../apps/server/update.mjs';
 import { unitOf } from '../apps/server/windows.mjs';
 import { PIECE } from '../apps/server/pieces.mjs';
 import { daemonRequest } from '../scripts/teh.mjs';
-import { updateServer, updateAsker, slimOnce, names, failureWords } from '../apps/desktop/server-update.mjs';
+import { updateServer, updateAsker, slimOnce, names } from '../apps/desktop/server-update.mjs';
 import { rebuildStandIns } from '../apps/server/server.mjs';
 
 const skip = process.platform === 'win32' ? 'a server update is Linux only (systemd, a source checkout)' : false;
@@ -97,10 +97,110 @@ test('update: semver order, a pre-release below its release', () => {
   assert.ok(!newer('0.1.6', '0.1.6') && !newer('0.1.5', '0.1.6') && !newer('0.1.6-rc.1', '0.1.6') && !newer('x', '0.1.6') && !newer('0.1.7', 'x'));
 });
 
+test('update from the phone and p9 doctor: the newest release for the server\'s own kind, never a draft; a failed try is not tried again', () => {
+  // A stable server asks GitHub's latest stable release (the list's first page is mostly nightlies); a beta reads the list.
+  assert.equal(releasesAsk('https://x/releases', '0.1.9'), 'https://x/releases/latest');
+  assert.equal(releasesAsk('https://x/releases', '0.2.0-beta.1'), 'https://x/releases?per_page=100');
+  assert.equal(newestRelease({ tag_name: 'v0.1.10', prerelease: false }, '0.1.9'), '0.1.10', '/latest answers one release');
+  const list = [{ tag_name: 'v0.3.0', draft: true }, { tag_name: 'v0.2.0-beta.3', prerelease: true }, { tag_name: 'v0.1.10' }, { tag_name: 'v0.1.9' }, { tag_name: 'nightly' }, null];
+  assert.equal(newestRelease(list, '0.1.9'), '0.1.10', 'a stable server: stable releases only');
+  assert.equal(newestRelease(list, '0.2.0-beta.1'), '0.2.0-beta.3', 'a beta server: betas and releases');
+  assert.equal(newestRelease([{ tag_name: 'v0.1.11' }, { tag_name: 'v0.1.12-beta.1', prerelease: true }], '0.1.12-beta.0'), '0.1.12-beta.1');
+  assert.equal(newestRelease({ message: 'API rate limit exceeded' }, '0.1.9'), null);
+  assert.deepEqual(triedBefore({ result: { version: '0.1.10', ok: false, reason: 'start-failed', rolledBack: true, steps: [] } }, '0.1.10'),
+    { phase: 'rolled-back', reason: 'start-failed', rolledBack: true, steps: [] });
+  assert.deepEqual(triedBefore({ job: { phase: 'failed', version: '0.1.10', error: 'build-failed', logTail: 'x' } }, '0.1.10'), { phase: 'failed', error: 'build-failed', log: 'x' });
+  for (const error of ['incomplete', 'download-failed']) assert.equal(triedBefore({ job: { phase: 'failed', version: '0.1.10', error } }, '0.1.10'), null, error + ' tries again');
+  assert.equal(triedBefore({ result: { version: '0.1.10', ok: false } }, '0.1.11'), null, 'a newer version tries again');
+  assert.equal(triedBefore({ result: { version: '0.1.10', ok: true } }, '0.1.10'), null);
+});
+
+// A stand-in GitHub: the release list at /releases and each tag's source archive at /archive/v<version>.tar.gz.
+async function github(t, releases, archives) {
+  const asked = [];
+  const site = http2.createServer((req, res) => {
+    asked.push(req.url);
+    // GitHub's list (one page of 100) and its latest stable release (404 when there is none).
+    if (req.url.startsWith('/releases')) {
+      if (typeof releases === 'number') return res.writeHead(releases).end();
+      if (req.url === '/releases/latest') { const one = releases.find((r) => !r.draft && !r.prerelease); return one ? res.end(JSON.stringify(one)) : res.writeHead(404).end(); }
+      return res.end(JSON.stringify(releases.slice(0, 100)));
+    }
+    const file = archives[req.url.replace(/^\/archive\/v|\.tar\.gz$/g, '')];
+    file ? res.end(file.data) : res.writeHead(404).end();
+  });
+  await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve));
+  t.after(() => site.close());
+  const base = 'http://127.0.0.1:' + site.address().port;
+  return { asked, args: ['--update-releases', base + '/releases', '--update-archive', base + '/archive/'] };
+}
+
+test('update from the phone: GET /update names the newest release; POST takes no version, needs CSRF and runs /update/fetch\'s path', { skip, timeout: 90000 }, async (t) => {
+  // The pre-release is the newest; only a server on a pre-release takes it.
+  const PRE = bump(NEXT) + '-beta.1', expected = /-/.test(VERSION) ? PRE : NEXT;
+  const site = await github(t, [{ tag_name: 'v' + PRE, prerelease: true }, { tag_name: 'v' + NEXT }, { tag_name: 'v9.9.9', draft: true }],
+    { [NEXT]: await archive(NEXT), [PRE]: await archive(PRE) });
+  const instance = await server(t, { remote: true, args: site.args });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const session = await enrollDevice(instance, await passkeyDevice(browser, instance, 'phone'));
+  const phone = (method, body, headers = {}) => instance.remote('/update', { method, session, body, headers: { 'x-p9-op': randomUUID(), ...headers } });
+
+  const offer = await phone('GET');
+  assert.equal(offer.status, 200, offer.text);
+  assert.deepEqual(offer.body, { version: VERSION, supported: true, latest: expected, newer: true });
+  assert.equal((await phone('POST', {}, { 'x-p9-csrf': 'wrong' })).status, 403, 'no CSRF token, no update');
+  const named = await phone('POST', { version: '9.9.9' });
+  assert.deepEqual([named.status, named.body.error], [400, 'request-refused'], 'the phone names no version');
+  assert.equal(await job(instance), undefined);
+
+  const started = await phone('POST', {});
+  assert.equal(started.status, 202, started.text);
+  await until(async () => (await job(instance))?.phase === 'restarting', 'downloaded, built and handed over');
+  await swapCall(instance);
+  const releases = (asked) => asked.filter((url) => url.startsWith('/releases'));
+  assert.deepEqual(site.asked.filter((url) => !url.startsWith('/releases')), ['/archive/v' + expected + '.tar.gz']);
+  assert.equal(releases(site.asked).length, 1, 'one ask of GitHub, kept for the POST');
+  const during = await phone('GET');
+  assert.deepEqual(during.body.job, { id: started.body.id, phase: 'restarting', version: expected, turns: 0 });
+  assert.ok(!/logTail|steps|\/tmp\//.test(during.text), 'no build log or paths for the phone: ' + during.text);
+  const again = await phone('POST', {});
+  assert.deepEqual([again.status, again.body.error], [409, 'update-running']);
+  assert.deepEqual((await call(instance, '/update/latest')).job.phase, 'restarting', 'p9 doctor reads the same check');
+  assert.equal(releases(site.asked).length, 1, 'while the update runs, its state alone: no ask of GitHub');
+});
+
+test('update from the phone: a version that failed to build is tried again on a press, with its failure in words; no newer release or no answer from GitHub offers nothing', { skip, timeout: 90000 }, async (t) => {
+  const site = await github(t, [{ tag_name: 'v' + NEXT }], { [NEXT]: await archive(NEXT, { 'fail-build': '' }) });
+  const instance = await server(t, { remote: true, args: site.args });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const session = await enrollDevice(instance, await passkeyDevice(browser, instance, 'phone'));
+  const phone = (method, body) => instance.remote('/update', { method, session, body, headers: { 'x-p9-op': randomUUID() } });
+  assert.equal((await phone('POST', {})).status, 202);
+  await until(async () => (await job(instance))?.phase === 'failed', 'the build failed');
+  const offer = (await phone('GET')).body;
+  assert.deepEqual([offer.newer, offer.tried, offer.job.phase, offer.job.error, offer.job.why], [true, undefined, 'failed', 'build-failed', 'the new version did not build']);
+  assert.ok(!('logTail' in offer.job));
+  const first = offer.job.id, again = await phone('POST', {});
+  assert.equal(again.status, 202, 'a press tries a failed build again: ' + again.text);
+  await until(async () => { const j = await job(instance); return j?.id !== first && j?.phase === 'failed'; }, 'the second build failed too');
+  assert.equal((await lines(instance.log.run)).length, 0, 'nothing swapped');
+
+  for (const [releases, want] of [[[{ tag_name: 'v' + VERSION }], { latest: VERSION, newer: false }], [500, { latest: null, newer: false, error: 'check-failed: HTTP 500' }]]) {
+    const other = await github(t, releases, {});
+    const desk = await server(t, { args: other.args });
+    const check = await call(desk, '/update/latest');
+    assert.deepEqual({ latest: check.latest, newer: check.newer, ...(check.error ? { error: check.error } : {}) }, want, JSON.stringify(releases));
+    if (check.error) assert.equal((await call(desk, '/update/latest')).error, check.error, 'a failed ask is kept a while');
+    if (check.error) assert.equal(other.asked.length, 1, 'so a GitHub that is down is not asked on every look');
+  }
+});
+
 test('update check 1: every /update route needs the desktop cookie and is not on the phone listener', { skip, timeout: 60000 }, async (t) => {
   const instance = await server(t, { remote: true });
   const ROUTES = [['POST', '/update/' + randomUUID() + '/part', { offset: 0, data: '' }], ['POST', '/update/' + randomUUID() + '/commit', { version: NEXT }],
-    ['POST', '/update/fetch', { version: NEXT }], ['GET', '/update/status']];
+    ['POST', '/update/fetch', { version: NEXT }], ['GET', '/update/status'], ['GET', '/update/latest']];
   for (const [method, route, body] of ROUTES) {
     const anonymous = await http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
       headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) });

@@ -15,8 +15,10 @@ import { unitOf, windowsTaskName, windowsStateRoot } from '../apps/server/window
 import { CATALOG } from '../apps/server/agents.mjs';
 import { SCHEMA } from '../apps/server/ledger.mjs';
 import { probeServer } from '../apps/desktop/remote.mjs';
-import { newer } from '../apps/server/update.mjs';
+import { newer, triedBefore } from '../apps/server/update.mjs';
+import { updateServer } from '../apps/desktop/server-update.mjs';
 import { SLICE } from '../apps/server/process-tree.mjs';
+import { serverUpdateNotice } from '../packages/protocol/index.mjs';
 
 export const VERSION = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
 const read = (file) => readFile(file, 'utf8').catch(() => '');
@@ -83,6 +85,8 @@ export function computer({ state, from = 'the default', platform = process.platf
     health: () => health(state),
     // The update this server holds in memory (update.mjs status()): a server older than last-try.json keeps only this.
     updateJob: () => daemonRequest(state, 'GET', '/update/status', undefined, undefined, 5000).then((r) => r.body?.job ?? null, () => null),
+    // The newest release for this server (update.mjs check); null from a server older than the check.
+    updateCheck: () => daemonRequest(state, 'GET', '/update/latest', undefined, undefined, 20000).then((r) => (r.status === 200 ? r.body : null)),
     service: async () => {
       if (platform === 'win32') {
         const task = await windowsTask(state);
@@ -172,6 +176,8 @@ export function computer({ state, from = 'the default', platform = process.platf
     appRunning: () => platform !== 'win32' ? Promise.resolve(false) : new Promise((resolve) => execFile('tasklist', ['/FI', 'IMAGENAME eq P9 Event Horizon.exe', '/NH'],
       { windowsHide: true, timeout: 10000 }, (error, stdout) => resolve(!error && stdout.includes('P9 Event Horizon.exe')))),
     fixes: {
+      // The desktop's own server update (server-update.mjs), the packaged path: this server downloads the release.
+      update: (version, tell) => updateServer({ state, check: () => health(state), version, checkout: null, host: 'this server', tell }),
       restart: () => (platform === 'win32' ? restartWindowsTask(state) : restartLinuxService(state)),
       repair: () => (platform === 'win32' ? repairWindowsTask(resources, undefined, unitOf(state)).then((ok) => (ok ? {} : { error: 'repair-failed' })) : repairLinuxService(state)),
       // The launcher the app uses for its own rollback (apps/desktop/rollback.mjs), started the same way; it waits for this
@@ -201,7 +207,7 @@ export function computer({ state, from = 'the default', platform = process.platf
 // server keeps a failed try in memory and the app does not send that version again until it is cleared), then a connect.
 // A release whose files name another version is that release's fault: nothing here fixes it, so it is a note, not a ✗.
 export function updateFailure(t, running) {
-  const asked = `The update to P9 ${t.version}, asked on ${when(t.at)},`, retry = 'Restart P9 on this server (it forgets the failed try), then connect from the app again.';
+  const asked = `The update to P9 ${t.version}, asked on ${when(t.at)},`, retry = 'Restart P9 on this server (it forgets the failed try), then update again: run p9 doctor, or press Update in Settings on the phone.';
   const confirm = `Confirm: p9 doctor shows "The server answers: P9 ${t.version}."`;
   if (t.error === 'version-mismatch') return { ok: true, mark: '!', text: `${asked} was refused: its files say they are P9 ${t.found ?? '(no readable version)'}. `
     + `That release was built wrong; this computer is fine and keeps running P9 ${running}.`, fix: `Nothing to do here. Connect from an app newer than ${t.version} once one is out; it updates this server.` };
@@ -470,6 +476,17 @@ export async function diagnose(c) {
     }
   }
 
+  // A newer release than the server runs: a note with the update as its act, asked after the fixes (runDoctor). Not while
+  // an update runs or for a version it already tried (triedBefore, as the desktop; the record above says those, with a restart as the fix), nor for a server that cannot update itself.
+  if (c.updateCheck && answer.error && service.installed) lines.push({ ok: true, mark: '–', text: 'The check for a newer P9 is skipped: it needs the server above.' });
+  else if (c.updateCheck && !answer.error) {
+    const offer = await c.updateCheck().catch(unchecked('for a newer P9'));
+    if (offer?.error) lines.push({ ok: true, mark: '–', text: `Could not check for a newer P9: ${offer.error}.` });
+    else if (offer?.newer && offer.supported && !offer.tried && !(offer.job && offer.job.phase !== 'failed') && !triedBefore({ job: offer.job }, offer.latest))
+      lines.push({ ok: true, mark: '!', key: 'release', act: 'update', update: offer.latest, text: `P9 ${offer.latest} is out; this server runs P9 ${offer.version}.`,
+        fix: 'p9 doctor updates it when run in a terminal: it asks at the end. Or press Update in Settings on the phone. The update waits for running turns to finish, then restarts.' });
+  }
+
   for (const profile of c.profiles) {
     const file = path.join(profile, 'update-state.json');
     if (!await c.exists(file)) continue;
@@ -594,6 +611,17 @@ export async function runDoctor({ c, out = (text) => process.stdout.write(text),
     out(outcome.startsWith('done') ? '  Done.\n' : `  ${outcome[0].toUpperCase()}${outcome.slice(1)}\n`);
     if (!outcome.startsWith('done')) left.push(line);
     actions.push({ act: line.act, key: keyOf(line), text: line.text, result: outcome, after });
+  }
+  // The update is no ✗ line: asked once at the end, at a terminal only, also under --yes (--yes fixes what is wrong; an update needs a yes).
+  const release = lines.find((l) => l.act === 'update');
+  if (release && ask && /^y/i.test((await ask(`Update P9 on this server to ${release.update}? It waits for running turns to finish, then restarts. y/n `)) ?? '')) {
+    const printed = new Set();
+    const result = await c.fixes.update(release.update, (event) => {
+      const words = serverUpdateNotice(event)?.a.txt;
+      if (words && !printed.has(words)) { printed.add(words); out(`  ${words}\n`); }
+    }).catch((error) => ({ phase: 'failed', error: error.message }));
+    // current, unknown: nothing was told; the server changed meanwhile or stopped answering.
+    if (!printed.size) out(`  Not updated (${result?.phase ?? 'no answer'}). Run p9 doctor again to check.\n`);
   }
   if (actions.length) await c.write?.(path.join(c.share, REPAIRS), JSON.stringify([...past, { at, report: format(lines.filter((l) => !l.ok)), actions }].slice(-5)))
     .catch((error) => out(`  (The repairs were not recorded: ${error.message}.)\n`));

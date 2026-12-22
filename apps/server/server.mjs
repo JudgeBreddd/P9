@@ -159,7 +159,7 @@ export async function pruneDeleted(recovery, now = Date.now()) {
   }
 }
 
-export function createListener({ workspace, savedWorkspace, recovery, state, ownership, credentials, transport, settings, settingsInvalid = false, settingsFile, ledger = openLedger(':memory:'), adapterOverride, share, instance = 'test', tmuxSocket = 'p9-' + instance, terminalPlatform, remote, anymouse = createAnymouse(), community = createCommunity(), updateRoot = fileURLToPath(new URL('../../', import.meta.url)).replace(/[\\/]$/, ''), updateArchive, updateTurnMs, polls = {}, accountApi = {} }) {
+export function createListener({ workspace, savedWorkspace, recovery, state, ownership, credentials, transport, settings, settingsInvalid = false, settingsFile, ledger = openLedger(':memory:'), adapterOverride, share, instance = 'test', tmuxSocket = 'p9-' + instance, terminalPlatform, remote, anymouse = createAnymouse(), community = createCommunity(), updateRoot = fileURLToPath(new URL('../../', import.meta.url)).replace(/[\\/]$/, ''), updateArchive, updateReleases, updateTurnMs, polls = {}, accountApi = {} }) {
   // outer: createListener's names that the modules split out of it (F9) read and set; getters and setters keep them live.
   const outer = { get AGENTS_FETCH_MS() { return AGENTS_FETCH_MS; }, get AGENT_COMMANDS() { return AGENT_COMMANDS; },
     get STARTER_AGENTS() { return STARTER_AGENTS; }, get STARTER_SETTINGS() { return STARTER_SETTINGS; },
@@ -210,7 +210,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     setImmediate(() => { const ids = archivedNow; archivedNow = null; try { idleStop(ids); } catch { /* the 5-minute check tries again */ } });
   });
   const xfer = createXfer({ workspace, ownership, recovery, loose });
-  const update = createUpdate({ ownership, state, chat, lifecycle, version: VERSION, root: updateRoot, archive: updateArchive, turnLimit: updateTurnMs });
+  const update = createUpdate({ ownership, state, chat, lifecycle, version: VERSION, root: updateRoot, archive: updateArchive, releases: updateReleases, turnLimit: updateTurnMs });
   // Rebuild + reload (remoteApp /rebuild): source checkouts only, as on the desktop (main.mjs source). A bundled daemon has no
   // lockfile or web sources; P9_PACKAGED=1 lets a test see what one answers (under the test home only, as P9_BUILD). Fixed argv, no shell, 10 minutes, one at a
   // time; the error carries only the last 3 lines of stderr, at most 300 characters. P9_BUILD is the tests' stand-in.
@@ -964,11 +964,14 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   app.post('/xfer/:id/part', async (c) => reply(c, await xfer.part(c.req.param('id'), await json(c))));
   app.post('/xfer/:id/commit', async (c) => reply(c, await xfer.commit(c.req.param('id'), await json(c))));
   app.post('/xfer/:id/abort', async (c) => reply(c, await xfer.abort(c.req.param('id'))));
-  // The server updates itself on connect (item 14, update.mjs, threat model row 62): the desktop only, never the phone.
+  // The server updates itself on connect (update.mjs, threat model row 62): these routes are the desktop's; the phone starts
+  // the same update through remoteApp /update below.
   app.post('/update/:id/part', async (c) => reply(c, await update.part(c.req.param('id'), await json(c))));
   app.post('/update/:id/commit', async (c) => reply(c, await update.commit(c.req.param('id'), await json(c))));
   app.post('/update/fetch', async (c) => reply(c, await update.fetch(await json(c))));
   app.get('/update/status', async (c) => reply(c, await update.status()));
+  // p9 doctor's check: the newest release for this server (update.mjs check); doctor then updates through /update/fetch.
+  app.get('/update/latest', async (c) => reply(c, await update.check()));
   // Dev Focus's Open Folder outside the workspace (threat model row 41): main sends it after the native picker and confirm;
   // null goes back to the workspace. A refused folder leaves the root unset.
   // check: true only answers where the path really is (Server mode's Open Folder asks the user after this), and sets nothing:
@@ -1379,6 +1382,17 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       if (building || update.brief()) return c.json({ error: building ? 'rebuild-running' : 'update-running' }, 409);
       building = rebuild(c.get('device')).finally(() => { building = null; });
       return reply(c, await building);
+    });
+    // Update P9 from the phone: the desktop's server update, started here with no laptop. The phone names no version: this
+    // daemon takes the newest release for its own kind, newer only, then waits for turns, swaps and rolls back as /update/fetch.
+    // The answer carries no build log or file paths (update.mjs check).
+    remoteApp.get('/update', async (c) => { c.header('cache-control', 'no-store'); return reply(c, await update.check()); });
+    remoteApp.post('/update', async (c) => {
+      if (!['', '{}'].includes((await c.req.text()).trim())) return c.json({ error: 'request-refused' }, 400);
+      if (building) return c.json({ error: 'rebuild-running' }, 409);
+      const answer = await update.latest();
+      console.error(JSON.stringify({ event: 'P9_UPDATE_FROM_PHONE', device: c.get('device'), status: answer.status, ...(answer.error ? { error: answer.error } : {}) }));
+      return reply(c, answer);
     });
     // P9 (threat model row 31): the phone's sign-in, the wizard's own login. The phone has no main, so the daemon checks
     // the URL and the code itself; POST answers carry neither, since the operations ledger keeps them.

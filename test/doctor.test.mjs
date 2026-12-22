@@ -17,7 +17,7 @@ const run = promisify(execFile);
 // units: the P9 daemons installed here (default: this one, when service says installed). logs: { name: mtime } in the update folder.
 async function fake({ platform = 'linux', service = { installed: true, running: true }, health = { version: VERSION }, files = {}, state, watch = null, appRunning = false, fix = {},
   unitState = '/run/user/1/p9-foundation', from = 'the default', units, workspace = null, installer = true, logs = {}, job = null, memory = null, system = null, journal = '', setup = null, probe, database = null,
-  root, after = {} } = {}) {
+  root, after = {}, offer } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-doctor-')), share = path.join(home, 'share'), profile = path.join(home, 'profile');
   await mkdir(share, { recursive: true }); await mkdir(profile, { recursive: true });
   if (state) await writeFile(path.join(profile, 'update-state.json'), JSON.stringify(state));
@@ -40,7 +40,11 @@ async function fake({ platform = 'linux', service = { installed: true, running: 
     memory: async () => { if (now.memory instanceof Error) throw now.memory; return now.memory; }, system: async () => system, journal: async () => journal,
     setup: async () => setup, probe: async () => probe, database: async (deep) => (database ? { ...database, deep } : null),
     watch: async () => watch, appRunning: async () => appRunning,
-    fixes: Object.fromEntries(['restart', 'repair', 'rollback', 'end'].map((act) => [act, async (arg) => { done.push(arg ? [act, arg] : act); after[act]?.(now); return fix[act] ?? {}; }])),
+    // offer: GET /update/latest's answer (update.mjs check), or an Error; none: a computer without the check.
+    ...(offer === undefined ? {} : { updateCheck: async () => { if (offer instanceof Error) throw offer; return offer; } }),
+    fixes: { ...Object.fromEntries(['restart', 'repair', 'rollback', 'end'].map((act) => [act, async (arg) => { done.push(arg ? [act, arg] : act); after[act]?.(now); return fix[act] ?? {}; }])),
+      // The server update: fix.update is the events server-update.mjs tells, the last one its answer.
+      update: async (version, tell) => { done.push(['update', version]); for (const event of fix.update ?? []) tell(event); return fix.update?.at(-1) ?? { phase: 'current' }; } },
   };
   return { c, done, share, profile };
 }
@@ -128,6 +132,49 @@ test('doctor fixes: asked one by one at a terminal, all with --yes, none when no
   assert.match(out, /Nothing wrong found\./);
 });
 
+// The server update from p9 doctor: a newer release is a note, asked at the end at a terminal only, then the desktop's path.
+test('doctor update: a newer release is a note, asked at the end at a terminal (also under --yes), never run unasked, and none while it runs, after a failed try or with no server', async () => {
+  const NEXT = '9.9.9', offer = { version: VERSION, supported: true, latest: NEXT, newer: true };
+  const steps = [{ phase: 'downloading', host: 'this server', version: NEXT }, { phase: 'waiting-turns', host: 'this server', version: NEXT, turns: 2 },
+    { phase: 'waiting-turns', host: 'this server', version: NEXT, turns: 2 }, { phase: 'done', host: 'this server', version: NEXT }];
+  let f = await fake({ offer, fix: { update: steps } }), out = '';
+  const asked = [];
+  assert.equal(await runDoctor({ c: f.c, out: (t) => { out += t; }, ask: async (q) => { asked.push(q); return 'y'; } }), 0);
+  const noteLine = `! P9 ${NEXT} is out; this server runs P9 ${VERSION}.\n`
+    + '    Note: p9 doctor updates it when run in a terminal: it asks at the end. Or press Update in Settings on the phone. The update waits for running turns to finish, then restarts.\n';
+  assert.ok(out.includes(noteLine), out);
+  assert.deepEqual(asked, [`Update P9 on this server to ${NEXT}? It waits for running turns to finish, then restarts. y/n `]);
+  assert.deepEqual(f.done, [['update', NEXT]]);
+  assert.match(out, /P9 on this server is downloading 9\.9\.9 from GitHub Releases\.\n {2}P9 on this server will update to 9\.9\.9: waiting for 2 chats to finish their turn\.\n {2}P9 on this server is now 9\.9\.9\.\n/);
+  assert.equal(out.match(/waiting for 2 chats/g).length, 1, 'a step said once');
+
+  // No terminal (no ask), with or without --yes: nothing is run unasked. At a terminal --yes still asks.
+  for (const [why, options, done] of [['--yes, no terminal', { yes: true }, []], ['no terminal', {}, []], ['n', { ask: async () => 'n' }, []],
+    ['--yes at a terminal', { yes: true, ask: async () => 'y' }, [['update', NEXT]]]]) {
+    f = await fake({ offer, fix: { update: steps } });
+    await runDoctor({ c: f.c, out: () => {}, ...options });
+    assert.deepEqual(f.done, done, why);
+  }
+  // A rolled-back result is told by the desktop's path; an answer with nothing told says so.
+  f = await fake({ offer, fix: { update: [{ phase: 'rolled-back', host: 'this server', version: NEXT, reason: 'start-failed', rolledBack: true }] } }); out = '';
+  await runDoctor({ c: f.c, out: (t) => { out += t; }, ask: async () => 'y' });
+  assert.match(out, /did not start on 9\.9\.9 and went back to its old copy \(start-failed\)/);
+  f = await fake({ offer }); out = '';
+  await runDoctor({ c: f.c, out: (t) => { out += t; }, ask: async () => 'y' });
+  assert.match(out, /Not updated \(current\)\. Run p9 doctor again to check\./);
+
+  const note = async (options) => format(await diagnose((await fake(options)).c));
+  for (const [why, answer] of [['current', { ...offer, latest: VERSION, newer: false }], ['running', { ...offer, job: { phase: 'building', version: NEXT } }],
+    ['tried', { ...offer, tried: { phase: 'rolled-back', reason: 'start-failed' } }], ['unsupported', { ...offer, supported: false }]])
+    assert.doesNotMatch(await note({ offer: answer }), /is out/, why);
+  assert.match(await note({ offer: { ...offer, job: { phase: 'failed', version: NEXT, error: 'download-failed' } } }), /9\.9\.9 is out/, 'a lost download is offered again');
+  assert.doesNotMatch(await note({ offer: { ...offer, job: { phase: 'failed', version: NEXT, error: 'build-failed' } } }), /is out/, 'a failed build waits for a restart, as on the desktop');
+  assert.match(await note({ offer: { ...offer, error: 'check-failed: HTTP 403' } }), /– Could not check for a newer P9: check-failed: HTTP 403\./);
+  assert.match(await note({ offer: new Error('timeout') }), /– Could not check for a newer P9: timeout\./);
+  const down = await note({ offer, health: code('ECONNREFUSED') });
+  assert.match(down, /– The check for a newer P9 is skipped: it needs the server above\./); assert.doesNotMatch(down, /is out/);
+});
+
 test('doctor fixes: going back waits for the app to quit; the agent offer names only the agents found', async () => {
   const state = { healthy: ['0.1.8'], failed: { '0.1.9': 1 } };
   let f = await fake({ platform: 'win32', state, files: { '$share/launcher/p9-launch.ps1': '' }, appRunning: true });
@@ -184,7 +231,7 @@ test('doctor lines: a server older than the app that asked it to update', async 
   const failed = await lineOf({ files: { [update + 'last-try.json']: JSON.stringify({ id, version: '0.1.9-beta.27', from: '0.1.9-beta.22', at: Date.parse('2026-12-05T16:41:00'), phase: 'failed', error: 'unpack-failed' }) } });
   assert.equal(failed.text, 'This server runs P9 0.1.9-beta.22. The update to P9 0.1.9-beta.27, asked on 2026-12-05 16:41, arrived as an archive that does not unpack.');
   assert.equal(failed.act, 'restart');
-  assert.match(failed.fix, /^Restart P9 on this server \(it forgets the failed try\), then connect from the app again\. Confirm: p9 doctor shows "The server answers: P9 0\.1\.9-beta\.27\."$/);
+  assert.match(failed.fix, /^Restart P9 on this server \(it forgets the failed try\), then update again: run p9 doctor, or press Update in Settings on the phone\. Confirm: p9 doctor shows "The server answers: P9 0\.1\.9-beta\.27\."$/);
   assert.ok(failed.log.endsWith(path.join('update', id + '.log')));
   // The job the server still holds wins over an older last-try.json: a release whose files name another version is a note.
   const live = { id, version: '0.1.9-beta.27', from: '0.1.9-beta.22', started: Date.parse('2026-12-05T16:41:00'), phase: 'failed', error: 'version-mismatch', found: '0.1.9-beta.22' };

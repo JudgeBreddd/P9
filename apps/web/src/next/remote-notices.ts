@@ -1,8 +1,9 @@
 // A remote's update steps and its connection dropping (main's p9:server-update), each a notice in the Notification
-// Center (words from helpers.mjs serverUpdateNotice). What the remote still lacks after an update is its own notice, told
+// Center (words from the protocol's serverUpdateNotice). What the remote still lacks after an update is its own notice, told
 // once per item per remote until its command changes, from the `eh-setup:<host>` record both screens keep, so a reload or
 // the other screen draws the same one.
-import { AFTER_CHECK, serverUpdateNotice, setupNotice, setupShown, setupStep } from "../helpers.mjs"
+import { AFTER_CHECK, setupNotice, setupShown, setupStep } from "../helpers.mjs"
+import { serverUpdateNotice } from "../../../../packages/protocol/index.mjs"
 import { alertWindow, notices, say, type Notice } from "./say"
 
 const read = (host: string) => { try { const r = JSON.parse(localStorage.getItem("eh-setup:" + host) as string); return r && typeof r === "object" && !Array.isArray(r) ? r : {} } catch { return {} } }
