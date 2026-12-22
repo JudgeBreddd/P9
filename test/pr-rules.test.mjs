@@ -8,10 +8,11 @@ import { fileURLToPath } from 'node:url';
 const rules = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.github', 'pr-rules.sh');
 const deny = spawnSync('bash', ['-c', '. "$1" && printf %s "$BODY_DENY"', 'rules', rules], { encoding: 'utf8' }).stdout ?? '';
 // prflow and the PR ready check read the rules with bash and grep, so a machine without them has nothing to check.
-const skip = spawnSync('grep', ['-V']).status === 0 && deny ? false : 'needs bash and grep on PATH';
+const skip = spawnSync('bash', ['--version']).error || spawnSync('grep', ['-V']).error ? 'needs bash and grep on PATH' : false;
 const refused = (line) => spawnSync('grep', ['-qE', '--', deny], { input: line + '\n' }).status === 0;
 
 test('BODY_DENY refuses internal discussion and local details in a PR body or commit message', { skip }, () => {
+  assert.ok(deny, 'BODY_DENY is empty or the rules file does not source');
   for (const line of [
     'Approved by the owner via Capcom chat 0a1b2c3d (REVIEW.md rule 10): "good to go". Covers O1 and O2.',
     'Relayed via Capcom, with the go-ahead.',
@@ -24,6 +25,8 @@ test('BODY_DENY refuses internal discussion and local details in a PR body or co
     'Approved by the owner (REVIEW.md rule 10). "good to go"',
     'Approved by the owner (REVIEW.md rule 10, in the lead chat).',
     '**Approved by the owner (REVIEW.md rule 10).** "good to go"',
+    '**Approved by the owner (REVIEW.md rule 10).** *"good to go"*',
+    'Approved by the owner (REVIEW.md rule 10)... good to go',
     'the owner chose A: say it in the panel',
     'a widget may sit on the board more than once (the owner: "Allow copies").',
     'The owner said to drop it.',
