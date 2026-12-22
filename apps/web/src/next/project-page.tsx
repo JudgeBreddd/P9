@@ -399,6 +399,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                 <>
                   <p className="break-all text-sm text-foreground">{p.github.repo}</p>
                   <p className="break-all font-mono text-xs text-muted-foreground">{p.github.folder || "Workspace"}</p>
+                  <p className="text-xs text-muted-foreground">Git and pull requests stay inside this repository, not a fork’s parent.</p>
                 </>
               ) : <p className="text-sm text-muted-foreground">The Git panel uses each chat’s repository.</p>}
               {projectGithub && <div className="flex flex-wrap gap-2">
