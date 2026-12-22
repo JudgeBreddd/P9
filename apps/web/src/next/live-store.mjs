@@ -72,7 +72,10 @@ const patchOf = rows => {
 };
 // The agent's plan (its last plan update) as the goal bar's steps, done when finished. ponytail: with no goal the bar
 // reads "Goal: Plan" (the pinned bar always says Goal:); its own label waits for the design pass.
-const planSteps = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(([st, text], i) => ({ id: `${s.id}:plan:${i}`, label: text, done: st === 'completed' }));
+const planSteps = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(([st, text, m], i) => ({ id: `${s.id}:plan:${i}`, label: text, done: st === 'completed', ...(m?.needs && { needs: m.needs }), ...(m?.link && { link: m.link }) }));
+// A front chat's bar is its Status: one line per worker (chat.mjs planBar), titled by how many need the user.
+const statusOf = steps => { const needs = steps.filter(x => x.needs).length, working = steps.filter(x => !x.done && !x.needs).length;
+  return { title: [needs && `${needs} need${needs === 1 ? 's' : ''} you`, working && `${working} working`].filter(Boolean).join(' · ') || 'All done', label: 'Status', steps }; };
 // The plan entries as Markdown for the Plan view (the old screen's openPlan): a ticked box per finished one, the artifact
 // view's kind plan strikes its label.
 export const planMd = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(([st, t]) => `- [${st === 'completed' ? 'x' : ' '}] ${t}${st === 'in_progress' ? ' *(in progress)*' : ''}`).join('\n');
@@ -408,7 +411,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     ...(s.sprintClosed && { sprintClosed: true }), // a closed sprint's lead: its Workers keep Clear this chat
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
     report: (c => c ? { key: reportKey(s, c), text: c.text, worker: chats.get(c.id.slice(6))?.title ?? null } : null)(reportOf(s)),
-    goal: (plan => s.goal?.objective ? { title: s.goal.objective, steps: plan, ...(plan.length && { plan: planMd(s) }), agent: { status: s.goal.status ?? 'active', checks: s.goal.iterations ?? 0, lastCheck: s.goal.lastReason ?? null, fixed: !sendable(s) } } : plan.length ? { title: 'Plan', steps: plan, plan: planMd(s) } : null)(planSteps(s)),
+    goal: (plan => s.front && plan.length ? statusOf(plan) : s.goal?.objective ? { title: s.goal.objective, steps: plan, ...(plan.length && { plan: planMd(s) }), agent: { status: s.goal.status ?? 'active', checks: s.goal.iterations ?? 0, lastCheck: s.goal.lastReason ?? null, fixed: !sendable(s) } } : plan.length ? { title: 'Plan', steps: plan, plan: planMd(s) } : null)(planSteps(s)),
     messages: s.id === active && s.loaded ? keep([...toMessages(s, id => chats.get(id)?.title, reportLine(s, reportOf(s))), ...phoneQueue(s.id), ...workerAsks(s)].map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m.userAsk ? { ...m, userAsk: askOf(m.userAsk) } : m)) : [], loading: s.id === active && !s.loaded,
     // The user's own prompts, oldest first, for Up and Down in the box: not another chat's, a note, an answer or one joined from several senders.
     prompts: s.id === active ? ownPrompts(s.events) : [],
@@ -455,7 +458,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The card's Background tasks: the open chat's, as the daemon lists them (a start time, not a clock: the list is not redrawn each second).
   const taskRows = s => (s?.state === 'stopped' ? [] : s?.taskList ?? []).map(t => ({ id: t.id, title: t.title, kind: t.kind, status: 'running',
     elapsed: Number.isFinite(t.at) ? 'since ' + new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'running' }));
-  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), activeChatId: active, openAsks: openAsks(active).map(askOf), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  // openAsks: a front chat lists its workers' Asks too, each with the worker's title (from).
+  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), activeChatId: active, openAsks: (chats.get(active)?.front ? [...chats.values()].filter(c => c.parent === active).flatMap(c => openAsks(c.id)).concat(openAsks(active)) : openAsks(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.

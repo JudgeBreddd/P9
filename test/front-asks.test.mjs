@@ -1,0 +1,255 @@
+// Capcom's help chain and its Status bar: a worker's Ask goes to the back lane first (held, unseen by the user), which
+// answers it or passes it to the user; the user's answer goes to the worker and reaches the lane as an event; archiving
+// the worker closes its Asks. P9 watches a worker's recorded PR and tells the lane when it merges; a goal check that keeps
+// failing is a lane event too. Both of Capcom's prompts can be edited in Settings.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { start, call, agent, connect, until, events, rows } from './delegate-helpers.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { ledgerPath } from './helpers.mjs';
+
+const said = (instance, chat, words, after) => until(instance, (e) => e.conversation === chat && e.data?.content?.text?.includes(words), after);
+const laneRow = (instance, front, after) => until(instance, (e) => e.conversation === front && e.type === 'lane', after);
+const laneSaid = (instance, front, words, after) => until(instance, (e) => e.conversation === front && e.type === 'lane' && e.data.events.some((x) => x.includes(words)), after);
+const reached = (instance, lane, id, after) => until(instance, (e) => e.conversation === lane && e.type === 'user' && (e.data?.text ?? '').includes(`(ask ${id})`), after);
+// The lane's turn stays open while this file is there (fake-acp-agent.mjs), as a real lane's turn is while it reads an Ask.
+const hold = (instance, on) => (on ? fs.writeFileSync(path.join(instance.workspace, 'lane-hold'), '') : fs.rmSync(path.join(instance.workspace, 'lane-hold'), { force: true }));
+const cursor = async (instance) => (await call(instance, '/chat/events?after=0')).body.cursor;
+const leaked = async (instance, front, after) => (await events(instance, front)).filter((e) => e.cursor > after
+  && ((['user', 'note', 'held'].includes(e.type) && /\[p9\]/.test(e.data?.text ?? '')) || /^note:/.test(e.data?.content?.text ?? '')));
+const bar = async (instance, front) => (await events(instance, front)).filter((e) => e.type === 'update' && e.data?.sessionUpdate === 'plan' && e.data._meta?.['p9/ledger']).at(-1)?.data.entries;
+
+// Capcom with one worker W1 whose agent is connected (its MCP client), and the back lane's client.
+async function setUp(t, instance) {
+  await call(instance, '/asks/setting', 'POST', { on: true });
+  const p = await agent(t, instance, { front: true });
+  const made = await p.tool('open_chat', { text: 'hello', title: 'W1' });
+  assert.ok(made.chat, JSON.stringify(made));
+  const first = await laneRow(instance, p.conversation, p.cursor);
+  const lane = first.hit.data.lane;
+  await call(instance, `/chat/${lane}/prompt`, 'POST', { text: 'mcp' });
+  const l = await connect(t, instance, lane, first.cursor);
+  const mine = await laneRow(instance, p.conversation, first.cursor);
+  // Its own MCP servers, from a plain 'mcp' once its brief and goal turn ended.
+  await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'mcp' });
+  const w = await connect(t, instance, made.chat, mine.cursor);
+  const ended = await laneRow(instance, p.conversation, mine.cursor);
+  return { p, l, w, worker: made.chat, lane, at: ended.cursor };
+}
+
+test('Capcom Asks: a worker\'s Ask waits for the back lane; passed on, the user sees it and answers the worker; the lane hears the answer; Capcom\'s chat gets nothing', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  const { p, l, w, worker, lane, at } = await setUp(t, instance);
+  hold(instance, true);
+  const asked = await w.tool('ask_user', { question: 'Pick a colour?', recommended: 'red' });
+  assert.ok(asked.askId, JSON.stringify(asked));
+  assert.match(asked.detail, /Capcom chat reads it first/);
+  await reached(instance, lane, asked.askId, at);
+  // Held: in no list, not even all, and no bell (no 'ask' event).
+  assert.ok(!(await call(instance, '/asks')).body.asks.some((a) => a.id === asked.askId), 'the user sees a held Ask');
+  assert.ok(!(await call(instance, '/asks?state=all')).body.asks.some((a) => a.id === asked.askId), 'state=all shows a held Ask');
+  assert.ok(!(await events(instance, worker)).some((e) => e.type === 'ask'), 'a held Ask sent an ask event');
+  assert.equal((await p.tool('ledger')).workers[worker].status, 'asked a question');
+  // Only a Capcom chat passes Asks on.
+  await assert.rejects(() => w.tool('pass_ask', { ask: asked.askId }), /Unknown tool/);
+  assert.equal((await l.tool('pass_ask', { ask: 'nope' })).error, 'ask-not-found');
+  assert.deepEqual(await l.tool('pass_ask', { ask: asked.askId }), { ask: asked.askId, passed: 'to the user' });
+  await until(instance, (e) => e.type === 'ask' && e.data?.id === asked.askId && e.data.state === 'open');
+  assert.ok((await call(instance, '/asks')).body.asks.some((a) => a.id === asked.askId), 'the passed Ask is not in the list');
+  assert.equal((await l.tool('pass_ask', { ask: asked.askId })).error, 'ask-not-found', 'an Ask passed twice');
+  hold(instance, false);
+  const row = await laneSaid(instance, p.conversation, `W1 asks (ask ${asked.askId}): Pick a colour?`, at);
+  assert.match(row.hit.data.events.find((x) => x.includes('asks (ask')), /It recommends: red\..*pass_ask \{ ask \}/);
+  // The Status bar: W1's line needs the user.
+  const needs = (await bar(instance, p.conversation)).find((x) => x.content.startsWith('W1'));
+  assert.equal(needs._meta?.['p9/needs'], 'answer its Ask', JSON.stringify(needs));
+  // The user answers: the worker gets it, the lane gets an event, and the bar line no longer needs the user.
+  const before = await cursor(instance);
+  assert.equal((await call(instance, `/asks/${asked.askId}/answer`, 'POST', { text: 'blue', via: 'list' })).status, 200);
+  await said(instance, worker, 'Answer to your Ask: Pick a colour?', before);
+  await laneSaid(instance, p.conversation, '[p9] The user answered W1\'s Ask "Pick a colour?": blue', before);
+  assert.ok(!(await bar(instance, p.conversation)).find((x) => x.content.startsWith('W1'))._meta?.['p9/needs'], 'the answered Ask still shows as needed');
+  assert.deepEqual(await leaked(instance, p.conversation, at), [], 'a worker\'s Ask reached Capcom\'s chat');
+  console.log('PASS Capcom Asks: held, passed on, answered by the user, the lane told');
+});
+
+test('Capcom Asks: the lane answers an Ask itself, marked as Capcom\'s, and hears no answer event; archiving the worker withdraws its held Ask', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  const { p, l, w, worker, lane, at } = await setUp(t, instance);
+  hold(instance, true);
+  const asked = await w.tool('ask_user', { question: 'Tabs or spaces?' });
+  await reached(instance, lane, asked.askId, at);
+  const before = await cursor(instance);
+  const out = await l.tool('pass_ask', { ask: asked.askId, answer: 'Spaces, as the repo does.' });
+  assert.ok(!out.error, JSON.stringify(out));
+  const got = await said(instance, worker, 'Answer to your Ask: Tabs or spaces?', before);
+  assert.match(got.hit.data.content.text, /Spaces, as the repo does\.\n\n\(answered by your Capcom chat, not the user\)/);
+  await new Promise((r) => setTimeout(r, 1000));
+  assert.ok(!(await events(instance, p.conversation)).some((e) => e.cursor > before && e.type === 'lane' && e.data.events.some((x) => x.includes('The user answered'))), 'Capcom\'s own answer came back as the user\'s');
+  hold(instance, false);
+  await laneSaid(instance, p.conversation, `ask ${asked.askId}`, at);
+  // A held Ask closes with its worker.
+  hold(instance, true);
+  const second = await w.tool('ask_user', { question: 'Which branch?' });
+  await reached(instance, lane, second.askId, before);
+  assert.ok(!(await p.tool('archive_chat', { chat: worker })).error);
+  const closed = (await call(instance, '/asks?state=all')).body.asks.find((a) => a.id === second.askId);
+  assert.equal(closed?.state, 'withdrawn', JSON.stringify(closed));
+  assert.equal((await l.tool('pass_ask', { ask: second.askId })).error, 'ask-not-found');
+  hold(instance, false);
+  console.log('PASS Capcom Asks: the lane answered as Capcom; the archive withdrew the held Ask');
+});
+
+test('Capcom Asks: a lane turn that ends without passing an Ask on shows it to the user; withdrawn, its Status line no longer needs the user', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  const { p, w, at } = await setUp(t, instance);
+  const asked = await w.tool('ask_user', { question: 'Left held?' });
+  await laneSaid(instance, p.conversation, `ask ${asked.askId}`, at); // the lane's turn ended, with no pass_ask
+  await until(instance, (e) => e.type === 'ask' && e.data?.id === asked.askId && e.data.state === 'open', at);
+  assert.ok((await call(instance, '/asks')).body.asks.some((a) => a.id === asked.askId), 'a held Ask the lane left is not in the list');
+  assert.equal((await bar(instance, p.conversation)).find((x) => x.content.startsWith('W1'))._meta?.['p9/needs'], 'answer its Ask');
+  assert.equal((await call(instance, `/asks/${asked.askId}/withdraw`, 'POST', {})).status, 200);
+  assert.ok(!(await bar(instance, p.conversation)).find((x) => x.content.startsWith('W1'))._meta?.['p9/needs'], 'a withdrawn Ask still needs the user');
+  console.log('PASS Capcom Asks: a left Ask opened for the user; withdrawn, the bar let it go');
+});
+
+test('Capcom titles: Capcom\'s chat and its back lane keep their names after their agents title them', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  const p = await agent(t, instance, { front: true });
+  await p.tool('open_chat', { text: 'hello', title: 'W1' });
+  const lane = (await laneRow(instance, p.conversation, p.cursor)).hit.data.lane;
+  // The lane is in no list: its title is read from P9's store.
+  const titleOf = async (id) => { const db = new DatabaseSync(ledgerPath(instance), { timeout: 5000 }); try { return db.prepare('SELECT title FROM conversations WHERE id = ?').get(id).title; } finally { db.close(); } };
+  const before = { front: await titleOf(p.conversation), lane: await titleOf(lane) };
+  assert.match(before.lane, /^Back lane: /);
+  for (const id of [p.conversation, lane]) {
+    const at = await cursor(instance);
+    await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'title Launchbay slow first startup' });
+    await until(instance, (e) => e.conversation === id && (e.data?.sessionUpdate ?? e.data?.update?.sessionUpdate) === 'session_info_update', at); // the agent sent its title
+  }
+  await new Promise((r) => setTimeout(r, 500));
+  assert.deepEqual({ front: await titleOf(p.conversation), lane: await titleOf(lane) }, before);
+  console.log('PASS Capcom titles: kept', JSON.stringify(before));
+});
+
+test('Capcom Status: a recorded PR shows "merge PR #N" with its link; P9 sees it merged and tells the lane; a goal check failing 3 times is a lane event and worker_goal clears it', { timeout: 180000 }, async (t) => {
+  // A stand-in gh on PATH answers the PR's state from a file the test writes.
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-')), state = path.join(bin, 'state');
+  fs.writeFileSync(state, 'open\n');
+  fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\ncat '${state}'\n`, { mode: 0o755 });
+  const instance = await start(t, { PATH: bin + path.delimiter + process.env.PATH, P9_PR_EVERY_MS: '300' });
+  const p = await agent(t, instance, { front: true });
+  const made = await p.tool('open_chat', { text: 'hello', title: 'W1' });
+  const first = await laneRow(instance, p.conversation, p.cursor);
+  const pr = 'https://github.com/owner/repo/pull/7';
+  assert.equal((await p.tool('ledger', { chat: made.chat, status: 'PR open', pr: 'https://example.com/pull/7' })).error, 'request-refused');
+  assert.equal((await p.tool('ledger', { chat: made.chat, pr })).error, 'request-refused', 'a pr without a status');
+  assert.equal((await p.tool('ledger', { chat: made.chat, status: 'PR open', pr })).workers[made.chat].pr, pr);
+  const line = (await bar(instance, p.conversation)).find((x) => x.content.startsWith('W1'));
+  assert.deepEqual(line._meta, { 'p9/needs': 'merge PR #7', 'p9/link': pr });
+  fs.writeFileSync(state, 'merged\n');
+  await laneSaid(instance, p.conversation, `W1's PR ${pr} was merged`, first.cursor);
+  const w = (await p.tool('ledger')).workers[made.chat];
+  assert.equal(w.prState, 'merged');
+  assert.deepEqual((await bar(instance, p.conversation)).find((x) => x.content.startsWith('W1'))._meta, { 'p9/link': pr }, 'a merged PR still needs the user');
+  // The goal: checks 1 and 2 say nothing, the 3rd is a lane event naming why; worker_goal clears it.
+  await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: '/goal ship it' });
+  await said(instance, made.chat, 'goal sent', first.cursor);
+  let after = await cursor(instance);
+  await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'goal-check 2 waits on the other machine' });
+  await laneSaid(instance, p.conversation, 'ended its turn: checked 2', after);
+  assert.ok(!(await events(instance, p.conversation)).some((e) => e.cursor > after && e.type === 'lane' && e.data.events.some((x) => x.includes('goal check'))), 'told after 2 checks');
+  after = await cursor(instance);
+  await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'goal-check 3 waits on the other machine' });
+  await laneSaid(instance, p.conversation, 'W1\'s goal check found its goal not met 3 times: waits on the other machine. If it waits on something it cannot finish alone, worker_goal { chat } clears it', after);
+  assert.equal((await p.tool('worker_goal', { chat: 'nope' })).error, 'chat-not-found');
+  assert.deepEqual(await p.tool('worker_goal', { chat: made.chat }), { chat: made.chat, goal: 'cleared' });
+  await until(instance, (e) => e.conversation === made.chat && e.data?.sessionUpdate === 'session_info_update' && e.data._meta?.jetbrains?.air?.goal === null, after);
+  assert.equal((await rows(instance)).find((c) => c.id === made.chat).goal ?? null, null);
+  // A new goal from the lane counts its failed checks from 0: its 3rd is an event again.
+  assert.deepEqual(await p.tool('worker_goal', { chat: made.chat, goal: 'ship it again' }), { chat: made.chat, goal: 'set' });
+  after = await cursor(instance);
+  await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'goal-check 3 still waits' });
+  await laneSaid(instance, p.conversation, 'W1\'s goal check found its goal not met 3 times: still waits', after);
+  console.log('PASS Capcom Status: PR line, merge event, goal event, worker_goal');
+});
+
+test('Capcom prompts: both are editable and resettable; a lane edit reaches the lane once at its next event, a new lane is not told; a front edit is the next Capcom chat\'s system prompt', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  const shipped = (await call(instance, '/front')).body.prompts;
+  assert.equal(shipped.lane.changed, false);
+  assert.equal(shipped.lane.text, shipped.lane.shipped);
+  assert.equal((await call(instance, '/front/setting', 'POST', { prompt: 'nope', text: 'x' })).status, 400);
+  assert.equal((await call(instance, '/front/setting', 'POST', { prompt: 'lane', text: 'x'.repeat(20001) })).status, 400);
+  assert.equal((await call(instance, '/front/setting', 'POST', { prompt: 'front', text: 'FRONT-EDIT be kind.' })).body.prompts.front.changed, true);
+  assert.equal((await call(instance, '/front/setting', 'POST', { prompt: 'lane', text: 'LANE-EDIT-1' })).body.prompts.lane.text, 'LANE-EDIT-1');
+  const p = await agent(t, instance, { front: true });
+  await call(instance, `/chat/${p.conversation}/prompt`, 'POST', { text: 'tmp' });
+  assert.match((await said(instance, p.conversation, 'tmp:', p.cursor)).hit.data.content.text, /FRONT-EDIT be kind\./);
+  const made = await p.tool('open_chat', { text: 'hello', title: 'W1' });
+  const first = await laneRow(instance, p.conversation, p.cursor);
+  const lane = first.hit.data.lane;
+  const told = async () => (await events(instance, lane)).filter((e) => e.type === 'user' && /the user changed your instructions/.test(e.data?.text ?? ''));
+  assert.deepEqual(await told(), [], 'a new lane was told its prompt changed');
+  await call(instance, '/front/setting', 'POST', { prompt: 'lane', text: 'LANE-EDIT-2' });
+  await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'again' });
+  const second = await laneRow(instance, p.conversation, first.cursor);
+  assert.equal((await told()).length, 1);
+  assert.match((await told())[0].data.text, /They now read, in place of your system prompt's:\nLANE-EDIT-2\]/);
+  await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'more' });
+  await laneRow(instance, p.conversation, second.cursor);
+  assert.equal((await told()).length, 1, 'the lane was told twice');
+  const reset = (await call(instance, '/front/setting', 'POST', { prompt: 'lane', text: null })).body.prompts.lane;
+  assert.equal(reset.changed, false);
+  assert.equal(reset.text, shipped.lane.shipped);
+  console.log('PASS Capcom prompts: edited, told once, reset');
+});
+
+test('Capcom screens: the Status bar with a line that needs the user and its PR, the Asks panel with the worker\'s Ask, the prompt popover', { timeout: 240000 }, async (t) => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-'));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\necho OPEN\n', { mode: 0o755 });
+  const instance = await start(t, { PATH: bin + path.delimiter + process.env.PATH });
+  const { p, l, w, worker } = await setUp(t, instance);
+  assert.ok((await l.tool('ledger', { chat: worker, status: 'PR open, waiting on a colour', pr: 'https://github.com/acme/demo/pull/7' })).workers[worker].pr);
+  const asked = await w.tool('ask_user', { question: 'Pick a colour?', recommended: 'red', options: ['red', 'blue'] });
+  assert.deepEqual(await l.tool('pass_ask', { ask: asked.askId }), { ask: asked.askId, passed: 'to the user' });
+  const { _electron } = await import('@playwright/test');
+  const { versionSeen } = await import('./helpers.mjs');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-capcom-')), profile = path.join(home, 'profile');
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  fs.mkdirSync(profile, { recursive: true }); await versionSeen(profile);
+  const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(import.meta.dirname, '..', 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((r) => setTimeout(r, 15000))]); proc.kill(); });
+  const page = await app.firstWindow();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ type: 'png' })).toString('base64')); } };
+  await page.locator('[data-slot="chat-dock"] textarea').first().waitFor({ timeout: 30000 });
+  await page.locator('[data-slot="sidebar-thread-card"]', { has: page.locator('[data-slot="thread-title-icon"]') }).first().click();
+  const bar = page.locator('[data-slot="goal-bar"]');
+  await bar.getByText('Status').first().waitFor({ timeout: 20000 });
+  await bar.locator('button').first().click();
+  await bar.locator('[data-slot="goal-step-needs"]').first().waitFor();
+  assert.equal(await bar.locator('[data-slot="goal-step-link"]').first().getAttribute('href'), 'https://github.com/acme/demo/pull/7');
+  await shot('capcom-status-bar');
+  const asksBtn = page.getByRole('button', { name: 'Asks (1)' }).first();
+  if (!(await asksBtn.isVisible())) await page.getByRole('button', { name: 'Toggle side cards' }).click();
+  await asksBtn.click(); // the worker's Ask counts in Capcom's own card
+  const panel = page.locator('[data-slot="asks-panel"]');
+  await panel.getByText('Pick a colour?').first().waitFor();
+  await panel.getByText('From W1').first().waitFor();
+  await shot('capcom-asks-panel');
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  const win = page.locator('[data-slot="settings-window"]');
+  await win.locator('nav').getByRole('button', { name: 'Chat Focus', exact: true }).click();
+  await win.locator('[data-slot="settings-front-prompt"][data-prompt="lane"]').click();
+  await page.locator('[data-slot="front-prompt-pop"] textarea').waitFor();
+  await shot('capcom-prompt-popover');
+  assert.ok(p.conversation);
+  console.log('PASS Capcom screens: Status bar, Asks panel, prompt popover');
+});

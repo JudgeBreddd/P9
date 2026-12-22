@@ -8,10 +8,14 @@ export type GoalStep = {
   id: string
   label: string
   done: boolean
+  // A worker's line (P9's front chat): what it needs from the user (an amber dot), and its PR.
+  needs?: string
+  link?: string
 }
 
 export function GoalBar({
   title,
+  label = "Goal",
   steps,
   defaultOpen = false,
   onOpenPlan,
@@ -19,6 +23,7 @@ export function GoalBar({
   className,
 }: {
   title: string
+  label?: string
   steps: GoalStep[]
   defaultOpen?: boolean
   onOpenPlan?: () => void
@@ -28,6 +33,7 @@ export function GoalBar({
   const [open, setOpen] = React.useState(defaultOpen)
   const doneCount = steps.filter((s) => s.done).length
   const allDone = steps.length > 0 && doneCount === steps.length
+  const needs = steps.some((s) => !s.done && s.needs)
 
   return (
     <div
@@ -48,17 +54,19 @@ export function GoalBar({
       >
         <span className="flex min-w-0 items-center gap-2">
           <span
-            className={cn("size-2 shrink-0 rounded-full", allDone ? "bg-success" : "bg-ring")}
+            className={cn("size-2 shrink-0 rounded-full", needs ? "bg-status-interrupted" : allDone ? "bg-success" : "bg-ring")}
             aria-hidden="true"
           />
           <span className="truncate text-foreground">
-            <span className="font-medium text-muted-foreground">Goal:</span> {title}
+            <span className="font-medium text-muted-foreground">{label}:</span> {title}
           </span>
         </span>
         <span className="flex shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground tabular-nums">
-          <span>
-            Plan {doneCount}/{steps.length}
-          </span>
+          {label === "Goal" && (
+            <span>
+              Plan {doneCount}/{steps.length}
+            </span>
+          )}
           {open ? (
             <ChevronDownIcon className="size-3.5" />
           ) : (
@@ -69,12 +77,14 @@ export function GoalBar({
       {open && (
         <div data-slot="goal-bar-open" className="flex max-h-[calc(var(--vvh,100dvh)*0.4)] flex-col gap-1 overflow-y-auto border-t border-border px-3 py-2">
           {/* "Plan" is the live store's stand-in title for a plan with no stated goal: nothing to repeat */}
-          {title !== "Plan" && <p className="mb-1 break-words text-foreground">{title}</p>}
+          {title !== "Plan" && label === "Goal" && <p className="mb-1 break-words text-foreground">{title}</p>}
           {steps.length === 0 && <p className="text-[12px] text-muted-foreground">No plan yet</p>}
           {steps.map((step) => (
             <div key={step.id} className="flex items-center gap-2 text-[12px]">
               {step.done ? (
                 <CheckIcon className="size-3.5 shrink-0 text-success" />
+              ) : step.needs ? (
+                <span className="size-2 shrink-0 rounded-full bg-status-interrupted" aria-hidden="true" />
               ) : (
                 <span className="size-2 shrink-0 rounded-full border border-ring" aria-hidden="true" />
               )}
@@ -85,6 +95,12 @@ export function GoalBar({
                 )}
               >
                 {step.label}
+                {!step.done && step.needs && <span data-slot="goal-step-needs" className="text-status-interrupted"> · needs you: {step.needs}</span>}
+                {step.link && (
+                  <a data-slot="goal-step-link" href={step.link} target="_blank" rel="noreferrer" className="ml-1 text-muted-foreground underline underline-offset-2 hover:text-foreground">
+                    PR
+                  </a>
+                )}
               </span>
             </div>
           ))}

@@ -74,19 +74,21 @@ test('Capcom bar: a worker archived by Capcom is ticked with its status kept, re
   console.log('PASS Capcom bar: ' + JSON.stringify(lines(last)) + '; back after Capcom\'s own plan only; W1 reopened ' + reopened.status + '; bar is not use; plain parent has no bar');
 });
 
-test('Capcom bar: the goal bar on Capcom\'s chat shows one open and one ticked worker', { timeout: 240000 }, async (t) => {
+test('Capcom bar: Capcom\'s Status bar shows one open and one ticked worker', { timeout: 240000 }, async (t) => {
   const { setupNext } = await import('./composer-setup.mjs');
   const { page, instance, errors } = await setupNext(t, 'bar');
   const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ type: 'png' })).toString('base64')); };
   const p = await agent(t, instance, { front: true, title: 'Capcom' });
   await twoWorkers(instance, p);
   await page.getByText('Capcom', { exact: true }).first().click();
-  const bar = page.getByText('Plan 1/2').first();
+  // Capcom's bar is its Status: one open worker is "1 working", no Plan count.
+  const bar = page.locator('[data-slot="goal-bar"]').filter({ hasText: 'Status' }).filter({ hasText: '1 working' }).first();
   await bar.waitFor({ timeout: 20000 });
-  await bar.click();
+  assert.equal(await bar.getByText(/Plan \d/).count(), 0, 'the Status bar shows a Plan count');
+  await bar.locator('button').first().click();
   await page.getByText('W1 — ended: goal sent').first().waitFor({ timeout: 10000 });
   await page.getByText('W2 — ended: goal sent').first().waitFor({ timeout: 10000 });
   await shot('bar-one-ticked');
   assert.deepEqual(errors, []);
-  console.log('PASS Capcom bar shot: Plan 1/2, W1 ticked, W2 open');
+  console.log('PASS Capcom bar shot: Status 1 working, W1 ticked, W2 open');
 });

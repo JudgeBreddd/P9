@@ -542,7 +542,7 @@ type ChatThread = {
   parentId?: string | null // live: the chat that started this one; the list puts it right under that chat
   sprintClosed?: boolean // live: it leads a sprint that was closed
   depth?: number // the list's: how many steps in under its parent (0 for a chat on its own)
-  goal: { title: string; steps: { id: string; label: string; done: boolean }[]; plan?: string; agent?: { status: string; checks: number; lastCheck: string | null; fixed: boolean } } | null // plan: the entries as Markdown (Open)
+  goal: { title: string; label?: string; steps: { id: string; label: string; done: boolean; needs?: string; link?: string }[]; plan?: string; agent?: { status: string; checks: number; lastCheck: string | null; fixed: boolean } } | null // plan: the entries as Markdown (Open)
   cards?: { id: string; kind: string; text: string }[] // live: what its agent pinned with pin_card
   report?: { key: string; text: string; worker: string | null } | null // live: the newest worker report not closed
   messages: ChatMessage[]
@@ -2824,11 +2824,14 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   // Its block in the chat, when the chat's loaded page holds it (Show earlier may not have reached it).
                   const inChat = activeChat?.messages.some((m) => m.userAsk?.id === ask.id)
                   return (
-                    <AskBlock key={ask.id} ask={ask} onAnswer={(text) => answerAsk(ask.id, text, "list")}
+                    <div key={ask.id} className="flex flex-col gap-1">
+                    {ask.from && <p data-slot="ask-from" className="truncate text-xs text-muted-foreground">From {ask.from}</p>}
+                    <AskBlock ask={ask} onAnswer={(text) => answerAsk(ask.id, text, "list")}
                       onJump={inChat ? () => {
                         if (!floatStack) closeCards()
                         document.querySelector(`[data-ask-block="${CSS.escape(ask.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })
                       } : undefined} />
+                    </div>
                   )
                 }) : <p className="text-xs text-muted-foreground">No open Asks in this chat.</p>}
               </div>
@@ -3536,7 +3539,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 <div className="group/goal flex flex-wrap items-start justify-end gap-1">
                   {/* Open, the bar takes the whole line on a phone, and the agent's goal buttons move into its Open plan row, small. */}
                   <div className="min-w-0 flex-1 basis-60 max-md:has-[[data-slot=goal-bar-open]]:basis-full">
-                    <GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} onOpenPlan={activeChat.goal.plan ? () => openArtifact(planView(activeChat.goal!.plan!)) : undefined}
+                    <GoalBar title={activeChat.goal.title} label={activeChat.goal.label} steps={activeChat.goal.steps} onOpenPlan={activeChat.goal.plan ? () => openArtifact(planView(activeChat.goal!.plan!)) : undefined}
                       actions={activeChat.goal.agent && <AgentGoal key={activeChat.id} small className="md:hidden" chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} />} />
                   </div>
                   {activeChat.goal.agent && <AgentGoal key={activeChat.id} className="max-md:group-has-[[data-slot=goal-bar-open]]/goal:hidden" chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} />}

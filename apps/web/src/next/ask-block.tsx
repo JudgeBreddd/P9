@@ -24,6 +24,8 @@ export type UserAsk = {
   answer?: string
   sending?: boolean
   error?: string
+  // The worker chat whose Ask this is, in a front chat's Asks list.
+  from?: string
 }
 
 // The daemon takes an answer of up to this many characters (asks.mjs ANSWER_MAX).

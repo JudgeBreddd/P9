@@ -129,8 +129,12 @@ export const DELEGATE_TOOLS = (input) => {
       input({ chat, close: { type: 'boolean' } }, ['chat'])],
     ['archive_chat', 'Move a chat you started to Archived when its work is done (archived: false brings it back). Nothing is deleted at once: the user can open or unarchive it, until the Delete archived chats after setting (30 days unless changed) deletes it. A chat that is working or waiting on an answer is refused: stop it first. One still running (a background command) is stopped as it is archived, with the chats it started, and is refused while one of those is working. A refusal names the chat that blocked it (chat), lists in stopped the chats already stopped, and in archived any of those it archived.',
       input({ chat, archived: { type: 'boolean' } }, ['chat'])],
-    ['ledger', FRONT_NAME + ' only: what each of your workers has open and what was chosen for the user. Each worker has title, status (P9 sets it on each event, and so can you), open and at. choice records "' + FRONT_NAME + ' chose <choice> (rule c)"; chat with status sets that worker\'s line. Returns the whole ledger.',
-      input({ choice: { type: 'string', maxLength: 500 }, chat, status: { type: 'string', maxLength: 300 } }, [])],
+    ['ledger', FRONT_NAME + ' only: what each of your workers has open and what was chosen for the user. Each worker has title, status (P9 sets it on each event, and so can you), open and at. choice records "' + FRONT_NAME + ' chose <choice> (rule c)"; chat with status sets that worker\'s line. pr (with chat and status): the worker\'s PR on GitHub, https://github.com/<owner>/<repo>/pull/<n>; P9 watches it and tells you when it is merged. Returns the whole ledger.',
+      input({ choice: { type: 'string', maxLength: 500 }, chat, status: { type: 'string', maxLength: 300 }, pr: { type: 'string', maxLength: 300 } }, [])],
+    ['pass_ask', FRONT_NAME + ' only: a worker\'s Ask (its ask_user) waits for you before the user sees it. With answer, you answer it: the worker gets it as the answer to its Ask, marked as yours, not the user\'s. Without, the user sees it (their Asks list, your Status bar, the bell) and their answer goes to the worker. Do not use it for an Ask of your own (that is ask_user).',
+      input({ ask: { type: 'string' }, answer: { type: 'string', maxLength: 10_000 } }, ['ask'])],
+    ['worker_goal', FRONT_NAME + ' only: clear a worker\'s /goal (no goal), or replace it (goal: one it can finish alone). Refused while the worker is in a turn: wait for its turn to end. Do not use it to hand a worker a new task (send_chat does that).',
+      input({ chat, goal: { type: 'string', maxLength: 2000 } }, ['chat'])],
     ['hands_off', FRONT_NAME + ' only: once per worker, ask the user what it needs to be hands-off, as options the user ticks all or some of (an Ask on this chat). '
       + 'The answer becomes the permissions list of the worker\'s project, replacing the one before. Tick in ticked what that list already has, and what the '
       + 'project\'s decisions.md already says yes to. A second call for the same worker is refused. Without options it asks nothing and returns the list.',
@@ -227,7 +231,12 @@ export const unsettled = (info) => {
 // a stale one, or one with neither window read.
 const roomOf = (r) => { const used = r && !r.stale ? [r.fiveHour, r.sevenDay].filter((w) => Number.isFinite(w?.usedPercent)).map((w) => w.usedPercent) : [];
   return used.length ? Math.round(Math.max(0, 100 - Math.max(...used))) : null; };
-export function createDelegate({ chat, allowed, usage }) {
+// prState(repo, number): a PR's state on GitHub ('open', 'closed' or 'merged'), null when it cannot be read; tests pass their own.
+const ghPr = (repo, number) => git('gh', ['api', `repos/${repo}/pulls/${number}`, '--jq', 'if .merged then "merged" else .state end'], { timeout: 20_000, windowsHide: true, env: { ...childEnv(), GH_PROMPT_DISABLED: '1' } })
+  .then((r) => r.stdout.trim(), () => null);
+// P9_PR_EVERY_MS is honoured only under the test home, as P9_WAKE_AFTER_MS is.
+const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/, PR_EVERY_MS = process.env.P9_TEST_HOME && Number(process.env.P9_PR_EVERY_MS) > 0 ? Number(process.env.P9_PR_EVERY_MS) : 2 * 60_000;
+export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   const readyTurns = new Map();
   const waiting = new Map(); // 'caller:chat' -> how many wait_chat calls that caller has open on that chat
   const tierOf = (provider, mode) => TIER[provider]?.[mode];
@@ -1125,7 +1134,41 @@ export function createDelegate({ chat, allowed, usage }) {
   }
   const NO_SCHEDULES = { error: 'schedules-unavailable' };
   // Asks (asks.mjs): no database, none, as for schedules.
-  const userAsks = chat.db ? createAsks({ chat }) : null, NO_ASKS = { error: 'asks-unavailable' };
+  // A front chat worker's Ask and the user's answer to it are events for the front chat's back lane (the answer itself goes to the worker).
+  const frontOf = (id) => { const at = chat.info(id)?.parent; return at && chat.front?.(at) && !shelved(at) ? at : null; };
+  const userAsks = chat.db ? createAsks({ chat, told: (kind, r) => { const front = frontOf(r.chat); if (!front) return;
+    chat.planBar(front);
+    if (kind === 'answered') notify(front, 'answered', `[p9] The user answered ${chat.info(r.chat)?.title ?? r.chat}'s Ask "${r.question.slice(0, 200)}": ${String(r.answer ?? '').slice(0, 600)}`, r.chat + ':answered:' + r.id); } }) : null, NO_ASKS = { error: 'asks-unavailable' };
+  function askUser(caller, args) {
+    if (!userAsks) return NO_ASKS;
+    const front = frontOf(caller);
+    if (!front) return userAsks.ask(caller, args);
+    const made = userAsks.ask(caller, args, undefined, true);
+    if (!made.askId) return made;
+    const line = `[p9] ${chat.info(caller)?.title ?? caller} asks (ask ${made.askId}): ${args.question.trim()}`
+      + (args.options ? ' Options: ' + args.options.join(' | ') + '.' : '') + (args.recommended ? ' It recommends: ' + args.recommended + '.' : '') + (args.why ? ' Why: ' + args.why.slice(0, 300) : '')
+      + ' pass_ask { ask } shows it to the user; pass_ask { ask, answer } answers it.';
+    // A lane that cannot take it shows the Ask to the user at once: never held with nobody to pass it on.
+    toLane(front, 'asked', line, caller + ':ask:' + made.askId).catch(() => { userAsks.release(made.askId); chat.planBar(front); });
+    return { askId: made.askId, detail: 'Asked. Your ' + FRONT_NAME + ' chat reads it first and answers it or passes it to the user; the answer comes into this chat as a message. Keep working on what it does not touch.' };
+  }
+  function passAsk(caller, args) {
+    if (!chat.front(caller)) return { error: 'request-refused', detail: 'Only a ' + FRONT_NAME + ' chat passes on its workers\' Asks.' };
+    if (!userAsks) return NO_ASKS;
+    const r = userAsks.held(args.ask);
+    if (!r || chat.info(r.chat)?.parent !== caller) return { error: 'ask-not-found', detail: 'ask: the ask id of an Ask one of your workers is waiting on, not yet passed on.' };
+    if (args.answer === undefined) { userAsks.release(r.id); chat.planBar(caller); return { ask: r.id, passed: 'to the user' }; }
+    if (!text(args.answer, 10_000)) return { error: 'request-refused', detail: 'answer: 1 to 10000 characters.' };
+    return userAsks.answer(r.id, { text: args.answer, via: 'capcom' }).then(({ status, ...out }) => out);
+  }
+  async function workerGoal(caller, args) {
+    if (!chat.front(caller)) return { error: 'request-refused', detail: 'Only a ' + FRONT_NAME + ' chat sets its workers\' goals.' };
+    if (!reach(caller, args.chat)?.mine) return { error: 'chat-not-found', detail: 'chat: one of your workers.' };
+    if (args.goal !== undefined && !text(args.goal, 2000)) return { error: 'request-refused', detail: 'goal: 1 to 2000 characters, or leave it out to clear the goal.' };
+    const sent = await chat.command(args.chat, args.goal === undefined ? '/goal clear' : '/goal ' + args.goal.trim(), caller);
+    if (sent.status === 202) goalTold.delete(args.chat); // a new goal's failed checks count from 0
+    return sent.status === 202 ? { chat: args.chat, goal: args.goal === undefined ? 'cleared' : 'set' } : { error: sent.error ?? 'not-sent', ...(sent.detail && { detail: sent.detail }) };
+  }
   // The Macro card (server.mjs /chat/:id/schedules): the person's own schedules for a chat, and its agent's, each marked
   // by who set it. They set, change, pause and remove their own; of the agent's they pause, resume or remove (by: agent).
   const ownerOf = (id, by) => (by === 'agent' ? id : USER + id);
@@ -1686,10 +1729,13 @@ export function createDelegate({ chat, allowed, usage }) {
   // stopped then (after a restart, say) and started within END_HOLD_MS gets no end line steered into its new turn.
   // A front chat's worker archived (by its front chat or the user): its line on the front chat's bar is ticked, its status kept. The hook fires
   // again at each turn end of an archived chat, so only an open line is written.
+  // Its open and held Asks close with it: nobody is left to need the answer.
   chat.archived?.((id) => { const front = chat.info(id)?.parent;
+    if (front && chat.front?.(front) && chat.info(id)?.archived) userAsks?.closeAll(id);
     if (front && chat.front?.(front) && chat.info(id)?.archived && chat.ledger(front).workers[id]?.open === true) chat.ledger(front, (l) => Object.assign(l.workers[id], { open: false, at: Date.now() })); });
   chat.settled((id, ok, how) => { const lead = chat.laneOf(id); if (lead) return void laneEnded(lead, id);
     if (chat.front?.(id)) chat.planBar(id);
+    goalStuck(id);
     // A front chat's worker's brief, answered "ok": its /goal goes now, alone, and that turn's end is the one reported. A brief
     // turn that failed is reported like any other end, and gets no /goal.
     // The entry stays until the /goal is taken, so wait_chat keeps the worker working till then.
@@ -1766,7 +1812,7 @@ export function createDelegate({ chat, allowed, usage }) {
   // lane is made on the first event, on the front chat's provider and folder (ponytail: not its Claude profile). Each event sets
   // the worker's ledger line first, so a lane that fails still leaves it right. A lane turn's end is a row on the front chat.
   const up = (id) => chat.front(id) || ['running', 'turn'].includes(chat.info(id)?.state); // a parent that takes events now
-  const STATUS = { ended: 'ended its turn', failed: 'failed', stopped: 'stopped', approval: 'waiting on an approval', question: 'waiting on a question', compacting: 'compacting', ready: 'ready' };
+  const STATUS = { ended: 'ended its turn', failed: 'failed', stopped: 'stopped', approval: 'waiting on an approval', question: 'waiting on a question', compacting: 'compacting', ready: 'ready', asked: 'asked a question', answered: 'got the user\'s answer', merged: 'its PR was merged', goal: 'its goal check keeps failing' };
   // lane -> the event lines sent since its last row (a queued line joins the batch: settled fires once it is drained); front -> its lane being made
   const laneIn = new Map(), making = new Map();
   // An event no lane could take (one could not be made, or its turn was refused) is a note on the front chat, never lost.
@@ -1777,7 +1823,10 @@ export function createDelegate({ chat, allowed, usage }) {
     if (!making.has(front)) {
       const p = chat.info(front);
       making.set(front, chat.create({ provider: p.provider, title: ('Back lane: ' + p.title).slice(0, 120), folder: p.folder, ...(p.project && { project: p.project }) }, undefined, { lane: front })
-        .then((made) => { if (!made.conversation) throw new Error(made.error ?? 'lane-not-made'); return made.conversation; }).finally(() => making.delete(front)));
+        .then((made) => { if (!made.conversation) throw new Error(made.error ?? 'lane-not-made');
+          // A new lane's system prompt already has the user's edit: nothing to tell it at its first event.
+          chat.db?.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('laneprompt:' + made.conversation, hashOf(chat.capcomPrompt?.('lane') ?? ''));
+          return made.conversation; }).finally(() => making.delete(front)));
     }
     return making.get(front);
   };
@@ -1791,14 +1840,46 @@ export function createDelegate({ chat, allowed, usage }) {
     const lane = await laneFor(front), mode = chat.info(front)?.mode ?? chat.lastMode?.(front) ?? undefined; // never wider than its front chat
     const taken = line.slice(0, 1000);
     laneIn.set(lane, [...laneIn.get(lane) ?? [], taken]); // before the prompt: its turn may end before the prompt returns
-    const text = line + '\n' + PROVIDER_RULE; // every event, so the rule outlives a compaction (the row keeps the event alone)
+    // The user's edit of the lane's prompt (the front chat's settings) reaches a lane made before it with its next event, once.
+    const prompt = chat.capcomPrompt?.('lane'), seen = hashOf(prompt ?? ''), saw = chat.db?.prepare('SELECT value FROM prefs WHERE key = ?').get('laneprompt:' + lane)?.value ?? hashOf(chat.capcomPrompt?.('lane', true) ?? '');
+    const changed = prompt && saw !== seen ? `[P9: the user changed your instructions. They now read, in place of your system prompt's:\n${prompt}]\n\n` : '';
+    const text = changed + line + '\n' + PROVIDER_RULE; // every event, so the rule outlives a compaction (the row keeps the event alone)
     let sent = await chat.prompt(lane, { text, ...(mode && { mode }) }, undefined, 'p9');
     if (sent.status === 409) sent = await chat.prompt(lane, { text, when: 'queue', ...(mode && { mode }) }, undefined, 'p9');
     if (!(sent.status < 300)) { laneIn.set(lane, (laneIn.get(lane) ?? []).filter((x) => x !== taken)); throw new Error(sent.error ?? 'lane-refused'); }
+    if (prompt && chat.db) chat.db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('laneprompt:' + lane, seen);
   }
+  // A front chat worker's /goal check that found it not met 3 more times since the lane last heard: the lane may clear or
+  // rewrite it (worker_goal). The first job's worker re-checked a goal that waited on another machine for half an hour.
+  const goalTold = new Map(), GOAL_STUCK = 3;
+  function goalStuck(id) {
+    const front = frontOf(id), g = front && chat.goal?.(id);
+    if (!g || g.status !== 'active' || !(g.iterations >= (goalTold.get(id) ?? 0) + GOAL_STUCK)) return;
+    goalTold.set(id, g.iterations);
+    notify(front, 'goal', `[p9] ${chat.info(id)?.title ?? id}'s goal check found its goal not met ${g.iterations} times${g.lastReason ? ': ' + g.lastReason.slice(0, 300) : ''}. If it waits on something it cannot finish alone, worker_goal { chat } clears it, or worker_goal { chat, goal } gives it one it can finish.`, id + ':goal');
+  }
+  // P9 watches each open front chat worker's recorded PR (ledger pr) on GitHub; a merge is a lane event, and the line keeps its state.
+  async function prWatch() {
+    for (const c of chat.list?.() ?? []) {
+      if (c.archived || !chat.front(c.id)) continue;
+      for (const [id, w] of Object.entries(chat.ledger(c.id).workers ?? {})) {
+        const m = w.open !== false && ['open', undefined].includes(w.prState) && PR_URL.exec(w.pr ?? '');
+        if (!m) continue;
+        const now = await prState(m[1], m[2]).catch(() => null);
+        if (!['open', 'closed', 'merged'].includes(now) || now === w.prState) continue;
+        chat.ledger(c.id, (l) => { if (l.workers[id]?.pr === w.pr) l.workers[id].prState = now; });
+        if (now === 'merged') notify(c.id, 'merged', `[p9] ${w.title}'s PR ${w.pr} was merged. archive_chat it unless it has work left: its open Asks close and its Status line ticks.`, id + ':merged');
+      }
+    }
+  }
+  if (chat.db) setInterval(() => void prWatch().catch(() => {}), PR_EVERY_MS).unref?.();
   function laneEnded(front, lane) {
     const events = laneIn.get(lane) ?? [];
     laneIn.delete(lane);
+    // An Ask the lane's turn left held (it failed, ended without pass_ask, or answered another way) goes to the user.
+    const left = events.map((e) => /^\[p9\] .*? asks \(ask ([^)\s]+)\):/.exec(e)?.[1]).filter((id) => id && userAsks?.held(id));
+    for (const id of left) userAsks.release(id);
+    if (left.length) chat.planBar(front);
     chat.laneRow(front, { lane, events, reply: chat.reply(lane).slice(-4000) });
   }
   // The front chat (CAPCOM-PLAN phase 6): one hands-off Ask per worker, kept as prefs handsoff:<worker>; its answer becomes the
@@ -1836,9 +1917,11 @@ export function createDelegate({ chat, allowed, usage }) {
     if (!chat.front(caller)) return { error: 'request-refused', detail: 'Only a ' + FRONT_NAME + ' chat keeps a ledger.' };
     if (args.choice !== undefined && !text(args.choice, 500)) return { error: 'request-refused', detail: 'choice: 1 to 500 characters.' };
     if ((args.chat !== undefined || args.status !== undefined) && !(text(args.status, 300) && reach(caller, args.chat)?.mine)) return { error: 'request-refused', detail: 'chat and status together: one of your workers and 1 to 300 characters.' };
+    if (args.pr !== undefined && (args.status === undefined || !PR_URL.test(args.pr))) return { error: 'request-refused', detail: 'pr: with chat and status, a GitHub PR link, https://github.com/<owner>/<repo>/pull/<n>.' };
     if (args.choice !== undefined || args.status !== undefined) chat.ledger(caller, (l) => {
       if (args.choice !== undefined) l.choices.push({ at: Date.now(), text: FRONT_NAME + ' chose ' + args.choice.trim() + ' (rule c)' });
-      if (args.status !== undefined) Object.assign(l.workers[args.chat] ??= { title: chat.info(args.chat)?.title, open: true }, { status: args.status, at: Date.now() });
+      if (args.status !== undefined) Object.assign(l.workers[args.chat] ??= { title: chat.info(args.chat)?.title, open: true }, { status: args.status, at: Date.now() },
+        args.pr !== undefined && l.workers[args.chat].pr !== args.pr && { pr: args.pr, prState: 'open' }); // a new PR is taken as open until GitHub says otherwise
     });
     return chat.ledger(caller);
   }
@@ -1878,7 +1961,9 @@ export function createDelegate({ chat, allowed, usage }) {
       const mine = schedules.save(caller, { id: args.id, paused: true }, caller);
       return mine.error === 'schedule-not-found' ? schedules.save(USER + caller, { id: args.id, paused: true }, caller) : mine;
     },
-    ask_user: (args, caller) => (userAsks ? userAsks.ask(caller, args) : NO_ASKS),
+    ask_user: (args, caller) => askUser(caller, args),
+    pass_ask: (args, caller) => passAsk(caller, args),
+    worker_goal: (args, caller) => workerGoal(caller, args),
     withdraw_ask: (args, caller) => { if (!userAsks) return NO_ASKS; const { status, ...r } = userAsks.withdraw(args.askId, 'agent', caller); return r; },
     remove_schedule: (args, caller) => (chat.lock(caller).on ? { error: 'agent-lock-on' } : schedules ? schedules.remove(caller, args.id) : NO_SCHEDULES),
     wait_chat: (args, caller, signal) => waitChat(caller, args, signal),
@@ -1922,6 +2007,7 @@ export function createDelegate({ chat, allowed, usage }) {
     jobs,
     // Not tools: the Asks list's answer, dismiss and Settings switch (server.mjs /asks).
     ownerAsks: userAsks,
+    prWatch,
     ownerResume: (sprint) => resumeSprint(sprint, true),
     // Not a tool: the desktop's Start button (setup-routes.mjs), the owner's press.
     ownerStart: (sprint, signal, hooksHash) => startSprint(sprint, null, signal, hooksHash),
