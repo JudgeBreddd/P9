@@ -92,7 +92,7 @@ test('plan_usage: the size is learned from this P9\'s own turns, and a plan with
   const reading = L.prepare("INSERT INTO limits VALUES (?, 'sevenDay', ?, ?, ?)"), turn = T.prepare('INSERT INTO turns VALUES (?, ?, ?, ?, ?, ?)');
   const resets = NOW + 3 * 24 * HOUR;
   // Three days; each hour of six the % rises 1 point and P9 ran a turn: big's turn is 1M units (600k in + 80k out x 5),
-  // small's 100k. small also rises 10 points in one stretch with no turn here (use outside this P9), which is not counted.
+  // small's a tenth of that. small also rises once with no turn here (use outside this P9), which is not counted.
   for (const [id, input, output] of [['big', 600_000, 80_000], ['small', 60_000, 8_000]]) {
     let used = 0;
     for (let day = 3; day >= 1; day--) for (let h = 0; h <= 6; h++) {
