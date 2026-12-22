@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { runServerBench } from '../scripts/bench/server.mjs';
 
 test('benchmark harness seeds a synthetic ledger and collects server metrics', { timeout: 60_000 }, async () => {
-  const metrics = await runServerBench({ quick: true });
+  const metrics = await runServerBench({ dbPath: null, outPath: null, quick: true });
   assert.equal(metrics.source, 'synthetic');
   assert.ok(metrics.ledger.events > 100);
   assert.equal(metrics.ledger.chats, 8);

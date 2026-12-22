@@ -20,7 +20,7 @@ node scripts/with-tmp.mjs node --test scripts/bench/browser.mjs
 node scripts/with-tmp.mjs node --test scripts/bench/phone-lte.mjs
 ```
 
-To benchmark against a copy of a real ledger (the source file is copied before opening and never mutated):
+To benchmark against a copy of a real ledger (use a checkpointed copy, e.g. via SQLite `.backup`; the source file is copied before opening and never mutated):
 
 ```sh
 P9_BENCH_DB=/path/to/copy-of-p9.db P9_BENCH_OUT=/path/to/metrics.json \

@@ -1,7 +1,7 @@
 // Desktop browser /next performance benchmark (Chromium via Playwright).
 // Usage:
-//   node --test scripts/bench/browser.mjs                  (runs on a synthetic ledger)
-//   P9_BENCH_DB=/path/to/copy.db node --test scripts/bench/browser.mjs
+//   node scripts/with-tmp.mjs node --test scripts/bench/browser.mjs                  (runs on a synthetic ledger)
+//   P9_BENCH_DB=/path/to/copy.db node scripts/with-tmp.mjs node --test scripts/bench/browser.mjs
 //   P9_BENCH_OUT=/path/to/metrics.json ...
 import test from 'node:test';
 import path from 'node:path';
@@ -9,7 +9,7 @@ import { mkdir, writeFile, copyFile, chmod } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { chromium } from '@playwright/test';
-import { remoteDaemon, passkeyDevice, enrollDevice, root } from '../../test/helpers.mjs';
+import { remoteDaemon, passkeyDevice, enrollDevice, ledgerPath, root } from '../../test/helpers.mjs';
 import { seedLedger } from './seed.mjs';
 
 const log = (...a) => console.log('PERF', ...a);
@@ -32,9 +32,9 @@ test('browser /next benchmark', { timeout: 1_800_000 }, async (t) => {
   let big = null;
 
   const setup = async (paths) => {
-    const dir = path.join(paths.directory, '.local', 'state', 'p9-foundation');
+    const dbFile = ledgerPath(paths);
+    const dir = path.dirname(dbFile);
     await mkdir(dir, { recursive: true, mode: 0o700 }); await chmod(dir, 0o700);
-    const dbFile = path.join(dir, 'p9.db');
     if (src) await copyFile(src, dbFile);
     else seedLedger(dbFile);
     const ro = new DatabaseSync(dbFile, { readOnly: true });
@@ -148,9 +148,15 @@ test('browser /next benchmark', { timeout: 1_800_000 }, async (t) => {
   const switchTimes = [];
   d = await record(async () => {
     for (let i = 0; i < n; i += 1) {
+      const card = cards.nth(i);
+      if ((await card.getAttribute('data-active')) === 'true') continue;
+      const prev = await page.locator(view).getAttribute('data-thread-chat');
       const t0 = performance.now();
-      await cards.nth(i).click();
-      await page.waitForFunction(([v]) => { const el = document.querySelector(v); return el && el.dataset.threadChat; }, [view], { timeout: 30000 });
+      await card.click();
+      await page.waitForFunction(([v, p]) => {
+        const el = document.querySelector(v);
+        return el?.dataset.threadChat && el.dataset.threadChat !== p && el.querySelector('[data-cur]');
+      }, [view, prev], { timeout: 30000 });
       switchTimes.push(Math.round(performance.now() - t0));
       await page.waitForTimeout(400);
     }

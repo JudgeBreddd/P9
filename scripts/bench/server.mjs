@@ -6,6 +6,7 @@
 import test from 'node:test';
 import path from 'node:path';
 import { mkdtempSync, copyFileSync, rmSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import os from 'node:os';
 import v8 from 'node:v8';
 import vm from 'node:vm';
@@ -28,16 +29,19 @@ const summarize = (xs) => {
 };
 const fmt = (st) => `min=${st.min} median=${st.median} p95=${st.p95} max=${st.max} ms (n=${st.n})`;
 
-export async function runServerBench({ dbPath = process.env.P9_BENCH_DB, quick = false } = {}) {
+export async function runServerBench({ dbPath = process.env.P9_BENCH_DB, outPath = process.env.P9_BENCH_OUT, quick = false } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'p9-bench-server-'));
   const file = path.join(dir, 'p9.db');
   const metrics = { source: dbPath ? 'custom' : 'synthetic', timestamp: new Date().toISOString() };
+  let ledger = null;
   try {
     if (dbPath) copyFileSync(dbPath, file);
     else seedLedger(file, quick ? { chats: 8, archived: 2, chunksPerBig: 120, chunksPerChat: 20 } : {});
 
-    let [msUpgrade, ledger] = time(() => openLedger(file));
+    let msUpgrade;
+    [msUpgrade, ledger] = time(() => openLedger(file));
     ledger.db.close();
+    ledger = null;
     let msWarm;
     [msWarm, ledger] = time(() => openLedger(file));
     const db = ledger.db;
@@ -135,24 +139,29 @@ export async function runServerBench({ dbPath = process.env.P9_BENCH_DB, quick =
         ]) {
           const rss0 = process.memoryUsage().rss; let peak = rss0;
           const tick = setInterval(() => { peak = Math.max(peak, process.memoryUsage().rss); }, 50);
-          const a = performance.now(); const w = await start(); await w.idle(); const m = Math.round(performance.now() - a);
-          clearInterval(tick);
-          metrics.workers[name] = { coldStartMs: m, peakDeltaBytes: peak - rss0 };
-          log(`S8 ${name} worker cold start: ${m} ms, peak +${mb(peak - rss0)}`);
-          await w.close();
+          let w = null;
+          try {
+            const a = performance.now(); w = await start(); await w.idle(); const m = Math.round(performance.now() - a);
+            metrics.workers[name] = { coldStartMs: m, peakDeltaBytes: peak - rss0 };
+            log(`S8 ${name} worker cold start: ${m} ms, peak +${mb(peak - rss0)}`);
+          } finally {
+            clearInterval(tick);
+            await w?.close();
+          }
         }
       }
     } finally {
       await chat.shutdown();
     }
-    if (process.env.P9_BENCH_OUT) writeFileSync(process.env.P9_BENCH_OUT, JSON.stringify(metrics, null, 2));
+    if (outPath) writeFileSync(outPath, JSON.stringify(metrics, null, 2));
     return metrics;
   } finally {
+    try { ledger?.db?.close(); } catch {}
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (Boolean(process.argv[1]) && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   test('server & data-layer benchmark', { timeout: 1_800_000 }, async () => {
     await runServerBench();
   });

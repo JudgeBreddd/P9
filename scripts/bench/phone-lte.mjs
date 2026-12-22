@@ -1,14 +1,14 @@
 // Phone /next performance benchmark under simulated LTE (390x844, 350 ms RTT, 2 Mbps down, 1 Mbps up).
 // Usage:
-//   node --test scripts/bench/phone-lte.mjs                  (runs on a synthetic ledger)
-//   P9_BENCH_DB=/path/to/copy.db node --test scripts/bench/phone-lte.mjs
+//   node scripts/with-tmp.mjs node --test scripts/bench/phone-lte.mjs                  (runs on a synthetic ledger)
+//   P9_BENCH_DB=/path/to/copy.db node scripts/with-tmp.mjs node --test scripts/bench/phone-lte.mjs
 //   P9_BENCH_OUT=/path/to/metrics.json ...
 import test from 'node:test';
 import path from 'node:path';
 import { mkdir, writeFile, copyFile, chmod } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
 import { chromium } from '@playwright/test';
-import { remoteDaemon, passkeyDevice, enrollDevice, root } from '../../test/helpers.mjs';
+import { remoteDaemon, passkeyDevice, enrollDevice, ledgerPath, root } from '../../test/helpers.mjs';
 import { seedLedger } from './seed.mjs';
 
 const log = (...a) => console.log('PERF_PHONE', ...a);
@@ -18,9 +18,9 @@ test('phone /next benchmark under simulated LTE', { timeout: 1_800_000 }, async 
   const metrics = { source: src ? 'custom' : 'synthetic', timestamp: new Date().toISOString() };
 
   const setup = async (paths) => {
-    const dir = path.join(paths.directory, '.local', 'state', 'p9-foundation');
+    const dbFile = ledgerPath(paths);
+    const dir = path.dirname(dbFile);
     await mkdir(dir, { recursive: true, mode: 0o700 }); await chmod(dir, 0o700);
-    const dbFile = path.join(dir, 'p9.db');
     if (src) await copyFile(src, dbFile);
     else seedLedger(dbFile);
     await mkdir(path.join(paths.workspace, 'hub'), { recursive: true });
@@ -107,16 +107,17 @@ test('phone /next benchmark under simulated LTE', { timeout: 1_800_000 }, async 
 
   const switchTimes = [];
   const limit = Math.min(3, cardCount);
-  for (let i = 0; i < limit; i += 1) {
+  if (limit >= 2) for (let i = 0; i < limit; i += 1) {
     drawer = await openDrawer();
     cards = drawer.locator('[data-slot="sidebar-thread-card"]');
     const prev = await page.locator(view).getAttribute('data-thread-chat');
+    const targetIdx = (await cards.nth(i).getAttribute('data-active')) === 'true' ? (i + 1) % limit : i;
     const t0 = performance.now();
-    await cards.nth(i).click();
-    await page.waitForFunction(([v, p, idx]) => {
+    await cards.nth(targetIdx).click();
+    await page.waitForFunction(([v, p]) => {
       const el = document.querySelector(v);
-      return el?.dataset.threadChat && (idx === 0 || el.dataset.threadChat !== p || el.querySelector('[data-cur]')) && el.querySelector('[data-cur]');
-    }, [view, prev, i], { timeout: 30000 });
+      return el?.dataset.threadChat && el.dataset.threadChat !== p && el.querySelector('[data-cur]');
+    }, [view, prev], { timeout: 30000 });
     switchTimes.push(Math.round(performance.now() - t0));
     await page.waitForTimeout(300);
   }
