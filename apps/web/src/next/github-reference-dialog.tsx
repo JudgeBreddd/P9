@@ -152,7 +152,7 @@ const call = (action: string, body: object): Promise<GithubAnswer> =>
 // Mounted by NextApp only while a desktop chat of a linked project is showing (keyed by chat and repository, so either
 // changing closes the view). A #N reference button in the chat, or the Git card's View PR (the "p9-github" event),
 // opens that number here; kept out of NextApp so none of it is parsed before /next is usable.
-export default function GithubReferences({ chat, gitPr, openLink }: { chat: string; gitPr: () => void; openLink: (url: string) => void }) {
+export default function GithubReferences({ chat, store, openLink }: { chat: string; store: unknown; openLink: (url: string) => void }) {
   const [number, setNumber] = React.useState<number | null>(null)
   React.useEffect(() => {
     const click = (event: MouseEvent) => {
@@ -166,6 +166,6 @@ export default function GithubReferences({ chat, gitPr, openLink }: { chat: stri
   }, [])
   return number ? <GithubReferenceDialog key={number} number={number} close={() => setNumber(null)}
     read={(diff) => call("githubReference", { id: chat, number, ...(diff && { diff: true }) })}
-    merge={(merge) => call("githubMerge", { id: chat, number, merge }).then(r => { if (r.status === 200) gitPr(); return r })}
+    merge={(merge) => call("githubReference", { id: chat, number, merge }).then(r => { if (r.status === 200) (store as { gitPr: () => void }).gitPr(); return r })}
     openLink={openLink} /> : null
 }

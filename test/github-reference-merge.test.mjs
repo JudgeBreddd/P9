@@ -61,11 +61,11 @@ test('the PR viewer confirms a merge before sending the reviewed head', { timeou
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo, folder: 'checkout' } }] } };
         if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
-        if (action === 'githubReference') return { status: 200, body: {
+        if (action === 'githubReference' && !body.merge) return { status: 200, body: {
           repo, number: 13, title: 'Update prices', kind: 'pull', state: merged ? 'MERGED' : 'OPEN',
           canMerge: !merged, head: sha, url: `https://github.com/${repo}/pull/13`, comments: [], checks: [],
         } };
-        if (action === 'githubMerge') {
+        if (action === 'githubReference' && body.merge) {
           window.mergeCalls.push(body.merge);
           if (body.merge.confirm === 'approved') { merged = true; return { status: 200, body: { merged } }; }
           return { status: 409, body: { error: 'confirm-merge', token: 'approved', title: 'Update prices', repo, base: 'main', method: 'squash', prHead: sha } };
@@ -101,10 +101,10 @@ test('after new commits refuse a merge, the PR viewer reads the PR again and pin
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo, folder: 'checkout' } }] } };
       if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
-      if (action === 'githubReference') return { status: 200, body: {
+      if (action === 'githubReference' && !body.merge) return { status: 200, body: {
         repo, number: 13, title: 'Update prices', kind: 'pull', state: 'OPEN', canMerge: true, head, url: `https://github.com/${repo}/pull/13`, comments: [], checks: [],
       } };
-      if (action === 'githubMerge') {
+      if (action === 'githubReference' && body.merge) {
         window.mergeCalls.push(body.merge.prHead);
         if (body.merge.prHead === old) { head = moved; return { status: 409, body: { error: 'pr-moved' } }; }
         return { status: 409, body: { error: 'confirm-merge', token: 't', title: 'Update prices', repo, base: 'main', method: 'squash', prHead: body.merge.prHead } };
