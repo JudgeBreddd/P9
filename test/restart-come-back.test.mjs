@@ -94,10 +94,12 @@ test('a chat whose start after a restart was cut again is not started a second t
 
 test('a goal chat whose last turn the user interrupted is not started again after a restart', { timeout: 240000 }, async (t) => {
   const { box, now, chat, send, ended, said, again, usersAfter } = await setup(t);
-  const id = await chat();
+  const id = await chat(), other = await chat();
   let mark = await now();
   await send(id, 'goal {"objective":"ship B3","status":"active"}');
   await ended(id, mark);
+  await send(other, 'goal {"objective":"ship B4","status":"active"}');
+  await ended(other, mark);
   mark = await now();
   await send(id, 'slow');
   await said(id, 'working', mark);
@@ -105,8 +107,9 @@ test('a goal chat whose last turn the user interrupted is not started again afte
   await ended(id, mark);
   mark = await now();
   await again('state-2', { clean: true });
-  await call(box.instance, '/chat'); // answers once the start-up sweep is done
-  await pause(3000);
+  // The goal nobody interrupted comes back; every come-back starts together, so by its turn-end any other was sent too.
+  await ended(other, mark);
+  assert.deepEqual((await usersAfter(other, mark)).map((u) => u.text), ['/goal ship B4']);
   assert.deepEqual(await usersAfter(id, mark), [], 'a goal the user interrupted was started again');
   console.log('PASS restart come-back: a goal chat the user interrupted stayed stopped');
 });
@@ -132,4 +135,26 @@ test('a worker whose goal a paused sprint refuses after a restart is named to it
   for (let i = 0; i < 100 && !await told(); i += 1) await pause(200);
   assert.ok(await told(), 'the lead was not told its worker was not started again');
   console.log('PASS restart come-back: a worker whose /goal the paused sprint refused was named to its lead');
+});
+
+test('a lead outside a sprint whose first turn never ended is still told of a worker not started again', { timeout: 240000 }, async (t) => {
+  let instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const lead = await agent(t, instance);
+  const kid = await lead.tool('open_chat', { text: 'slow', title: 'Cut kid' });
+  await until(instance, (e) => e.conversation === kid.chat && e.data?.content?.text === 'working');
+  instance.child.kill('SIGTERM');
+  await once(instance.child, 'exit');
+  // The state a second kill leaves: the lead's first turn never ended, and the worker's come-back was already cut once.
+  const db = new DatabaseSync(ledgerPath(instance));
+  db.prepare("DELETE FROM events WHERE conversation = ? AND type = 'turn-end'").run(lead.conversation);
+  const mark = db.prepare('SELECT max(cursor) AS at FROM events').get().at;
+  db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('came-back:' + kid.chat, JSON.stringify(mark));
+  db.close();
+  instance = await restart(t, instance, 'state-2');
+  const line = '[p9] P9 restarted. Interrupted mid-turn and not started again: Cut kid.';
+  const told = async () => (await events(instance, lead.conversation)).some((e) => e.cursor > mark && e.type === 'user' && e.data?.text === line);
+  for (let i = 0; i < 100 && !await told(); i += 1) await pause(200);
+  assert.ok(await told(), 'a lead outside a sprint was not told its worker was not started again');
+  console.log('PASS restart come-back: a lead outside a sprint whose first turn never ended was told of its capped worker');
 });
