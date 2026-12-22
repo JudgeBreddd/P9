@@ -44,7 +44,7 @@ import {
 } from "lucide-react"
 
 import { cn } from "@/lib/utils"
-const AskCard = lazy(() => import("@/components/ui/ask-card").then((m) => ({ default: m.AskCard })))
+import { AskCard } from "@/components/ui/ask-card"
 import type { QuestionField } from "./question-form"
 const QuestionForm = lazy(() => import("./question-form").then((m) => ({ default: m.QuestionForm })))
 const QUEUED_HINT = "A message sent now waits on this phone and goes once you answer this."
@@ -3411,10 +3411,10 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                             Decision recorded: {msg.ask.chosen}
                           </Tag>
                         ) : (
-                          <React.Suspense fallback={null}>{msg.ask.fields ? (
+                          msg.ask.fields ? (
                             <AskCard eyebrow={msg.ask.sending ? "Sending your answer…" : msg.ask.from ? "Worker asks" : "Needs your answer"} question={msg.ask.question}>
                               {workerHint(msg.ask.from)}
-                              <QuestionForm
+                              <React.Suspense fallback={null}><QuestionForm
                                 key={msg.id}
                                 draft={[msg.id, msg.ask.question, ...msg.ask.fields.map((f) => f.key)].join("\n")}
                                 sending={msg.ask.sending}
@@ -3424,7 +3424,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                                 onAnswer={(vals, touched) =>
                                   activeChat && store.answerQuestion(activeChat.id, msg.id, vals, touched)
                                 }
-                              />
+                              /></React.Suspense>
                             </AskCard>
                           ) : (
                             <AskCard
@@ -3449,7 +3449,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                                 </p>
                               )}
                             </AskCard>
-                          )}</React.Suspense>
+                          )
                         )}
                       </div>
                     )}
