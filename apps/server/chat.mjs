@@ -457,9 +457,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const line = String(text ?? '').trim().split('\n')[0].trim();
     return line.length > 100 ? line.slice(0, 99) + '…' : line;
   };
-  // Prepared statements and per-chat event-metadata cache for chat.list(), keyed on each chat's newest event cursor.
+  // Prepared statements and per-chat event-metadata cache for chat.list(), keyed on each chat's newest event cursor and timestamp.
   const listMetaCache = new Map();
-  const listBaseCols = 'id, provider, title, state, created, folder, project, archived, parent, key, COALESCE((SELECT MAX(cursor) FROM events WHERE conversation = c.id), 0) AS maxCur';
+  const dataVersionStmt = db.prepare('PRAGMA data_version');
+  let lastDataVersion = 0;
+  const listBaseCols = 'id, provider, title, state, created, folder, project, archived, parent, key, COALESCE((SELECT MAX(cursor) FROM events WHERE conversation = c.id), 0) AS maxCur, COALESCE((SELECT at FROM events WHERE cursor = (SELECT MAX(cursor) FROM events WHERE conversation = c.id)), 0) AS maxAt';
   const listBaseAll = db.prepare(`SELECT ${listBaseCols} FROM conversations c`);
   const listBaseOnly = db.prepare(`SELECT ${listBaseCols} FROM conversations c WHERE c.id IN (SELECT value FROM json_each(?))`);
   const allPrefsStmt = db.prepare('SELECT key, value FROM prefs');
@@ -2909,13 +2911,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     kept: (id) => !!live.get(id)?.kept,
     // only: just these chat IDs (a caller that needs a few chats skips every other chat's per-row reads).
     list: (plans = new Map(), only = null) => {
+      const dv = dataVersionStmt.get().data_version;
+      if (dv !== lastDataVersion) { listMetaCache.clear(); lastDataVersion = dv; }
       const base = only ? listBaseOnly.all(JSON.stringify([...only])) : listBaseAll.all();
       const prefMap = new Map(allPrefsStmt.all().map((r) => [r.key, r.value]));
-      const rows = base.map(({ key, maxCur, ...c }) => {
+      const rows = base.map(({ key, maxCur, maxAt, ...c }) => {
         let meta = listMetaCache.get(c.id);
-        if (!meta || meta.maxCur !== maxCur) {
+        if (!meta || meta.maxCur !== maxCur || meta.maxAt !== maxAt) {
           const m = listMetaStmt.get(c.id, c.created);
-          meta = { maxCur, used: m.used, sent: m.sent === 1, said: m.said, raised: m.raised, named: m.named === 1, waiting: m.waiting === 1, preview: preview(c.id) };
+          meta = { maxCur, maxAt, used: m.used, sent: m.sent === 1, said: m.said, raised: m.raised, named: m.named === 1, waiting: m.waiting === 1, preview: preview(c.id) };
           listMetaCache.set(c.id, meta);
         }
         const rawProfile = c.provider === 'claude' ? prefMap.get('profile:' + c.id) : undefined;
