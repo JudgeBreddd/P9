@@ -42,7 +42,7 @@ import { git } from './folder-copy.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE } from './agents.mjs';
-import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED } from './agents.mjs';
+import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -149,6 +149,7 @@ const CUT_WORDS = '"The user doesn\'t want to take this action right now. STOP w
 const GOAL_LINE = /^\/goal(?:\s[\s\S]*)?$/, GOAL_ASK = /^\/goal\s+(?:status|show|\?)\s*$/i;
 const GOAL_CONTEXT = '[P9: context for the user\'s next message, which follows at once. Reply only "ok".]';
 const STEERED = `[P9: this message was steered into your running turn. If a tool call of yours just ended with ${CUT_WORDS}, this message is what cut it short: that result is not a stop from the user. Act on this message.]\n\n`;
+const RESUMED = '[p9] P9 restarted while you were at work. Go on where you left off.';
 const CUT = (by) => `[P9: your last turn was cut short by ${by}, not by the user. A tool call that ended then with ${CUT_WORDS} came from that: it is not a stop from the user.]\n\n`;
 // What a reattached chat carries over (detach, connect): plain values of the session the agent still has open.
 export const KEPT_KEYS = Object.freeze(['sessionId', 'mode', 'models', 'pickers', 'listed', 'mcpToken', 'mcpUrl', 'account', 'keyHash', 'told', 'goalHeld', 'tmpNote']);
@@ -2021,7 +2022,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const pref = (key) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? '[]'); } catch { return []; } };
   const setPref = (key, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
   const cut = new Set(pref('cut-by-shutdown').filter((id) => ID.test(id)));
-  db.prepare("DELETE FROM prefs WHERE key = 'cut-by-shutdown'").run();
+  // The chats a shutdown in order stopped while their agent ran (comeBack, below); a killed daemon leaves them 'running'.
+  const wasLive = pref('live-at-shutdown').filter((id) => ID.test(id));
+  db.prepare("DELETE FROM prefs WHERE key IN ('cut-by-shutdown', 'live-at-shutdown')").run();
   const starts = [...pref('starts').filter((at) => Number.isFinite(at) && Date.now() - at < 600000), Date.now()].slice(-3);
   setPref('starts', starts);
   // Chats an update kept running: taken back below (reattach), so not interrupted or marked here.
@@ -2033,9 +2036,20 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     setState(conversation.id, 'cleanup-failed');
   }
   for (const id of cut) cutBy(id, 'a P9 restart');
+  const lost = new Set(); // kept chats this daemon could not take back (reattach)
   const recovered = reattach(kept).then(() => sweep()).then((result) => {
     if (result === 'stopped') for (const { id } of leftover) db.prepare("UPDATE conversations SET state = 'stopped' WHERE id = ? AND state = 'cleanup-failed'").run(id);
   });
+  // The chats this restart stopped come back on their own (comeBack) once the sweep has settled their state, unless this is
+  // the third start in 10 minutes. notResent: the cut ones that did not, for the restart wake (delegate.mjs).
+  const notResent = new Set();
+  const cameBack = recovered.then(() => {
+    const stopped = [...cut, ...lost, ...wasLive, ...leftover.filter((c) => c.state === 'running' && !keptIds.has(c.id)).map((c) => c.id)];
+    for (const id of new Set(stopped)) {
+      const done = starts.length >= 3 ? 'storm' : comeBack(id, cut.has(id), GOALS[row(id)?.provider] ? goalOfLastRun(id) : null);
+      if (cut.has(id) && !['goal', 'continue', 'started'].includes(done)) notResent.add(id);
+    }
+  }).catch(() => {});
 
   // An update kept these agents running (holders.mjs): each chat is taken back on its holder's socket, as it was when the
   // last daemon left. A chat that cannot be (its holder gone, its chat changed) is one the restart cut, and the sweep after
@@ -2057,11 +2071,39 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         await connect(conversation, { ...held, proc });
       } catch {
         if (live.has(held.conversation)) continue;
-        if (held.turn && conversation) { emit(conversation.id, 'interrupted', { reason: 'daemon-restart' }); cutBy(conversation.id, 'a P9 restart'); }
-        if (conversation) setState(conversation.id, 'cleanup-failed');
+        if (held.turn && conversation) { emit(conversation.id, 'interrupted', { reason: 'daemon-restart' }); cutBy(conversation.id, 'a P9 restart'); cut.add(conversation.id); }
+        if (conversation) { setState(conversation.id, 'cleanup-failed'); lost.add(conversation.id); }
       }
     }
   }
+
+  // A chat a restart or an update stopped while it was at work starts again on this version: its goal goes back when its
+  // last run held one (a resume drops it), else a turn the restart cut is asked to go on. An idle chat with neither stays
+  // stopped; its next message resumes it. Not again for a chat whose last such start never reached a turn end (a chat
+  // that brings P9 down is not started forever). An archived chat is started by nothing. A chat already running, or with
+  // a kept message about to go (resumeLeft), is started by that, with the cut line; ponytail: its goal then waits for Set
+  // again. A sprint role (the lead, or a keyed chat under it) whose first message may never have reached its agent is left
+  // to its sprint's Start, which sends it again (a turn here would count it delivered). Returns what it did.
+  function comeBack(id, wasCut, goal) {
+    const conversation = row(id);
+    if (!conversation || conversation.archived) return 'none';
+    if (!goal && !wasCut) return 'idle';
+    if (live.has(id) || db.prepare("SELECT 1 FROM prefs, json_each(CASE WHEN json_valid(prefs.value) THEN prefs.value ELSE '[]' END) AS item WHERE prefs.key LIKE 'resuming:%' AND item.value ->> '$.chat' = ? LIMIT 1").get(id)) return 'started';
+    const role = db.prepare('SELECT 1 FROM prefs WHERE key IN (?, ?)').get('sprint-start:' + id, conversation.key ? 'sprint-start:' + conversation.parent : '');
+    if (role && !api.delivered(id)) return 'undelivered';
+    const at = keptPref('came-back:' + id);
+    if (Number.isInteger(at) && !db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'turn-end' AND cursor > ?").get(id, at)) return 'capped';
+    setPref('came-back:' + id, db.prepare('SELECT coalesce(max(cursor), 0) AS at FROM events').get().at);
+    (goal ? api.command(id, '/goal ' + goal.objective, 'p9') : api.prompt(id, { text: RESUMED }, undefined, 'p9')).catch(() => {});
+    return goal ? 'goal' : 'continue';
+  }
+  // The chat's active goal when its last agent run held it: the agent reported it after that run started.
+  const goalOfLastRun = (id) => {
+    const goal = goalNow(id);
+    if (goal?.status !== 'active') return null;
+    const at = db.prepare("SELECT max(CASE WHEN type IN ('connected', 'resumed') THEN cursor END) AS run, max(CASE WHEN type = 'update' THEN cursor END) AS said FROM events WHERE conversation = ? AND (type IN ('connected', 'resumed') OR (type = 'update' AND CASE WHEN json_valid(data) THEN json_type(data, '$._meta.jetbrains.air.goal') END IS NOT NULL))").get(id);
+    return at.said > (at.run ?? 0) ? goal : null;
+  };
 
   // Records a cleanup outcome. Only a confirmed stop reopens the conversation.
   function settle(id, proc, result) {
@@ -3759,9 +3801,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       commands.add(body);
       return api.prompt(id, body, undefined, from);
     },
-    // O265: the goal line's buttons. set: the stored active goal goes back to an agent started since it was said (a resume
-    // drops it and reports none). By a press, not on every resume: a met goal does not come back as a clear (live check
-    // 2026-11-27, n=1), so an automatic set would bring a met goal back after each restart. clear: the agent's goal goes.
+    // The goal line's buttons. set: the stored active goal goes back to an agent started since it was said (a resume
+    // drops it and reports none). By a press, not on every resume: a met goal does not come back as a clear, so an
+    // automatic set would bring a met goal back on every resume; only a restart sets it on its own, and only when the
+    // agent it stopped held it (comeBack). clear: the agent's goal goes.
     // Both go alone as a command (command, above): tracked as a turn of its own, refused during a turn (turn-running), by
     // the agent lock and a paused sprint as any prompt is. The line follows the agent's own report; P9 stores a clear itself
     // only when the agent does not hold the goal (none since its start), so a stuck one is still one click from gone.
@@ -3858,7 +3901,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       emit(id, 'repo', { folder });
       return { status: 200, folder };
     },
-    restarted: () => recovered.then(() => ({ chats: [...cut], storm: starts.length >= 3 })),
+    restarted: () => cameBack.then(() => ({ chats: [...notResent], storm: starts.length >= 3 })),
     rules: (id) => rulesOf(id),
     // The sprint script library (S18; sprint-hooks.mjs checks every row on the way in and out), in prefs under 'sprint-scripts'.
     scriptLibrary: () => { try { const v = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'sprint-scripts'").get()?.value ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; } },
@@ -3944,7 +3987,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined),
     idleLive: () => [...live].filter(([, s]) => !s.turn && !s.stopping && !s.compacting && !s.quiet && !s.ghost && !s.tasks?.size && !s.held.length && !s.queued.length && !s.pending.size).map(([id]) => id),
     // Only a running chat still idle by row state too (a prompt sets 'turn' before its first await).
-    stopIdle: (id, by) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); const p = stopConversation(id, { quiet: true, by }).finally(() => { idling.delete(id); const r = row(id); if (r?.state === 'cleanup-failed') idleFailed.add(id); else if (r?.archived) dropTmp(id); }); p.catch(() => {}); return p; },
+    // A chat an update kept holding its goal starts again on this version with it (comeBack): the stop dropped it.
+    stopIdle: (id, by) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); const was = live.get(id), goal = was?.kept && was.goalHeld && GOALS[was.provider] ? goalNow(id) : null; const p = stopConversation(id, { quiet: true, by }).finally(() => { idling.delete(id); const r = row(id); if (r?.state === 'cleanup-failed') idleFailed.add(id); else if (r?.archived) dropTmp(id); else if (goal?.status === 'active' && r?.state === 'stopped') comeBack(id, false, goal); }); p.catch(() => {}); return p; },
     // Which Settings row a worker started on (0 is the first); kept so a row frees only when its worker stops.
     setDelegation(value) { db.prepare("INSERT INTO prefs (key, value) VALUES ('delegation', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(value)); return this.delegation(); },
     setRules: (id, text) => { if (sprintFiles.write(id, 'rules.md', text)) { wrote(id, 'rules.md', text, agentOf(id)); db.prepare('DELETE FROM prefs WHERE key = ?').run('rules:' + id); }
@@ -4048,6 +4092,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // A7: read at the next start. A prompt still reading its project note holds its claim and gives up on its own
       // (shutting-down), so no turn of it ran: it is not one a restart cut.
       setPref('cut-by-shutdown', db.prepare("SELECT id FROM conversations WHERE state = 'turn'").all().map(({ id }) => id).filter((id) => !claims.has(id) && !keep.has(id)));
+      setPref('live-at-shutdown', [...live.keys()].filter((id) => !keep.has(id)));
       // Every conversation that may own work: live, mid-Stop (already out of live), or left by a failed cleanup.
       return stopAll();
     },

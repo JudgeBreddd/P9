@@ -92,7 +92,7 @@ async function gone({ pid, unit }, ms = 10_000, why = '') {
   assert.ok(await until(() => !active(unit), 5000), `the chat's scope is still active ${why}`);
 }
 
-check('an update keeps the agent: same process, goal kept, its sleeper kept; at its first idle point it stops, the next turn starts a new agent; Stop then ends it all', async (t) => {
+check('an update keeps the agent: same process, goal kept, its sleeper kept; at its first idle point it stops and starts again on this version with its goal; Stop then ends it all', async (t) => {
   const first = await start(t);
   const c = await busy(first);
   grant(c.unit, 120_000);
@@ -106,8 +106,13 @@ check('an update keeps the agent: same process, goal kept, its sleeper kept; at 
   // A kept agent runs the old version: it stops at its first idle point (idle-stop.mjs), with everything it started.
   await gone(c, 10_000, "at the kept chat's first idle point");
   revoke(c.unit);
-  // Its next prompt starts this version's agent in a new scope. after: the first P9's 'detach:' reply is still in the log.
-  const pid2 = Number((await say(second, c.id, 'detach', 'detach:', goal.cursor)).said.slice(7));
+  // The stop dropped the goal its agent held: P9 starts this version's agent with it at once (chat.mjs comeBack).
+  const back = await events(second, (e) => e.conversation === c.id && e.type === 'user' && e.data.text === '/goal ship the holder', goal.cursor);
+  const sent = await events(second, text(c.id, 'goal sent'), back.cursor);
+  await events(second, (e) => e.conversation === c.id && e.type === 'turn-end', sent.cursor);
+  assert.equal((await say(second, c.id, '/goal', 'goal:', sent.cursor)).said, 'goal: ship the holder', 'the new agent does not have the goal');
+  // That agent runs in a new scope. after: the first P9's 'detach:' reply is still in the log.
+  const pid2 = Number((await say(second, c.id, 'detach', 'detach:', sent.cursor)).said.slice(7));
   const unit2 = scopeOf(pid2);
   assert.ok(unit2 && unit2 !== c.unit && active(unit2), 'the new turn runs in a new scope');
   assert.equal((await json(call(second, `/chat/${c.id}/stop`, 'POST'))).body.result, 'stopped');
