@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { createXfer } from '../apps/server/xfer.mjs';
 import { copyTracked, applyCopy } from '../apps/server/folder-copy.mjs';
 import { setProtection } from '../packages/files/index.mjs';
+import { childEnv } from '../apps/server/child-env.mjs';
 
 setProtection(false);
 const g = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'init.defaultBranch=main', ...args], { cwd, encoding: 'utf8' }).trim();
@@ -56,4 +57,12 @@ test('a GIT_DIR in the daemon\'s environment reaches neither the transfer list n
   assert.deepEqual(applied.written, ['a.txt'], 'the apply wrote the change: ' + JSON.stringify(applied));
   assert.equal(fs.readFileSync(path.join(s.folder, 'a.txt'), 'utf8'), 'a2\n', 'the blob\'s bytes reached the owner\'s folder');
   console.log('PASS git child env: transfer list ' + paths(listed).length + ' files and apply of a.txt unchanged with GIT_DIR in the daemon\'s environment');
+});
+
+// agy's background updater opens a console of its own on Windows and takes the focus; AGY_CLI_DISABLE_AUTO_UPDATE is its
+// only off switch, so it reaches the agents P9 starts while a token in the daemon's environment still stays behind.
+for (const platform of ['win32', 'linux']) test('AGY_CLI_DISABLE_AUTO_UPDATE passes, a token does not (' + platform + ')', () => {
+  const env = childEnv({ PATH: '/bin', HOME: '/h', USERPROFILE: 'C:\\h', AGY_CLI_DISABLE_AUTO_UPDATE: 'true', P9_MCP_TOKEN: 'planted' }, platform);
+  assert.equal(env.AGY_CLI_DISABLE_AUTO_UPDATE, 'true');
+  assert.equal(env.P9_MCP_TOKEN, undefined);
 });
