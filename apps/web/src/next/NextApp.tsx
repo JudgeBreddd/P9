@@ -82,7 +82,8 @@ import { StepGroup, type Step } from "@/components/ui/tool-steps"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { UsagePace } from "@/components/ui/usage-pace"
 import { WorkspacePanel, type WorkspaceInfo, type WorkspaceSection } from "@/components/ui/workspace-panel"
-import { WorkersSection, type WorkerSprint } from "./workers"
+import type { WorkerSprint } from "./workers"
+const WorkersSection = lazy(() => import("./workers").then((m) => ({ default: m.WorkersSection })))
 import {
   ContextMenu,
   ContextMenuCheckboxItem,
@@ -2743,7 +2744,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 }
                 className={panelClass}
               >
-                <WorkersSection className="border-t border-border pt-3" workers={workers}
+                {(workers.length > 0 || (live && !!activeChat?.sprintClosed && !activeChat.archived)) && <React.Suspense fallback={null}><WorkersSection className="border-t border-border pt-3" workers={workers}
                   // Waiting on you (the old card's sp-asks): the workers' open asks, oldest first; a row goes to the ask in this chat.
                   asks={workers.length ? (activeChat?.messages ?? []).filter((m: ChatMessage) => m.ask?.from && !m.ask.chosen && !m.ask.sending)
                     .sort((a: ChatMessage, b: ChatMessage) => (a.ask!.at ?? Infinity) - (b.ask!.at ?? Infinity))
@@ -2754,7 +2755,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   // With Workers hidden the list is empty, not done: no Clear this chat then.
                   closed={(on("workers") || workers.length > 0) && live && !!activeChat?.sprintClosed && !activeChat.archived}
                   onClearAll={live && activeChat ? (ids, self) => void clearWorkers(ids.map((id) => workers.find((w: ChatThread) => w.id === id)).filter(Boolean) as ChatThread[], self ? activeChat : null) : undefined}
-                  onSprintView={isPhone ? null : live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} />
+                  onSprintView={isPhone ? null : live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} /></React.Suspense>}
                 {live && shows("goal", !!snap.goal) && typeof snap.goal === "string" && snap.activeChatId && (chatId => <GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
                   // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
                   onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} />)(snap.activeChatId as string)}

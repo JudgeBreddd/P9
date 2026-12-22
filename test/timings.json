@@ -186,6 +186,7 @@
   "phone-c18.test.mjs": 33,
   "phone-c23.test.mjs": 31,
   "phone-errors.test.mjs": 7,
+  "phone-lte-perf.test.mjs": 1,
   "phone-o181-waiting-project.test.mjs": 4,
   "phone-terminal-touch.test.mjs": 17,
   "phone.test.mjs": 8,

@@ -1228,6 +1228,34 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const cookie = (token, ms) => 'p9s=' + token + '; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=' + Math.max(0, Math.floor(ms / 1000));
     const remoteApp = new Hono();
     remoteApp.onError(onError);
+    // Compress text, JS, CSS, and JSON responses on the remote listener to cut cellular transfer size.
+    const astroGz = new Map();
+    const COMPRESSIBLE = /^(?:application\/(?:json|manifest\+json)|text\/(?:html|javascript|css)|image\/svg\+xml)/;
+    remoteApp.use('*', async (c, next) => {
+      await next();
+      if (!c.req.header('accept-encoding')?.includes('gzip')) return;
+      const res = c.res;
+      if (!res || res.status !== 200 || res.headers.get('content-encoding')) return;
+      const ct = res.headers.get('content-type') ?? '';
+      if (!COMPRESSIBLE.test(ct)) return;
+      const p = c.req.path;
+      const isAstro = p.startsWith('/_astro/');
+      let gz = isAstro ? astroGz.get(p) : null;
+      if (!gz) {
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length < 1024) { c.res = new Response(buf, { status: res.status, headers: res.headers }); return; }
+        gz = gzipSync(buf, { level: isAstro ? 6 : 1 });
+        if (isAstro) {
+          if (astroGz.size >= 64) astroGz.delete(astroGz.keys().next().value);
+          astroGz.set(p, gz);
+        }
+      }
+      const headers = new Headers(res.headers);
+      headers.set('content-encoding', 'gzip');
+      headers.set('content-length', String(gz.length));
+      headers.append('vary', 'Accept-Encoding');
+      c.res = new Response(gz, { status: res.status, headers });
+    });
     remoteApp.use('*', async (c, next) => {
       const headers = Object.fromEntries(c.req.raw.headers);
       const result = authorizeRemote(headers, c.req.method, c.req.path, auth, remote);

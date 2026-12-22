@@ -355,11 +355,14 @@ enrollment mutation; a missing or different Origin is 403.
 - **Phone first read (threat model row 47).** On opening, the phone reads only the chats that are still running; a
   stopped chat loads when you pick it. The daemon takes at most 100 chat IDs in that read and refuses any that are
   not chat IDs; the phone then falls back to its full read. It never returns more than the phone could read before.
-- **Phone service worker.** It keeps and serves only the build's hashed `/_astro/` files; the page, sign-in, API
-  answers and anything with a query go to the network untouched, so nothing signed-in is cached. A page it does not
+- **Phone service worker and local cache.** The service worker keeps and serves only the build's hashed `/_astro/`
+  files; the page, sign-in, API answers and anything with a query go to the network untouched. A page it does not
   control (one opened while it was starting, or a hard reload) asks it to take over with a `claim` message. Only a
   page of P9's own origin can send that, and taking over changes only where that page's `/_astro/` files come from,
-  so a forged `claim` gains nothing.
+  so a forged `claim` gains nothing. For instant reopening on slow cellular links, `/next/` keeps a bounded snapshot
+  (the chat list and up to 40 recent events of the 5 most recent chats) in the phone's `localStorage` (`phone-cache.mjs`)
+  while syncing fresh state from the daemon; signing out, locking the device, or receiving a 401 clears it immediately
+  (`toLogin()`).
 - **A phone's /next.** The remote listener serves `/next/` (the desktop's new chat screen) to a signed-in phone, behind
   the same session, Host and Origin checks as `/phone/`; with no session a browser is sent to `/login`. The page is the
   desktop's own build with one `<meta name="p9-remote">` added, under the phone's CSP (`script-src 'self'`, no inline
