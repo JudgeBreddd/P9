@@ -124,10 +124,10 @@ test('agy: new chats inherit the saved effort unless the chat picks its own', as
   const save = (set) => call(instance, '/start-defaults', 'POST', { set });
   assert.equal((await save({ claude: { effort: 'medium' } })).status, 200);
 
-  const run = async (expected, config, chat) => {
+  const run = async (expected, settings, chat) => {
     const id = chat ?? (await call(instance, '/chat', 'POST', { provider: 'agy' })).body.conversation;
     const after = (await call(instance, '/chat/events?after=0')).body.cursor;
-    const sent = await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'effort check', config });
+    const sent = await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'effort check', ...settings });
     assert.equal(sent.status, 202, sent.text);
     const done = await until(instance, (e) => e.conversation === id && e.type === 'turn-end', after);
     assert.match(says(done.seen.filter((e) => e.conversation === id)).join(''), new RegExp(`:effort=${expected}:`));
@@ -135,10 +135,14 @@ test('agy: new chats inherit the saved effort unless the chat picks its own', as
   };
 
   await run('medium');
-  const explicit = await run('high', { thought_level: 'high' });
+  await run('low', { model: 'gemini-4-carbon' });
+  const explicit = await run('high', { config: { thought_level: 'high' } });
   assert.equal((await save({ agy: { effort: 'max' } })).status, 200);
   await run('xhigh');
+  await run('high', { model: 'gemini-4-carbon' });
   await run('high', undefined, explicit);
+  await writeFile(path.join(instance.workspace, 'agy-refuse-effort'), '');
+  await run('high');
 });
 
 test('agy: automatic fallback to ACP v1 when server answers protocolVersion 1 or refuses v2', async (t) => {

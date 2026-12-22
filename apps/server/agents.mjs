@@ -114,4 +114,4 @@ export const agentOfPackage = (folder) => CATALOG.find((a) => a.native && folder
 export const publicAgents = (offered = {}) => ({ agents: CATALOG.map((a) => ({ id: a.id, name: a.name,
   modes: Object.entries(a.modes).filter(([, m]) => a.modesFrom !== 'session' || (offered[a.id] ? offered[a.id].includes(m.value) : m.value === a.start)).map(([name, m]) => ({ name, tier: m.tier })), start: Object.keys(a.modes).find((k) => a.modes[k].value === a.start),
   auto: a.auto, first: a.first ?? a.auto, narrow: Object.keys(a.modes).find((k) => a.modes[k].value === a.narrow), models: a.models, usage: a.usage.reader, short: a.short, pick: a.pick, account: a.account, signIn: a.signIn.kind,
-  moves: a.adapter !== null, handOff: !!a.handOff })) }); // review 670 #7: a chat moves to a server only as a Claude or Codex transcript (move.mjs)
+  ...(a.effortDefaultFrom && { effortDefaultFrom: a.effortDefaultFrom }), moves: a.adapter !== null, handOff: !!a.handOff })) }); // review 670 #7: a chat moves to a server only as a Claude or Codex transcript (move.mjs)
