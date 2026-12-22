@@ -33,7 +33,7 @@ const messages: Record<string, string> = {
   "github-link-changed": "The project’s GitHub link changed. Reopen the reference to see the current repository.",
 }
 
-export default function GithubReferenceDialog({ number, read, merge, close, openLink }: {
+function GithubReferenceDialog({ number, read, merge, close, openLink }: {
   number: number
   read: (diff?: true) => Promise<GithubAnswer>
   merge: (action: GithubMerge) => Promise<GithubAnswer>
@@ -142,4 +142,28 @@ export default function GithubReferenceDialog({ number, read, merge, close, open
       </DialogContent>
     </Dialog>
   )
+}
+
+type GithubStore = {
+  githubReference: (chat: string, number: number, diff?: true) => Promise<GithubAnswer>
+  githubMerge: (chat: string, number: number, action: GithubMerge) => Promise<GithubAnswer>
+}
+
+// Mounted by NextApp only while a desktop chat of a linked project is open (keyed by chat and repository, so either
+// changing closes the view). A #N reference button in the chat, or the Git card's View PR (the "p9-github" event),
+// opens that number here; kept out of NextApp so none of it is parsed before /next is usable.
+export default function GithubReferences({ chat, store, openLink }: { chat: string; store: GithubStore; openLink: (url: string) => void }) {
+  const [number, setNumber] = React.useState<number | null>(null)
+  React.useEffect(() => {
+    const click = (event: MouseEvent) => {
+      const button = (event.target as Element | null)?.closest?.<HTMLElement>("[data-github-reference]")
+      if (button) setNumber(Number(button.dataset.githubReference))
+    }
+    const ask = (event: Event) => setNumber((event as CustomEvent<number>).detail)
+    document.addEventListener("click", click)
+    window.addEventListener("p9-github", ask)
+    return () => { document.removeEventListener("click", click); window.removeEventListener("p9-github", ask) }
+  }, [])
+  return number ? <GithubReferenceDialog key={number} number={number} close={() => setNumber(null)}
+    read={(diff) => store.githubReference(chat, number, diff)} merge={(action) => store.githubMerge(chat, number, action)} openLink={openLink} /> : null
 }
