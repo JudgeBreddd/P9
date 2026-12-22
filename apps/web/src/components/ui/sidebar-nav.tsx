@@ -155,10 +155,12 @@ function ThreadCard({
   )
   if (!thread.peek) return row
   // A hover card (the loaded Popover, opened by hover): only a mouse resting on the row opens it,
-  // beside the sidebar; a click or tap selects the chat as before, and never pins the card open.
+  // beside the sidebar; a click or tap selects the chat as before, and never pins the card open. The row stays a
+  // plain box (no button role, not a tab stop): its own chat button and More button are what a keyboard or reader uses.
   return (
     <Popover onOpenChange={(open, d) => { if (open && d.reason !== "trigger-hover") d.cancel() }}>
-      <PopoverTrigger openOnHover delay={500} closeDelay={100} nativeButton={false} render={row} />
+      <PopoverTrigger openOnHover delay={500} closeDelay={100} nativeButton={false} render={row}
+        role={undefined} tabIndex={undefined} aria-haspopup={undefined} aria-expanded={undefined} aria-controls={undefined} />
       <PopoverContent data-slot="thread-peek" side="right" align="start" sideOffset={8} initialFocus={false} finalFocus={false}>
         {thread.peek()}
       </PopoverContent>
