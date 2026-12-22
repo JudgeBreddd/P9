@@ -577,7 +577,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // One-letter words are left out (they are in almost every saying), unless the query has nothing longer.
     const split = [...new Set(want.split(/\s+/))], long = split.filter((w) => [...w].length > 1);
     const words = long.length ? long : split, longest = words.reduce((a, w) => (w.length > a.length ? w : a));
-    const needleOf = (low) => (low.includes(want) ? want : words.length > 1 && words.every((w) => low.includes(w)) ? longest : null);
+    const needleOf = (low) => (low.includes(want) ? want : words.every((w) => low.includes(w)) ? longest : null);
     const found = new Map(), replies = new Map(), per = new Map(), hits = [], run = ++searches;
     let start = Date.now();
     let more = false; // a chat said it more than HITS_PER_CHAT times, or more than HITS hits in all
