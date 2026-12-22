@@ -500,7 +500,7 @@ node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1]));console
 
 Delete a draft once you have what you need.
 
-**Usage ping (off unless you say yes).** An installed release asks once, in the setup wizard. Yes sends exactly three things, at startup and at most once a day: a random ID for this install, the P9 version, and the system (linux, windows, mac or other). Nothing else. The Privacy switch in Settings → General turns it off, which also forgets the ID. A build from source has no ping. Details: [SECURITY.md](../SECURITY.md) § Usage ping.
+**Usage ping (on once shown).** An installed release shows it ticked once, in the setup wizard or in What's new; unticking it is no, and `DO_NOT_TRACK=1` turns it off. On, it sends exactly three things, at startup and at most once a day: a random ID for this install, the P9 version, and the system (linux, windows, mac or other). Nothing else. The Privacy switch in Settings → General turns it off, which also forgets the ID. A build from source has no ping. Details: [SECURITY.md](../SECURITY.md) § Usage ping.
 
 ## Develop and test
 

@@ -46,7 +46,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   const [remoteCommand, setRemoteCommand] = React.useState<string | null>(null)
   const saved = React.useSyncExternalStore(settings.subscribe, settings.get)
   const [name, setName] = React.useState<string | null>(null)
-  const [ping, setPing] = React.useState<{ address: boolean; on: boolean } | null>(null)
+  const [ping, setPing] = React.useState<{ address: boolean; on: boolean; asked?: boolean } | null>(null)
   const known = React.useRef<Agent[] | null>(null)
   const started = React.useRef<Record<string, boolean>>({}), termFor = React.useRef("")
   const refresh = React.useCallback(async () => {
@@ -62,9 +62,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     if (!open) return
     setNotes({}); setName(null); setPicked(null); setCode(""); setPw({}); setRemoteCommand(null); started.current = {}; setI(0); moved.current = false
     void p9().getStatus?.().then((st: any) => setMode(st?.mode ?? ""), () => {})
-    // The usage ping, only in a build with an address: asked on the You step, ticked, saved as yes the moment it is asked
-    // (once: an answer from this round is left as it is), so leaving it ticked is yes and unticking is no.
-    void p9().ping?.().then((p: { address: boolean; on: boolean; asked?: boolean }) => { setPing(p); if (p?.address && !p.asked) p9().ping(true).then(setPing, () => {}) }, () => {})
+    void p9().ping?.().then(setPing, () => {})
     const at = setupStore.startAt()
     // The read picks the step the wizard opens on, unless the user has already moved on (a slow read must not take them
     // back) or this open has closed (a late read from an earlier open must not pick the next open's step).
@@ -81,6 +79,12 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   }, [open, failing, refresh])
 
   const STEPS = stepsOf(s), key = STEPS[Math.min(i, STEPS.length - 1)]
+  // The usage ping, only in a build with an address: shown ticked on the You step and saved as yes when that step shows,
+  // never before (a Skip on an earlier step saves nothing), so leaving it ticked is yes and unticking is no. An answer
+  // from this round is left as it is.
+  React.useEffect(() => {
+    if (open && key === "you" && ping?.address && !ping.asked) p9().ping(true).then(setPing, () => {})
+  }, [open, key, ping])
   const fail = (error: string, detail = "", retry = !PW_ERR.includes(error)) => {
     const [cause, fix] = (WIZ_ERR as Record<string, string[]>)[error] || ["That did not work (" + error + ").", "Retry."]
     return (

@@ -7983,6 +7983,8 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
   await wiz.getByRole('button', { name: 'Skip' }).click();
   await wiz.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => localStorage.getItem('p9-welcome-skipped')), '1');
+  // Skipped before the You step: the usage ping was never shown, so nothing was saved as yes.
+  assert.deepEqual((await page.evaluate(() => window.fake.get().pings || [])).filter(x => x !== 'read'), [], 'no ping answer before the You step');
   await page.locator('[data-slot="bell"][aria-label="Notification Center (1)"]').waitFor();
   await page.locator('[data-slot="bell"]').click();
   const row = page.locator('[data-slot="center-setup"]');
@@ -8011,7 +8013,7 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
   // Your name, saved as it is left; then done lists each check.
   await wiz.getByRole('button', { name: 'Next' }).click();
   await wiz.getByLabel('Your name').fill('  Ada\u200b ');
-  // The usage ping is asked here once, ticked, saved as yes the moment it is asked; unticking it saves no.
+  // The usage ping is asked here once, ticked, saved as yes when this step shows; unticking it saves no.
   const pingBox = wiz.getByRole('checkbox', { name: 'Send a usage ping' });
   await page.waitForFunction(() => window.fake.get().pings?.includes(true));
   await pingBox.and(page.locator('[aria-checked="true"]')).waitFor(); // ticked when asked
