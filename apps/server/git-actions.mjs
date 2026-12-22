@@ -655,8 +655,9 @@ export function createGit({ link, writer = null }) {
     } catch { return null; }
   }
 
+  const validNumber = (number) => /^[1-9][0-9]{0,9}$/.test(number) && Number(number) <= 2147483647;
   async function reference(id, number, diff) {
-    if (!/^[1-9][0-9]{0,9}$/.test(number) || Number(number) > 2147483647) return refuse(400, 'bad-pr');
+    if (!validNumber(number)) return refuse(400, 'bad-pr');
     const row = UUID.test(id ?? '') ? link.row(id) : null;
     if (!row) return refuse(404, 'not-found');
     const repo = link.githubOf?.(row)?.repo;
@@ -706,7 +707,7 @@ export function createGit({ link, writer = null }) {
         repo, number: Number(number), kind, url: `https://github.com/${repo}/${kind === 'pull' ? 'pull' : 'issues'}/${number}`,
         title: value.title.slice(0, 500), state: det?.state ?? (value.state === 'open' ? 'OPEN' : 'CLOSED'),
         body: String(value.body ?? '').slice(0, 60_000), draft: det?.isDraft ?? value.draft === true,
-        checks: det?.checkList ?? null, head: det?.headOid ?? null, base: det?.base ?? null,
+        canMerge: !!det?.methods.length && det.state === 'OPEN' && !det.isDraft, checks: det?.checkList ?? null, head: det?.headOid ?? null, base: det?.base ?? null,
         comments: [...(comments ?? []), ...(inline ?? [])], commentsIncomplete: comments === null || inline === null || pages > 1 || inline.length === 30,
       } };
     } catch { return refuse(502, 'gh-error'); }
@@ -748,18 +749,47 @@ export function createGit({ link, writer = null }) {
         const x = await r.api(['graphql', '-f', 'query=mutation($i:ID!){markPullRequestReadyForReview(input:{pullRequestId:$i}){pullRequest{isDraft}}}', '-f', `i=${det.id}`], undefined, LIMITS.prMs);
         return x.code === 0 ? { status: 200, body: { ready: true, number: b.number, repo: r.pr.repo } } : refuse(502, 'step-failed', { step: 'ready', output: x.out });
       }
-      if (det.isDraft) return refuse(409, 'pr-draft');
-      if (det.mergeable === 'CONFLICTING') return refuse(409, 'pr-conflicts');
-      const method = det.methods[0]; if (!method) return refuse(409, 'no-merge-method');
-      const token = createHash('sha256').update([r.pr.repo, b.number, b.prHead, det.base, method].join('\0')).digest('hex').slice(0, 32);
-      if (b.confirm !== token) return refuse(409, 'confirm-merge', { number: b.number, title: r.pr.title, repo: r.pr.repo, base: det.base, method, prHead: b.prHead, token });
-      const c = await r.api(['--method', 'PUT', `repos/${r.pr.repo}/pulls/${b.number}/merge`, '--input', '-'], JSON.stringify({ sha: b.prHead, merge_method: method }), LIMITS.prMs);
-      if (c.code === 0) return { status: 200, body: { merged: true, number: b.number, repo: r.pr.repo, method } };
-      // 409: the head is no longer the confirmed commit; 405: GitHub will not merge it now (checks, reviews, rules), in its words.
-      if (/HTTP 409/.test(c.out)) return refuse(409, 'pr-moved');
-      if (c.code === 'killed' || !/HTTP 4\d\d/.test(c.out)) return refuse(502, 'merge-unknown', { output: c.out });
-      return refuse(409, 'step-failed', { step: 'merge-pr', output: c.out });
+      return await mergePull(r.pr, det, b, r.api);
     } finally { busy.delete(cwd); }
+  }
+
+  async function mergePull(pr, det, b, api) {
+    if (det.isDraft) return refuse(409, 'pr-draft');
+    if (det.mergeable === 'CONFLICTING') return refuse(409, 'pr-conflicts');
+    const method = det.methods[0]; if (!method) return refuse(409, 'no-merge-method');
+    const token = createHash('sha256').update([pr.repo, b.number, b.prHead, det.base, method].join('\0')).digest('hex').slice(0, 32);
+    if (b.confirm !== token) return refuse(409, 'confirm-merge', { number: b.number, title: pr.title, repo: pr.repo, base: det.base, method, prHead: b.prHead, token });
+    const c = await api(['--method', 'PUT', `repos/${pr.repo}/pulls/${b.number}/merge`, '--input', '-'], JSON.stringify({ sha: b.prHead, merge_method: method }), LIMITS.prMs);
+    if (c.code === 0) return { status: 200, body: { merged: true, number: b.number, repo: pr.repo, method } };
+    // 409: the head is no longer the confirmed commit; 405: GitHub will not merge it now (checks, reviews, rules), in its words.
+    if (/HTTP 409/.test(c.out)) return refuse(409, 'pr-moved');
+    if (c.code === 'killed' || !/HTTP 4\d\d/.test(c.out)) return refuse(502, 'merge-unknown', { output: c.out });
+    return refuse(409, 'step-failed', { step: 'merge-pr', output: c.out });
+  }
+
+  async function mergeReference(id, number, body) {
+    if (!validNumber(number)) return refuse(400, 'bad-pr');
+    const b = Object(body);
+    if (typeof b.repo !== 'string' || !str(b.repo, 200)) return refuse(400, 'request-refused');
+    if (typeof b.prHead !== 'string' || !/^[0-9a-f]{40,64}$/.test(b.prHead)) return refuse(400, 'bad-head');
+    if (b.confirm !== undefined && !str(b.confirm, 64)) return refuse(400, 'bad-confirm');
+    const linked = () => {
+      const row = UUID.test(id ?? '') ? link.row(id) : null;
+      return row ? link.githubOf?.(row)?.repo : null;
+    };
+    const repo = linked();
+    if (repo !== b.repo) return refuse(409, 'github-link-changed');
+    const api = (args, input = undefined, timeout = LIMITS.prMs) => ghApi(args, { input, timeout });
+    const pr = { repo, number: Number(number), title: '' };
+    const [det, pull] = await Promise.all([detail({ pr, api }), api([`repos/${repo}/pulls/${number}`])]);
+    if (linked() !== repo) return refuse(409, 'github-link-changed');
+    if (pull.code !== 0) return refuse(502, 'gh-' + ghWhy(pull));
+    if (!det) return refuse(409, 'gh-error');
+    if (det.state !== 'OPEN') return refuse(409, 'pr-closed', { state: det.state });
+    if (det.headOid !== b.prHead) return refuse(409, 'pr-moved');
+    try { pr.title = String(JSON.parse(pull.stdout).title ?? '').slice(0, 500); }
+    catch { return refuse(502, 'gh-error'); }
+    return mergePull(pr, det, { ...b, number: pr.number }, api);
   }
 
   // Null while the chat's folder, its status and its push destination are still d's (and the head, when given);
@@ -911,5 +941,5 @@ export function createGit({ link, writer = null }) {
 
   // As server.mjs's reply() takes it: { status, ...body }.
   const flat = ({ status, body }) => ({ status, ...body });
-  return { reference: (id, number, diff) => reference(id, number, diff).then(flat), status: (id) => status(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
+  return { mergeReference: (id, number, body) => mergeReference(id, number, body).then(flat), reference: (id, number, diff) => reference(id, number, diff).then(flat), status: (id) => status(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
 }

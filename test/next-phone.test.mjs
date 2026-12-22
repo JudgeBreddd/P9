@@ -1876,6 +1876,8 @@ test('a phone\'s /next lists, sets, changes, pauses and removes the chat\'s sche
   assert.deepEqual([github.status, github.body?.error], [403, 'desktop-only']);
   const reference = await server.remote(`/chat/${chat}/github/12`, { session });
   assert.deepEqual([reference.status, reference.body?.error], [403, 'desktop-only'], 'the phone does not read GitHub references');
+  const merge = await server.remote(`/chat/${chat}/github/12/merge`, { method: 'POST', session, body: { prHead: 'a'.repeat(40) }, headers: op() });
+  assert.deepEqual([merge.status, merge.body?.error], [403, 'desktop-only'], 'nor merges one');
   assert.deepEqual((await server.remote(`/projects/${project}/macros`, { session })).body.macros.map((m) => [m.name, m.command]), [['Lint', 'pnpm lint']], 'the phone reads the list; nothing changed');
   const sid = (await server.desk(`/chat/${chat}/schedules`, 'POST', { text: 'Check the nightly and say what broke', at })).body.id;
   const kept = async () => (await server.desk(`/chat/${chat}/schedules`)).body.schedules.map((x) => [x.text, x.paused, x.everyMinutes ?? null]);

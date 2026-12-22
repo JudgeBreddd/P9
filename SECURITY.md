@@ -2065,6 +2065,10 @@ answers whichever screen the window loaded (https or http only).
   comments and, on demand, the patch from the chat's linked repository. The request supplies a number only. P9
   uses fixed GitHub endpoints and method, checks the link again before answering and returns bounded fields.
   P9 displays reply and comment text without executing it. The route refuses phones and has no agent tool.
+- **Merge from a numbered reference.** The desktop's `POST /chat/:id/github/:number/merge` checks the project link,
+  refreshes the PR in that repository and requires confirmation bound to its number, repository, base, head and
+  merge method. The confirm request rechecks those values and sends the allowed method and expected head to
+  GitHub. GitHub enforces permissions, checks and branch rules. The route refuses phones and has no agent tool.
 - **Reads run no repository code.** Every read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,
   `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, `protocol.allow=never` and an empty `GIT_ALLOW_PROTOCOL` (no transport,
   whatever per-protocol setting the repository has; a partial clone missing a blob fails the read instead of fetching),

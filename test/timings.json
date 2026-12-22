@@ -88,6 +88,7 @@
   "git-actions.test.mjs": 92,
   "git-child-env.test.mjs": 1,
   "git-write.test.mjs": 24,
+  "github-reference-merge.test.mjs": 3,
   "github-reference.test.mjs": 4,
   "green-check.test.mjs": 17,
   "handoff-send.test.mjs": 1,

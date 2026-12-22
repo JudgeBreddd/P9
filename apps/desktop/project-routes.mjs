@@ -72,8 +72,11 @@ export const projectRoutes = (uuid) => {
     goalLine: ({ id, text, ...rest }) => uuid(id) && typeof text === 'string' && !Object.keys(rest).length && ['POST', `/chat/${id}/goal-line`, { text }],
     // Git actions (SECURITY.md § Git actions): the card's git state and one commit on the chat's folder.
     gitStatus: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/git`],
-    githubReference: ({ id, number, diff, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (diff === undefined || diff === true) && !Object.keys(rest).length
-      && ['GET', `/chat/${id}/github/${number}${diff ? '?diff=1' : ''}`],
+    // merge: { repo, prHead, confirm? } posts the merge instead, checked by the server (git-actions.mjs mergeReference),
+    // as gitAct's act is.
+    githubReference: ({ id, number, diff, merge, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (diff === undefined || diff === true)
+      && (merge === undefined || !diff && body(merge)) && !Object.keys(rest).length
+      && [merge ? 'POST' : 'GET', `/chat/${id}/github/${number}${merge ? '/merge' : diff ? '?diff=1' : ''}`, merge],
     gitPr: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/git/pr`],
     gitAct: ({ id, act, ...rest }) => uuid(id) && body(act) && !Object.keys(rest).length && ['POST', `/chat/${id}/git`, act],
     moveChat: ({ id, project, ...rest }) => uuid(id) && (project === null || uuid(project)) && !Object.keys(rest).length && ['POST', `/chat/${id}/project`, { project }],
