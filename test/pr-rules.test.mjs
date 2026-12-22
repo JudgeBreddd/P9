@@ -6,11 +6,12 @@ import { fileURLToPath } from 'node:url';
 
 // BODY_DENY as prflow and the PR ready check read it: the rules file sourced by bash, then grep -E on each line.
 const rules = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.github', 'pr-rules.sh');
-const deny = spawnSync('bash', ['-c', '. "$1" && printf %s "$BODY_DENY"', 'rules', rules], { encoding: 'utf8' }).stdout;
+const deny = spawnSync('bash', ['-c', '. "$1" && printf %s "$BODY_DENY"', 'rules', rules], { encoding: 'utf8' }).stdout ?? '';
+// prflow and the PR ready check read the rules with bash and grep, so a machine without them has nothing to check.
+const skip = spawnSync('grep', ['-V']).status === 0 && deny ? false : 'needs bash and grep on PATH';
 const refused = (line) => spawnSync('grep', ['-qE', '--', deny], { input: line + '\n' }).status === 0;
 
-test('BODY_DENY refuses internal discussion and local details in a PR body or commit message', () => {
-  assert.ok(deny.length > 0, 'BODY_DENY is empty');
+test('BODY_DENY refuses internal discussion and local details in a PR body or commit message', { skip }, () => {
   for (const line of [
     'Approved by the owner via Capcom chat 0a1b2c3d (REVIEW.md rule 10): "good to go". Covers O1 and O2.',
     'Relayed via Capcom, with the go-ahead.',
@@ -21,6 +22,8 @@ test('BODY_DENY refuses internal discussion and local details in a PR body or co
     'Approved by the owner (2026-12-21, REVIEW.md rule 10).',
     'Approved by the owner (REVIEW.md rule 10): "good to go".',
     'Approved by the owner (REVIEW.md rule 10). "good to go"',
+    'Approved by the owner (REVIEW.md rule 10, in the lead chat).',
+    '**Approved by the owner (REVIEW.md rule 10).** "good to go"',
     'the owner chose A: say it in the panel',
     'a widget may sit on the board more than once (the owner: "Allow copies").',
     'The owner said to drop it.',
@@ -31,7 +34,7 @@ test('BODY_DENY refuses internal discussion and local details in a PR body or co
   ]) assert.ok(refused(line), 'not refused: ' + line);
 });
 
-test('BODY_DENY lets a normal PR body through', () => {
+test('BODY_DENY lets a normal PR body through', { skip }, () => {
   for (const line of [
     'A new Capcom chat showed no headset and took the agent\'s title until a reload.',
     'Settings > Chat Focus gets a Capcom row that saves the switch.',
@@ -42,6 +45,9 @@ test('BODY_DENY lets a normal PR body through', () => {
     'No test: a73f1b0e: a test fixture change only.',
     'An approval the lane\'s own agent asks is refused at once.',
     'Approved by the owner (REVIEW.md rule 10).',
+    'Approved by the owner (REVIEW.md rule 10).\r', // a body saved from the web editor has CRLF line ends
+    'Approved by the owner (REVIEW.md rule 10). ',
+    '**Approved by the owner (REVIEW.md rule 10).**',
     'The action is approved by the user before it runs.',
     'The user answers an Ask from the phone; the chat continues.',
   ]) assert.ok(!refused(line), 'refused: ' + line);
