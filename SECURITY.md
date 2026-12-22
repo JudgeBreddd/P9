@@ -2057,6 +2057,10 @@ answers whichever screen the window loaded (https or http only).
   config, or move chats. While linked, the Git card checks the folder and origin on each use. A failed check stops
   the action until the user repairs the checkout or unlinks it. Push, pull and branch PR actions refuse destinations
   outside that repository. GitHub API calls reuse the daemon machine's existing `gh` login.
+- **GitHub references.** The desktop's `GET /chat/:id/github/:number` reads issues, pull requests, check results,
+  comments and, on demand, the patch from the chat's linked repository. The request supplies a number only. P9
+  uses fixed GitHub endpoints and method, checks the link again before answering and returns bounded fields.
+  P9 displays reply and comment text without executing it. The route refuses phones and has no agent tool.
 - **Reads run no repository code.** Every read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,
   `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, `protocol.allow=never` and an empty `GIT_ALLOW_PROTOCOL` (no transport,
   whatever per-protocol setting the repository has; a partial clone missing a blob fails the read instead of fetching),
