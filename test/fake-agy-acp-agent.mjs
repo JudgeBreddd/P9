@@ -10,12 +10,13 @@ const text = (prompt) => prompt.filter((b) => !b.text?.startsWith('P9 gives this
 
 const usage = { inputTokens: 1200, outputTokens: 85, cachedReadTokens: 900, cachedWriteTokens: 150, thoughtTokens: 40, totalTokens: 2375 };
 let v2 = false, mode = 'default', model = 'gemini-4-neon', effort = 'medium', sessionId = 'fake-agy-' + process.pid + '-' + Date.now();
+if (existsSync('agy-default-high')) effort = 'high';
 const key = () => (v2 ? 'configId' : 'id');
 const configOptions = () => [
   { [key()]: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model,
     options: [{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }, { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' }, { value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' }] },
   { [key()]: 'thought_level', name: 'Thought Level', category: 'thought_level', type: 'select', currentValue: effort,
-    options: ['low', 'medium', 'high', 'xhigh'].map((value) => ({ value, name: value })) },
+    options: (model === 'gemini-4-carbon' && existsSync('agy-default-high') ? ['low', 'high'] : ['low', 'medium', 'high', 'xhigh']).map((value) => ({ value, name: value })) },
   { [key()]: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode,
     options: ['default', 'accept-edits', 'plan'].map((value) => ({ value, name: value })) },
 ];
@@ -44,7 +45,10 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
     if (v2 && !msg.params?.type) return send({ id: msg.id, error: { code: -32602, message: 'missing type on v2 set_config_option' } });
     if (id === 'mode') mode = value;
     else if (id === 'model') model = value;
-    else if (id === 'thought_level') effort = value;
+    else if (id === 'thought_level') {
+      if (existsSync('agy-refuse-effort')) return send({ id: msg.id, error: { code: -32602, message: 'effort refused' } });
+      effort = value;
+    }
     update(sessionId, { sessionUpdate: 'config_option_update', configOptions: configOptions() });
     return send({ id: msg.id, result: { configOptions: configOptions() } });
   }

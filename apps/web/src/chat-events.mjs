@@ -191,8 +191,9 @@ export function applyEvent(s, ev, into, on = {}) {
       // ponytail: kept while the chat is open, as a row's ups are; a call that never loads keeps its updates in memory.
       else if (d.sessionUpdate === 'tool_call_update') { const tool = s.events.find(e => e.t === 'tool' && e.id === d.toolCallId); if (tool) { toolUpdate(tool, d); upKept(tool.ups ??= [], d); } else if (d.toolCallId != null && rowTakes(d)) { const l = s.loose ??= new Map(); if (!l.has(d.toolCallId)) l.set(d.toolCallId, []); upKept(l.get(d.toolCallId), d); } }
       else if (d.sessionUpdate === 'available_commands_update' && Array.isArray(d.availableCommands)) { s.commands = d.availableCommands.slice(0, 1000).map(c => ({ name: String(c?.name ?? ''), desc: String(c?.description ?? '') })).filter(c => c.name); on.commands?.(s.agent, s.commands); }
-      // The agent's own title only on a chat the user never named, nor on a sprint chat's role name (the list's named, sprintFields).
-      else if (d.sessionUpdate === 'session_info_update') { if (!s.named && typeof d.title === 'string' && d.title.trim()) s.title = d.title.replace(/\s+/g, ' ').trim().slice(0, 120);
+      // The agent's own title only on a chat the user never named, nor on a sprint chat's role name (the list's named, sprintFields),
+      // nor on the front chat, which keeps its name (the daemon keeps it too, chat.mjs session_info_update).
+      else if (d.sessionUpdate === 'session_info_update') { if (!s.named && !s.front && typeof d.title === 'string' && d.title.trim()) s.title = d.title.replace(/\s+/g, ' ').trim().slice(0, 120);
         // The agent's goal, as the daemon reads it (chat.mjs goalOf): null clears it, junk leaves the last one. Its
         // status shows when not active (the Claude adapter sends only active, and a met goal comes as a clear).
         const air = d._meta?.jetbrains?.air, g = air && typeof air === 'object' && Object.hasOwn(air, 'goal') ? air.goal : undefined;

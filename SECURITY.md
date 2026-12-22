@@ -993,6 +993,10 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   receiving agent with one line in front, added by P9: it says the message is from another chat's
   agent and not from you, and names that chat. Your own messages carry no such line. It is a
   label, not a control: P9 does not stop the receiving agent from acting on the message.
+  On a message from the chat that started it (its parent, never a peer), the line also says so
+  and names one exception: the user's own answer to one of that chat's Asks, passed on with the
+  user's words quoted and the Ask named, counts as the user's (a critical-path go-ahead given to
+  Capcom reaches its worker). It is still a label: the receiving agent cannot check the quote.
   Messages that waited for a turn's end from different senders (yours, P9's, another chat's) are
   never joined into one prompt (O246): each sender's message gets a turn of its own, in that
   sender's mode and under that sender's rules. Several messages from the same sender still go as

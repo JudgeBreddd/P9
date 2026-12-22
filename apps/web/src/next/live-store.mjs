@@ -4,6 +4,7 @@
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
 import { applyEvent, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, mergeRun, answerContent } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
+import { defaultEffort } from '../../../../packages/protocol/effort.mjs';
 import { raises } from '../../../../packages/protocol/index.mjs';
 import { chatFailed, modes, LOOSE, imgSrc, md, filesRoot, shownInput } from '../helpers.mjs';
 import { artifactInfo } from '../artifact.mjs';
@@ -493,16 +494,18 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   };
   const menu = s => {
     const a = s?.agent, { own, options = [], pk = [], modelPick, pick = {}, mine, lost = [], modePick, planP, plan, modeNow } = s ? live(s) : {};
-    const eff = pk.find(p => pickerKind(p) === 'effort'), fast = pk.find(p => pickerKind(p) === 'model'), val = p => pick[p.id] ?? (s.pickers ? p.current : '');
+    const eff = pk.find(p => pickerKind(p) === 'effort'), fast = pk.find(p => pickerKind(p) === 'model'), runner = agentList?.find(x => x.id === a);
+    const startEffort = eff && (starts ? defaultEffort(eff.options, starts, a, runner?.effortDefaultFrom) : listMark[a]?.pickers?.[eff.id]);
+    const val = p => pick[p.id] ?? (s.pickers ? p.current : p === eff && runner?.effortDefaultFrom && fresh(s) ? startEffort || '' : '');
     // "(Default)" marks what a new chat starts on (the old screen's isDefault): the saved New chats default while the agent
     // still offers it, else the agent's own start value. A save in this window's Settings (starts) counts at once; else the
     // daemon's list says it (listMark), which a phone, with no New chats page, has only from there. Once this window has
     // Settings' answer, a cleared default is the agent's own value, not the list's older mark.
     // Not on a profile chat, nor on a row the agent already calls default.
-    const startOn = (g, p) => { const mine = p ? pickerKind(p) === 'effort' && starts?.[g]?.effort : starts?.[g]?.model, m = starts ? listDef[g] : listMark[g] ?? listDef[g];
+    const startOn = (g, p) => { const mine = p ? p === eff && startEffort : starts?.[g]?.model, m = starts ? listDef[g] : listMark[g] ?? listDef[g];
       return mine && (p ? p.options : lastModels[g]?.options)?.some(o => o.value === mine) ? mine : p ? m?.pickers?.[p.id] : m?.model; };
     const dflt = (g, p, o) => !s?.profile && !String(g).startsWith('profile:') && !/default/i.test(o.name) && o.value === startOn(g, p) ? o.name + ' (Default)' : o.name;
-    const name = s?.profile?.name || agentList?.find(x => x.id === a)?.name || NAMES[a] || a, choices = p => p ? p.options.map(o => ({ value: o.value, label: dflt(a, p, o) })) : [];
+    const name = s?.profile?.name || runner?.name || NAMES[a] || a, choices = p => p ? p.options.map(o => ({ value: o.value, label: dflt(a, p, o) })) : [];
     const v = modelPick || mine, named = x => options.find(o => o.value === x)?.name || x;
     const next = [modelPick && named(modelPick), modePick, ...[eff, fast, planP].filter(p => p && pick[p.id] !== undefined).map(p => p.options.find(o => o.value === pick[p.id])?.name || pick[p.id])].filter(Boolean);
     const st = s?.profile ? '' : listState[a], gone = own && v && !options.some(o => o.value === v) ? s.model || v : '';
@@ -650,8 +653,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (ev.type === 'created') {
       const d = ev.data ?? {}, c = chats.get(ev.conversation), st = stubOf({ id: ev.conversation, ...d, created: ev.at });
       // An agent change's create hides the rows that come in meanwhile; New chat's own row (its op) is never one of them.
+      // A row New chat drew from the create's answer first takes the front mark here too (else the front chat has no headset until a reload).
       if (creating && !c && !(making && d.op === making.op)) hidden.add(ev.conversation);
-      if (!c) chats.set(ev.conversation, { ...st, loaded: true }); else for (const k of ['title', 'named', 'project', 'folder', 'created']) if (d[k] !== undefined) c[k] = st[k];
+      if (!c) chats.set(ev.conversation, { ...st, loaded: true }); else for (const k of ['title', 'named', 'project', 'folder', 'created', 'front']) if (d[k] !== undefined) c[k] = st[k];
       if (making && d.op === making.op) claim(making, ev.conversation);
       return;
     }
@@ -806,7 +810,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (stopped || me !== agentsAsk) return;
       if (r?.status === 200 && Array.isArray(r.body?.agents)) {
         const ok = r.body.agents.filter(a => /^[a-z0-9-]+$/.test(a.id));
-        agentList = ok.map(a => ({ id: a.id, name: NAMES[a.id] = a.short || a.name, handOff: !!a.handOff })); fillAgents(ok);
+        agentList = ok.map(a => ({ id: a.id, name: NAMES[a.id] = a.short || a.name, handOff: !!a.handOff, effortDefaultFrom: a.effortDefaultFrom })); fillAgents(ok);
         seed(ok);
         emit(); flushNew(); readFront(); return;
       }
@@ -1082,7 +1086,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (!s || !def) return;
     const eff = lastPickers[agent]?.find(x => pickerKind(x) === 'effort');
     if (def.model && lastModels[agent]?.options.some(o => o.value === def.model)) s.modelPick = def.model;
-    if (def.effort && eff?.options.some(o => o.value === def.effort)) s.pick = { ...s.pick, [eff.id]: def.effort };
+    if (!agentList?.find(a => a.id === agent)?.effortDefaultFrom && def.effort && eff?.options.some(o => o.value === def.effort)) s.pick = { ...s.pick, [eff.id]: def.effort };
   };
   // A press kept while connecting is made once the daemon answered and an agent is known.
   const flushNew = () => { if (!newWait || !ready || stopped || !(agentList ?? preload?.agents ?? []).length) return; const w = newWait; newWait = null; newChat(w).then(w.res); };
