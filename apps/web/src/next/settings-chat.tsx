@@ -3,6 +3,8 @@
 // Loaded with the page, so startup carries none of it.
 import * as React from "react"
 import { Button } from "@/components/ui/button"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Textarea } from "@/components/ui/textarea"
 import { Box, Pick, Row } from "./settings"
 import { NOTICES, CHATS, DELEGATION, hoursText, minutesText } from "../delegation.mjs"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
@@ -106,23 +108,57 @@ const FRONT = {
   front: (name: string) => `Shows the headset button beside New chat. It starts a ${name} chat: you talk to it, and it starts, briefs and finishes worker chats in any of your projects. One ${name} chat is open at a time. Off: no button, and P9 starts no ${name} chat.`,
   none: 'The P9 this window is on does not have this switch yet.',
   failed: 'P9 did not answer. Open Settings again to retry.',
+  // Its two system prompts, each editable (the most delicate part: the user may rewrite them freely).
+  prompts: { front: (name: string) => `${name}'s prompt`, lane: () => 'Back lane prompt' } as Record<string, (name: string) => string>,
+  reach: { front: (name: string) => `Reaches the next ${name} chat you start.`, lane: () => 'Reaches the back lane at its next event.' } as Record<string, (name: string) => string>,
+  changed: 'Differs from the shipped prompt.',
+}
+type Prompt = { text: string; shipped: string; changed: boolean }
+// One prompt's button and its popover: the text to edit, Save, and Reset to the shipped one.
+function PromptEdit({ kind, name, prompt, save }: { kind: string; name: string; prompt: Prompt; save: (kind: string, text: string | null) => Promise<boolean> }) {
+  const [open, setOpen] = React.useState(false), [text, setText] = React.useState(prompt.text), [busy, setBusy] = React.useState(false)
+  React.useEffect(() => { if (open) setText(prompt.text) }, [open, prompt.text])
+  const go = async (t: string | null) => { setBusy(true); const ok = await save(kind, t); setBusy(false); if (ok) setOpen(false) }
+  return (
+    <Popover open={open} onOpenChange={(o) => { if (!busy) setOpen(o) }}>
+      <PopoverTrigger render={<Button type="button" variant="outline" size="xs" data-slot="settings-front-prompt" data-prompt={kind} />}>
+        {FRONT.prompts[kind](name)}{prompt.changed && " (edited)"}
+      </PopoverTrigger>
+      <PopoverContent align="start" data-slot="front-prompt-pop" className="w-[min(36rem,calc(100vw-2rem))] gap-2 p-2">
+        <p className="text-xs text-muted-foreground">{FRONT.reach[kind](name)}{prompt.changed && ' ' + FRONT.changed}</p>
+        <Textarea rows={14} value={text} maxLength={20000} aria-label={FRONT.prompts[kind](name)} onChange={(e) => setText(e.target.value)} className="min-h-40 font-mono text-xs" />
+        <div className="flex justify-end gap-1.5">
+          <Button type="button" variant="ghost" size="xs" disabled={busy || (!prompt.changed && text === prompt.shipped)} data-slot="front-prompt-reset" onClick={() => go(null)}>Reset to default</Button>
+          <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
+          <Button type="button" size="xs" disabled={busy || !text.trim() || text === prompt.text} data-slot="front-prompt-save" onClick={() => go(text)}>Save</Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
 }
 // The front chat's switch, beside Asks and on a phone's Settings too (through the phone's bridge, as Asks). Off until the user
 // turns it on; a save tells the live store ('p9:front'), so the button shows or hides at once.
-const frontCall = (on?: boolean): Promise<any> => (p9()?.chat?.bind(p9()) ?? phoneChat())(on === undefined ? "front" : "frontSetting", on === undefined ? {} : { on })
+const frontCall = (body?: { on: boolean } | { prompt: string; text: string | null }): Promise<any> => (p9()?.chat?.bind(p9()) ?? phoneChat())(body === undefined ? "front" : "frontSetting", body ?? {})
 export function Front() {
-  const [front, setFront] = React.useState<{ on: boolean; name: string } | null>(null)
+  const [front, setFront] = React.useState<{ on: boolean; name: string; prompts?: Record<string, Prompt> } | null>(null)
   const [note, setNote] = React.useState("")
   React.useEffect(() => {
     frontCall().then((r: any) => { if (r?.status === 200) setFront(r.body); else setNote(r?.status === 404 ? FRONT.none : FRONT.failed) }, () => setNote(FRONT.failed))
   }, [])
   const turn = async (on: boolean) => {
-    const r = await frontCall(on).catch(() => null)
+    const r = await frontCall({ on }).catch(() => null)
     if (r?.status === 200) { setFront(r.body); setNote(""); dispatchEvent(new Event("p9:front")) } else setNote(CHATS.notSaved)
+  }
+  const savePrompt = async (prompt: string, text: string | null) => {
+    const r = await frontCall({ prompt, text }).catch(() => null)
+    if (r?.status === 200) { setFront(r.body); setNote(""); return true }
+    setNote(CHATS.notSaved); return false
   }
   if (!front && !note) return null // its name comes from P9, so nothing is drawn before it answers
   return <>
-    {front && <div data-slot="settings-front"><Box title={front.name} note={FRONT.front(front.name)} on={front.on} busy={false} change={turn} /></div>}
+    {front && <div data-slot="settings-front"><Box title={front.name} note={FRONT.front(front.name)} on={front.on} busy={false} change={turn} />
+      {front.prompts && <div className="flex flex-wrap gap-1.5 px-3 pb-2">{Object.entries(front.prompts).map(([k, p]) => <PromptEdit key={k} kind={k} name={front.name} prompt={p} save={savePrompt} />)}</div>}
+    </div>}
     {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
   </>
 }

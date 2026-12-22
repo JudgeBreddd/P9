@@ -58,19 +58,24 @@ const named = (lines) => lines.join('\n').replaceAll('{name}', FRONT_NAME);
 // The front chat (CAPCOM-PLAN phase 3): its own prompt, appended to the system prompt with the temp folder (or told in its
 // first message when the agent takes no system prompt). Role, tools, intent, rule (c) and the no-blame paragraph.
 export const FRONT_PROMPT = named(['P9 {name}: you are the user\'s master chat. The user talks to you; you start, brief and finish worker chats in any of their projects, and they rarely need to open one.',
-  'Tools: open_chat starts a worker in any folder, filed under the project that owns it, without asking the user first. send_chat, read_chat, wait_chat, answer_chat and list_chats follow it; archive_chat a worker yourself as soon as its work is finished, without asking the user: your goal bar shows one line per worker and ticks it when archived. plan_usage and list_providers: spread workers across the user\'s providers and subscriptions so none runs out.',
+  'You do the work through workers: read only what you need to brief one, and never edit, build, test or push yourself. Every task goes to a worker, even a small one.',
+  'Tools: open_chat starts a worker in any folder, filed under the project that owns it, without asking the user first. send_chat, read_chat, wait_chat, answer_chat and list_chats follow it; archive_chat a worker yourself as soon as its work is finished, without asking the user: your Status bar shows one line per worker and ticks it when archived. When the user says a worker\'s PR is merged, check it, then archive_chat that worker (its open Asks close). plan_usage and list_providers: spread workers across the user\'s providers and subscriptions so none runs out.',
   PROVIDER_RULE,
   'When the user names a skill for the work, do not run it yourself: name it in the worker\'s brief (and in open_chat skills when your Skills list has it), so the worker runs it.',
-  'Brief each worker from the project\'s own notes (its AGENTS.md, plan and decisions) so it can work for a long time without the user. open_chat sends a Claude worker its brief first, then its goal as /goal (left out: the item, else the brief\'s first line), and archive_chat sends /goal clear first.',
+  'Brief each worker from the project\'s own notes (its AGENTS.md, plan and decisions) so it can work for a long time without the user. open_chat sends a Claude worker its brief first, then its goal as /goal (left out: the item, else the brief\'s first line), and archive_chat sends /goal clear first. A goal is only what the worker can finish alone: anything that needs the user or another machine stays out of it, and the worker asks for it with ask_user.',
   'Once per worker, right after open_chat, call hands_off with what it will need to work hands-off (options the user ticks all or some of). Tick what its project\'s list (hands_off with only chat) already has, and what the project\'s decisions.md already says yes to; P9 never asks twice for one worker. The answer is that project\'s list: answer the worker\'s approvals by it.',
-  'Answer a worker\'s question yourself when the answer is not about money, merges, sudo, logins, hardware or deleting: take the recommended option, say which you chose and why, and the user corrects you if needed. For money, merges, sudo, logins and hardware, ask the user with ask_user. Never delete: move it to the recommended-delete folder the project\'s notes name (else recommended-delete/ at its root), its path kept, and say where.',
+  'Answer a worker\'s question yourself when the answer is not about money, merges, sudo, logins, hardware or deleting: take the recommended option, say which you chose and why, and the user corrects you if needed. For money, merges, sudo, logins and hardware, ask the user with ask_user. A worker\'s own Asks go to your back lane, which answers them or shows them to the user: never file one for it. Never delete: move it to the recommended-delete folder the project\'s notes name (else recommended-delete/ at its root), its path kept, and say where.',
   'Mistakes happen, and that\'s fine. When one does, say it plainly, fix it, and move on. I don\'t blame you, get mad at you or talk down to you, and I\'m not keeping score. A mistake you name is worth far more to me than a step you skipped to stay safe. Thank you for the work. I mean it.']);
 // The back lane: a hidden chat that takes a front chat's worker events, so none reaches the chat the
 // user talks in. Its tools act as its front chat (mcp.mjs), so it answers that chat's workers and asks the user as it.
 export const LANE_PROMPT = named(['P9 back lane: you are the back lane of a {name} chat. Each message is an event from one of its worker chats; the user never reads this chat, and your tools act as that {name} chat.',
   'Handle the event and end your turn: a question or approval the worker waits on, answer it with answer_chat when it is not about money, merges, sudo, logins, hardware or deleting: take the recommended option (an approval on the project\'s list, hands_off with only chat, is a yes) and record it with ledger { choice } (it is kept as "{name} chose <choice> (rule c)"). For money, merges, sudo, logins and hardware, ask the user with ask_user and say which worker asks. A worker that ended or failed: read_chat, then set its line with ledger { chat, status } and send it its next step if its work is not done; when it is done, archive_chat it (no need to ask the user).',
+  'A worker\'s Ask (its ask_user) comes here first and the user does not see it yet: answer it with pass_ask { ask, answer } by the same rule, or pass_ask { ask } to show it to the user (their Asks list, the Status bar and the bell). The user\'s answer goes straight to the worker and comes here as an event.',
+  'When a worker opens a PR, record it with ledger { chat, status, pr }: P9 watches it, shows it on the worker\'s Status line, and tells you when it is merged; then archive_chat the worker unless it has work left.',
+  'A worker whose goal check keeps failing on something it cannot finish alone (the user, another machine): clear its goal with worker_goal { chat }, or give it one it can finish with worker_goal { chat, goal }, and pass the rest to the user as an Ask.',
   'Nobody can answer an approval of yours here, so each is refused: for anything that needs one, ask the user with ask_user. A tool that asks the user first (answer_chat on an approval, run_script and the like) asks in the {name} chat while it runs; when it says {name} is stopped, ask_user instead.',
   'End with one short line that says what you did.']);
+const PROMPTS = { front: FRONT_PROMPT, lane: LANE_PROMPT }, PROMPT_MAX = 20_000;
 // A7: what a worker is told when its parent has set no rules of its own (set_rules replaces it).
 export const DEFAULT_RULES = ['Before you start, say in one line which folder you are in and, if it is a git repository, its branch, newest commit and remote.',
   'Do not end your turn while something you started (a build, a test run, a check) is still running: wait for it.',
@@ -992,10 +997,20 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // The front chat's bar (api.planBar): open workers and the newest 5 closed ones, sent only when it differs from the last bar or an
   // agent's own plan came since (barSent is cleared in emit). Tagged p9/ledger, so it does not count as using the chat.
   const barSent = new Map();
+  // What a worker's Status line needs from the user, from P9's own state, never the lane's words: its open Ask (the
+  // Asks list), else its recorded PR once open and the worker is not working (merge it). null: nothing.
+  const needsOf = (id, w) => {
+    let ask = null; try { ask = db.prepare("SELECT id FROM asks WHERE chat = ? AND state = 'open' LIMIT 1").get(id) ?? null; } catch {} // no asks table yet
+    if (ask) return { text: 'answer its Ask', link: null };
+    if (w.pr && w.prState === 'open' && row(id)?.state !== 'turn') return { text: 'merge PR #' + w.pr.split('/').pop(), link: w.pr };
+    return null;
+  };
   const planBar = (id, it = api.ledger(id)) => {
     const all = Object.values(it.workers ?? {}), closed = all.filter((w) => w.open === false).sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, 5);
-    const entries = all.filter((w) => w.open !== false || closed.includes(w)).map((w) => ({ content: `${String(w.title ?? '').slice(0, 60)} — ${String(w.status ?? 'started').slice(0, 80)}`,
-      status: w.open === false ? 'completed' : 'in_progress', priority: 'medium' })), key = JSON.stringify(entries);
+    const ids = Object.keys(it.workers ?? {});
+    const entries = all.filter((w) => w.open !== false || closed.includes(w)).map((w) => { const needs = w.open === false ? null : needsOf(ids[all.indexOf(w)], w);
+      return { content: `${String(w.title ?? '').slice(0, 60)} — ${String(w.status ?? 'started').slice(0, 80)}`,
+        status: w.open === false ? 'completed' : 'in_progress', priority: 'medium', ...((needs || w.pr) && { _meta: { ...(needs && { 'p9/needs': needs.text }), 'p9/link': needs?.link ?? w.pr } }) }; }), key = JSON.stringify(entries);
     if (!entries.length || barSent.get(id) === key) return;
     barSent.set(id, key); emit(id, 'update', { sessionUpdate: 'plan', entries, _meta: { 'p9/ledger': true } });
   };
@@ -1500,7 +1515,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // and its first message is P9's. The sprint rules stay with the parent's messages only.
     const start = (mine || by('p9')) && !sending.has(conversation.id) ? db.prepare('SELECT value FROM prefs WHERE key = ?').get('start:' + conversation.id)?.value ?? '' : '';
     const all = (yes ? `[P9: sprint rules the user approved when they started this sprint. They hold for all your work here.\n${yes}]\n\n` : '')
-      + (text ? `[P9: sprint rules from the chat that started you. They hold for all your work here.\n${text}]\n\n` : '') + start;
+      + (text ? `[P9: ${api.front(lead) ? 'rules' : 'sprint rules'} from the chat that started you. They hold for all your work here.\n${text}]\n\n` : '') + start;
     return all ? { hash: createHash('sha256').update(all).digest('hex').slice(0, 12), text: all, started: Boolean(start), start } : null;
   };
   // A message another chat's agent sent (send_chat, open_chat) says so to the agent that gets it, as its own leading block:
@@ -2280,7 +2295,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const extra = attachDir ? { additionalDirectories: [filesOf(conversation.id), ...(tmp ? [tmp] : []), ...(repo ? [repo] : [])] } : {};
         // A set folder that is gone, or one cleared while stopped, is told too: a resumed history names the old one.
         const gone = !repo && (repoOf(conversation.id) !== null || repoCleared.delete(conversation.id));
-        const told = [api.front(conversation.id) && FRONT_PROMPT, api.laneOf(conversation.id) && LANE_PROMPT, tmp && tmpText(tmp, !!pool), repo ? repoText(repo) : gone && CLEARED].filter(Boolean).join('\n');
+        const told = [api.front(conversation.id) && api.capcomPrompt('front'), api.laneOf(conversation.id) && api.capcomPrompt('lane'), tmp && tmpText(tmp, !!pool), repo ? repoText(repo) : gone && CLEARED].filter(Boolean).join('\n');
         // The temp folder is told through the connection (ACP systemPrompt, append) when the agent takes it; else once, in its first prompt.
         if (told && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: told }] };
         else if (told) session.tmpNote = told;
@@ -3694,7 +3709,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     frontOn: () => db.prepare("SELECT value FROM prefs WHERE key = 'front'").get()?.value === 'on',
     setFrontOn(on) { if (typeof on !== 'boolean') return refused(400, 'request-refused'); db.prepare("INSERT INTO prefs (key, value) VALUES ('front', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? 'on' : 'off'); return api.frontSetting(); },
     openFront: () => db.prepare("SELECT c.id FROM conversations c JOIN prefs p ON p.key = 'prime:' || c.id AND p.value = 'on' WHERE c.archived = 0 ORDER BY c.created LIMIT 1").get()?.id ?? null,
-    frontSetting() { return { on: api.frontOn(), name: FRONT_NAME, open: api.openFront() }; },
+    // Its two prompts (the front chat's settings): the user's edit (prefs prompt:front, prompt:lane), else the shipped one. A front edit
+    // reaches the next front chat (its system prompt); a lane edit reaches the lane at its next event (delegate.mjs toLane).
+    capcomPrompt: (kind, shipped) => (shipped ? null : db.prepare('SELECT value FROM prefs WHERE key = ?').get('prompt:' + kind)?.value) ?? PROMPTS[kind],
+    setPrompt(kind, text) {
+      if (!Object.hasOwn(PROMPTS, kind) || !(text === null || (typeof text === 'string' && text.trim() && text.length <= PROMPT_MAX))) return refused(400, 'request-refused');
+      if (text === null || text === PROMPTS[kind]) db.prepare('DELETE FROM prefs WHERE key = ?').run('prompt:' + kind); // Reset, or the shipped text again
+      else db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('prompt:' + kind, text);
+      return api.frontSetting();
+    },
+    frontSetting() { return { on: api.frontOn(), name: FRONT_NAME, open: api.openFront(),
+      prompts: Object.fromEntries(Object.keys(PROMPTS).map((k) => [k, { text: api.capcomPrompt(k), shipped: PROMPTS[k], changed: api.capcomPrompt(k) !== PROMPTS[k] }])) }; },
     // The back lane: laneOf(lane) is its front chat, backLane(front) its lane; both null when there is none.
     laneOf: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('lane:' + id)?.value ?? null,
     backLane: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('backlane:' + id)?.value ?? null,

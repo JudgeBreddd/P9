@@ -16,7 +16,9 @@ const HIDDEN = (name) => name.includes('sprint') || ['ready', 'verdict', 'set_ru
 test('Capcom: set only at create; its prompt rides the system prompt; its tool list has no sprint tools and refuses them; a plain chat\'s list is unchanged', { timeout: 180000 }, async (t) => {
   const instance = await boot(t);
   // The switch: off on a new install, and while it is off no front chat is made.
-  assert.deepEqual((await call(instance, '/front')).body, { on: false, name: FRONT_NAME, open: null });
+  const { prompts, ...rest } = (await call(instance, '/front')).body;
+  assert.deepEqual(rest, { on: false, name: FRONT_NAME, open: null });
+  assert.deepEqual(Object.keys(prompts), ['front', 'lane'], 'its two prompts, for Settings');
   const off = await call(instance, '/chat', 'POST', { provider: 'claude', front: true });
   assert.deepEqual([off.status, off.body.error], [409, 'front-off'], JSON.stringify(off.body));
   assert.equal((await call(instance, '/front/setting', 'POST', { on: 'yes' })).status, 400);
@@ -25,8 +27,8 @@ test('Capcom: set only at create; its prompt rides the system prompt; its tool l
   const [mine, plain] = [await p.list(), await n.list()];
   for (const name of ['new_sprint', 'start_sprint', 'sprint_status', 'ready', 'verdict', 'set_rules']) assert.ok(plain.includes(name), 'a plain chat lost ' + name);
   assert.deepEqual(mine.filter(HIDDEN), [], 'Capcom was offered a sprint tool');
-  assert.deepEqual([...mine].sort(), [...plain.filter((name) => !HIDDEN(name)), 'ledger', 'hands_off'].sort(), 'Capcom\'s list is the plain list less the sprint tools, plus its ledger and hands_off');
-  assert.ok(!plain.includes('ledger') && !plain.includes('hands_off'), 'a plain chat was offered a Capcom tool');
+  assert.deepEqual([...mine].sort(), [...plain.filter((name) => !HIDDEN(name)), 'ledger', 'hands_off', 'pass_ask', 'worker_goal'].sort(), 'Capcom\'s list is the plain list less the sprint tools, plus its ledger, hands_off, pass_ask and worker_goal');
+  for (const name of ['ledger', 'hands_off', 'pass_ask', 'worker_goal']) assert.ok(!plain.includes(name), 'a plain chat was offered ' + name);
   for (const name of ['open_chat', 'send_chat', 'archive_chat', 'plan_usage', 'ask_user']) assert.ok(mine.includes(name), 'Capcom lacks ' + name);
   await assert.rejects(() => p.tool('sprint_status', {}), /Unknown tool/, 'a hidden tool still ran for Capcom');
   assert.ok(!(await n.tool('sprint_status', {})).error?.includes?.('Unknown'), 'a plain chat lost sprint_status');

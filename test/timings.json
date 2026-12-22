@@ -186,6 +186,7 @@
   "plan-updates.test.mjs": 6,
   "plan-usage.test.mjs": 1,
   "front-pool.test.mjs": 3,
+  "front-asks.test.mjs": 30,
   "profiles.test.mjs": 19,
   "projects.test.mjs": 20,
   "provider-usage.test.mjs": 5,

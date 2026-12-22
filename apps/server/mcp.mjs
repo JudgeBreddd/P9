@@ -195,7 +195,7 @@ const spaceWords = (subject, error) => (error === 'empty'
 const SPRINT_ONLY = new Set(TOOLS.map((t) => t.name).filter((name) => name.includes('sprint') || ['ready', 'verdict', 'set_rules'].includes(name)));
 const FRONT_TOOLS = TOOLS.filter((t) => !SPRINT_ONLY.has(t.name));
 // The ledger is the front chat's own: hidden from and refused to every other chat.
-const FRONT_ONLY = new Set(['ledger', 'hands_off']), PLAIN_TOOLS = TOOLS.filter((t) => !FRONT_ONLY.has(t.name));
+const FRONT_ONLY = new Set(['ledger', 'hands_off', 'pass_ask', 'worker_goal']), PLAIN_TOOLS = TOOLS.filter((t) => !FRONT_ONLY.has(t.name));
 
 // useSpace(file): records file as settings.space (server.mjs, through the settings save queue).
 const ANSWERING = new Set(['describe_mission', 'status', 'validate_registry', 'validate_space', 'list_chats', 'list_providers', 'plan_usage', 'read_chat', 'wait_chat', 'list_macros', 'read_skill']);

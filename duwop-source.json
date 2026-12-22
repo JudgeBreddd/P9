@@ -219,8 +219,8 @@
       "registry": "goal-bar",
       "source": "_engine/registry/ui/goal-bar.tsx",
       "target": "src/components/ui/goal-bar.tsx",
-      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "d7ba5841355b1fe68a0261bc8101646c819f4a694acf41c3d34d153ea706f2e3",
+      "commit": "3696addf73addcf07d86fb05c484b3ef5b01c582",
+      "sha256": "a666b8db97b7682392e5ef0c609bffed0c0d84afe37da6d33f12cb08bed2636c",
       "origin": "p9/composed/goal-bar"
     },
     {

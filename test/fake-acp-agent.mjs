@@ -58,16 +58,16 @@ const turns = new Set(), background = new Set(), inbox = new Map(), openMarks = 
 const deliver = (sessionId, text) => new Promise((done) => { if (!inbox.has(sessionId)) inbox.set(sessionId, []); inbox.get(sessionId).push({ text, done }); });
 const take = async (sessionId, say) => { const got = inbox.get(sessionId)?.splice(0) ?? []; for (const m of got) { await say('got:' + m.text); m.done(); } return got.length; };
 // A7: P9's sprint rules block is not the message: it goes to rules.log (one JSON string a line) and the commands below never see it.
-const SPRINT = '[P9: sprint rules';
+const SPRINT = /^\[P9: (sprint )?rules from the chat/; // a front chat's worker gets them as 'rules'
 const FROM = '[P9: from another chat';
 const NOTE = '[P9: a note from another chat'; // P9's parked end notes (O188) arrive as '[p9] <title> ended its turn: ...\n\n' blocks and are not the message either; // a note's sender line; a note that waited is one block, line and text // the sender label, to from.log the same way
-const sprintRules = (prompt) => { for (const block of prompt) if (block.type === 'text') { if (block.text.startsWith(SPRINT)) appendFileSync('rules.log', JSON.stringify(block.text) + '\n'); if (block.text.startsWith(FROM)) appendFileSync('from.log', JSON.stringify(block.text) + '\n'); if (START.some((s) => block.text.startsWith(s))) appendFileSync('start.log', JSON.stringify(block.text) + '\n'); if (CUTS.some((c) => block.text.startsWith(c))) appendFileSync('cut.log', JSON.stringify(block.text) + '\n'); } };
+const sprintRules = (prompt) => { for (const block of prompt) if (block.type === 'text') { if (SPRINT.test(block.text)) appendFileSync('rules.log', JSON.stringify(block.text) + '\n'); if (block.text.startsWith(FROM)) appendFileSync('from.log', JSON.stringify(block.text) + '\n'); if (START.some((s) => block.text.startsWith(s))) appendFileSync('start.log', JSON.stringify(block.text) + '\n'); if (CUTS.some((c) => block.text.startsWith(c))) appendFileSync('cut.log', JSON.stringify(block.text) + '\n'); } };
 // O171: a start block with no rules block before it (a lead started from the Setup page gets it with P9's message).
 const START = ['[P9: your instructions', '[P9: you lead this sprint', '[P9: your notes file'];
 const LINES = ['[P9: from the user, in this chat.]\n\n', '[P9: a line from P9 itself, not from the user.]\n\n']; // a sender line as its own block (O109)
 // O231: what cut a call short (a steer, a restart, stop_chat) is P9's line, not the message: it goes to cut.log the same way.
 const CUTS = ['[P9: this message was steered', '[P9: your last turn was cut short'];
-const textOf = (prompt) => prompt.filter((block) => !(block.type === 'text' && (block.text.startsWith(TMP_NOTE) || block.text.startsWith(REPO_NOTE) || CUTS.some((c) => block.text.startsWith(c)) || block.text.startsWith(SPRINT) || block.text.startsWith(FROM) || block.text.startsWith(NOTE) || (block.text.startsWith('[p9] ') && block.text.includes(' ended its turn: ') && block.text.endsWith('\n\n')) || START.some((s) => block.text.startsWith(s)) || LINES.includes(block.text)))).map((block) => (block.type === 'text' ? block.text : block.type === 'image' ? '[image ' + block.mimeType + ' ' + Buffer.from(block.data, 'base64').length + ']' : block.type === 'resource_link' ? '[file ' + block.name + ' ' + block.uri + ']' : '')).join('');
+const textOf = (prompt) => prompt.filter((block) => !(block.type === 'text' && (block.text.startsWith(TMP_NOTE) || block.text.startsWith(REPO_NOTE) || CUTS.some((c) => block.text.startsWith(c)) || SPRINT.test(block.text) || block.text.startsWith(FROM) || block.text.startsWith(NOTE) || (block.text.startsWith('[p9] ') && block.text.includes(' ended its turn: ') && block.text.endsWith('\n\n')) || START.some((s) => block.text.startsWith(s)) || LINES.includes(block.text)))).map((block) => (block.type === 'text' ? block.text : block.type === 'image' ? '[image ' + block.mimeType + ' ' + Buffer.from(block.data, 'base64').length + ']' : block.type === 'resource_link' ? '[file ' + block.name + ' ' + block.uri + ']' : '')).join('');
 // A real w x h RGB PNG as base64 (a red-green gradient), like the image an agent makes.
 const png = (w, h) => {
   const chunk = (type, data) => { const head = Buffer.alloc(4), tail = Buffer.alloc(4), body = Buffer.concat([Buffer.from(type), data]);
@@ -475,6 +475,12 @@ const connection = acp.connectAgent(stream, {
       await say('helper done'); return { stopReason: 'end_turn' };
     }
     if (text === 'model') { await say('model:' + model); return { stopReason: 'end_turn' }; }
+    // "goal-check <n> <reason>": its /goal's check found it not met n times (the Claude adapter's goal with iterations).
+    if (text.startsWith('goal-check ')) {
+      const [, n, reason] = /^goal-check (\d+) ?(.*)$/.exec(text) ?? [];
+      if (air && goals.has(sessionId)) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'session_info_update', _meta: { jetbrains: { air: { version: 1, goal: { objective: goals.get(sessionId), status: 'active', iterations: Number(n), lastReason: reason || undefined, controlMethod: '_session/goal' } } } } } });
+      await say('checked ' + n); return { stopReason: 'end_turn' };
+    }
     if (text === 'plan') {
       await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'plan', entries: [['completed', 'Read the chat ledger'], ['in_progress', 'Pin the plan above the composer'],
         ['pending', 'Check it on the phone']].map(([status, content]) => ({ status, content, priority: 'medium' })) } });

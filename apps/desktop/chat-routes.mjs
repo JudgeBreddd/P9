@@ -214,7 +214,9 @@ export const chatRoutes = (AGENT_IDS) => {
     asksSetting: ({ on }) => typeof on === 'boolean' && ['POST', '/asks/setting', { on }],
     // The front chat (chat.mjs): its switch, name and the open one; and the switch saved.
     front: () => ['GET', '/front'],
-    frontSetting: ({ on }) => typeof on === 'boolean' && ['POST', '/front/setting', { on }],
+    // Or one of its two prompts (the front chat's settings): text, or null for the shipped one.
+    frontSetting: ({ on, prompt, text }) => (typeof on === 'boolean' ? ['POST', '/front/setting', { on }]
+      : ['front', 'lane'].includes(prompt) && (text === null || typeof text === 'string') && ['POST', '/front/setting', { prompt, text }]),
     idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],
   };
 };
