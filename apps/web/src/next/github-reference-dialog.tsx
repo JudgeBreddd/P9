@@ -149,7 +149,7 @@ function GithubReferenceDialog({ number, read, merge, close, openLink }: {
 const call = (action: string, body: object): Promise<GithubAnswer> =>
   liveCall((a: string, b: object) => (window as any).p9.chat(a, b), action, body).then((x: { r: GithubAnswer }) => x.r, () => ({}))
 
-// Mounted by NextApp only while a desktop chat of a linked project is open (keyed by chat and repository, so either
+// Mounted by NextApp only while a desktop chat of a linked project is showing (keyed by chat and repository, so either
 // changing closes the view). A #N reference button in the chat, or the Git card's View PR (the "p9-github" event),
 // opens that number here; kept out of NextApp so none of it is parsed before /next is usable.
 export default function GithubReferences({ chat, gitPr, openLink }: { chat: string; gitPr: () => void; openLink: (url: string) => void }) {
