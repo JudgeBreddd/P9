@@ -572,6 +572,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const cap = quick ? QUICK_MS : SEARCH_MS;
     const want = typeof q === 'string' ? q.trim().toLowerCase() : '';
     if (want.length < 2 || want.length > 200) return { status: 400, error: 'bad-query' };
+    // Words in any order: a saying matches when it holds the whole query, or else every word of it somewhere. A hit is at the
+    // query where it is said whole, else at the longest word (n: how long the marked words are, for the window's flash).
+    const words = [...new Set(want.split(/\s+/))], longest = words.reduce((a, w) => (w.length > a.length ? w : a));
+    const needleOf = (low) => (low.includes(want) ? want : words.every((w) => low.includes(w)) ? longest : null);
     const found = new Map(), replies = new Map(), per = new Map(), hits = [], run = ++searches;
     let start = Date.now();
     let more = false; // a chat said it more than HITS_PER_CHAT times, or more than HITS hits in all
@@ -582,18 +586,22 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // kept: how much of the end is the newer part's start, already matched (a match starting there is not counted again).
     const check = (id, pieces, who, by, kept = 0) => {
       const joined = pieces.map((p) => p.text).join(''), low = joined.toLowerCase(), end = joined.length - kept;
-      const last = end > 0 ? low.lastIndexOf(want, end - 1) : -1;
+      // ponytail: a long reply read without the index (a new index, or only short words) is matched in 64 KB parts: every
+      // word must be in one part, and a hit's word must start outside the head carried from the newer part. Through the
+      // index the reply is matched whole.
+      const needle = needleOf(low), n = needle?.length ?? 0;
+      const last = needle && end > 0 ? low.lastIndexOf(needle, end - 1) : -1;
       if (full(id)) { more ||= last >= 0; return; }
       for (let i = last, k = pieces.length - 1, at = joined.length - pieces[k].text.length; i >= 0;
-        i = i >= want.length ? low.lastIndexOf(want, i - want.length) : -1) {
+        i = i >= n ? low.lastIndexOf(needle, i - n) : -1) {
         if (full(id)) { more = true; return; }
         while (k > 0 && at > i) at -= pieces[--k].text.length;
         per.set(id, (per.get(id) ?? 0) + 1);
         if (!found.has(id)) {
-          const from = Math.max(0, i - 30), cut = joined.slice(from, i + want.length + 50).replace(/\s+/g, ' ').trim();
-          found.set(id, (from ? '…' : '') + cut + (i + want.length + 50 < joined.length ? '…' : ''));
+          const from = Math.max(0, i - 30), cut = joined.slice(from, i + n + 50).replace(/\s+/g, ' ').trim();
+          found.set(id, (from ? '…' : '') + cut + (i + n + 50 < joined.length ? '…' : ''));
         }
-        hits.push({ chat: id, cursor: pieces[k].cursor, i, who, ...by, ...around(joined, i, want.length) });
+        hits.push({ chat: id, cursor: pieces[k].cursor, i, n, who, ...by, ...around(joined, i, n) });
       }
     };
     let before = Number.MAX_SAFE_INTEGER, partial = false;
@@ -602,7 +610,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // Under 3 characters a trigram cannot say, so those still read the whole ledger; so does every search while a new
     // index is first built (in the background, from the start).
     // a trigram is 3 characters, not 3 UTF-16 units: two emoji are 4 units but only 2 characters, which the index cannot find.
-    const indexable = [...want].length >= 3;
+    // Every word of 3 characters or more must be in the saying's trigrams (the phrase holds them all too); shorter ones are
+    // left to check. None that long: the whole ledger is read.
+    const indexed = words.filter((w) => [...w].length >= 3), indexable = indexed.length > 0;
     if (indexable && indexBuilt) {
       // quick: the index as far as it has got, the rest marked partial for the full search after it.
       const caught = await Promise.race([indexing().then(() => true), new Promise((resolve) => setTimeout(resolve, cap, false).unref?.())]);
@@ -611,8 +621,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (run !== searches) return { status: 200, matches: [], hits: [], partial: true };
     }
     if (indexable && indexBuilt && !indexFailed) {
-      const phrase = '"' + want.replaceAll('"', '""') + '"';
-      const candidates = [...searchOpen.all(), ...searchHits.all(phrase)].sort((x, y) => (y.hi ?? Infinity) - (x.hi ?? Infinity) || y.lo - x.lo);
+      const all = indexed.map((w) => '"' + w.replaceAll('"', '""') + '"').join(' AND ');
+      const candidates = [...searchOpen.all(), ...searchHits.all(all)].sort((x, y) => (y.hi ?? Infinity) - (x.hi ?? Infinity) || y.lo - x.lo);
       let n = 0;
       for (const { id, lo, hi } of candidates) {
         if (full(id)) { more ||= hi != null; continue; } // an open reply is listed whether it matches or not

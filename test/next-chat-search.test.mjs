@@ -42,6 +42,12 @@ test('the top search lists what was said in Claude and Codex chats in a dropdown
   const codex = (await server.desk('/chat', 'POST', { provider: 'codex', title: 'Codex talk' })).body.conversation;
   await turn(codex, 'a quokka for the other agent');
   assert.equal((await server.desk('/chat/' + codex + '/archive', 'POST', { archived: true })).status, 200);
+  // Said in any order, never as the phrase searched, with Markdown that the drawn reply loses (so a pick finds its words
+  // by the hit's own words, not its lines); and a chat whose title holds the words, archived.
+  const jobs = (await server.desk('/chat', 'POST', { provider: 'claude', title: 'Scheduled jobs' })).body.conversation;
+  await turn(jobs, "**Bento's** Waiting starts the chat in the agent's loosest mode, so no permissions prompt stops it");
+  const titled = (await server.desk('/chat', 'POST', { provider: 'claude', title: 'Permissions for the Bento agent' })).body.conversation;
+  assert.equal((await server.desk('/chat/' + titled + '/archive', 'POST', { archived: true })).status, 200);
 
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -106,5 +112,22 @@ test('the top search lists what was said in Claude and Codex chats in a dropdown
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Search chats' }).waitFor();
   assert.equal(await page.locator('input[aria-label="Search chats"]').count(), 0, 'a wider window closed the phone box; it does not come back by itself');
+
+  // The words in any order, across titles, what was said and archived chats.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('input[aria-label="Search chats"]').fill('bento agent permissions');
+  const spoken = page.locator('[data-slot="command-item"]', { hasText: 'Scheduled jobs' });
+  await spoken.first().waitFor({ timeout: 30000 });
+  const title = page.locator('[data-slot="command-item"][data-search-hit=""]', { hasText: 'Permissions for the Bento agent' });
+  await title.waitFor({ timeout: 30000 });
+  assert.match(await title.innerText(), /Archived/);
+  const marks = async (l) => (await l.first().locator('mark').allTextContents()).map((m) => m.toLowerCase()).sort();
+  assert.deepEqual(await marks(title), ['agent', 'bento', 'permissions'], 'each word marked in the title');
+  assert.deepEqual(await marks(spoken), ['agent', 'bento', 'permissions'], 'each word marked in what was said');
+  assert.equal(await page.getByText('No chat says that.').count(), 0);
+  await shot(page, 'chat-search-1440-any-order');
+  const jobsCursor = await spoken.first().getAttribute('data-search-hit');
+  await spoken.first().click();
+  await opened(page, jobs, jobsCursor, 'permissions');
   assert.deepEqual(errors, []);
 });

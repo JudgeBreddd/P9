@@ -9,11 +9,16 @@ import { senderName } from "../chat-events.mjs"
 
 type Chat = { id: string; title: string; agent: string; projectName: string; archived: boolean }
 // from: a prompt another chat or P9 sent (its id, true when unknown), named as the chat names it.
-export type SearchHit = { chat: string; cursor?: number; who?: "you" | "agent"; from?: string | true; fromTitle?: string; text?: string; at?: number }
+// at, n: where the words the hit is at start in text, and how long they are.
+export type SearchHit = { chat: string; cursor?: number; who?: "you" | "agent"; from?: string | true; fromTitle?: string; text?: string; at?: number; n?: number }
 type Answer = { status?: number; body?: { hits?: SearchHit[]; more?: boolean; partial?: boolean } }
 
-const marked = (text: string, at: number, n: number) =>
-  at < 0 ? text : <>{text.slice(0, at)}<mark className="rounded-sm bg-primary/30 text-foreground">{text.slice(at, at + n)}</mark>{text.slice(at + n)}</>
+// Each searched word marked wherever it is in text, in any order, whatever its case (the daemon matches them so too).
+const marked = (text: string, words: string[]) => {
+  if (!words.length) return text
+  const rx = new RegExp("(" + [...words].sort((a, b) => b.length - a.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")", "gi")
+  return text.split(rx).map((part, k) => k % 2 ? <mark key={k} className="rounded-sm bg-primary/30 text-foreground">{part}</mark> : part)
+}
 
 export function ChatSearch({ chats, search, pick, className, autoFocus, onClose }: {
   chats: Chat[]
@@ -28,7 +33,7 @@ export function ChatSearch({ chats, search, pick, className, autoFocus, onClose 
   const [found, setFound] = React.useState<{ words: string; hits: SearchHit[]; note: string } | null>(null)
   const asked = React.useRef(0) // only the newest answer is shown
   const box = React.useRef<HTMLDivElement>(null)
-  const words = q.trim(), lower = words.toLowerCase()
+  const words = q.trim(), each = [...new Set(words.toLowerCase().split(/\s+/).filter(Boolean))]
 
   React.useEffect(() => {
     const n = ++asked.current
@@ -56,7 +61,7 @@ export function ChatSearch({ chats, search, pick, className, autoFocus, onClose 
   }, [open])
 
   const byId = new Map(chats.map((c) => [c.id, c]))
-  const named: SearchHit[] = !words ? [] : chats.filter((c) => c.title.toLowerCase().includes(lower) || c.projectName.toLowerCase().includes(lower)).slice(0, 8).map((c) => ({ chat: c.id }))
+  const named: SearchHit[] = !words ? [] : chats.filter((c) => { const name = (c.title + " " + c.projectName).toLowerCase(); return each.every((w) => name.includes(w)) }).slice(0, 8).map((c) => ({ chat: c.id }))
   const fresh = found?.words === words ? found : null
   const said = fresh ? fresh.hits.filter((h) => byId.has(h.chat)) : []
   const entries = [...named, ...said]
@@ -91,16 +96,16 @@ export function ChatSearch({ chats, search, pick, className, autoFocus, onClose 
                 <CommandItem key={key} value={key} data-search-hit={h.cursor ?? ""} onSelect={() => choose(h)} className="cursor-pointer items-start">
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                      <span className="truncate font-medium text-foreground">{h.text === undefined ? marked(title, title.toLowerCase().indexOf(lower), words.length) : title}</span>
+                      <span className="truncate font-medium text-foreground">{h.text === undefined ? marked(title, each) : title}</span>
                       <span className="shrink-0">·</span>
-                      <span className="truncate">{h.text === undefined ? marked(project, (c.projectName || "").toLowerCase().indexOf(lower), words.length) : project}</span>
+                      <span className="truncate">{h.text === undefined ? marked(project, each) : project}</span>
                       <span className="shrink-0">· {c.agent}</span>
                       {c.archived && <span className="ml-auto shrink-0 rounded border border-border px-1">Archived</span>}
                     </div>
                     {h.text !== undefined && (
                       <div className="mt-0.5 break-words whitespace-pre-wrap text-xs text-foreground/90">
                         <span className="text-muted-foreground">{(h.from ? senderName(h.from, h.fromTitle || (typeof h.from === "string" ? byId.get(h.from)?.title : undefined)) : h.who === "you" ? "You" : c.agent) + ": "}</span>
-                        {marked(h.text, h.at ?? -1, words.length)}
+                        {marked(h.text, each)}
                       </div>
                     )}
                   </div>

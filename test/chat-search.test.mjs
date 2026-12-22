@@ -68,6 +68,22 @@ test('O200 search: the end of a reply and the next prompt are not joined into on
   assert.deepEqual(found(await chat.search('pineapple')), {});
 });
 
+test('chat search: the words in any order find the chat, read through the index and without it; the whole phrase is still marked whole', async (t) => {
+  for (const file of [':memory:', 'ledger.db']) {
+    const { chat, chatOf, user, say, add } = await setup(t, file);
+    chatOf(1, 'Scheduled Jobs'); chatOf(2); chatOf(3);
+    user(id(1), "Bento's Waiting should start the chat in the agent's loosest mode, so no permissions prompt stops it"); say(id(1), 'Done.'); add(id(1), 'turn-end', {});
+    user(id(2), 'Bento only'); say(id(2), 'The agent only, and permissions in another message'); add(id(2), 'turn-end', {});
+    user(id(3), 'check BENTO AGENT PERMISSIONS'); add(id(3), 'turn-end', {});
+    const result = await chat.search('bento agent permissions');
+    assert.deepEqual(Object.keys(found(result)).sort(), [id(1), id(3)], file + ': every word in one message, any order and case; words spread over two messages are not one match');
+    const any = result.hits.find((h) => h.chat === id(1)), whole = result.hits.find((h) => h.chat === id(3));
+    assert.equal(any.text.slice(any.at, any.at + any.n), 'permissions', file + ': the hit is at its longest word');
+    assert.equal(whole.text.slice(whole.at, whole.at + whole.n), 'BENTO AGENT PERMISSIONS', file + ': said whole, the phrase is the hit');
+    assert.deepEqual(Object.keys(found(await chat.search('permissions  bento'))).sort(), [id(1), id(3)], file + ': the words reversed, two spaces between');
+  }
+});
+
 test('O200 search: an empty, one-letter or over-long query is refused', async (t) => {
   const { chat } = await setup(t);
   for (const q of [undefined, '', ' a ', 'x'.repeat(201)]) assert.equal((await chat.search(q)).status, 400, JSON.stringify(q));
