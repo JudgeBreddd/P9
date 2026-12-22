@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
@@ -119,6 +120,49 @@ test('a linked folder is byte-identical after create, edit, add file, chat, relo
   assert.equal((await call(instance, `/projects/${other}/delete`, 'POST', {})).status, 200);
   await same('chat delete and the second project deleted');
   console.log('PASS linked folder: file list, contents and mtimes unchanged through create, edit, add file, chat, relocate x2, archive, a second project, delete x2, chat delete');
+});
+
+test('project Git uses its linked GitHub checkout until unlinked', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await mkdir(path.join(instance.workspace, 'site'));
+  const checkout = path.join(instance.workspace, 'checkout');
+  await mkdir(checkout);
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe' });
+  git(instance.workspace, 'init', '-b', 'workspace');
+  git(checkout, 'init', '-b', 'app');
+  git(checkout, 'remote', 'add', 'origin', 'https://github.com/example/app.git');
+  git(checkout, 'config', 'user.name', 'P9 Test');
+  git(checkout, 'config', 'user.email', 'test@example.invalid');
+  await writeFile(path.join(checkout, 'app.txt'), 'app');
+  const { project } = (await call(instance, '/projects', 'POST', { name: 'Site', work: { kind: 'linked', folder: 'site' } })).body;
+  const newChat = async () => (await call(instance, '/chat', 'POST', { provider: 'claude', project: project.id })).body.conversation;
+  const chat = await newChat();
+  const link = (folder) => call(instance, `/projects/${project.id}/github`, 'POST', { folder });
+  const status = async () => (await call(instance, `/chat/${chat}/git`)).body;
+
+  const old = await status();
+  assert.equal(old.branch, 'workspace');
+  const linked = await link('checkout');
+  assert.equal(linked.status, 200, linked.text);
+  assert.deepEqual(linked.body.project.github, { folder: 'checkout', repo: 'example/app' });
+  assert.equal((await status()).branch, 'app');
+  const current = await status();
+  assert.deepEqual(current.files.map((file) => file.path), ['app.txt']);
+  const commit = (git) => call(instance, `/chat/${chat}/git`, 'POST', {
+    action: 'commit', root: git.root, branch: git.branch, head: git.head, stamp: git.stamp, confirmDefault: true, message: 'Add app', files: ['app.txt'],
+  });
+  assert.equal((await commit(old)).body.error, 'folder-moved');
+  const committed = await commit(current);
+  assert.equal(committed.status, 200, committed.text);
+  assert.equal(git(checkout, 'log', '-1', '--format=%s').toString().trim(), 'Add app');
+  const newer = await newChat();
+  assert.deepEqual((await list(instance)).filter((row) => [chat, newer].includes(row.id)).map((row) => row.folder), ['site', 'site']);
+  assert.equal((await link('site')).status, 409);
+  assert.equal((await status()).branch, 'app');
+  git(checkout, 'remote', 'set-url', 'origin', 'https://github.com/example/other.git');
+  assert.equal((await status()).error, 'linked-repo-changed');
+  assert.equal((await link(null)).status, 200);
+  assert.equal((await status()).branch, 'workspace');
 });
 
 test('a project renamed or deleted wakes a waiting live poll, and its reply counts the change', { timeout: 120000 }, async (t) => {

@@ -30,7 +30,8 @@ const WINDOWS = [['fiveHour', '5h', 300], ['sevenDay', '7d', 10080]];
 const RETRY = 15000, USAGE_EVERY = 60000;
 // The git line when there are no rows, by the daemon's answer (git-actions.mjs). Before any answer it says Reading, and
 // after a read that got no answer it says so: an old status is never shown as current.
-const GIT_LINE = { 'not-a-repo': 'No git repository', 'git-missing': 'Git is not installed', 'folder-unavailable': 'Folder unavailable' };
+const GIT_LINE = { 'not-a-repo': 'No git repository', 'git-missing': 'Git is not installed', 'folder-unavailable': 'Folder unavailable',
+  'linked-checkout-unavailable': 'Linked GitHub checkout unavailable', 'linked-repo-changed': 'Linked GitHub origin changed' };
 
 // call: the store's bridge call; usage: window.p9.usage; chat: id -> the chat now (a read replaces the object);
 // emit: draw again; later: setTimeout.

@@ -2639,6 +2639,64 @@ test('/next: a turn starting moves nothing above the composer; Steer, Queue and 
   assert.deepEqual(errors, []);
 });
 
+test('/next: GitHub checkout links and unlinks from a project page', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  for (const phone of [false, true]) {
+    const page = await browser.newPage({ viewport: { width: phone ? 390 : 1440, height: 900 }, hasTouch: phone });
+    const github = { repo: 'example/card-shop', folder: 'repos/card-shop' };
+    const project = { id: '11111111-1111-4111-8111-111111111111', name: 'Card shop', work: { kind: 'linked', folder: 'projects/card-shop' }, found: true, ...(phone && { github }) };
+    const list = LIST.map(c => c.project === 'p1' ? { ...c, project: project.id } : c);
+    if (phone) {
+      await page.route('**/next/', async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, body: (await response.text()).replace('</head>', '<meta name="p9-remote"></head>') });
+      });
+      await page.addInitScript(({ list, project, HISTORY }) => {
+        const fetchReal = window.fetch.bind(window);
+        window.fetch = (url, init) => {
+          const { pathname, searchParams } = new URL(url, location.href);
+          if (pathname === '/chat') return Promise.resolve(Response.json({ conversations: list, lists: {} }));
+          if (pathname === '/projects') return Promise.resolve(Response.json({ projects: [project] }));
+          if (pathname === '/projects/' + project.id) return Promise.resolve(Response.json({ project }));
+          if (pathname === '/chat/events') {
+            const only = searchParams.get('only')?.split(',') ?? [];
+            return only.length ? Promise.resolve(Response.json({ events: HISTORY.filter(e => only.includes(e.conversation)), cursor: 8 })) : new Promise(() => {});
+          }
+          return pathname.startsWith('/_astro/') ? fetchReal(url, init) : Promise.resolve(Response.json({}));
+        };
+      }, { list, project, HISTORY });
+    } else await page.addInitScript(({ list, project, HISTORY, github }) => {
+      window.p9 = { pickFolder: async () => github.folder, chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [project] } };
+        if (action === 'projectGithub') {
+          if (body.folder === null) delete project.github;
+          else project.github = github;
+        }
+        if (action === 'project' || action === 'projectGithub') return { status: 200, body: { project } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        return new Promise(() => {});
+      } };
+    }, { list, project, HISTORY, github });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByTitle("Open this project's page").click({ timeout: 15000 });
+    const panel = page.getByRole('region', { name: 'GitHub' });
+    if (!phone) await panel.getByRole('button', { name: 'Link GitHub checkout…' }).click();
+    const repo = panel.getByText(github.repo, { exact: true });
+    await repo.waitFor();
+    await panel.getByText(github.folder, { exact: true }).waitFor();
+    await page.getByText('projects/card-shop', { exact: true }).waitFor();
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT github-checkout-${phone ? 'phone' : 'desktop'} ` + (await page.screenshot()).toString('base64'));
+    if (phone) assert.equal(await panel.getByRole('button').count(), 0);
+    else {
+      await panel.getByRole('button', { name: 'Unlink' }).click();
+      await repo.waitFor({ state: 'hidden' });
+      await panel.getByRole('button', { name: 'Link GitHub checkout…' }).waitFor();
+    }
+    await page.close();
+  }
+});
+
 // A project's page: opened from the chat's breadcrumb, it reads the project and lists its chats.
 test('/next: the breadcrumb opens the project page, with its folder, instructions and chats, and a chat row opens that chat', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);

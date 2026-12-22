@@ -55,6 +55,7 @@ export function pullWhy(st) {
 // branch, else null.
 export const prFor = (st, p) => (p && st && !st.error && p.root === st.root && p.remote === st.remote && p.local === st.branch && p.branch === ((!st.upLocal && st.upBranch) || st.branch) ? p : null);
 const PR_WHY = {
+  'linked-remote-mismatch': 'This branch uses a remote outside the linked GitHub repository.',
   missing: 'Install the GitHub CLI (gh) to see this branch\'s pull request.',
   'signed-out': 'Sign in to GitHub in a terminal (gh auth login) to see this branch\'s pull request.',
   'not-github': 'This repository\'s remote is not on GitHub.',
@@ -144,6 +145,10 @@ export const GIT_WHY = {
   'pr-same-branch': 'This branch is the repository\'s default branch, which a pull request goes into.',
   'gh-missing': 'Install the GitHub CLI (gh) to open a pull request.',
   'gh-signed-out': 'Sign in to GitHub in a terminal (gh auth login) to open a pull request.',
+  'linked-checkout-unavailable': 'The linked GitHub checkout is unavailable. Choose it again on the project page.',
+  'linked-repo-changed': 'The linked checkout no longer has the selected GitHub origin. Check it on the project page.',
+  'linked-remote-mismatch': 'This branch uses a remote outside the linked GitHub repository.',
+  'gh-linked-remote-mismatch': 'This branch uses a remote outside the linked GitHub repository.',
   'gh-not-github': 'This repository\'s remote is not on GitHub.',
   'gh-error': 'GitHub did not answer. Nothing was opened; try again.',
   'ref-unread': 'GitHub did not show P9 this branch (a token without read access to the code, or no answer). Try again, or open the pull request on GitHub.',

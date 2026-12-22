@@ -9,6 +9,7 @@ export const projectRoutes = (uuid) => {
     createProject: (rest) => body(rest) && ['POST', '/projects', rest],
     updateProject: ({ id, ...rest }) => uuid(id) && ['POST', '/projects/' + id, rest],
     locateProject: ({ id, folder, ...rest }) => uuid(id) && typeof folder === 'string' && !Object.keys(rest).length && ['POST', '/projects/' + id + '/locate', { folder }],
+    projectGithub: ({ id, folder, ...rest }) => uuid(id) && (folder === null || typeof folder === 'string') && !Object.keys(rest).length && ['POST', '/projects/' + id + '/github', { folder }],
     deleteProject: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['POST', '/projects/' + id + '/delete', {}],
     addProjectFile: ({ id, name, data, ...rest }) => uuid(id) && typeof name === 'string' && typeof data === 'string' && !Object.keys(rest).length && ['POST', '/projects/' + id + '/files', { name, data }],
     sprintFile: ({ id, lead, name, text, hash, ...rest }) => uuid(id) && uuid(lead) && typeof name === 'string' && typeof text === 'string' && typeof hash === 'string' && !Object.keys(rest).length && ['POST', '/projects/' + id + '/sprint-file', { lead, name, text, hash }],

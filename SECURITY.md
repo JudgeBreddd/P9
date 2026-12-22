@@ -2050,6 +2050,13 @@ answers whichever screen the window loaded (https or http only).
   refused one answers 409 `folder-unavailable`, never the chat folder's repository in its place. Git runs from that folder's repository top folder
   (`git rev-parse --show-toplevel`), so a chat linked to a package inside a bigger repository lists and commits the same
   repository paths. A chat with no folder answers 409 `folder-unavailable` and the card hides its git rows.
+- **Project GitHub checkout.** The desktop project page sets or clears the checkout through
+  `POST /projects/:id/github` (403 on the phone listener, no MCP tool). P9 checks the folder under the same rules as
+  chat folders, requires the checkout root and reads one effective GitHub `origin` URL using the read-only Git
+  runner. It stores the folder and repository name in daemon preferences. The link does not clone, fetch, edit
+  config, or move chats. While linked, the Git card checks the folder and origin on each use. A failed check stops
+  the action until the user repairs the checkout or unlinks it. Push, pull and branch PR actions refuse destinations
+  outside that repository. GitHub API calls reuse the daemon machine's existing `gh` login.
 - **Reads run no repository code.** Every read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,
   `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, `protocol.allow=never` and an empty `GIT_ALLOW_PROTOCOL` (no transport,
   whatever per-protocol setting the repository has; a partial clone missing a blob fails the read instead of fetching),
