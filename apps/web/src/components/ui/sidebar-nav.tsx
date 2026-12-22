@@ -28,6 +28,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 
 export type SidebarThread = {
   id: string
@@ -51,6 +52,8 @@ export type SidebarThread = {
   pr?: { number: number; draft: boolean; checks: string | null; title: string } | null
   /** Its agent's open Asks, waiting on the user's answer while it works: a count beside the age. */
   asks?: number
+  /** What a pointer resting on the row shows in a card beside it (the app fills it); read only while the card is open. */
+  peek?: () => React.ReactNode
 }
 
 function AgentIcon({ agent }: { agent?: string }) {
@@ -89,7 +92,7 @@ function ThreadCard({
   drag?: boolean
 }) {
   const running = thread.state === "running"
-  return (
+  const row = (
     <div data-slot="sidebar-thread" data-depth={thread.depth || undefined} className="group/thread relative" style={thread.depth ? { marginLeft: Math.min(thread.depth, 3) * 12 } : undefined}
       draggable={drag || undefined} onDragStart={drag ? (e) => { e.dataTransfer.setData(CHAT_DRAG, thread.id); e.dataTransfer.effectAllowed = "move" } : undefined}>
     <Button
@@ -149,6 +152,22 @@ function ThreadCard({
     </Button>
     {menu}
     </div>
+  )
+  if (!thread.peek) return row
+  // A hover card on Base UI's Tooltip (already loaded; it adds no role or tab stop to the row): a mouse resting on the
+  // row opens it beside the sidebar. A press anywhere on the row (select, the More menu, the start of a drag) cancels a
+  // pending open and closes an open card, so it never pins open, never pops up beside a menu, and never covers a drop.
+  return (
+    <TooltipPrimitive.Root>
+      <TooltipPrimitive.Trigger delay={500} closeDelay={100} render={row} />
+      <TooltipPrimitive.Portal>
+        <TooltipPrimitive.Positioner side="right" align="start" sideOffset={8} className="isolate z-50">
+          <TooltipPrimitive.Popup data-slot="thread-peek" className="z-50 flex w-72 flex-col rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden">
+            {thread.peek()}
+          </TooltipPrimitive.Popup>
+        </TooltipPrimitive.Positioner>
+      </TooltipPrimitive.Portal>
+    </TooltipPrimitive.Root>
   )
 }
 
