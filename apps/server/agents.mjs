@@ -21,6 +21,7 @@
 // the worker's (delegate.mjs thirdFix, O243). Without it, or on a provider profile, the lead is told only "a larger model".
 // env (optional): set in the agent's environment at every chat start (chat.mjs). Claude's turns on the SDK's checklist
 // tools, which claude-agent-acp sends as the plan the strip above the composer draws (O311).
+// effortDefaultFrom (optional): another agent's saved effort to use when this agent has no saved effort.
 const STALE = 15 * 60 * 1000;
 const entry = (agent) => Object.freeze({ ...agent, modes: Object.freeze(agent.modes), usage: Object.freeze(agent.usage), env: Object.freeze({ ...agent.env }), ...(agent.ladder && { ladder: Object.freeze(agent.ladder) }) });
 export const CATALOG = Object.freeze([
@@ -44,7 +45,7 @@ export const CATALOG = Object.freeze([
     signedOut: 'Codex is not signed in on this computer. Sign in from Settings → Setup in the desktop app, or open a terminal and run codex login. Then start a new chat.',
     why: "Codex is OpenAI's agent program, not part of P9. P9 runs it for Codex chats and a terminal; without it, Codex chats cannot start.",
     short: 'Codex', pick: 'Codex, by OpenAI. Needs a ChatGPT account (Plus, Pro or Business) or an API key.', account: 'A ChatGPT account. P9 shows a one-time code to enter on OpenAI\'s sign-in page.' }),
-  entry({ id: 'agy', name: 'Antigravity', adapter: null, binary: 'agy', acpArgs: ['acp'], native: null, cliPass: '',
+  entry({ id: 'agy', name: 'Antigravity', effortDefaultFrom: 'claude', adapter: null, binary: 'agy', acpArgs: ['acp'], native: null, cliPass: '',
     login: { args: [], command: 'agy' },
     signIn: { kind: 'external', dir: 'agyDir', file: 'antigravity-oauth-token' },
     modes: { Plan: { value: 'plan', tier: 0 }, Default: { value: 'default', tier: 1 },
@@ -94,6 +95,7 @@ export const SIGN_IN_KIND = each((a) => a.signIn.kind);
 // flag: a device-code agent's login argument; a CLI too old for it names the flag when it refuses it (unsupported).
 export const SIGN_IN_FLAG = each((a) => a.signIn.flag ?? null);
 export const ACP = each((a) => a.acp);
+export const EFFORT_DEFAULT_FROM = each((a) => a.effortDefaultFrom);
 export const TELL_START = each((a) => a.tellStart);
 export const RESULT_COPY = each((a) => a.resultCopy === true);
 export const BYPASS_ASKS = each((a) => a.bypassAsks === true);
@@ -118,4 +120,5 @@ export const offersMode = (agent, value, offered = {}) => {
 export const publicAgents = (offered = {}) => ({ agents: CATALOG.map((a) => ({ id: a.id, name: a.name,
   modes: Object.entries(a.modes).filter(([, m]) => offersMode(a.id, m.value, offered) ?? m.value === a.start).map(([name, m]) => ({ name, tier: m.tier })), start: Object.keys(a.modes).find((k) => a.modes[k].value === a.start),
   auto: a.auto, first: a.first ?? a.auto, narrow: Object.keys(a.modes).find((k) => a.modes[k].value === a.narrow), models: a.models, usage: a.usage.reader, short: a.short, pick: a.pick, account: a.account, signIn: a.signIn.kind,
+  ...(a.effortDefaultFrom && { effortDefaultFrom: a.effortDefaultFrom }),
   moves: a.adapter !== null, handOff: !!a.handOff })) }); // review 670 #7: a chat moves to a server only as a Claude or Codex transcript (move.mjs)

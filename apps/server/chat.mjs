@@ -33,6 +33,7 @@ import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { reportFailure, short } from './failures.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
 import { NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
+import { defaultEffort } from '../../packages/protocol/effort.mjs';
 import { readPiece } from './pieces.mjs';
 import { counted, eachImage, openAsk, placed } from './ledger.mjs';
 import { READ_MAX } from './delegate.mjs';
@@ -41,7 +42,7 @@ import { git } from './folder-copy.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE } from './agents.mjs';
-import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED } from './agents.mjs';
+import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -2760,10 +2761,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // MC-16: the option each picker marks "(Default)" for the phone, by the desktop's rule: the
   // Settings start default (Default model, Default effort) while the agent still offers it, else what the agent starts on.
   const markOf = (agent, l) => {
-    const mine = api.newChatDefaults()[agent] ?? {}, offered = (list, v) => Boolean(v) && Array.isArray(list) && list.some((o) => o?.value === v);
+    const defaults = api.newChatDefaults(), mine = defaults[agent] ?? {}, offered = (list, v) => Boolean(v) && Array.isArray(list) && list.some((o) => o?.value === v);
     const effort = l?.pickers?.find((p) => p.category === 'thought_level' || !p.category && /effort|thought/i.test(p.id + p.name));
+    const value = effort && defaultEffort(effort.options, defaults, agent, EFFORT_DEFAULT_FROM[agent]);
     return { model: offered(l?.model?.options, mine.model) ? mine.model : l?.def?.model ?? null,
-      pickers: { ...l?.def?.pickers, ...(effort && offered(effort.options, mine.effort) && { [effort.id]: mine.effort }) } };
+      pickers: { ...l?.def?.pickers, ...(value && { [effort.id]: value }) } };
   };
   const api = {
     socketPath, // O189: what a sprint script is given to reach its sprint's chats (sprint-hooks.mjs say); undefined without the daemon
@@ -3261,7 +3263,19 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
             await setOption(session, 'model', model, (result) => { if (!models(session, id, result?.configOptions)) { session.models.current = model; emit(id, 'config', configOf(session)); } }, 5000);
           } catch { emit(id, 'error', { message: 'The model could not be set; nothing was sent.', ends: true }); return refused(500, 'model-failed'); }
         }
-        // After the model: a model switch can change the effort list. A refused or failed setting stops the turn, like Model.
+        const setPicker = (picker, value) => setOption(session, picker.id, value, (result) => {
+          if (!models(session, id, result?.configOptions)) { picker.current = value; emit(id, 'config', configOf(session)); }
+        }, 5000);
+        // The first turn uses the saved effort against the model's live picker unless the chat picked its own.
+        const defaultFrom = EFFORT_DEFAULT_FROM[conversation.provider];
+        if (defaultFrom) {
+          const effort = session.pickers?.find((option) => option.category === 'thought_level');
+          if (effort && !picks.some(([key]) => key === effort.id) && !api.delivered(id)) {
+            const value = defaultEffort(effort.options, api.newChatDefaults(), conversation.provider, defaultFrom);
+            if (value && value !== effort.current) await setPicker(effort, value).catch(() => {});
+          }
+        }
+        // A refused explicit setting stops the turn.
         for (const [configId, value] of picks) {
           const o = session.pickers?.find((x) => x.id === configId);
           if (value === o?.current && !session.setWaits) continue;
@@ -3269,7 +3283,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
             emit(id, 'error', { message: 'This agent does not offer that setting; nothing was sent.', ends: true }); return refused(400, 'config-unknown');
           }
           try {
-            await setOption(session, configId, value, (result) => { if (!models(session, id, result?.configOptions)) { o.current = value; emit(id, 'config', configOf(session)); } }, 5000);
+            await setPicker(o, value);
           } catch { emit(id, 'error', { message: o.name + ' could not be set; nothing was sent.', ends: true }); return refused(500, 'config-failed'); }
         }
         if (photos(images).length && !session.capabilities.promptCapabilities?.image) {
