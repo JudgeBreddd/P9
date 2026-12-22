@@ -41,6 +41,7 @@ test('a save deletes archived chats past the days, in steps, and keeps pinned, o
   const chunk = JSON.stringify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'x'.repeat(400) } });
   db.exec('BEGIN'); for (let i = 0; i < 12000; i += 1) insert.run(old, chunk, Date.now()); db.exec('COMMIT');
   for (const id of [old, pinned, scheduled]) await archive(id);
+  for (let i = 0; i < 100 && !(await has(old, 'stopped')); i += 1) await pause(50);
   await call(instance, `/chat/${pinned}/pin`, 'POST', { on: true });
   db.prepare("INSERT INTO schedules (id, owner, chat, text, every, next, paused) VALUES ('s1', ?, ?, 'hi', 60, 0, 1)").run(open, scheduled);
   for (const id of [old, pinned, open, recent, scheduled]) age(id, 40);
