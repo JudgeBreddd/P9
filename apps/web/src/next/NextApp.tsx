@@ -108,7 +108,6 @@ import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs
 import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { askingChat } from "../phone-projects.mjs"
-import type { GithubAnswer } from "./github-reference-dialog"
 import { ProjectPage } from "./project-page"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf } from "../helpers.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
@@ -137,7 +136,7 @@ const RemoteConnect = lazy(() => import("./remote-connect"))
 const RemoteFolders = lazy(() => import("./remote-folders"))
 const ServerMenu = lazy(() => import("./server-menu"))
 const NewProject = lazy(() => import("./new-project"))
-const GithubReferenceDialog = lazy(() => import("./github-reference-dialog"))
+const GithubReferences = lazy(() => import("./github-reference-dialog"))
 const GitActions = lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
@@ -1268,16 +1267,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     const t = window.setTimeout(() => void writeKept(drafts), 400)
     return () => clearTimeout(t)
   }, [drafts, keepDrafts])
-  const [githubRef, setGithubRef] = React.useState<{ chat: string; number: number; repo: string } | null>(null)
-  const githubRepo = (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === activeChat?.projectId)?.github?.repo
-  React.useEffect(() => setGithubRef(null), [activeId, githubRepo])
-  const showGithub = (number: number) => {
-    if (activeChat && githubRepo && !isPhone) setGithubRef({ chat: activeChat.id, number, repo: githubRepo })
-  }
-  const clickReference = (event: React.MouseEvent) => {
-    const button = (event.target as HTMLElement).closest<HTMLElement>("[data-github-reference]")
-    if (button) showGithub(Number(button.dataset.githubReference))
-  }
+  // The linked project's repository, desktop only: #N references and View PR open GitHubReferences.
+  const githubRepo = isPhone ? undefined : (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === activeChat?.projectId)?.github?.repo
   const activeIdRef = React.useRef(activeId)
   activeIdRef.current = activeId
   // Why a file was not attached (the old screen's words), under the box until the next send or another chat. A send clears
@@ -2696,7 +2687,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                       write={(a) => (store as unknown as { gitWrite: (a: object) => Promise<GitAnswer> }).gitWrite(a)}
                       wantPr={() => (store as unknown as { gitPr: () => void }).gitPr()}
                       viewPr={() => (store as unknown as { viewPr: () => Promise<{ url?: string; why?: string }> }).viewPr()}
-                      showGithub={githubRepo ? showGithub : undefined}
+                      github={!!githubRepo}
                       toComposer={(t) => { setDraft(draft ? draft + "\n" + t : t); requestAnimationFrame(() => composerBox()?.focus()) }}
                       ask={gitAsk} asked={() => setGitAsk(null)} />
                   </React.Suspense>
@@ -3348,7 +3339,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                           const edit = msg.held && activeChat && (store as HeldEdits).heldEdit?.(msg.held.id)
                           return edit && msg.held && activeChat
                             ? <HeldEdit key={edit.was} store={store as HeldEdits} chat={activeChat.id} held={msg.held.id} edit={edit} />
-                            : <div className="whitespace-pre-wrap" data-cur={msg.cur} onClick={clickReference}>{githubRepo && !isPhone
+                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}>{githubRepo
                               ? <GitHubText text={msg.text ?? ""} /> : msg.text}</div>
                         })()}
                         {pictures(msg.images, "Sent picture")}
@@ -3385,9 +3376,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                       )}
                     </div>
                     <div data-reply={msg.ask ? undefined : msg.id} data-cur={msg.cur} className={cn("text-sm leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
-                      <div onClick={clickReference}>{msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? chip(p.artifact, k)
-                        : <Markdown key={k} text={p.text} chat={activeChat?.id} github={!!githubRepo && !isPhone} />))
-                        : <Markdown text={msg.text ?? ""} chat={activeChat?.id} github={!!githubRepo && !isPhone} />}</div>
+                      {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? chip(p.artifact, k)
+                        : <Markdown key={k} text={p.text} chat={activeChat?.id} github={!!githubRepo} />))
+                        : <Markdown text={msg.text ?? ""} chat={activeChat?.id} github={!!githubRepo} />}
                     </div>
                     {pictures(msg.images, `Picture from ${msg.author ?? "the agent"}`)}
                     {msg.ask && (
@@ -3868,10 +3859,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
           )
         })()}
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setPage(null); setProjectPage(null) }} />
-        {githubRef && githubRef.chat === activeId && githubRef.repo === githubRepo && <React.Suspense fallback={null}>
-          <GithubReferenceDialog key={`${githubRef.chat}-${githubRef.number}`} number={githubRef.number} close={() => setGithubRef(null)}
-            read={(diff) => (store as unknown as { githubReference: (chat: string, number: number, diff?: true) => Promise<GithubAnswer> })
-              .githubReference(githubRef.chat, githubRef.number, diff)} openLink={openLink} />
+        {githubRepo && activeId && <React.Suspense fallback={null}>
+          <GithubReferences key={activeId + githubRepo} chat={activeId} store={store as any} openLink={openLink} />
         </React.Suspense>}
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}

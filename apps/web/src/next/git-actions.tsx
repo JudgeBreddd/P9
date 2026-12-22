@@ -35,7 +35,7 @@ const draftKey = (chatId: string, x: { source?: unknown; branch?: unknown }) => 
 const drafts = new Map<string, { message: string; nb: string; off: string[] }>()
 
 // NextApp keys it by chat; an answer's notice shows wherever the person is, as the old card's toasts do.
-export default function GitActions({ chatId, st, run, pr, act, write, wantPr, viewPr, showGithub, toComposer, ask, asked }: {
+export default function GitActions({ chatId, st, run, pr, act, write, wantPr, viewPr, github, toComposer, ask, asked }: {
   chatId: string; st: GitStatus; run: string | null; pr: GitPr
   /** A Git row of the command list (Ctrl+K): the action to run here, as the menu would; asked() clears it once taken. */
   ask?: string | null; asked?: () => void
@@ -46,7 +46,8 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
   wantPr: () => void
   /** View PR: GitHub asked again; the link to open, or why nothing opens. */
   viewPr: () => Promise<{ url?: string; why?: string }>
-  showGithub?: (number: number) => void
+  /** A linked project: View PR opens P9's PR view (github-reference-dialog.tsx) instead of the browser. */
+  github?: boolean
   /** Fix and Resolve: the task goes into the chat's box, after what is typed there; the person sends it. */
   toComposer: (text: string) => void
 }) {
@@ -77,7 +78,7 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
     const v = await viewPr()
     if (!v.url) return tell({ txt: v.why ?? "The pull request did not open.", level: "warn" })
     const number = /\/pull\/([1-9]\d*)$/.exec(v.url)?.[1]
-    if (number && showGithub) return showGithub(Number(number))
+    if (number && github) return void window.dispatchEvent(new CustomEvent("p9-github", { detail: Number(number) }))
     Promise.resolve().then(() => (window as any).p9.openLink(v.url)).catch(() => tell({ txt: "The pull request did not open.", level: "warn" }, true))
   }
   const go = (action: string) => {
