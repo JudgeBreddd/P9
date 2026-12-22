@@ -1,4 +1,4 @@
-// The opt-in usage ping (SECURITY.md § Usage ping): the address a release build carries, the saved answer, the once-a-day
+// The usage ping, on by default once asked (SECURITY.md § Usage ping): the address a release build carries, the saved answer, the once-a-day
 // send, and Settings → Privacy against a real window.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
 import { daemon, root } from './helpers.mjs';
-import { checkPing, pingAddress, pingStore, pingUrl, sendPing } from '../apps/desktop/ping.mjs';
+import { checkPing, pingAddress, pingStore, pingUrl, quiet, sendPing } from '../apps/desktop/ping.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const DAY = 24 * 60 * 60 * 1000;
@@ -32,12 +32,19 @@ test('usage ping: the saved answer is off unless it is a clean yes; yes makes an
   assert.equal(await store.answered(), false, 'never asked');
   await writeFile(file, '{ damaged');
   assert.deepEqual(await store.read(), { on: false }, 'a damaged file: off');
-  assert.equal(await store.answered(), true, 'any file is asked before');
+  assert.equal(await store.answered(), false, 'a damaged file is asked again');
+  await writeFile(file, '{"on":false}\n');
+  assert.equal(await store.answered(), false, "0.1.9's no is asked once more");
+  assert.deepEqual(checkPing({ on: false, asked: 2 }), { on: false, asked: true }, "this round's answer");
+  assert.deepEqual(checkPing({ on: false, asked: 1 }), { on: false }, 'any other round is not');
   const yes = await store.set(true);
-  assert.match(yes.id, ID); assert.equal(yes.last, 0);
+  assert.match(yes.id, ID); assert.equal(yes.last, 0); assert.equal(yes.asked, true);
+  assert.equal(await store.answered(), true, 'answered: asked no more');
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { on: true, id: yes.id, last: 0, asked: 2 });
   assert.deepEqual(await store.set(true), yes, 'yes twice keeps the ID');
-  assert.deepEqual(await store.set(false), { on: false });
-  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { on: false }, 'the file forgets the ID');
+  assert.deepEqual(await store.set(false), { on: false, asked: true });
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { on: false, asked: 2 }, 'the file forgets the ID, not the answer');
+  assert.equal(await store.answered(), true, 'a no is asked no more');
   assert.notEqual((await store.set(true)).id, yes.id, 'a later yes is a new install');
 });
 
@@ -58,12 +65,21 @@ test('usage ping: sends the ID, version and system once a day at most; no addres
   assert.equal(await send(1e12 + DAY + 1), 'refused', 'a refusal is not counted as sent: the next start tries again');
   answer = new Error('offline');
   assert.equal(await send(1e12 + DAY + 2), 'failed');
+  assert.equal((await store.read()).asked, true, 'a send keeps the answer asked');
   answer = { ok: true };
   assert.equal(await send(1e12 + DAY + 3, { platform: 'freebsd' }), 'sent');
   assert.equal(sent.at(-1)[2].os, 'other');
   assert.deepEqual(sent.map(([, , body]) => body.os), ['windows', 'windows', 'windows', 'windows', 'other']);
   await store.set(false);
   assert.equal(await send(1e12 + 3 * DAY), 'off', 'no stops it');
+});
+
+test('usage ping: DO_NOT_TRACK (anything but 0) never pings, nor does a packaged build on CI; a source checkout on CI still can', () => {
+  for (const env of [{ DO_NOT_TRACK: '1' }, { DO_NOT_TRACK: 'true' }]) assert.equal(quiet(env, false), true, JSON.stringify(env));
+  assert.equal(quiet({ DO_NOT_TRACK: '0' }, true), false);
+  assert.equal(quiet({}, true), false);
+  assert.equal(quiet({ CI: 'true' }, true), true, 'a packaged build on CI');
+  assert.equal(quiet({ CI: 'true' }, false), false, "a source checkout on CI (this suite's own windows)");
 });
 
 test('usage ping: a slow endpoint is given up at the time limit and counted as failed, not waited on', async () => {
@@ -127,32 +143,38 @@ test('usage ping: /next Settings shows the switch only where the build has an ad
   await until(async () => await box.getAttribute('aria-checked') === 'true', 'shown on');
   await box.click();
   await until(async () => (await saved())?.on === false, 'switched off');
-  assert.deepEqual(await saved(), { on: false }, 'off forgets the ID');
+  assert.deepEqual(await saved(), { on: false, asked: 2 }, 'off forgets the ID');
   await until(async () => await box.getAttribute('aria-checked') === 'false', 'shown off');
 });
 
-test("usage ping: an updated install is asked once in /next's What's new, saved as off as it is asked; Settings has the same switch", { timeout: 180000 }, async (t) => {
+test("usage ping: an updated install that said no in 0.1.9 is asked once more in /next's What's new, ticked, saved as yes as it is asked; unticking is no", { timeout: 180000 }, async (t) => {
   const instance = await daemon(t);
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-ping-new-')), profile = path.join(home, 'profile'), resources = await withUrl('https://127.0.0.1:9/p9-ping\n');
   await mkdir(profile, { recursive: true });
   await writeFile(path.join(profile, 'p9-version.txt'), '0.0.1'); // an install from before this version
+  await writeFile(path.join(profile, 'p9-ping.json'), '{"on":false}\n'); // its 0.1.9 answer: no
   const saved = () => readFile(path.join(profile, 'p9-ping.json'), 'utf8').then(JSON.parse, () => null);
   const launch = launcher(t, instance, profile, { P9_PING_RESOURCES: resources });
   let { app, page } = await launch({});
-  const ask = page.locator('[data-slot="whats-new"]').getByRole('checkbox', { name: 'Send a usage ping' });
+  const news = page.locator('[data-slot="whats-new"]'), ask = news.getByRole('checkbox', { name: 'Send a usage ping' });
   await ask.waitFor({ timeout: 20000 });
-  assert.equal(await ask.getAttribute('aria-checked'), 'false', 'unticked');
-  assert.deepEqual(await saved(), { on: false }, 'asked: saved as off at once, so closing is No');
+  assert.equal(await ask.getAttribute('aria-checked'), 'true', 'ticked');
+  assert.match(await news.locator('[data-slot="ping-ask"]').innerText(), /^The usage ping is on\. Untick it to turn it off; Settings → Privacy changes it later\. What is sent$/);
+  const yes = await until(async () => { const p = await saved(); return p?.on && p; }, 'asked: saved as yes at once, so closing is yes');
+  assert.match(yes.id, ID); assert.equal(yes.asked, 2);
   await ask.click();
-  assert.match((await until(async () => { const p = await saved(); return p?.on && p; }, 'ticked')).id, ID);
+  await until(async () => (await saved())?.on === false, 'unticked');
+  assert.deepEqual(await saved(), { on: false, asked: 2 }, 'no, and asked no more');
   await app.close();
   ({ app, page } = await launch({}));
   await settings(page);
   assert.equal(await page.locator('[data-slot="whats-new"]').count(), 0, 'asked once: no second What\'s new');
   const box = page.locator('[data-slot="settings-privacy"]').getByRole('checkbox', { name: 'Send a usage ping' });
   await box.waitFor({ timeout: 15000 });
-  assert.equal(await box.getAttribute('aria-checked'), 'true', 'the yes from What\'s new');
-  await box.click();
-  await until(async () => (await saved())?.on === false, 'switched off on /next');
-  assert.deepEqual(await saved(), { on: false });
+  assert.equal(await box.getAttribute('aria-checked'), 'false', 'the no from What\'s new');
+  await app.close();
+  ({ app, page } = await launch({ DO_NOT_TRACK: '1' }));
+  await settings(page);
+  assert.deepEqual(await page.evaluate(() => window.p9.ping()), { address: false, on: false }, 'DO_NOT_TRACK: no ping and no switch');
+  assert.equal(await page.locator('[data-slot="settings-privacy"]').count(), 0);
 });
