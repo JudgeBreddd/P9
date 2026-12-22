@@ -40,7 +40,7 @@ test('a sidebar row\'s hover card shows the full title, project, agent and statu
 
   const card = page.locator('[data-slot="thread-peek"]');
   await row.hover();
-  await card.waitFor({ timeout: 5000 });
+  await card.filter({ hasText: title }).waitFor({ timeout: 5000 });
   const text = await card.innerText();
   assert.ok(text.includes(title), text);
   for (const want of [/Project\s+Garden/, /Agent\s+Claude/, /Status\s+Idle/]) assert.match(text, want);

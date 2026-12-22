@@ -108,7 +108,6 @@ import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs
 import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { askingChat } from "../phone-projects.mjs"
-import { ProjectPage } from "./project-page"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf } from "../helpers.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
@@ -132,6 +131,10 @@ import type { MoveBus, MoveEvent, MoveStore } from "./move"
 // Send to chat from the editor: main's listener is added once for the page's life, and always calls the newest handler.
 type ToChat = { path: string; lines?: string; text?: string }
 let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false, focusWired = false
+// The sidebar rows' hover card loads the first time one opens (it is never on screen at startup).
+// A project's page loads the first time one opens (never on screen at startup; pays for the hover card's bytes).
+const ProjectPage = lazy(() => import("./project-page").then((m) => ({ default: m.ProjectPage })))
+const ThreadPeek = lazy(() => import("./thread-peek").then((m) => ({ default: m.ThreadPeek })))
 const RemoteConnect = lazy(() => import("./remote-connect"))
 const RemoteFolders = lazy(() => import("./remote-folders"))
 const ServerMenu = lazy(() => import("./server-menu"))
@@ -150,7 +153,6 @@ import { tellMode } from "./session-mode"
 import { oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
 const ChatPet = lazy(() => import("./pets"))
 import { SetupHost, firstStart, openSetup, setupStore } from "./setup-open"
-import { ThreadPeek } from "./thread-peek"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = lazy(() => import("./macro-form"))
 const ScheduleDialog = lazy(() => import("./schedule"))
@@ -1910,8 +1912,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // The front chat's row wears the headset (sidebar-nav's titleIcon), labelled with its name.
   const headset = <HeadsetIcon data-slot="thread-front" role="img" aria-label={front?.name || undefined} />
   const threads = families.sort((a, b) => Number(b[0].pinned) - Number(a[0].pinned)).flat() // pinned first in either store
-    .map((c) => ({ ...c, ...(c.front && { titleIcon: headset }), peek: () => <ThreadPeek c={c} /> }))
-  const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, peek: () => <ThreadPeek c={c} /> }))
+    .map((c) => ({ ...c, ...(c.front && { titleIcon: headset }), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
+  const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
 
   // The chat row's ⋯ menu (live): the old screen's items and words. Move and Archive say so with an Undo for 6 s.
   const [rowNote, setRowNote] = React.useState<{ text: string; undo?: () => void } | null>(null)
@@ -3134,7 +3136,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 )}
               </React.Suspense>
             ) : projectPage && isLive && !page ? (
-              <ProjectPage
+              <React.Suspense fallback={null}><ProjectPage
                 key={projectPage} // a page per project: switching closes the old one, which sends its unsaved text to its own project
                 id={projectPage}
                 onArchive={isLive ? (p) => void archiveProject(p, true) : undefined}
@@ -3167,7 +3169,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   // As a reply's folder link opens: the Files page on a phone (it takes the page), the Files pane beside the page here.
                   if (isPhone) { setProjectPage(null); setPage("files") } else { setShowFiles(true); setCardsPref(true) }
                 }}
-              />
+              /></React.Suspense>
             ) : page === "usage" ? (
               <React.Suspense fallback={null}><UsagePage names={usageNames} onClose={() => setPage(null)} /></React.Suspense>
             ) : page === "files" ? (
