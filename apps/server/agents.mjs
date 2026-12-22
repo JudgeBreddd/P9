@@ -108,11 +108,17 @@ export const ENV = each((a) => a.env);
 export const SHARED = each((a) => a.shared === true);
 // CAT-1i: the agent a binary package belongs to (scripts/agents.mjs fetches only the picked agents'), or null.
 export const agentOfPackage = (folder) => CATALOG.find((a) => a.native && folder.startsWith(a.native))?.id ?? null;
+// Whether an agent offers a mode value on this computer. offered: { agent: [mode value] } from the agent's last session
+// (chat.mjs offeredModes). An agent whose modes come from its session (modesFrom) offers only those; null until one listed them.
+export const offersMode = (agent, value, offered = {}) => {
+  const a = CATALOG.find((x) => x.id === agent);
+  return a?.modesFrom !== 'session' ? true : offered[agent] ? offered[agent].includes(value) : null;
+};
 // GET /agents: what a window may know about each agent. No paths, no commands, no adapter package. CAT-1e: short, pick and
 // account are the setup wizard's name and lines for it; signIn is its sign-in kind (SIGN_IN_KIND).
-// offered: { agent: [mode value] } from the agent's last session (chat.mjs offeredModes). r3 3: unknown offers only its start mode.
+// While that list is unknown the window offers only the start mode.
 export const publicAgents = (offered = {}) => ({ agents: CATALOG.map((a) => ({ id: a.id, name: a.name,
-  modes: Object.entries(a.modes).filter(([, m]) => a.modesFrom !== 'session' || (offered[a.id] ? offered[a.id].includes(m.value) : m.value === a.start)).map(([name, m]) => ({ name, tier: m.tier })), start: Object.keys(a.modes).find((k) => a.modes[k].value === a.start),
+  modes: Object.entries(a.modes).filter(([, m]) => offersMode(a.id, m.value, offered) ?? m.value === a.start).map(([name, m]) => ({ name, tier: m.tier })), start: Object.keys(a.modes).find((k) => a.modes[k].value === a.start),
   auto: a.auto, first: a.first ?? a.auto, narrow: Object.keys(a.modes).find((k) => a.modes[k].value === a.narrow), models: a.models, usage: a.usage.reader, short: a.short, pick: a.pick, account: a.account, signIn: a.signIn.kind,
   ...(a.effortDefaultFrom && { effortDefaultFrom: a.effortDefaultFrom }),
   moves: a.adapter !== null, handOff: !!a.handOff })) }); // review 670 #7: a chat moves to a server only as a Claude or Codex transcript (move.mjs)
