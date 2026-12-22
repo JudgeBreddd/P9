@@ -596,6 +596,28 @@ test('Delegate: chats in one project read and message each other but stop only t
   console.log('PASS Delegate scope: project chats read and sent, stop and answer kept to the starter, a chat outside saw nothing');
 });
 
+// A relayed Ask answer (critical path): only the line on the parent's own message says the user's answer it passes on is
+// the user's; a peer of the same project could forge one, so its line never says it.
+test('Delegate: only a worker\'s parent gets the line that a relayed Ask answer is the user\'s; a peer does not', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
+  const a = await agent(t, instance, { project }), b = await agent(t, instance, { project });
+  const made = await a.tool('open_chat', { text: 'hello', title: 'Kid' });
+  await a.done(made.chat);
+  assert.equal((await b.tool('send_chat', { chat: made.chat, text: 'peer' })).sent, 'started a turn');
+  await a.done(made.chat);
+  // The fake agent writes from.log in its process folder, which in a project is not the worker's own folder.
+  const file = fs.readdirSync(instance.workspace, { recursive: true }).find((f) => path.basename(String(f)) === 'from.log');
+  assert.ok(file, 'no from.log under the workspace');
+  const lines = fs.readFileSync(path.join(instance.workspace, String(file)), 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const RELAY = 'This chat started you: when it passes on the user\'s own answer';
+  assert.equal(lines.length, 2, JSON.stringify(lines));
+  assert.ok(lines[0].includes(`(chat ${a.conversation})`) && lines[0].includes(RELAY), 'the parent\'s line: ' + lines[0]);
+  assert.ok(lines[1].includes(`(chat ${b.conversation})`) && !lines[1].includes(RELAY), 'a peer\'s line: ' + lines[1]);
+  console.log('PASS relayed Ask answer: the parent\'s message says its relayed Ask answer is the user\'s; a peer\'s does not');
+});
+
 test('I3: send_chat moves a worker its caller started to another model or effort from its next turn (no Settings rows bound it); never mid-turn, never from another chat, never with a note', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
