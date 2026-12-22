@@ -10,6 +10,7 @@ const text = (prompt) => prompt.filter((b) => !b.text?.startsWith('P9 gives this
 
 const usage = { inputTokens: 1200, outputTokens: 85, cachedReadTokens: 900, cachedWriteTokens: 150, thoughtTokens: 40, totalTokens: 2375 };
 let v2 = false, mode = 'default', model = 'gemini-4-neon', effort = 'medium', sessionId = 'fake-agy-' + process.pid + '-' + Date.now();
+if (existsSync('agy-default-high')) effort = 'high';
 const key = () => (v2 ? 'configId' : 'id');
 const configOptions = () => [
   { [key()]: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model,

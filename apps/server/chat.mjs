@@ -41,7 +41,32 @@ import { git } from './folder-copy.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE } from './agents.mjs';
-import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED } from './agents.mjs';
+import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED } from './agents.mjs';
+
+const EFFORT_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const effortRank = (value) => {
+  const name = value.toLowerCase().replace(/[ _-]/g, '');
+  return EFFORT_LEVELS.indexOf(name === 'extrahigh' ? 'xhigh' : name);
+};
+
+function closestEffort(options, preferred) {
+  if (!preferred || options.some((option) => option.value === preferred)) return preferred;
+  const target = effortRank(preferred);
+  if (target < 0) return '';
+  let closest = '', distance = Infinity, closestRank = Infinity;
+  for (const option of options) {
+    const valueRank = effortRank(option.value);
+    const rank = valueRank < 0 ? effortRank(option.name ?? '') : valueRank;
+    if (rank < 0) continue;
+    const gap = Math.abs(rank - target);
+    if (gap < distance || (gap === distance && rank < closestRank)) {
+      closest = option.value;
+      distance = gap;
+      closestRank = rank;
+    }
+  }
+  return closest;
+}
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -3262,6 +3287,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           } catch { emit(id, 'error', { message: 'The model could not be set; nothing was sent.', ends: true }); return refused(500, 'model-failed'); }
         }
         // After the model: a model switch can change the effort list. A refused or failed setting stops the turn, like Model.
+        const defaultFrom = EFFORT_DEFAULT_FROM[conversation.provider];
+        if (defaultFrom) {
+          const effort = session.pickers?.find((option) => option.category === 'thought_level');
+          if (effort && !picks.some(([key]) => key === effort.id) && !api.delivered(id)) {
+            const defaults = api.newChatDefaults();
+            const preferred = defaults[conversation.provider].effort || defaults[defaultFrom].effort;
+            const value = closestEffort(effort.options, preferred);
+            if (value) picks.push([effort.id, value]);
+          }
+        }
         for (const [configId, value] of picks) {
           const o = session.pickers?.find((x) => x.id === configId);
           if (value === o?.current && !session.setWaits) continue;
