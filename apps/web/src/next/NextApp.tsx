@@ -108,7 +108,7 @@ import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs
 import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { askingChat } from "../phone-projects.mjs"
-import type { GithubAnswer } from "./github-reference-dialog"
+import type { GithubAnswer, GithubMerge } from "./github-reference-dialog"
 import { ProjectPage } from "./project-page"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf } from "../helpers.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
@@ -3876,6 +3876,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setPage(null); setProjectPage(null) }} />
         {githubRef && githubRef.chat === activeId && githubRef.repo === githubRepo && <React.Suspense fallback={null}>
           <GithubReferenceDialog key={`${githubRef.chat}-${githubRef.number}`} number={githubRef.number} close={() => setGithubRef(null)}
+            merge={(action) => (store as unknown as { githubMerge: (chat: string, number: number, action: GithubMerge) => Promise<GithubAnswer> })
+              .githubMerge(githubRef.chat, githubRef.number, action)}
             read={(diff) => (store as unknown as { githubReference: (chat: string, number: number, diff?: true) => Promise<GithubAnswer> })
               .githubReference(githubRef.chat, githubRef.number, diff)} openLink={openLink} />
         </React.Suspense>}

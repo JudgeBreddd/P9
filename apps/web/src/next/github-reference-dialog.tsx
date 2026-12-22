@@ -1,4 +1,5 @@
 import * as React from "react"
+import { GIT_WHY, METHOD } from "../git-state.mjs"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 
@@ -11,12 +12,18 @@ export type ReferenceResult = {
   state: string
   body: string
   draft: boolean
+  canMerge?: boolean
+  head?: string
   checks: { name: string; state: string }[] | null
   comments: { id: number; body: string; author: string; path?: string }[]
   commentsIncomplete: boolean
 }
 
-export type GithubAnswer = { status?: number; body?: Partial<ReferenceResult> & { error?: string; diff?: string; truncated?: boolean } }
+export type GithubMerge = { repo: string; prHead: string; confirm?: string }
+type MergeConfirmation = { token: string; title: string; repo: string; prHead: string; base: string; method: keyof typeof METHOD }
+export type GithubAnswer = { status?: number; body?: Partial<ReferenceResult> & Partial<MergeConfirmation> & {
+  error?: string; diff?: string; truncated?: boolean; merged?: boolean
+} }
 
 const messages: Record<string, string> = {
   "github-reference-unavailable": "GitHub could not find this reference or the current login cannot read it.",
@@ -26,9 +33,10 @@ const messages: Record<string, string> = {
   "github-link-changed": "The project’s GitHub link changed. Reopen the reference to see the current repository.",
 }
 
-export default function GithubReferenceDialog({ number, read, close, openLink }: {
+export default function GithubReferenceDialog({ number, read, merge, close, openLink }: {
   number: number
   read: (diff?: true) => Promise<GithubAnswer>
+  merge: (action: GithubMerge) => Promise<GithubAnswer>
   close: () => void
   openLink: (url: string) => void
 }) {
@@ -37,6 +45,10 @@ export default function GithubReferenceDialog({ number, read, close, openLink }:
   const [answer, setAnswer] = React.useState<GithubAnswer | null>(null)
   const [patch, setPatch] = React.useState<GithubAnswer | null>(null)
   const [loadingDiff, setLoadingDiff] = React.useState(false)
+  const [mergeAsk, setMergeAsk] = React.useState<MergeConfirmation | null>(null)
+  const [merging, setMerging] = React.useState(false)
+  const [mergeError, setMergeError] = React.useState("")
+  const [merged, setMerged] = React.useState(false)
   const [attempt, setAttempt] = React.useState(0)
   React.useEffect(() => {
     let current = true
@@ -49,6 +61,25 @@ export default function GithubReferenceDialog({ number, read, close, openLink }:
     setLoadingDiff(true)
     setPatch(await readRef.current(true))
     setLoadingDiff(false)
+  }
+  const sendMerge = async (confirmation?: MergeConfirmation) => {
+    if (!item?.head) return
+    setMerging(true)
+    setMergeError("")
+    const reply = await merge({ repo: item.repo, prHead: item.head, ...(confirmation && { confirm: confirmation.token }) })
+    setMerging(false)
+    if (reply.body?.error === "confirm-merge") {
+      setMergeAsk(reply.body as MergeConfirmation)
+    } else {
+      setMergeAsk(null)
+      if (reply.status === 200 && reply.body?.merged) {
+        setMerged(true)
+        setAttempt((n) => n + 1)
+      } else {
+        const why = reply.body?.error ?? ""
+        setMergeError(messages[why] ?? (GIT_WHY as Record<string, string>)[why] ?? "GitHub did not confirm the merge.")
+      }
+    }
   }
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
@@ -63,7 +94,21 @@ export default function GithubReferenceDialog({ number, read, close, openLink }:
           <Button type="button" variant="outline" size="sm" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button>
         </div>}
         {item && <>
-          <Button type="button" variant="outline" size="sm" className="w-fit" onClick={() => openLink(item.url)}>Open on GitHub</Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => openLink(item.url)}>Open on GitHub</Button>
+            {item.canMerge && !mergeAsk && !merged && <Button type="button" variant="outline" size="sm" disabled={merging}
+              onClick={() => void sendMerge()}>{merging ? "Checking merge…" : "Merge pull request…"}</Button>}
+          </div>
+          {mergeAsk && <section aria-label="Confirm merge" className="flex flex-col gap-2 rounded-lg border border-border p-3">
+            <p className="text-sm">{METHOD[mergeAsk.method]} #{number} into <b>{mergeAsk.base}</b> on <b>{mergeAsk.repo}</b>.</p>
+            <p className="text-xs text-muted-foreground">GitHub will merge commit <code>{mergeAsk.prHead.slice(0, 7)}</code> if it is still the pull request’s head.</p>
+            <div className="flex gap-2">
+              <Button type="button" size="sm" disabled={merging} onClick={() => void sendMerge(mergeAsk)}>{merging ? "Merging…" : "Confirm merge"}</Button>
+              <Button type="button" variant="ghost" size="sm" disabled={merging} onClick={() => setMergeAsk(null)}>Cancel</Button>
+            </div>
+          </section>}
+          {mergeError && <p role="alert" className="text-sm text-destructive">{mergeError}</p>}
+          {merged && <p role="status" className="text-sm">Merged pull request #{number}.</p>}
           {item.body && <p className="whitespace-pre-wrap break-words text-sm">{item.body}</p>}
           {item.kind === "pull" && <>
             <section aria-label="Checks" className="flex flex-col gap-1">

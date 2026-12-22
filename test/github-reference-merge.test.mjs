@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createGit } from '../apps/server/git-actions.mjs';
+
+test('merging a numbered GitHub pull request requires confirmation and the reviewed head', async (t) => {
+  const bin = await mkdtemp(path.join(tmpdir(), 'p9-github-merge-'));
+  const saved = process.env.PATH;
+  process.env.PATH = bin + path.delimiter + saved;
+  t.after(async () => { process.env.PATH = saved; await rm(bin, { recursive: true, force: true }); });
+  const log = path.join(bin, 'merge.log'), head = path.join(bin, 'head');
+  await writeFile(head, 'a'.repeat(40));
+  await writeFile(log, '');
+  await writeFile(path.join(bin, 'gh'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args.slice(0, 3).join(' ') !== 'api --hostname github.com') process.exit(1);
+if (args[3] === 'graphql') {
+  const pr = { id: 'PR_test', state: 'OPEN', headRefOid: fs.readFileSync(${JSON.stringify(head)}, 'utf8'), baseRefName: 'main' };
+  console.log(JSON.stringify({ data: { repository: { squashMergeAllowed: true, pullRequest: pr } } }));
+} else if (args[3] === 'repos/example/shop/pulls/13') {
+  console.log(JSON.stringify({ title: 'Update prices' }));
+} else if (args.slice(3).join(' ') === '--method PUT repos/example/shop/pulls/13/merge --input -') {
+  fs.appendFileSync(${JSON.stringify(log)}, fs.readFileSync(0, 'utf8'));
+  console.log(JSON.stringify({ merged: true }));
+} else process.exit(1);`, { mode: 0o755 });
+  const id = randomUUID();
+  let github = { repo: 'example/shop', folder: 'checkout' };
+  const git = createGit({ link: { row: (chat) => chat === id ? { id } : null, githubOf: () => github } });
+  const input = { repo: github.repo, prHead: 'a'.repeat(40) };
+  const prompt = await git.mergeReference(id, '13', input);
+  assert.deepEqual([prompt.error, prompt.title, prompt.base], ['confirm-merge', 'Update prices', 'main']);
+  assert.equal(await readFile(log, 'utf8'), '', 'confirmation alone never sends a merge');
+  const confirm = { ...input, confirm: prompt.token };
+  await writeFile(head, 'b'.repeat(40));
+  assert.equal((await git.mergeReference(id, '13', confirm)).error, 'pr-moved');
+  await writeFile(head, input.prHead);
+  github = { repo: 'other/shop', folder: 'other' };
+  assert.equal((await git.mergeReference(id, '13', confirm)).error, 'github-link-changed');
+  assert.equal(await readFile(log, 'utf8'), '', 'stale confirmation never sends a merge');
+  github = { repo: input.repo, folder: 'checkout' };
+  const merged = await git.mergeReference(id, '13', confirm);
+  assert.deepEqual([merged.status, merged.merged], [200, true]);
+  assert.deepEqual(JSON.parse(await readFile(log, 'utf8')), { sha: input.prHead, merge_method: 'squash' });
+});
+
+test('the PR viewer confirms a merge before sending the reviewed head', { timeout: 60000 }, async (t) => {
+  const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
+  const { server, browser } = await openDist(t);
+  for (const width of [1440, 390]) {
+    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    const repo = 'example/shop', sha = 'a'.repeat(40);
+    const history = HISTORY.map(e => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: 'Review #13.' } } } : e);
+    await page.addInitScript(({ LIST, history, repo, sha }) => {
+      window.mergeCalls = [];
+      let merged = false;
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo, folder: 'checkout' } }] } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        if (action === 'githubReference') return { status: 200, body: {
+          repo, number: 13, title: 'Update prices', kind: 'pull', state: merged ? 'MERGED' : 'OPEN',
+          canMerge: !merged, head: sha, url: `https://github.com/${repo}/pull/13`, comments: [], checks: [],
+        } };
+        if (action === 'githubMerge') {
+          window.mergeCalls.push(body);
+          if (body.confirm === 'approved') { merged = true; return { status: 200, body: { merged } }; }
+          return { status: 409, body: { error: 'confirm-merge', token: 'approved', title: 'Update prices', repo, base: 'main', method: 'squash', prHead: sha } };
+        }
+        return new Promise(() => {});
+      } };
+    }, { LIST, history, repo, sha });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByRole('button', { name: '#13', exact: true }).click({ timeout: 15000 });
+    const dialog = page.getByRole('dialog', { name: '#13 Update prices' });
+    await dialog.getByRole('button', { name: 'Merge pull request…' }).click();
+    const confirmation = dialog.getByRole('region', { name: 'Confirm merge' });
+    await confirmation.getByText('aaaaaaa').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.mergeCalls.map(body => [body.repo, body.prHead, body.confirm ?? null])), [[repo, sha, null]]);
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT github-merge-${width} ` + (await page.screenshot()).toString('base64'));
+    await confirmation.getByRole('button', { name: 'Confirm merge' }).click();
+    await dialog.getByText('Merged pull request #13.').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.mergeCalls.map(body => [body.repo, body.prHead, body.confirm ?? null])), [[repo, sha, null], [repo, sha, 'approved']]);
+    await page.close();
+  }
+});
