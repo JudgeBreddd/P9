@@ -3,8 +3,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readPhoneCache, writePhoneCache, clearPhoneCache } from '../apps/web/src/next/phone-cache.mjs';
-import { apply } from '../apps/web/src/next/live-store.mjs';
-import { toLogin } from '../apps/web/src/next/phone-chat.mjs';
+import { apply, createLiveStore } from '../apps/web/src/next/live-store.mjs';
+import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
+import { phoneRequest, toLogin } from '../apps/web/src/next/phone-chat.mjs';
+import { loginScript } from '../apps/server/login-page.mjs';
+import { gunzipSync } from 'node:zlib';
+import { remoteDaemon, passkeyDevice, enrollDevice } from './helpers.mjs';
 
 function withStorage(fn) {
   const store = new Map();
@@ -73,4 +77,50 @@ test('optimistic user message is replaced without duplication when the real user
   assert.equal(users.length, 1);
   assert.equal(users[0].cur, 10);
   assert.equal(users[0].opt, undefined);
+});
+
+test('phoneRequest clears phone cache on 423 locked and loginScript clears it on load', async () => {
+  await withStorage(async () => {
+    writePhoneCache({ active: 'c1', conversations: [{ id: 'c1', provider: 'claude', title: 'A', state: 'idle', created: 1 }], tails: {} });
+    assert.ok(readPhoneCache() !== null);
+    const res = await phoneRequest('GET', '/chat', undefined, {
+      fetch: async () => new Response(JSON.stringify({ error: 'locked' }), { status: 423, headers: { 'content-type': 'application/json' } }),
+    });
+    assert.equal(res.status, 423);
+    assert.equal(readPhoneCache(), null, '423 locked must clear phone cache');
+    assert.match(loginScript, /p9-phone-cache-v1/, 'loginScript must clear p9-phone-cache-v1 on load');
+  });
+});
+
+test('remoteApp gzips large JSON and /_astro/* assets and returns ordered cursor on GET /chat', async (t) => {
+  const server = await remoteDaemon(t);
+  const { chromium } = await import('@playwright/test');
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'gz-' + Math.random().toString(36).slice(2, 6));
+  const session = await enrollDevice(server, device);
+  // Create enough chats so GET /chat exceeds 1024 bytes.
+  for (let i = 0; i < 6; i++) await server.desk('/chat', 'POST', { provider: 'claude', title: 'Chat ' + 'x'.repeat(80) + i });
+  const http = await import('node:http');
+  const origin = new URL(server.origin);
+  const get = (pathname) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: Number(origin.port), path: pathname, headers: { cookie: 'p9s=' + session.token, 'accept-encoding': 'gzip', host: origin.host } }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, buf: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  const raw = await get('/chat');
+  assert.equal(raw.status, 200);
+  assert.equal(raw.headers['content-encoding'], 'gzip');
+  assert.match(String(raw.headers['vary'] ?? ''), /Accept-Encoding/i);
+  const parsed = JSON.parse(gunzipSync(raw.buf).toString('utf8'));
+  assert.ok(Number.isSafeInteger(parsed.cursor), 'GET /chat includes ordered head cursor');
+  assert.ok(parsed.conversations.length >= 6);
+  // Small JSON (< 1024 B) stays uncompressed.
+  const small = await get('/health');
+  assert.equal(small.status, 200);
+  assert.equal(small.headers['content-encoding'], undefined);
 });

@@ -45,6 +45,7 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
   }
   // Left on the next task: the caller gets the 401 first, so a refused send is back in its box before the boxes are kept.
   if (response.status === 401) setTimeout(leave);
+  if (response.status === 423) clearPhoneCache();
   return { status: response.status, body: answer };
 }
 

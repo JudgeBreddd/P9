@@ -205,7 +205,7 @@ const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Upda
 export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCap = globalThis.window?.p9?.sendCap || 600000, preload = globalThis.window?.p9?.agents, usage = globalThis.window?.p9?.usage, pickFolder = globalThis.window?.p9?.pickFolder) {
   const chats = new Map(), listeners = new Set();
   const cachedTails = new Map();
-  let cachedConvs = null, cacheTimer = null, prefetching = false;
+  let cachedConvs = null, cacheTimer = null, prefetching = false, userPicked = false;
   const saveCache = () => {
     if (!isRemotePhone() || stopped) return;
     if (cacheTimer) return;
@@ -353,7 +353,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // so a reload or a restored tab opens what you picked, not the link again.
   const dropLink = () => { want = null; if (linked()) try { history.replaceState(history.state, '', location.pathname + location.search); } catch {} };
   // A chat you choose (a pick, a search result, a notice, New chat).
-  const openChat = id => { dropLink(); show(id); };
+  const openChat = id => { if (!ready) userPicked = true; dropLink(); show(id); };
   const onHash = () => { want = linked(); emit(); };
   globalThis.addEventListener?.('hashchange', onHash);
   // The unseen marks, under the old screen's key so either screen keeps what the other set: done, a turn ended with the chat
@@ -916,8 +916,16 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Every chat goes back to a stub; the shown one reads its newest events again (show). False (and why) when a read failed.
   const readNow = async () => {
     const pageTail = isRemotePhone() ? PHONE_TAIL : TAIL;
-    const [head, l] = await Promise.all([call('events', { after: 0, only: [], tail: pageTail }), call('list', {})]);
+    let l = await call('list', {}), head = null;
     if (stopped) return true;
+    // New daemons return head cursor (read before chat.list) in GET /chat for a single ordered round-trip; older ones use head then list.
+    if (l?.status === 200 && Number.isSafeInteger(l.body?.cursor)) {
+      head = { status: 200, body: { cursor: l.body.cursor, memory: l.body.memory } };
+    } else {
+      head = await call('events', { after: 0, only: [], tail: pageTail });
+      l = await call('list', {});
+      if (stopped) return true;
+    }
     if (head?.status !== 200 || l?.status !== 200) { error = why(head?.status === 200 ? l : head); emit(); return false; }
     era++; cursor = head.body.cursor; memory = head.body.memory?.txt ?? null;
     // The picks made for the next message are the user's, not the daemon's: a rebuilt chat keeps them.
@@ -982,7 +990,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     error = null; if (!ready) setTimeout(drainAll); ready = true;
     if (!isRemotePhone()) { loadProjects(); loadAgents(); loadProfiles(); }
     readArchived();
-    show(pick()); flushNew();
+    show(userPicked && chats.has(active) ? active : pick()); flushNew();
     // The live poll: a failed one says so above the chat (what is drawn stays) until one goes through.
     while (!stopped) {
       // The daemon holds it up to 8 s: one with no answer after 20 (a link a phone's sleep cut) is dropped and asked again, and
@@ -1061,7 +1069,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
     // What the latest send carried, once accepted, is what every later message runs after: only that record ends picks (s.taken).
     const no = sendNo.set(id, (sendNo.get(id) ?? 0) + 1).get(id); s.taken = null;
-    const optimistic = !files.length && !macro && !when && text.trim();
+    const optimistic = !files.length && !macro && !when && !s.pending && !s.held?.length && text.trim();
     if (optimistic) s.events.push({ t: 'user', text, at: Date.now(), opt: no });
     s.earlierError = null; s.swapNote = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
     // cargo: files or a keep, which go back with the message's text if the daemon hands it back.
@@ -1075,6 +1083,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const { r, start } = await body().then(b => b.failed ? { r: b.failed, start: Date.now() } : liveCall(chat, 'prompt', b, sendCap)).catch(() => ({ r: {}, start: Date.now() }));
       code = r.body?.error;
       if (code === 'handed-off') handed.add(id); else if (r.status === 200 || r.status === 202) { handed.delete(id); taking.delete(id); }
+      if (r.status === 202 && r.body?.held) {
+        const cur = chats.get(id);
+        if (optimistic && cur) cur.events = cur.events.filter(e => e.opt !== no);
+      }
       if (r.status === 202 && r.body?.held && taken.get(r.body.held) === undefined) { if (!ours.has(id)) ours.set(id, new Set()); ours.get(id).add(r.body.held); }
       if (r.status === 202 && cargo && r.body?.held) { const h = r.body.held, was = taken.get(h), p = parked.get(h); taken.delete(h); if (p) { p.files = files; p.keep = keep; flush(id, false); } else if (was && !stopped) back(id, '', files); else if (was === undefined) carry.set(h, { files, keep }); }
       return r.status === 200 || r.status === 202 ? null : chatFailed('prompt', r.body, Date.now() - start, macro) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}).${macro ? '' : ' It is back in the box.'}`;
