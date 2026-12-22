@@ -27,6 +27,7 @@ import {
 export type SwitcherProject = {
   id: string
   name: string
+  icon?: React.ReactNode // the project's own icon (its picked one); the folder without it
 }
 
 export function ProjectSwitcher({
@@ -65,7 +66,7 @@ export function ProjectSwitcher({
       >
         <span className="flex min-w-0 items-center gap-2">
           {current ? (
-            <FolderIcon className="size-3.5 shrink-0 text-ring" />
+            current.icon ?? <FolderIcon className="size-3.5 shrink-0 text-ring" />
           ) : (
             <LayersIcon className="size-3.5 shrink-0 text-muted-foreground" />
           )}
@@ -129,7 +130,7 @@ export function ProjectSwitcher({
                     }}
                     className="gap-2 rounded-lg px-2 py-1.5 text-[12.5px]"
                   >
-                    <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    {p.icon ?? <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />}
                     <span className="min-w-0 flex-1 truncate">{p.name}</span>
                     {selected && <CheckIcon className="size-3.5 shrink-0 text-ring" />}
                   </CommandItem>

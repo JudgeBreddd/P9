@@ -5,6 +5,8 @@ import { AlertTriangleIcon, FileIcon, FolderIcon, PinIcon, PlusIcon, XIcon } fro
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { PROJECT_COLORS, PROJECT_ICONS, ProjectIcon } from "./project-icon"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { askText, sprintAsk } from "../phone-projects.mjs"
@@ -22,6 +24,8 @@ type Project = {
   id: string
   name: string
   about?: string
+  icon?: string
+  color?: string
   work: { kind: string; folder: string | null }
   found: boolean
   github?: { repo: string; folder: string }
@@ -191,6 +195,15 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     if (r?.status === 200 && r.body?.project) { setNote(""); adoptKey(r.body.project, key); return true }
     setNote(said(r)); return false
   }
+  // The icon or colour picked: saved at once, and the page shows it once P9 has it.
+  const pick = async (body: { icon: string } | { color: string }) => {
+    if (!p) return
+    const r = await send(p.id, body)
+    if (r?.status === 200 && r.body?.project) {
+      const { icon, color } = r.body.project
+      setNote(""); setGot((g) => (g?.id === p.id && g.project ? { ...g, project: { ...g.project, icon, color } } : g))
+    } else setNote(said(r))
+  }
   // Saves what is in the box; true when nothing is left unsaved. Text typed while a save is out stays a draft.
   const saveText = async (v: string) => {
     if (!p) return true
@@ -318,6 +331,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   return (
     <div data-slot="project-page" className="mt-6 flex flex-col gap-6" onDragOver={(e) => e.stopPropagation()} onDrop={(e) => { e.preventDefault(); e.stopPropagation() }}>
       <div className="flex items-start gap-3">
+        {p && <IconPicker icon={p.icon} color={p.color} onPick={(body) => void pick(body)} />}
         <div className="min-w-0 flex-1">
           {p ? (
             <>
@@ -574,5 +588,33 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
         </>
       )}
     </div>
+  )
+}
+
+// The project's icon and colour, beside its name: one press picks and saves, and the popover stays open for the other.
+function IconPicker({ icon, color, onPick }: { icon?: string; color?: string; onPick: (body: { icon: string } | { color: string }) => void }) {
+  const now = { icon: icon || "folder", color: color || "theme" }
+  return (
+    <Popover>
+      <PopoverTrigger render={<Button type="button" variant="outline" size="icon" data-slot="project-icon-picker" aria-label="Project icon and colour" title="Project icon and colour" className="mt-0.5 shrink-0" />}>
+        <ProjectIcon icon={icon} color={color} className="size-5 text-ring" />
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-auto p-2">
+        <div role="group" aria-label="Icon" className="grid grid-cols-6 gap-1">
+          {Object.keys(PROJECT_ICONS).map((k) => (
+            <Button key={k} type="button" variant={now.icon === k ? "secondary" : "ghost"} size="icon-sm" aria-label={k} aria-pressed={now.icon === k} title={k} onClick={() => onPick({ icon: k })}>
+              <ProjectIcon icon={k} color={color} className="text-ring" />
+            </Button>
+          ))}
+        </div>
+        <div role="group" aria-label="Colour" className="mt-2 flex gap-1 border-t border-border pt-2">
+          {Object.entries(PROJECT_COLORS).map(([k, cls]) => (
+            <Button key={k} type="button" variant={now.color === k ? "secondary" : "ghost"} size="icon-sm" aria-label={k} aria-pressed={now.color === k} title={k} onClick={() => onPick({ color: k })}>
+              <span aria-hidden="true" className={cn("size-3.5 rounded-full bg-current", cls)} />
+            </Button>
+          ))}
+        </div>
+      </PopoverContent>
+    </Popover>
   )
 }

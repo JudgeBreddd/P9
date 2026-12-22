@@ -65,6 +65,7 @@ import {
 } from "@/components/ui/model-menu"
 import { Panel, PanelRow } from "@/components/ui/panel"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { ProjectIcon } from "./project-icon"
 import { ProjectSwitcher } from "@/components/ui/project-switcher"
 import {
   ResizableHandle,
@@ -2080,7 +2081,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     if (on) { setProjectPage((cur) => (cur === p.id ? null : cur)); if (store.getState().selectedProjectId === p.id) store.setSelectedProject("all") }
     setRowNote(on ? { text: `Archived ${p.name}`, undo: () => archiveProject(p, false) } : { text: `${p.name} is back in the projects` })
   }
-  const archivedProjects: { id: string; name: string }[] = (snap as { archivedProjects?: { id: string; name: string }[] }).archivedProjects ?? []
+  const archivedProjects: { id: string; name: string; icon?: string; color?: string }[] = (snap as { archivedProjects?: { id: string; name: string; icon?: string; color?: string }[] }).archivedProjects ?? []
   // The bots strip, with the sidebar closed (the old panel's collapsed strip): every chat not stopped, and a stopped one with a
   // result not seen yet, across all projects, in the list's order. Its mark says waiting on you, failed or finished unread.
   const stripThreads = (snap.chats as ChatThread[]).filter((c) => !c.archived && (c.state !== "stopped" || c.unseen))
@@ -2164,9 +2165,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         {snap.projects.length > 0 && (
           <DropdownMenuGroup>
             <DropdownMenuLabel>Move to project</DropdownMenuLabel>
-            {snap.projects.map((p: { id: string; name: string }) => (
+            {snap.projects.map((p: { id: string; name: string; icon?: string; color?: string }) => (
               <DropdownMenuItem key={p.id} disabled={t.projectId === p.id} onClick={() => moveChat(t, p.id)}>
-                <FolderIcon /><span className="min-w-0 flex-1 truncate">{p.name}</span>{t.projectId === p.id && <CheckIcon />}
+                <ProjectIcon icon={p.icon} color={p.color} /><span className="min-w-0 flex-1 truncate">{p.name}</span>{t.projectId === p.id && <CheckIcon />}
               </DropdownMenuItem>
             ))}
             {t.projectId && <DropdownMenuItem onClick={() => moveChat(t, null)}><XIcon />Remove from project</DropdownMenuItem>}
@@ -2442,7 +2443,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
 
       <ProjectSwitcher
         value={snap.selectedProjectId}
-        projects={snap.projects}
+        projects={snap.projects.map((p: { id: string; name: string; icon?: string; color?: string }) => (p.icon || p.color ? { id: p.id, name: p.name, icon: <ProjectIcon icon={p.icon} color={p.color} className="size-3.5 text-ring" /> } : p))}
         onValueChange={(id) => store.setSelectedProject(id)}
         onAddProject={
           isLive
@@ -2482,7 +2483,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
           <CollapsibleContent className="mt-1 flex flex-col gap-0.5">
             {archivedProjects.map((p) => (
               <div key={p.id} data-slot="archived-project" className="flex items-center gap-2 px-1.5 text-[12.5px]">
-                <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <ProjectIcon icon={p.icon} color={p.color} className="size-3.5 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate">{p.name}</span>
                 <Button type="button" variant="ghost" size="xs" onClick={() => void archiveProject(p, false)}><ArchiveRestoreIcon />Unarchive</Button>
               </div>
@@ -3252,9 +3253,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                         <span className="truncate">{activeChat.projectId ? projectName(activeChat.projectId) : "Choose project"}</span>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="center" className="w-60">
-                        {snap.projects.map((p: { id: string; name: string }) => (
+                        {snap.projects.map((p: { id: string; name: string; icon?: string; color?: string }) => (
                           <DropdownMenuItem key={p.id} disabled={activeChat.projectId === p.id} onClick={() => void joinProject(activeChat, p.id)}>
-                            <FolderIcon /><span className="min-w-0 flex-1 truncate">{p.name}</span>{activeChat.projectId === p.id && <CheckIcon />}
+                            <ProjectIcon icon={p.icon} color={p.color} /><span className="min-w-0 flex-1 truncate">{p.name}</span>{activeChat.projectId === p.id && <CheckIcon />}
                           </DropdownMenuItem>
                         ))}
                         {activeChat.projectId && <DropdownMenuItem onClick={() => void joinProject(activeChat, null)}><XIcon />No project</DropdownMenuItem>}

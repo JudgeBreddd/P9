@@ -779,8 +779,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
             const before = bindings.get(p.id), after = p.github;
             return before?.folder !== after?.folder || before?.repo !== after?.repo;
           }).map(p => p.id));
-          projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder, work: p.work, ...(p.github && { github: p.github }) }));
-          shelved = r.body.projects.filter(p => p.archived).map(p => ({ id: p.id, name: p.name }));
+          projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder, work: p.work, ...(p.github && { github: p.github }), ...(p.icon && { icon: p.icon }), ...(p.color && { color: p.color }) }));
+          shelved = r.body.projects.filter(p => p.archived).map(p => ({ id: p.id, name: p.name, ...(p.icon && { icon: p.icon }), ...(p.color && { color: p.color }) }));
           for (const chat of chats.values()) if (changed.has(chat.project)) card.gitMoved(chat);
           emit(); break;
         }
@@ -1173,7 +1173,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const save = call('updateProject', { id, ...body })
         .then(r => r?.status !== 409 || r.body?.error !== 'locating' ? r : new Promise(go => setTimeout(go, 300))
           .then(() => lastSave.get(key) === save ? call('updateProject', { id, ...body }) : lastSave.get(key)))
-        .then(r => { if (r?.status === 200 && ('name' in body || 'archived' in body)) loadProjects(); return r; });
+        .then(r => { if (r?.status === 200 && ['name', 'archived', 'icon', 'color'].some(k => k in body)) loadProjects(); return r; });
       lastSave.set(key, save);
       return save;
     },
