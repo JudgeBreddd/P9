@@ -39,6 +39,7 @@ import { agentDirs, claudeWindow, planLimits, usageReport } from './limits.mjs';
 import { ACCOUNTS, createAccountUsage, createOpenRouterPrices, unreadKeyReason } from './provider-usage.mjs';
 import { readTurns } from './usage-turns.mjs';
 import { startUsageHistory } from './usage-history.mjs';
+import { planSizes } from './plan-size.mjs';
 import { CATALOG, COMMANDS, publicAgents } from './agents.mjs';
 import { SIGN_IN_KIND } from './agents.mjs'; // its own line: CAT-1a edits the one above
 import { loginPage, loginScript } from './login-page.mjs';
@@ -318,7 +319,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     settingsSaves = turn.then(() => {}, () => {});
     return turn;
   };
-  const mcp = createMcp({ workspace, recovery, state, settingsFile, settings: () => settings, mission: () => mission, chat, readOnly, protection, useSpace, changeSettings: (change) => changeSettings(change), usage: () => usageNow(), macros, community });
+  const mcp = createMcp({ workspace, recovery, state, settingsFile, settings: () => settings, mission: () => mission, chat, readOnly, protection, useSpace, changeSettings: (change) => changeSettings(change), usage: async () => ({ ...await usageNow(), planSizes: sizes?.() }), macros, community });
   // Dev Focus's second root (threat model row 41): a folder outside the workspace, set only by the desktop (POST /dev/root),
   // kept in memory only, and checked again on every use, as notes roots are. A save names it by the path main set, so a save from
   // the page of a folder Dev Focus has since left is refused, never written into the new one.
@@ -736,7 +737,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const rows = spend.rows.map((row) => ({ ...row, name: ACCOUNTS.find((a) => a.id === row.provider)?.name ?? row.provider }));
     return c.json({ ...turns, keySpend: { ...spend, rows, gaps } });
   });
-  api.get('/usage/plan', async (c) => c.json(usageReport((await usageNow()).limits))); // USE-1: plan_usage's answer
+  // Each plan's size, learned from this P9's own turns and readings (plan-size.mjs), for plan_usage's size and workLeft.
+  const sizes = ownership && planSizes({ limitsFile: path.join(ownership, 'usage-limits.db'), turnsFile: path.join(ownership, 'telemetry.db') });
+  api.get('/usage/plan', async (c) => c.json(usageReport((await usageNow()).limits, Date.now(), sizes?.()))); // USE-1: plan_usage's answer
   api.post('/anymouse', async (c) => reply(c, await anymouse(await json(c))));
   api.get('/chat/:id/notes', (c) => reply(c, chat.workerNotes(c.req.param('id'))));
   api.get('/chat/:id/folder', async (c) => reply(c, await chat.folder(c.req.param('id'))));
