@@ -355,8 +355,7 @@ let pathsSeen = 0
 const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
 function GitHubText({ text }: { text: string }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
-  const html = React.useMemo(() => pathAsk.links(esc(text), undefined, true), [text, v])
-  return <span dangerouslySetInnerHTML={{ __html: html }} />
+  return React.useMemo(() => <span dangerouslySetInnerHTML={{ __html: pathAsk.links(esc(text), undefined, true) }} />, [text, v])
 }
 function Markdown({ text, chat, github }: { text: string; chat?: string; github?: boolean }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
