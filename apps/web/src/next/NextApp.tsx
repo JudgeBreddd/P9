@@ -44,7 +44,7 @@ import {
 } from "lucide-react"
 
 import { cn } from "@/lib/utils"
-import { AskCard } from "@/components/ui/ask-card"
+const AskCard = lazy(() => import("@/components/ui/ask-card").then((m) => ({ default: m.AskCard })))
 import type { QuestionField } from "./question-form"
 const QuestionForm = lazy(() => import("./question-form").then((m) => ({ default: m.QuestionForm })))
 const QUEUED_HINT = "A message sent now waits on this phone and goes once you answer this."
@@ -106,7 +106,8 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
-import { AskBlock, type UserAsk } from "./ask-block"
+import type { UserAsk } from "./ask-block"
+const AskBlock = lazy(() => import("./ask-block").then((m) => ({ default: m.AskBlock })))
 import { beforeLogin, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
@@ -126,7 +127,8 @@ import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
 import { WHATS_NEW } from "../whats-new.mjs"
 import { commands } from "../commands.mjs"
-import { AgentGoal, GoalLine } from "./goal-line"
+const AgentGoal = lazy(() => import("./goal-line").then((m) => ({ default: m.AgentGoal })))
+const GoalLine = lazy(() => import("./goal-line").then((m) => ({ default: m.GoalLine })))
 import { canonKey } from "../../../../packages/protocol/index.mjs"
 import type { RemoteStatus } from "./remote-connect"
 import type { MoveBus, MoveEvent, MoveStore } from "./move"
@@ -2756,9 +2758,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   closed={(on("workers") || workers.length > 0) && live && !!activeChat?.sprintClosed && !activeChat.archived}
                   onClearAll={live && activeChat ? (ids, self) => void clearWorkers(ids.map((id) => workers.find((w: ChatThread) => w.id === id)).filter(Boolean) as ChatThread[], self ? activeChat : null) : undefined}
                   onSprintView={isPhone ? null : live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} /></React.Suspense>}
-                {live && shows("goal", !!snap.goal) && typeof snap.goal === "string" && snap.activeChatId && (chatId => <GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
+                {live && shows("goal", !!snap.goal) && typeof snap.goal === "string" && snap.activeChatId && (chatId => <React.Suspense fallback={null}><GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
                   // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
-                  onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} />)(snap.activeChatId as string)}
+                  onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} /></React.Suspense>)(snap.activeChatId as string)}
                 {(macrosShown || on("artifacts") || asksShown) && (
                   <MacroCard
                     className="border-t border-border pt-3"
@@ -2862,11 +2864,13 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   return (
                     <div key={ask.id} className="flex flex-col gap-1">
                     {ask.from && <p data-slot="ask-from" className="truncate text-xs text-muted-foreground">From {ask.from}</p>}
+                    <React.Suspense fallback={null}>
                     <AskBlock ask={ask} onAnswer={(text) => answerAsk(ask.id, text, "list")}
                       onJump={inChat ? () => {
                         if (!floatStack) closeCards()
                         document.querySelector(`[data-ask-block="${CSS.escape(ask.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })
                       } : undefined} />
+                    </React.Suspense>
                     </div>
                   )
                 }) : <p className="text-xs text-muted-foreground">No open Asks in this chat.</p>}
@@ -3288,7 +3292,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   const ask = msg.userAsk
                   return (
                     <div key={msg.id} data-ask-block={ask.id} className="min-w-0">
-                      <AskBlock ask={ask} onAnswer={(text) => answerAsk(ask.id, text, "chat")} />
+                      <React.Suspense fallback={null}><AskBlock ask={ask} onAnswer={(text) => answerAsk(ask.id, text, "chat")} /></React.Suspense>
                     </div>
                   )
                 }
@@ -3407,10 +3411,10 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                             Decision recorded: {msg.ask.chosen}
                           </Tag>
                         ) : (
-                          msg.ask.fields ? (
+                          <React.Suspense fallback={null}>{msg.ask.fields ? (
                             <AskCard eyebrow={msg.ask.sending ? "Sending your answer…" : msg.ask.from ? "Worker asks" : "Needs your answer"} question={msg.ask.question}>
                               {workerHint(msg.ask.from)}
-                              <React.Suspense fallback={null}><QuestionForm
+                              <QuestionForm
                                 key={msg.id}
                                 draft={[msg.id, msg.ask.question, ...msg.ask.fields.map((f) => f.key)].join("\n")}
                                 sending={msg.ask.sending}
@@ -3420,7 +3424,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                                 onAnswer={(vals, touched) =>
                                   activeChat && store.answerQuestion(activeChat.id, msg.id, vals, touched)
                                 }
-                              /></React.Suspense>
+                              />
                             </AskCard>
                           ) : (
                             <AskCard
@@ -3445,7 +3449,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                                 </p>
                               )}
                             </AskCard>
-                          )
+                          )}</React.Suspense>
                         )}
                       </div>
                     )}
@@ -3582,9 +3586,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   {/* Open, the bar takes the whole line on a phone, and the agent's goal buttons move into its Open plan row, small. */}
                   <div className="min-w-0 flex-1 basis-60 max-md:has-[[data-slot=goal-bar-open]]:basis-full">
                     <GoalBar title={activeChat.goal.title} label={activeChat.goal.label} steps={activeChat.goal.steps} onOpenPlan={activeChat.goal.plan ? () => openArtifact(planView(activeChat.goal!.plan!)) : undefined}
-                      actions={activeChat.goal.agent && <AgentGoal key={activeChat.id} small className="md:hidden" chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} />} />
+                      actions={activeChat.goal.agent && <React.Suspense fallback={null}><AgentGoal key={activeChat.id} small className="md:hidden" chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} /></React.Suspense>} />
                   </div>
-                  {activeChat.goal.agent && <AgentGoal key={activeChat.id} className="max-md:group-has-[[data-slot=goal-bar-open]]/goal:hidden" chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} />}
+                  {activeChat.goal.agent && <React.Suspense fallback={null}><AgentGoal key={activeChat.id} className="max-md:group-has-[[data-slot=goal-bar-open]]/goal:hidden" chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} /></React.Suspense>}
                 </div>
               )}
               {/* What the agent pinned stays in view above the box (the old screen's pinned strip); a long one scrolls in its place. */}
