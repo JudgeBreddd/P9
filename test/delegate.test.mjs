@@ -175,6 +175,51 @@ test('O137: under Unrestricted a worker with no mode asked starts in Auto, or in
   assert.equal((await call(instance, '/start-defaults', 'POST', { set: { claude: { mode: 'Nope' } } })).status, 400, 'only the agent\'s own mode names');
 });
 
+test('A worker is put only in a mode its agent offers here: AGY without Auto is refused Auto before a chat is made, and a wide parent\'s worker gets Accept edits', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  const { body: { conversation } } = await call(instance, '/chat', 'POST', { provider: 'claude' });
+  await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp', mode: 'Bypass permissions' });
+  const a = await connect(t, instance, conversation);
+  // Restricted, the first AGY worker on this computer (its mode list not read yet) under the Bypass parent: never wider than
+  // AGY's own worker mode, so it does not get an Auto its session may not list. Its session lists default, accept-edits and
+  // plan (no auto), as agy does where its sandbox is not rolled out.
+  await call(instance, '/file-protection', 'POST', { on: true });
+  let seen = a.cursor; // each call waits for its own approval, never the one before
+  const restricted = async (title) => {
+    const pending = a.tool('open_chat', { text: 'mode', title, provider: 'agy' });
+    const asked = await until(instance, (event) => event.conversation === a.conversation && event.type === 'approval', seen);
+    seen = asked.cursor;
+    await call(instance, `/chat/${a.conversation}/answer`, 'POST', { request: asked.hit.data.request, answer: { optionId: 'allow' } });
+    const made = await pending;
+    assert.equal(made.mode, 'Accept edits', JSON.stringify(made));
+    assert.equal((await a.done(made.chat)).last, 'mode:accept-edits');
+  };
+  await restricted('Agy 0');
+  await call(instance, '/file-protection', 'POST', { on: false }); // Unrestricted: open_chat does not ask
+  const first = await a.tool('open_chat', { text: 'mode', title: 'Agy 1', provider: 'agy' });
+  assert.equal(first.mode, 'Accept edits', JSON.stringify(first));
+  assert.equal((await a.done(first.chat)).last, 'mode:accept-edits');
+  const before = (await rows(instance)).length;
+  // Auto named: refused with the modes AGY offers, and no chat whose first message could fail is made.
+  const auto = await a.tool('open_chat', { text: 'mode', title: 'Agy 2', provider: 'agy', mode: 'Auto' });
+  assert.deepEqual(auto, { error: 'request-refused', detail: 'mode: one of Plan, Default, Accept edits' });
+  assert.equal((await rows(instance)).length, before, 'no chat made');
+  // Auto as the Settings default: the widest mode AGY offers under the parent, and its first message goes.
+  assert.equal((await call(instance, '/start-defaults', 'POST', { set: { agy: { mode: 'Auto' } } })).status, 200);
+  const wide = await a.tool('open_chat', { text: 'mode', title: 'Agy 3', provider: 'agy' });
+  assert.equal(wide.mode, 'Accept edits', JSON.stringify(wide));
+  assert.equal((await a.done(wide.chat)).last, 'mode:accept-edits');
+  // A scheduled job is refused a mode AGY does not offer when it is saved, not swapped at each run.
+  const at = new Date(Date.now() + 3600 * 1000).toISOString();
+  assert.equal((await call(instance, '/jobs', 'POST', { text: 'job', at, start: { provider: 'agy', mode: 'Auto' } })).status, 400);
+  const job = await call(instance, '/jobs', 'POST', { text: 'job', at, start: { provider: 'agy', mode: 'Accept edits' } });
+  assert.equal(job.status, 200, JSON.stringify(job.body));
+  assert.equal((await call(instance, '/jobs/' + job.body.id, 'DELETE')).status, 200);
+  // Restricted, once the list is read: the widest mode AGY offers under the Bypass parent, never Auto.
+  await call(instance, '/file-protection', 'POST', { on: true });
+  await restricted('Agy 4');
+});
+
 test('Delegate: send, wait, read, list and stop reach a chat\'s own workers; another chat sees none of them; an approval stays the user\'s; the lock refuses', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false }); // Unrestricted: open_chat does not ask
@@ -594,6 +639,28 @@ test('Delegate: chats in one project read and message each other but stop only t
   assert.deepEqual((await out.tool('list_chats')).chats, []);
   assert.equal((await out.tool('read_chat', { chat: made.chat })).error, 'chat-not-found');
   console.log('PASS Delegate scope: project chats read and sent, stop and answer kept to the starter, a chat outside saw nothing');
+});
+
+// A relayed Ask answer (critical path): only the line on the parent's own message says the user's answer it passes on is
+// the user's; a peer of the same project could forge one, so its line never says it.
+test('Delegate: only a worker\'s parent gets the line that a relayed Ask answer is the user\'s; a peer does not', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
+  const a = await agent(t, instance, { project }), b = await agent(t, instance, { project });
+  const made = await a.tool('open_chat', { text: 'hello', title: 'Kid' });
+  await a.done(made.chat);
+  assert.equal((await b.tool('send_chat', { chat: made.chat, text: 'peer' })).sent, 'started a turn');
+  await a.done(made.chat);
+  // The fake agent writes from.log in its process folder, which in a project is not the worker's own folder.
+  const file = fs.readdirSync(instance.workspace, { recursive: true }).find((f) => path.basename(String(f)) === 'from.log');
+  assert.ok(file, 'no from.log under the workspace');
+  const lines = fs.readFileSync(path.join(instance.workspace, String(file)), 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const RELAY = 'This chat started you: when it passes on the user\'s own answer';
+  assert.equal(lines.length, 2, JSON.stringify(lines));
+  assert.ok(lines[0].includes(`(chat ${a.conversation})`) && lines[0].includes(RELAY), 'the parent\'s line: ' + lines[0]);
+  assert.ok(lines[1].includes(`(chat ${b.conversation})`) && !lines[1].includes(RELAY), 'a peer\'s line: ' + lines[1]);
+  console.log('PASS relayed Ask answer: the parent\'s message says its relayed Ask answer is the user\'s; a peer\'s does not');
 });
 
 test('I3: send_chat moves a worker its caller started to another model or effort from its next turn (no Settings rows bound it); never mid-turn, never from another chat, never with a note', { timeout: 180000 }, async (t) => {

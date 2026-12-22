@@ -279,6 +279,42 @@ test('every Mission action /next and its Bento board ask the bridge for is one t
   assert.deepEqual(asked.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next');
 });
 
+test('/next: a new Antigravity chat shows the inherited effort and lets the user change it', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.addInitScript(() => {
+    const model = { value: 'gemini', name: 'Gemini' };
+    const lists = { agy: { state: 'ok', at: 1, def: { model: model.value, pickers: { thought_level: 'high' } },
+      model: { current: model.value, options: [model] },
+      pickers: [{ id: 'thought_level', name: 'Effort', category: 'thought_level', current: 'high',
+        options: [{ value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] }] } };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'agy', name: 'Antigravity', effortDefaultFrom: 'claude', modes: [] }] } };
+      if (action === 'list') return { status: 200, body: { conversations: [], lists } };
+      if (action === 'projects') return { status: 200, body: { projects: [] } };
+      if (action === 'newChatDefaults') return { status: 200, body: { claude: { effort: 'medium' }, agy: {} } };
+      if (action === 'create') return { status: 201, body: { conversation: 'new-agy' } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 0 } };
+      if (action === 'prompt') { window.sentEffort = body.config?.thought_level; return { status: 202, body: {} }; }
+      return new Promise(() => {});
+    } };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+  await page.locator('[data-slot="model-menu-trigger"]').click();
+  const medium = page.getByRole('button', { name: 'Medium (Default)', exact: true });
+  await medium.waitFor();
+  assert.equal(await medium.getAttribute('aria-pressed'), 'true');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT agy-inherited-effort ' + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
+  await page.getByRole('button', { name: 'High', exact: true }).click();
+  assert.equal(await medium.getAttribute('aria-pressed'), 'false');
+  await page.keyboard.press('Escape');
+  const box = page.getByRole('textbox', { name: 'Message composer' });
+  await box.fill('Use High for this chat');
+  await box.press('Enter');
+  await page.waitForFunction(() => window.sentEffort === 'high');
+});
+
 test('/next draws live chats when the window has the bridge', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
