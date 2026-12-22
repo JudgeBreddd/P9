@@ -12,6 +12,7 @@ import v8 from 'node:v8';
 import vm from 'node:vm';
 import zlib from 'node:zlib';
 import { openLedger } from '../../apps/server/ledger.mjs';
+import { AGENT_IDS } from '../../apps/server/agents.mjs';
 import { createChat } from '../../apps/server/chat.mjs';
 import { createLifecycle } from '../../apps/server/lifecycle.mjs';
 import { seedLedger } from './seed.mjs';
@@ -112,7 +113,7 @@ export async function runServerBench({ dbPath = process.env.P9_BENCH_DB, outPath
       for (const n of quick ? [200] : [200, 2000, 10000]) {
         const sample = db.prepare('SELECT cursor, conversation, type, data, at FROM events WHERE conversation = ? ORDER BY cursor DESC LIMIT ?').all(big.id, n).reverse();
         const before = heap();
-        const s = { id: big.id, agent: 'claude', events: [], held: [] };
+        const s = { id: big.id, agent: AGENT_IDS[0], events: [], held: [] };
         const [applyMs] = time(() => {
           for (const r of sample) {
             let data; try { data = JSON.parse(r.data); } catch { data = {}; }
