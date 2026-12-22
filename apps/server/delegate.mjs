@@ -1948,6 +1948,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     if (!storm) for (const c of chat.family()) if (inSprint(c.id)) carry(c.id, { type: 'start' }).catch(() => {}); // O193
     if (!storm) for (const [id, titles] of tops) {
       if (shelved(id)) continue; // an archived chat is started by nothing, P9's own lines included
+      if (!chat.delivered(id)) continue; // its first message may not have arrived: Start sends it again, and a line here would count it delivered
       chat.prompt(id, { text: `[p9] P9 restarted. Interrupted mid-turn and not started again: ${titles.slice(0, 20).join(', ').slice(0, 1000)}.` }, undefined, 'p9').catch(() => {});
     }
   }).catch(() => {});

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { restart, ledgerPath } from './helpers.mjs';
-import { start, call, until, events, pause, rows } from './delegate-helpers.mjs';
+import { start, call, until, events, pause, rows, agent } from './delegate-helpers.mjs';
 
 const RESUMED = '[p9] P9 restarted while you were at work. Go on where you left off.';
 
@@ -90,4 +90,46 @@ test('a chat whose start after a restart was cut again is not started a second t
   assert.equal((await events(box.instance, looped)).filter((e) => e.cursor > mark && e.type === 'interrupted' && e.data.reason === 'daemon-restart').length, 1, 'the kill was not seen as a restart mid-turn');
   assert.deepEqual(await usersAfter(looped, mark), [], 'a chat cut again during its start after a restart was started again');
   console.log('PASS restart come-back cap: a chat cut again during its come-back turn was not started again; a goal the agent no longer held was not set again');
+});
+
+test('a goal chat whose last turn the user interrupted is not started again after a restart', { timeout: 240000 }, async (t) => {
+  const { box, now, chat, send, ended, said, again, usersAfter } = await setup(t);
+  const id = await chat();
+  let mark = await now();
+  await send(id, 'goal {"objective":"ship B3","status":"active"}');
+  await ended(id, mark);
+  mark = await now();
+  await send(id, 'slow');
+  await said(id, 'working', mark);
+  assert.equal((await call(box.instance, `/chat/${id}/cancel`, 'POST', {})).status, 200);
+  await ended(id, mark);
+  mark = await now();
+  await again('state-2', { clean: true });
+  await call(box.instance, '/chat'); // answers once the start-up sweep is done
+  await pause(3000);
+  assert.deepEqual(await usersAfter(id, mark), [], 'a goal the user interrupted was started again');
+  console.log('PASS restart come-back: a goal chat the user interrupted stayed stopped');
+});
+
+test('a worker whose goal a paused sprint refuses after a restart is named to its lead', { timeout: 240000 }, async (t) => {
+  let instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const lead = await agent(t, instance);
+  const kid = await lead.tool('open_chat', { text: 'goal {"objective":"slow","status":"active"}', title: 'Goal kid' });
+  await lead.done(kid.chat);
+  const now = async () => (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+  let mark = await now();
+  await call(instance, `/chat/${kid.chat}/prompt`, 'POST', { text: 'slow' });
+  await until(instance, (e) => e.conversation === kid.chat && e.data?.content?.text === 'working', mark);
+  assert.equal((await lead.tool('pause_sprint', {})).paused, true);
+  mark = await now();
+  instance.child.kill('SIGTERM');
+  await once(instance.child, 'exit');
+  instance = await restart(t, instance, 'state-2');
+  // The lead is paused too, so the line is kept for Resume (held) or sent: either way it names the worker.
+  const line = '[p9] P9 restarted. Interrupted mid-turn and not started again: Goal kid.';
+  const told = async () => (await events(instance, lead.conversation)).some((e) => e.cursor > mark && ['user', 'held'].includes(e.type) && e.data?.text === line);
+  for (let i = 0; i < 100 && !await told(); i += 1) await pause(200);
+  assert.ok(await told(), 'the lead was not told its worker was not started again');
+  console.log('PASS restart come-back: a worker whose /goal the paused sprint refused was named to its lead');
 });

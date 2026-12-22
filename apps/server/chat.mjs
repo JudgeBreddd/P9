@@ -2041,14 +2041,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (result === 'stopped') for (const { id } of leftover) db.prepare("UPDATE conversations SET state = 'stopped' WHERE id = ? AND state = 'cleanup-failed'").run(id);
   });
   // The chats this restart stopped come back on their own (comeBack) once the sweep has settled their state, unless this is
-  // the third start in 10 minutes. notResent: the cut ones that did not, for the restart wake (delegate.mjs).
+  // the third start in 10 minutes. notResent: the cut ones that did not, for the restart wake (delegate.mjs), which goes
+  // once every come-back turn has started, so one to a chat that came back joins or follows that turn.
   const notResent = new Set();
-  const cameBack = recovered.then(() => {
+  const cameBack = recovered.then(async () => {
     const stopped = [...cut, ...lost, ...wasLive, ...leftover.filter((c) => c.state === 'running' && !keptIds.has(c.id)).map((c) => c.id)];
-    for (const id of new Set(stopped)) {
-      const done = starts.length >= 3 ? 'storm' : comeBack(id, cut.has(id), GOALS[row(id)?.provider] ? goalOfLastRun(id) : null);
+    await Promise.all([...new Set(stopped)].map(async (id) => {
+      const done = starts.length >= 3 ? 'storm' : await comeBack(id, cut.has(id), GOALS[row(id)?.provider] ? goalOfLastRun(id) : null);
       if (cut.has(id) && !['goal', 'continue', 'started'].includes(done)) notResent.add(id);
-    }
+    }));
   }).catch(() => {});
 
   // An update kept these agents running (holders.mjs): each chat is taken back on its holder's socket, as it was when the
@@ -2083,10 +2084,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // that brings P9 down is not started forever). An archived chat is started by nothing. A chat already running, or with
   // a kept message about to go (resumeLeft), is started by that, with the cut line; ponytail: its goal then waits for Set
   // again. A sprint role (the lead, or a keyed chat under it) whose first message may never have reached its agent is left
-  // to its sprint's Start, which sends it again (a turn here would count it delivered). Returns what it did.
-  function comeBack(id, wasCut, goal) {
+  // to its sprint's Start, which sends it again (a turn here would count it delivered). An idle chat whose last turn the
+  // user interrupted keeps its goal stopped. A send P9 refuses (a paused sprint takes no bare /goal) counts as not started.
+  // Returns what it did.
+  async function comeBack(id, wasCut, goal) {
     const conversation = row(id);
     if (!conversation || conversation.archived) return 'none';
+    if (goal && !wasCut && db.prepare("SELECT CASE WHEN json_valid(data) THEN data ->> '$.stopReason' END AS why FROM events WHERE conversation = ? AND type = 'turn-end' ORDER BY cursor DESC LIMIT 1").get(id)?.why === 'cancelled') goal = null;
     if (!goal && !wasCut) return 'idle';
     if (live.has(id) || db.prepare("SELECT 1 FROM prefs, json_each(CASE WHEN json_valid(prefs.value) THEN prefs.value ELSE '[]' END) AS item WHERE prefs.key LIKE 'resuming:%' AND item.value ->> '$.chat' = ? LIMIT 1").get(id)) return 'started';
     const role = db.prepare('SELECT 1 FROM prefs WHERE key IN (?, ?)').get('sprint-start:' + id, conversation.key ? 'sprint-start:' + conversation.parent : '');
@@ -2094,15 +2098,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const at = keptPref('came-back:' + id);
     if (Number.isInteger(at) && !db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'turn-end' AND cursor > ?").get(id, at)) return 'capped';
     setPref('came-back:' + id, db.prepare('SELECT coalesce(max(cursor), 0) AS at FROM events').get().at);
-    (goal ? api.command(id, '/goal ' + goal.objective, 'p9') : api.prompt(id, { text: RESUMED }, undefined, 'p9')).catch(() => {});
+    const sent = await (goal ? api.command(id, '/goal ' + goal.objective, 'p9') : api.prompt(id, { text: RESUMED }, undefined, 'p9')).catch(() => ({ status: 500 }));
+    if (sent.status >= 300) { db.prepare('DELETE FROM prefs WHERE key = ?').run('came-back:' + id); return 'refused'; }
     return goal ? 'goal' : 'continue';
   }
-  // The chat's active goal when its last agent run held it: the agent reported it after that run started.
+  // The chat's active goal when its last agent run held it: the agent reported it after that run started. Both reads walk
+  // back from the newest event only as far as that run's start.
   const goalOfLastRun = (id) => {
     const goal = goalNow(id);
     if (goal?.status !== 'active') return null;
-    const at = db.prepare("SELECT max(CASE WHEN type IN ('connected', 'resumed') THEN cursor END) AS run, max(CASE WHEN type = 'update' THEN cursor END) AS said FROM events WHERE conversation = ? AND (type IN ('connected', 'resumed') OR (type = 'update' AND CASE WHEN json_valid(data) THEN json_type(data, '$._meta.jetbrains.air.goal') END IS NOT NULL))").get(id);
-    return at.said > (at.run ?? 0) ? goal : null;
+    const run = db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type IN ('connected', 'resumed') ORDER BY cursor DESC LIMIT 1").get(id)?.cursor ?? 0;
+    return db.prepare("SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type = 'update' AND CASE WHEN json_valid(data) THEN json_type(data, '$._meta.jetbrains.air.goal') END IS NOT NULL LIMIT 1").get(id, run) ? goal : null;
   };
 
   // Records a cleanup outcome. Only a confirmed stop reopens the conversation.
@@ -2826,7 +2832,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id); // every pref keyed by the chat, so none outlives it
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id, 'came-back:' + id); // every pref keyed by the chat, so none outlives it
       const lane = api.backLane(id); // a deleted front chat's back lane goes with it, after this delete
       if (lane) Promise.resolve().then(() => projects.chats.delete(lane)).catch(() => {});
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id); // the back lane's own rows
@@ -3988,7 +3994,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     idleLive: () => [...live].filter(([, s]) => !s.turn && !s.stopping && !s.compacting && !s.quiet && !s.ghost && !s.tasks?.size && !s.held.length && !s.queued.length && !s.pending.size).map(([id]) => id),
     // Only a running chat still idle by row state too (a prompt sets 'turn' before its first await).
     // A chat an update kept holding its goal starts again on this version with it (comeBack): the stop dropped it.
-    stopIdle: (id, by) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); const was = live.get(id), goal = was?.kept && was.goalHeld && GOALS[was.provider] ? goalNow(id) : null; const p = stopConversation(id, { quiet: true, by }).finally(() => { idling.delete(id); const r = row(id); if (r?.state === 'cleanup-failed') idleFailed.add(id); else if (r?.archived) dropTmp(id); else if (goal?.status === 'active' && r?.state === 'stopped') comeBack(id, false, goal); }); p.catch(() => {}); return p; },
+    stopIdle: (id, by) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); const was = live.get(id), goal = was?.kept && was.goalHeld && GOALS[was.provider] ? goalNow(id) : null; const p = stopConversation(id, { quiet: true, by }).finally(() => { idling.delete(id); const r = row(id); if (r?.state === 'cleanup-failed') idleFailed.add(id); else if (r?.archived) dropTmp(id); else if (goal?.status === 'active' && r?.state === 'stopped') comeBack(id, false, goal).catch(() => {}); }); p.catch(() => {}); return p; },
     // Which Settings row a worker started on (0 is the first); kept so a row frees only when its worker stops.
     setDelegation(value) { db.prepare("INSERT INTO prefs (key, value) VALUES ('delegation', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(value)); return this.delegation(); },
     setRules: (id, text) => { if (sprintFiles.write(id, 'rules.md', text)) { wrote(id, 'rules.md', text, agentOf(id)); db.prepare('DELETE FROM prefs WHERE key = ?').run('rules:' + id); }

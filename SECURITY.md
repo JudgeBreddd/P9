@@ -1020,11 +1020,14 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   Otherwise a turn the restart cut gets one line, `[p9] P9 restarted while you were at work. Go on
   where you left off.`, after the line naming what cut it. Only Claude keeps a goal; a Codex or
   Antigravity chat gets the line. P9 sends again nothing of the cut turn itself: the agent reads its
-  own history and decides. An idle chat with no goal stays stopped until its next message; an
-  archived chat is not started. A chat whose last such start never reached the end of a turn (it
-  was cut again) is not started again, and on the third start within 10 minutes none is. A chat of
-  a sprint cut and not started again is named to the chat at the top of that sprint, `[p9] P9
-  restarted. Interrupted mid-turn and not started again: <titles>.`, which starts that one chat.
+  own history and decides. An idle chat with no goal stays stopped until its next message, and so
+  does an idle one whose last turn the user interrupted; an archived chat is not started. A chat
+  whose last such start never reached the end of a turn (P9 went down during it, as a crash does)
+  is not started again, and on the third start within 10 minutes, however P9 was stopped, none is.
+  A send P9 refuses (a paused sprint takes no bare `/goal`) counts as not started. A chat of a
+  sprint cut and not started again is named to the chat at the top of that sprint, `[p9] P9
+  restarted. Interrupted mid-turn and not started again: <titles>.`, which starts that one chat;
+  not when that chat's own first message may not have arrived (its Start sends it again).
 - **Stopping a parent.** Stop or close on a chat also stops every chat it started, directly or
   through a worker.
 - **Who may start one.** `open_chat` asks you in the parent chat first, naming the agent, the mode

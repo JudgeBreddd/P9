@@ -1023,10 +1023,15 @@ test('Delegate: after a restart a worker cut mid-turn starts again on its own an
   mark = await now();
   await again('SIGTERM', 'state-3', 0);
   await until(instance, (e) => e.conversation === kid.chat && e.data?.content?.text === 'goal sent', mark);
+  // The lead is mid-turn too: it comes back on its own, and the line naming the worker still reaches it.
+  mark = await now();
+  await call(instance, `/chat/${busy.conversation}/prompt`, 'POST', { text: 'slow' });
+  await until(instance, (e) => e.conversation === busy.conversation && e.data?.content?.text === 'working', mark);
   mark = await now();
   await again('SIGKILL', 'state-4', 0);
   const line = '[p9] P9 restarted. Interrupted mid-turn and not started again: Busy kid.';
-  await until(instance, (event) => event.conversation === busy.conversation && event.data?.content?.text === 'echo:' + line, mark);
+  for (let i = 0; i < 100 && !(await woke(busy.conversation)).includes(line); i += 1) await pause(200);
+  assert.deepEqual(await woke(busy.conversation), [line], 'a lead that came back was not told of its worker');
   assert.equal(await started(kid.chat, mark), 0, 'a worker cut again during its start after a restart was started again');
   // The third start inside 10 minutes, killed outright with the worker mid-turn again: nothing starts, nobody is told.
   mark = await now();
