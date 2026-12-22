@@ -1,5 +1,5 @@
 // A project's icon and colour: picked on its page beside its name, saved at once, and drawn where the project is
-// listed: the project switcher and a chat's Move to project menu.
+// listed. The test checks the page and the project switcher; the Move to project menus and archived list draw the same component.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HISTORY, LIST, openDist } from './next-live-shared.mjs';
