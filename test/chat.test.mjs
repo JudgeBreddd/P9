@@ -1123,7 +1123,7 @@ test('images: a photo reaches the agent as an image block; bad types, encodings,
 // cannot follow the rule yet goes there by file with its exact shape, so a new one fails, a changed one fails, and a fixed one must leave the list.
 test('every process the server starts gets childEnv(); only launchTree adds names to it, others only fixed flags', async () => {
   const FIXED = { P9_PHONE: 'terminal opened from the phone', P9_NO_GREETING: 'terminal welcome hidden',
-    GIT_TERMINAL_PROMPT: 'git never asks', GIT_OPTIONAL_LOCKS: 'git status takes no lock', SSH_ASKPASS_REQUIRE: 'git never asks', GIT_PAGER: 'git never pages',
+    GIT_TERMINAL_PROMPT: 'git never asks', GIT_OPTIONAL_LOCKS: 'git status takes no lock', SSH_ASKPASS_REQUIRE: 'git never asks', GIT_PAGER: 'git never pages', GH_PROMPT_DISABLED: 'gh never asks (Capcom\'s PR watch)',
     PATH: 'toolPath(): the daemon\'s own node folder too, for pnpm', CI: 'the update\'s pnpm runs non-interactive',
     P9_SCRIPT_SOCKET: 'O189: a sprint script\'s run, the desktop socket', P9_SCRIPT_TOKEN: 'O189: a sprint script\'s run, its own token',
     // MC-15 shell-edits.mjs: its snapshot's private git folder; the values are paths it builds or constants, none read from the repo.
