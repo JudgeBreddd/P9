@@ -164,6 +164,7 @@ test('doctor update: a newer release is a note asked at the end, never under --y
     ['tried', { ...offer, tried: { phase: 'rolled-back', reason: 'start-failed' } }], ['unsupported', { ...offer, supported: false }]])
     assert.doesNotMatch(await note({ offer: answer }), /is out/, why);
   assert.match(await note({ offer: { ...offer, job: { phase: 'failed', version: NEXT, error: 'download-failed' } } }), /9\.9\.9 is out/, 'a lost download is offered again');
+  assert.doesNotMatch(await note({ offer: { ...offer, job: { phase: 'failed', version: NEXT, error: 'build-failed' } } }), /is out/, 'a failed build waits for a restart, as on the desktop');
   assert.match(await note({ offer: { ...offer, error: 'check-failed: HTTP 403' } }), /– Could not check for a newer P9: check-failed: HTTP 403\./);
   assert.match(await note({ offer: new Error('timeout') }), /– Could not check for a newer P9: timeout\./);
   const down = await note({ offer, health: code('ECONNREFUSED') });
@@ -226,7 +227,7 @@ test('doctor lines: a server older than the app that asked it to update', async 
   const failed = await lineOf({ files: { [update + 'last-try.json']: JSON.stringify({ id, version: '0.1.9-beta.27', from: '0.1.9-beta.22', at: Date.parse('2026-12-05T16:41:00'), phase: 'failed', error: 'unpack-failed' }) } });
   assert.equal(failed.text, 'This server runs P9 0.1.9-beta.22. The update to P9 0.1.9-beta.27, asked on 2026-12-05 16:41, arrived as an archive that does not unpack.');
   assert.equal(failed.act, 'restart');
-  assert.match(failed.fix, /^Restart P9 on this server \(it forgets the failed try\), then connect from the app again\. Confirm: p9 doctor shows "The server answers: P9 0\.1\.9-beta\.27\."$/);
+  assert.match(failed.fix, /^Restart P9 on this server \(it forgets the failed try\), then update again: run p9 doctor, or press Update in Settings on the phone\. Confirm: p9 doctor shows "The server answers: P9 0\.1\.9-beta\.27\."$/);
   assert.ok(failed.log.endsWith(path.join('update', id + '.log')));
   // The job the server still holds wins over an older last-try.json: a release whose files name another version is a note.
   const live = { id, version: '0.1.9-beta.27', from: '0.1.9-beta.22', started: Date.parse('2026-12-05T16:41:00'), phase: 'failed', error: 'version-mismatch', found: '0.1.9-beta.22' };

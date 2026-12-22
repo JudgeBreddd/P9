@@ -1,17 +1,17 @@
 // /next tells a remote's update steps, its dropped connection and its missing setup in the bell, with the old screen's
-// words (helpers.mjs serverUpdateNotice): a kept step waits in the bell, a too-old remote opens its steps at once, and a
+// words (the protocol's serverUpdateNotice): a kept step waits in the bell, a too-old remote opens its steps at once, and a
 // setup item is told once per command and stays dismissed across a reload. The unused-chats check's line is here too.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LIST, openDist } from './next-live-shared.mjs';
-import { serverUpdateNotice } from '../apps/web/src/helpers.mjs';
+import { serverUpdateNotice } from '../packages/protocol/index.mjs';
 
 // A remote that did not start on the new version: went back, or could not, with both journal commands (the same hint
 // install.sh prints, release-install.test.mjs).
 test('the bell\'s words for a remote that did not start on its new version: went back, or could not and where to look', () => {
   const rolled = (rolledBack) => serverUpdateNotice({ phase: 'rolled-back', host: 'box', version: '0.1.9-beta.23', reason: 'start-failed', rolledBack }).a.txt;
   assert.equal(rolled(true), 'P9 on box did not start on 0.1.9-beta.23 and went back to its old copy (start-failed).');
-  assert.match(rolled(false), /^P9 on box did not start on 0\.1\.9-beta\.23 and could not go back by itself \(start-failed\): see journalctl --user -u p9-foundation on the remote \(or journalctl _SYSTEMD_USER_UNIT=p9-foundation\.service/);
+  assert.match(rolled(false), /^P9 on box did not start on 0\.1\.9-beta\.23 and could not go back by itself \(start-failed\): see journalctl --user -u p9-foundation on box \(or journalctl _SYSTEMD_USER_UNIT=p9-foundation\.service/);
 });
 
 test('/next: remote update steps, a dropped connection and a missing setup item reach the bell; a dismissed setup item stays dismissed', { timeout: 60000 }, async (t) => {

@@ -373,8 +373,6 @@ export function runnerPicks(o, w, { first, attr, aria, off = '' }) {
     + (w.agent ? sel('model', 'Model', models, w.model) + sel('effort', 'Effort', efforts, w.effort) : '') };
 }
 
-// The server update's notice words live with the protocol: the phone's Update and p9 doctor say the same.
-export { serverUpdateNotice } from '../../../packages/protocol/index.mjs';
 // O301: what a remote still lacks after an update (apps/server/deps.mjs ensureDependencies), as its own notice.
 // Only these phases come after the dependency check; before it the job's list is still empty, which is not "all fixed".
 export const AFTER_CHECK = new Set(['waiting-turns', 'restarting', 'done']);

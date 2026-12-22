@@ -15,7 +15,7 @@ import { unitOf, windowsTaskName, windowsStateRoot } from '../apps/server/window
 import { CATALOG } from '../apps/server/agents.mjs';
 import { SCHEMA } from '../apps/server/ledger.mjs';
 import { probeServer } from '../apps/desktop/remote.mjs';
-import { newer } from '../apps/server/update.mjs';
+import { newer, triedBefore } from '../apps/server/update.mjs';
 import { updateServer } from '../apps/desktop/server-update.mjs';
 import { SLICE } from '../apps/server/process-tree.mjs';
 import { serverUpdateNotice } from '../packages/protocol/index.mjs';
@@ -207,7 +207,7 @@ export function computer({ state, from = 'the default', platform = process.platf
 // server keeps a failed try in memory and the app does not send that version again until it is cleared), then a connect.
 // A release whose files name another version is that release's fault: nothing here fixes it, so it is a note, not a ✗.
 export function updateFailure(t, running) {
-  const asked = `The update to P9 ${t.version}, asked on ${when(t.at)},`, retry = 'Restart P9 on this server (it forgets the failed try), then connect from the app again.';
+  const asked = `The update to P9 ${t.version}, asked on ${when(t.at)},`, retry = 'Restart P9 on this server (it forgets the failed try), then update again: run p9 doctor, or press Update in Settings on the phone.';
   const confirm = `Confirm: p9 doctor shows "The server answers: P9 ${t.version}."`;
   if (t.error === 'version-mismatch') return { ok: true, mark: '!', text: `${asked} was refused: its files say they are P9 ${t.found ?? '(no readable version)'}. `
     + `That release was built wrong; this computer is fine and keeps running P9 ${running}.`, fix: `Nothing to do here. Connect from an app newer than ${t.version} once one is out; it updates this server.` };
@@ -477,12 +477,12 @@ export async function diagnose(c) {
   }
 
   // A newer release than the server runs: a note with the update as its act, asked after the fixes (runDoctor). Not while
-  // an update runs or for a version it already tried (the record above says those), nor for a server that cannot update itself.
+  // an update runs or for a version it already tried (triedBefore, as the desktop; the record above says those, with a restart as the fix), nor for a server that cannot update itself.
   if (c.updateCheck && answer.error && service.installed) lines.push({ ok: true, mark: '–', text: 'The check for a newer P9 is skipped: it needs the server above.' });
   else if (c.updateCheck && !answer.error) {
     const offer = await c.updateCheck().catch(unchecked('for a newer P9'));
     if (offer?.error) lines.push({ ok: true, mark: '–', text: `Could not check for a newer P9: ${offer.error}.` });
-    else if (offer?.newer && offer.supported && !offer.tried && !(offer.job && offer.job.phase !== 'failed'))
+    else if (offer?.newer && offer.supported && !offer.tried && !(offer.job && offer.job.phase !== 'failed') && !triedBefore({ job: offer.job }, offer.latest))
       lines.push({ ok: true, mark: '!', key: 'release', act: 'update', update: offer.latest, text: `P9 ${offer.latest} is out; this server runs P9 ${offer.version}.`,
         fix: 'Update it: run p9 doctor in a terminal (it asks at the end), or press Update in Settings on the phone. It waits for running turns to finish, then restarts.' });
   }

@@ -330,7 +330,7 @@ enrollment mutation; a missing or different Origin is 403.
   answers this server's version, the newest release for it, and the update's phase and result, with no build log, step
   lines or file paths. `POST /update` takes an empty body: the phone names no version. The daemon picks the newest
   GitHub release (a beta server takes betas and releases, a stable one releases only), refuses one that is not newer or
-  that it already tried and could not build or start, and then runs `/update/fetch`'s path: the release's source
+  that already swapped in and rolled back (a build that failed is tried again on a press), and then runs `/update/fetch`'s path: the release's source
   archive, the build beside the running copy, the wait for running turns, the swap and its rollback. The other
   `/update/*` routes stay on the Unix socket only. Anyone holding your unlocked, signed-in phone can update P9 to a
   newer release, never pick or downgrade one; `p9 doctor` on the computer does the same over the Unix socket.

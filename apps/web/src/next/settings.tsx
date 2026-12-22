@@ -269,7 +269,7 @@ export const MAINTAIN: Record<string, (busy?: Busy) => unknown> = {
 
 // GET /update on the phone (update.mjs check): this server's version, the newest release for it, and the update's state.
 type Offer = { version: string; supported: boolean; latest: string | null; newer: boolean; error?: string; tried?: { phase: string; reason?: string; rolledBack?: boolean }
-  job?: { id: string; phase: string; version: string; turns: number; error?: string }; result?: { id: string; ok: boolean } }
+  job?: { id: string; phase: string; version: string; turns: number; error?: string; why?: string }; result?: { id: string; ok: boolean } }
 const HERE = "this server", notice = (e: object) => serverUpdateNotice({ host: HERE, ...e })?.a.txt as string | undefined
 // The phone's Update (threat model row 62): the desktop's server update, started here. The daemon picks the release; the
 // page follows the steps and loads again once the server answers with the new version.
@@ -304,12 +304,12 @@ function PhoneUpdate() {
   }
   const failed = o?.job?.phase === "failed" ? o.job : null
   const [note, bad, act]: [string | undefined, boolean, string | null] = !o && !lost ? ["Checking for a newer P9…", false, null]
-    : follow && lost ? [notice({ phase: "restarting", version: follow.to }), false, null]
+    : follow && lost ? [o?.job?.phase === "restarting" ? notice({ phase: "restarting", version: follow.to }) : "Lost touch with this server (" + lost + "); still checking.", false, null]
     : follow && !running ? ["Starting the update to P9 " + follow.to + "…", false, null]
     : lost || !o ? ["Could not check for a newer P9 (" + lost + ").", true, "Check again"]
     : running ? [notice(o.job!) ?? "P9 on this server is updating to " + o.job!.version + ".", false, null]
     : o.tried ? [notice({ ...o.tried, error: o.tried.reason, version: o.latest }) + " P9 does not try this version again; the next release it does.", true, null]
-    : failed ? [notice({ phase: "failed", version: failed.version, error: failed.error }), true, o.newer && o.supported ? "Try again" : null]
+    : failed ? [notice({ phase: "failed", version: failed.version, error: failed.error, why: failed.why }), true, o.newer && o.supported ? "Try again" : null]
     : o.error ? ["Could not check for a newer P9 (" + o.error + "). This server runs P9 " + o.version + ".", true, "Check again"]
     : o.newer && !o.supported ? [notice({ phase: "unsupported", server: o.version }), true, null]
     : o.newer ? [`P9 ${o.latest} is out (this server runs ${o.version}). The update waits for running turns to finish, then restarts.`, false, "Update"]

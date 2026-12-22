@@ -25,9 +25,9 @@ const BUILD_MS = 20 * 60_000, TURN_POLL_MS = 2000, LOG_TAIL = 4000;
 // version to answer /health once its service is active (a slow machine's first start builds caches).
 const TURN_LIMIT_MS = 2 * 60 * 60_000, START_WAIT_MS = 5 * 60_000;
 export const ARCHIVE = 'https://github.com/JudgeBreddd/P9/archive/refs/tags/';
-// The published releases, newest first, no token (60 asks an hour per address; one ask is kept LATEST_MS).
-export const RELEASES = 'https://api.github.com/repos/JudgeBreddd/P9/releases?per_page=100';
-const LATEST_MS = 5 * 60_000;
+// The published releases, no token (60 asks an hour per address; one answer is kept LATEST_MS, a failed ask FAILED_MS).
+export const RELEASES = 'https://api.github.com/repos/JudgeBreddd/P9/releases';
+const LATEST_MS = 5 * 60_000, FAILED_MS = 30_000;
 const SWAP = fileURLToPath(new URL('../../scripts/update-swap.mjs', import.meta.url));
 const refused = (status, error, extra) => ({ status, error, ...extra });
 // The service's PATH is systemd's default, which has no pnpm: install.sh puts it beside this node or in ~/.local/bin.
@@ -59,11 +59,38 @@ export function triedBefore(body, version) {
   return null;
 }
 
-// The newest release in a GitHub releases list: never a draft, and a pre-release only for a server on a pre-release
-// (a beta follows the betas, a stable release only the stable ones, as the app's Nightly switch picks for itself).
+// A press on the phone or in p9 doctor is someone asking now, so only a version that swapped in and rolled back (a
+// rollback is two restarts) waits for the next release; a build or turn that failed in this run is tried again on a press.
+const pressedBefore = (body, version) => triedBefore({ result: body?.result }, version);
+
+// A failed update's code in words: why, and what to do on host. The desktop shows both; the phone and p9 doctor the why.
+export function failureWords({ host, error }) {
+  const retry = 'restart P9 on ' + host + ' (systemctl --user restart p9-foundation there), then connect again';
+  const log = '; if it repeats, its log is in ~/.local/state/p9-foundation/update/ on ' + host + '.';
+  const [why, fix] = {
+    'turn-never-ended': ['a chat\'s turn did not end within 2 hours', 'When no chat there is working, ' + retry + '.'],
+    'still-older': ['its old P9 kept running after the reinstall', 'Restart that computer, then connect again.'],
+    'version-mismatch': ['the release\'s files name another version inside', 'The release is at fault, not ' + host + ': nothing to do there. The next release fixes it.'],
+    'download-failed': ['it could not download that version from GitHub Releases', 'Check that ' + host + ' can reach github.com, then ' + retry + '.'],
+    'unpack-failed': ['the downloaded file did not unpack', 'To download it again, ' + retry + log],
+    incomplete: ['the file sent to it arrived incomplete', 'Connect again to send it again.'],
+    'build-failed': ['the new version did not build', 'Nothing changed on ' + host + '. To try again, ' + retry + log],
+    'dependency-check-failed': ['the check for the programs the new version needs did not run', 'Nothing changed on ' + host + '. To try again, ' + retry + log],
+    'restart-not-started': ['the restart into the new version did not start', 'Run systemctl --user status p9-foundation on ' + host + ', then ' + retry + '.'],
+  }[error] ?? [error, 'To try again, ' + retry + log];
+  return { why, fix };
+}
+
+// Where a server asks for its newest release. A stable server asks GitHub's latest stable release: the list's one page of
+// 100 is mostly nightlies, so a stable release falls off it within weeks. A beta's newest is always on that first page.
+export const releasesAsk = (releases, version) => (VERSION.exec(version)?.[4] ? releases + '?per_page=100' : releases + '/latest');
+
+// The newest release in a GitHub releases list (or the one release /latest answers): never a draft, and a pre-release
+// only for a server on a pre-release (a beta follows the betas, a stable release only the stable ones, as the app's
+// Nightly switch picks for itself).
 export function newestRelease(list, version) {
   const beta = !!VERSION.exec(version)?.[4];
-  return (Array.isArray(list) ? list : []).filter((r) => r && !r.draft && (beta || !r.prerelease))
+  return (Array.isArray(list) ? list : list?.tag_name ? [list] : []).filter((r) => r && !r.draft && (beta || !r.prerelease))
     .map((r) => /^v(.+)$/.exec(String(r.tag_name))?.[1]).filter((v) => v && VERSION.test(v))
     .reduce((best, v) => (!best || newer(v, best) ? v : best), null);
 }
@@ -88,12 +115,16 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
   const folder = ownership && path.join(ownership, 'update'), busy = new Set();
   const parent = path.dirname(root), base = path.basename(root);
   let job = null, seen = null;
-  // The newest release for this server, or throws; one ask kept LATEST_MS, so a phone reopening Settings asks GitHub once.
+  // The newest release for this server, or throws; one answer kept LATEST_MS, so a phone reopening Settings asks GitHub
+  // once, and a failure FAILED_MS, so a GitHub that is down or rate-limited is not asked again on every look.
   async function newestHere() {
-    if (seen && Date.now() - seen.at < LATEST_MS) return seen.version;
-    const response = await fetch(releases, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'P9' }, signal: AbortSignal.timeout(15_000) });
-    if (!response.ok) throw new Error('HTTP ' + response.status);
-    seen = { at: Date.now(), version: newestRelease(await response.json(), version) };
+    if (seen && Date.now() - seen.at < (seen.error ? FAILED_MS : LATEST_MS)) { if (seen.error) throw seen.error; return seen.version; }
+    try {
+      const response = await fetch(releasesAsk(releases, version), { headers: { accept: 'application/vnd.github+json', 'user-agent': 'P9' }, signal: AbortSignal.timeout(15_000) });
+      // /latest answers 404 while the project has no stable release.
+      if (!response.ok && response.status !== 404) throw new Error('HTTP ' + response.status);
+      seen = { at: Date.now(), version: response.ok ? newestRelease(await response.json(), version) : null };
+    } catch (error) { seen = { at: Date.now(), error }; throw error; }
     return seen.version;
   }
   // A run killed mid-update leaves its staging and half-built tree; nothing resumes them.
@@ -285,15 +316,17 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
     // The update under way in this run, or else the last swap's result (it outlives the restart; the job does not).
     status,
     // For the phone and p9 doctor: the newest release, whether it is newer than this server, and the update's state.
-    // The job and result without the build log or step lines, which name files on this server.
+    // The job and result without the build log or step lines, which name files on this server; a failure's code with its
+    // words. While an update runs, its state alone: the phone asks every few seconds and GitHub is not needed for it.
     async check() {
       const now = await status();
       let found = null, error;
-      try { found = await newestHere(); } catch (e) { error = 'check-failed: ' + String(e?.message ?? e).slice(0, 100); }
-      const offer = !!found && newer(found, version), again = offer ? triedBefore(now, found) : null;
+      if (!active()) try { found = await newestHere(); } catch (e) { error = 'check-failed: ' + String(e?.message ?? e).slice(0, 100); }
+      const offer = !!found && newer(found, version), again = offer ? pressedBefore(now, found) : null;
       return { status: 200, version, supported: now.supported, latest: found, newer: offer, ...(error ? { error } : {}),
-        ...(again ? { tried: { phase: again.phase, reason: again.reason ?? again.error, rolledBack: again.rolledBack } } : {}),
-        ...(now.job ? { job: { id: now.job.id, phase: now.job.phase, version: now.job.version, turns: now.job.turns, error: now.job.error } } : {}),
+        ...(again ? { tried: { phase: again.phase, reason: again.reason, rolledBack: again.rolledBack } } : {}),
+        ...(now.job ? { job: { id: now.job.id, phase: now.job.phase, version: now.job.version, turns: now.job.turns, error: now.job.error,
+          ...(now.job.error ? { why: failureWords({ host: 'this server', error: now.job.error }).why } : {}) } } : {}),
         ...(now.result ? { result: { id: now.result.id, ok: now.result.ok, version: now.result.version, reason: now.result.reason, at: now.result.at } } : {}) };
     },
     // The phone's Update: the newest release, through fetch's path. The phone names no version: this daemon picks it.
@@ -301,8 +334,8 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       let found;
       try { found = await newestHere(); } catch { return refused(502, 'check-failed'); }
       if (!found || !newer(found, version)) return refused(409, 'not-newer', { version });
-      const again = triedBefore(await status(), found);
-      if (again) return refused(409, 'tried-before', { version: found, phase: again.phase, reason: again.reason ?? again.error });
+      const again = pressedBefore(await status(), found);
+      if (again) return refused(409, 'tried-before', { version: found, phase: again.phase, reason: again.reason });
       return self.fetch({ version: found });
     },
     // For the phone's Mission tab: what it says while the server is updating.

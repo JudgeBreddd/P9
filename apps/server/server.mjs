@@ -1390,8 +1390,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     remoteApp.post('/update', async (c) => {
       if (!['', '{}'].includes((await c.req.text()).trim())) return c.json({ error: 'request-refused' }, 400);
       if (building) return c.json({ error: 'rebuild-running' }, 409);
-      console.error(JSON.stringify({ event: 'P9_UPDATE_FROM_PHONE', device: c.get('device') }));
-      return reply(c, await update.latest());
+      const answer = await update.latest();
+      console.error(JSON.stringify({ event: 'P9_UPDATE_FROM_PHONE', device: c.get('device'), status: answer.status, ...(answer.error ? { error: answer.error } : {}) }));
+      return reply(c, answer);
     });
     // P9 (threat model row 31): the phone's sign-in, the wizard's own login. The phone has no main, so the daemon checks
     // the URL and the code itself; POST answers carry neither, since the operations ledger keeps them.

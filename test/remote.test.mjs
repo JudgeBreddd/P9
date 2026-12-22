@@ -18,7 +18,7 @@ import { connectServer, forwardPath, restartServer, sshHosts, sweepAsks, READ, R
 import { askPreview, previewProxy, previewSock } from '../apps/server/preview-sock.mjs';
 import net from 'node:net';
 import { daemonRequest } from '../scripts/teh.mjs';
-import { failureWords } from '../apps/desktop/server-update.mjs';
+import { failureWords } from '../apps/server/update.mjs';
 import { EDITOR_COMMIT, EDITOR_DOWNLOADS } from '../apps/desktop/editor-host.mjs';
 import { editorFor } from './editor-fixture.mjs';
 const reEsc = (x) => x.replace(/[\\^$.*+?()[\]{}|-]/g, '\\$&');
@@ -1124,7 +1124,7 @@ test('Remote list in Settings: nothing built in, Add remote refuses an option, a
   await evidence(page, 'k1-too-old');
   await page.keyboard.press('Escape');
   await win.waitFor({ state: 'detached' });
-  // A failed update says what happened and what to do, never a bare code (the words: server-update.mjs failureWords).
+  // A failed update says what happened and what to do, never a bare code (the words: update.mjs failureWords).
   const failedEvent = (version, error) => ({ phase: 'failed', host: 'test-host', version, error, ...failureWords({ host: 'test-host', error }) });
   await app.evaluate(({ BrowserWindow }, event) => BrowserWindow.getAllWindows()[0].webContents.send('p9:server-update', event), failedEvent('0.1.9-beta.27', 'version-mismatch'));
   await page.locator('[data-slot="toast"]', { hasText: 'was not updated to 0.1.9-beta.27' }).getByRole('button', { name: 'Open', exact: true }).click();
