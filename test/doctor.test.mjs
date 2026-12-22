@@ -133,23 +133,27 @@ test('doctor fixes: asked one by one at a terminal, all with --yes, none when no
 });
 
 // The server update from p9 doctor: a newer release is a note, asked at the end at a terminal only, then the desktop's path.
-test('doctor update: a newer release is a note asked at the end, never under --yes, and none while it runs, after a failed try or with no server', async () => {
+test('doctor update: a newer release is a note, asked at the end at a terminal (also under --yes), never run unasked, and none while it runs, after a failed try or with no server', async () => {
   const NEXT = '9.9.9', offer = { version: VERSION, supported: true, latest: NEXT, newer: true };
   const steps = [{ phase: 'downloading', host: 'this server', version: NEXT }, { phase: 'waiting-turns', host: 'this server', version: NEXT, turns: 2 },
     { phase: 'waiting-turns', host: 'this server', version: NEXT, turns: 2 }, { phase: 'done', host: 'this server', version: NEXT }];
   let f = await fake({ offer, fix: { update: steps } }), out = '';
   const asked = [];
   assert.equal(await runDoctor({ c: f.c, out: (t) => { out += t; }, ask: async (q) => { asked.push(q); return 'y'; } }), 0);
-  assert.match(out, new RegExp(`! P9 ${NEXT} is out; this server runs P9 ${VERSION.replace(/\./g, '\\.')}\\.\n    Note: Update it: run p9 doctor in a terminal`));
+  const noteLine = `! P9 ${NEXT} is out; this server runs P9 ${VERSION}.\n`
+    + '    Note: p9 doctor updates it when run in a terminal: it asks at the end. Or press Update in Settings on the phone. The update waits for running turns to finish, then restarts.\n';
+  assert.ok(out.includes(noteLine), out);
   assert.deepEqual(asked, [`Update P9 on this server to ${NEXT}? It waits for running turns to finish, then restarts. y/n `]);
   assert.deepEqual(f.done, [['update', NEXT]]);
   assert.match(out, /P9 on this server is downloading 9\.9\.9 from GitHub Releases\.\n {2}P9 on this server will update to 9\.9\.9: waiting for 2 chats to finish their turn\.\n {2}P9 on this server is now 9\.9\.9\.\n/);
   assert.equal(out.match(/waiting for 2 chats/g).length, 1, 'a step said once');
 
-  for (const [why, options] of [['--yes', { yes: true }], ['n', { ask: async () => 'n' }], ['no terminal', {}]]) {
-    f = await fake({ offer });
+  // No terminal (no ask), with or without --yes: nothing is run unasked. At a terminal --yes still asks.
+  for (const [why, options, done] of [['--yes, no terminal', { yes: true }, []], ['no terminal', {}, []], ['n', { ask: async () => 'n' }, []],
+    ['--yes at a terminal', { yes: true, ask: async () => 'y' }, [['update', NEXT]]]]) {
+    f = await fake({ offer, fix: { update: steps } });
     await runDoctor({ c: f.c, out: () => {}, ...options });
-    assert.deepEqual(f.done, [], why + ': no update');
+    assert.deepEqual(f.done, done, why);
   }
   // A rolled-back result is told by the desktop's path; an answer with nothing told says so.
   f = await fake({ offer, fix: { update: [{ phase: 'rolled-back', host: 'this server', version: NEXT, reason: 'start-failed', rolledBack: true }] } }); out = '';

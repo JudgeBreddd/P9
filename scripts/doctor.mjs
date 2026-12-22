@@ -484,7 +484,7 @@ export async function diagnose(c) {
     if (offer?.error) lines.push({ ok: true, mark: '–', text: `Could not check for a newer P9: ${offer.error}.` });
     else if (offer?.newer && offer.supported && !offer.tried && !(offer.job && offer.job.phase !== 'failed') && !triedBefore({ job: offer.job }, offer.latest))
       lines.push({ ok: true, mark: '!', key: 'release', act: 'update', update: offer.latest, text: `P9 ${offer.latest} is out; this server runs P9 ${offer.version}.`,
-        fix: 'Update it: run p9 doctor in a terminal (it asks at the end), or press Update in Settings on the phone. It waits for running turns to finish, then restarts.' });
+        fix: 'p9 doctor updates it when run in a terminal: it asks at the end. Or press Update in Settings on the phone. The update waits for running turns to finish, then restarts.' });
   }
 
   for (const profile of c.profiles) {
@@ -612,7 +612,7 @@ export async function runDoctor({ c, out = (text) => process.stdout.write(text),
     if (!outcome.startsWith('done')) left.push(line);
     actions.push({ act: line.act, key: keyOf(line), text: line.text, result: outcome, after });
   }
-  // The update is no ✗ line: asked once at the end, at a terminal only (--yes fixes what is wrong; a release is not).
+  // The update is no ✗ line: asked once at the end, at a terminal only, also under --yes (--yes fixes what is wrong; an update needs a yes).
   const release = lines.find((l) => l.act === 'update');
   if (release && ask && /^y/i.test((await ask(`Update P9 on this server to ${release.update}? It waits for running turns to finish, then restarts. y/n `)) ?? '')) {
     const printed = new Set();
