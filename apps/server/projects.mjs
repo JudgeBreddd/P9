@@ -168,6 +168,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     }
     const github = githubOf(value.id);
     return { ...(github && { github }), id: value.id, name: value.name, about: value.about, archived: value.archived === true, created: value.created,
+      ...(value.icon && { icon: value.icon }), ...(value.color && { color: value.color }),
       work: { kind: value.work.kind, folder: value.work.kind === 'p9' ? null : value.work.folder }, found: entries !== null,
       agentFiles: (entries ?? []).filter((entry) => !entry.dir && AGENT_FILES.includes(entry.name)).map((entry) => entry.name), chats,
       ...(full && { instructions: await instructions(value.id), files: await files(value.id), skills: await listIn(skillsOf(value.id), onOf(value.skills)), sharedWith, sprints, sprint: sprintOf(value) }) };
@@ -269,17 +270,20 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       }
       return { status: 201, project: await view(value) };
     },
-    // name, about, instructions, archived (archive hides without deleting).
+    // name, about, instructions, archived (archive hides without deleting), icon and color (names the web app draws
+    // from its own list, project-icon.tsx; an unknown one draws the folder in the theme's colour; '' clears it).
     update: (id, body) => locked(id, async () => {
       const value = await record(id);
       if (!value) return refused(404, 'unknown-project');
-      if (!only(body, ['name', 'about', 'instructions', 'archived']) || !Object.keys(body).length
+      if (!only(body, ['name', 'about', 'instructions', 'archived', 'icon', 'color']) || !Object.keys(body).length
+          || ['icon', 'color'].some((k) => body[k] !== undefined && (typeof body[k] !== 'string' || !/^[a-z0-9-]{0,32}$/.test(body[k])))
           || (body.name !== undefined && (!text(body.name, MAX_NAME) || !body.name.trim())) || (body.about !== undefined && !text(body.about, MAX_ABOUT))
           || (body.instructions !== undefined && !text(body.instructions, MAX_INSTRUCTIONS)) || (body.archived !== undefined && typeof body.archived !== 'boolean'))
         return refused(400, 'request-refused');
       if (body.instructions !== undefined) await replace(path.join(folderOf(id), 'instructions.md'), body.instructions);
       const next = { ...value, ...(body.name !== undefined && { name: body.name.trim() }), ...(body.about !== undefined && { about: body.about }),
-        ...(body.archived !== undefined && { archived: body.archived }) };
+        ...(body.archived !== undefined && { archived: body.archived }), ...(body.icon !== undefined && { icon: body.icon || undefined }),
+        ...(body.color !== undefined && { color: body.color || undefined }) };
       await save(next);
       return { status: 200, project: await view(next) };
     }),

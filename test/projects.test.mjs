@@ -83,6 +83,15 @@ test('a linked folder is byte-identical after create, edit, add file, chat, relo
   await same('create');
   assert.equal((await call(instance, `/projects/${id}`, 'POST', { name: 'Site 2', about: 'x', instructions: 'Use spaces.' })).status, 200);
   await same('edit');
+  // Its icon and colour: names only, kept and listed; '' clears one; anything else is refused.
+  const picked = await call(instance, `/projects/${id}`, 'POST', { icon: 'rocket', color: 'violet' });
+  assert.deepEqual([picked.status, picked.body.project.icon, picked.body.project.color], [200, 'rocket', 'violet'], picked.text);
+  assert.deepEqual((await call(instance, '/projects')).body.projects.filter((p) => p.id === id).map((p) => [p.icon, p.color]), [['rocket', 'violet']]);
+  for (const bad of [{ icon: '<svg>' }, { color: 7 }, { icon: 'x'.repeat(33) }])
+    assert.equal((await call(instance, `/projects/${id}`, 'POST', bad)).status, 400, JSON.stringify(bad));
+  const cleared = (await call(instance, `/projects/${id}`, 'POST', { color: '' })).body.project;
+  assert.deepEqual([cleared.icon, 'color' in cleared], ['rocket', false]);
+  await same('icon and colour');
   assert.equal((await call(instance, `/projects/${id}/files`, 'POST', { name: 'brief.txt', data: b64('the brief') })).status, 201);
   assert.equal(await readFile(path.join(home(instance), id, 'files', 'brief.txt'), 'utf8'), 'the brief');
   await same('add file');
