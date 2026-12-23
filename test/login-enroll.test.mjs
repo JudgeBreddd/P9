@@ -38,3 +38,33 @@ test('O149: the login page fields and buttons fit a 390 px wide phone screen', {
   for (const [id, right] of Object.entries(edges.right)) assert.ok(right <= edges.width, `#${id} ends at ${right} px, past the ${edges.width} px screen`);
   assert.equal(edges.right.name, edges.right.enroll, 'the Device name box ends where the button under it ends');
 });
+
+// A phone set up before the tailnet sign-in has its passkey under the machine's own name. The page asks for the other
+// passkey only on a fresh tap (iOS may refuse a second sheet without one) and remembers it for the next sign-in.
+test('login asks for the older passkey on the next tap and remembers it', { timeout: 60000 }, async (t) => {
+  const server = await start(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(() => { navigator.credentials.get = async () => null; });
+  const asked = [];
+  await page.route('**/auth/login/options', async (route) => {
+    asked.push(route.request().postDataJSON());
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ options: { challenge: 'AAAA', rpId: 'x' }, legacyAvailable: true }) });
+  });
+  await page.goto(server.origin + '/login');
+  const tap = async (n) => {
+    await page.click('#login');
+    await page.waitForFunction((count) => document.getElementById('status').textContent.startsWith('Cancelled'), null, { timeout: 10000 });
+    assert.equal(asked.length, n, 'one passkey sheet per tap');
+  };
+  await tap(1);
+  assert.deepEqual(asked[0], {});
+  assert.match(await page.textContent('#status'), /older passkey/);
+  await tap(2);
+  assert.deepEqual(asked[1], { legacy: true });
+  await page.reload();
+  await page.evaluate(() => localStorage.setItem('p9-passkey-legacy', '1'));
+  await tap(3);
+  assert.deepEqual(asked[2], { legacy: true }, 'the passkey that worked last is asked for first');
+});

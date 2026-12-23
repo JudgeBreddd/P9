@@ -51,11 +51,17 @@ document.getElementById('login').onclick = async () => {
       allowCredentials: [] } }).catch(() => null);
     return { credential, legacyAvailable: !!start.body.legacyAvailable };
   };
-  let run = await attempt({});
+  // A phone set up before the tailnet sign-in has its passkey under this machine's own name. The page asks for the
+  // passkey that worked last, and for the other one only on a fresh tap: iOS may refuse a second sheet without one.
+  const legacy = localStorage.getItem('p9-passkey-legacy') === '1';
+  const run = await attempt(legacy ? { legacy: true } : {});
   if (run.error) return status(run.error);
-  if (!run.credential && run.legacyAvailable) run = await attempt({ legacy: true });
-  if (run.error) return status(run.error);
-  if (!run.credential) return status('Cancelled.');
+  if (!run.credential) {
+    if (!legacy && !run.legacyAvailable) return status('Cancelled.');
+    localStorage.setItem('p9-passkey-legacy', legacy ? '0' : '1');
+    return status(legacy ? 'Cancelled. Tap Log in again to use the newer passkey.'
+      : 'Cancelled. If this phone was set up before the update, tap Log in again to use its older passkey.');
+  }
   done(await post('/auth/login/verify', encode(run.credential)));
 };
 document.getElementById('enroll').onclick = async () => {

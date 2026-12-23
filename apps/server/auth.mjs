@@ -34,6 +34,7 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       challenge TEXT, user TEXT NOT NULL, created INTEGER NOT NULL, approved INTEGER);
     CREATE TABLE IF NOT EXISTS device_meta (device TEXT PRIMARY KEY, rp_id TEXT, via TEXT, updated INTEGER);
     CREATE TABLE IF NOT EXISTS audit (at INTEGER NOT NULL, event TEXT NOT NULL, device TEXT, detail TEXT);`);
+  // A session made before 0.1.6 has no login time; it counts from 12 h before its end.
   if (!db.prepare('PRAGMA table_info(sessions)').all().some((column) => column.name === 'created')) db.exec('ALTER TABLE sessions ADD COLUMN created INTEGER');
   const setMeta = (device, { rpId, via, updated }) => {
     db.prepare(`INSERT INTO device_meta (device, rp_id, via, updated) VALUES (?, ?, ?, ?)
@@ -95,7 +96,9 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
   }
   const legacyCounts = () => {
     if (!legacyRpID) return { total: 0, legacy: 0 };
-    const rows = db.prepare("SELECT d.id, m.rp_id FROM devices d LEFT JOIN device_meta m ON m.device = d.id WHERE d.state != 'revoked'").all();
+    // A device synced in under another machine's own name cannot sign in here, so it counts for neither kind.
+    const rows = db.prepare("SELECT d.id, m.rp_id FROM devices d LEFT JOIN device_meta m ON m.device = d.id WHERE d.state != 'revoked'").all()
+      .filter((r) => r.rp_id == null || r.rp_id === rpID || r.rp_id === legacyRpID);
     const legacy = rows.filter((r) => (r.rp_id ?? legacyRpID) === legacyRpID).length;
     return { total: rows.length, legacy };
   };
@@ -396,6 +399,7 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       db.prepare('DELETE FROM sessions WHERE expires < ?').run(now());
       return {
         devices: db.prepare('SELECT d.id, d.name, d.state, d.created, m.via FROM devices d LEFT JOIN device_meta m ON m.device = d.id ORDER BY d.created').all(),
+        // expires, so the window shows when a request lapses (expire() above uses the same sum).
         enrollments: db.prepare("SELECT id, name, code, state, created, COALESCE(approved, created) + ? AS expires FROM enrollments WHERE state IN ('pending', 'approved') ORDER BY created").all(APPROVAL_MS),
         audit: db.prepare('SELECT at, event, device, detail FROM audit ORDER BY rowid DESC LIMIT 50').all(),
       };

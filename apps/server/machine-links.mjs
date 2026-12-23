@@ -22,6 +22,12 @@ function equal(a, b) {
 }
 
 export function createMachineLinks({ db, machine, remote, auth = null, now = Date.now, fetch: customFetch = null }) {
+  // Plain-http peers (http://*.localhost) only when this daemon itself serves http, which only a test daemon does, so a
+  // real daemon never sends a link token or the device list to a local port.
+  const peerOriginOf = (input) => {
+    const origin = parsePeerOrigin(input);
+    return origin && (origin.startsWith('https:') || remote?.origin?.startsWith('http:')) ? origin : null;
+  };
   db.exec(`CREATE TABLE IF NOT EXISTS machine_links (
       machine_id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -198,7 +204,7 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
       if (typeof claimHash !== 'string' || !HEX64.test(claimHash)) return { status: 400, error: 'request-refused' };
       let cleanOrigin = null;
       if (origin !== null && origin !== undefined) {
-        cleanOrigin = parsePeerOrigin(origin);
+        cleanOrigin = peerOriginOf(origin);
         if (!cleanOrigin) return { status: 400, error: 'invalid-origin' };
         if (remote?.origin && cleanOrigin === remote.origin) return { status: 400, error: 'self-link' };
       }
@@ -289,7 +295,7 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
 
     // Desktop (Unix socket): initiate a link request to a peer machine's remote origin.
     async startRequest(originInput) {
-      const peerOrigin = parsePeerOrigin(originInput);
+      const peerOrigin = peerOriginOf(originInput);
       if (!peerOrigin) return { status: 400, error: 'invalid-origin' };
       if (remote?.origin && peerOrigin === remote.origin) return { status: 400, error: 'self-link' };
       for (const [k, v] of outboundPending) if (v.expires < now()) outboundPending.delete(k);
