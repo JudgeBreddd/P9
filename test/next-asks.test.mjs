@@ -196,3 +196,132 @@ test('/next card: Asks on shows Asks (0); switched off it shows only while an As
   assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('p9-next-workspace-card'))), ['asks'], 'the switch is kept');
   assert.deepEqual(errors, []);
 });
+
+// The chat list's quick actions: a row waiting on you jumps to its Ask, an idle row archives from hover, a row's PR number
+// opens that chat's PR view, and the row menu (a phone's long press) carries the same.
+test('/next rows: Go to the Ask scrolls to it, the PR number opens the PR view, Archive on hover, the row menu', { timeout: 90000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const now = Date.now();
+  const q = { id: Q1, chat: A, folder: '/w', question: 'Ship the migration tonight?', options: ['Yes', 'No'], at: new Date(now - 9e5).toISOString(), state: 'open' };
+  const HISTORY = [
+    { cursor: 1, conversation: A, type: 'user', at: now - 9e5, data: { text: 'Plan the migration' } },
+    { cursor: 2, conversation: A, type: 'ask', at: now - 9e5, data: q },
+    // Enough after the Ask that the chat, opened at its end, has the Ask out of sight.
+    ...Array.from({ length: 30 }, (_, i) => ({ cursor: 3 + i, conversation: A, type: 'update', at: now - 8e5 + i, data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Step ${i + 1} of the schema work is done and checked.\n\n` }, messageId: `m${i}` } })),
+  ];
+  const C = '33333333-3333-4333-8333-333333333333', W = '44444444-4444-4444-8444-444444444444';
+  // A is a front chat whose worker W also waits on an Ask: the front chat's open Asks list W's first, and the jump is to A's own.
+  const qw = { id: '55555555-5555-4555-8555-555555555555', chat: W, folder: '/w', question: 'Which table first?', options: ['Users', 'Orders'], at: new Date(now - 6e5).toISOString(), state: 'open' };
+  const LIST = [
+    { id: A, provider: 'claude', title: 'Deploy check', folder: '/w', project: 'p1', created: now - 9e5, used: now - 60000, state: 'idle', front: true },
+    { id: W, provider: 'claude', title: 'Schema worker', folder: '/w', project: 'p1', created: now - 9e5, used: now - 9e6 - 2, state: 'idle', parent: A },
+    { id: B, provider: 'codex', title: 'Release notes', folder: '/b', project: 'p1', created: now - 9e6, used: now - 9e6, state: 'idle' },
+    { id: C, provider: 'claude', title: 'Build run', folder: '/w', project: 'p1', created: now - 9e6, used: now - 9e6 - 1, state: 'turn', turnAt: now - 60000 },
+  ];
+  const open = async (viewport) => {
+    const page = await browser.newPage({ viewport, ...(viewport.width < 500 && { hasTouch: true, isMobile: true }) });
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(({ LIST, HISTORY, q, qw, B }) => {
+      window.__calls = [];
+      const ST = { root: '/b', branch: 'feat/x', isDefault: false, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/feat/x', upRemote: 'origin', upBranch: 'feat/x', ahead: 0, behind: 0, stamp: 's1', files: [] };
+      window.p9 = { chat: async (action, body) => {
+        window.__calls.push([action, body]);
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9', folder: '/w', github: { repo: 'o/r' } }] } };
+        if (action === 'asks') return { status: 200, body: { on: true, asks: [q, qw] } };
+        if (action === 'gitStatus') return body.id === B ? { status: 200, body: ST } : { status: 200, body: { error: 'not-a-repo' } };
+        if (action === 'gitPr') return { status: 200, body: { root: '/b', remote: 'origin', branch: 'feat/x', local: 'feat/x', head: 'abc1234', gh: 'ok', pr: { number: 7, url: 'https://github.com/o/r/pull/7', title: 'Add the thing', isDraft: false, checksWord: '2 passed', detail: { state: 'OPEN', checks: 'SUCCESS' } } } };
+        if (action === 'githubReference') return { status: 200, body: { repo: 'o/r', number: 7, title: 'Add the thing', kind: 'pull', state: 'OPEN', canMerge: false, head: 'a'.repeat(40), url: 'https://github.com/o/r/pull/7', comments: [], checks: [] } };
+        if (action === 'archiveChat' || action === 'cancel') return { status: 200, body: {} };
+        if (action === 'chatFolder') return { status: 200, body: body.id === B ? { folder: '/b', branch: 'feat/x', cursor: 40 } : { folder: '/w', branch: null, cursor: 40 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 40 } };
+        return new Promise(() => {});
+      } };
+    }, { LIST, HISTORY, q, qw, B });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    const row = name => page.locator('[data-slot="sidebar-thread"]', { has: page.locator('[data-slot="thread-title"]', { hasText: new RegExp(`^${name}$`) }) });
+    const shot = async name => { await page.waitForTimeout(300); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
+    const calls = action => page.evaluate(a => window.__calls.filter(c => c[0] === a).map(c => c[1]), action);
+    return { page, errors, row, shot, calls };
+  };
+
+  const { page, errors, row, shot, calls } = await open({ width: 1440, height: 900 });
+  await row('Release notes').waitFor({ timeout: 15000 });
+  // B first, so its folder (and PR) is read; its row then carries #7.
+  await row('Release notes').click();
+  const pr = row('Release notes').locator('[data-slot="thread-pr"]');
+  await pr.waitFor({ timeout: 5000 });
+  assert.equal(await pr.textContent(), '#7');
+
+  // A waits on you: its hover action is Go to the Ask, not Archive; it opens A at the Ask, not at the chat's end.
+  await row('Deploy check').hover();
+  assert.equal(await row('Deploy check').locator('[data-slot="thread-archive"]').count(), 0, 'no Archive on a row that waits on you');
+  const go = row('Deploy check').locator('[data-slot="thread-go-ask"]');
+  assert.equal(await go.getAttribute('aria-label'), 'Go to the Ask in Deploy check');
+  await shot('row-go-ask-hover');
+  await go.click();
+  const block = page.locator(`[data-ask-block="${Q1}"]`);
+  await block.waitFor({ timeout: 5000 });
+  await page.waitForFunction(id => { const e = document.querySelector(`[data-ask-block="${id}"]`); const r = e?.getBoundingClientRect(); return r && r.bottom > 0 && r.top < innerHeight; }, Q1, { timeout: 5000 });
+  const at = await block.evaluate(e => { let p = e.parentElement; while (p && !(p.scrollHeight > p.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(p).overflowY))) p = p.parentElement; return p && [p.scrollTop, p.clientHeight, p.scrollHeight]; });
+  assert.ok(at && at[0] + at[1] < at[2] - 40, 'scrolled up from the end: ' + JSON.stringify(at));
+  await shot('row-go-ask-landed');
+
+  // B's #7, clicked from A: B opens with its PR view.
+  await pr.click();
+  const view = page.locator('[data-slot="github-reference"]');
+  await view.waitFor({ timeout: 5000 });
+  assert.deepEqual((await calls('githubReference')).map(b => [b.id, b.number]), [[B, 7]]);
+  await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-thread-card"][data-active="true"]')?.textContent.includes('Release notes'));
+  await shot('row-pr-view');
+  await page.keyboard.press('Escape');
+  await view.waitFor({ state: 'detached' });
+
+  // The row menu: Go to the Ask on A, Open PR #7 on B (no Stop the turn: no turn runs there).
+  await row('Deploy check').hover();
+  await page.getByRole('button', { name: 'More for Deploy check' }).click();
+  const menu = page.locator('[data-slot="thread-menu"]');
+  await menu.waitFor();
+  assert.equal(await menu.locator('[data-slot="chat-go-ask"]').count(), 1);
+  assert.equal(await menu.locator('[data-slot="chat-open-pr"]').count(), 0, 'no PR on A');
+  await page.keyboard.press('Escape'); await menu.waitFor({ state: 'detached' });
+  await row('Release notes').hover();
+  await page.getByRole('button', { name: 'More for Release notes' }).click();
+  await menu.waitFor();
+  assert.equal(await menu.locator('[data-slot="chat-open-pr"]').innerText(), 'Open PR #7');
+  assert.equal(await menu.locator('[data-slot="chat-go-ask"]').count(), 0, 'B waits on nobody');
+  assert.equal(await menu.locator('[data-slot="chat-stop-turn"]').count(), 0);
+  await page.keyboard.press('Escape'); await menu.waitFor({ state: 'detached' });
+
+  // B is idle: Archive on hover archives it.
+  await row('Release notes').hover();
+  const archive = row('Release notes').locator('[data-slot="thread-archive"]');
+  assert.equal(await archive.getAttribute('aria-label'), 'Archive Release notes');
+  await shot('row-archive-hover-dark');
+  await archive.click();
+  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'archiveChat'));
+  assert.deepEqual((await calls('archiveChat')).map(({ op, ...b }) => b), [{ id: B, archived: true }]);
+  assert.deepEqual(errors, []);
+
+  // A phone: no hover actions; the row menu holds them.
+  const ph = await open({ width: 390, height: 844 });
+  await ph.page.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 15000 });
+  // Stop is offered once the daemon has confirmed the turn, as on a desktop row: the chat is opened first.
+  await ph.row('Build run').click();
+  await ph.page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  await ph.page.getByRole('button', { name: 'More for Build run' }).click();
+  await ph.page.locator('[data-slot="chat-stop-turn"]').click();
+  await ph.page.waitForFunction(() => window.__calls.some(c => c[0] === 'cancel'));
+  assert.deepEqual((await ph.calls('cancel')).map(b => b.id), [C]);
+  await ph.row('Deploy check').waitFor();
+  assert.equal(await ph.row('Deploy check').locator('[data-slot="thread-go-ask"]').isVisible(), false, 'hidden on a touch screen');
+  await ph.page.getByRole('button', { name: 'More for Deploy check' }).click();
+  const pm = ph.page.locator('[data-slot="thread-menu"]');
+  await pm.waitFor();
+  assert.equal(await pm.locator('[data-slot="chat-go-ask"]').innerText(), 'Go to the Ask');
+  await ph.shot('row-menu-phone');
+  await pm.locator('[data-slot="chat-go-ask"]').click();
+  await ph.page.waitForFunction(id => { const e = document.querySelector(`[data-ask-block="${id}"]`); const r = e?.getBoundingClientRect(); return r && r.bottom > 0 && r.top < innerHeight; }, Q1, { timeout: 5000 });
+  await ph.shot('row-go-ask-phone');
+  assert.deepEqual(ph.errors, []);
+});
