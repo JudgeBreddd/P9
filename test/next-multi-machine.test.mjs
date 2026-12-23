@@ -188,7 +188,7 @@ test('two real daemons: machine list persistence, version gate, hold switch, mer
     assert.equal(multi.getState().activeChatId, b1.conversation);
 
     // Project operations on a peer machine's project route to that machine even while another machine's chat is active.
-    const projB = await tB('createProject', { name: 'Rig Project', work: { kind: 'p9', folder: null } });
+    const projB = await tB('createProject', { name: 'Rig Project', work: { kind: 'p9' } });
     assert.equal(projB.status, 201, JSON.stringify(projB.body));
     const projBId = projB.body.project.id;
     await multi.reload();
