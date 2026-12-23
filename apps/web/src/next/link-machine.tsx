@@ -12,6 +12,7 @@ export type Tailnet = { suffix: string | null; machines?: Machine[]; error?: str
 export type Job = {
   phase: string; host: string; name?: string; error?: string; ago?: number; line?: string; turns?: number; where?: "here" | "there"; link?: string; command?: string
   need?: string[]; why?: string; tail?: string; server?: string; version?: string; by?: string; temporary?: boolean; knownHosts?: { file: string; line: number }
+  unlinked?: boolean; updating?: boolean
 }
 type Start = { ssh: string; password?: string; update?: true }
 
@@ -38,6 +39,7 @@ export const linkWhy = (job: Job) => {
     "ssh-key-needed": `${name} takes only an ssh key, and this machine has none for it`,
     "server-unreachable": `${name} does not answer over SSH`,
     "no-p9-there": `P9 found no P9 on ${name}, and can install it over SSH only on Linux`,
+    "address-failed": `P9 could not turn on the private https address of ${job.where === "here" ? "this machine" : name}. Press Try again in a moment.`,
     "install-failed": installWhy(name, { phase: "failed", error: job.why, tail: job.tail, need: job.need, server: job.server }),
     "already-there": installWhy(name, { phase: "already-there" }),
     "update-failed": `Updating P9 on ${name} stopped${job.why ? ` (${job.why})` : ""}. Update it there, then press Try again.`,
@@ -58,7 +60,7 @@ export function useSshLink(ended: (job: Job, mine: boolean) => void) {
   React.useEffect(() => {
     void ask({ ssh: null }).then((r) => {
       const now = r?.status === 200 ? r.body as Job : null
-      if (now?.host && (running(now) || now.phase !== "done" && (now.ago ?? 0) < RECENT_MS)) setJob((have) => have ?? now)
+      if (now?.host && (running(now) || !["done", "cancelled"].includes(now.phase) && (now.ago ?? 0) < RECENT_MS)) setJob((have) => have ?? now)
     })
   }, [])
   const going = running(job)
@@ -70,7 +72,7 @@ export function useSshLink(ended: (job: Job, mine: boolean) => void) {
       if (dead || r?.status !== 200) return
       // P9 started again meanwhile and knows of no job.
       const now: Job = r.body.host ? r.body : { ...job, phase: "failed", error: "stopped" }
-      setJob(now)
+      setJob(now.phase === "cancelled" ? null : now)
       if (running(now)) return
       dead = true
       const was = mine.current
@@ -81,6 +83,8 @@ export function useSshLink(ended: (job: Job, mine: boolean) => void) {
   }, [going]) // eslint-disable-line react-hooks/exhaustive-deps
   return {
     job, clear: () => setJob(null),
+    // The next read says it stopped; one that got further meanwhile goes on.
+    cancel: () => ask({ ssh: null, cancel: true }),
     // 'none': the P9 here is older and has no such link. 'refused': the name or the password can't be one.
     start: async (body: Start): Promise<"started" | "none" | "refused" | "no-answer"> => {
       const r = await ask(body)
@@ -119,8 +123,9 @@ export function MachineList({ tailnet, linked, busy, where, pick, again }: {
 }
 
 // How far the link is, and what it needs. start: again with these; code: ask with the 6-digit code instead, when that can work.
-export function LinkProgress({ job, where, start, code, dismiss }: { job: Job; where: string; start: (body: Start) => void; code?: () => void; dismiss: () => void }) {
+export function LinkProgress({ job, where, start, code, cancel, dismiss }: { job: Job; where: string; start: (body: Start) => void; code?: () => void; cancel: () => Promise<unknown>; dismiss: () => void }) {
   const user = React.useRef<HTMLInputElement>(null), password = React.useRef<HTMLInputElement>(null)
+  const [stopping, setStopping] = React.useState(false)
   const name = nameOf(job), again = () => start({ ssh: job.host })
   const byCode = code && <Button type="button" size="sm" variant="outline" onClick={code}>Use a code instead</Button>
   const close = <Button type="button" size="sm" variant="ghost" onClick={dismiss}>Dismiss</Button>
@@ -141,6 +146,7 @@ export function LinkProgress({ job, where, start, code, dismiss }: { job: Job; w
           {job.phase === "installing" && job.line && <span className="truncate font-mono text-muted-foreground">{job.line}</span>}
         </span>
         {job.phase === "done" && close}
+        {(job.phase === "connecting" || job.phase === "updating") && <Button type="button" size="sm" variant="ghost" disabled={stopping} onClick={() => { setStopping(true); void cancel().then((r) => { if ((r as { status?: number } | null)?.status !== 202) setStopping(false) }) }}>{stopping ? "Stopping…" : job.phase === "updating" ? "Stop waiting" : "Cancel"}</Button>}
       </div>
     )
   }
@@ -178,7 +184,7 @@ export function LinkProgress({ job, where, start, code, dismiss }: { job: Job; w
   }
   return (
     <div data-slot="machine-link-failed" data-error={job.error} role="alert" className={card}>
-      <p className="text-destructive">{job.error === "stopped" ? `P9 started again before ${name} was linked.` : linkWhy(job).replace(/[.]?$/, ".")}</p>
+      <p className="text-destructive">{job.error === "stopped" ? `P9 started again before ${name} was linked.` : linkWhy(job).replace(/[.]?$/, ".")}{job.unlinked && ` The link ${name} had with this machine was ended first, so they are not linked now.`}</p>
       {job.tail && <pre className="max-h-32 overflow-auto font-mono whitespace-pre-wrap text-muted-foreground">{job.tail}</pre>}
       <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={again}>Try again</Button>{codeCan(job) && byCode}{close}</div>
     </div>

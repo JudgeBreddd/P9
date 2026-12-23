@@ -17,6 +17,8 @@ async function withCredentials(state, send) {
   known.set(state, credentials);
   return send(credentials);
 }
+// A forward to another machine closed: its folder is gone, and the next one may be in a new folder.
+export const forgetCredentials = (state) => { known.delete(state); };
 
 // timeout: 2 s on this machine; a remote's check passes more (a busy slow link answers later, and is not down).
 export const health = (state, timeout = 2000) => withCredentials(state, (credentials) => new Promise((resolve, reject) => {

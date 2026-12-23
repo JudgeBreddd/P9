@@ -12,7 +12,7 @@ import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
-import { health, RESTART_UNIT, RESTART_GRACE } from '../server/daemon-client.mjs';
+import { health, forgetCredentials, RESTART_UNIT, RESTART_GRACE } from '../server/daemon-client.mjs';
 // The admin password's shape (row I2): one line, at most 1024 characters. Also remote-install.mjs's.
 export const PASSWORD = (value) => typeof value === 'string' && value.length > 0 && value.length <= 1024 && !/[\0\r\n]/.test(value);
 
@@ -118,13 +118,16 @@ export const askpassCmd = (exec, script, sock) => { const p = (s) => '"' + Strin
 // here. At start, those older than an hour go: a login is killed after 5 minutes and removes its own, so another P9's
 // login in progress is never one of them (a tunnel's helper is used only at its login). Only this user's own folder is
 // swept; the control sockets beside them are left. A file that will not go (busy on Windows) is skipped.
+// A link job's folder, link-<pid>-<id>, holds the other machine's credentials: it goes once that process is gone, whatever its age.
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code !== 'ESRCH'; } };
 export async function sweepAsks(dir = CONTROL_DIR, now = Date.now()) {
   if (!WINDOWS) { const folder = await lstat(dir).catch(() => null); if (!folder?.isDirectory() || folder.uid !== process.getuid()) return []; }
-  const names = (await readdir(dir).catch(() => [])).filter((n) => /^ask-[0-9a-f]+(\.(cmd|js|sock|log))?$/.test(n)), gone = [];
+  const names = (await readdir(dir).catch(() => [])).filter((n) => /^(ask-[0-9a-f]+(\.(cmd|js|sock|log))?|link-\d+-[0-9a-f]+)$/.test(n)), gone = [];
   for (const name of names) {
     const file = path.join(dir, name), st = await lstat(file).catch(() => null);
-    if (!st || st.isDirectory() || now - st.mtimeMs <= 3600_000) continue;
-    try { await rm(file, { force: true }); gone.push(name); } catch (error) { console.error('p9: ' + name + ' was not removed:', error.code ?? error.message); }
+    const job = /^link-(\d+)-/.exec(name);
+    if (!st || (job ? !st.isDirectory() || alive(Number(job[1])) : st.isDirectory() || now - st.mtimeMs <= 3600_000)) continue;
+    try { await rm(file, { force: true, recursive: !!job }); gone.push(name); } catch (error) { console.error('p9: ' + name + ' was not removed:', error.code ?? error.message); }
   }
   return gone;
 }
@@ -377,9 +380,10 @@ async function connectOnce({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIM
   child.stdin.on('error', () => {});
   let closed = false, exited = false, ready = false;
   const ended = new AbortController();
-  const close = async () => { closed = true; if (!exited) child.kill(); unrelay(); await cancel(); await rm(state, { recursive: true, force: true }); };
+  const remove = () => { forgetCredentials(state); return rm(state, { recursive: true, force: true }); };
+  const close = async () => { closed = true; if (!exited) child.kill(); unrelay(); await cancel(); await remove(); };
   // Before ready, the loop below sees exited and closes (awaited); only a drop removes the folder here.
-  child.on('exit', () => { exited = true; ended.abort(); unrelay(); if (!closed && ready) { closed = true; rm(state, { recursive: true, force: true }).catch(() => {}); onDrop(); } });
+  child.on('exit', () => { exited = true; ended.abort(); unrelay(); if (!closed && ready) { closed = true; remove().catch(() => {}); onDrop(); } });
   // Ready when the server daemon answers /health through the forward; 15 s, the same wait the installer gives a fresh daemon
   // (a deadline: a check can take up to 10 s).
   for (const end = Date.now() + 15000; Date.now() < end;) {

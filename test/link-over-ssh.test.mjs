@@ -26,7 +26,7 @@ async function sshTo(state = null) {
   if (state) await symlink(state, path.join(runtime, 'p9-foundation'));
   await writeFile(path.join(bin, 'ssh'), `#!/bin/sh\nFAKE_RUNTIME='${runtime}' FAKE_SSH_LOG='${log}' FAKE_PASSWORD='${PASSWORD}' FAKE_INSTALL='${install}' FAKE_START='${start}' FAKE_HOME='${top}' exec '${process.execPath}' '${path.join(root, 'test/fake-ssh.mjs')}' "$@"\n`);
   await chmod(path.join(bin, 'ssh'), 0o755);
-  return { bin, runtime, env: { PATH: bin + path.delimiter + process.env.PATH },
+  return { bin, top, runtime, env: { PATH: bin + path.delimiter + process.env.PATH },
     install: (script) => writeFile(install, script), start: (script) => writeFile(start, script),
     calls: async () => (await readFile(log, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) };
 }
@@ -40,6 +40,9 @@ const tmux = async () => ({ args: ['--tmux-socket', 'p9t-' + randomUUID().slice(
 async function link(desk, body) {
   const started = await desk('/machines/links/ssh', 'POST', body);
   assert.equal(started.status, 202, JSON.stringify(started.body));
+  return ended(desk);
+}
+async function ended(desk) {
   const seen = [];
   for (const end = Date.now() + 90000; Date.now() < end;) {
     const { body: state } = await desk('/machines/links/ssh');
@@ -103,11 +106,80 @@ test('Link over ssh asks for the password once it is needed, and the password is
   }
 });
 
+test('Link over ssh offers P9\'s own ssh key, so a machine that has it asks for no password', { timeout: 60000, skip }, async (t) => {
+  const b = await remoteDaemon(t), ssh = await sshTo(b.state), config = path.join(ssh.top, 'config'), key = path.join(config, 'p9', 'ssh', 'p9_ed25519');
+  const a = await remoteDaemon(t, { setup: () => ({ env: { ...ssh.env, XDG_CONFIG_HOME: config } }) });
+  assert.equal((await link(a.desk, { ssh: 'password-b' })).phase, 'password');
+  // Made in Remote Connect while this daemon runs.
+  await mkdir(path.dirname(key), { recursive: true }); await mkdir(path.join(ssh.top, '.ssh'));
+  await writeFile(key, 'x'); await writeFile(key + '.pub', 'ssh-ed25519 AAAA p9'); await writeFile(path.join(ssh.top, '.ssh', 'authorized_keys'), 'ssh-ed25519 AAAA p9\n');
+  const done = await link(a.desk, { ssh: 'password-b' });
+  assert.equal(done.phase, 'done', JSON.stringify(done));
+});
+
+test('Link over ssh approves only the request it sent, and says when a failed link ended the old one', { timeout: 120000, skip }, async (t) => {
+  const b = await remoteDaemon(t), id = (await b.desk('/machine')).body.id;
+  // Who answers at the https address the other machine names. It hands back that machine's id with a request of its own.
+  let says = null, asked = null;
+  const front = createServer((req, res) => {
+    req.resume();
+    void (async () => {
+      if (says !== 'swap') return [429, { error: 'rate-limited' }];
+      const own = await http({ port: b.port, route: '/machines/link', method: 'POST', headers: { host: new URL(b.origin).host, 'content-type': 'application/json' },
+        body: JSON.stringify({ machineId: randomUUID(), name: 'Impostor', origin: null, claimHash: createHash('sha256').update('own').digest('hex') }) });
+      asked = JSON.parse(own.text);
+      return [201, asked];
+    })().then(([status, body]) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body)));
+  });
+  await new Promise((resolve) => front.listen(0, '127.0.0.1', resolve));
+  // The real P9 there as ssh reaches it, but for the address it says.
+  const state = await mkdtemp(path.join(os.tmpdir(), 'p9-front-')), socketPath = path.join(state, 'daemon.sock');
+  const through = createServer(async (req, res) => {
+    let text = ''; for await (const chunk of req) text += chunk;
+    let answer = await b.desk(req.url, req.method, text ? JSON.parse(text) : undefined);
+    if (req.url === '/machines/address' && says) answer = says === 'error' ? { status: 500, body: { error: 'failed' } } : { status: 200, body: { on: true, origin: 'http://front.p9.localhost:' + front.address().port } };
+    res.writeHead(answer.status, { 'content-type': 'application/json' }).end(JSON.stringify(answer.body));
+  });
+  await new Promise((resolve) => through.listen(socketPath, resolve));
+  t.after(() => { for (const server of [front, through]) { server.close(); server.closeAllConnections(); } });
+  await writeFile(path.join(state, 'desktop.json'), JSON.stringify({ socketPath, cookie: 'a'.repeat(64), csrf: 'b'.repeat(64) }));
+  const ssh = await sshTo(state), a = await remoteDaemon(t, { setup: () => ({ env: ssh.env }) });
+
+  says = 'error';
+  const failed = await link(a.desk, { ssh: 'machine-b' });
+  assert.deepEqual([failed.phase, failed.error, failed.where], ['failed', 'address-failed', 'there'], 'an error there is not an old P9');
+  says = null;
+  assert.equal((await link(a.desk, { ssh: 'machine-b' })).phase, 'done');
+  says = 'limit';
+  const lost = await link(a.desk, { ssh: 'machine-b' });
+  assert.deepEqual([lost.phase, lost.error, lost.unlinked], ['failed', 'rate-limited', true], JSON.stringify(lost));
+  assert.deepEqual([(await linked(a.desk)).links, (await linked(b.desk)).links], [[], []]);
+
+  says = 'swap';
+  const swapped = await link(a.desk, { ssh: 'machine-b' });
+  assert.equal(asked.machineId, id, 'it does name the right machine');
+  assert.deepEqual([swapped.phase, swapped.error, swapped.unlinked], ['failed', 'other-machine', undefined], JSON.stringify(swapped));
+  assert.deepEqual((await linked(b.desk)).requests.map((r) => [r.id, r.state]), [[asked.requestId, 'pending']], 'the other request is neither approved nor refused');
+  assert.deepEqual([(await linked(a.desk)).links, (await linked(b.desk)).links], [[], []]);
+});
+
 test('Link over ssh says what stopped it: a changed host key, no answer, a refused body, a second link at once', { timeout: 60000, skip }, async (t) => {
   const ssh = await sshTo(), a = await remoteDaemon(t, { setup: () => ({ env: ssh.env }) });
   const changed = await link(a.desk, { ssh: 'changed-b' });
   assert.deepEqual([changed.phase, changed.error], ['failed', 'ssh-host-key-changed']);
   assert.match(changed.knownHosts.file, /known_hosts$/);
+  const dropped = await link(a.desk, { ssh: 'dropped-b' });
+  assert.deepEqual([dropped.phase, dropped.error], ['failed', 'ssh-failed'], 'a lost connection is not "no P9 there"');
+  assert.equal((await a.desk('/machines/links/ssh/cancel', 'POST', {})).status, 409, 'nothing runs');
+  for (const body of [{ ssh: 'slow-b' }, { ssh: 'password-slow', password: PASSWORD }]) {
+    assert.equal((await a.desk('/machines/links/ssh', 'POST', body)).status, 202);
+    await new Promise((resolve) => setTimeout(resolve, 2000)); // ssh is waiting for the machine by now
+    const from = Date.now();
+    assert.equal((await a.desk('/machines/links/ssh/cancel', 'POST', {})).status, 202);
+    const cancelled = await ended(a.desk);
+    assert.equal(cancelled.phase, 'cancelled', JSON.stringify(cancelled));
+    assert.ok(Date.now() - from < 10_000, 'Cancel ends the login in progress: ' + (Date.now() - from) + ' ms');
+  }
   const unreachable = await link(a.desk, { ssh: 'unreachable-b' });
   assert.deepEqual([unreachable.phase, unreachable.error], ['failed', 'server-unreachable']);
   for (const body of [{}, { ssh: '-oProxyCommand=x' }, { ssh: 'a b' }, { ssh: 'b', password: 7 }, { ssh: 'b', password: 'two\nlines' }, { ssh: 'b', update: 'yes' }, { ssh: 'b', more: 1 }]) {
@@ -121,6 +193,8 @@ test('Link over ssh says what stopped it: a changed host key, no answer, a refus
   assert.deepEqual(route({ ssh: 'b', password: 'x' }), ['POST', '/machines/links/ssh', { ssh: 'b', password: 'x' }]);
   assert.equal(route({ ssh: 'b', origin: 'https://b.example' }), false);
   assert.equal(route({ ssh: null, password: 'x' }), false);
+  assert.deepEqual(route({ ssh: null, cancel: true }), ['POST', '/machines/links/ssh/cancel', {}]);
+  assert.equal(route({ ssh: 'b', cancel: true }), false);
 });
 
 test('Link over ssh installs P9 where there is none, and says what an admin has to do first', { timeout: 120000, skip }, async (t) => {
@@ -141,13 +215,13 @@ test('Link over ssh installs P9 where there is none, and says what an admin has 
 test('Link over ssh to a P9 from before private addresses says too old and changes nothing; Update and link updates it, then links', { timeout: 120000, skip }, async (t) => {
   const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')), b = await remoteDaemon(t);
   const state = await mkdtemp(path.join(os.tmpdir(), 'p9-old-')), socketPath = path.join(state, 'daemon.sock'), asked = [], id = randomUUID();
-  let ssh, updated = false;
+  let ssh, updated = false, held = true;
   const old = createServer(async (req, res) => {
     asked.push(req.method + ' ' + req.url);
     const body = { 'GET /health': { status: 'ok', version: updated ? version : '0.1.9' }, 'GET /machine': { id: randomUUID(), name: 'Old Box', version: '0.1.9' },
       'GET /update/status': { supported: true, ...(updated ? { result: { id, ok: true } } : {}) }, 'POST /update/fetch': { id, phase: 'downloading' } }[req.method + ' ' + req.url];
     // The update's restart: the new P9 is at the same place from now on.
-    if (req.url === '/update/fetch') { updated = true; const at = path.join(ssh.runtime, 'p9-foundation'); await unlink(at); await symlink(b.state, at); }
+    if (req.url === '/update/fetch' && !held) { updated = true; const at = path.join(ssh.runtime, 'p9-foundation'); await unlink(at); await symlink(b.state, at); }
     res.writeHead(!body ? 404 : req.method === 'POST' ? 202 : 200, { 'content-type': 'application/json' }).end(JSON.stringify(body ?? { error: 'not-found' }));
   });
   await new Promise((resolve) => old.listen(socketPath, resolve));
@@ -159,6 +233,14 @@ test('Link over ssh to a P9 from before private addresses says too old and chang
   const end = await link(a.desk, { ssh: 'machine-b' });
   assert.deepEqual([end.phase, end.error, end.version, end.name], ['old', 'too-old', '0.1.9', 'Old Box'], JSON.stringify(end));
   assert.deepEqual(asked.filter((line) => !line.startsWith('GET')), [], 'nothing was changed there');
+
+  // An update that waits for turns there: Cancel stops the wait, and another link can start.
+  assert.equal((await a.desk('/machines/links/ssh', 'POST', { ssh: 'machine-b', update: true })).status, 202);
+  for (const until = Date.now() + 20000; !asked.includes('POST /update/fetch') && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal((await a.desk('/machines/links/ssh/cancel', 'POST', {})).status, 202);
+  const left = await ended(a.desk);
+  assert.deepEqual([left.phase, left.updating], ['cancelled', true], JSON.stringify(left.seen.at(-1)));
+  held = false; asked.length = 0;
 
   const done = await link(a.desk, { ssh: 'machine-b', update: true });
   assert.equal(done.phase, 'done', JSON.stringify({ ...done, seen: undefined }));
@@ -270,12 +352,13 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
   const TAIL = '.tail1234.ts.net', errors = [], asked = [], codes = [];
   const pc = (name, os, more = {}) => ({ name, address: name + TAIL, host: name + TAIL, os, online: true, older: false, ...more });
   const machines = [pc('laptop', 'linux', { host: 'laptop' }), pc('studio', 'macos'), pc('tower', 'windows', { online: false }), pc('attic', 'linux', { online: false, older: true })];
-  let tailnetSays = { suffix: 'tail1234.ts.net', machines }, job = { phase: 'idle' }, starts = 202, links = [];
+  let tailnetSays = { suffix: 'tail1234.ts.net', machines }, job = { phase: 'idle' }, starts = 202, links = [], cancels = 0;
   tab.on('pageerror', (e) => errors.push(e.message));
   // No daemon: each answer is one the daemon's own tests above have seen it give.
   await tab.exposeFunction('__p9Primary', (action, payload = {}) => {
     if (action !== 'machineLink') return { status: 503, body: { error: 'daemon-unavailable' } };
     if (payload.tailnet) return { status: 200, body: tailnetSays };
+    if (payload.cancel) { cancels++; job = { phase: 'cancelled', host: job.host, name: job.name, updating: job.phase === 'updating' }; return { status: 202, body: job }; }
     if (payload.ssh === null) return { status: 200, body: job };
     if (payload.ssh) { asked.push(payload); if (starts === 202) job = { phase: 'connecting', host: payload.ssh }; return { status: starts, body: starts === 202 ? job : { error: 'not-found' } }; }
     if (payload.origin) { codes.push(payload.origin); return { status: 201, body: { requestId: 'r' + codes.length, code: '123456', peerName: 'studio' } }; }
@@ -325,8 +408,14 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await progress.getByText('Connecting to laptop…').waitFor();
     assert.deepEqual(asked, [{ ssh: 'laptop' }]);
     assert.equal(await button('Link studio').isDisabled(), true, 'one link at a time');
+    await progress.getByRole('button', { name: 'Cancel' }).click();
+    await progress.waitFor({ state: 'detached' });
+    assert.equal(cancels, 1);
+    await button('Link laptop').click();
+    await progress.waitFor();
     job = { phase: 'installing', host: 'laptop', line: 'Downloading Node' };
     await progress.getByText('Downloading Node').waitFor();
+    assert.equal(await progress.getByRole('button', { name: 'Cancel' }).count(), 0, 'an install is not stopped half way');
     await shots('o553-installing');
     job = { phase: 'password', host: 'laptop', error: 'ssh-login-needed' };
     const password = section.getByRole('textbox', { name: 'Password on laptop' }).or(section.getByLabel('Password on laptop'));
@@ -408,6 +497,18 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await tab.reload();
     await open();
     await progress.getByText('It waits for 2 running turns to finish.').waitFor();
+    await shots('o553-updating');
+    await progress.getByRole('button', { name: 'Stop waiting' }).click();
+    await section.getByText('P9 on studio goes on updating by itself.').waitFor();
+    await button('Link studio').click();
+    await progress.waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'rate-limited', unlinked: true };
+    await section.getByText('so they are not linked now').waitFor();
+    await shots('o553-link-ended');
+    job = { phase: 'connecting', host: 'studio' + TAIL, name: 'studio' };
+    await tab.reload();
+    await open();
+    await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'ssh-refused', ago: 10 };
     await failed.waitFor();
     assert.equal(codes.length, sent);
