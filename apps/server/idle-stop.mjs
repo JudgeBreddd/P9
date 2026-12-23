@@ -77,12 +77,11 @@ export function idleStop({ chat, db, now = Date.now(), only, oldest, list, job =
   const ids = chat.idleLive();
   if (!ids.length) return [];
   // Never: only an archived chat can stop, so with none running there is no list to read.
-  if (!minutes && !oldest) { let any = true; try { const one = db.prepare('SELECT 1 FROM conversations WHERE id = ? AND archived = 1'); any = ids.some((id) => chat.kept?.(id) || one.get(id)); } catch { /* no table: read the list */ } if (!any) return []; }
+  if (!minutes && !oldest) { let any = true; try { const one = db.prepare('SELECT 1 FROM conversations WHERE id = ? AND archived = 1'); any = ids.some((id) => one.get(id)); } catch { /* no table: read the list */ } if (!any) return []; }
   const before = oldest ? now - RECENT : minutes ? now - minutes * 60_000 : -Infinity, all = list ?? chat.list(undefined, chat.liveFamily?.()), idle = new Set(ids);
-  // A chat an update kept runs the old version's agent: it counts as unused, so it stops at its first idle point and its
-  // next prompt resumes it on this version (one whose agent held a goal starts again with it at once: chat.mjs comeBack). A background task it still has open keeps it out of idleLive, as for any chat
-  // (its marks come across the update, chat.mjs detach), so it stops once that work ends.
-  const old = (c) => c.archived || chat.kept?.(c.id) || c.used <= before;
+  // A chat an update kept (chat.mjs reattach) is idle-stopped like any other: an update leaves it as it was.
+  // ponytail: its agent stays on the old version until it stops by these rules, a Stop, or memory.
+  const old = (c) => c.archived || c.used <= before;
   const byId = new Map(all.map((c) => [c.id, c]));
   const root = (c) => { for (let n = 0; c.parent && !c.archived && byId.has(c.parent) && n < 8; n += 1) c = byId.get(c.parent); return c.id; };
   let scheduled = new Set();
@@ -102,8 +101,8 @@ export function idleStop({ chat, db, now = Date.now(), only, oldest, list, job =
     const c = byId.get(id);
     if (!c || (picked && !picked.has(root(c))) || held.has(c.id) || !quiet(c)) continue;
     // Each stop uses up one of oldest's places; a chat that cannot stop never blocks the rest.
-    // Why, for the screens' notice: memory, or the idle minutes; an archived or kept chat is done with, so it says nothing.
-    const by = oldest ? { by: 'memory' } : c.archived || chat.kept?.(c.id) ? undefined : { by: 'idle', minutes };
+    // Why, for the screens' notice: memory, or the idle minutes; an archived chat is done with, so it says nothing.
+    const by = oldest ? { by: 'memory' } : c.archived ? undefined : { by: 'idle', minutes };
     try { if (chat.stopIdle(c.id, by)) { done.push(c.id); left -= 1; } } catch { /* this chat waits for the next check; the others still stop */ }
   }
   return done;

@@ -92,7 +92,7 @@ async function gone({ pid, unit }, ms = 10_000, why = '') {
   assert.ok(await until(() => !active(unit), 5000), `the chat's scope is still active ${why}`);
 }
 
-check('an update keeps the agent: same process, goal kept, its sleeper kept; at its first idle point it stops and starts again on this version with its goal; Stop then ends it all', async (t) => {
+check('an update keeps the agent as it was: same process, goal kept, its sleeper kept; no stop at its first idle point; a new turn runs in the same scope; Stop then ends it all', async (t) => {
   const first = await start(t);
   const c = await busy(first);
   grant(c.unit, 120_000);
@@ -103,23 +103,18 @@ check('an update keeps the agent: same process, goal kept, its sleeper kept; at 
   // The same agent process answers: the goal is only in its memory (a resumed new process would say "none").
   const goal = await say(second, c.id, '/goal', 'goal:');
   assert.equal(goal.said, 'goal: ship the holder');
-  // A kept agent runs the old version: it stops at its first idle point (idle-stop.mjs), with everything it started.
-  await gone(c, 10_000, "at the kept chat's first idle point");
-  revoke(c.unit);
-  // The stop dropped the goal its agent held: P9 starts this version's agent with it at once (chat.mjs comeBack).
-  const back = await events(second, (e) => e.conversation === c.id && e.type === 'user' && e.data.text === '/goal ship the holder', goal.cursor);
-  const sent = await events(second, text(c.id, 'goal sent'), back.cursor);
-  await events(second, (e) => e.conversation === c.id && e.type === 'turn-end', back.cursor); // back: its turn end can come in the same poll as the reply
-  assert.equal((await say(second, c.id, '/goal', 'goal:', sent.cursor)).said, 'goal: ship the holder', 'the new agent does not have the goal');
-  // That agent runs in a new scope. after: the first P9's 'detach:' reply is still in the log.
-  const pid2 = Number((await say(second, c.id, 'detach', 'detach:', sent.cursor)).said.slice(7));
-  const unit2 = scopeOf(pid2);
-  assert.ok(unit2 && unit2 !== c.unit && active(unit2), 'the new turn runs in a new scope');
+  revoke(c.unit); // what the swap does when it is done
+  // A kept chat follows the usual idle rules (idle-stop.mjs): used just now, so the idle check leaves it running.
+  assert.equal((await json(call(second, '/idle-stop', 'POST', { minutes: 61 }))).body.stopped, 0, 'the kept chat was stopped at its first idle point');
+  assert.ok(alive(c.pid) && active(c.unit), 'the kept agent or its sleeper ended at its first idle point');
+  const pid2 = Number((await say(second, c.id, 'detach', 'detach:', goal.cursor)).said.slice(7));
+  assert.equal(scopeOf(pid2), c.unit, 'the new turn runs in the kept scope');
   assert.equal((await json(call(second, `/chat/${c.id}/stop`, 'POST'))).body.result, 'stopped');
-  await gone({ pid: pid2, unit: unit2 }, 5000, 'after Stop');
+  await gone(c, 5000, 'after Stop');
+  await gone({ pid: pid2, unit: c.unit }, 5000, 'after Stop');
 });
 
-check('an update in the middle of a turn: the turn finishes on the new P9, and at its end the chat starts again on this version with its goal', async (t) => {
+check('an update in the middle of a turn: the turn finishes on the new P9, and the same agent goes on with its goal', async (t) => {
   const first = await start(t);
   const c = await busy(first);
   const folder = (await say(first, c.id, 'cwd', 'cwd:')).said.replace(/^cwd:(new|resume):/, '');
@@ -133,14 +128,13 @@ check('an update in the middle of a turn: the turn finishes on the new P9, and a
   const mark = (await json(call(second, '/chat/events?after=0'))).body.cursor;
   writeFileSync(path.join(folder, 'late-go'), ''); // the turn ends only now, on the new P9
   await events(second, text(c.id, 'late reply'), mark);
-  await events(second, (e) => e.conversation === c.id && e.type === 'turn-end', mark);
-  await gone(c, 10_000, "at the kept chat's turn end");
+  const end = await events(second, (e) => e.conversation === c.id && e.type === 'turn-end', mark);
   revoke(c.unit);
-  const back = await events(second, (e) => e.conversation === c.id && e.type === 'user' && e.data.text === '/goal ship the holder', mark);
-  await events(second, text(c.id, 'goal sent'), back.cursor);
-  await events(second, (e) => e.conversation === c.id && e.type === 'turn-end', back.cursor);
-  assert.equal((await say(second, c.id, '/goal', 'goal:', back.cursor)).said, 'goal: ship the holder', 'the chat came back without its goal');
+  assert.equal((await json(call(second, '/idle-stop', 'POST', { minutes: 61 }))).body.stopped, 0, 'the kept chat was stopped at its turn end');
+  assert.ok(alive(c.pid) && active(c.unit), 'the kept agent or its sleeper ended at its turn end');
+  assert.equal((await say(second, c.id, '/goal', 'goal:', end.cursor)).said, 'goal: ship the holder', 'the same agent lost its goal');
   assert.equal((await json(call(second, `/chat/${c.id}/stop`, 'POST'))).body.result, 'stopped');
+  await gone(c, 5000, 'after Stop');
 });
 
 check('an update in the middle of an approval: the new P9 asks it again and the turn finishes with the answer', async (t) => {

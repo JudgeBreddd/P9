@@ -35,8 +35,8 @@ proven by `/goal`, which the stand-in keeps only in memory.
 
 | Way P9 goes down | Expected |
 |---|---|
-| Update (pass written, P9 restarts) | agent, goal and sleeper kept; a new turn runs in the same scope; Stop then ends it all |
-| Update in the middle of a turn | the turn finishes on the new P9; at its end the chat starts again on this version with its goal |
+| Update (pass written, P9 restarts) | agent, goal and sleeper kept, with no stop at its first idle point; a new turn runs in the same scope; Stop then ends it all |
+| Update in the middle of a turn | the turn finishes on the new P9; the same agent goes on with its goal |
 | Update during an open approval | the new P9 asks again; the turn ends with the answer, its last reply before its end |
 | Update with a shared (pooled) agent | both chats kept and answering |
 | Plain restart, no pass | agent and sleeper stopped |

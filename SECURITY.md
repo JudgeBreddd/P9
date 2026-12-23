@@ -1037,6 +1037,9 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   sprint cut and not started again is named to the chat at the top of that sprint, `[p9] P9
   restarted. Interrupted mid-turn and not started again: <titles>.`, which starts that one chat;
   not when that chat's own first message may not have arrived (its Start sends it again).
+  A chat whose agent an update kept running goes on as it was, goal and all, and shows no resume
+  line: it stops only by the usual rules (Stop, the idle minutes, memory), and until then its agent
+  runs the version it started on.
 - **Stopping a parent.** Stop or close on a chat also stops every chat it started, directly or
   through a worker.
 - **Who may start one.** `open_chat` asks you in the parent chat first, naming the agent, the mode

@@ -157,26 +157,26 @@ test('archives in one turn share one idle-stop pass, and that pass stops only th
   assert.deepEqual(stopped.sort(), ['a', 'b', 'd']);
 });
 
-test('a chat an update kept stops at its first idle point, before the set minutes and at Never, so its next prompt runs on the new version', async () => {
+test('a chat used just now is not stopped at its first idle point nor at Never, and is stopped once older than the minutes', async () => {
   const { idleStop } = await import(path.join(root, 'apps/server/idle-stop.mjs'));
   const now = Date.now();
-  const chats = [{ id: 'kept' }, { id: 'fresh' }].map((c) => ({ ...c, provider: 'claude', used: now, state: 'idle', archived: false }));
-  for (const minutes of [61, 0]) {
+  for (const [minutes, used, want] of [[61, now, []], [0, now, []], [0, 0, []], [61, 0, ['a', 'b']]]) {
+    const chats = [{ id: 'a' }, { id: 'b' }].map((c) => ({ ...c, provider: 'claude', used, state: 'idle', archived: false }));
     const stopped = [];
     const chat = {
-      stopAfter: () => minutes, idleLive: () => chats.map((c) => c.id), list: () => chats, kept: (id) => id === 'kept',
+      stopAfter: () => minutes, idleLive: () => chats.map((c) => c.id), list: () => chats,
       isLive: () => true, info: () => ({ state: 'idle' }), stopIdle: (id) => { stopped.push(id); return true; },
     };
     const db = { prepare: () => ({ get: () => undefined, all: () => [] }) };
-    assert.deepEqual(idleStop({ chat, db, now }), ['kept'], 'minutes ' + minutes + ': only the kept chat, used just now');
-    assert.deepEqual(stopped, ['kept']);
+    assert.deepEqual(idleStop({ chat, db, now }), want, `minutes ${minutes}, used ${used ? 'just now' : 'long ago'}`);
+    assert.deepEqual(stopped, want);
   }
 });
 
 // The kept chat end to end: a real update hand-over (holders.mjs) with a stand-in systemd that runs each scope's command
 // in place and answers every scope as stopped, so the holders run here with no user manager.
 for (const [provider, agentFile, hold, release] of [['claude', 'fake-acp-agent.mjs', 'bg-hold', 'bg-release'], ['codex', 'fake-acp-v2-agent.mjs', 'bgkeep', 'bgdone']]) {
-  test(`a chat an update kept with a background task still open (${provider}) keeps running past its first idle point, and stops once the task ends`, { skip: process.platform !== 'linux' && 'holders are Linux only', timeout: 120000 }, async (t) => {
+  test(`an update hands over an idle chat and one with a background task open (${provider}) as they were: no resume line, and neither stops at its first idle point`, { skip: process.platform !== 'linux' && 'holders are Linux only', timeout: 120000 }, async (t) => {
     const runtime = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-run-')), bin = path.join(runtime, 'bin');
     fs.mkdirSync(path.join(runtime, 'systemd'));
     fs.writeFileSync(path.join(runtime, 'systemd', 'private'), ''); // what hasUserManager looks for
@@ -186,8 +186,8 @@ for (const [provider, agentFile, hold, release] of [['claude', 'fake-acp-agent.m
     }
     const first = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test', agentFile)],
       path: bin + path.delimiter + process.env.PATH, env: { INVOCATION_ID: 'test', XDG_RUNTIME_DIR: runtime } }));
-    let pass = null;
-    t.after(() => { if (pass) fs.rmSync(pass, { force: true }); }); // its holder stops once no daemon holds it
+    const passes = [];
+    t.after(() => { for (const pass of passes) fs.rmSync(pass, { force: true }); }); // each holder stops once no daemon holds it
     t.after(() => fs.rmSync(runtime, { recursive: true, force: true }));
     const count = async (instance, id, type) => (await events(instance, id)).filter((e) => e.type === type).length;
     const said = async (instance, id, text) => {
@@ -197,27 +197,33 @@ for (const [provider, agentFile, hold, release] of [['claude', 'fake-acp-agent.m
       assert.ok((await count(instance, id, 'turn-end')) > n, text + ': no turn-end');
     };
     const state = async (instance, id) => { for (let i = 0; i < 100; i += 1) { const s = (await rows(instance)).find((c) => c.id === id).state; if (s !== 'stopping') return ['idle', 'running', 'turn'].includes(s) ? 'live' : s; await pause(100); } return 'stopping'; };
-    const id = (await call(first, '/chat', 'POST', { provider })).body.conversation;
-    await said(first, id, hold);
-    // The update's pass (update.mjs grant), then the old daemon goes down and leaves the agent to the next one.
-    const [folder] = fs.readdirSync(path.join(runtime, 'p9-holders'));
-    pass = path.join(runtime, 'p9-holders', folder, 'pass.json');
-    fs.writeFileSync(pass, JSON.stringify({ deadline: Date.now() + 120_000 }));
-    const resumed = await count(first, id, 'resumed');
+    const make = async () => (await call(first, '/chat', 'POST', { provider })).body.conversation;
+    const task = await make(), idle = await make();
+    await said(first, task, hold);
+    await said(first, idle, 'hello echo');
+    // The update's pass (update.mjs grant), then the old daemon goes down and leaves the agents to the next one.
+    for (const folder of fs.readdirSync(path.join(runtime, 'p9-holders'))) {
+      const pass = path.join(runtime, 'p9-holders', folder, 'pass.json');
+      passes.push(pass);
+      fs.writeFileSync(pass, JSON.stringify({ deadline: Date.now() + 120_000 }));
+    }
+    const before = Object.fromEntries(await Promise.all([task, idle].map(async (id) => [id, (await events(first, id)).length])));
     const exited = new Promise((r) => (first.child.exitCode !== null ? r() : first.child.once('exit', r)));
     first.child.kill('SIGTERM');
     await exited;
     const second = await restart(t, first, 'state-2');
-    for (let i = 0; i < 100 && (await count(second, id, 'resumed')) <= resumed; i += 1) await pause(100);
-    assert.ok((await count(second, id, 'resumed')) > resumed, 'the new daemon did not take the chat back');
-    fs.rmSync(pass, { force: true }); // what the swap does when it is done
-    // Its first idle point: the open task holds it, used just now or not.
-    assert.equal((await call(second, '/idle-stop', 'POST', { minutes: 61 })).body.stopped, 0, 'a kept chat with an open task was stopped');
-    assert.equal(await state(second, id), 'live');
-    // The task ends: nothing open, so the kept chat stops (at its turn's end or the next check), its next prompt on this version.
-    await said(second, id, release);
-    await call(second, '/idle-stop', 'POST', { minutes: 61 });
-    assert.equal(await state(second, id), 'stopped', 'the kept chat with nothing open still stops');
+    // A prompt waits for the restart's recovery, so its answer comes from the agent taken back: a new start would write a resume line.
+    await said(second, idle, 'again echo');
+    for (const folder of fs.readdirSync(path.join(runtime, 'p9-holders'))) fs.rmSync(path.join(runtime, 'p9-holders', folder, 'pass.json'), { force: true }); // what the swap does when it is done
+    // Both used just now: the idle check stops neither, before or after the task ends.
+    assert.equal((await call(second, '/idle-stop', 'POST', { minutes: 61 })).body.stopped, 0, 'a kept chat was stopped at its first idle point');
+    await said(second, task, release);
+    assert.equal((await call(second, '/idle-stop', 'POST', { minutes: 61 })).body.stopped, 0, 'a kept chat was stopped once its task ended');
+    for (const id of [task, idle]) {
+      assert.equal(await state(second, id), 'live');
+      const since = (await events(second, id)).slice(before[id]).map((e) => e.type);
+      assert.ok(!since.some((type) => ['resumed', 'connected', 'stopped'].includes(type)), 'the update showed in the chat: ' + since.join(', '));
+    }
   });
 }
 
@@ -308,9 +314,9 @@ test('two unused chats archived by one unused-chats check at Never both stop', {
   assert.deepEqual(await Promise.all(ids.map(state)), ['stopped', 'stopped']);
 });
 
-// A kept lead whose turn ended while the builder it resumed by SendMessage was mid-Bash: claude-agent-acp reports no
+// A lead whose turn ended while the builder it resumed by SendMessage was mid-Bash: claude-agent-acp reports no
 // subagent as a task, so only the subagent's own transcript says it is at work.
-test('a Claude chat whose subagent is mid-work is not stopped, kept or not; a finished, interrupted or 2 h quiet one no longer holds it', async (t) => {
+test('a Claude chat whose subagent is mid-work is not stopped; a finished, interrupted or 2 h quiet one no longer holds it', async (t) => {
   const { idleStop, SUBAGENT_HOLD } = await import(path.join(root, 'apps/server/idle-stop.mjs'));
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-sub-')), was = process.env.P9_TEST_HOME;
   process.env.P9_TEST_HOME = home;
@@ -325,8 +331,8 @@ test('a Claude chat whose subagent is mid-work is not stopped, kept or not; a fi
   };
   const now = Date.now();
   const run = () => {
-    const stopped = [], chats = [{ id: 'kept', provider: 'claude', used: now, state: 'idle', archived: false }];
-    const chat = { stopAfter: () => 61, idleLive: () => ['kept'], list: () => chats, kept: () => true, isLive: () => true,
+    const stopped = [], chats = [{ id: 'lead', provider: 'claude', used: now - 62 * 60_000, state: 'idle', archived: false }];
+    const chat = { stopAfter: () => 61, idleLive: () => ['lead'], list: () => chats, isLive: () => true,
       info: () => ({ state: 'idle' }), stopIdle: (id) => { stopped.push(id); return true; } };
     const db = { prepare: (sql) => ({ get: () => (sql.includes('session') ? { session: S } : undefined), all: () => [] }) };
     return idleStop({ chat, db, now });
@@ -343,12 +349,12 @@ test('a Claude chat whose subagent is mid-work is not stopped, kept or not; a fi
   assert.deepEqual(run(), [], 'a subagent reading a big tool result holds its chat');
   // Done: its last message is a reply (a prompt_snapshot attachment may follow), or the user interrupted it.
   write([line('assistant', call), line('user', result), line('assistant', [{ type: 'text', text: 'Done.' }]), JSON.stringify({ type: 'attachment', attachment: { type: 'prompt_snapshot' } })]);
-  assert.deepEqual(run(), ['kept'], 'a finished subagent holds nothing');
+  assert.deepEqual(run(), ['lead'], 'a finished subagent holds nothing');
   write([line('assistant', call), line('user', [{ type: 'text', text: '[Request interrupted by user]' }])]);
-  assert.deepEqual(run(), ['kept'], 'an interrupted subagent holds nothing');
+  assert.deepEqual(run(), ['lead'], 'an interrupted subagent holds nothing');
   // Mid-tool on disk but not written for 2 h: its process died, so it no longer holds the chat.
   write([line('assistant', call)], SUBAGENT_HOLD + 60_000);
-  assert.deepEqual(run(), ['kept'], 'a 2 h quiet transcript holds nothing');
+  assert.deepEqual(run(), ['lead'], 'a 2 h quiet transcript holds nothing');
 });
 
 test('idle stop: a job the agent left running in its scope keeps the chat running; the agent, its children and a zombie do not', (t) => {

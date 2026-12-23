@@ -1018,7 +1018,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // #646: called when a chat is archived, and at each turn end of an archived chat, so the idle stop (idle-stop.mjs) frees
   // an archived chat's agent as soon as it is idle, never mid-turn.
   const archivedHooks = new Set();
-  settledHooks.add((id) => { if (archivedHooks.size && (row(id)?.archived || live.get(id)?.kept)) for (const hook of archivedHooks) { try { hook(id); } catch {} } });
+  settledHooks.add((id) => { if (archivedHooks.size && row(id)?.archived) for (const hook of archivedHooks) { try { hook(id); } catch {} } });
   const askedHooks = new Set(); // O84: called when a chat starts waiting on an approval or question (delegate.mjs: the parent's note)
   // A7 list_chats: a chat's model and context use, from its newest config and usage_update events. Read from the ledger
   // once per chat (gauge, below), then kept current here.
@@ -2205,7 +2205,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!pool) proc.child.stderr.on('data', (chunk) => { errText = (errText + chunk).slice(-4096); });
     const stderr = () => (pool ? pool.stderr : errText);
     // mcpToken: what this chat's agent (HTTP) or relay sends to the P9 MCP server (mcp.mjs); only the agent's session request or the relay's environment and this map hold it.
-    const session = { id: conversation.id, provider: conversation.provider, account: profile ? null : conversation.provider, keyHash: null, proc, pending: new Map(), turn: null, tools: new Set(), held: [], queued: [], mcpToken: held?.mcpToken ?? randomBytes(32).toString('hex'), ...(profile && { profile }), ...(pool && { shared: pool }), ...(held && { kept: true }) };
+    const session = { id: conversation.id, provider: conversation.provider, account: profile ? null : conversation.provider, keyHash: null, proc, pending: new Map(), turn: null, tools: new Set(), held: [], queued: [], mcpToken: held?.mcpToken ?? randomBytes(32).toString('hex'), ...(profile && { profile }), ...(pool && { shared: pool }) };
     // The background tasks still open when the last daemon left (detach): the agent ends each later on this connection, so
     // the chat counts as busy until then, for Claude and Codex alike. Set before the connection reads anything: the holder
     // sends at once what the agent said meanwhile, and a task's end in it must find the task here.
@@ -2373,8 +2373,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // The agent never left: its session, settings and MCP token are the last daemon's. Its old prompt, if one was
         // still running, shows as a run the agent started itself, ended by that prompt's answer (oldAnswer) or quiet time.
         for (const key of KEPT) if (held[key] !== undefined) session[key] = held[key];
+        // No resume line: nothing was resumed, and the chat shows as it was before the update.
         if (pool && !session.stopping) joinPool(pool, session);
-        emit(conversation.id, 'resumed', { session: session.sessionId, ...(session.models && { model: session.models.options?.find((o) => o.value === session.models.current)?.name ?? session.models.current }) });
         if (session.models) emit(conversation.id, 'config', configOf(session));
         if (held.turn) quiet(session, conversation.id);
       } else {
@@ -2956,8 +2956,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // How many chats have a turn running: the idle watch and the update's turn wait ask only this (finding 12).
     // unkept: only the turns an update's pass would not keep (detach), which the update still waits for.
     turning: (unkept = false) => db.prepare("SELECT id FROM conversations WHERE state = 'turn'").all().filter(({ id }) => !unkept || !keepable(live.get(id))).length,
-    // A chat an update kept (reattach): a bridge to finish its work on the old version, stopped at its first idle point (idle-stop.mjs).
-    kept: (id) => !!live.get(id)?.kept,
     // only: just these chat IDs (a caller that needs a few chats skips every other chat's per-row reads).
     list: (plans = new Map(), only = null) => {
       const dv = dataVersionStmt.get().data_version;
@@ -3994,8 +3992,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined),
     idleLive: () => [...live].filter(([, s]) => !s.turn && !s.stopping && !s.compacting && !s.quiet && !s.ghost && !s.tasks?.size && !s.held.length && !s.queued.length && !s.pending.size).map(([id]) => id),
     // Only a running chat still idle by row state too (a prompt sets 'turn' before its first await).
-    // A chat an update kept holding its goal starts again on this version with it (comeBack): the stop dropped it.
-    stopIdle: (id, by) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); const was = live.get(id), goal = was?.kept && was.goalHeld && GOALS[was.provider] ? goalNow(id) : null; const p = stopConversation(id, { quiet: true, by }).finally(() => { idling.delete(id); const r = row(id); if (r?.state === 'cleanup-failed') idleFailed.add(id); else if (r?.archived) dropTmp(id); else if (goal?.status === 'active' && r?.state === 'stopped') comeBack(id, false, goal).catch(() => {}); }); p.catch(() => {}); return p; },
+    stopIdle: (id, by) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); const p = stopConversation(id, { quiet: true, by }).finally(() => { idling.delete(id); const r = row(id); if (r?.state === 'cleanup-failed') idleFailed.add(id); else if (r?.archived) dropTmp(id); }); p.catch(() => {}); return p; },
     // Which Settings row a worker started on (0 is the first); kept so a row frees only when its worker stops.
     setDelegation(value) { db.prepare("INSERT INTO prefs (key, value) VALUES ('delegation', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(value)); return this.delegation(); },
     setRules: (id, text) => { if (sprintFiles.write(id, 'rules.md', text)) { wrote(id, 'rules.md', text, agentOf(id)); db.prepare('DELETE FROM prefs WHERE key = ?').run('rules:' + id); }
