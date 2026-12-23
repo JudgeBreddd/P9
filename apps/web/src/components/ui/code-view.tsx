@@ -1,5 +1,5 @@
 import * as React from "react"
-import { ChevronDown, WrapText } from "lucide-react"
+import { ChevronDown, Database, WrapText } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { CodeBlock, CodeBlockActions, CodeBlockTitle, CodeBlockContent, CodeBlockCopyButton, CodeBlockFooter, CodeBlockHeader, CodeBlockLine } from "@/components/ui/code-block"
@@ -17,6 +17,19 @@ const richCopy = (pre: HTMLElement | null) => {
   const from = pre.querySelectorAll<HTMLElement>("span[style]"), to = copy.querySelectorAll<HTMLElement>("span[style]")
   from.forEach((s, i) => { to[i].style.color = getComputedStyle(s).color })
   return `<pre style="font-family: ui-monospace, monospace; white-space: pre">${copy.querySelector("code")?.innerHTML ?? ""}</pre>`
+}
+
+/** The language's logo. SQL is no brand's, so it gets a database. */
+function CodeLogo({ lang }: { lang: string }) {
+  const [logos, setLogos] = React.useState<Record<string, string> | null>(null)
+  React.useEffect(() => {
+    let current = true
+    import("@/lib/code-logos").then((m) => { if (current) setLogos(m.codeLogos) }).catch(() => {})
+    return () => { current = false }
+  }, [])
+  if (lang === "sql") return <Database data-slot="code-logo" />
+  const path = logos?.[lang]
+  return path ? <svg data-slot="code-logo" data-lang={lang} aria-hidden viewBox="0 0 24 24" fill="currentColor"><path d={path} /></svg> : null
 }
 
 /**
@@ -52,7 +65,7 @@ export function CodeView({ code, language, closed = true, title, size, tone, wra
         {title && <CodeBlockTitle>{title}</CodeBlockTitle>}
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button variant="ghost" size="xs" className="-ms-1.5 text-muted-foreground" />} aria-label={`Language: ${label}`}>
-            {label}<ChevronDown />
+            <CodeLogo lang={lang} />{label}<ChevronDown />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
             <DropdownMenuRadioGroup value={lang} onValueChange={(v) => setPicked(v as string)}>

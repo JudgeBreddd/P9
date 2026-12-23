@@ -418,6 +418,13 @@ test('Asks inbox widget: a choice made while its row is drawn replaces the row, 
     await draw([first]);
     assert.match(await page.locator('li').innerText(), /With no answer, Claude goes with Export at /);
     await page.getByRole('textbox').fill('my own');
+    // A later time alone (P9 started again after it was held) changes the line in place.
+    const line = await page.locator('li p.why').last().innerText();
+    await draw([{ ...first, ifNoAnswer: { ...first.ifNoAnswer, at: new Date(Date.parse(first.ifNoAnswer.at) + 7 * 60000).toISOString() } }]);
+    const later = await page.locator('li p.why').last().innerText();
+    assert.match(later, /With no answer, Claude goes with Export at /);
+    assert.notEqual(later, line);
+    assert.equal(await page.getByRole('textbox').inputValue(), 'my own');
     await draw([own]);
     await page.getByText('Claude went with Download', { exact: true }).waitFor({ timeout: 5000 });
     assert.equal(await page.locator('li').count(), 1);
