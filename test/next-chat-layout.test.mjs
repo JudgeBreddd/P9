@@ -1071,7 +1071,7 @@ test('phone: scrolling past the end of a chat moves only the thread, never the w
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT overscroll-end-390 ' + (await page.screenshot()).toString('base64'));
 });
 
-// L168: the sidebar's Updates arrow, colored while a P9 update or an agent program's update waits. It opens the Updates popover: a row for P9 and one for
+// L168: the sidebar's Updates arrow, colored while a P9 update is ready or an agent program is too old. It opens the Updates popover: a row for P9 and one for
 // each agent program (Claude Code, Codex), each with its update, a green check when up to date, or the install command to
 // copy when missing. Settings no longer has an Updates row. A page with no daemon: no arrow.
 test('L168: the Updates arrow opens a popover with P9 and the agent programs, each updated or checked', { timeout: 60000 }, async (t) => {
@@ -1080,10 +1080,10 @@ test('L168: the Updates arrow opens a popover with P9 and the agent programs, ea
   const shot = async (page, name) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
   const program = (id, name, version, latest, error) => ({ id, name, version, latest, error, install: `install ${id}`, update: `${id} update`,
     message: error === 'not-installed' ? `${name} is not installed on this computer.` : error === 'too-old' ? `${name} ${version} is too old for P9.` : null });
-  // A failed download keeps its version but is not waiting; a window that can only open the updates page shows the arrow muted.
-  // Then: P9 is current but Codex is too old, so the arrow is colored for the program alone. Last: Claude Code is behind
+  // Ready colors it. A failed download keeps its version but is not waiting; a window that can only open the updates page shows
+  // the arrow muted. Then: P9 is current but Codex is too old, so the arrow is colored for the program alone. Last: Claude Code is behind
   // npm's newest but not too old (a stable channel runs behind it), so the arrow stays plain; its read does not ask npm.
-  for (const [state, waits, programOnly] of [[{ state: 'idle', available: '0.2.0' }, true], [{ state: 'idle' }, false], [{ state: 'error', available: '0.2.0' }, false], [{ only: true }, false],
+  for (const [state, waits, programOnly] of [[{ state: 'ready', available: '0.2.0' }, true], [{ state: 'idle' }, false], [{ state: 'error', available: '0.2.0' }, false], [{ only: true }, false],
     [{ state: 'idle' }, true, true], [{ state: 'idle' }, false, 'npm']]) {
     const programs = programOnly === 'npm' ? [program('claude', 'Claude Code', '2.1.399', null, null), program('codex', 'Codex', '0.180.0', null, null)]
       : waits ? [program('claude', 'Claude Code', '2.1.400', '2.1.400', null), program('codex', 'Codex', '0.170.0', '0.180.0', 'too-old')]
@@ -1103,20 +1103,21 @@ test('L168: the Updates arrow opens a popover with P9 and the agent programs, ea
       await page.waitForTimeout(300);
       assert.deepEqual(await page.evaluate(() => window.asked), [{ latest: false }], 'the arrow reads the programs without npm');
     }
-    assert.equal(await arrow.getAttribute('aria-label'), waits ? 'Update available' : 'Updates');
+    const says = !waits ? 'Updates' : programOnly ? 'Codex needs an update' : 'P9 0.2.0 is ready. Click to update';
+    await page.waitForFunction(label => document.querySelector('[data-slot="sidebar-footer-updates"]')?.getAttribute('aria-label') === label, says);
     const [c, muted] = await arrow.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el.nextElementSibling || el.previousElementSibling).color]);
     assert.equal(c !== muted, waits, `the arrow is ${waits ? '' : 'not '}colored (${c} vs ${muted})`);
-    if (state.state !== 'idle' || programOnly) continue;
+    if (!['idle', 'ready'].includes(state.state) || state.only || programOnly) continue;
     await arrow.click();
     const pop = page.locator('[data-slot="updates"]');
     await pop.waitFor();
     if (waits) {
-      await pop.getByText('P9 0.2.0 is out.', { exact: false }).waitFor();
+      await pop.getByText('P9 0.2.0 is downloaded.', { exact: false }).waitFor();
       await pop.getByText('Claude Code 2.1.400 is the newest.').waitFor();
       assert.equal(await pop.locator('[data-slot="up-to-date"]').count(), 1, 'Claude Code alone is up to date');
       await pop.getByText('Codex 0.170.0 is too old for P9.').waitFor();
       await shot(page, 'updates-popover-waiting');
-      await pop.getByRole('button', { name: 'Update' }).click();
+      await pop.getByRole('button', { name: 'Update', exact: true }).click();
       await pop.getByText('Updated from 0.170.0 to 0.180.0.').waitFor();
       assert.deepEqual(await page.evaluate(() => window.updated), { agent: 'codex' });
       assert.equal(await pop.locator('[data-slot="up-to-date"]').count(), 2, 'Codex is up to date after its update');

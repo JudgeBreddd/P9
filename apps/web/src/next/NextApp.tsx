@@ -74,7 +74,7 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
-import { CHAT_DRAG, SidebarFooter, SidebarNav, type SidebarFooterAction } from "@/components/ui/sidebar-nav"
+import { CHAT_DRAG, SidebarFooter, SidebarNav, type SidebarFooterAction, type UpdateArrow } from "@/components/ui/sidebar-nav"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Tag } from "@/components/ui/tag"
 import { Textarea } from "@/components/ui/textarea"
@@ -927,24 +927,35 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
   const settingsOpenRef = React.useRef(settingsOpen)
   settingsOpenRef.current = settingsOpen
-  // L168: the sidebar's Updates arrow, colored while an update waits: P9's (main's updater, a window with one) or an agent
-  // program's (programs.ts, loaded after the page). It opens the Updates popover in every window on a daemon;
-  // undefined hides it (a page with no daemon). Read on open, then every 30 minutes and when Settings or the popover closes.
-  const [update, setUpdate] = React.useState<boolean | undefined>(undefined)
+  // The sidebar's Updates arrow: blue and filling while P9 downloads (main pushes each step), green once P9 is ready to
+  // install, amber while an agent program is older than P9 needs (programs.ts, loaded after the page), else grey. P9's own
+  // state wins. It opens the Updates popover in every window on a daemon; undefined hides it (a page with no daemon).
+  // Read on open, then every 30 minutes and when Settings or the popover closes.
+  type P9Update = { state?: string; available?: string | null; percent?: number | null } | null
+  const [p9Update, setP9Update] = React.useState<P9Update | undefined>(undefined)
+  const [oldProgram, setOldProgram] = React.useState<string | undefined>(undefined)
+  // A slow read answering after a push must not move the fill back.
+  const takeUpdate = React.useCallback((u: P9Update) => setP9Update((was) => was?.state === "downloading" && u?.state === "downloading"
+    && was.available === u.available && (was.percent ?? -1) > (u.percent ?? -1) ? was : u), [])
+  React.useEffect(() => { if (!pane) (window as any).p9?.onUpdates?.(takeUpdate) }, [])
   React.useEffect(() => {
     const w = (window as any).p9
     if (pane) return // the main pane reads it
     if (!w && !onPhone()) return
-    const p9 = () => w?.updates ? w.updates().then((u: { state?: string; available?: string }) => u?.state === "ready" || (!!u?.available && u?.state !== "error"), () => false) : false
+    const p9 = (): Promise<P9Update> => w?.updates ? w.updates().catch(() => null) : Promise.resolve(null)
     // P9's answer shows the arrow at once; a slow or unanswered programs read only colors it later.
-    const read = () => Promise.resolve(p9()).then((a) => {
-      setUpdate(a)
-      if (!a) import("./programs").then((m) => m.programsWaiting(), () => false).then((b) => { if (b) setUpdate(true) })
+    const read = () => p9().then((u) => {
+      takeUpdate(u)
+      if (u?.state !== "downloading" && u?.state !== "ready") import("./programs").then((m) => m.programsWaiting()).then(setOldProgram, () => {})
     })
     if (!settingsOpen && !updatesOpen) read() // read again when Settings or the Updates popover closes: a check may have run there
     const t = setInterval(read, 30 * 60_000)
     return () => clearInterval(t)
   }, [settingsOpen, updatesOpen])
+  const update: UpdateArrow | null | undefined = p9Update === undefined ? undefined
+    : p9Update?.state === "downloading" ? { tone: "downloading", label: `Downloading P9 ${p9Update.available}`, percent: p9Update.percent }
+    : p9Update?.state === "ready" ? { tone: "ready", label: `P9 ${p9Update.available} is ready. Click to update` }
+    : oldProgram ? { tone: "waiting", label: `${oldProgram} needs an update` } : null
   // The Workspace card's machine line: main's p9:server on the desktop, read again when its menu opens, a name changes in
   // Settings > Remote Connect, or the remote comes up (remote-connect.tsx); a phone or browser on the daemon has its hostname in the page.
   const [machine, setMachine] = React.useState<Machine | null>(null)

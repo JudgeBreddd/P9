@@ -1,4 +1,5 @@
-// /next's colour rule: blue runs, amber waits on you, Stop is red only when pointed at, focused or pressed.
+// /next's colour rule: blue runs, amber waits on you, Stop is red only when pointed at, focused or pressed, and the sidebar's
+// Updates arrow fills blue while P9 downloads and is green only when it is ready to install.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { A, B, C, HISTORY, LIST, T0, openDist } from './next-live-shared.mjs';
@@ -142,5 +143,130 @@ test('/next colours on a touch screen: Stop is red while pressed, not after', { 
   await page.getByRole('button', { name: 'Open threads sidebar' }).click();
   await page.getByRole('dialog', { name: 'Chats' }).locator('[data-slot="thread-needs"]').waitFor();
   await shot(page, 'colour-phone-chats');
+  assert.deepEqual(errors, []);
+});
+
+// The desktop's updater, stood in: the page reads `updates` once, then main's pushes arrive through onUpdates.
+async function arrowPage(t, { width = 1440, height = 900, theme = '', reducedMotion = 'no-preference', tooOld = false, first = { state: 'idle', available: null, percent: null } } = {}) {
+  const { server, browser } = await openDist(t);
+  const page = await (await browser.newContext({ viewport: { width, height }, reducedMotion, deviceScaleFactor: 2 })).newPage();
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ theme, tooOld, first }) => {
+    localStorage.setItem('p9-next-theme', theme);
+    window.p9 = { updates: async () => first, onUpdates: f => { window.push = f; }, chat: async action => {
+      if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [] } };
+      if (action === 'programs') return { status: 200, body: { programs: tooOld ? [{ id: 'claude', name: 'Claude Code', version: '1.0.0', latest: null, error: 'too-old', message: 'too old', install: 'i', update: 'u' }] : [] } };
+      return new Promise(() => {});
+    } };
+  }, { theme, tooOld, first });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  // A narrow window keeps the sidebar, and its footer, in a drawer.
+  if (width < 768) await page.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 15000 });
+  const arrow = page.locator('[data-slot="sidebar-footer-updates"]');
+  await arrow.waitFor({ timeout: 15000 });
+  const push = (state, percent = null, available = '0.2.0') => page.evaluate(u => window.push(u), { state, percent, available });
+  const says = label => page.waitForFunction(l => document.querySelector('[data-slot="sidebar-footer-updates"]')?.getAttribute('aria-label') === l, label, { timeout: 5000 });
+  return { page, arrow, push, says, errors };
+}
+// The footer with the arrow's hover text over it.
+const footerShot = async (page, arrow, name) => {
+  if (process.env.GITHUB_ACTIONS) return;
+  await arrow.hover();
+  await page.waitForTimeout(700);
+  const box = await arrow.boundingBox();
+  console.log(`P9_SHOT ${name} ` + (await page.screenshot({ clip: { x: 0, y: box.y - 70, width: 360, height: box.height + 90 } })).toString('base64'));
+  await page.mouse.move(700, 5);
+};
+// The arrow keeps its colour under the pointer, once the button's own fade is over.
+const hovered = async (page, arrow, want, what) => { await arrow.hover(); await page.waitForTimeout(400); assert.equal(await style(arrow, 'color'), want, what); await page.mouse.move(700, 5); };
+const clip = (page) => page.locator('[data-slot="update-fill"]').evaluate(el => el.style.clipPath);
+
+for (const theme of ['', 'night-drive']) {
+  test(`/next Updates arrow (${theme || 'P9'}): grey, pulsing with no percent, filling with the real one, green when ready, grey when it failed`, { timeout: 60000 }, async (t) => {
+    const { page, arrow, push, says, errors } = await arrowPage(t, { theme });
+    const name = theme || 'p9';
+    const blue = await token(page, '--ring'), green = await token(page, '--status-green'), grey = await token(page, '--muted-foreground');
+    await says('Updates');
+    await becomes(arrow, 'color', grey, 'nothing new');
+    await readable(arrow, 3, 'the grey arrow');
+    await footerShot(page, arrow, `colour-arrow-idle-${name}`);
+
+    // The download starts after the page opened: no percent yet.
+    await push('downloading');
+    await says('Downloading P9 0.2.0');
+    const pulse = page.locator('[data-slot="update-pulse"]');
+    await becomes(pulse, 'color', blue, 'the pulsing ring');
+    await readable(pulse, 3, 'the pulsing ring');
+    assert.equal(await style(pulse, 'animationName'), 'pulse');
+    assert.equal(await page.locator('[data-slot="update-fill"]').count(), 0, 'no invented percent');
+    await footerShot(page, arrow, `colour-arrow-unknown-${name}`);
+
+    await push('downloading', 0);
+    await page.locator('[data-slot="update-fill"]').waitFor();
+    assert.equal(await clip(page), 'inset(100% 0px 0px)');
+    await push('downloading', 45);
+    assert.equal(await clip(page), 'inset(55% 0px 0px)');
+    await becomes(page.locator('[data-slot="update-fill"]'), 'color', blue, 'the fill');
+    await says('Downloading P9 0.2.0');
+    await arrow.hover();
+    await page.getByText('Downloading P9 0.2.0: 45%').waitFor();
+    await footerShot(page, arrow, `colour-arrow-45-${name}`);
+    await hovered(page, arrow, grey, 'the grey under the fill stays grey under the pointer');
+    await push('downloading', 30);
+    assert.equal(await clip(page), 'inset(55% 0px 0px)', 'a lower percent never moves the fill back');
+    await push('downloading', 100);
+    assert.equal(await clip(page), 'inset(0% 0px 0px)');
+
+    await push('ready');
+    await says('P9 0.2.0 is ready. Click to update');
+    await becomes(arrow, 'color', green, 'ready');
+    await readable(arrow, 3, 'the green arrow');
+    await hovered(page, arrow, green, 'still green under the pointer');
+    assert.equal(await page.locator('[data-slot="update-fill"]').count(), 0);
+    await footerShot(page, arrow, `colour-arrow-ready-${name}`);
+
+    // A failed download, and one dropped when Nightly went off: grey again.
+    await push('error');
+    await says('Updates');
+    await becomes(arrow, 'color', grey, 'a failed download');
+    await push('downloading', 10);
+    await says('Downloading P9 0.2.0');
+    await push('idle', null, null);
+    await says('Updates');
+    await becomes(arrow, 'color', grey, 'Nightly turned off mid-download');
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('/next Updates arrow: a too-old program is amber, P9\'s own state wins, and reduced motion steps and holds still', { timeout: 60000 }, async (t) => {
+  const { page, arrow, push, says, errors } = await arrowPage(t, { tooOld: true, reducedMotion: 'reduce' });
+  await says('Claude Code needs an update');
+  await becomes(arrow, 'color', await token(page, '--status-amber'), 'a too-old program');
+  await readable(arrow, 3, 'the amber arrow');
+  await hovered(page, arrow, await token(page, '--status-amber'), 'still amber under the pointer');
+  await footerShot(page, arrow, 'colour-arrow-too-old-p9');
+  await push('downloading');
+  await says('Downloading P9 0.2.0');
+  assert.equal(await style(page.locator('[data-slot="update-pulse"]'), 'animationName'), 'none');
+  await push('downloading', 60);
+  assert.equal(await style(page.locator('[data-slot="update-fill"]'), 'transitionProperty'), 'none');
+  await push('ready');
+  await says('P9 0.2.0 is ready. Click to update');
+  assert.deepEqual(errors, []);
+});
+
+test('/next Updates arrow: a window opened during a download reads it once and shows the fill', { timeout: 60000 }, async (t) => {
+  const { page, says, errors } = await arrowPage(t, { first: { state: 'downloading', available: '0.2.0', percent: 70 } });
+  await says('Downloading P9 0.2.0');
+  assert.equal(await clip(page), 'inset(30% 0px 0px)');
+  assert.deepEqual(errors, []);
+});
+
+test('/next Updates arrow in a narrow window: the drawer\'s foot fills too', { timeout: 60000 }, async (t) => {
+  const { page, says, errors } = await arrowPage(t, { width: 390, height: 844, first: { state: 'downloading', available: '0.2.0', percent: 45 } });
+  await says('Downloading P9 0.2.0');
+  assert.equal(await clip(page), 'inset(55% 0px 0px)');
+  await shot(page, 'colour-arrow-narrow');
   assert.deepEqual(errors, []);
 });

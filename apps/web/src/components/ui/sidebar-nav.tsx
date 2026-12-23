@@ -7,6 +7,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CircleArrowUpIcon,
+  CircleIcon,
   Columns2Icon,
   Loader2Icon,
   SettingsIcon,
@@ -327,6 +328,10 @@ const FOOTER_ITEMS: { id: SidebarFooterAction; label: string; Icon: React.Compon
   { id: "settings", label: "Settings", Icon: SettingsIcon },
 ]
 
+// What the Updates arrow says when it is not grey. downloading: the arrow fills from the bottom with percent, or its ring
+// pulses while percent is unknown. label names the state and not the number, so a screen reader hears it once.
+export type UpdateArrow = { tone: "downloading" | "ready" | "waiting"; label: string; percent?: number | null }
+
 export function SidebarFooter({
   active,
   onAction,
@@ -335,8 +340,8 @@ export function SidebarFooter({
 }: {
   active?: SidebarFooterAction | null
   onAction: (action: SidebarFooterAction) => void
-  // The Updates arrow: undefined hides it (a window with no updater), true colors it (an update waits).
-  update?: boolean
+  // The Updates arrow: undefined hides it (a window with no updater), null leaves it grey.
+  update?: UpdateArrow | null
   className?: string
 }) {
   return (
@@ -344,34 +349,49 @@ export function SidebarFooter({
       data-slot="sidebar-footer"
       className={cn("flex shrink-0 items-center gap-0.5 border-t border-border pt-2.5", className)}
     >
-      {FOOTER_ITEMS.filter(({ id }) => id !== "updates" || update !== undefined).map(({ id, label, Icon }) => (
-        <Tooltip key={id}>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                data-slot={`sidebar-footer-${id}`}
-                aria-label={id === "updates" && update ? "Update available" : label}
-                aria-pressed={active === id}
-                onClick={() => onAction(id)}
-                className={cn(
-                  "h-8 w-8 min-w-0 shrink rounded-lg",
-                  id === "updates" && update
-                    ? "text-(--status-green) hover:bg-accent/60"
-                    : active === id
-                    ? "bg-accent text-foreground"
-                    : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-                )}
-              />
-            }
-          >
-            <Icon className="size-4" />
-          </TooltipTrigger>
-          <TooltipContent side="top">{id === "updates" && update ? "Update available" : label}</TooltipContent>
-        </Tooltip>
-      ))}
+      {FOOTER_ITEMS.filter(({ id }) => id !== "updates" || update !== undefined).map(({ id, label, Icon }) => {
+        const arrow = id === "updates" ? update : null
+        const name = arrow?.label ?? label
+        const filled = arrow?.tone === "downloading" ? arrow.percent : undefined
+        return (
+          <Tooltip key={id}>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  data-slot={`sidebar-footer-${id}`}
+                  data-update={arrow?.tone}
+                  aria-label={name}
+                  aria-pressed={active === id}
+                  onClick={() => onAction(id)}
+                  className={cn(
+                    "h-8 w-8 min-w-0 shrink rounded-lg",
+                    // A state's colour stays under the pointer, where its hover text is read.
+                    arrow?.tone === "ready" ? "text-(--status-green) hover:bg-accent/60 hover:text-(--status-green)"
+                      : arrow?.tone === "waiting" ? "text-(--status-amber) hover:bg-accent/60 hover:text-(--status-amber)"
+                      : arrow?.tone === "downloading" ? "text-muted-foreground hover:bg-accent/60 hover:text-muted-foreground"
+                      : active === id ? "bg-accent text-foreground"
+                      : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+                  )}
+                />
+              }
+            >
+              {arrow?.tone === "downloading" ? (
+                <span className="relative inline-flex">
+                  <Icon className="size-4" />
+                  {filled == null
+                    ? <CircleIcon data-slot="update-pulse" className="absolute inset-0 size-4 animate-pulse text-ring motion-reduce:animate-none" />
+                    : <CircleArrowUpIcon data-slot="update-fill" className="absolute inset-0 size-4 text-ring transition-[clip-path] duration-500 motion-reduce:transition-none"
+                        style={{ clipPath: `inset(${100 - filled}% 0 0 0)` }} />}
+                </span>
+              ) : <Icon className="size-4" />}
+            </TooltipTrigger>
+            <TooltipContent side="top">{filled == null ? name : `${name}: ${filled}%`}</TooltipContent>
+          </Tooltip>
+        )
+      })}
     </div>
   )
 }

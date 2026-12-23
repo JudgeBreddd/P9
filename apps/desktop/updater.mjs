@@ -45,8 +45,10 @@ export function noteLines(notes) {
   return items.map(text).filter(Boolean).slice(0, 12).map(l => l.length > 240 ? l.slice(0, 239) + '…' : l);
 }
 
-// Returns { read, check, install, nightly }, each giving { state, current, available, reason, nightly }. state: off, idle, checking,
-// downloading, ready or error. log(line) gets electron-updater's own lines and each change of state.
+// Returns { read, check, install, nightly }, each giving { state, current, available, reason, nightly, percent }. state: off, idle,
+// checking, downloading, ready or error. percent: how much of the download is in, a whole number, never lower within one download;
+// null when not downloading or not yet known. log(line) gets electron-updater's own lines and each change of state.
+// onChange(status): each change of state and of the whole percent, so the window does not have to ask.
 // load: the test's stand-in for electron-updater. skip: the version a rollback came back from (AU5, rollback.mjs), which
 // is never downloaded again; get() reads it, clear() forgets it once a different release is offered. channel: the Nightly
 // switch (O2, 0.1.8), get() and set(on); on, GitHub pre-releases (the nightlies) are offered as well as stable releases.
@@ -57,9 +59,9 @@ export function noteLines(notes) {
 // dropped and never installed on quit (phase 1 review finding 1).
 export async function startUpdater({ app, version, log, resources = process.resourcesPath, platform = process.platform,
   env = process.env, load = () => import('electron-updater').then(module => module.default.autoUpdater), skip = { get: () => null, clear() {} },
-  channel = { get: () => false, set() {} }, ready = async () => 'later' }) {
+  channel = { get: () => false, set() {} }, ready = async () => 'later', onChange = () => {} }) {
   const status = { state: 'off', current: version, available: null,
-    reason: offReason({ packaged: app.isPackaged, resources, platform, env }), nightly: channel.get() === true };
+    reason: offReason({ packaged: app.isPackaged, resources, platform, env }), nightly: channel.get() === true, percent: null };
   const read = () => ({ ...status });
   // Kept even while updates are off, so it holds once they are on.
   const pick = on => { channel.set(on); status.nightly = on; };
@@ -82,7 +84,7 @@ export async function startUpdater({ app, version, log, resources = process.reso
     return first.length < text.length ? first + ' (' + (text.length - first.length) + ' more characters not logged)' : first;
   };
   updater.logger = { info: m => log(line(m)), warn: m => log(line(m)), error: m => log(line(m)), debug() {} };
-  const set = (state, fields = {}) => { Object.assign(status, { state, reason: null }, fields); log(`state ${state}${status.available ? ' ' + status.available : ''}`); };
+  const set = (state, fields = {}) => { Object.assign(status, { state, reason: null, percent: null }, fields); log(`state ${state}${status.available ? ' ' + status.available : ''}`); onChange(read()); };
   updater.on('checking-for-update', () => set('checking'));
   updater.on('update-not-available', () => set('idle', { available: null }));
   const pre = v => String(v ?? '').includes('-');
@@ -94,6 +96,14 @@ export async function startUpdater({ app, version, log, resources = process.reso
     if (skipped) skip.clear();
     set('downloading', { available: info.version });
     updater.downloadUpdate().catch(() => {}); // a failure also arrives as 'error'
+  });
+  // electron-updater reports progress only while something listens. Not logged: hundreds of lines a download.
+  updater.on('download-progress', progress => {
+    if (status.state !== 'downloading') return; // one dropped by Nightly off runs on
+    const whole = Math.min(100, Math.floor(progress?.percent));
+    if (!(whole >= 0) || (status.percent !== null && whole <= status.percent)) return;
+    status.percent = whole;
+    onChange(read());
   });
   // O24b: nothing ever installs by itself. A downloaded version only asks; Update now is the one thing that installs,
   // and any other answer, or none, leaves the next open asking again (the re-check re-downloads from electron-updater's
