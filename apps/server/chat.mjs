@@ -3835,7 +3835,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const done = new Promise((resolve) => { end = resolve; });
       return { sent: api.prompt(id, { text, when: 'queue' }, undefined, from, { end, still }), done };
     },
-    // Open to questions: the user's own mark on a chat (desktop only, server.mjs), in prefs under askable:<chat>.
+    // Open to questions: the user's mark on a chat, kept in prefs under askable:<chat>.
     askable: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('askable:' + id)?.value === 'on',
     // The front chat (CAPCOM-PLAN phase 3): the user's master chat, marked once at create (prefs prime:<chat>, v0.1.9's key).
     front: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('prime:' + id)?.value === 'on',
@@ -3880,7 +3880,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       emit(id, 'askable', { on: body.on });
       return { status: 200, on: body.on };
     },
-    // Pinned (O305): the user's own mark on a chat (desktop only, server.mjs), in prefs under pinned:<chat>. The desktop's
+    // Pinned: the user's mark on a chat, kept in prefs under pinned:<chat>. The sidebar's
     // list puts a pinned chat first and the unused-chats check (auto-archive.mjs) leaves it and its workers.
     pinned: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('pinned:' + id)?.value === 'on',
     setPinned(id, body) {

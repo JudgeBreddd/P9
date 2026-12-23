@@ -288,7 +288,7 @@ function seedBusy(server) {
   db.close();
 }
 
-test('a phone\'s /next keeps the box on screen in a busy chat with 30 queued, says how long the oldest waited, and the daemon refuses a phone\'s held-text edit and pin', { timeout: 120000 }, async (t) => {
+test('a phone\'s /next keeps the box on screen in a busy chat with 30 queued, says how long the oldest waited, and the daemon refuses a phone\'s held-text edit', { timeout: 120000 }, async (t) => {
   const { server, page, errors, box } = await phone(t, 'next-busy', seedBusy);
   await page.goto(server.origin + '/next/#chat=' + BUSY);
   await page.reload();
@@ -303,11 +303,10 @@ test('a phone\'s /next keeps the box on screen in a busy chat with 30 queued, sa
   await box.focus();
   assert.ok(await box.evaluate((b) => document.activeElement === b), 'the box takes focus');
   await shot(page, 'phone-next-busy');
-  // Editing a queued message and pinning a chat are the desktop's: the daemon refuses both from a phone.
+  // Editing a queued message is desktop-only.
   const post = (route, body) => page.evaluate(async ([route, body]) => { const r = await fetch(route, { method: 'POST', headers: { 'content-type': 'application/json', 'x-p9-csrf': sessionStorage.getItem('p9-csrf'), 'x-p9-op': crypto.randomUUID() }, body: JSON.stringify(body) });
     return { status: r.status, body: await r.json().catch(() => ({})) }; }, [route, body]);
   assert.deepEqual(await post('/chat/' + BUSY + '/held-text', { held: 'h1', text: 'from the phone', was: 'x' }), { status: 403, body: { error: 'desktop-only' } }, 'the phone cannot edit a queued message');
-  assert.equal((await post('/chat/' + BUSY + '/pin', { on: true })).status, 403, 'the phone cannot pin a chat');
   assert.equal(await page.getByText('from the phone').count(), 0, 'the queued words stay');
   assert.deepEqual(errors, []);
 });

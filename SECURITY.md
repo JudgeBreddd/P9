@@ -1097,8 +1097,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   of its project and get that chat's answer back, so it need not work out again what the other
   already knows. What bounds it:
   - **You open each chat to it.** A chat takes questions only after you turn on "Open to
-    questions" in its menu on the desktop. It is off for every chat until then, the phone cannot
-    change it, and no tool can.
+    questions" in its menu on the desktop or a signed-in phone. It is off for every chat until
+    then. Agents cannot change it through a tool.
   - **Beside, never above or below.** The chat asked must be in the asker's project and must not
     be its parent, a chat above that, or a chat it started: those have `send_chat`.
   - **An answer, never an action.** The question gets a turn of its own in the helper, after
