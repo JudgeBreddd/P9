@@ -685,9 +685,9 @@ export function createGit({ link, writer = null }) {
     busy.add(slot);
     try {
       if (await lstat(folder).then(() => true, () => false)) return refuse(409, 'folder-exists');
-      // A worktree whose folder was deleted by hand stays registered (prunable) and holds its path and branch: drop
-      // those records first, as git gc would (only records whose folder is gone).
-      await look(root, ['worktree', 'prune']);
+      // A worktree whose folder was deleted by hand stays registered and holds its path and branch: drop that one record
+      // (the folder is known to be gone). Not a whole prune, which would also drop a worktree on a drive not mounted now.
+      await run('git', ['worktree', 'remove', '--force', '--', folder], { cwd: root, timeout: LIMITS.actionMs });
       // The PR's branch is always fetched by its full name (a single-branch or shallow clone's refspec does not cover it).
       const env = { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK }, remote = `refs/remotes/origin/${branch}`;
       const fe = await run('git', ['fetch', '--no-tags', '--recurse-submodules=no', '--', 'origin', `+refs/heads/${branch}:${remote}`], { cwd: root, timeout: LIMITS.actionMs, env });

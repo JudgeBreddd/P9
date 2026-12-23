@@ -114,9 +114,13 @@ test('Git actions: Work on PR makes a worktree on the PR branch beside the check
   r = await work(7); assert.deepEqual([r.status, r.folder, r.reused], [200, at, true], JSON.stringify(r));
   r = await work(11); assert.deepEqual([r.status, r.folder, r.reused], [200, at, true], JSON.stringify(r));
   assert.equal(existsSync(root + '-pr-11'), false);
-  // The folder deleted by hand (git keeps it registered, prunable): Work on PR makes it again.
+  // The folder deleted by hand (git keeps it registered, prunable): Work on PR makes it again. Another worktree whose
+  // folder is away at that moment (a drive not mounted) keeps its record.
+  const away = root + '-away'; g(repo, 'worktree', 'add', '-q', '-b', 'away', away, 'main'); await rename(away, away + '.off');
   await rm(at, { recursive: true, force: true });
   r = await work(7); assert.deepEqual([r.status, r.folder, r.reused], [200, at, false], JSON.stringify(r));
+  await rename(away + '.off', away); assert.match(g(repo, 'worktree', 'list', '--porcelain'), new RegExp('^worktree ' + away + '$', 'm'));
+  g(repo, 'worktree', 'remove', away);
   // The PR moved on after the worktree was removed: the branch an earlier Work on PR left is moved up to its tip.
   g(repo, 'worktree', 'remove', at);
   const id3 = ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid'];
