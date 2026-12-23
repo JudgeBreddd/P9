@@ -1457,6 +1457,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The lazy git and pull request views' own calls about a chat (shownChat.call): multi-store.mjs sends each to its machine.
     chatCall: (id, action, body) => call(action, body),
     gitPr() { const s = chats.get(active); if (s?.loaded) card.gitPr(s); },
+    // The open chat's git status alone, without asking GitHub (a file was written).
+    gitRead() { const s = chats.get(active); if (s?.loaded) card.gitMoved(s); },
     viewPr() { const s = chats.get(active); return s?.loaded ? card.viewPr(s) : Promise.resolve({ why: 'Open a chat first.' }); },
     // want: 'run' (the row) or 'stop' (its Stop button); a row clicked as its run starts does not stop it. A run whose
     // macro was removed can still be stopped.

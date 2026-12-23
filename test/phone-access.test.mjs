@@ -497,6 +497,7 @@ test('at 390 px a save in Files brings up the changed files, and the view keeps 
   await context.addInitScript((csrf) => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); sessionStorage.setItem('p9-csrf', csrf); }, session.csrf);
   const page = await context.newPage(), errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  const pr = (r) => r.url().endsWith(`/chat/${chat}/git/pr`), first = page.waitForResponse(pr, { timeout: 30000 });
   await page.goto(server.origin + '/next/#chat=' + chat);
   await page.getByText('echo:hello', { exact: true }).waitFor({ timeout: 30000 });
   await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Files', exact: true }).click();
@@ -506,6 +507,9 @@ test('at 390 px a save in Files brings up the changed files, and the view keeps 
   await files.locator('[data-dir="site"]').click();
   await files.locator('[data-file="site/base.txt"]').click();
   assert.equal(await open.count(), 0);
+  await first; // the chat's own read of its pull request
+  let asked = 0;
+  page.on('request', (r) => { if (pr(r)) asked++; });
   const editor = page.locator('[data-slot="file-editor"]');
   await editor.locator('[data-slot="file-text"]').fill('edited\n');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
@@ -513,6 +517,7 @@ test('at 390 px a save in Files brings up the changed files, and the view keeps 
   await page.keyboard.press('Escape');
   await editor.waitFor({ state: 'detached' });
   await open.filter({ hasText: '1 changed file in ' }).waitFor({ timeout: 10000 });
+  assert.equal(asked, 0, 'a save does not ask GitHub for the pull request');
 
   // Taken out of git but kept on disk: git lists it twice, the view once. A folder with its own repository says so.
   g(site, 'rm', '-q', '--cached', 'kept.txt');

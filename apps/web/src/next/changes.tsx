@@ -15,7 +15,7 @@ export type ChangesOf = {
   /** null while git has not answered. */
   st: GitStatus | null
   actions: React.ReactNode
-  /** Read the status and the branch's PR again. */
+  /** Read the status again. */
   refresh: () => void
 }
 
