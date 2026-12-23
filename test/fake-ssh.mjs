@@ -62,10 +62,11 @@ if (host.startsWith('password')) {
 }
 // A host named windows* is a Windows machine: its cmd can't run a Unix command, and PowerShell's lines (remote-windows.mjs,
 // base64) are played here, with FAKE_RUNTIME's daemon as the one behind the pipe. windows-git*: Git's shell is its login shell.
-// password-windows* wants
-// a password first; *-profile's login shell prints a line before anything else. Its P9 starts by FAKE_START, a sh script the test wrote; without one none is installed.
+// password-windows* wants a password first; *-profile's login shell prints a line before anything else. Its P9 starts by
+// FAKE_START, a sh script the test wrote; without one none is installed.
 if (/^(password-)?windows/.test(host) && !tunnel) {
   if (host.endsWith('-profile')) process.stdout.write('Welcome back\r\n');
+  if (command.join(' ') === 'exit 0') process.exit(0); // the password login (ssh-login.mjs): every shell there knows it
   const encoded = /^powershell\.exe .*-EncodedCommand (\S+)$/.exec(command.join(' '))?.[1], script = encoded && Buffer.from(encoded, 'base64').toString('utf16le');
   const there = path.join(process.env.FAKE_RUNTIME, 'p9-foundation'), PIPE = 'p9-foundation-0123456789abcdef0123', git = host.startsWith('windows-git');
   if (git && command.join(' ') === 'uname -s') { console.log('MINGW64_NT-10.0-26100'); process.exit(0); }

@@ -280,6 +280,7 @@ test('Link over ssh to a Windows machine with no control master here keeps the p
   assert.equal((await link(a.desk, { ssh: 'windows-profile' })).phase, 'done');
   assert.ok(!JSON.stringify(await ssh.calls()).includes(PASSWORD));
 });
+
 test('A connection to a Windows machine leaves no ssh and no credentials once it is aborted, and none in a folder another user owns', { timeout: 60000, skip }, async (t) => {
   const b = await remoteDaemon(t), ssh = await sshTo(b.state), program = path.join(ssh.bin, 'ssh'), folder = path.join(ssh.top, 'link', 'one'), stop = new AbortController();
   const tunnel = await connectWindows({ host: 'windows-b', ssh: program, folder, signal: stop.signal });
