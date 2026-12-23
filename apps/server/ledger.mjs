@@ -1,12 +1,11 @@
 // The daemon's durable record (sqlite, in the 0700 state home): chat events with monotonic cursors, conversations,
 // and operation IDs. Every mutation carries an operation ID bound to its login and payload; a retry gets the stored
 // reply, an ID whose first attempt never finished gets "outcome unknown", and nothing runs twice.
-import { LINK_PREVIEW_ROUTE } from '../../packages/protocol/web-link.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { RAISE } from '../../packages/protocol/index.mjs';
+import { RAISE, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
 import { checkpoint } from './checkpoint.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
