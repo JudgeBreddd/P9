@@ -1,14 +1,17 @@
 // The text editor a file opens in (CodeMirror 6), the same on the phone and the desktop: colours while typing, line numbers,
 // wrapped lines, brackets, indent, undo, find and replace. Loaded when a file opens; each language is its own chunk.
 import * as React from "react"
-import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete"
-import { defaultKeymap, history, historyKeymap, indentLess, indentMore, insertTab } from "@codemirror/commands"
+import { createPortal } from "react-dom"
+import { closeBrackets, closeBracketsKeymap, insertBracket } from "@codemirror/autocomplete"
+import { cursorCharLeft, cursorCharRight, cursorLineDown, cursorLineUp, defaultKeymap, history, historyKeymap, indentLess, indentMore, insertTab, undo } from "@codemirror/commands"
 import { StreamLanguage, bracketMatching, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language"
-import { closeSearchPanel, highlightSelectionMatches, search, searchKeymap } from "@codemirror/search"
+import { closeSearchPanel, highlightSelectionMatches, openSearchPanel, search, searchKeymap, searchPanelOpen } from "@codemirror/search"
 import { Annotation, Compartment, EditorState, Text, type Extension } from "@codemirror/state"
 import { EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers, type KeyBinding } from "@codemirror/view"
 import { tagHighlighter, tags } from "@lezer/highlight"
+import { SearchIcon, Undo2Icon } from "lucide-react"
 
+import { Button } from "@/components/ui/button"
 import { colourRules } from "../code-colours.mjs"
 
 const js = (config: { typescript?: boolean; jsx?: boolean }) => () => import("@codemirror/lang-javascript").then((m) => m.javascript(config))
@@ -74,6 +77,55 @@ const keys: KeyBinding[] = [
   ...[...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap].filter((k) => k.key !== "Escape"),
 ]
 
+// A phone's keys for what its keyboard hides or lacks. A bracket or quote brings its partner and wraps what is selected, as a
+// typed one does; with the cursor in a Find field it goes there.
+const inFind = (view: EditorView) => !!view.dom.querySelector(".cm-panel input:focus")
+const typed = (ch: string) => (view: EditorView) => {
+  if (inFind(view)) return document.execCommand("insertText", false, ch)
+  view.dispatch(insertBracket(view.state, ch) ?? view.state.update(view.state.replaceSelection(ch), { scrollIntoView: true, userEvent: "input.type" }))
+  view.focus()
+  return true
+}
+const onText = (run: (view: EditorView) => boolean) => (view: EditorView) => { view.focus(); return run(view) }
+const KEYS: { name: string; face: React.ReactNode; run: (view: EditorView) => boolean; hold?: boolean }[] = [
+  { name: "Tab", face: "Tab", run: onText(tab) },
+  ...([["(", "Bracket"], ["[", "Square bracket"], ["{", "Brace"], ['"', "Double quote"], ["'", "Quote"]] as const).map(([face, name]) => ({ name, face, run: typed(face) })),
+  { name: "Left", face: "←", run: onText(cursorCharLeft), hold: true },
+  { name: "Right", face: "→", run: onText(cursorCharRight), hold: true },
+  { name: "Up", face: "↑", run: onText(cursorLineUp), hold: true },
+  { name: "Down", face: "↓", run: onText(cursorLineDown), hold: true },
+  { name: "Undo", face: <Undo2Icon />, run: onText(undo) },
+  { name: "Find", face: <SearchIcon />, run: (view) => searchPanelOpen(view.state) ? closeSearchPanel(view) : openSearchPanel(view) },
+]
+
+/** Shown while a touch screen's keyboard is up (body.kbd, next.astro). An arrow repeats while it is held. */
+function KeyRow({ editor }: { editor: React.RefObject<EditorView | null> }) {
+  const timer = React.useRef(0), held = React.useRef(false)
+  const stop = () => window.clearTimeout(timer.current)
+  React.useEffect(() => stop, [])
+  const press = (key: (typeof KEYS)[number]) => { if (editor.current) key.run(editor.current) }
+  const repeat = (key: (typeof KEYS)[number], wait: number) => { timer.current = window.setTimeout(() => { held.current = true; press(key); repeat(key, 60) }, wait) }
+  return (
+    // A press that reached the page would take the focus, and with it the keyboard.
+    <div role="toolbar" aria-label="Editing keys" data-slot="editor-keys" onMouseDown={(e) => e.preventDefault()} onContextMenu={(e) => e.preventDefault()}
+      className="hidden touch-manipulation gap-1 select-none [-webkit-touch-callout:none] pointer-coarse:[.kbd_&]:flex">
+      {KEYS.map((key) => (
+        <Button key={key.name} type="button" variant="secondary" tabIndex={-1} aria-label={key.name} className={"h-10 min-w-0 flex-1 px-0 text-base" + (key.name === "Tab" ? " grow-[1.4] text-xs" : " font-mono")}
+          onPointerDown={() => { stop(); held.current = false; if (key.hold) repeat(key, 350) }} onPointerUp={stop} onPointerCancel={stop} onPointerLeave={stop}
+          onClick={() => { stop(); if (!held.current) press(key); held.current = false }}>{key.face}</Button>
+      ))}
+    </div>
+  )
+}
+
+export type Lines = { from: number; to: number; text: string }
+/** The whole lines a selection touches; one that ends at a line's start does not touch that line. */
+const linesOf = ({ doc, selection: { main } }: EditorState): Lines => {
+  const first = doc.lineAt(main.from), end = doc.lineAt(main.to)
+  const last = end.from === main.to && end.number > first.number ? doc.line(end.number - 1) : end
+  return { from: first.number, to: last.number, text: doc.sliceString(first.from, last.to) }
+}
+
 /** The file's own indent: its first line in by a tab or 2, 4 or 8 spaces, else the language's usual one. */
 const indentOf = (text: string, language: string) => {
   const first = /^(\t| {2}| {4}| {8})(?=\S)/m.exec(text)?.[1]
@@ -98,14 +150,16 @@ function setText(view: EditorView, value: string) {
 /**
  * One file's text. Give it the file's key, so another file starts a new editor. line: put the cursor on that line and show it,
  * then call onJumped. A touch screen does not get the focus with it: its keyboard would cover what the reader came for.
+ * onPick: what reads the selected lines, null once nothing is selected. keysAt: where the phone's key row goes.
  */
-export default function CodeEditor({ value, language, label, readOnly = false, line, onJumped, onChange }: {
+export default function CodeEditor({ value, language, label, readOnly = false, line, onJumped, onChange, onPick, keysAt }: {
   value: string; language: string; label: string; readOnly?: boolean; line?: number; onJumped?: () => void; onChange: (text: string) => void
+  onPick?: (lines: (() => Lines) | null) => void; keysAt?: HTMLElement | null
 }) {
   const box = React.useRef<HTMLDivElement>(null), editor = React.useRef<EditorView | null>(null)
-  const text = React.useRef({ value, eol: lineEnd(value) }), change = React.useRef(onChange)
+  const text = React.useRef({ value, eol: lineEnd(value) }), change = React.useRef(onChange), pick = React.useRef(onPick)
   const [lock] = React.useState(() => new Compartment())
-  change.current = onChange
+  change.current = onChange; pick.current = onPick
   React.useLayoutEffect(() => {
     const grammar = new Compartment(), prose = language === "markdown"
     const view = editor.current = new EditorView({
@@ -123,6 +177,7 @@ export default function CodeEditor({ value, language, label, readOnly = false, l
             "data-slot": "file-text", "aria-label": label, spellcheck: String(prose), autocorrect: prose ? "on" : "off", autocapitalize: prose ? "sentences" : "off",
           }),
           EditorView.updateListener.of((u) => {
+            if (u.selectionSet || u.docChanged) pick.current?.(u.state.selection.main.empty ? null : () => linesOf(u.state))
             if (!u.docChanged || u.transactions.some((t) => t.annotation(fromOutside))) return
             text.current.value = u.state.doc.sliceString(0, undefined, text.current.eol)
             change.current(text.current.value)
@@ -134,7 +189,15 @@ export default function CodeEditor({ value, language, label, readOnly = false, l
     box.current!.addEventListener("keydown", (e) => { if (e.key === "Escape" && (e.target as Element).closest(".cm-dialog")) e.stopPropagation() })
     // A language that does not load leaves the text plain.
     if (Object.hasOwn(LANGUAGES, language)) LANGUAGES[language]().then((l) => { if (editor.current === view) view.dispatch({ effects: grammar.reconfigure(l) }) }, () => {})
-    return () => { editor.current = null; view.destroy() }
+    // The keyboard opening makes the text shorter: the line being typed stays in sight.
+    let height = 0
+    const shorter = new ResizeObserver(() => {
+      const now = view.scrollDOM.clientHeight
+      if (now < height && view.hasFocus) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head) })
+      height = now
+    })
+    shorter.observe(view.scrollDOM)
+    return () => { shorter.disconnect(); editor.current = null; view.destroy(); pick.current?.(null) }
   }, [language, label, lock])
   React.useLayoutEffect(() => { editor.current?.dispatch({ effects: lock.reconfigure(access(readOnly)) }) }, [readOnly, lock])
   // The text changed under the editor: the version on disk loaded over it, or a save that wrote other text than it was sent.
@@ -151,5 +214,10 @@ export default function CodeEditor({ value, language, label, readOnly = false, l
     if (!matchMedia("(pointer: coarse)").matches) view.focus()
     onJumped?.()
   }, [line])
-  return <div ref={box} data-slot="code-editor" className="flex min-w-0 flex-1 text-xs/5 max-md:text-sm/normal pointer-coarse:text-sm/normal" />
+  return (
+    <>
+      <div ref={box} data-slot="code-editor" className="flex min-w-0 flex-1 text-xs/5 max-md:text-sm/normal pointer-coarse:text-sm/normal" />
+      {!readOnly && keysAt && createPortal(<KeyRow editor={editor} />, keysAt)}
+    </>
+  )
 }

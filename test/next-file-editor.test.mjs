@@ -211,3 +211,121 @@ test('/next Files editor: a read-only file takes no typing, Escape closes Find b
   await close();
   assert.deepEqual(errors, []);
 });
+
+test('/next Files editor: a phone\'s key row sits above the keyboard, types as a keyboard would, and leaves the line being typed in sight', { timeout: 60000 }, async (t) => {
+  const { page, link, ed, text, errors, settled, shot, close } = await open(t, { width: 390, height: 844, touch: true });
+  const keys = ed.getByRole('toolbar', { name: 'Editing keys' }), key = (name) => keys.getByRole('button', { name, exact: true });
+  const line = () => ed.locator('.cm-line.cm-activeLine').textContent();
+  // A headless browser has no keyboard: a shorter window is what the page sees when one opens.
+  const keyboard = (up) => page.setViewportSize({ width: 390, height: up ? 480 : 844 });
+  await link('big.py').tap();
+  await ed.locator('.cc-keyword').first().waitFor();
+  await settled();
+  assert.equal(await keys.isVisible(), false, 'no keyboard, no key row');
+  await ed.locator('.cm-line', { hasText: '# line 15' }).tap();
+  await page.waitForFunction(() => document.activeElement?.dataset.slot === 'file-text');
+  await keyboard(true);
+  await keys.waitFor();
+  await page.waitForFunction(() => {
+    const at = document.querySelector('.cm-activeLine').getBoundingClientRect(), box = document.querySelector('.cm-scroller').getBoundingClientRect();
+    return at.top >= box.top && at.bottom <= box.bottom;
+  }, null, { timeout: 5000 });
+  await settled();
+  const row = await keys.boundingBox();
+  assert.ok(row.x >= 0 && row.x + row.width <= 390 && row.y + row.height <= 480 && row.y + row.height >= 464, 'the row is the last thing above the keyboard: ' + JSON.stringify(row));
+  for (const skin of ['light', 'dark']) {
+    await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), skin === 'dark');
+    await settled();
+    await shot('phone-editor-keys-' + skin);
+  }
+  await text.press('End'); await text.press('Enter');
+  const focused = () => text.evaluate((e) => document.activeElement === e);
+  const indent = (await line()).length;
+  await key('Tab').tap();
+  assert.equal((await line()).length, indent + 4, 'Tab moves in by the file\'s indent');
+  await page.keyboard.type('f');
+  await key('Bracket').tap();
+  await key('Double quote').tap();
+  assert.match(await line(), /f\(""\)$/, 'a bracket and a quote bring their partners');
+  await page.keyboard.type('hi');
+  await key('Right').tap(); await key('Right').tap(); await key('Left').tap();
+  await page.keyboard.type(', x');
+  assert.match(await line(), /f\("hi", x\)$/, 'the arrows move by one');
+  assert.ok(await focused(), 'the keys leave the text focused, so the keyboard stays up');
+  await key('Undo').tap();
+  assert.doesNotMatch(await line(), /, x/, 'undo');
+  // Held, an arrow repeats, and lifting stops it.
+  const at = () => page.evaluate(() => [...document.querySelectorAll('.cm-activeLineGutter')].map((e) => Number(e.textContent)).find(Boolean));
+  const from = await at();
+  await key('Up').dispatchEvent('pointerdown');
+  await page.waitForFunction((n) => [...document.querySelectorAll('.cm-activeLineGutter')].some((e) => e.textContent && Number(e.textContent) <= n - 3), from, { timeout: 5000 });
+  await key('Up').dispatchEvent('pointerup');
+  const stopped = await at();
+  await page.waitForTimeout(200);
+  assert.equal(await at(), stopped, 'it stops when lifted');
+  await key('Find').tap();
+  await page.waitForFunction(() => document.activeElement?.getAttribute('name') === 'search');
+  const before = await text.textContent();
+  await key('Bracket').tap();
+  assert.equal(await ed.getByPlaceholder('Find').inputValue(), '(', 'with the cursor in Find a bracket goes there');
+  assert.equal(await text.textContent(), before);
+  await key('Find').tap();
+  await ed.locator('.cm-search').waitFor({ state: 'detached' });
+  await keyboard(false);
+  await keys.waitFor({ state: 'hidden' });
+  await close();
+  // Markdown: autocorrect and capitals are on, and Enter goes on with a list.
+  await link('note.md').tap();
+  await ed.locator('.cc-heading').first().waitFor();
+  assert.deepEqual(await text.evaluate((e) => [e.getAttribute('autocorrect'), e.getAttribute('autocapitalize'), e.spellcheck]), ['on', 'sentences', true]);
+  await text.press('ControlOrMeta+End');
+  await page.keyboard.type("- don't");
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('two');
+  assert.match(await fileText(page), /- don't\n- two$/);
+  assert.deepEqual(errors, []);
+});
+
+test('/next Files editor: Ask the agent puts the selected lines in the message box, closes the file and sends nothing', { timeout: 60000 }, async (t) => {
+  const { page, link, ed, text, errors, settled, shot } = await open(t);
+  const ask = ed.getByRole('button', { name: 'Ask the agent' }), box = page.getByRole('textbox', { name: 'Message composer' });
+  await box.fill('Why this?');
+  await link('small.py').click();
+  await ed.locator('.cc-keyword').first().waitFor();
+  assert.equal(await ask.count(), 0, 'nothing selected, nothing to ask about');
+  // From the middle of line 1 to the middle of line 2: whole lines go.
+  await ed.locator('.cm-line').first().click();
+  await text.press('Home'); await text.press('ArrowRight'); await text.press('Shift+ArrowDown');
+  await ask.waitFor();
+  await settled();
+  await shot('desktop-editor-ask');
+  await ask.click();
+  await ed.waitFor({ state: 'detached' });
+  assert.equal(await box.inputValue(), 'Why this?\n`small.py` lines 1-2:\n```python\ndef step(count):\n    return count\n```\n');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Message composer');
+  // One whole line selected down to the start of the next is that line; an edit not saved is said; a fence in the text gets a longer one.
+  await box.fill('');
+  await link('note.md').click();
+  await ed.locator('.cc-heading').first().waitFor();
+  await text.press('ControlOrMeta+Home');
+  await page.keyboard.type('```');
+  await text.press('Home'); await text.press('Shift+ArrowDown');
+  await ask.click();
+  await ed.waitFor({ state: 'detached' });
+  assert.equal(await box.inputValue(), '`note.md` line 1 (with changes not saved yet):\n````markdown\n```# Title\n````\n');
+  // A read-only file can be asked about too.
+  await box.fill('');
+  await link('locked.py').click();
+  await text.waitFor();
+  await text.press('ControlOrMeta+a');
+  await ask.click();
+  assert.match(await box.inputValue(), /^`locked\.py` line/);
+  // The app's own shortcut works from the text, as it did from the plain box.
+  await link('small.py').click();
+  await ed.locator('.cm-line').first().click();
+  const side = page.locator('[data-slot="next-sidebar-surface"]');
+  await side.waitFor();
+  await page.keyboard.press('Control+b');
+  await side.waitFor({ state: 'hidden', timeout: 5000 });
+  assert.deepEqual(errors, []);
+});

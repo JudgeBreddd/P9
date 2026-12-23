@@ -628,7 +628,14 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   assert.match(await fileText(page), /\*\*bold\*\*/);
   await editor.getByRole('button', { name: 'Preview', exact: true }).click();
   await editor.locator('[data-slot="file-rendered"]').waitFor();
-  await page.keyboard.press('Escape');
+  // Ask the agent goes back to the chat with the selected lines in its message box, not sent.
+  await editor.getByRole('button', { name: 'Edit', exact: true }).click();
+  await text.press('ControlOrMeta+a');
+  await editor.getByRole('button', { name: 'Ask the agent', exact: true }).click();
+  await dock.waitFor();
+  assert.match(await dock.inputValue(), /^`readme\.md` lines? [\d-]+:\n```markdown\n[^]*\*\*bold\*\*[^]*\n```\n$/);
+  await dock.fill('');
+  await tab('Files').click();
   // An image is shown read-only.
   await view.locator('[data-file="dot.png"]').click();
   await editor.locator('img[alt="dot.png"]').waitFor();
