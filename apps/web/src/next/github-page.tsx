@@ -1,5 +1,5 @@
 import * as React from "react"
-import { ChevronDown, CircleCheck, CircleMinus, CircleX, ListFilter, LoaderCircle, MessageSquare } from "lucide-react"
+import { ChevronDown, CircleCheck, CircleMinus, CircleX, Clock, ListFilter, LoaderCircle, MessageSquare } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
@@ -16,7 +16,7 @@ type Item = {
   draft?: boolean; branch?: string; checks?: string | null; mergeable?: string; additions?: number; deletions?: number; chats?: string[]; comments?: number
 }
 type Data = { me: string; totals: { pulls: number; issues: number }; main: object | null; pulls: Item[]; issues: Item[] }
-type Reading = { data?: Data; at?: number; error?: string }
+type Reading = { data?: Data; at?: number; error?: string; id?: string } // id: the project that answered
 type Kind = "pulls" | "issues"
 type Project = { id: string; github?: { repo: string }; needsLabel?: string }
 type Chat = { id: string; title: string; projectId?: string | null; usedAt?: number; archived?: boolean }
@@ -30,7 +30,7 @@ const kept = (): { kind: Kind; all: boolean; sort: string } => {
   return { kind: k.kind === "issues" ? "issues" : "pulls", all: k.all === true, sort: SORTS.some(([id]) => id === k.sort) ? k.sort : "ready" }
 }
 const NONE = { author: "", label: "", assignee: "", checks: "", draft: "" }
-const MARK = { passed: [CircleCheck, "text-(--status-green)"], failing: [CircleX, "text-(--status-red)"], running: [LoaderCircle, "text-(--status-amber)"], none: [CircleMinus, "text-muted-foreground"] } as const
+const MARK = { passed: [CircleCheck, "text-(--status-green)"], failing: [CircleX, "text-(--status-red)"], running: [LoaderCircle, "text-(--status-amber)"], waiting: [Clock, "text-muted-foreground"], none: [CircleMinus, "text-muted-foreground"] } as const satisfies Record<string, readonly [unknown, string]>
 const TONE: Record<string, string> = { green: "bg-(--status-green)", red: "bg-(--status-red)" }
 const values = (rows: Item[], of: (x: Item) => string[]) => [...new Set(rows.flatMap(of))].filter(Boolean).sort((a, b) => a.localeCompare(b))
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`
@@ -54,7 +54,7 @@ function Pick({ label, value, onChange, options }: { label: string; value: strin
 }
 
 function Row({ x, now, many, chat, onOpen, onChat }: { x: Item; now: number; many: boolean; chat: ReturnType<typeof chatOf>; onOpen: () => void; onChat: (id: string) => void }) {
-  const age = now - Date.parse(x.opened), word = checksWord(x.checks), [Icon, tone] = MARK[word]
+  const age = now - Date.parse(x.opened), word = checksWord(x.checks), [Icon, tone] = MARK[word as keyof typeof MARK]
   return (
     <li data-row={`${x.repo}#${x.number}`} className="relative flex gap-2.5 px-2 py-2.5 hover:bg-muted/40">
       {x.checks !== undefined && <Icon role="img" aria-label={`Checks: ${word}`} className={cn("mt-0.5 size-4 shrink-0", tone)} />}
@@ -95,8 +95,8 @@ function Row({ x, now, many, chat, onOpen, onChat }: { x: Item; now: number; man
 
 // GitHub: the open pull requests and issues of every repository a project links, read only. A row opens the view a
 // #N in a chat opens (github-reference-dialog.tsx), which stays where merging is done.
-export default function GithubPage({ projects, chats, active, store, openLink, Markdown, onChat, onClose }: {
-  projects: Project[]; chats: Chat[]; active?: Chat | null; store: any
+export default function GithubPage({ projects, chats, store, openLink, Markdown, onChat, onClose }: {
+  projects: Project[]; chats: Chat[]; store: any
   openLink: (url: string) => void; Markdown: React.ComponentProps<typeof GithubReferences>["Markdown"]; onChat: (id: string) => void; onClose: () => void
 }) {
   const repos = reposOf(projects), key = repos.map((r) => r.id + " " + r.repo).join("\n")
@@ -121,11 +121,13 @@ export default function GithubPage({ projects, chats, active, store, openLink, M
     const mine = ++seq.current
     last.current = { at: Date.now(), busy: true }; setBusy(true)
     await Promise.all(repos.map(async (r) => {
-      const a = await call("githubPulls", { id: r.id, wide: true })
+      // A repository two projects link may be on two machines: the next one is asked when the first cannot read it.
+      let a = await call("githubPulls", { id: r.id, wide: true }), id = r.id
+      for (const next of r.projects.slice(1)) if (a.status !== 200) { a = await call("githubPulls", { id: next, wide: true }); id = next }
       if (mine !== seq.current) return
       const at = Date.now()
       setNow(at)
-      setReads((was) => ({ ...was, [r.repo]: a.status === 200 ? { data: a.body as unknown as Data, at } : { ...was[r.repo], error: a.body?.error ?? "none" } }))
+      setReads((was) => ({ ...was, [r.repo]: a.status === 200 ? { data: a.body as unknown as Data, at, id } : { ...was[r.repo], error: a.body?.error ?? "none" } }))
     }))
     if (mine === seq.current) { last.current.busy = false; setBusy(false) }
   }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -141,23 +143,14 @@ export default function GithubPage({ projects, chats, active, store, openLink, M
     return () => { seq.current++; clearInterval(t); document.removeEventListener("visibilitychange", tick) }
   }, [read])
 
-  // The Git card beside the page still opens its own chat's repository: this page's view takes the event (NextApp's
-  // own view is not mounted while the page shows).
-  React.useEffect(() => {
-    const ask = (e: Event) => {
-      e.stopImmediatePropagation()
-      if (active) setOpen({ n: (e as CustomEvent<number>).detail, chat: active.id, project: active.projectId ?? null, at: Date.now() })
-    }
-    window.addEventListener("p9-github", ask, true)
-    return () => window.removeEventListener("p9-github", ask, true)
-  }, [active?.id, active?.projectId]) // eslint-disable-line react-hooks/exhaustive-deps
-  // The view reads and works from a chat: the row's own, else the newest of the repository's projects, else the project.
+  // The view reads and works from a chat: the row's own, else the newest of the project that answered, else that project.
   const openRow = (x: Item) => {
     const r = repos.find((y) => y.repo === x.repo)
     if (!r) return
+    const from = reads[r.repo]?.id ?? r.id
     const c = chats.find((y) => y.id === chatOf(x.chats ?? [], chats)?.id)
-      ?? chats.filter((y) => !y.archived && r.projects.includes(y.projectId ?? "")).sort((a, b) => (b.usedAt ?? 0) - (a.usedAt ?? 0))[0]
-    setOpen({ n: x.number, chat: c?.id ?? r.id, project: c?.projectId ?? r.id, at: Date.now() })
+      ?? chats.filter((y) => !y.archived && y.projectId === from).sort((a, b) => (b.usedAt ?? 0) - (a.usedAt ?? 0))[0]
+    setOpen({ n: x.number, chat: c?.id ?? from, project: c?.projectId ?? from, at: Date.now() })
   }
   // Work on PR made a chat: it shows, not this page. A merge: the list is read again.
   const viewStore = Object.assign(Object.create(store), {
@@ -171,6 +164,12 @@ export default function GithubPage({ projects, chats, active, store, openLink, M
   const { author, label, assignee, checks, draft } = filters
   const used = pulls ? filters : { author, label, assignee }
   const rows = sorted(pick(mine, { q, ...used }), sort) as Item[]
+  // The rows are drawn again only when something in them changed, not on every store update (each piece of a reply).
+  const rowsFor = rows.map((x) => ({ x, chat: chatOf(x.chats ?? [], chats) })), many = repos.length > 1
+  const open1 = React.useRef(openRow), chat1 = React.useRef(onChat)
+  open1.current = openRow; chat1.current = onChat
+  const drawn = React.useMemo(() => rowsFor.map(({ x, chat }) => <Row key={`${x.repo}#${x.number}`} x={x} now={now} many={many} chat={chat} onOpen={() => open1.current(x)} onChat={(id) => chat1.current(id)} />),
+    [JSON.stringify(rowsFor), now, many]) // eslint-disable-line react-hooks/exhaustive-deps
   const on = Object.values(used).filter(Boolean).length
   const set = (k: keyof typeof NONE) => (v: string) => setFilters((f) => ({ ...f, [k]: v }))
   // A filter's own value stays on its list when a new read no longer has it.
@@ -231,7 +230,7 @@ export default function GithubPage({ projects, chats, active, store, openLink, M
                 <Pick label="Author" value={author} onChange={set("author")} options={listed((x) => [x.author], author)} />
                 <Pick label="Label" value={label} onChange={set("label")} options={listed((x) => x.labels.map((l) => l.name), label)} />
                 <Pick label="Assigned to" value={assignee} onChange={set("assignee")} options={[[NOBODY, "Nobody"], ...listed((x) => x.assignees, assignee)]} />
-                {pulls && <Pick label="Checks" value={checks} onChange={set("checks")} options={[["passed", "Passed"], ["failing", "Failing"], ["running", "Running"], ["none", "None"]]} />}
+                {pulls && <Pick label="Checks" value={checks} onChange={set("checks")} options={[["passed", "Passed"], ["failing", "Failing"], ["running", "Running"], ["waiting", "Waiting"], ["none", "None"]]} />}
                 {pulls && <Pick label="Draft" value={draft} onChange={set("draft")} options={[["draft", "Drafts"], ["open", "Not drafts"]]} />}
                 <Button type="button" variant="ghost" size="xs" disabled={!on} className="self-end" onClick={() => setFilters(NONE)}>Clear</Button>
               </PopoverContent>
@@ -248,7 +247,7 @@ export default function GithubPage({ projects, chats, active, store, openLink, M
 
           {rows.length ? (
             <ul aria-label={pulls ? "Pull requests" : "Issues"} className="mt-2 divide-y divide-border">
-              {rows.map((x) => <Row key={`${x.repo}#${x.number}`} x={x} now={now} many={repos.length > 1} chat={chatOf(x.chats ?? [], chats)} onOpen={() => openRow(x)} onChat={onChat} />)}
+              {drawn}
             </ul>
           ) : (
             <div className="flex flex-col items-start gap-2 px-2 py-6 text-sm text-muted-foreground">
@@ -265,7 +264,7 @@ export default function GithubPage({ projects, chats, active, store, openLink, M
           })}
         </>
       )}
-      {open && <GithubReferences key={open.at} first={open.n} chat={open.chat} project={open.project} store={viewStore} openLink={openLink} Markdown={Markdown} />}
+      {open && <GithubReferences key={open.at} first={open.n} chat={open.chat} project={open.project} store={viewStore} openLink={openLink} Markdown={Markdown} pane="page" />}
     </div>
   )
 }

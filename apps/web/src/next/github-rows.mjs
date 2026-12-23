@@ -25,17 +25,20 @@ export const rowsOf = (repos, reads, kind) => repos.flatMap((r) => (reads[r.repo
   return { ...x, labels, repo: r.repo, needs: labels.some((l) => l.needs) || failing(x.checks) || (!x.bot && x.author !== reads[r.repo].data.me) };
 }));
 
-// Checks passed and nothing in the way of the merge: a draft counts, as its author may be waiting for the owner's word.
+// Checks passed and nothing in the way of the merge: a draft counts, as its author may be waiting for a go-ahead.
 export const ready = (p) => p.checks === 'SUCCESS' && p.mergeable !== 'CONFLICTING';
-export const checksWord = (c) => c === 'SUCCESS' ? 'passed' : failing(c) ? 'failing' : c === 'PENDING' || c === 'EXPECTED' ? 'running' : 'none';
+// A PR's checks as a word and its colour, here and in the PR view.
+/** @type {Record<string, [string, string]>} */
+export const CHECKS = { SUCCESS: ['passed', 'text-success'], FAILURE: ['failing', 'text-destructive'], ERROR: ['failing', 'text-destructive'], PENDING: ['running', ''], EXPECTED: ['waiting', ''] };
+export const checksWord = (c) => CHECKS[c]?.[0] ?? 'none';
 export const NOBODY = '\0'; // the assignee filter's "Nobody": no login can be it
 
 // q: every word in the title, number, author, branch, a label or the repository. The other filters: '' is any.
-export function pick(rows, { q = '', repo = '', draft = '', author = '', label: l = '', assignee = '', checks = '' }) {
+export function pick(rows, { q = '', draft = '', author = '', label: l = '', assignee = '', checks = '' }) {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   return rows.filter((x) => {
     const text = [x.title, '#' + x.number, x.author, x.branch, x.repo, ...x.labels.map((y) => y.name)].join('\n').toLowerCase();
-    return words.every((w) => text.includes(w)) && (!repo || x.repo === repo) && (!draft || x.draft === (draft === 'draft'))
+    return words.every((w) => text.includes(w)) && (!draft || x.draft === (draft === 'draft'))
       && (!author || x.author === author) && (!l || x.labels.some((y) => y.name === l)) && (!checks || checksWord(x.checks) === checks)
       && (!assignee || (assignee === NOBODY ? !x.assignees.length : x.assignees.includes(assignee)));
   });

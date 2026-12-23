@@ -25,7 +25,7 @@ if (!repo) { console.error('HTTP 502'); process.exit(1); }
 const commits = Object.keys(v).filter(k => /^c\\d+$/.test(k));
 if (commits.length && !repo.contexts) process.exit(1);
 console.log(JSON.stringify({ data: commits.length
-  ? { repository: Object.fromEntries(commits.map(k => [k, { statusCheckRollup: { contexts: { nodes: repo.contexts[v[k][0]] ?? [] } } }])) }
+  ? { repository: Object.fromEntries(commits.map(k => [k, { statusCheckRollup: { contexts: { pageInfo: { hasNextPage: !!repo.cut }, nodes: repo.contexts[v[k][0]] ?? [] } } }])) }
   : { viewer: { login: 'me' }, repository: repo.page } }));`, { mode: 0o755 });
   return (answer) => writeFile(path.join(bin, 'answer.json'), JSON.stringify(answer));
 }
@@ -34,7 +34,7 @@ const page = (history, pulls = [], issues = []) => ({
   pullRequests: { totalCount: pulls.length, nodes: pulls }, issues: { totalCount: issues.length, nodes: issues } });
 
 test('the GitHub page reads a linked repository by its project or a chat: PRs, issues, and each PR\'s chats', async (t) => {
-  const answer = await fakeGh(t), project = randomUUID(), other = randomUUID(), chat = randomUUID(), far = randomUUID();
+  const answer = await fakeGh(t), project = randomUUID(), other = randomUUID(), chat = randomUUID(), far = randomUUID(), twin = randomUUID(), near = randomUUID();
   const pull = { number: 21, title: 'Card prices', isDraft: false, headRefName: 'prices', isCrossRepository: false, mergeable: 'CONFLICTING',
     createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-02T10:00:00Z', additions: 42, deletions: 7, author: { __typename: 'User', login: 'ann' },
     labels: { nodes: [{ name: 'critical path', color: 'd93f0b' }, { name: 'odd', color: 'red;}' }] }, assignees: { nodes: [{ login: 'bo' }] },
@@ -43,16 +43,16 @@ test('the GitHub page reads a linked repository by its project or a chat: PRs, i
     [{ number: 7, title: 'Broken total', createdAt: '2026-12-01T10:00:00Z', updatedAt: 'soon', author: null, labels: { nodes: [] }, assignees: { nodes: [] }, comments: { totalCount: 3 } }]);
   shop.pullRequests.totalCount = 140;
   await answer({ 'example/shop': { page: shop } });
-  const projects = { [project]: 'example/shop', [other]: 'example/gone' }, rows = { [chat]: project, [far]: other };
+  const projects = { [project]: 'example/shop', [other]: 'example/gone', [twin]: 'Example/Shop' }, rows = { [chat]: project, [far]: other, [near]: twin }; // twin links the same one, typed another way
   const git = createGit({ link: { row: (id) => rows[id] ? { id, project: rows[id] } : null, githubOf: (row) => ({ repo: projects[row.project] }),
     projectGithub: (id) => projects[id] && { repo: projects[id] },
-    chatsAt: () => [{ id: chat, folder: '/x', branch: 'prices' }, { id: far, folder: '/y', branch: 'prices' }, { id: randomUUID(), folder: '/z', branch: null }] } });
+    chatsAt: (of) => [{ id: chat, folder: '/x', branch: 'prices' }, { id: far, folder: '/y', branch: 'prices' }, { id: near, folder: '/w', branch: 'prices' }, { id: randomUUID(), folder: '/z', branch: null }].filter((c) => of(c.id)) } });
   const got = await git.pulls(project, true);
   assert.deepEqual(got, { status: 200, repo: 'example/shop', me: 'me', totals: { pulls: 140, issues: 1 },
     main: { branch: 'main', state: 'green', running: false, failed: [], since: null, least: false },
     pulls: [{ number: 21, title: 'Card prices', draft: false, branch: 'prices', author: 'ann', checks: 'SUCCESS', opened: '2026-12-01T10:00:00Z',
       updated: '2026-12-02T10:00:00Z', bot: false, labels: [{ name: 'critical path', color: 'd93f0b' }, { name: 'odd', color: null }],
-      assignees: ['bo'], mergeable: 'CONFLICTING', additions: 42, deletions: 7, chats: [chat] },
+      assignees: ['bo'], mergeable: 'CONFLICTING', additions: 42, deletions: 7, chats: [chat, near] },
     { ...got.pulls?.[0], number: 22, author: 'renovate', bot: true, chats: [] }], // a fork's branch of the same name is not this chat's
     issues: [{ number: 7, title: 'Broken total', opened: '2026-12-01T10:00:00Z', updated: null, bot: false, labels: [], assignees: [], author: '', comments: 3 }] });
   assert.deepEqual(await git.pulls(chat, true), got); // a chat of that project reads the same
@@ -63,7 +63,7 @@ test('the GitHub page reads a linked repository by its project or a chat: PRs, i
 test('the GitHub page\'s main line: a red stays named and dated while a newer run goes, along the branch\'s own commits', async (t) => {
   const answer = await fakeGh(t), project = randomUUID();
   const git = createGit({ link: { row: () => null, projectGithub: () => ({ repo: 'example/shop' }) } });
-  const main = async (history, contexts) => { await answer({ 'example/shop': { page: page(history), contexts } }); return (await git.pulls(project, true)).main; };
+  const main = async (history, contexts, cut) => { await answer({ 'example/shop': { page: page(history), contexts, cut } }); return (await git.pulls(project, true)).main; };
   const at = (n) => `2026-12-01T10:${n}:00Z`;
   // d is still running, c and b failed, a passed; e is a merged PR's own commit, listed between them by date.
   const history = [commit('d', 'c', 'PENDING'), commit('c', 'b', 'FAILURE'), commit('e', null, 'SUCCESS'), commit('b', 'a', 'FAILURE'), commit('a', null, 'SUCCESS')];
@@ -81,6 +81,8 @@ test('the GitHub page\'s main line: a red stays named and dated while a newer ru
     { branch: 'main', state: 'red', running: false, failed: ['linux'], since: at(10), least: true });
   assert.deepEqual(await main([commit('c', 'a', 'FAILURE'), commit('a', null, 'SUCCESS')]),
     { branch: 'main', state: 'red', running: false, failed: [], since: null, least: false });
+  // More checks than were read and none of those failed: the commit's own result, not a pass.
+  assert.equal((await main([commit('c', 'a', 'FAILURE'), commit('a', null, 'SUCCESS')], { c: [run('linux', 'SUCCESS', at(10))] }, true)).state, 'red');
   // Nothing checks this branch, or there is no branch yet.
   assert.equal((await main([commit('c', null, null)])).state, null);
   assert.equal(await main([]), null);
@@ -212,6 +214,7 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     await hub.getByRole('button', { name: /^Card prices/ }).click();
     const dialog = page.getByRole('dialog', { name: '#21 Card prices' });
     await dialog.waitFor();
+    assert.equal(await dialog.getByRole('button', { name: 'Explain' }).count(), 0, 'no chat is showing to send it to: ' + say);
     assert.deepEqual(await page.evaluate(() => window.reads.filter((r) => r[1] === 'view')), [[chat.id, 'view']], say);
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });

@@ -1669,7 +1669,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return { folder, branch: b.code === 0 && b.out.trim() || null }; }
     catch { return { folder: null, branch: null }; }
   };
-  const lastFolder = (id) => { const r = db.prepare("SELECT cursor, data FROM events WHERE conversation = ? AND type = 'folder' ORDER BY cursor DESC LIMIT 1").get(id); return r ? { ...JSON.parse(r.data), cursor: r.cursor } : null; };
+  // Its newest 'folder' event. What was read is kept, so the next read walks only the chat's events since, not all of a
+  // long chat's (the GitHub page asks for every chat of a repository each minute).
+  const folders = new Map(); // chat: { seen: its newest cursor then, last }
+  const lastFolder = (id) => {
+    const had = folders.get(id) ?? { seen: 0, last: null }, seen = db.prepare('SELECT max(cursor) AS n FROM events WHERE conversation = ?').get(id).n ?? 0;
+    if (seen <= had.seen) return had.last;
+    const r = db.prepare("SELECT cursor, data FROM events WHERE conversation = ? AND type = 'folder' AND cursor > ? ORDER BY cursor DESC LIMIT 1").get(id, had.seen);
+    const last = r ? { ...JSON.parse(r.data), cursor: r.cursor } : had.last;
+    folders.set(id, { seen, last });
+    return last;
+  };
   const folderPublish = (id) => {
     const step = (folderQueue.get(id) ?? Promise.resolve()).then(async () => {
       const conversation = row(id); if (!conversation) return null;
@@ -3841,8 +3851,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       chatFolder: async (dir) => { const rel = path.relative(workspace, dir), at = rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel)) ? rel : dir; await folderCheck(at); return at; },
       projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null, lock: (id) => projects.lock(id, true),
       // The Git card's worktree list and the GitHub page: each open chat with the folder and branch it was last shown in
-      // (its newest 'folder' event).
-      chatsAt: () => db.prepare('SELECT id FROM conversations WHERE archived = 0').all()
+      // (its newest 'folder' event). of: only the chats it says yes to.
+      chatsAt: (of = () => true) => db.prepare('SELECT id FROM conversations WHERE archived = 0').all().filter((r) => of(r.id))
         .map((r) => { const at = lastFolder(r.id); return { id: r.id, folder: at?.folder, branch: at?.branch }; }).filter((r) => typeof r.folder === 'string'),
       record: appendEvent, flush: flushChunks, publish, park: parkStrict,
       epoch: epochOf, // U11 hooks: the chat's newest user event's cursor, a hook's epoch

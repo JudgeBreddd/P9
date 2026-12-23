@@ -329,6 +329,10 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     async reload() {
       await Promise.all(allStores().map(([, st]) => st.reload?.().catch(() => null)));
     },
+    // A new chat starts on the machine its project is on, whichever chat is showing.
+    addChat(opts = {}) {
+      return (opts.projectId ? resolveProjectStore(opts.projectId) : ownerStore()).addChat(opts);
+    },
     view(chatId, pick) {
       return resolveChatStore(chatId).view(chatId, pick);
     },

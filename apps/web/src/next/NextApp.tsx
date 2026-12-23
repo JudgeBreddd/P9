@@ -211,6 +211,7 @@ const SIDEBAR_DEFAULT = 256
 const SIDEBAR_MIN = 200
 const SIDEBAR_MAX = 420
 const READING_MAX_WIDTH = 760
+const GITHUB_MAX_WIDTH = 1080 // the GitHub page: its rows have a column on the right
 
 type FileNode = {
   id: string
@@ -1925,7 +1926,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     const pad = 32
     const avail = Math.max(0, rect.width - pad * 2)
     for (const c of cols) {
-      const baseWidth = Math.min(c === threadColRef.current && wideRef.current ? 1080 : READING_MAX_WIDTH, avail)
+      const baseWidth = Math.min(c === threadColRef.current && wideRef.current ? GITHUB_MAX_WIDTH : READING_MAX_WIDTH, avail)
       const idealViewportLeft = (vw - baseWidth) / 2
       const minViewportLeft = rect.left + pad
       const maxViewportLeft = rect.left + rect.width - pad - baseWidth
@@ -3333,7 +3334,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             ) : page === "usage" ? (
               <React.Suspense fallback={null}><UsagePage names={usageNames} onClose={() => setPage(null)} /></React.Suspense>
             ) : page === "github" ? (
-              <React.Suspense fallback={null}><GithubPage projects={snap.projects as any} chats={chats as any} active={activeChat} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} onClose={() => setPage(null)} /></React.Suspense>
+              <React.Suspense fallback={null}><GithubPage projects={snap.projects as any} chats={chats as any} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} onClose={() => setPage(null)} /></React.Suspense>
             ) : page === "files" ? (
               <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} /></React.Suspense>
             ) : page === "terminal" && isPhone ? (

@@ -864,7 +864,7 @@ export function createGit({ link, writer = null }) {
     try {
       const word = (v) => typeof v === 'string' && /^[A-Z_]+$/.test(v) ? v : null;
       const { viewer, repository: { pullRequests, issues, defaultBranchRef } } = JSON.parse(x.stdout).data;
-      const chats = wide ? (link.chatsAt?.() ?? []).filter(c => c.branch && linkedRepo(c.id) === repo) : [];
+      const chats = wide ? (link.chatsAt?.(id => linkedRepo(id)?.toLowerCase() === repo.toLowerCase()) ?? []).filter(c => c.branch) : [];
       const list = pullRequests.nodes.filter(p => validNumber(String(p?.number))).map(p => ({
         number: p.number, title: String(p.title ?? '').slice(0, 300), draft: !!p.isDraft, branch: String(p.headRefName ?? '').slice(0, 255),
         author: String(p.author?.login ?? '').slice(0, 100), checks: word(p.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state),
@@ -893,12 +893,13 @@ export function createGit({ link, writer = null }) {
     }
     const bad = recent.some(c => c.state !== 'EXPECTED') ? await query(
       `query($o:String!,$n:String!,${recent.map((_, i) => `$c${i}:GitObjectID!`).join(',')}){repository(owner:$o,name:$n){${recent.map((_, i) =>
-        `c${i}:object(oid:$c${i}){... on Commit{statusCheckRollup{contexts(first:100){nodes{... on CheckRun{name conclusion completedAt} ... on StatusContext{context state createdAt}}}}}}`).join(' ')}}}`,
+        `c${i}:object(oid:$c${i}){... on Commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name conclusion completedAt} ... on StatusContext{context state createdAt}}}}}}`).join(' ')}}}`,
       recent.flatMap((c, i) => ['-f', `c${i}=${c.oid}`])).then(r => r.code === 0 ? JSON.parse(r.stdout).data.repository : null).catch(() => null) : null;
     for (const [i, c] of recent.entries()) {
-      const all = bad?.[`c${i}`]?.statusCheckRollup?.contexts?.nodes;
+      const read = bad?.[`c${i}`]?.statusCheckRollup?.contexts, all = read?.nodes;
       const failed = (all ?? []).filter(k => { const s = k?.conclusion ?? k?.state; return FAILED.has(s) && s !== 'CANCELLED'; });
-      c.red = all ? failed.length > 0 : /^(FAILURE|ERROR)$/.test(c.state); // the names could not be read: the commit's own result
+      // The names could not be read, or not all of them and none that failed: the commit's own result.
+      c.red = failed.length > 0 || (!all || !!read.pageInfo?.hasNextPage) && /^(FAILURE|ERROR)$/.test(c.state);
       c.failed = [...new Set(failed.map(k => String(k.name ?? k.context ?? '').slice(0, 200)))].slice(0, 20);
       c.since = failed.map(k => when(k.completedAt ?? k.createdAt)).filter(Boolean).sort()[0] ?? null;
     }

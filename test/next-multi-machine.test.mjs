@@ -397,6 +397,18 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   }
 });
 
+test('a new chat for a named project starts on the machine that project is on, whichever machine\'s chat is showing', async () => {
+  const made = [], store = (name, project) => ({ start() { return this; }, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [],
+    getState: () => ({ chats: [], projects: [{ id: project }], archivedProjects: [], asks: [] }), addChat: async (o) => { made.push([name, o]); return name; } });
+  const machines = [{ id: 'here', local: true, status: 'connected' }, { id: 'far', status: 'connected' }];
+  const multi = createMultiStore(store('here', 'p-here'), { primary: () => machines[0], list: () => machines, get: (id) => machines.find((m) => m.id === id), transportOf: () => () => {}, subscribe: () => () => {} },
+    { createStore: () => store('far', 'p-far') });
+  assert.equal(await multi.addChat({ projectId: 'p-far', title: 'Work' }), 'far');
+  assert.equal(await multi.addChat({ projectId: 'p-here' }), 'here');
+  assert.equal(await multi.addChat({}), 'here'); // no project: the machine showing
+  assert.deepEqual(made[0], ['far', { projectId: 'p-far', title: 'Work' }]);
+});
+
 test('expandAddress: a bare MagicDNS name or a scheme-less ts.net name becomes an https address; nothing else gets looser', () => {
   const at = (raw) => expandAddress(raw, 'tail1234.ts.net');
   assert.equal(at('my-server'), 'https://my-server.tail1234.ts.net');
