@@ -19,6 +19,8 @@
   --agent-codex: #6cbcf5;
   --agent-agy: #2fb8a6;
 }
+/* Darker on a light page, so a name can be read there. */
+:root:not(.dark) { --agent-claude: #a04526; --agent-codex: #17639a; --agent-agy: #0d6a5f; }
 
 /* P9 Full-Black Monochrome + Starlight tokens mapped onto Solid Glass CSS variables. */
 .dark {

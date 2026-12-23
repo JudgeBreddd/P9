@@ -101,7 +101,7 @@ test('/next: @ lists chats, a pick is coloured and links on send, the row under 
   // Six linked: four names, the newest first, then +2.
   for (const title of ['Seed order', 'Watering plan', 'Plant labels', 'Compost notes', 'Capcom']) {
     await until(async () => (await daemon.desk('/chat')).body.conversations.find((c) => c.id === main).state !== 'turn', 'the turn ends');
-    await box.fill('And @' + title.slice(0, 5)); await list.waitFor(); await box.press('Enter'); await box.press('Enter');
+    await box.fill('And @' + title.slice(0, 5).trim()); await list.waitFor(); await box.press('Enter'); await box.press('Enter');
     await until(async () => (await linksOf()).includes(ids[title]), title + ' linked');
   }
   await page.waitForFunction(() => document.querySelectorAll('[data-slot="link-row"] > [data-slot="link"]').length === 4);
