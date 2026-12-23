@@ -54,7 +54,7 @@ test('/next: @ lists chats, a pick is coloured and links on send, the row under 
 
   const { server, browser } = await openDist(t);
   const errors = [];
-  const shot = async (page, name) => { if (process.env.GITHUB_ACTIONS) return; for (const look of ['light', 'dark']) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), look === 'dark'); await page.waitForTimeout(300); console.log(`P9_SHOT ${name}-${look} ` + (await page.screenshot()).toString('base64')); } };
+  const shot = async (page, name) => { if (process.env.GITHUB_ACTIONS) return; for (const look of ['light', 'dark']) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), look === 'dark'); await page.waitForTimeout(300); await page.waitForFunction(() => !document.getAnimations().some((a) => a instanceof CSSTransition && a.playState === 'running')); console.log(`P9_SHOT ${name}-${look} ` + (await page.screenshot()).toString('base64')); } };
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on('pageerror', (e) => errors.push(e.message));
   await page.exposeFunction('__p9Chat', (action, payload) => send(action, payload));
