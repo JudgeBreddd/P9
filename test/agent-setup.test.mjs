@@ -30,7 +30,8 @@ const COMMANDS = { 'claude:login': 'claude auth login', 'codex:login': 'codex lo
 async function start(t, clis, { without } = {}) {
   const tmpdir = await mkdtemp(path.join(os.tmpdir(), 'p9-tmux-')), bin = await mkdtemp(path.join(os.tmpdir(), 'p9-bin-')), socket = 'p9a-' + randomUUID().slice(0, 8);
   t.after(() => rm(bin, { recursive: true, force: true }));
-  for (const name of clis) await writeFile(path.join(bin, name), '#!/bin/sh\necho stand-in "$0" "$@" ran >&2\nexit 9\n', { mode: 0o755 });
+  // Each answers --version with a version above any floor (the wizard's Continue checks it), and says it ran otherwise.
+  for (const name of clis) await writeFile(path.join(bin, name), '#!/bin/sh\n[ "$1" = --version ] && { echo 99.0.0; exit 0; }\necho stand-in "$0" "$@" ran >&2\nexit 9\n', { mode: 0o755 });
   const tmuxDir = path.dirname(execFileSync('sh', ['-c', 'command -v tmux']).toString().trim());
   let PATH = [bin, path.dirname(process.execPath), tmuxDir, '/bin'].join(':');
   if (without) {
@@ -121,7 +122,7 @@ test('O536: /setup/agents checks each agent picked is installed and new enough, 
   // Review 670 #3: an older desktop's wizard names only claude and codex; an agent left out is false.
   let r = await call(instance, '/setup/agents', 'POST', { claude: false, codex: true });
   assert.deepEqual([r.status, r.error], [409, 'agents-not-installed']);
-  assert.match(r.detail, /^Codex is not installed on this computer\. P9 runs your own copy, and does not come with one\. Install it in a terminal: npm install -g @openai\/codex /);
+  assert.match(r.detail, /^Codex is not installed on this computer\. P9 runs your own copy, and does not come with one\. Install it in a terminal: curl -fsSL https:\/\/chatgpt\.com\/codex\/install\.sh \| sh /);
   await standIn(instance, 'codex', 'codex-cli 0.150.0');
   r = await call(instance, '/setup/agents', 'POST', { claude: false, codex: true });
   assert.deepEqual([r.status, r.error], [409, 'agents-not-installed']);
@@ -303,7 +304,7 @@ test('/next wizard on a real daemon: Continue checks the agents picked are insta
   await wiz.getByRole('button', { name: 'Continue', exact: true }).click();
   const failed = wiz.locator('[data-slot="wiz-fail"]').filter({ hasText: 'An agent you picked is not installed on this computer, or is too old.' });
   await failed.waitFor({ timeout: 10000 });
-  assert.match(await failed.innerText(), /curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash[\s\S]*npm install -g @openai\/codex/);
+  assert.match(await failed.innerText(), /curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash[\s\S]*curl -fsSL https:\/\/chatgpt\.com\/codex\/install\.sh \| sh/);
   assert.equal(await wiz.locator('h2').innerText(), 'Claude, Codex, AGY or several?', 'a failure stays on the step to be read');
   await shot('next-d16-setup-failed');
   // Installed now (stand-ins that answer --version), Retry and Continue go on to the two picked, and nothing else.
