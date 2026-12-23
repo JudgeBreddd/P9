@@ -249,6 +249,14 @@ test('a read waits for a change under way, a Temporary P9 says so, and a failed 
   assert.equal(await next.reopen(), false);
   assert.equal((await next.state()).error, 'not-reopened');
   running = true;
+  const kept = config;
+  // Left off instead: the next start does not try, and the row says no more about it.
+  const prefs = db.prepare("SELECT value FROM prefs WHERE key = 'phone-address'").get().value;
+  const leave = make();
+  assert.equal((await leave.off()).on, false);
+  assert.equal((await leave.state()).error, undefined);
+  assert.equal(JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'phone-address'").get().value).on, false);
+  db.prepare("UPDATE prefs SET value = ? WHERE key = 'phone-address'").run(prefs); config = kept;
   const third = make();
   assert.equal(await third.reopen(), true);
   assert.deepEqual(await third.state(), { on: true, origin: ORIGIN, by: 'p9', temporary: true });
@@ -287,7 +295,7 @@ test('/next UI: the Private https address switch, its missing steps and its word
   const { server, browser } = await openDist(t);
   const tab = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [], opened = [];
-  let temporary = false; // the stand-in for a daemon started to stop when unused
+  let more = {}; // what a daemon in a state this one is not in adds: started to stop when unused, or its address did not reopen
   tab.on('pageerror', (e) => errors.push(e.message));
   await tab.exposeFunction('__p9Open', (href) => { opened.push(href); });
   await tab.exposeFunction('__p9Primary', async (action, { op, ...payload } = {}) => {
@@ -295,7 +303,7 @@ test('/next UI: the Private https address switch, its missing steps and its word
     if (!route) return { status: 400, body: { error: 'request-refused' } };
     const r = await http({ socketPath: p9.credentials.socketPath, method: route[0], route: route[1], body: route[2] && JSON.stringify(route[2]),
       headers: { ...authenticated(p9.credentials), ...(route[2] ? { 'content-type': 'application/json' } : {}), ...(op ? { 'x-p9-op': op } : {}) } }).catch(() => null);
-    return r ? { status: r.status, body: { ...(r.text ? JSON.parse(r.text) : {}), ...(temporary && action === 'machineLink' ? { temporary } : {}) } } : { status: 503, body: { error: 'daemon-unavailable' } };
+    return r ? { status: r.status, body: { ...(r.text ? JSON.parse(r.text) : {}), ...(action === 'machineLink' ? more : {}) } } : { status: 503, body: { error: 'daemon-unavailable' } };
   });
   await tab.addInitScript(() => {
     window.p9 = {
@@ -362,10 +370,25 @@ test('/next UI: the Private https address switch, its missing steps and its word
     await tab.locator('[data-slot="sidebar-footer-settings"]').click();
     await tab.getByRole('button', { name: 'Remote Connect' }).click();
     await row.getByText("Off: your phone and linked machines can't reach my-remote.").waitFor();
-    temporary = true;
+    more = { temporary: true };
     await toggle.click();
     await row.getByText('P9 on my-remote is on Temporary, so the address stops with it.').waitFor();
     await shots('o553-temporary');
+    await toggle.click();
+    await row.getByText("Off: your phone and linked machines can't reach my-remote.").waitFor();
+
+    // It did not open again at the start: turned on again, or left off for good.
+    more = { error: 'not-reopened' };
+    await tab.keyboard.press('Escape');
+    await tab.locator('[data-slot="sidebar-footer-settings"]').click();
+    await tab.getByRole('button', { name: 'Remote Connect' }).click();
+    await step.getByText('It was on, but is not open now.').waitFor();
+    await step.getByRole('button', { name: 'Turn on again' }).waitFor();
+    await shots('o553-not-reopened');
+    more = {};
+    await step.getByRole('button', { name: 'Leave it off' }).click();
+    await step.waitFor({ state: 'detached' });
+    assert.equal(await toggle.getAttribute('aria-checked'), 'false');
     assert.deepEqual(errors, []);
   } finally { await tab.close().catch(() => {}); }
 });

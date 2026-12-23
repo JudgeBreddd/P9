@@ -66,6 +66,7 @@ export function PrivateAddress({ turned }: { turned?: () => void }) {
           <div className="flex flex-wrap gap-2">
             {step?.open && now.link && <Button size="sm" onClick={() => void p9()?.openLink?.(now.link!).catch(() => setNote("The page did not open: " + now.link))}>{step.open}</Button>}
             <Button size="sm" variant="outline" onClick={() => void ask(step ? true : null)}>{step?.again ?? "Check again"}</Button>
+            {now.error === "not-reopened" && <Button size="sm" variant="outline" onClick={() => void ask(false)}>Leave it off</Button>}
           </div>
         </div>
       )}
