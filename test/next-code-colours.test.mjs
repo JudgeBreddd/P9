@@ -6,10 +6,12 @@ import { A, LIST, chunk, ev, openDist } from './next-live-shared.mjs';
 
 const fence = (lang, code) => '```' + lang + '\n' + code + '\n```';
 const PY = '# total of a cart\ndef total(items, rate=1.5):\n    print("sum", items)\n    return sum(items) * rate + 2';
-const TS = '// cart\nexport class Cart {\n  total(n: number): string {\n    const sum = n * 100\n    return format({ unit: "cents", sum })\n  }\n}';
+const TS = '// cart\nfunction ok(x: unknown): asserts x {}\nexport class Cart {\n  total(n: number): string {\n    const sum = n * 100\n    this.items.push(sum)\n    return format({ unit: "cents", sum })\n  }\n}';
 const REPLY = [fence('python', PY), fence('typescript', TS), fence('diff', '-old line\n+new line'),
   fence('ansi', '\u001b[31mfail\u001b[0m \u001b[32mpass\u001b[0m \u001b[36mnote\u001b[0m'), fence('rust', 'fn main() {}'), fence('go', 'func main() {}'),
-  fence('elixir', 'defmodule A do end'), '- in a list:\n\n  ```python\n  def one():\n      return 1\n  ```'].join('\n\n');
+  fence('elixir', 'defmodule A do end'),
+  fence('json', '{ "sku": 2 }'), fence('css', '@media screen and (min-width: 40rem) {\\n  .a { -webkit-box-orient: vertical; display: flex }\\n}'),
+  fence('jsx', 'const a = <p className="x">hi</p>'), '- in a list:\n\n  ```python\n  def one():\n      return 1\n  ```'].join('\n\n');
 
 // Each word's colour and its contrast on the block behind it, painted on a canvas so oklch and color-mix read as drawn.
 const words = (block) => block.evaluate((el) => {
@@ -41,8 +43,8 @@ test('/next code colours: one colour per meaning, readable in each look, ANSI na
     }, { LIST, history });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     const md = page.locator('[data-reply] [data-md]'), blocks = md.locator('[data-slot="code-block"]');
-    const [py, ts, diff, ansi, rust, go, other] = [0, 1, 2, 3, 4, 5, 6].map((i) => blocks.nth(i));
-    for (const b of [py, ts, diff, ansi, rust, go]) await b.locator('code span[style*="--shiki"]').first().waitFor({ timeout: 15000 });
+    const [py, ts, diff, ansi, rust, go, other, json, css, jsx] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => blocks.nth(i));
+    for (const b of [py, ts, diff, ansi, rust, go, json, css, jsx]) await b.locator('code span[style*="--shiki"]').first().waitFor({ timeout: 15000 });
     await md.locator('li code .cc-keyword').first().waitFor({ timeout: 15000 });
 
     // The logo sits in the header of a language that has one; any other block shows its name alone.
@@ -52,8 +54,8 @@ test('/next code colours: one colour per meaning, readable in each look, ANSI na
     for (const [look, theme] of [['p9', ''], ['duskwood', 'duskwood'], ['azure', 'p9-event-horizon-azure']]) {
       await page.evaluate((id) => { if (id) document.documentElement.dataset.theme = id; else delete document.documentElement.dataset.theme; }, theme);
       await page.waitForTimeout(300);
-      const p = await words(py), s = await words(ts), d = await words(diff), a = await words(ansi), l = await words(md.locator('li'));
-      for (const w of [...p, ...s, ...d, ...a, ...l]) assert.ok(w.ratio >= 4.5, `${look}: ${w.text} reads at ${w.ratio.toFixed(2)}:1 (${w.colour})`);
+      const p = await words(py), s = await words(ts), j = await words(json), c = await words(css), x = await words(jsx), d = await words(diff), a = await words(ansi), l = await words(md.locator('li'));
+      for (const w of [...p, ...s, ...j, ...c, ...x, ...d, ...a, ...l]) assert.ok(w.ratio >= 4.5, `${look}: ${w.text} reads at ${w.ratio.toFixed(2)}:1 (${w.colour})`);
       const text = await py.evaluate((el) => getComputedStyle(el).color);
       const kinds = [of(p, 'def').colour, of(p, 'total').colour, of(p, '"sum"').colour, of(p, '1.5').colour];
       assert.equal(new Set([...kinds, text]).size, 5, `${look}: keyword, function, string, number and text are five colours: ${[...kinds, text]}`);
@@ -64,6 +66,15 @@ test('/next code colours: one colour per meaning, readable in each look, ANSI na
       assert.equal(of(s, '100').colour, kinds[3]);
       assert.equal(of(l, 'def').colour, kinds[0]);
       assert.equal(of(l, '1').colour, kinds[3]);
+      // Words the Shiki theme's own, narrower rules would claim: self is a keyword, word operators are keywords, and keys,
+      // prefixed properties and attribute names are plain.
+      assert.equal(of(s, 'this').colour, kinds[0], `${look}: this`);
+      assert.equal(of(s, 'asserts').colour, kinds[0], `${look}: asserts`);
+      assert.equal(of(c, 'and').colour, kinds[0], `${look}: and`);
+      for (const [list, part] of [[j, 'sku'], [c, '-webkit-box-orient'], [x, 'className']]) {
+        const w = list.find((y) => y.text.includes(part));
+        assert.equal(w?.colour, text, `${look}: ${part} is a plain name: ${list.map((y) => y.text + ' ' + y.colour).join(' | ')}`);
+      }
       // Added is green and removed red; ANSI's red, green and cyan stay apart and true.
       const [removed, added] = [of(d, '-old line').rgb, of(d, '+new line').rgb];
       assert.ok(removed[0] > removed[1] && added[1] > added[0], `${look}: removed ${removed} red, added ${added} green`);

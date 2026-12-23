@@ -37,13 +37,16 @@ const theme = {
   tokenColors: [
     ...(base.tokenColors ?? []),
     rule("foreground", "meta.function-call.arguments", "variable.other.object", "variable.other.class", "variable.other.constant",
-      "support.type.property-name", "entity.name.tag.yaml"),
+      "support.type.property-name", "support.type.property-name.json", "support.type.vendored.property-name", "entity.name.tag.yaml",
+      "entity.other.attribute-name.js", "entity.other.attribute-name.tsx", "entity.other.attribute-name.html"),
     rule("token-function", "support.type", "support.class", "entity.name.tag"),
     rule("token-constant", "keyword.other.unit"),
-    rule("token-keyword", "variable.language"),
+    rule("token-keyword", "variable.language", "variable.language.this"),
     rule("token-punctuation", "keyword.operator", "punctuation.separator.key-value", "punctuation.definition.tag",
       "punctuation.section", "punctuation.terminator", "punctuation.accessor", "meta.brace"),
-    rule("token-keyword", "keyword.operator.new", "keyword.operator.expression", "keyword.operator.logical.python"),
+    rule("token-keyword", "keyword.operator.new", "keyword.operator.expression", "keyword.operator.logical.python",
+      "keyword.operator.logical.and", "keyword.operator.logical.not", "keyword.operator.logical.only", "keyword.operator.type.asserts",
+      "keyword.operator.type.modifier"),
   ],
 }
 

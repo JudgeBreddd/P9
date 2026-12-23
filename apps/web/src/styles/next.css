@@ -436,13 +436,13 @@ body.kbd .next-phone-nav { display: none; }
   --code-removed: var(--destructive);
   --code-cyan: oklch(0.8 0.1 210);
 }
-/* Azure keeps its own syntax colours, the same as its Dev Focus editor theme. */
+/* Azure keeps its own syntax colours (numbers mint, apart from its amber strings). Comments stay the look's muted text:
+   Azure's dimmer grey is under 4.5:1 on a diff's tinted rows. */
 :root[data-theme="p9-event-horizon-azure"] {
   --code-keyword: var(--p9-syntax-violet);
   --code-function: var(--p9-syntax-azure);
   --code-string: var(--p9-syntax-amber);
   --code-number: var(--p9-syntax-mint);
-  --code-comment: var(--p9-text-muted);
   --code-punct: var(--p9-text-secondary);
   --code-added: var(--p9-syntax-mint);
   --code-removed: var(--p9-syntax-red);
