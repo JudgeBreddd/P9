@@ -158,6 +158,9 @@ export const chatRoutes = (AGENT_IDS) => {
     machineLink: b => {
       const k = Object.keys(b);
       if (!k.length) return ['GET', '/machines/links'];
+      // Link over ssh: { ssh: null } reads how far it is; a host starts it, with that machine's password when it asked for one.
+      if (b.ssh === null && k.length === 1) return ['GET', '/machines/links/ssh'];
+      if (typeof b.ssh === 'string') return k.every(x => ['ssh', 'password', 'update'].includes(x)) && ['POST', '/machines/links/ssh', b];
       if (k.length !== 1) return false;
       if (typeof b.origin === 'string') return ['POST', '/machines/links/request', { origin: b.origin }];
       if (uuid(b.complete)) return ['POST', '/machines/links/complete', { requestId: b.complete }];

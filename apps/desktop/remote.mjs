@@ -57,6 +57,10 @@ const SSH_OPTIONS = ['-o', 'BatchMode=yes', ...TOFU, '-o', 'ConnectTimeout=10', 
 // stops ssh trying its default key files, so the ones that exist are listed first, in ssh's order: the person's keys still go first.
 let KEY = null;
 export const useKey = (file) => { KEY = file; };
+// The environment every ssh here starts with: this app's own. The daemon passes the allow-list its other programs get.
+let ENV = () => process.env;
+export const useEnv = (make) => { ENV = make; };
+export const sshEnv = () => ENV();
 const DEFAULT_KEYS = ['id_rsa', 'id_ecdsa', 'id_ecdsa_sk', 'id_ed25519', 'id_ed25519_sk', 'id_xmss', 'id_dsa'];
 const identity = () => KEY && existsSync(KEY)
   ? [...DEFAULT_KEYS.map(k => path.join(os.homedir(), '.ssh', k)).filter(existsSync), KEY].flatMap(f => ['-o', 'IdentityFile=' + f]) : [];
@@ -72,8 +76,10 @@ const changed = (err) => Object.assign(new Error('ssh-host-key-changed'), { know
 // (askable below), so a remote that refuses every key needs one from this computer (ssh-key-needed), and how to add one; an
 // unknown host key there is not that, so it stays server-unreachable.
 const KEYLESS = /Permission denied|No more authentication methods/;
+// ssh names what the remote would take: one that lists no kind of password login can't be opened with a password.
+const NO_PASSWORD = /Permission denied \((?![^)]*(?:password|keyboard-interactive))[^)]*\)/;
 export const sshFailure = (err, keysOnly = false) => CHANGED.test(err) ? changed(err)
-  : new Error(!LOGIN.test(err) ? 'server-unreachable' : !keysOnly ? 'ssh-login-needed' : KEYLESS.test(err) ? 'ssh-key-needed' : 'server-unreachable');
+  : Object.assign(new Error(!LOGIN.test(err) ? 'server-unreachable' : !keysOnly ? 'ssh-login-needed' : KEYLESS.test(err) ? 'ssh-key-needed' : 'server-unreachable'), { noPassword: NO_PASSWORD.test(err) });
 // With no control master the password goes through SSH_ASKPASS_REQUIRE=force, OpenSSH 8.4 and later. Windows 10's own ssh
 // (OpenSSH_for_Windows_7.7p1) is older and would read a hidden console instead, so there P9 stays keys only. `ssh -V` once
 // per ssh program; a version it cannot read counts as too old. A -V that fails or times out (an antivirus scan on first run)
@@ -82,7 +88,7 @@ export const asksForce = (version) => { const m = /OpenSSH\S*?_(\d+)\.(\d+)/.exe
 const versions = new Map();
 const askable = (ssh) => {
   if (!noMaster()) return Promise.resolve(true); // the control master's login has no such need
-  if (!versions.has(ssh)) versions.set(ssh, new Promise((resolve) => execFile(ssh, ['-V'], { timeout: 10000, windowsHide: true }, (error, out, err) => {
+  if (!versions.has(ssh)) versions.set(ssh, new Promise((resolve) => execFile(ssh, ['-V'], { timeout: 10000, windowsHide: true, env: ENV() }, (error, out, err) => {
     if (error) versions.delete(ssh);
     resolve(asksForce(String(err) + String(out)));
   })));
@@ -165,8 +171,8 @@ export async function sshCall(run, ssh, host, argv, options = {}, callback) {
   const password = held.get(host);
   let given = false;
   const ask = password ? await askpass(() => given ? null : (given = true, password)).catch(() => null) : null;
-  options = { windowsHide: true, ...options };
-  const child = run(ssh, ask ? [...ASKING, ...argv] : argv, ask ? { ...options, env: { ...(options.env ?? process.env), ...ask.env } } : options, ...(callback ? [callback] : []));
+  options = { windowsHide: true, env: ENV(), ...options };
+  const child = run(ssh, ask ? [...ASKING, ...argv] : argv, ask ? { ...options, env: { ...options.env, ...ask.env } } : options, ...(callback ? [callback] : []));
   if (ask) child.once('close', () => ask.close().catch(() => {}));
   return child;
 }
@@ -301,6 +307,7 @@ export function restartServer(host, ssh = 'ssh') {
 // preview has no pv.sock: its forward stays unused (preview-ipc.mjs says server-old). pv.sock, not preview.sock: no name is
 // longer than editor.sock's, so a state folder near the Unix socket path limit still fits. tcp has no preview forward: a
 // loopback port would let any local process reach it for the whole connection (preview-ipc.mjs says so on Windows).
+// folder: where the forward's files go instead of the host's usual folder, so a second connection to it never takes the first one's.
 // onDrop runs when the tunnel ends without close() (lid closed, network gone, server restarted); the caller reconnects.
 // signal: aborted when P9 quits, so a forward still waiting for /health is ended too, never left running on its own.
 // tcp (Windows): ssh forwards a loopback port to each server socket (Windows OpenSSH has no local Unix socket forward)
@@ -310,10 +317,10 @@ export function restartServer(host, ssh = 'ssh') {
 // and found no P9 (or none answering yet), nor an abort: setUp starts or installs P9 there with the same password.
 const SSH_REFUSED = new Set(['ssh-login-needed', 'ssh-host-key-changed', 'ssh-key-needed', 'server-unreachable']);
 export const connectServer = (options) => connectOnce(options).catch((error) => { if (SSH_REFUSED.has(error.message)) forgetPassword(options.host); throw error; });
-async function connectOnce({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), editor = true, onDrop = () => {}, signal, tcp = WINDOWS }) {
+async function connectOnce({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), editor = true, onDrop = () => {}, signal, tcp = WINDOWS, folder = null }) {
   if (typeof host !== 'string' || !HOST.test(host)) throw new Error('server-host-refused');
   const { remoteSocket, remoteEditor, remotePreview, credentials, background, slim } = await readServer(host, ssh, signal);
-  const state = serverFolder(host, runtime), parent = path.dirname(state);
+  const state = folder ?? serverFolder(host, runtime), parent = path.dirname(state);
   await mkdir(state, { recursive: true, mode: 0o700 });
   await chmod(parent, 0o700); await chmod(state, 0o700);
   const socketPath = forwardPath(state, 'daemon', tcp && WINDOWS), editorSocket = forwardPath(state, 'editor', tcp && WINDOWS), previewSocket = forwardPath(state, 'pv', tcp && WINDOWS);
@@ -361,7 +368,7 @@ async function connectOnce({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIM
   const unrelay = () => { for (const relay of relays.splice(0)) relay.close(); };
   // The master keeps a forward it was handed until cancelled, and takes the same one again as already there: one a
   // tunnel before this left (a crash, an older P9) would hold the path with its socket file gone. Cancelled first, then.
-  const cancel = () => noMaster() || tcp ? null : new Promise(resolve => execFile(ssh, [...sshOptions(), '-O', 'cancel', ...forwards, host], { timeout: 10000, windowsHide: true }, () => resolve()));
+  const cancel = () => noMaster() || tcp ? null : new Promise(resolve => execFile(ssh, [...sshOptions(), '-O', 'cancel', ...forwards, host], { timeout: 10000, windowsHide: true, env: ENV() }, () => resolve()));
   await cancel();
   const child = await sshCall(spawn, ssh, host, [...sshOptions(), '-o', 'ExitOnForwardFailure=yes', '-o', 'StreamLocalBindUnlink=yes', '-o', 'StreamLocalBindMask=0177',
     ...forwards, host, 'exec cat >/dev/null'], { stdio: ['pipe', 'ignore', 'ignore'], signal });

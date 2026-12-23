@@ -2,7 +2,7 @@
 // device state sync (revoked always wins), one-time pass relay, and unlink across both sides.
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
-import { parsePeerOrigin } from '../../packages/protocol/machine.mjs';
+import { parsePeerOrigin, tailnetRpId } from '../../packages/protocol/machine.mjs';
 
 const APPROVAL_MS = 10 * 60 * 1000;
 const WINDOW_MS = 5 * 60 * 1000;
@@ -168,13 +168,22 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     }
   }
 
+  // A linked machine says where it is now (its https address was turned off and on again on another port, or it was renamed).
+  // Only an address it had before moves, and only within the same tailnet: its token never puts another site in its place.
+  function moved(row, told) {
+    const origin = peerOriginOf(told), site = (from) => tailnetRpId(new URL(from).hostname);
+    if (!origin || !row.origin || origin === row.origin || site(origin) !== site(row.origin) || origin === remote?.origin || activeOrigins().has(origin)) return;
+    db.prepare("UPDATE machine_links SET origin = ?, updated = ? WHERE machine_id = ? AND state = 'active'").run(origin, now(), row.machine_id);
+  }
+
   async function syncPeer(row) {
     if (!row?.origin || !row?.outbound_token) return { ok: false, status: 400 };
     const devices = auth ? auth.exportDevices() : [];
-    const res = await peerPost(row.origin, '/machines/sync', { devices }, row.outbound_token);
+    const res = await peerPost(row.origin, '/machines/sync', { devices, origin: remote?.origin ?? null }, row.outbound_token);
     // The peer no longer knows our token: it unlinked us while this machine was off or unreachable.
     if (res.status === 401) { dropLink(row.machine_id); return { ok: false, status: 401 }; }
     if (res.status !== 200) return { ok: false, status: res.status };
+    moved(row, res.body?.origin);
     const applied = auth && Array.isArray(res.body?.devices) ? auth.mergeDevices(res.body.devices, res.body.name || row.name) : 0;
     if (typeof res.body?.name === 'string' && NAME.test(res.body.name) && res.body.name !== row.name) {
       db.prepare('UPDATE machine_links SET name = ?, updated = ? WHERE machine_id = ?').run(res.body.name, now(), row.machine_id);
@@ -276,10 +285,11 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
 
     // Authenticated daemon-to-daemon: swap device states; revoked always wins and forwards changes to other peers.
     receiveSync(peer, body) {
+      moved(peer, body?.origin);
       const applied = auth && Array.isArray(body?.devices) ? auth.mergeDevices(body.devices, peer.name) : 0;
       if (applied > 0) void broadcastSync(peer.machine_id);
       const self = machine.read();
-      return { status: 200, machineId: self.id, name: self.name, devices: auth ? auth.exportDevices() : [] };
+      return { status: 200, machineId: self.id, name: self.name, origin: remote?.origin ?? null, devices: auth ? auth.exportDevices() : [] };
     },
 
     // Authenticated daemon-to-daemon: mint a single-use pass for a synced phone device or this peer's desktop window.

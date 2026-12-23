@@ -11,11 +11,12 @@ import { existsSync } from 'node:fs';
 import { mkdir, open, readFile, rm } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
-import { HOST, LOGIN, CHANGED, knownHostsLine, CONTROL_DIR, sshOptions, sshCall, TOFU, PASSWORD_ONLY, askpass, noMaster, holdPassword } from './remote.mjs';
+import { HOST, LOGIN, CHANGED, knownHostsLine, CONTROL_DIR, sshOptions, sshCall, TOFU, PASSWORD_ONLY, sshEnv, askpass, noMaster, holdPassword } from './remote.mjs';
 
 // ask({ prompt, again }) -> the password, or null. again: the last password was wrong. No host key question reaches it:
 // TOFU (accept-new) takes a new key without asking, and a changed one fails.
-export async function sshLogin({ host, ssh = 'ssh', ask, dir = CONTROL_DIR }) {
+// methods: only these ways to log in, for an ask that hands over one password: a key's passphrase is then never asked for.
+export async function sshLogin({ host, ssh = 'ssh', ask, dir = CONTROL_DIR, methods = null }) {
   if (typeof host !== 'string' || !HOST.test(host)) return 'failed';
   let passwords = 0, cancelled = false, last = null;
   const helper = await askpass(async (prompt) => {
@@ -30,9 +31,9 @@ export async function sshLogin({ host, ssh = 'ssh', ask, dir = CONTROL_DIR }) {
     const err = await open(log, 'w', 0o600);
     const code = await new Promise((resolve) => {
       // detached: no controlling terminal, so an older ssh uses the helper too. The master keeps running after this exits.
-      const child = spawn(ssh, [...(held ? PASSWORD_ONLY : []), '-o', 'BatchMode=no', ...TOFU, '-o', 'NumberOfPasswordPrompts=3', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3',
+      const child = spawn(ssh, [...(held ? PASSWORD_ONLY : methods ? ['-o', 'PreferredAuthentications=' + methods] : []), '-o', 'BatchMode=no', ...TOFU, '-o', 'NumberOfPasswordPrompts=3', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3',
         ...(held ? [] : ['-o', 'ControlMaster=auto', '-o', 'ControlPersist=600', '-o', 'ControlPath=' + dir + '/%C']), host, 'exit 0'],
-      { env: { ...process.env, ...helper.env }, stdio: ['ignore', 'ignore', err.fd], detached: process.platform !== 'win32', windowsHide: true });
+      { env: { ...sshEnv(), ...helper.env }, stdio: ['ignore', 'ignore', err.fd], detached: process.platform !== 'win32', windowsHide: true });
       const timer = setTimeout(() => child.kill(), 300000); // ponytail: 5 minutes for the whole login, the window included
       child.once('error', () => { clearTimeout(timer); resolve(-1); });
       child.once('exit', (exit) => { clearTimeout(timer); resolve(exit); });

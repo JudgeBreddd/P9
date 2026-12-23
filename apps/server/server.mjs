@@ -56,7 +56,9 @@ import { linkPreviews } from './link-preview.mjs';
 import { webLink } from '../../packages/protocol/web-link.mjs';
 import { createMachine } from './machine.mjs';
 import { createMachineLinks } from './machine-links.mjs';
-import { tailnetSuffix } from './tailnet.mjs';
+import { createLinkOverSsh } from './link-over-ssh.mjs';
+import { tailnet } from './tailnet.mjs';
+import { sshHosts } from '../desktop/remote.mjs';
 
 // RS1: a restart is done when /health names a different boot, not when the old process is gone.
 const boot = { pid: process.pid, started: Date.now() };
@@ -980,6 +982,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   app.use('*', hardening, limit);
   // Desktop pass relay sits before operations() so raw single-use passes are never written to p9.db.
   app.post('/machines/links/:id/pass', async (c) => reply(c, await links.requestPassFor(c.req.param('id'), { kind: 'desktop' })));
+  // Link a machine over ssh, before operations() for the same reason: its body can carry that machine's password.
+  app.post('/machines/links/ssh', async (c) => reply(c, server.linkOverSsh.start(await json(c))));
+  app.get('/machines/links/ssh', (c) => reply(c, server.linkOverSsh.state()));
   app.use('*', operations(ledger, 'desktop'));
   // The only way a device is approved, locked, revoked or reset: the desktop, over the Unix socket.
   app.use('/devices/*', (c, next) => (auth ? next() : c.json({ error: 'remote-disabled' }, 404)));
@@ -997,7 +1002,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const { on } = await json(c) ?? {};
     return typeof on === 'boolean' ? reply(c, await server.phoneAddress[on ? 'on' : 'off']()) : c.json({ error: 'request-refused' }, 400);
   });
-  app.get('/machines/tailnet', async (c) => c.json({ suffix: await tailnetSuffix() }));
+  app.get('/machines/tailnet', async (c) => c.json(await tailnet({ hosts: await sshHosts() })));
   app.post('/machines/links/request', async (c) => reply(c, await links.startRequest((await json(c))?.origin)));
   app.post('/machines/links/complete', async (c) => reply(c, await links.finishRequest((await json(c))?.requestId)));
   app.post('/machines/links/requests/:id/approve', (c) => reply(c, links.approveRequest(c.req.param('id'))));
@@ -1282,6 +1287,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   };
   server.phoneAddress = createAddress({ db: ledger.db, flags: remote ?? null, open: openRemote, close: server.closeRemote, changed: linkSync, idles: () => server.stopsUnused === true });
   if (remote) openRemote(remote);
+  server.linkOverSsh = createLinkOverSsh({ links, machine, address: server.phoneAddress, root: updateRoot, version: VERSION });
+  server.on('close', () => server.linkOverSsh.close());
   // O316: the MCP listener on 127.0.0.1 (main.mjs binds a free port and hands the URL to chat.mcpUrl). /mcp only, a chat's
   // token only. A request with an Origin is a web page, never an agent: refused, so a browser cannot probe it. Answers
   // are plain JSON (MCP streamable HTTP allows it); P9 never opens a stream to the agent, so GET is 405.

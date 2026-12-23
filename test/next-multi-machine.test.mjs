@@ -425,24 +425,24 @@ async function fakeTailscale(t) {
 
 test('the daemon reads the tailnet suffix from the local tailscale, read only, and says null when it cannot', { timeout: 60000, skip: process.platform === 'win32' }, async (t) => {
   const { daemon, answer, json, calls } = await fakeTailscale(t);
-  const suffix = async () => (await daemonCall(daemon, '/machines/tailnet')).body;
-  assert.deepEqual(await suffix(), { suffix: 'tail1234.ts.net' });
-  assert.deepEqual(await calls(), ['status --peers=false --json']);
+  const suffix = async () => (await daemonCall(daemon, '/machines/tailnet')).body.suffix;
+  assert.deepEqual(await suffix(), 'tail1234.ts.net');
+  assert.deepEqual(await calls(), ['status --json']);
   await json({ Self: { DNSName: 'my-server.tail5678.ts.net.' } });
-  assert.deepEqual(await suffix(), { suffix: 'tail5678.ts.net' }, 'from this machine\'s own DNS name');
+  assert.deepEqual(await suffix(), 'tail5678.ts.net', 'from this machine\'s own DNS name');
   await json({ MagicDNSSuffix: 'evil.example/path' });
-  assert.deepEqual(await suffix(), { suffix: null });
+  assert.deepEqual(await suffix(), null);
   await answer('echo not json');
-  assert.deepEqual(await suffix(), { suffix: null });
+  assert.deepEqual(await suffix(), null);
   await answer('exit 1');
-  assert.deepEqual(await suffix(), { suffix: null });
+  assert.deepEqual(await suffix(), null);
   await answer('exec sleep 30');
   const began = Date.now();
-  assert.deepEqual(await suffix(), { suffix: null });
+  assert.deepEqual(await suffix(), null);
   assert.ok(Date.now() - began < 10000, 'the call has a time cap');
   // No tailscale at all.
   await answer('exit 127');
-  assert.deepEqual(await suffix(), { suffix: null });
+  assert.deepEqual(await suffix(), null);
   const routes = chatRoutes(['claude']);
   assert.deepEqual(routes.machineLink({ tailnet: true }), ['GET', '/machines/tailnet']);
   assert.equal(routes.machineLink({ tailnet: true, origin: 'https://my-server.tail1234.ts.net' }), false);
