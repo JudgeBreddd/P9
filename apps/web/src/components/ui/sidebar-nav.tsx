@@ -35,6 +35,8 @@ export type SidebarThread = {
   title: string
   agent?: string
   projectName?: string
+  /** The project's picked icon, drawn before its name (the app makes it). */
+  projectIcon?: React.ReactNode
   updated?: string
   elapsed?: string
   /** When its turn began (ms since the epoch): the row counts up from it; elapsed is a fixed figure instead. */
@@ -112,7 +114,7 @@ function ThreadCard({
       {/* Line 1: muted project name + age on right. Without a mouse the ⋯ button always shows in the top-right
           corner, so the line leaves the button's width free and the age sits beside it, not under it. */}
       <div className={cn("flex w-full items-center justify-between gap-2 text-[11px] leading-none text-muted-foreground", menu && "[@media(hover:none)]:pr-6")}>
-        <span className="min-w-0 truncate">{thread.projectName ?? "Workspace"}</span>
+        <span data-slot="thread-project" className="min-w-0 truncate">{thread.projectIcon}{thread.projectName ?? "Workspace"}</span>
         <span className="inline-flex shrink-0 items-center gap-1.5">
           {!!thread.asks && (
             <span data-slot="thread-asks" className="rounded-full border border-ring/50 px-1.5 py-0.5 font-medium text-ring tabular-nums">
@@ -299,7 +301,8 @@ export function SidebarNav({
   )
 }
 
-/* Quiet single-row icon footer: Usage, Terminal, Split view, Scheduled jobs, Updates, Settings. */
+/* Quiet single-row icon footer: Usage, Terminal, Split view, Scheduled jobs, Updates, Settings. The buttons shrink
+   together at the narrowest sidebar, so the last one never hangs past its edge. */
 export type SidebarFooterAction = "usage" | "terminal" | "split" | "jobs" | "updates" | "settings"
 
 const FOOTER_ITEMS: { id: SidebarFooterAction; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
@@ -326,7 +329,7 @@ export function SidebarFooter({
   return (
     <div
       data-slot="sidebar-footer"
-      className={cn("flex shrink-0 items-center gap-1 border-t border-border pt-2.5", className)}
+      className={cn("flex shrink-0 items-center gap-0.5 border-t border-border pt-2.5", className)}
     >
       {FOOTER_ITEMS.filter(({ id }) => id !== "updates" || update !== undefined).map(({ id, label, Icon }) => (
         <Tooltip key={id}>
@@ -341,7 +344,7 @@ export function SidebarFooter({
                 aria-pressed={active === id}
                 onClick={() => onAction(id)}
                 className={cn(
-                  "size-8 rounded-lg",
+                  "h-8 w-8 min-w-0 shrink rounded-lg",
                   id === "updates" && update
                     ? "text-(--status-green) hover:bg-accent/60"
                     : active === id

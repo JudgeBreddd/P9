@@ -468,6 +468,34 @@ test('review #683 r1 #9: sidebar width holds across reloads', { timeout: 30000 }
   assert.ok(Math.max(...widths) - Math.min(...widths) <= 1, `sidebar width drifts across reloads: ${widths.join(', ')}`);
 });
 
+// At the narrowest drag width every footer button (Updates included) stays inside the sidebar and still works, and the
+// top-left P9 mark keeps the app icon's rounded-square corners whatever the theme's radius.
+test('the sidebar footer fits at the narrowest sidebar, and the P9 mark is a rounded square', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 }, () => {
+    localStorage.setItem('p9-next-sidebar-width', '200');
+    window.p9 = { updates: async () => ({ state: 'idle', available: '0.2.0' }) };
+  });
+  const footer = page.locator('[data-slot="sidebar-footer"]');
+  await footer.locator('[data-slot="sidebar-footer-updates"]').waitFor();
+  const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot({ clip: { x: 0, y: 0, width: 520, height: 900 } })).toString('base64')); };
+  for (const dark of [false, true]) {
+    await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+    const fit = await footer.evaluate((f) => {
+      const s = f.closest('[data-slot="next-sidebar-surface"]').getBoundingClientRect();
+      return { width: Math.round(s.width), out: [...f.querySelectorAll('button')].map((b) => [b.getAttribute('aria-label'), b.getBoundingClientRect()])
+        .filter(([, r]) => r.left < s.left || r.right > s.right - 1 || r.width < 20).map(([n, r]) => `${n} ${Math.round(r.left)}..${Math.round(r.right)} of ${Math.round(s.left)}..${Math.round(s.right)}`) };
+    });
+    assert.ok(fit.width < 200, `the sidebar is at its narrowest (${fit.width})`);
+    assert.equal(await footer.locator('button').count(), 6);
+    assert.deepEqual(fit.out, [], 'every footer button is inside the sidebar and at least 20px wide');
+    const corner = await page.locator('header [data-slot="brand-mark"]').evaluate((el) => getComputedStyle(el).borderTopLeftRadius);
+    assert.equal(corner, '23%', 'the P9 mark has the app icon\'s corners, not a circle');
+    await shot(`sidebar-footer-narrow-${dark ? 'dark' : 'light'}`);
+  }
+  await footer.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Settings' }).waitFor();
+});
+
 // The drawer is a Dialog with an exit animation: after it is told to close it stays in the DOM until the animation ends.
 // A fixed sleep then count() reads 1 on a slow runner (O339), so wait for the dialog itself to leave, then assert.
 async function drawerGone(page) {

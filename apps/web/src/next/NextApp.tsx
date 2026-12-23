@@ -1927,11 +1927,16 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const families = open
     .filter((c) => !c.parentId || c.parentId === c.id || !listed.has(c.parentId))
     .map((c) => [{ ...c, depth: 0 }, ...under(c, 1)])
+  // A project's picked icon before its name on a chat row and in the title, at the text's own size; none picked, none drawn.
+  const rowProjectIcon = (id?: string | null) => {
+    const p = (snap.projects as { id: string; icon?: string; color?: string }[]).find((x) => x.id === id)
+    return p && (p.icon || p.color) ? <ProjectIcon icon={p.icon} color={p.color} className="mr-1 inline size-[1em] align-[-0.125em] text-muted-foreground" /> : undefined
+  }
   // The front chat's row wears the headset (sidebar-nav's titleIcon), labelled with its name.
   const headset = <HeadsetIcon data-slot="thread-front" role="img" aria-label={front?.name || undefined} />
   const threads = families.sort((a, b) => Number(b[0].pinned) - Number(a[0].pinned)).flat() // pinned first in either store
-    .map((c) => ({ ...c, ...(c.front && { titleIcon: headset }), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
-  const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
+    .map((c) => ({ ...c, ...(c.front && { titleIcon: headset }), projectIcon: rowProjectIcon(c.projectId), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
+  const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, projectIcon: rowProjectIcon(c.projectId), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
 
   // The chat row's ⋯ menu (live): the old screen's items and words. Move and Archive say so with an Undo for 6 s.
   const [rowNote, setRowNote] = React.useState<{ text: string; undo?: () => void } | null>(null)
@@ -3024,7 +3029,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
               <div className="truncate text-[13.5px] font-medium text-foreground">
                 {isLive && activeChat?.projectId ? (
                   <Button type="button" variant="link" size="xs" title="Open this project's page" onClick={() => { setPage(null); setProjectPage(activeChat.projectId) }} className="h-auto p-0 text-sm font-medium text-muted-foreground hover:text-foreground">
-                    {activeChat.projectName}
+                    {rowProjectIcon(activeChat.projectId)}{activeChat.projectName}
                   </Button>
                 ) : (
                   <span className="text-muted-foreground">{activeChat?.projectName ?? "P9 · Event Horizon"}</span>
@@ -3835,8 +3840,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex items-center gap-2">
             {/* The white P9 square (the app icon's look), in the theme's colour: a theme with a second tone (--glow2) makes
-                it two-toned; P9's own colours keep it white. */}
-            <span data-slot="brand-mark" aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[linear-gradient(135deg,var(--primary),var(--glow2,var(--primary)))] font-mono text-xs font-bold text-primary-foreground">
+                it two-toned; P9's own colours keep it white. Its corners are the app icon's share of its size, so a theme's
+                large radius never rounds it into a circle. */}
+            <span data-slot="brand-mark" aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-[23%] bg-[linear-gradient(135deg,var(--primary),var(--glow2,var(--primary)))] font-mono text-xs font-bold text-primary-foreground">
               P9
             </span>
             <span className="hidden text-[13.5px] font-semibold tracking-tight text-foreground sm:inline">
