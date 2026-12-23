@@ -28,6 +28,7 @@ import { idleStop as stopUnused } from './idle-stop.mjs';
 import { startMemoryGuard } from './memory-guard.mjs';
 import { findCgroup } from './telemetry.mjs';
 const P9_IDLE_CHECK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_IDLE_CHECK_MS) > 0 ? Number(process.env.P9_IDLE_CHECK_MS) : 300_000; // tests: check sooner
+const P9_LINK_SYNC_MS = process.env.P9_TEST_HOME && Number(process.env.P9_LINK_SYNC_MS) > 0 ? Number(process.env.P9_LINK_SYNC_MS) : 300_000; // tests: sync sooner
 import { createMcp } from './mcp.mjs';
 import { createLifecycle } from './lifecycle.mjs';
 import { createTerminals } from './terminals.mjs';
@@ -1234,6 +1235,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   archiveTimers.push(setInterval(() => { try { idleStop(); } catch { /* the next check tries again */ } }, P9_IDLE_CHECK_MS));
   // Deleted items past their keep time: at start, then every 15 minutes.
   if (recovery) { void pruneDeleted(recovery); archiveTimers.push(setInterval(() => void pruneDeleted(recovery), 15 * 60_000)); }
+  // Linked machines: the device lists both ways shortly after the start, then every 5 minutes, so a revoke made while
+  // a machine was off or unreachable still arrives (a change here also pushes at once, through onDeviceChange).
+  const linkSync = () => { void links?.broadcastSync().catch(() => { /* the next round tries again */ }); };
+  archiveTimers.push(setTimeout(linkSync, Math.min(10_000, P9_LINK_SYNC_MS)), setInterval(linkSync, P9_LINK_SYNC_MS));
   archiveTimers.forEach((timer) => timer.unref());
   server.on('close', () => { archiveTimers.forEach(clearTimeout); memory.close(); });
   if (auth) server.remote = remoteListener();

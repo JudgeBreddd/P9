@@ -29,6 +29,7 @@ async function startPeer(t, label) {
     try {
       instance = await daemon(t, undefined, false, async () => ({
         args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux],
+        env: { P9_LINK_SYNC_MS: '1000' },
       }));
       break;
     } catch (error) {
@@ -424,6 +425,21 @@ test('two real daemons: link approval, pair once with real passkey, silent cross
   assert.equal(deskRedeem.status, 200);
   const deskSessB = remoteSession(deskRedeem);
   assert.equal((await b.remote('/machine', { session: deskSessB })).status, 200);
+
+  // A revoke that never reached a linked machine (it was off, or the push failed) arrives with the next timed sync.
+  // The direct ledger write stands in for that missed push: it changes A without telling B.
+  const tablet = await passkeyDevice(browser, a, 'old-tablet');
+  const tabletSessA = await enrollDevice(a, tablet);
+  await a.desk('/machines/links/sync', 'POST');
+  assert.equal((await b.desk('/devices')).body.devices.find((d) => d.id === tabletSessA.device)?.state, 'active');
+  const writeA = new DatabaseSync(ledgerPath(a));
+  try { writeA.prepare("UPDATE devices SET state = 'revoked' WHERE id = ?").run(tabletSessA.device); } finally { writeA.close(); }
+  let tabletOnB = 'active';
+  for (let i = 0; i < 50 && tabletOnB !== 'revoked'; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    tabletOnB = (await b.desk('/devices')).body.devices.find((d) => d.id === tabletSessA.device)?.state;
+  }
+  assert.equal(tabletOnB, 'revoked', 'the timed link sync carries a missed revoke');
 
   // Unlink on A ends the link on both A and B and revokes A's desktop session on B immediately.
   const unlinked = await a.desk('/machines/links/' + idB + '/unlink', 'POST');
