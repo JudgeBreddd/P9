@@ -116,7 +116,7 @@ export const DELEGATE_TOOLS = (input) => {
       + 'keeps them through a long task. Until you set them, P9 sends its own short default (state the folder and branch first, wait for what you started, end with pass or fail). '
       + 'An empty text sends none. Without rules, it returns the text in force and changes nothing.',
     input({ rules: { type: 'string', maxLength: MAX_RULES } })],
-    ['send_chat', 'Send a message to a chat in your project or one you started. when: auto (the default: starts a turn, or goes into the running one), steer (into the running turn) '
+    ['send_chat', 'Send a message to a chat in your project or one you started. when: auto (the default: starts a turn, or goes into the running one), steer (into the running turn), '
       + 'queue (after the running turn) or now (only to a chat you started: its running turn stops and this goes first; for what cannot wait, as "stop that test"). An agent without steering cannot take a message into its running turn: while it works, auto and steer wait for that turn\'s end, as queue does. It runs no wider than your own mode: a chat working in a wider mode refuses it until its turn ends. '
       + 'when: note passes information on and asks for nothing (a result, a branch that is ready, something you found): it never starts a turn, the chat reads it in its running turn '
       + 'or with its next message, and it also reaches your parent, whatever mode either of you is in. At most ' + NOTE_MAX + ' characters. Use a note to share context; use the others to ask for work. A handoff asks for work, so it is never a note: a note can sit unread. '
@@ -301,7 +301,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     if (userAsks.raised(pairOf(from, to)).length) return { error: 'waiting-for-user', detail: 'The user is already asked whether you two may go on. Do not send it again: go on without it, or end your turn.' };
     const name = (id) => '"' + String(chat.info(id)?.title ?? 'untitled').slice(0, 80) + '"';
     userAsks.raise(from, { question: `These chats have gone back and forth ${LINK_ROUNDS} times. Let them continue?`, options: ['Continue', 'Stop here'],
-      why: `${name(from)} and ${name(to)}. ` + (text === null ? 'Next is a question.' : 'Next: ' + (text.length > 240 ? text.slice(0, 240) + '...' : text)), act: { kind: 'loop', from, to, text } });
+      why: `${name(from)} and ${name(to)}. ` + 'Continue also wakes a stopped one. ' + (text === null ? 'Next is a question.' : 'Next: ' + (text.length > 240 ? text.slice(0, 240) + '...' : text)), act: { kind: 'loop', from, to, text } });
     return text === null ? { error: 'waiting-for-user', detail: 'You two went back and forth ' + LINK_ROUNDS + ' times, so P9 asks the user first. If the user says yes, a message tells you to ask again. Go on without it, or end your turn.' }
       : { chat: to, sent: 'not yet: you two went back and forth ' + LINK_ROUNDS + ' times, so P9 asks the user first. If the user says yes it goes as it is; do not send it again.' };
   }
@@ -320,7 +320,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       chat.links.set(from, to, { n: 0, wake: [from] }); // its next one goes, even to a chat stopped by then
       return { chat: from };
     }
-    const sent = await sendChat(from, { chat: to, text }, true);
+    const sent = await sendChat(from, { chat: to, text }, 'user');
     if (sent.error) return { error: sent.reason ?? sent.error, status: 409 };
     chat.links.set(from, to, { n: 1 });
     return { chat: to };
@@ -341,13 +341,13 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // An agent's message or question to a stopped chat waits for the user: starting one again reads its whole context, paid for
   // anew. Not between a chat and one it started, at any depth; not the front chat's (or its lane's) while Settings lets it
   // (chat.frontWakes); not the next one after the user's own @ (links.mjs, grant). Else the user is asked, once per sender and
-  // chat. null: it may go. P9's own events and scheduled prompts do not come through here.
+  // chat. null: it may go. P9's own events do not come through here, and scheduled prompts skip it.
   const wakeOf = (match) => (act) => act.kind === 'wake' && match(act);
-  const leftStopped = new Set(); // from:to the user left stopped, until it runs again. ponytail: memory only, a P9 restart asks again
+  const leftStopped = new Set(); // from:to the user left stopped, until that chat has run. ponytail: memory only, a P9 restart asks again
   const wakeTell = (act, why) => { if (chat.info(act.from)) chat.note(act.from, `Your ${act.question ? 'question' : 'message'} to chat ${act.to} was not sent: ${why}`, 'p9').catch(() => {}); };
   async function wakeFirst(from, to, words, question) {
     await stoppedNow(to, chat.info(to));
-    if (chat.info(to)?.state !== 'stopped') { leftStopped.delete(from + ':' + to); return null; }
+    if (chat.info(to)?.state !== 'stopped' && !chat.idleStuck?.(to)) return null;
     if (onHold(to)) return null; // kept until its sprint resumes: it starts nothing
     const family = chat.family(), front = chat.laneOf?.(from) ?? from;
     if (below(family, from).includes(to) || below(family, to).includes(from) || (chat.front?.(front) && chat.frontWakes())) return null;
@@ -362,11 +362,15 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     const later = 'that chat is stopped, so P9 asks the user first. It goes as it is if the user says yes, or once that chat has run again; do not send it again.';
     return question ? { error: 'waiting-for-user', detail: 'Not asked yet: ' + later + ' P9 tells you when the answer is there. Go on without it, or end your turn.' } : { chat: to, sent: 'not yet: ' + later };
   }
-  async function wakeSend({ from, to, text, question }) {
-    const out = question ? await askChat(from, { chat: to, text, timeoutMs: 0 }, undefined, true) : await sendChat(from, { chat: to, text }, true);
-    if (!out.error) chat.links?.set(from, to, { n: 1 });
+  // by 'user': the user said yes to it, so it passes the loop guard as the first of the next. by 'ran': the chat ran by other
+  // means, so it is counted like any other, and the loop guard may hold it.
+  async function wakeSend({ from, to, text, question }, by) {
+    const out = question ? await askChat(from, { chat: to, text, timeoutMs: 0 }, undefined, by) : await sendChat(from, { chat: to, text }, by);
+    if (!out.error && by === 'user') chat.links?.set(from, to, { n: 1 });
     return out;
   }
+  // The sender got a newer one in by itself (the user's @, the chat ran, the Settings switch): the one that waited does not follow it.
+  const wakeOver = (from, to) => { for (const act of userAsks?.lower(wakeOf((a) => a.from === from && a.to === to)) ?? []) wakeTell(act, 'your newer one went instead. Send the earlier one again only if it says something the newer one does not.'); };
   // The user's answer to it. Own words go to the sender, as the user's.
   async function wakeAnswer(act, answer) {
     if (answer === null || ['Leave it stopped', NONE].includes(answer.trim())) {
@@ -375,16 +379,19 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       return { chat: act.from };
     }
     if (answer.trim() !== 'Wake it') return `About waking chat ${act.to} for your ${act.question ? 'question' : 'message'} (not sent):\n\n${answer}`;
-    const out = await wakeSend(act);
+    const out = await wakeSend(act, 'user');
     if (!out.error) return { chat: act.to };
+    if (out.error === 'question-open') return { error: 'the chat that asks is still waiting for another answer', status: 409 };
     // Never going to go: the question closes and the sender is told. Anything else opens it again, to press once more.
     if (!['chat-not-found', 'chat-archived', 'not-a-peer', 'not-askable'].includes(out.error)) return { error: out.reason ?? out.error, status: 409 };
     wakeTell(act, 'that chat can no longer take it (' + out.error + ').');
     return { chat: act.from };
   }
   // It ran by other means (the user wrote there): the question goes, and what waited goes in after that turn. Not after a Stop.
-  chat.settled?.((id, ok) => { if (!ok) return;
-    for (const act of userAsks?.lower(wakeOf((a) => a.to === id)) ?? []) wakeSend(act).catch(() => ({ error: 'failed' })).then((out) => { if (out.error) wakeTell(act, (out.reason ?? out.error) + '. Send it again if it still fits what the user wants.'); });
+  chat.settled?.((id, ok) => {
+    for (const pair of leftStopped) if (pair.endsWith(':' + id)) leftStopped.delete(pair);
+    if (!ok) return;
+    for (const act of userAsks?.lower(wakeOf((a) => a.to === id)) ?? []) wakeSend(act, 'ran').catch(() => ({ error: 'failed' })).then((out) => { if (out.error) wakeTell(act, out.detail ?? (out.reason ?? out.error) + '. Send it again if it still fits what the user wants.'); });
   });
   chat.archived?.((id) => { if (chat.info(id)?.archived) for (const act of userAsks?.lower(wakeOf((a) => a.to === id || a.from === id)) ?? []) if (act.to === id) wakeTell(act, 'that chat is archived.'); });
   chat.links?.gone((a, b) => { for (const act of userAsks?.lower(wakeOf((x) => [a, b].includes(x.from) && [a, b].includes(x.to) && !near(x.from, x.to))) ?? []) wakeTell(act, 'that chat and yours are no longer linked.'); });
@@ -1246,7 +1253,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     }
     const shut = asleep(s.owner) ?? asleep(s.chat); // the owner, or a chat elsewhere whose schedule names a sprint's worker
     if (shut) return shut;
-    if (s.chat !== s.owner) return sendChat(s.owner, { chat: s.chat, text: s.text, when: 'queue' });
+    if (s.chat !== s.owner) return sendChat(s.owner, { chat: s.chat, text: s.text, when: 'queue' }, 'schedule');
     const place = mayStart(s.owner);
     if (place?.error) return place;
     const sent = await chat.prompt(s.owner, { text: '[P9: your scheduled prompt ' + s.id + ' (list_schedules). It is not a message from the user.]\n\n' + s.text, when: 'queue' }, undefined, 'p9').finally(() => place?.release());
@@ -1395,8 +1402,10 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     }
     return change;
   }
-  // continued: the user said yes to this very message (the loop guard's Continue, or Wake it), so neither asks again.
-  async function sendChat(caller, args, continued = false) {
+  // by: 'user', who said yes to this very message (the loop guard's Continue, or Wake it), so neither asks again. 'ran' (wakeSend)
+  // and 'schedule' start a stopped chat with no question; the loop guard counts them.
+  async function sendChat(caller, args, by = null) {
+    const continued = by === 'user';
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
     if (!text(args.text, 100_000) || (args.when !== undefined && !['auto', 'steer', 'queue', 'now', 'note'].includes(args.when))) return { error: 'request-refused' };
     if (args.key !== undefined && (typeof args.key !== 'string' || !KEY.test(args.key) || ID.test(args.key) || args.when === 'note'))
@@ -1440,7 +1449,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     // I3: a new model or effort, checked before anything changes; the message carries it, so its turn starts on it.
     const re = args.model !== undefined || args.effort !== undefined ? repick(caller, target, args) : null;
     if (re?.error) return re;
-    const asleepNow = continued ? null : await wakeFirst(caller, args.chat, args.text);
+    const asleepNow = by ? null : await wakeFirst(caller, args.chat, args.text);
     if (asleepNow) return asleepNow;
     // O82: the new key is set before the message, so rulesFor reads the new role's rules file for it. The worker is told
     // where its notes now live and where the old ones are; nothing is moved.
@@ -1458,7 +1467,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     // idle or waiting on an answer still holds its place and is never refused here.
     const place = target.parent && await stoppedNow(args.chat, target) ? take(target.parent) : null;
     // now: the user's own send-now path (chat.mjs sendNow). The turn stops, and this goes first, so the worker is told why.
-    if (args.when === 'now' && stateOf(chat.info(args.chat)) === 'working') told += '[P9: this message stopped the turn you were in. A command you started there may still be running: check, and end it unless this message says to keep it.]\n\n';
+    if (args.when === 'now' && stateOf(chat.info(args.chat)) === 'working' && !chat.info(args.chat).compacting && !onHold(args.chat)) told += '[P9: this message stopped the turn you were in. A command you started there may still be running: check, and end it unless this message says to keep it.]\n\n';
     const guarded = peer && !continued && !place?.error, swap = guarded && args.replaces !== undefined && chat.waits(args.chat, args.replaces, caller), counts = guarded && !swap;
     const no = guarded ? pairCount(caller, args.chat, args.text, swap) : null;
     if (no) { place?.release(); return no; }
@@ -1469,6 +1478,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     if (sent.status !== 202 && counts) chat.links.count(caller, args.chat, -1);
     if (sent.status !== 202) return { error: 'chat-not-sendable', reason: sent.error, state: stateOf(chat.info(args.chat)), ...(sent.error === 'turn-running' && { detail: 'It cannot take a message now: a run it started itself, or a Stop ending its turn. Send it again once that ends.' }) };
     chat.links?.woke(caller, args.chat);
+    if (!by) wakeOver(caller, args.chat);
     return { chat: args.chat, sent: sent.held ? (args.when === 'now' && sent.when !== 'pause' ? 'first, as soon as its turn stops' : sent.when === 'pause' ? 'kept until its sprint resumes or its lead releases it' : 'waiting for ' + (sent.when === 'queue' ? 'the turn to end' : 'its next step')) : sent.steered ? 'into its running turn' : 'started a turn', ...(sent.held && { held: sent.held }), ...(args.replaces !== undefined && { replaced: sent.replaced ?? null }) };
   }
 
@@ -1745,7 +1755,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // Peer help (SECURITY.md § Delegate, "Asking a chat beside you"). One open question per caller: with text it is asked,
   // without it the caller waits on the one it has, and cancel drops it. The helper's turn is chat.ask's solo turn.
   const asks = new Map(); // caller -> { chat, held, done, outcome, waits }
-  async function askChat(caller, args, signal, woken = false) { // woken: the user said yes to waking the chat for it (wakeAnswer)
+  async function askChat(caller, args, signal, woken = null) { // woken: it waited for a stopped chat (wakeSend): 'user' or 'ran'
     if ((args.text !== undefined && !text(args.text, 100_000)) || (args.cancel !== undefined && typeof args.cancel !== 'boolean')
         || (args.timeoutMs !== undefined && (!Number.isSafeInteger(args.timeoutMs) || args.timeoutMs < 0))) return { error: 'request-refused' };
     let open = asks.get(caller);
@@ -1779,7 +1789,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       // daemon-7: a question to a stopped worker starts it again, so it needs a free place under its parent's limit.
       const place = it?.parent && await stoppedNow(args.chat, it) ? take(it.parent) : null;
       if (place?.error) return { ...place, detail: 'That chat is a stopped worker and its parent is at the limit of ' + MAX_CHILDREN + ' running workers. Ask again later, or work it out yourself.' };
-      const over = peer && !woken ? pairCount(caller, args.chat, null) : null;
+      const over = peer && woken !== 'user' ? pairCount(caller, args.chat, null) : null;
       if (over) { place?.release(); return over; }
       const asked = chat.ask(args.chat, args.text, caller, () => beside()), mine = open = { chat: args.chat, waits: 0 };
       asked.sent.finally(() => place?.release()).catch(() => {});
@@ -1787,8 +1797,9 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       // Sending can take as long as starting a stopped helper, so the call does not wait for it (timeoutMs: 0 returns at
       // once). A question the helper could not take ends as an answer that did not come.
       const sent = asked.sent.catch(() => ({ status: 500, error: 'failed' })).then((sent) => {
-        if (sent.status !== 202) { if (peer && !woken) chat.links.count(caller, mine.chat, -1); return { error: sent.error ?? 'failed' }; }
+        if (sent.status !== 202) { if (peer && woken !== 'user') chat.links.count(caller, mine.chat, -1); return { error: sent.error ?? 'failed' }; }
         chat.links?.woke(caller, mine.chat);
+        if (!woken) wakeOver(caller, mine.chat);
         mine.held = sent.held;
         if (mine.cancelled && sent.held) chat.unhold(mine.chat, { held: sent.held });
         return new Promise(() => {});

@@ -113,7 +113,7 @@ test('links: after 6 with no word from the user the next is held; Continue sends
   assert.match((await a.tool('send_chat', { chat: B, text: 'the seventh' })).sent, /^not yet/);
   let [ask] = await asks(instance);
   assert.equal(ask.question, 'These chats have gone back and forth 6 times. Let them continue?');
-  assert.match(ask.why, /"Alpha" and "Beta"\. Next: the seventh/);
+  assert.match(ask.why, /"Alpha" and "Beta"\. Continue also wakes a stopped one\. Next: the seventh/);
   assert.equal((await b.tool('send_chat', { chat: A, text: 'other way' })).error, 'waiting-for-user');
   assert.equal((await b.tool('ask_chat', { chat: A, text: 'mode' })).error, 'waiting-for-user');
   assert.equal((await asks(instance)).length, 1, 'asked twice');
@@ -352,8 +352,7 @@ test('stopped chats: a message to one asks the user once; Wake it sends it, Leav
   assert.equal(await stateOf(instance, B), 'stopped');
   // Once it has run again, it may be asked about again. The user's own words go to the sender.
   await say(instance, B, 'back'); await settled(instance, B);
-  assert.equal((await a.tool('send_chat', { chat: B, text: 'hello' })).sent, 'started a turn');
-  await settled(instance, B); await stop(instance, B);
+  await stop(instance, B);
   assert.match((await a.tool('send_chat', { chat: B, text: 'third' })).sent, /^not yet/);
   [ask] = await asks(instance);
   await press(instance, ask, 'Read its files instead');
@@ -421,6 +420,51 @@ test('stopped chats: the user\'s @ lets the next message each way wake one, once
   assert.equal((await b2.tool('send_chat', { chat: A, text: 'back to you' })).sent, 'started a turn');
   await settled(instance, A); await stop(instance, A);
   assert.match((await b2.tool('send_chat', { chat: A, text: 'and again' })).sent, /^not yet/);
+});
+
+test('stopped chats: a newer message that got in drops the one that waited; one that waited is counted by the loop guard', { timeout: 240000 }, async (t) => {
+  const { instance, a, A, B, link } = await two(t);
+  await link();
+  assert.equal((await a.tool('send_chat', { chat: B, text: 'spend it' })).sent, 'started a turn');
+  await settled(instance, B); await stop(instance, B);
+  assert.match((await a.tool('send_chat', { chat: B, text: 'the old one' })).sent, /^not yet/);
+  // The user answers with @ and not with the question.
+  let at = await now(instance);
+  await link('go ahead');
+  assert.equal((await a.tool('send_chat', { chat: B, text: 'the new one' })).sent, 'started a turn');
+  assert.deepEqual(await asks(instance), []);
+  await noted(instance, A, 'your newer one went instead', at);
+  await settled(instance, B); await settled(instance, A);
+  assert.ok(!(await users(instance, B)).some((e) => e.data.text === 'the old one'), 'it came twice');
+
+  // Six with no word from the user, then one that waits on a stopped chat, which runs with no word from the user either.
+  at = await now(instance);
+  await say(instance, B, 'mcp');
+  const b2 = await connect(t, instance, B, at); await settled(instance, B); // its tools went with the stop
+  await say(instance, A, 'count from here'); await settled(instance, A);
+  for (let i = 1; i <= 5; i += 1) { assert.equal((await a.tool('send_chat', { chat: B, text: 'round ' + i })).sent, 'started a turn'); await settled(instance, B); }
+  const K = (await b2.tool('open_chat', { text: 'mcp', title: 'Kid' })).chat; assert.ok(K);
+  await settled(instance, K); await settled(instance, B);
+  assert.equal((await a.tool('send_chat', { chat: B, text: 'round 6' })).sent, 'started a turn'); await settled(instance, B);
+  at = await now(instance);
+  await stop(instance, B);
+  assert.match((await a.tool('send_chat', { chat: B, text: 'the seventh' })).sent, /^not yet: that chat is stopped/);
+  const mid = await now(instance);
+  await say(instance, K, 'mcp'); // stopped with its lead
+  const kid = await connect(t, instance, K, mid);
+  assert.ok((await kid.tool('send_chat', { chat: B, text: 'from its worker' })).sent);
+  await until(instance, (e) => e.type === 'ask' && JSON.stringify(e.data).includes('back and forth'), at);
+  const [ask] = await asks(instance);
+  assert.match(ask.question, /back and forth 6 times/);
+  assert.ok(!(await users(instance, B)).some((e) => e.data.text === 'the seventh'), 'it passed the loop guard');
+});
+
+test('stopped chats: a prompt an agent scheduled to one starts it with no question', { timeout: 240000 }, async (t) => {
+  const { instance, a, A, B } = await beside(t);
+  const made = await a.tool('schedule_prompt', { chat: B, text: 'on its time', at: new Date(Date.now() + 2000).toISOString() });
+  assert.ok(!made.error, JSON.stringify(made));
+  await until(instance, (e) => e.conversation === B && e.type === 'user' && e.data.text?.includes('on its time') && e.data.from === A);
+  assert.deepEqual(await asks(instance), []);
 });
 
 test('stopped chats: a question to one asks the user first; Wake it asks it and tells the asker when the answer is there', { timeout: 240000 }, async (t) => {
