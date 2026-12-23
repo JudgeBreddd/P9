@@ -181,7 +181,7 @@ test('asks store: a P9 restart in the middle of a delivery opens the Ask again a
   assert.equal(again.list().asks[0].state, 'open');
 });
 
-// The agent's choice (O547). A chat that records what it is sent; the clock is the test's, and a new store on the same
+// The agent's choice. A chat that records what it is sent; the clock is the test's, and a new store on the same
 // database is a restart: its timer fires at once for an Ask past its time.
 function choosing(over = {}) {
   const db = new DatabaseSync(':memory:');

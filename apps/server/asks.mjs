@@ -26,7 +26,7 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
     via TEXT, closed INTEGER, withdrawnBy TEXT, mode TEXT, opened TEXT) STRICT`);
   // ticked: a tick-all-or-some Ask (pick: 'some'), the options it offers ticked. perms: the permissions list its answer becomes
   // (the front chat's hands_off, keyed by the worker's project): one list per key, a new answer replacing the old.
-  // What the agent goes with when no answer comes (O547). fallback and minutes: its ifNoAnswer (null: wait). due: when P9 goes
+  // What the agent goes with when no answer comes. fallback and minutes: its ifNoAnswer (null: wait). due: when P9 goes
   // with fallback; set while the timer runs, and until the agent was told, so a restart in between tells it again. chosen: what
   // the agent went with, by P9's timer or chose_ask (chosenBy), with why and when. The Ask stays open: the user can still answer.
   for (const [column, type] of Object.entries({ ticked: 'TEXT', perms: 'TEXT', fallback: 'TEXT', minutes: 'INTEGER', due: 'INTEGER', chosen: 'TEXT', chosenWhy: 'TEXT', chosenAt: 'INTEGER', chosenBy: 'TEXT' }))

@@ -3,11 +3,11 @@
 // block on a narrow screen. The page runs on the built /next with the window's bridge answering as the daemon does.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { openDist } from './next-live-shared.mjs';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { root } from './helpers.mjs';
 import { kitCss } from '../apps/web/src/k9/kit.mjs';
-import { openDist } from './next-live-shared.mjs';
 
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
 const Q1 = 'aaaaaaaa-0000-4000-8000-000000000001', Q2 = 'aaaaaaaa-0000-4000-8000-000000000002', Q3 = 'aaaaaaaa-0000-4000-8000-000000000003', Q4 = 'aaaaaaaa-0000-4000-8000-000000000004';
@@ -330,7 +330,7 @@ test('/next rows: Go to the Ask scrolls to it, the PR number opens the PR view, 
   assert.deepEqual(ph.errors, []);
 });
 
-// What the agent goes with when no answer comes (O547): the open Ask says it beforehand; once chosen, live, the block shows
+// What the agent goes with when no answer comes: the open Ask says it beforehand; once chosen, live, the block shows
 // the choice and why with Keep it first. The same on a phone's width, and in the Asks inbox widget.
 const chosen = (now) => {
   const at = new Date(now - 12 * 60000).toISOString();
