@@ -2271,6 +2271,17 @@ answers whichever screen the window loaded (https or http only).
   number, title, draft, head branch name, author login, head check state) and open issues (at most 50: number and
   title) with one fixed GraphQL query, the repository passed as variables. The request supplies the chat id only. The
   PR list and the message box's `#` picker read it. The route has no agent tool.
+- **Pull request artifacts.** `GET /chat/:id/github/:number/artifacts` (desktop and phone) reads what GitHub holds beside a
+  pull request (screenshots, notes) from the linked repository: at most 30, the first 100,000 characters of each. Anyone
+  who may write to the pull request can write one, so the text is untrusted: P9's Markdown draws it, an HTML artifact is
+  not run or shown (its name and a link to GitHub only), and none of it is sent to an agent. The page still loads
+  pictures from P9 only (`img-src 'self' data:`), so `GET /chat/:id/github/:number/artifacts/:artifact/:picture` fetches one. The
+  request gives numbers only: the pull request, the artifact and the picture's place in it; P9 finds the address in the
+  artifact itself. It fetches only `https://github.com/user-attachments/assets/<id>`, sends no sign-in, follows one
+  redirect and only over https to the three hosts GitHub keeps these files on, listed by exact name. It takes
+  at most 6 MiB in 20 seconds, six pictures at once, and answers only bytes that are a PNG, JPEG, GIF or WebP; an SVG is
+  refused. The page asks for three at a time and stops loading them by itself after 100 MB. A picture at any other
+  address stays a link. The routes have no agent tool.
 - **Phone.** Every git and GitHub route here is open on the phone listener, behind its session, Origin check, CSRF token
   and operation ID, with the same checks as the desktop's. A link token and an MCP token reach none of them;
   a linked machine, or a phone signed in to one, first signs in here with a pass (§ Phase 10 remote access, Passes) and then can use

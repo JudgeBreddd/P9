@@ -95,6 +95,7 @@ export const NEXT_ACTIONS = [
   'gitDiff',
   'githubReference',
   'githubPulls',
+  'githubArtifacts',
   'lock',
   'setLock',
   'delegation',

@@ -214,6 +214,7 @@
   "plan-updates.test.mjs": 6,
   "plan-usage.test.mjs": 1,
   "pr-actions.test.mjs": 19,
+  "pr-artifacts.test.mjs": 19,
   "private-address.test.mjs": 38,
   "profiles.test.mjs": 19,
   "projects.test.mjs": 20,

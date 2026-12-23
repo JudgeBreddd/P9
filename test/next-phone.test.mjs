@@ -2081,6 +2081,10 @@ test('a phone\'s /next lists, sets, changes, pauses and removes the chat\'s sche
   assert.deepEqual([pulls.status, pulls.body?.error], [409, 'github-not-linked'], 'the phone reaches the PR list');
   const reference = await server.remote(`/chat/${chat}/github/12`, { session });
   assert.deepEqual([reference.status, reference.body?.error], [409, 'github-not-linked'], 'and a GitHub reference');
+  for (const route of ['artifacts', 'artifacts/1/0']) {
+    const artifacts = await server.remote(`/chat/${chat}/github/12/${route}`, { session });
+    assert.deepEqual([artifacts.status, artifacts.body?.error], [409, 'github-not-linked'], 'and its ' + route);
+  }
   const merge = await server.remote(`/chat/${chat}/github/12/merge`, { method: 'POST', session, body: { repo: 'example/shop', prHead: 'a'.repeat(40) }, headers: op() });
   assert.deepEqual([merge.status, merge.body?.error], [409, 'github-link-changed'], 'and its Merge (no link: not the repo it names)');
   const sid = (await server.desk(`/chat/${chat}/schedules`, 'POST', { text: 'Check the nightly and say what broke', at })).body.id;
