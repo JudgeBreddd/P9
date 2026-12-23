@@ -6,6 +6,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createAsks } from '../apps/server/asks.mjs';
 import { start, call, until, agent, events } from './delegate-helpers.mjs';
+import { ledgerPath } from './helpers.mjs';
 
 const said = (instance, chat, words) => until(instance, (e) => e.conversation === chat && e.data?.content?.text?.includes(words));
 
@@ -17,10 +18,10 @@ test('ask_user: off refuses, on returns at once; withdraw only by the asker; an 
   assert.deepEqual((await call(instance, '/asks/setting', 'POST', { on: 'yes' })).status, 400);
   assert.deepEqual((await call(instance, '/asks/setting', 'POST', { on: true })).body, { on: true });
 
-  assert.equal((await a.tool('ask_user', { question: '   ' })).error, 'request-refused');
-  assert.equal((await a.tool('ask_user', { question: 'Q', options: [] })).error, 'request-refused');
+  assert.equal((await a.tool('ask_user', { question: '   ', ifNoAnswer: 'wait' })).error, 'request-refused');
+  assert.equal((await a.tool('ask_user', { question: 'Q', options: [], ifNoAnswer: 'wait' })).error, 'request-refused');
   const began = Date.now();
-  const asked = await a.tool('ask_user', { question: 'Which colour?', recommended: 'Blue', options: ['Blue', 'Red'], why: 'It sets the theme.' });
+  const asked = await a.tool('ask_user', { question: 'Which colour?', recommended: 'Blue', options: ['Blue', 'Red'], why: 'It sets the theme.', ifNoAnswer: 'wait' });
   assert.ok(asked.askId && Date.now() - began < 5000, JSON.stringify(asked));
   const pushed = (await until(instance, (e) => e.type === 'ask' && e.data.id === asked.askId)).hit;
   assert.equal(pushed.conversation, a.conversation);
@@ -41,9 +42,9 @@ test('ask_user: off refuses, on returns at once; withdraw only by the asker; an 
   assert.equal((await a.tool('withdraw_ask', { askId: asked.askId })).error, 'ask-closed');
   assert.equal((await call(instance, '/asks/nope/answer', 'POST', { text: 'x', via: 'list' })).status, 404);
 
-  const later = await a.tool('ask_user', { question: 'Still needed?' });
+  const later = await a.tool('ask_user', { question: 'Still needed?', ifNoAnswer: 'wait' });
   assert.equal((await a.tool('withdraw_ask', { askId: later.askId })).ask.state, 'withdrawn');
-  const dismissed = await a.tool('ask_user', { question: 'Dismiss me' });
+  const dismissed = await a.tool('ask_user', { question: 'Dismiss me', ifNoAnswer: 'wait' });
   const gone = await call(instance, `/asks/${dismissed.askId}/withdraw`, 'POST', {});
   assert.equal(gone.body.ask.withdrawnBy, 'user');
   await until(instance, (e) => e.conversation === a.conversation && ['user', 'note'].includes(e.type) && e.data?.text?.includes('dismissed your Ask without answering it: Dismiss me'));
@@ -57,7 +58,7 @@ test('an answer steers into a working chat, and opens a new chat in the folder, 
   const a = await agent(t, instance);
   await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Plan' });
   await said(instance, a.conversation, 'mode:plan');
-  const first = await a.tool('ask_user', { question: 'First?' }), second = await a.tool('ask_user', { question: 'Second?' });
+  const first = await a.tool('ask_user', { question: 'First?', ifNoAnswer: 'wait' }), second = await a.tool('ask_user', { question: 'Second?', ifNoAnswer: 'wait' });
   await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'cwd' });
   const reply = (await said(instance, a.conversation, 'cwd:')).hit.data.content.text, folder = reply.slice(reply.indexOf('/'));
   await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'gate' });
@@ -85,7 +86,7 @@ test('an answer waits behind an approval the agent waits on, declining nothing; 
   const instance = await start(t);
   await call(instance, '/asks/setting', 'POST', { on: true });
   const a = await agent(t, instance);
-  const first = await a.tool('ask_user', { question: 'First?' }), second = await a.tool('ask_user', { question: 'Second?' });
+  const first = await a.tool('ask_user', { question: 'First?', ifNoAnswer: 'wait' }), second = await a.tool('ask_user', { question: 'Second?', ifNoAnswer: 'wait' });
   await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'permission' });
   const { hit: approval, cursor } = await until(instance, (e) => e.conversation === a.conversation && e.type === 'approval');
   assert.equal((await call(instance, `/asks/${first.askId}/answer`, 'POST', { text: 'Yes', via: 'list' })).status, 200);
@@ -112,14 +113,14 @@ test('asks store: at most 10 open per chat; answered and withdrawn are pruned af
   const asks = createAsks({ chat, now: () => clock });
   asks.setOn(true);
   const ids = [];
-  for (let i = 0; i < 10; i++) ids.push(asks.ask('c1', { question: 'Q' + i }).askId);
-  assert.equal(asks.ask('c1', { question: 'one more' }).error, 'asks-full');
-  assert.equal(asks.ask('c1', { question: 'Q', options: ['x'.repeat(121)] }).error, 'request-refused');
-  assert.equal(asks.ask('c1', { question: 'Q', options: Array(7).fill('x') }).error, 'request-refused');
-  assert.equal(asks.ask('c1', { question: 'x'.repeat(501) }).error, 'request-refused');
-  assert.equal(asks.ask('c1', { question: 'Q', why: 'x'.repeat(501) }).error, 'request-refused');
+  for (let i = 0; i < 10; i++) ids.push(asks.ask('c1', { question: 'Q' + i, ifNoAnswer: 'wait' }).askId);
+  assert.equal(asks.ask('c1', { question: 'one more', ifNoAnswer: 'wait' }).error, 'asks-full');
+  assert.equal(asks.ask('c1', { question: 'Q', options: ['x'.repeat(121)], ifNoAnswer: 'wait' }).error, 'request-refused');
+  assert.equal(asks.ask('c1', { question: 'Q', options: Array(7).fill('x'), ifNoAnswer: 'wait' }).error, 'request-refused');
+  assert.equal(asks.ask('c1', { question: 'x'.repeat(501), ifNoAnswer: 'wait' }).error, 'request-refused');
+  assert.equal(asks.ask('c1', { question: 'Q', why: 'x'.repeat(501), ifNoAnswer: 'wait' }).error, 'request-refused');
   assert.equal((await asks.answer(ids[0], { text: 'A', via: 'list' })).ask.state, 'answered');
-  assert.deepEqual(sent, [['c1', 'Answer to your Ask: Q0\n\nA']]);
+  assert.deepEqual(sent, [['c1', 'Answer to your Ask: Q0\n\nA\n\nIf you already went another way, say so before you redo anything.']]);
   asks.withdraw(ids[1], 'agent', 'c1');
   clock += 7 * 24 * 60 * 60_000 - 1;
   assert.equal(asks.list({ all: true }).asks.length, 10, 'kept for 7 days');
@@ -143,7 +144,7 @@ test('asks store: a failed delivery opens the Ask again and says so; meanwhile a
     prompt: async (id, body) => { sent.push([id, body]); return fail ? fail : { status: 202 }; } };
   const asks = createAsks({ chat });
   asks.setOn(true);
-  const { askId } = asks.ask('c1', { question: 'Q' });
+  const { askId } = asks.ask('c1', { question: 'Q', ifNoAnswer: 'wait' });
   let release;
   fail = new Promise((r) => { release = r; });
   const pending = asks.answer(askId, { text: 'A', via: 'list' });
@@ -172,10 +173,134 @@ test('asks store: a P9 restart in the middle of a delivery opens the Ask again a
     askChanged: (id, ask) => pushed.push([id, ask.id, ask.state]), prompt: async () => ({ status: 202 }) };
   const first = createAsks({ chat });
   first.setOn(true);
-  const { askId } = first.ask('c1', { question: 'Q' });
+  const { askId } = first.ask('c1', { question: 'Q', ifNoAnswer: 'wait' });
   db.prepare("UPDATE asks SET state = 'delivering', answer = 'A' WHERE id = ?").run(askId);
   pushed.length = 0;
   const again = createAsks({ chat });
   assert.deepEqual(pushed, [['c1', askId, 'open']]);
   assert.equal(again.list().asks[0].state, 'open');
+});
+
+// The agent's choice (O547). A chat that records what it is sent; the clock is the test's, and a new store on the same
+// database is a restart: its timer fires at once for an Ask past its time.
+function choosing(over = {}) {
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT)');
+  const w = { clock: Date.parse('2026-01-01T00:00:00Z'), sent: [], pushed: [], fail: null, at: { state: 'idle', archived: false, asks: [] }, asleep: null, db, asks: null };
+  const chat = { db, info: (id) => (id === 'c1' ? { id, provider: 'claude', folder: '/w', title: 'One', ...w.at } : null), note: async () => ({}), create: async () => ({ status: 201, conversation: 'n1' }),
+    prompt: async (id, body, _, by) => { w.sent.push({ id, by: by ?? 'user', ...body }); return w.fail ?? { status: 202 }; }, askChanged: (id, ask) => w.pushed.push(ask), ...over };
+  w.restart = () => { w.asks?.stop(); w.asks = createAsks({ chat, now: () => w.clock, asleep: () => w.asleep }); w.asks.setOn(true); };
+  w.one = (id) => w.asks.list({ all: true }).asks.find((x) => x.id === id);
+  w.later = async (minutes, done) => { w.clock += minutes * 60_000; w.restart(); for (let i = 0; i < 100 && !done(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(done(), 'the timer did not do it: ' + JSON.stringify(w.sent)); };
+  w.restart();
+  return w;
+}
+
+test('asks store: ifNoAnswer is required; its choice defaults to the recommended answer or the ticked options, its time to 10 minutes', (t) => {
+  const w = choosing(); t.after(() => w.asks.stop());
+  const refused = (args) => assert.equal(w.asks.ask('c1', { question: 'Q', ...args }).error, 'request-refused', JSON.stringify(args));
+  refused({}); refused({ ifNoAnswer: 'go' }); refused({ ifNoAnswer: [] }); refused({ ifNoAnswer: {} }); // no choice, and nothing recommended
+  refused({ recommended: 'Blue', ifNoAnswer: { minutes: 0 } }); refused({ recommended: 'Blue', ifNoAnswer: { minutes: 1.5 } }); refused({ recommended: 'Blue', ifNoAnswer: { minutes: 10_081 } });
+  refused({ recommended: 'Blue', ifNoAnswer: { choice: 'x'.repeat(801) } });
+  const none = (args) => w.one(w.asks.ask('c1', { question: 'Q', ...args }).askId).ifNoAnswer;
+  assert.deepEqual(none({ recommended: 'Blue', ifNoAnswer: {} }), { choice: 'Blue', at: '2026-01-01T00:10:00.000Z' });
+  assert.deepEqual(none({ options: ['a', 'b', 'c'], pick: 'some', ticked: ['a', 'c'], ifNoAnswer: { minutes: 60 } }), { choice: 'a\nc', at: '2026-01-01T01:00:00.000Z' });
+  assert.equal(none({ recommended: 'Blue', ifNoAnswer: 'wait' }), undefined);
+});
+
+test('asks store: with no answer, across a restart, P9 records the choice and tells the agent once; the Ask stays open; Keep it redoes nothing, another answer says change it', async (t) => {
+  const w = choosing(); t.after(() => w.asks.stop());
+  const make = () => w.asks.ask('c1', { question: 'Which colour?', recommended: 'Blue', options: ['Blue', 'Red'], ifNoAnswer: { minutes: 10 } }).askId;
+  const kept = make(), changed = make(), waits = w.asks.ask('c1', { question: 'Delete it?', recommended: 'Yes', ifNoAnswer: 'wait' }).askId;
+  w.clock += 9 * 60_000; w.restart();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(w.sent, [], 'told before its time');
+  await w.later(1, () => w.sent.length === 2 && w.one(changed).chose);
+  assert.ok(w.sent.every((x) => x.id === 'c1' && x.by === 'p9' && !x.when), 'P9\'s own message, never the user\'s');
+  assert.match(w.sent[0].text, /^\[p9\] No answer yet to your Ask: Which colour\?\n\nGo on with: Blue\n\n.*not the user's answer or approval\./);
+  for (const id of [kept, changed]) assert.deepEqual([w.one(id).state, w.one(id).chose, w.one(id).ifNoAnswer], ['open', { choice: 'Blue', by: 'timer', at: '2026-01-01T00:10:00.000Z' }, undefined]);
+  assert.equal(w.one(kept).agent, 'Claude');
+  assert.equal(w.one(waits).chose, undefined, 'an Ask set to wait timed out');
+  assert.equal(w.pushed.at(-1).chose.choice, 'Blue', 'every window is told');
+  w.clock += 60 * 60_000; w.restart();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(w.sent.length, 2, 'told again after a later restart');
+
+  w.sent.length = 0;
+  await w.asks.answer(kept, { text: 'Blue', via: 'chat' });
+  await w.asks.answer(changed, { text: 'Red', via: 'chat' });
+  await w.asks.answer(waits, { text: 'No', via: 'chat' });
+  assert.deepEqual(w.sent.map((x) => x.text), ['Answer to your Ask: Which colour?\n\nThe user kept your choice: Blue\n\nNothing needs redoing.',
+    'Answer to your Ask: Which colour?\n\nThe user picked: Red\n\nYou went with: Blue\n\nChange it, as a follow-up fix.',
+    'Answer to your Ask: Delete it?\n\nNo\n\nIf you already went another way, say so before you redo anything.']);
+  assert.ok(w.sent.every((x) => x.by === 'user'));
+});
+
+test('asks store: P9\'s timer message steers a running turn, and queues behind an approval; an agent it cannot reach has made no choice, and is told a minute later', async (t) => {
+  const w = choosing(); t.after(() => w.asks.stop());
+  const make = () => w.asks.ask('c1', { question: 'Q', recommended: 'Blue', ifNoAnswer: { minutes: 1 } }).askId;
+  let id = make();
+  w.at.state = 'turn';
+  await w.later(1, () => w.one(id).chose);
+  assert.equal(w.sent.at(-1).when, 'steer');
+  id = make(); w.at.asks = [{}];
+  await w.later(1, () => w.one(id).chose);
+  assert.equal(w.sent.at(-1).when, 'queue');
+  id = make(); w.at = { state: 'idle', archived: false, asks: [] }; w.fail = { status: 500, error: 'agent-failed' };
+  const before = w.sent.length;
+  await w.later(1, () => w.sent.length > before);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(w.one(id).chose, undefined, 'the Ask says the agent went on, and it was never told');
+  assert.ok(w.one(id).ifNoAnswer, 'and it is not tried again');
+  w.fail = null;
+  await w.later(1, () => w.one(id).chose && !w.db.prepare('SELECT due FROM asks WHERE id = ?').get(id).due);
+  // Paused by a closing sprint: later. Nobody left to go on: the timer goes and the Ask waits for the user.
+  id = make(); w.asleep = { again: true };
+  const quiet = w.sent.length;
+  await w.later(1, () => Date.parse(w.one(id).ifNoAnswer?.at) === w.clock + 60_000);
+  w.asleep = null; w.at.archived = true;
+  await w.later(1, () => !w.one(id).ifNoAnswer);
+  assert.deepEqual([w.sent.length, w.one(id).state, w.one(id).chose], [quiet, 'open', undefined]);
+});
+
+test('asks store: chose_ask is the asker\'s alone and stops the timer; a permissions list never times out nor is chosen on; a held Ask\'s time starts when the user sees it', async (t) => {
+  const w = choosing(); t.after(() => w.asks.stop());
+  const id = w.asks.ask('c1', { question: 'Q', recommended: 'Blue', ifNoAnswer: { minutes: 1 } }).askId;
+  assert.equal(w.asks.chose('c2', { askId: id, choice: 'Red' }).error, 'not-your-ask');
+  assert.equal(w.asks.chose('c1', { askId: 'nope', choice: 'Red' }).error, 'ask-not-found');
+  assert.equal(w.asks.chose('c1', { askId: id, choice: ' ' }).error, 'request-refused');
+  assert.deepEqual(w.asks.chose('c1', { askId: id, choice: 'Red', why: 'It reads better.' }).ask.chose, { choice: 'Red', why: 'It reads better.', by: 'agent', at: '2026-01-01T00:00:00.000Z' });
+  const list = w.asks.ask('c1', { question: 'Allow?', options: ['Run tests'], ifNoAnswer: { choice: 'Run tests', minutes: 1 } }, 'p1').askId;
+  assert.equal(w.asks.chose('c1', { askId: list, choice: 'Run tests' }).error, 'request-refused');
+  const held = w.asks.ask('c1', { question: 'Held', recommended: 'Yes', ifNoAnswer: { minutes: 5 } }, undefined, true).askId;
+  w.clock += 60 * 60_000; w.restart();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(w.sent, [], 'a timer ran on a chosen, a permissions or a held Ask');
+  w.asks.release(held);
+  assert.deepEqual(w.one(held).ifNoAnswer, { choice: 'Yes', at: new Date(w.clock + 5 * 60_000).toISOString() });
+  assert.equal((await w.asks.answer(list, { text: 'Run tests', via: 'list' })).ask.state, 'answered');
+  assert.equal(w.sent.at(-1).text, 'Answer to your Ask: Allow?\n\nRun tests');
+  await w.asks.answer(id, { text: 'Red', via: 'capcom' });
+  assert.match(w.sent.at(-1).text, /Capcom kept your choice: Red\n\n\(answered by your Capcom chat, not the user\)\n\nNothing needs redoing\./);
+  assert.equal(w.asks.chose('c1', { askId: id, choice: 'Blue' }).error, 'ask-closed');
+});
+
+test('ask_user: with no answer P9 starts the agent\'s turn with its choice; chose_ask by another chat is refused; Keep it reaches the agent', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/asks/setting', 'POST', { on: true });
+  const a = await agent(t, instance), b = await agent(t, instance);
+  assert.equal((await a.tool('ask_user', { question: 'Which colour?', recommended: 'Blue' })).error, 'request-refused');
+  const { askId } = await a.tool('ask_user', { question: 'Which colour?', recommended: 'Blue', options: ['Blue', 'Red'], ifNoAnswer: { minutes: 10 } });
+  assert.equal((await b.tool('chose_ask', { askId, choice: 'Red' })).error, 'not-your-ask');
+  // Its time is up: due is set back in the database, and the next Ask arms the timer again.
+  const db = new DatabaseSync(ledgerPath(instance), { timeout: 5000 });
+  try { db.prepare('UPDATE asks SET due = 1 WHERE id = ?').run(askId); } finally { db.close(); }
+  const own = await a.tool('ask_user', { question: 'Which size?', ifNoAnswer: { choice: 'Small' } });
+  await said(instance, a.conversation, 'echo:[p9] No answer yet to your Ask: Which colour?\n\nGo on with: Blue');
+  await until(instance, (e) => e.type === 'ask' && e.data.id === askId && e.data.state === 'open' && e.data.chose?.choice === 'Blue');
+  assert.equal((await a.tool('chose_ask', { askId: own.askId, choice: 'Large', why: 'It fits.' })).ask.chose.why, 'It fits.');
+  assert.equal((await call(instance, `/asks/${askId}/answer`, 'POST', { text: 'Blue', via: 'list' })).status, 200);
+  await said(instance, a.conversation, 'The user kept your choice: Blue\n\nNothing needs redoing.');
+  assert.equal((await call(instance, `/asks/${own.askId}/answer`, 'POST', { text: 'Medium', via: 'list' })).status, 200);
+  await said(instance, a.conversation, 'The user picked: Medium\n\nYou went with: Large\n\nChange it, as a follow-up fix.');
 });

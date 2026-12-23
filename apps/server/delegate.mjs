@@ -9,7 +9,7 @@ import { childEnv } from './child-env.mjs';
 import { card } from './artifacts.mjs';
 const git = promisify(execFile);
 import { WORKER } from './worker-folders.mjs';
-import { createAsks, QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, WHY_MAX, OPEN_MAX } from './asks.mjs';
+import { createAsks, QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, WHY_MAX, OPEN_MAX, CHOICE_MAX, MINUTES, MINUTES_MAX } from './asks.mjs';
 import { quote, TOO_LONG } from './macro-tools.mjs';
 import { decide } from './carry.mjs';
 import { usageReport } from './limits.mjs';
@@ -62,6 +62,7 @@ export const DELEGATE_TOOLS = (input) => {
     list_schedules: 'Do not poll it to wait for a run; a scheduled prompt arrives as a message.',
     ask_user: 'Do not use it for a destructive action (deleting, overwriting, force-pushing): ask in your reply and wait for the yes.',
     withdraw_ask: 'Do not withdraw an Ask to dodge an answer you expect to dislike.',
+    chose_ask: 'Do not use it to give yourself a yes: on an Ask set to wait, wait. If you did go on, record it.',
     resume_sprint: 'Do not resume a sprint the user paused unless the user asked you to.',
     hands_off: 'Do not offer money, merges, sudo, logins, hardware or deleting as an option: those are asked each time.',
     ledger: 'Do not record a choice that was the user\'s to make (money, merges, sudo, logins, hardware, deleting).',
@@ -93,11 +94,18 @@ export const DELEGATE_TOOLS = (input) => {
     ['ask_user', 'Ask the user a question without stopping: it returns { askId } at once, and the answer comes into this chat later as the user\'s message '
       + '("Answer to your Ask: ..."). Keep working on everything the question does not touch. Research first, and ask only what only the user can decide '
       + '(a preference, a trade-off, a call outside your brief), with the answer you recommend and why. options: short choices to pick from; the user can '
-      + 'always answer in their own words, or none of these. At most ' + OPEN_MAX + ' open per chat. Refused with asks-off unless Settings turns Asks on.',
+      + 'always answer in their own words, or none of these. ifNoAnswer says what happens with no answer: { choice, minutes } and P9 tells you to go on with choice when the time is up '
+      + '(the user sees what you went with, and keeps or changes it), or wait. It must be wait for deleting, money, merges, sudo, logins, hardware and anything that cannot be undone. '
+      + 'Else pick what the user normally picks: user friendly, intuitive, seamless, least friction; a wrong guess is a follow-up fix. Asked by another chat what the user meant, and it was never covered: file the Ask, then go on by this rule. At most ' + OPEN_MAX + ' open per chat. Refused with asks-off unless Settings turns Asks on.',
     input({ question: { type: 'string', maxLength: QUESTION_MAX }, recommended: { type: 'string', maxLength: OPTION_MAX, description: 'The answer you recommend.' },
       options: { type: 'array', maxItems: OPTIONS_MAX, items: { type: 'string', maxLength: OPTION_MAX } },
       pick: { type: 'string', enum: ['one', 'some'], description: 'some: the user ticks all or some of options, and the answer is the ticked ones, one a line. Left out: one.' },
-      ticked: { type: 'array', maxItems: OPTIONS_MAX, items: { type: 'string', maxLength: OPTION_MAX }, description: 'With pick some: the options already ticked when it opens.' }, why: { type: 'string', maxLength: WHY_MAX, description: 'Why it needs the user, and what it blocks.' } }, ['question'])],
+      ticked: { type: 'array', maxItems: OPTIONS_MAX, items: { type: 'string', maxLength: OPTION_MAX }, description: 'With pick some: the options already ticked when it opens.' }, why: { type: 'string', maxLength: WHY_MAX, description: 'Why it needs the user, and what it blocks.' },
+      ifNoAnswer: { description: 'wait, or what you go with when no answer comes.', anyOf: [{ type: 'string', enum: ['wait'] }, { type: 'object', additionalProperties: false, properties: {
+        choice: { type: 'string', maxLength: CHOICE_MAX, description: 'Left out: recommended (with pick some, ticked).' }, minutes: { type: 'integer', minimum: 1, maximum: MINUTES_MAX, description: 'Left out: ' + MINUTES + '.' } } }] } }, ['question', 'ifNoAnswer'])],
+    ['chose_ask', 'Say what you went with on one of your open Asks when you go on without the user\'s answer, before its time is up. The Ask stays open and shows your choice and why; '
+      + 'the user keeps it (you are told nothing needs redoing) or picks another (you are told to change it).',
+    input({ askId: { type: 'string' }, choice: { type: 'string', maxLength: CHOICE_MAX }, why: { type: 'string', maxLength: WHY_MAX } }, ['askId', 'choice'])],
     ['withdraw_ask', 'Withdraw one of your open Asks once you no longer need its answer: it leaves the user\'s list. Only the chat that asked withdraws it; '
       + 'one already answered or withdrawn returns ask-closed.', input({ askId: { type: 'string' } }, ['askId'])],
     ['list_schedules', 'The prompts you scheduled (by: agent), then the ones the user scheduled on this chat (by: you), each soonest first: id, chat, text, once or every minutes, next run, paused, and the last run\'s result.', input({})],
@@ -1145,7 +1153,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // Asks (asks.mjs): no database, none, as for schedules.
   // A front chat worker's Ask and the user's answer to it are events for the front chat's back lane (the answer itself goes to the worker).
   const frontOf = (id) => { const at = chat.info(id)?.parent; return at && chat.front?.(at) && !shelved(at) ? at : null; };
-  const userAsks = chat.db ? createAsks({ chat, told: (kind, r) => { const front = frontOf(r.chat); if (!front) return;
+  const userAsks = chat.db ? createAsks({ chat, asleep, told: (kind, r) => { const front = frontOf(r.chat); if (!front) return;
     chat.planBar(front);
     if (kind === 'answered') notify(front, 'answered', `[p9] The user answered ${chat.info(r.chat)?.title ?? r.chat}'s Ask "${r.question.slice(0, 200)}": ${String(r.answer ?? '').slice(0, 600)}`, r.chat + ':answered:' + r.id); } }) : null, NO_ASKS = { error: 'asks-unavailable' };
   function askUser(caller, args) {
@@ -1155,7 +1163,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     const made = userAsks.ask(caller, args, undefined, true);
     if (!made.askId) return made;
     const line = `[p9] ${chat.info(caller)?.title ?? caller} asks (ask ${made.askId}): ${args.question.trim()}`
-      + (args.options ? ' Options: ' + args.options.join(' | ') + '.' : '') + (args.recommended ? ' It recommends: ' + args.recommended + '.' : '') + (args.why ? ' Why: ' + args.why.slice(0, 300) : '')
+      + (args.options ? ' Options: ' + args.options.join(' | ') + '.' : '') + (args.recommended ? ' It recommends: ' + args.recommended + '.' : '') + (args.why ? ' Why: ' + args.why.slice(0, 300) : '') + (args.ifNoAnswer === 'wait' ? ' It waits for the answer.' : ' Once the user sees it, P9 has the worker go on with its choice when its time is up.')
       + ' pass_ask { ask } shows it to the user; pass_ask { ask, answer } answers it.';
     // A lane that cannot take it shows the Ask to the user at once: never held with nobody to pass it on.
     toLane(front, 'asked', line, caller + ':ask:' + made.askId).catch(() => { userAsks.release(made.askId); chat.planBar(front); });
@@ -1974,6 +1982,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     ask_user: (args, caller) => askUser(caller, args),
     pass_ask: (args, caller) => passAsk(caller, args),
     worker_goal: (args, caller) => workerGoal(caller, args),
+    chose_ask: (args, caller) => (userAsks ? userAsks.chose(caller, args) : NO_ASKS),
     withdraw_ask: (args, caller) => { if (!userAsks) return NO_ASKS; const { status, ...r } = userAsks.withdraw(args.askId, 'agent', caller); return r; },
     remove_schedule: (args, caller) => (chat.lock(caller).on ? { error: 'agent-lock-on' } : schedules ? schedules.remove(caller, args.id) : NO_SCHEDULES),
     wait_chat: (args, caller, signal) => waitChat(caller, args, signal),

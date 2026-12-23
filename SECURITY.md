@@ -942,7 +942,11 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     waiting list; it stays in the chat's history.
 - **Asks.** `ask_user` keeps an agent's question (at most 10 open per chat, with short limits on each field) in P9's
   database and returns at once; nothing is stored while Settings > Chats (a phone's Settings > General) > "Agents can ask without stopping" is off
-  (the default), and no tool turns it on. `withdraw_ask` touches only the caller's own. The answer comes from the user
+  (the default), and no tool turns it on. `withdraw_ask` and `chose_ask` touch only the caller's own. With `ifNoAnswer` a
+  choice, P9 tells the agent to go on with that choice when its time (10 minutes unless it says) is up. That message is P9's,
+  says it is not the user's answer or approval, and widens nothing: the chat keeps its mode and its approvals still ask. The
+  agent names the choice and P9 cannot judge it, so "wait for what cannot be undone" is an instruction, not a control; a
+  permissions list (`hands_off`) never times out and no agent can choose on it. The answer comes from the user
   over the same authenticated routes as the chat (`/asks`, the phone included, which can also change the switch)
   and goes to the asking chat as the user's own message, the way Send does, so it carries the agent's question text
   inside a user message to the same chat that wrote it. An archived, gone or moved asker gets a new chat in its folder
