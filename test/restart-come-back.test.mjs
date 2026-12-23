@@ -159,7 +159,7 @@ test('a lead outside a sprint whose first turn never ended is still told of a wo
   console.log('PASS restart come-back: a lead outside a sprint whose first turn never ended was told of its capped worker');
 });
 
-test('after a restart a chat cut while it waited on an approval or a question is not asked to go on (Claude and Codex): it stays stopped with the ask in its log', { timeout: 240000 }, async (t) => {
+test('after a restart a chat cut while it waited on an approval or a question is not asked to go on (Claude and Codex): it stays stopped for the user', { timeout: 240000 }, async (t) => {
   const { box, now, chat, send, again, usersAfter } = await setup(t);
   // A secret comes as a question form: P9 has no third kind of ask.
   const waits = [['claude', 'permission', 'approval'], ['claude', 'ask', 'question'], ['claude', 'ask-text', 'question'], ['codex', 'permission', 'approval']];
@@ -179,4 +179,17 @@ test('after a restart a chat cut while it waited on an approval or a question is
     assert.equal((await rows(box.instance)).find((c) => c.id === id).state, 'stopped', `${waits[n].join(' ')}: started again`);
   }
   console.log('PASS restart come-back: chats cut while waiting on an approval or a question stayed stopped, with no go-on line');
+});
+
+test('an ask the user stops is recorded closed, so a later restart does not read it as still waiting', { timeout: 240000 }, async (t) => {
+  const { box, now, chat, send } = await setup(t);
+  const id = await chat();
+  const from = await now();
+  await send(id, 'permission');
+  const { hit: asked } = await until(box.instance, (e) => e.conversation === id && e.type === 'approval', from);
+  assert.equal((await call(box.instance, '/chat/' + id + '/cancel', 'POST')).status < 300, true, 'Stop refused');
+  const { hit: closed } = await until(box.instance, (e) => e.conversation === id && e.type === 'answered' && e.data?.request === asked.data.request, from)
+    .catch((err) => { throw new Error(`the stopped approval was not recorded closed (${err.message})`); });
+  assert.equal(closed.data.answer.outcome.outcome, 'cancelled');
+  console.log('PASS restart come-back: an approval the user stopped is recorded closed');
 });

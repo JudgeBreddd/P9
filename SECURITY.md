@@ -1032,7 +1032,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   own history and decides. An idle chat with no goal stays stopped until its next message, and so
   does an idle one whose last turn the user interrupted; an archived chat is not started. A chat
   whose cut turn was waiting on an approval or a question (a secret is asked as a question) gets
-  no line and no goal: it stays stopped with that ask in its log, for you to decide. A chat
+  no line and no goal: it stays stopped, shown as interrupted, for you to decide. A chat
   whose last such start never reached the end of a turn (P9 went down during it, as a crash does)
   is not started again, and on the third start within 10 minutes, however P9 was stopped, none is.
   A send P9 refuses (a paused sprint takes no bare `/goal`) counts as not started. A chat of a
