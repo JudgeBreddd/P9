@@ -37,6 +37,7 @@ import { createProcessRunner } from './macro-process.mjs';
 import { createGit, githubCheckout } from './git-actions.mjs';
 import { previewSock } from './preview-sock.mjs';
 import { createAuth, SESSION_MS } from './auth.mjs';
+import { createAddress } from './address.mjs';
 import { agentDirs, claudeWindow, planLimits, usageReport } from './limits.mjs';
 import { ACCOUNTS, createAccountUsage, createOpenRouterPrices, unreadKeyReason } from './provider-usage.mjs';
 import { readTurns } from './usage-turns.mjs';
@@ -249,15 +250,20 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const git = createGit({ link: chat.macroLink, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
   const machine = createMachine({ db: ledger.db, version: VERSION });
   let links = null;
-  const auth = remote ? createAuth({
-    ledger,
-    rpID: remote.rpID,
-    legacyRpID: remote.legacyRpID ?? null,
-    origin: remote.origin,
-    isLinkActive: (id) => Boolean(links?.isLinkActive(id)),
-    onDeviceChange: () => { void links?.broadcastSync(); },
-  }) : null;
-  links = createMachineLinks({ db: ledger.db, machine, remote, auth });
+  const makeAuth = () => {
+    const made = createAuth({
+      ledger,
+      rpID: remote.rpID,
+      legacyRpID: remote.legacyRpID ?? null,
+      origin: remote.origin,
+      isLinkActive: (id) => Boolean(links?.isLinkActive(id)),
+      onDeviceChange: () => { void links?.broadcastSync(); },
+    });
+    made.onClose((device) => phoneRoots.delete(device));
+    return made;
+  };
+  let auth = null; // made with the phone listener: at the start with the remote flags, or later by openRemote below
+  links = createMachineLinks({ db: ledger.db, machine });
   // Server mode's Dev Focus (threat model row 50): Linux daemons only, the editor's socket beside the daemon's own.
   const editor = transport === 'unix' && state ? daemonEditor({ socket: path.join(state, 'editor.sock'), unit: 'p9-editor-server-' + instance }) : null;
   // U11 macro preview on a remote P9 (SECURITY.md § Macros S9): pv.sock (0600) beside it, the tunnel's third forward.
@@ -396,7 +402,6 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // path the daemon returned; another path is dev-root-changed, as on the desktop. One folder per signed-in device, so a
   // phone never acts in another phone's folder; a lock, revoke or reset of the device drops its folder with its sessions.
   const phoneRoots = new Map();
-  auth?.onClose((device) => phoneRoots.delete(device));
   const phoneTarget = (c, root) => {
     const own = phoneRoots.get(c.get('device'));
     return root === undefined ? { root: workspace } : !own ? { status: 409, error: 'dev-root-unset' } : root === own ? devCheck(own) : { status: 409, error: 'dev-root-changed' };
@@ -972,17 +977,22 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Desktop pass relay sits before operations() so raw single-use passes are never written to p9.db.
   app.post('/machines/links/:id/pass', async (c) => reply(c, await links.requestPassFor(c.req.param('id'), { kind: 'desktop' })));
   app.use('*', operations(ledger, 'desktop'));
-  if (auth) {
-    // The only way a device is approved, locked, revoked or reset: the desktop, over the Unix socket.
-    app.get('/devices', (c) => c.json(auth.list()));
-    app.post('/devices/enrollments/:id/approve', (c) => reply(c, auth.approve(c.req.param('id'))));
-    app.post('/devices/enrollments/:id/refuse', (c) => reply(c, auth.refuse(c.req.param('id'))));
-    app.post('/devices/reset', (c) => reply(c, auth.reset()));
-    app.post('/devices/:id/lock', (c) => reply(c, auth.lock(c.req.param('id'), 'desktop')));
-    app.post('/devices/:id/revoke', (c) => reply(c, auth.revoke(c.req.param('id'))));
-  }
+  // The only way a device is approved, locked, revoked or reset: the desktop, over the Unix socket.
+  app.use('/devices/*', (c, next) => (auth ? next() : c.json({ error: 'remote-disabled' }, 404)));
+  app.get('/devices', (c) => c.json(auth.list()));
+  app.post('/devices/enrollments/:id/approve', (c) => reply(c, auth.approve(c.req.param('id'))));
+  app.post('/devices/enrollments/:id/refuse', (c) => reply(c, auth.refuse(c.req.param('id'))));
+  app.post('/devices/reset', (c) => reply(c, auth.reset()));
+  app.post('/devices/:id/lock', (c) => reply(c, auth.lock(c.req.param('id'), 'desktop')));
+  app.post('/devices/:id/revoke', (c) => reply(c, auth.revoke(c.req.param('id'))));
   // Linked machines: desktop-only control routes over the local Unix socket.
   app.get('/machines/links', (c) => c.json(links.list()));
+  // This machine's private https address (address.mjs): read it, turn it on, turn it off. The desktop socket only.
+  app.get('/machines/address', async (c) => c.json(await server.phoneAddress.state()));
+  app.post('/machines/address', async (c) => {
+    const { on } = await json(c) ?? {};
+    return typeof on === 'boolean' ? reply(c, await server.phoneAddress[on ? 'on' : 'off']()) : c.json({ error: 'request-refused' }, 400);
+  });
   app.get('/machines/tailnet', async (c) => c.json({ suffix: await tailnetSuffix() }));
   app.post('/machines/links/request', async (c) => reply(c, await links.startRequest((await json(c))?.origin)));
   app.post('/machines/links/complete', async (c) => reply(c, await links.finishRequest((await json(c))?.requestId)));
@@ -1226,7 +1236,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   server.maxConnections = 32;
   // A connection over the cap is closed with no answer; the log says so, as the client sees only a dropped request.
   server.on('drop', () => console.error(JSON.stringify({ event: 'P9_CONNECTION_DROPPED', server: 'local', max: server.maxConnections })));
-  Object.assign(server, { chat, mission, terminals, lifecycle, auth, macros });
+  Object.assign(server, { chat, mission, terminals, lifecycle, macros });
   // Daemon stop: an upgraded socket is outside closeAllConnections, so an open terminal window would hold server.close until
   // the forced exit. Its tmux session keeps running; the window reattaches to the next daemon.
   server.closeTerminals = () => { for (const ws of wss.clients) ws.terminate(); };
@@ -1248,7 +1258,26 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   archiveTimers.push(setTimeout(linkSync, Math.min(10_000, P9_LINK_SYNC_MS)), setInterval(linkSync, P9_LINK_SYNC_MS));
   archiveTimers.forEach((timer) => timer.unref());
   server.on('close', () => { archiveTimers.forEach(clearTimeout); memory.close(); });
-  if (auth) server.remote = remoteListener();
+  // The phone listener: made here, bound on 127.0.0.1 by main.mjs (the start-up flags) or address.mjs. It opens and closes
+  // while the daemon runs: the routes above read remote and auth when a request comes in, so nothing restarts.
+  const openRemote = (options) => {
+    if (server.remote) throw new Error('remote-already-open');
+    remote = options;
+    auth = makeAuth();
+    links.bind({ remote, auth });
+    return (server.remote = remoteListener(remote, auth));
+  };
+  // Every connection on it ends at once, a terminal's upgraded socket too. The devices and their sessions stay in the ledger,
+  // as over a restart.
+  server.closeRemote = () => {
+    const closing = server.remote;
+    if (!closing) return;
+    remote = auth = server.remote = null;
+    links.bind({ remote, auth });
+    closing.cut();
+  };
+  server.phoneAddress = createAddress({ db: ledger.db, flags: remote ?? null, open: openRemote, close: server.closeRemote, changed: linkSync, idles: () => server.stopsUnused === true });
+  if (remote) openRemote(remote);
   // O316: the MCP listener on 127.0.0.1 (main.mjs binds a free port and hands the URL to chat.mcpUrl). /mcp only, a chat's
   // token only. A request with an Origin is a web page, never an agent: refused, so a browser cannot probe it. Answers
   // are plain JSON (MCP streamable HTTP allows it); P9 never opens a stream to the agent, so GET is 405.
@@ -1265,7 +1294,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   if (preview) server.on('close', () => preview.close());
   return server;
 
-  function remoteListener() {
+  // Its own remote and auth: a request still being answered when the address closes keeps the ones it came in on.
+  function remoteListener(remote, auth) {
     const phoneErrors = createPhoneErrors();
     // Every open socket of each device (requests in flight, long polls, terminal sockets): revoke, lock, reset and a
     // new login of that device destroy them at once, so nothing keeps working on an old session.
@@ -1540,6 +1570,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       attachTerminal(request, socket, head, route);
     });
     remoteServer.maxConnections = 32;
+    const sockets = new Set();
+    remoteServer.on('connection', (socket) => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); });
+    remoteServer.cut = () => { remoteServer.close(); for (const socket of sockets) socket.destroy(); };
     remoteServer.on('drop', () => console.error(JSON.stringify({ event: 'P9_CONNECTION_DROPPED', server: 'remote', max: remoteServer.maxConnections })));
     return remoteServer;
   }

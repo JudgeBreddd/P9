@@ -114,7 +114,8 @@ export function Remote() {
 type Device = { id: string; name: string; state: string; created: number; via?: string | null }
 type Enroll = { id: string; name: string; state: string; code: string; expires: number }
 const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-function Devices() {
+// turned: goes up when the private https address above is turned on or off, so the list never says the old state.
+function Devices({ turned }: { turned: number }) {
   const [r, setR] = React.useState<{ status: number; body?: { devices?: Device[]; enrollments?: Enroll[] } } | null | undefined>(undefined)
   const [where, setWhere] = React.useState("this P9")
   const [note, setNote] = React.useState("")
@@ -127,7 +128,7 @@ function Devices() {
     p9().server?.().then((x: Server) => { if (x?.host) setWhere("P9 on " + x.host) }, () => {})
     load(); const t = setInterval(load, 5000)
     return () => { clearInterval(t); seq.current++ }
-  }, [load])
+  }, [load, turned])
   if (!p9()?.chat) return null
   // Each call names its action in place, so the bridge guard test (next-live) sees it.
   const act = async (d: { name: string }, ask: () => Promise<{ status: number }>) => {
@@ -141,7 +142,7 @@ function Devices() {
       <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground"
         title="Phones that asked to use this P9 over the network, and the ones signed in. Only this window approves or removes one; a phone cannot.">Devices</span>
       {r === undefined ? <p className="text-xs text-muted-foreground">Loading…</p>
-        : r?.status === 404 ? <p className="text-xs text-muted-foreground">Phone access is off on {where}, so no phone can ask.</p>
+        : r?.status === 404 ? <p className="text-xs text-muted-foreground">Phone access is off on {where}, so no phone can ask. Private https address, above, turns it on.</p>
         : r?.status !== 200 ? <p role="alert" className="text-xs text-destructive">{where} did not answer, so the devices are not shown. Try again in a moment.</p>
         : <>
           {asks.length > 0 && <p className="pt-1 text-xs font-medium">Waiting for approval</p>}
@@ -197,6 +198,7 @@ function SendFiles({ at }: { at?: SettingsAt | null }) {
 }
 
 export default function RemotePage({ at }: { at?: SettingsAt | null }) {
+  const [turned, setTurned] = React.useState(0)
   if (!p9()?.xferPlan && !p9()?.remotes && !p9()?.chat) return <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>
-  return <div className="flex flex-col"><YourMachines /><Remote /><Devices /><SendFiles at={at} /></div>
+  return <div className="flex flex-col"><YourMachines turned={() => setTurned((n) => n + 1)} /><Remote /><Devices turned={turned} /><SendFiles at={at} /></div>
 }
