@@ -26,8 +26,9 @@ const [host, ...command] = argv.slice(i);
 if (!host || host.startsWith('unreachable')) process.exit(255); // a host named unreachable* is one ssh cannot reach
 // A host named dropped* is one whose connection fails once P9 asks what system it is; slow* takes 30 s to say anything.
 if (host.startsWith('dropped') && command.join(' ') === 'uname -s') process.exit(255);
-// password-slow takes them at its password login only.
-if (host.startsWith('slow') || host === 'password-slow' && opts.batchmode === 'no') await new Promise((resolve) => setTimeout(resolve, 30_000));
+// password-slow takes them at its password login only, starting* when P9 is to be started there, asking* at its system's name.
+if (host.startsWith('slow') || host === 'password-slow' && opts.batchmode === 'no'
+  || host.startsWith('starting') && command.join(' ').includes('P9_START') || host.startsWith('asking') && command.join(' ') === 'uname -s') await new Promise((resolve) => setTimeout(resolve, 30_000));
 // A host named changed* answers with a host key that differs from known_hosts: OpenSSH's warning, whatever the options
 // (StrictHostKeyChecking ask or yes stops there), as it prints it.
 if (host.startsWith('changed')) {

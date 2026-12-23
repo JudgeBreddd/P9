@@ -43,7 +43,7 @@ const ask = (host, ssh, script, signal) => new Promise((resolve) => sshCall(exec
   { timeout: 60_000, maxBuffer: 65536, signal }, (error, out) => resolve(error ? '' : String(out).replaceAll('\r', ''))).then((child) => child.stdin?.end()));
 
 // 'ok' | 'none' (no P9 installed there) | 'failed'
-export const startWindows = async (host, ssh = 'ssh') => /^P9_START (ok|none)$/m.exec(await ask(host, ssh, START))?.[1] ?? 'failed';
+export const startWindows = async (host, ssh = 'ssh', signal = undefined) => /^P9_START (ok|none)$/m.exec(await ask(host, ssh, START, signal))?.[1] ?? 'failed';
 
 // -> { state, host, windows: true, close(), check() } as connectServer's, or null when the machine is not Windows. folder: where
 // the credentials and the socket here go, removed by close(). Throws server-no-p9 or server-not-answering.
