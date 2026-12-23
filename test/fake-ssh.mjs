@@ -62,8 +62,10 @@ if (host.startsWith('password')) {
 }
 // A host named windows* is a Windows machine: its cmd can't run a Unix command, and PowerShell's lines (remote-windows.mjs,
 // base64) are played here, with FAKE_RUNTIME's daemon as the one behind the pipe. windows-git*: Git's shell is its login shell.
-// Its P9 starts by FAKE_START, a sh script the test wrote; without one none is installed.
-if (host.startsWith('windows') && !tunnel) {
+// password-windows* wants
+// a password first; *-profile's login shell prints a line before anything else. Its P9 starts by FAKE_START, a sh script the test wrote; without one none is installed.
+if (/^(password-)?windows/.test(host) && !tunnel) {
+  if (host.endsWith('-profile')) process.stdout.write('Welcome back\r\n');
   const encoded = /^powershell\.exe .*-EncodedCommand (\S+)$/.exec(command.join(' '))?.[1], script = encoded && Buffer.from(encoded, 'base64').toString('utf16le');
   const there = path.join(process.env.FAKE_RUNTIME, 'p9-foundation'), PIPE = 'p9-foundation-0123456789abcdef0123', git = host.startsWith('windows-git');
   if (git && command.join(' ') === 'uname -s') { console.log('MINGW64_NT-10.0-26100'); process.exit(0); }
@@ -84,6 +86,7 @@ if (host.startsWith('windows') && !tunnel) {
   if (script) {
     if (!script.includes("'" + PIPE + "'")) process.exit(1);
     const far = net.connect(path.join(there, 'daemon.sock'));
+    process.stdout.write('P9_RELAY\n');
     process.stdin.pipe(far); far.pipe(process.stdout);
     far.on('error', () => process.exit(1)).on('close', () => process.exit(0));
     await new Promise(() => {});

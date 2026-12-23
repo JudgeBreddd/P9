@@ -404,6 +404,8 @@ enrollment mutation; a missing or different Origin is 403.
   - **On Windows** the pipe lets in only the user P9 runs as, so ssh must log in as that user. ssh cannot forward a pipe, so
     each connection is one ssh that runs a few lines of PowerShell there, copying between that ssh and the pipe. No port is
     opened on either machine. P9 there is started by its own scheduled task; it is never installed or updated this way.
+    When this machine is Windows, its own end of the link is a named pipe that other users of this machine can open for
+    reading only, as in Remote Connect: that starts an ssh login and shows them nothing, since they can send no request.
   - Where ssh cannot do it (no login, no answer, no P9 on a machine that is not Linux), P9 asks with the 6-digit code.
 - **Naming a machine to link.** The daemon runs `tailscale status --json` when Your machines opens (read only, 3 s cap, the
   same trimmed environment as its other starts) and keeps the tailnet's DNS suffix and, for your own computers on it, the

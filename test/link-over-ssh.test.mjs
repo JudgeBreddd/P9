@@ -4,11 +4,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
+import { connect } from 'node:net';
+import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, readdir, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
+import { connectWindows } from '../apps/desktop/remote-windows.mjs';
 import { createMachineLinks } from '../apps/server/machine-links.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { tailnet } from '../apps/server/tailnet.mjs';
@@ -269,6 +272,32 @@ test('Link over ssh to a Windows machine goes through its pipe and starts the P9
   for (const { pid } of calls) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, 'no ssh is left running');
 });
 
+test('Link over ssh to a Windows machine with no control master here keeps the password for its reads, and skips what a profile there prints', { timeout: 120000, skip }, async (t) => {
+  const b = await remoteDaemon(t), ssh = await sshTo(b.state), a = await remoteDaemon(t, { setup: () => ({ env: { ...ssh.env, P9_SSH_NO_MASTER: '1' } }) });
+  assert.equal((await link(a.desk, { ssh: 'password-windows-b' })).phase, 'password');
+  const done = await link(a.desk, { ssh: 'password-windows-b', password: PASSWORD });
+  assert.equal(done.phase, 'done', JSON.stringify(done));
+  assert.equal((await link(a.desk, { ssh: 'windows-profile' })).phase, 'done');
+  assert.ok(!JSON.stringify(await ssh.calls()).includes(PASSWORD));
+});
+test('A connection to a Windows machine leaves no ssh and no credentials once it is aborted, and none in a folder another user owns', { timeout: 60000, skip }, async (t) => {
+  const b = await remoteDaemon(t), ssh = await sshTo(b.state), program = path.join(ssh.bin, 'ssh'), folder = path.join(ssh.top, 'link', 'one'), stop = new AbortController();
+  const tunnel = await connectWindows({ host: 'windows-b', ssh: program, folder, signal: stop.signal });
+  assert.equal(JSON.parse(await readFile(path.join(folder, 'desktop.json'), 'utf8')).cookie, b.credentials.cookie);
+  const held = connect(path.join(folder, 'daemon.sock')); held.on('error', () => {}); // a request under way
+  const relays = async () => (await ssh.calls()).filter((call) => /EncodedCommand/.test(call.argv.at(-1)));
+  for (const before = (await relays()).length, until = Date.now() + 10_000; (await relays()).length === before && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 50));
+  stop.abort();
+  for (const until = Date.now() + 10_000; existsSync(folder) && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(!existsSync(folder), 'the folder with the credentials is gone');
+  for (const { pid } of await relays()) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  await tunnel.close();
+  const other = path.join('/tmp', 'link-' + randomUUID());
+  if (process.getuid() && (await stat('/tmp')).uid !== process.getuid()) {
+    await assert.rejects(connectWindows({ host: 'windows-b', ssh: program, folder: other }), { code: 'EPERM' });
+    assert.ok(!existsSync(other));
+  }
+});
 test('Link over ssh to a Windows P9 from before private addresses says to update it there', { timeout: 60000, skip }, async (t) => {
   const state = await mkdtemp(path.join(os.tmpdir(), 'p9-old-')), socketPath = path.join(state, 'daemon.sock'), asked = [];
   const old = createServer((req, res) => {

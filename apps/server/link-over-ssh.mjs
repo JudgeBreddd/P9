@@ -15,7 +15,7 @@ import { desktopFolders } from '../../packages/files/index.mjs';
 import { childEnv } from './child-env.mjs';
 import { daemonRequest } from './daemon-client.mjs';
 
-const START_MS = 30_000, REACH_MS = 60_000, RETRY_MS = 2000, ADDRESS_MS = 60_000, WINDOWS_MS = 30_000;
+const START_MS = 30_000, REACH_MS = 60_000, RETRY_MS = 2000, ADDRESS_MS = 60_000, WINDOWS_MS = 30_000, WINDOWS_START_MS = 90_000;
 // What address.mjs answers when the person has something to do, on either machine.
 const STEPS = new Set(['no-certificates', 'no-operator', 'serve-denied', 'no-tailscale', 'tailscale-off', 'no-port', 'serve-failed', 'set-by-flags']);
 // P9's own ssh key, which the desktop app makes in its data folder after a yes in Remote Connect.
@@ -59,8 +59,8 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
   const connect = (host) => connectServer({ host, ssh, editor: false, signal: job.signal, folder: folder() });
   const connectPipe = (host) => connectWindows({ host, ssh, signal: job.signal, folder: folder() });
   // Right after P9 was started or installed there: it takes a moment to answer.
-  const connectSoon = async (host, reach = connect) => {
-    for (const end = Date.now() + START_MS; ;) {
+  const connectSoon = async (host, reach = connect, ms = START_MS) => {
+    for (const end = Date.now() + ms; ;) {
       try { return await reach(host); } catch (error) {
         if (!/^server-(no-p9|not-answering)$/.test(error.message) || Date.now() > end || job.signal.aborted) throw error;
         await sleep(RETRY_MS);
@@ -71,10 +71,11 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
   const openWindows = async (host) => {
     try { return await connectPipe(host); } catch (error) {
       if (!/^server-(no-p9|not-answering)$/.test(error.message)) throw error;
+      live();
       const started = await startWindows(host, ssh);
       if (started === 'none') throw stop('failed', 'no-p9-there');
       if (started !== 'ok') throw new Error('server-not-answering');
-      return connectSoon(host, connectPipe);
+      return connectSoon(host, connectPipe, WINDOWS_START_MS); // PowerShell's own start there can take 20 s
     }
   };
   // The full P9, running all the time: a machine is linked so that it can be reached later.

@@ -7,7 +7,7 @@ import { spawn, execFile } from 'node:child_process';
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
-import { health } from '../server/daemon-client.mjs';
+import { forgetCredentials, health } from '../server/daemon-client.mjs';
 import { HOST, forwardPath, sshCall, sshOptions } from './remote.mjs';
 
 const PIPE = /^\\\\\.\\pipe\\(p9-foundation-[0-9a-f]{20})$/;
@@ -15,15 +15,32 @@ export const powershell = (script) => 'powershell.exe -NoLogo -NoProfile -NonInt
 // A first line that says it is Windows, then the desktop credentials of the P9 there, if one runs.
 export const READ = "$ProgressPreference='SilentlyContinue'; 'P9_WINDOWS'; $f=Join-Path $env:LOCALAPPDATA 'P9\\runtime\\desktop.json'; if(Test-Path -LiteralPath $f){[IO.File]::ReadAllText($f)}";
 // P9's own scheduled task (install-windows.ps1). It runs only while its user is signed in there.
-export const START = "$ProgressPreference='SilentlyContinue'; $t=Get-ScheduledTask -TaskName 'P9 Foundation' -ErrorAction SilentlyContinue; "
-  + "if(-not $t){'P9_START none'} else {try{$t|Start-ScheduledTask -ErrorAction Stop; 'P9_START ok'}catch{'P9_START failed'}}";
+export const START = "$ProgressPreference='SilentlyContinue'; try{Get-ScheduledTask -TaskName 'P9 Foundation' -ErrorAction Stop|Start-ScheduledTask -ErrorAction Stop; 'P9_START ok'} "
+  + "catch{if($_.CategoryInfo.Category -eq 'ObjectNotFound'){'P9_START none'}else{'P9_START failed'}}";
+// MARK comes first: a login shell that is PowerShell runs the person's profile, and what that prints is not the P9's answer.
+export const MARK = 'P9_RELAY\n';
 // The pipe's end stops it: the copy the other way may still wait on ssh, so it leaves without waiting for that one.
 export const RELAY = (name) => "$ErrorActionPreference='Stop'; $p=New-Object IO.Pipes.NamedPipeClientStream('.','" + name + "',[IO.Pipes.PipeDirection]::InOut,[IO.Pipes.PipeOptions]::Asynchronous); $p.Connect(5000); "
-  + "$in=[Console]::OpenStandardInput(); $out=[Console]::OpenStandardOutput(); $up=$in.CopyToAsync($p); $b=New-Object byte[] 65536; "
+  + "$in=[Console]::OpenStandardInput(); $out=[Console]::OpenStandardOutput(); $b=[Text.Encoding]::ASCII.GetBytes('P9_RELAY'+[char]10); $out.Write($b,0,$b.Length); $out.Flush(); $up=$in.CopyToAsync($p); $b=New-Object byte[] 65536; "
   + "while(($n=$p.Read($b,0,$b.Length)) -gt 0){$out.Write($b,0,$n); $out.Flush()}; [Environment]::Exit(0)";
 
+// What comes after MARK goes to the client. Without one in the first 64 KB it is not the relay talking.
+const afterMark = (from, client) => {
+  let seen = Buffer.alloc(0);
+  const look = (data) => {
+    seen = Buffer.concat([seen, data]);
+    const at = seen.indexOf(MARK);
+    if (at < 0) { if (seen.length > 65536) client.destroy(); return; }
+    from.off('data', look);
+    client.write(seen.subarray(at + MARK.length));
+    from.pipe(client);
+  };
+  from.on('data', look);
+};
+
+// stdin is closed at once: a PowerShell login shell may wait for its end.
 const ask = (host, ssh, script, signal) => new Promise((resolve) => sshCall(execFile, ssh, host, [...sshOptions(), host, powershell(script)],
-  { timeout: 60_000, maxBuffer: 65536, signal }, (error, out) => resolve(error ? '' : String(out).replaceAll('\r', ''))));
+  { timeout: 60_000, maxBuffer: 65536, signal }, (error, out) => resolve(error ? '' : String(out).replaceAll('\r', ''))).then((child) => child.stdin?.end()));
 
 // 'ok' | 'none' (no P9 installed there) | 'failed'
 export const startWindows = async (host, ssh = 'ssh') => /^P9_START (ok|none)$/m.exec(await ask(host, ssh, START))?.[1] ?? 'failed';
@@ -33,12 +50,17 @@ export const startWindows = async (host, ssh = 'ssh') => /^P9_START (ok|none)$/m
 export async function connectWindows({ host, ssh = 'ssh', folder, signal }) {
   if (typeof host !== 'string' || !HOST.test(host)) throw new Error('server-host-refused');
   const said = await ask(host, ssh, READ, signal);
-  if (!said.startsWith('P9_WINDOWS\n')) return null;
+  const at = /^P9_WINDOWS\n/m.exec(said);
+  if (!at) return null;
   let credentials;
-  try { credentials = JSON.parse(said.slice(said.indexOf('\n'))); } catch { throw new Error('server-no-p9'); }
+  try { credentials = JSON.parse(said.slice(at.index + at[0].length)); } catch { throw new Error('server-no-p9'); }
   const pipe = PIPE.exec(credentials?.socketPath)?.[1];
   if (!pipe || typeof credentials.cookie !== 'string' || typeof credentials.csrf !== 'string') throw new Error('server-no-p9');
 
+  // The folder above first: chmod fails on one that another user owns, who could swap this one.
+  const parent = path.dirname(folder);
+  await mkdir(parent, { recursive: true, mode: 0o700 });
+  await chmod(parent, 0o700);
   await mkdir(folder, { recursive: true, mode: 0o700 });
   await chmod(folder, 0o700);
   const socketPath = forwardPath(folder, 'daemon'), children = new Set(), ended = new AbortController();
@@ -52,15 +74,19 @@ export async function connectWindows({ host, ssh = 'ssh', folder, signal }) {
     client.once('close', () => child.kill());
     if (client.destroyed) return child.kill();
     client.pipe(child.stdin);
-    child.stdout.pipe(client);
+    afterMark(child.stdout, client);
   });
   const close = async () => {
+    signal?.removeEventListener('abort', close);
     ended.abort();
     const gone = [...children].map((child) => new Promise((resolve) => child.once('close', resolve)));
     relay.close();
     await Promise.all(gone);
+    forgetCredentials(folder);
     await rm(folder, { recursive: true, force: true });
   };
+  // P9 stopping, or Cancel: nothing of the link stays, whoever is waiting on it.
+  signal?.addEventListener('abort', close);
   const check = (ms = 10_000) => health(folder, ms);
   try {
     await new Promise((resolve, reject) => relay.once('error', reject).listen(socketPath, resolve));
