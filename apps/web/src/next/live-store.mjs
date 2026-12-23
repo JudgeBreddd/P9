@@ -112,7 +112,8 @@ const partsOf = e => {
 export const same = (a, b) => a === b || (!!a && !!b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b)
   && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.hasOwn(b, k) && same(a[k], b[k])));
 export function toMessages(s, titleOf = () => null, skip = null) {
-  const out = [], author = NAMES[s.agent] ?? s.agent;
+  const out = [], lane = [], author = NAMES[s.agent] ?? s.agent;
+  let front = null; // the chat agent's newest reply, where the back lane's line goes
   // An Ask (apply's 'ask', above): one block, where it was first asked, in its newest state (Show earlier can put an older
   // copy of it in front).
   const asks = new Map(), open = [];
@@ -142,11 +143,11 @@ export function toMessages(s, titleOf = () => null, skip = null) {
       return;
     }
     if (e.t === 'plan') return;
-    // A back-lane turn: one collapsed row named by the event it took; opened, the events and what the lane did.
+    // A back-lane turn: a row of the chat's one back-lane line (below), named by the event it took; opened, the events and
+    // what the lane did. It draws nothing here, so it splits no group of steps.
     if (e.t === 'lane') {
       const first = (e.events[0] ?? 'A message from you').replace(/^\[p9\] /, '').split('\n')[0].slice(0, 120);
-      out.push({ id, role: 'steps', steps: [{ id, label: 'Back lane · ' + first + (e.events.length > 1 ? ` (+${e.events.length - 1})` : ''), status: 'done', detail: [...e.events, '', e.reply].join('\n').trim(), detailLabel: 'What the back lane did' }] });
-      steps = null;
+      lane.push({ id, label: first + (e.events.length > 1 ? ` (+${e.events.length - 1})` : ''), status: 'done', detail: [...e.events, '', e.reply].join('\n').trim(), detailLabel: 'What the back lane did' });
       return;
     }
     // An open ask is drawn last (below), so it does not split the steps around its place into two groups side by side.
@@ -160,7 +161,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
       // A message P9 sent again after a restart (repeat) says so, as the agent was told.
       const who = e.ask || e.info || e.from, by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && 'sent again after a restart, may be a repeat'].filter(Boolean).join(' · ') || null;
       out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && stamp(e.at)), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
-    } else if (e.t === 'agent') { const parts = partsOf(e); out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }), ...(picsOf(e.cur) && { pics: picsOf(e.cur) }) }); }
+    } else if (e.t === 'agent') { const parts = partsOf(e); out.push(front = { id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }), ...(picsOf(e.cur) && { pics: picsOf(e.cur) }) }); }
     else if (e.t === 'userAsk') { if (asks.has(e.ask.id)) { out.push({ id: `${s.id}:userAsk:${e.ask.id}`, role: 'steps', userAsk: asks.get(e.ask.id) }); asks.delete(e.ask.id); } }
     else if (e === skip) return; // the open worker report: shown above the composer instead (the old screen's rule)
     // A worker report stays in the chat as a message under its own name, drawn as Markdown (the old screen's report block).
@@ -175,6 +176,8 @@ export function toMessages(s, titleOf = () => null, skip = null) {
     // later work would push it out of sight (the old screen pins it under the transcript).
     else if (e.t === 'approval' || e.t === 'question') open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n') || [e.why, e.input].filter(Boolean).join('\n\n')), ask: { ...(e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []), ...(e.plan && { plan: e.plan }) }), ...(e.at && { at: e.at }) } });
   });
+  // The back lane's line sits directly above the newest front reply (none yet: at the end) and holds the newest 10 turns.
+  if (lane.length) out.splice(front ? out.indexOf(front) : out.length, 0, { id: `${s.id}:lane`, role: 'lane', events: lane.slice(-10), dropped: lane.length > 10 });
   // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).
   if (s.pending) for (const m of out) if (m.steps?.some(x => x.status === 'running')) m.summary = s.pending === 'approval' ? 'Waiting for your OK' : 'Waiting for your answer';
   // What the daemon holds for the end of the run (a send while it works): shown as waiting until it runs or comes back.
@@ -425,7 +428,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const workersRunning = () => new Set([...chats.values()].filter(c => c.parent && (busy(c) || c.tasks) && c.state !== 'stopped').map(c => c.parent));
   const rows = () => { const held = workersRunning(); return order().map(s => thread(s, held)); };
   const thread = (s, held) => ({
-    id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.at(-1)?.t ?? null, model: s.model ?? '', projectId: s.project,
+    id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.findLast(e => e.t !== 'lane')?.t ?? null, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
     updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, asks: openAsks(s.id).filter(a => a.state === 'open').length, state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, ...(s.front && { front: true }), worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
@@ -1281,7 +1284,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     startedIn: folder => call('startedIn', { folder }),
     addProjectFile: (id, name, data) => call('addProjectFile', { id, name, data }),
     removeProjectFile: (id, name) => call('removeProjectFile', { id, name }),
-    // Skills: a project's (id) or the all-chats ones (null); addSkill is the desktop's alone.
+    // Skills: a project's (id) or the all-chats ones (null).
     skills: (id) => call('skills', { id }),
     addSkill: (id, folder) => call('addSkill', { id, folder }),
     skillText: (id, name) => call('skillText', { id, name }),
@@ -1422,6 +1425,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     removeSchedule: (id, schedule, by) => sure(call('removeSchedule', { id, schedule, by })),
     // The sidebar's Scheduled jobs (next/jobs.tsx): none lists them, an id removes one, fields save one; no answer reads as daemon-unavailable.
     jobs: (job) => sure(call('jobs', { job })),
+    // The lazy git and pull request views' own calls about a chat (shownChat.call): multi-store.mjs sends each to its machine.
+    chatCall: (id, action, body) => call(action, body),
     gitPr() { const s = chats.get(active); if (s?.loaded) card.gitPr(s); },
     viewPr() { const s = chats.get(active); return s?.loaded ? card.viewPr(s) : Promise.resolve({ why: 'Open a chat first.' }); },
     // want: 'run' (the row) or 'stop' (its Stop button); a row clicked as its run starts does not stop it. A run whose

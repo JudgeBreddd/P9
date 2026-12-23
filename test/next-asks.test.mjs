@@ -4,6 +4,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openDist } from './next-live-shared.mjs';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { root } from './helpers.mjs';
+import { kitCss } from '../apps/web/src/k9/kit.mjs';
 
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
 const Q1 = 'aaaaaaaa-0000-4000-8000-000000000001', Q2 = 'aaaaaaaa-0000-4000-8000-000000000002', Q3 = 'aaaaaaaa-0000-4000-8000-000000000003', Q4 = 'aaaaaaaa-0000-4000-8000-000000000004';
@@ -324,4 +328,105 @@ test('/next rows: Go to the Ask scrolls to it, the PR number opens the PR view, 
   await ph.page.waitForFunction(id => { const e = document.querySelector(`[data-ask-block="${id}"]`); const r = e?.getBoundingClientRect(); return r && r.bottom > 0 && r.top < innerHeight; }, Q1, { timeout: 5000 });
   await ph.shot('row-go-ask-phone');
   assert.deepEqual(ph.errors, []);
+});
+
+// What the agent goes with when no answer comes: the open Ask says it beforehand; once chosen, live, the block shows
+// the choice and why with Keep it first. The same on a phone's width, and in the Asks inbox widget.
+const chosen = (now) => {
+  const at = new Date(now - 12 * 60000).toISOString();
+  const first = { id: Q1, chat: A, folder: '/w', agent: 'Claude', question: 'Which name should the export button have?', recommended: 'Export', options: ['Export', 'Save a copy', 'Download'], at, state: 'open', ifNoAnswer: { choice: 'Export', at: new Date(now + 8 * 60000).toISOString() } };
+  const { ifNoAnswer, ...rest } = first;
+  return { first, timed: { ...rest, chose: { choice: 'Export', by: 'timer', at: new Date(now).toISOString() } }, own: { ...rest, chose: { choice: 'Download', why: 'The other pages already say Download.', by: 'agent', at: new Date(now).toISOString() } } };
+};
+
+test('/next Asks: what the agent goes with is said beforehand, then shown live with Keep it first; kept is sent as the choice; it fits a phone', { timeout: 90000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const shot = async name => { if (process.env.GITHUB_ACTIONS) return; for (const look of ['light', 'dark']) { await page.evaluate(d => document.documentElement.classList.toggle('dark', d), look === 'dark'); await page.waitForTimeout(300); console.log(`P9_SHOT ${name}-${look} ` + (await page.screenshot()).toString('base64')); } };
+  const now = Date.now(), { first, timed, own } = chosen(now);
+  const LIST = [{ id: A, provider: 'claude', title: 'Export page', folder: '/w', project: 'p1', created: now - 9e5, used: now - 60000, state: 'idle' }];
+  const HISTORY = [{ cursor: 1, conversation: A, type: 'user', at: now - 15 * 60000, data: { text: 'Build the export page' } },
+    { cursor: 2, conversation: A, type: 'ask', at: now - 12 * 60000, data: first },
+    { cursor: 3, conversation: A, type: 'update', at: now - 11 * 60000, data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Asked; building the rest meanwhile.' }, messageId: 'm1' } }];
+  await page.addInitScript(({ LIST, HISTORY, OPEN }) => {
+    window.__calls = []; window.__queue = []; window.__wake = null;
+    window.__push = (...e) => { window.__queue.push(...e); window.__wake?.(); };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9', folder: '/w' }] } };
+      if (action === 'asks') return { status: 200, body: { on: true, asks: OPEN } };
+      if (action === 'answerAsk') { window.__calls.push([body.text, body.via]); return { status: 200, body: { ask: { ...window.__last, state: 'answered', answer: body.text, via: body.via }, delivered: { chat: LIST[0].id } } }; }
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 3 } };
+      if (action === 'events') {
+        if (!window.__queue.length) await new Promise(r => { window.__wake = r; });
+        const events = window.__queue.splice(0);
+        window.__last = events.at(-1)?.data;
+        return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY, OPEN: [first] });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const block = page.locator(`[data-ask-block="${Q1}"]`);
+  await block.waitFor({ timeout: 15000 });
+  assert.match(await block.locator('[data-ask-if-none]').textContent(), /^With no answer, Claude goes with Export in [78] min\.$/);
+  await shot('ask-before-choice');
+
+  const push = (cursor, data) => page.evaluate(e => window.__push(e), { cursor, conversation: A, type: 'ask', at: Date.now(), data });
+  const labels = async () => (await block.getByRole('button').allTextContents()).filter(b => b !== 'Send');
+  const main = () => block.getByRole('button').evaluateAll(bs => bs.filter(b => b.classList.contains('bg-primary')).map(b => b.textContent));
+  await push(4, timed);
+  await block.getByText('Claude went with Export', { exact: true }).waitFor({ timeout: 5000 });
+  assert.match(await block.textContent(), /No answer came in time\./);
+  assert.equal(await block.locator('[data-ask-if-none]').count(), 0);
+  assert.deepEqual(await labels(), ['Keep it', 'Save a copy', 'Download', 'None of these']);
+  await push(5, own);
+  await block.getByText('Claude went with Download', { exact: true }).waitFor({ timeout: 5000 });
+  assert.match(await block.textContent(), /The other pages already say Download\./);
+  assert.deepEqual(await labels(), ['Keep it', 'Export', 'Save a copy', 'None of these'], 'the recommended answer it did not take is one of the others');
+  assert.deepEqual(await main(), ['Keep it'], 'Keep it is the main button, alone');
+  assert.equal(await block.getByRole('textbox', { name: 'Your answer' }).count(), 1);
+  await shot('ask-choice');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).waitFor({ timeout: 5000 });
+  await block.evaluate(e => e.scrollIntoView({ block: 'center' }));
+  assert.deepEqual(await block.evaluate(e => { const r = e.getBoundingClientRect(); return [r.right <= innerWidth, e.scrollWidth - e.clientWidth, [...e.querySelectorAll('button')].filter(b => b.getBoundingClientRect().right > r.right + 1).length]; }), [true, 0, 0], 'it fits a narrow screen');
+  await shot('ask-choice-phone');
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  await block.getByRole('button', { name: 'Keep it' }).click();
+  await block.getByText('You kept: Download').waitFor({ timeout: 5000 });
+  assert.deepEqual(await page.evaluate(() => window.__calls), [['Download', 'chat']], 'kept is the choice itself');
+  await shot('ask-kept');
+  assert.deepEqual(errors, []);
+});
+
+test('Asks inbox widget: a choice made while its row is drawn replaces the row, keeps the typed text, and Keep it answers with the choice', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const now = Date.now(), { first, own } = chosen(now);
+  const shape = ({ chat, folder, state, ...x }) => ({ ...x, title: 'Export page', folder: 'web', age: 12 * 60000 });
+  for (const look of ['light', 'dark']) {
+    const page = await browser.newPage({ viewport: { width: 360, height: 300 } });
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`); // P9's own theme colours, for the kit
+    const vars = await page.evaluate(d => { document.documentElement.classList.toggle('dark', d); const s = getComputedStyle(document.documentElement), out = {}; for (const r of [...document.styleSheets].flatMap(x => [...x.cssRules])) for (const m of r.cssText.matchAll(/(--[\w-]+):/g)) out[m[1]] ??= s.getPropertyValue(m[1]); return out; }, look === 'dark');
+    await page.goto('about:blank');
+    await page.setContent('<script>window.sent = []; window.p9answer = (id, text) => sent.push([id, text]);</script>' + readFileSync(path.join(root, 'community/widgets/asks-inbox/card.html'), 'utf8').replace('<!doctype html>', '') + `<style>body{background:${vars['--background'] ?? ''}}${kitCss(look === 'dark', v => vars[v] ?? '')}</style>`);
+    const draw = asks => page.evaluate(detail => dispatchEvent(new CustomEvent('p9data', { detail })), { asks: asks.map(shape) });
+    await draw([first]);
+    assert.match(await page.locator('li').innerText(), /With no answer, Claude goes with Export at /);
+    await page.getByRole('textbox').fill('my own');
+    await draw([own]);
+    await page.getByText('Claude went with Download', { exact: true }).waitFor({ timeout: 5000 });
+    assert.equal(await page.locator('li').count(), 1);
+    assert.equal(await page.getByRole('textbox').inputValue(), 'my own');
+    assert.deepEqual(await page.getByRole('button').allTextContents(), ['Keep it', 'Export', 'Save a copy', 'None of these', 'Send']);
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT asks-inbox-choice-${look} ` + (await page.screenshot()).toString('base64'));
+    await page.getByRole('button', { name: 'Keep it' }).click();
+    assert.deepEqual(await page.evaluate(() => window.sent), [[Q1, 'Download']]);
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
 });

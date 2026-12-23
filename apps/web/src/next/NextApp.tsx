@@ -79,6 +79,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Tag } from "@/components/ui/tag"
 import { Textarea } from "@/components/ui/textarea"
 import { StepGroup, type Step } from "@/components/ui/tool-steps"
+import { KeepPlace, LaneLine } from "./lane-line"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { UsagePace } from "@/components/ui/usage-pace"
 import { WorkspacePanel, type WorkspaceInfo, type WorkspaceSection } from "@/components/ui/workspace-panel"
@@ -109,7 +110,7 @@ import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import type { UserAsk } from "./ask-block"
 const AskBlock = lazy(() => import("./ask-block").then((m) => ({ default: m.AskBlock })))
 const InlineVisual = lazy(() => import("./visual"))
-import { beforeLogin, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
+import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
@@ -303,7 +304,9 @@ function ArtifactNotes({ notes, set, onSend }: { notes: ArtNotes; set: (f: (n: A
 
 type ChatMessage = {
   id: string
-  role: "user" | "assistant" | "steps"
+  role: "user" | "assistant" | "steps" | "lane" // lane: the back lane's line (lane-line.tsx)
+  events?: Step[] // the line's newest back-lane turns, oldest first
+  dropped?: boolean // older ones are not in it
   author?: string
   time?: string
   timeFull?: string // the full date and time, on hover
@@ -637,10 +640,10 @@ type CardSection = (typeof CARD_SECTIONS)[number]["id"]
 const CARD_STORAGE_KEY = "p9-next-workspace-card"
 // The switcher's own list (focus-switcher.tsx is pinned), for dropping the modes switched off in Settings.
 const FOCUS_ITEMS: FocusItem[] = [{ id: "chat", label: "Chat", shortcut: "Ctrl 1" }, { id: "dev", label: "Dev", shortcut: "Ctrl 2" }, { id: "bento", label: "Bento", shortcut: "Ctrl 3" }]
-// A phone's /next (the daemon marks the page it serves one; no desktop bridge): the daemon refuses a phone git and the
-// plan windows, so those sections leave its card and its checklist.
+// A phone's /next (the daemon marks the page it serves one; no desktop bridge): the daemon refuses a phone the
+// plan windows, so that section leaves its card and its checklist; Dev is the desktop's screen.
 const onPhone = () => !(window as { p9?: { chat?: unknown } }).p9?.chat && !!document.querySelector('meta[name="p9-remote"]')
-const PHONE_OFF: CardSection[] = ["git", "usage", "dev"]
+const PHONE_OFF: CardSection[] = ["usage", "dev"]
 // The phone's bottom nav, in order; a tab other than Chat is a footer page.
 const PHONE_TABS: { id: "chat" | "usage" | "files" | "terminal" | "bento"; label: string; Icon: React.ComponentType }[] = [
   { id: "chat", label: "Chat", Icon: MessageSquareIcon },
@@ -1115,13 +1118,13 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const updateProject = React.useCallback((id: string, body: Record<string, string>) => (store as unknown as { updateProject: (id: string, body: Record<string, string>) => Promise<{ status?: number; body?: { project?: never } }> }).updateProject(id, body), [store])
   const addProjectFile = React.useCallback((id: string, name: string, data: string) => (store as unknown as { addProjectFile: (id: string, name: string, data: string) => Promise<{ status?: number; body?: { files?: { name: string; size: number }[] } }> }).addProjectFile(id, name, data), [store])
   const removeProjectFile = React.useCallback((id: string, name: string) => (store as unknown as { removeProjectFile: (id: string, name: string) => Promise<{ status?: number; body?: { files?: { name: string; size: number }[] } }> }).removeProjectFile(id, name), [store])
-  // The Skills block (project-skills.tsx): a project's on its page, the all-chats ones in Settings. Adding is the desktop's.
+  // The Skills block (project-skills.tsx): a project's on its page, the all-chats ones in Settings.
   const skillsApi = React.useMemo(() => {
     const st = store as unknown as Record<string, (...a: unknown[]) => Promise<any>>
     if (!st.skills) return undefined
     return { list: (id: string | null) => st.skills(id), text: (id: string | null, n: string) => st.skillText(id, n), set: (id: string | null, n: string, on: boolean, digest?: string) => st.setSkill(id, n, on, digest),
-      remove: (id: string | null, n: string) => st.removeSkill(id, n), ...(!isPhone && { add: (id: string | null, f: string) => st.addSkill(id, f) }) }
-  }, [store, isPhone])
+      remove: (id: string | null, n: string) => st.removeSkill(id, n), add: (id: string | null, f: string) => st.addSkill(id, f) }
+  }, [store])
   const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
   const runners = React.useCallback(() => (store as { runners?: () => Runners }).runners?.() ?? { agents: [], profiles: [] }, [store])
   // A phone has no Sprint View: a sprint's Start or Close ask goes in the box of the project's newest chat that is no
@@ -1139,6 +1142,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // A send would wait on this phone (the store's sendMessage test): offline, or behind a message already waiting.
   const queuedHere = liveAway || !!activeChat?.messages?.some((m) => m.held?.id.startsWith("local:"))
   shownChat.id = activeChat?.id ?? null
+  if (!pane) shownChat.call = (store as unknown as { chatCall?: typeof shownChat.call }).chatCall ?? null
   // The worker reports slid up in this window; a new report comes folded. ponytail: window memory only, as the old screen's.
   const [reportsUp, setReportsUp] = React.useState<Set<string>>(() => new Set())
   // The status bar's daemon line: the old bar's words (daemon-label.mjs) for window.p9.getStatus(), asked as the old bar
@@ -1356,7 +1360,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // showing the whole address (an agent wrote it); "don't ask again" is the same p9-link-ok on this computer. A browser with
   // no preload follows it. A code block's Copy copies the block and says so on the button.
   const [linkAsk, setLinkAsk] = React.useState<string | null>(null)
-  const openLink = (href: string) => Promise.resolve().then(() => (window as any).p9.openLink(href)).catch(() => setAttachSay("Link not opened."))
+  const openLink = (href: string) => Promise.resolve().then(() => ((window as any).p9?.openLink ?? openTab)(href)).catch(() => setAttachSay("Link not opened."))
   const answerLink = (a: "no" | "yes" | "never") => {
     const href = linkAsk
     setLinkAsk(null)
@@ -1822,8 +1826,21 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const followRef = React.useRef(true)
   // A phone scrolled well up a chat shows Jump to latest over the box (the old phone page's button): one tap back down.
   const [farUp, setFarUp] = React.useState(false)
+  // Opening or closing the back lane's line: the reader follows the newest line only if they are still at the end after it.
+  const laneToggled = () => requestAnimationFrame(() => {
+    const el = threadScrollRef.current
+    if (!el) return
+    followRef.current = atEnd(el)
+    readTopRef.current = restTop(el)
+    if (isPhone) setFarUp(gap(el) > 400)
+  })
+  // The back lane's line with its gap: an older page's events join it below the button that asked for them.
+  const laneHeight = (el: HTMLElement) => {
+    const line = el.querySelector<HTMLElement>('[data-slot="lane-line"]'), column = el.querySelector('[data-slot="thread-column"]')
+    return line && column ? line.offsetHeight + (parseFloat(getComputedStyle(column).rowGap) || 0) : 0
+  }
   // Show earlier pressed: how far the view was from the bottom, kept until the older page is drawn.
-  const earlierRef = React.useRef<{ below: number; pages?: number } | null>(null)
+  const earlierRef = React.useRef<{ below: number; line: number; pages?: number } | null>(null)
   // Where the scroller was last seen at rest: set by the reader's scroll (onScroll) and by each scroll made here, so a scroll
   // made here is never read later as the reader's own. movedUp: the reader scrolled up since then, and its scroll event has
   // not come yet (a new line drawn in the same frame as the wheel); a view at the bottom (a shorter page clamped it) did not.
@@ -1843,7 +1860,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     // Show earlier's page went in above (the store counted one more page): the reader stays where they were (the old screen's
     // rule), not at the top. A live event or a failed read meanwhile leaves it waiting for the page.
     const pressed = earlierRef.current
-    if (el && pressed && activeChat?.pages !== pressed.pages) { el.scrollTop = el.scrollHeight - pressed.below; earlierRef.current = null; readTopRef.current = el.scrollTop }
+    if (el && pressed && activeChat?.pages !== pressed.pages) { el.scrollTop = el.scrollHeight - pressed.below - (laneHeight(el) - pressed.line); earlierRef.current = null; readTopRef.current = el.scrollTop }
     else if (el && followRef.current && !page && !projectPage && chatShown) { // a page drawn in this scroller keeps its own place
       if (movedUp(el)) followRef.current = false
       else readTopRef.current = follow(el)
@@ -2044,7 +2061,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const turnSeen = React.useRef<{ id?: string; going?: boolean; users?: number; first?: string; open?: boolean }>({}), artSeen = React.useRef(new Map<string, Set<string>>())
   React.useEffect(() => {
     const c = activeChat, was = turnSeen.current, going = !!c && !["idle", "stopped"].includes(c.state)
-    const msgs = c?.messages ?? [], users = c && !c.loading ? msgs.filter((m) => m.role === "user").length : undefined, first = msgs[0]?.id
+    const msgs = c?.messages ?? [], users = c && !c.loading ? msgs.filter((m) => m.role === "user").length : undefined, first = msgs.find((m) => m.role !== "lane")?.id // the lane's line moves
     const now = { id: c?.id, going, users, first }, ended = turnEnded(was, now, chatShown)
     turnSeen.current = { ...now, open: ended }
     if (!isLive || !c || c.loading) return // seen is filled from the chat's history once it is read
@@ -2741,7 +2758,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         <M.Item onClick={() => setCardHidden([])} className="text-[12.5px]">
           Reset to default
         </M.Item>
-        {isLive && snap.activeChatId && !isPhone && github && (
+        {isLive && snap.activeChatId && github && (
           <>
             <M.Separator />
             <M.Item onClick={() => setProjectPage(activeChat!.projectId)} className="text-xs">
@@ -2749,7 +2766,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             </M.Item>
           </>
         )}
-        {isLive && snap.activeChatId && !isPhone && !github && (
+        {isLive && snap.activeChatId && !github && (
           <>
             <M.Separator />
             <M.Item onClick={() => pickRepo()} className="text-xs">
@@ -2868,16 +2885,15 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} /></React.Suspense>)(snap.activeChatId as string)}
                 {(macrosShown || on("artifacts") || asksShown) && (
                   <MacroCard
-                    className="border-t border-border pt-3"
+                    className="border-t border-border pt-3 pointer-coarse:[&_[data-slot=macro-edit]]:opacity-100"
                     macros={macrosShown ? snap.macros : undefined}
                     onRun={(id) => store.toggleMacro(id, "run")}
                     onStop={(id) => store.toggleMacro(id, "stop")}
-                    onEdit={live && !isPhone ? (id) => openMacro(id) : undefined}
+                    onEdit={live ? (id) => openMacro(id) : undefined}
                     onOutput={live ? (id) => void (store as any).macroOutput(id).then((r: import("./macro-form").MacroOut | null) => { if (r) setMacroOut(r) }) : undefined}
                     onPreview={(id) => { const m = snap.macros.find((x: { id: string }) => x.id === id) as { title: string; url?: string } | undefined; if (m?.url) showPreview({ url: m.url, name: m.title }) }}
-                    // A phone has no macro editor: the daemon saves macros only for the desktop. Macros belong to a
-                    // project, so a live chat outside one has no New (it would open nothing).
-                    onNew={isPhone || (live && !(activeChat as { projectId?: string } | undefined)?.projectId) ? undefined : live ? () => openMacro(null) : () =>
+                    // Macros belong to a project, so a live chat outside one has no New (it would open nothing).
+                    onNew={live && !(activeChat as { projectId?: string } | undefined)?.projectId ? undefined : live ? () => openMacro(null) : () =>
                       store.addMacro({
                         title: `Check ${snap.macros.length + 1}`,
                         shortcut: "",
@@ -3289,7 +3305,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 folderSprints={!isPhone}
                 newSprint={"live" in snap && !isPhone ? (id, title) => (store as unknown as { newSprint: (id: string, t: string) => Promise<{ status?: number; body?: { sprint?: string; error?: string } }> }).newSprint(id, title) : undefined}
                 sprintSettings={"live" in snap && !isPhone ? (id, source, setup) => (store as unknown as { sprintSettings: (id: string, s: string, u: string) => Promise<any> }).sprintSettings(id, source, setup) : undefined}
-                projectGithub={isLive && !isPhone ? (id, unlink) => (store as unknown as {
+                projectGithub={isLive ? (id, unlink) => (store as unknown as {
                   projectGithub: (id: string, unlink: boolean) => Promise<{ status?: number; body?: { project?: never; error?: string } } | null | undefined>
                 }).projectGithub(id, unlink) : undefined}
                 chats={chats}
@@ -3357,7 +3373,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   data-slot="show-earlier"
                   onClick={() => {
                     const el = threadScrollRef.current
-                    if (el) earlierRef.current = { below: el.scrollHeight - el.scrollTop, pages: activeChat.pages }
+                    if (el) earlierRef.current = { below: el.scrollHeight - el.scrollTop, line: laneHeight(el), pages: activeChat.pages }
                     ;(store as { showEarlier?: (id: string) => void }).showEarlier?.(activeChat.id)
                   }}
                   className="self-center text-muted-foreground"
@@ -3413,6 +3429,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                     </div>
                   )
                 }
+                // Hide steps takes the back lane's line with the steps.
+                if (msg.role === "lane") return hideSteps ? null : <LaneLine key={msg.id} events={msg.events!} dropped={msg.dropped} phone={isPhone} onToggle={laneToggled} />
                 if (msg.role === "steps") {
                   // Hide steps: the tool calls and thinking go; a notice and a tool's pictures stay.
                   if (hideSteps && msg.steps && !msg.divider && !msg.images?.length) return null
@@ -3573,6 +3591,10 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   </div>
                 )
               }))}
+              {(() => {
+                const ms = activeChat?.messages ?? [], at = ms.findIndex((m) => m.role === "lane")
+                return <KeepPlace key={activeChat?.id} line={ms[at]} next={at < 0 ? undefined : ms[at + 1]?.id} scroller={() => threadScrollRef.current} follows={() => { const el = threadScrollRef.current; if (el && followRef.current && movedUp(el)) followRef.current = false; return followRef.current }} kept={(el) => { readTopRef.current = restTop(el) }} />
+              })()}
             </div>
             )}
             </div>
