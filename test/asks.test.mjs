@@ -304,3 +304,33 @@ test('ask_user: with no answer P9 starts the agent\'s turn with its choice; chos
   assert.equal((await call(instance, `/asks/${own.askId}/answer`, 'POST', { text: 'Medium', via: 'list' })).status, 200);
   await said(instance, a.conversation, 'The user picked: Medium\n\nYou went with: Large\n\nChange it, as a follow-up fix.');
 });
+
+test('an Ask\'s timer leaves a chat the user stopped stopped: the Ask waits; once the user writes there again, the next timer runs', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/asks/setting', 'POST', { on: true });
+  const a = await agent(t, instance), b = await agent(t, instance);
+  const due = async (id) => {
+    const db = new DatabaseSync(ledgerPath(instance), { timeout: 5000 });
+    try { db.prepare('UPDATE asks SET due = 1 WHERE id = ?').run(id); } finally { db.close(); }
+    await b.tool('ask_user', { question: 'Arms the timer', recommended: 'Yes', ifNoAnswer: {} });
+  };
+  const ask = async (question) => (await a.tool('ask_user', { question, recommended: 'Blue', ifNoAnswer: {} })).askId;
+  const left = async (id) => {
+    await due(id);
+    await until(instance, (e) => e.type === 'ask' && e.data.id === id && e.data.state === 'open' && !e.data.ifNoAnswer && !e.data.chose);
+    assert.equal((await events(instance, a.conversation)).some((e) => e.data?.content?.text?.includes('No answer yet')), false, 'it was not started again');
+  };
+  const first = await ask('Which colour?');
+  await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'slow' });
+  await until(instance, (e) => e.conversation === a.conversation && e.type === 'user' && e.data.text === 'slow');
+  assert.equal((await call(instance, `/chat/${a.conversation}/cancel`, 'POST', {})).status, 200);
+  await until(instance, (e) => e.conversation === a.conversation && e.type === 'turn-end' && e.data.stopReason === 'cancelled');
+  await left(first);
+  const closed = await ask('Which font?'), later = await ask('Which size?');
+  assert.equal((await call(instance, `/chat/${a.conversation}/stop`, 'POST', {})).status, 200);
+  await left(closed);
+  await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'go on' });
+  await said(instance, a.conversation, 'echo:go on');
+  await due(later);
+  await said(instance, a.conversation, 'echo:[p9] No answer yet to your Ask: Which size?');
+});

@@ -15,7 +15,7 @@ export const NONE = 'None of these'; // the Ask's always-there answer (ask-block
 const kept = (r, text) => text.trim() === r.chosen;
 const words = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 
-// chat: chat.mjs's api (db, info, lastMode, prompt, create, note, askChanged).
+// chat: chat.mjs's api (db, info, lastMode, halted, prompt, create, note, askChanged).
 // told(kind, ask): 'answered' after the user's answer is delivered (not the front chat's own, via capcom); 'changed' when an
 // Ask is withdrawn, open again after a failed delivery, or shows what its agent went with.
 // asleep(chat): why nothing may wake that chat now (a closed sprint; again: true, ask again in a minute), else null.
@@ -140,8 +140,9 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
       const next = db.prepare("SELECT * FROM asks WHERE state = 'open' AND due <= ? ORDER BY due LIMIT 1"), cutoff = now();
       for (let r = next.get(cutoff); r; r = next.get(cutoff)) {
         const at = chat.info(r.chat), stop = asleep(r.chat), due = (when) => db.prepare('UPDATE asks SET due = ? WHERE id = ?').run(when, r.id);
-        // Nobody there to go on with it: it waits for the user, whose answer opens a chat in its place (deliver).
-        if (!at || at.archived || at.state === 'moved' || (stop && !stop.again)) { due(null); push(r.id); continue; }
+        // Nobody there to go on with it (the user's answer opens a chat in its place, deliver), or the chat was stopped on
+        // purpose, which a timer must not undo: it waits for the user.
+        if (!at || at.archived || at.state === 'moved' || (stop && !stop.again) || chat.halted?.(r.chat)) { due(null); push(r.id); continue; }
         due(now() + MINUTE);
         if (at.state === 'moving' || stop) continue;
         const fresh = r.chosen === null;

@@ -2618,7 +2618,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     stops.set(id, (async () => {
       const result = session ? await stopSession(id, session) : proc ? await endTree(proc) : wasFailed ? await sweep() : 'stopped';
       settle(id, proc, result);
-      emit(id, 'stopped', { result, ...((ended?.turn || ended?.tasks) && { ended }), ...by });
+      emit(id, 'stopped', { result, ...((ended?.turn || ended?.tasks) && { ended }), ...(closing && { quit: true }), ...by }); // quit: P9 was closing, nobody stopped it
       // U11 hooks: a real Stop (not shutdown's, nor a quiet one) runs the settle macro (macros.mjs).
       if (result === 'stopped' && !closing && !quiet) { try { macroHook?.settle(id); } catch {} }
       return result;
@@ -3812,6 +3812,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     macroHooks: (h) => { macroHook = h; }, // server.mjs: createMacros().hooks (settle)
     lastMode,
+    // The chat's last run was ended on purpose (a Stop, its tab closed) and nothing ran since: P9's own timers leave it
+    // stopped. Not when P9 stopped it itself (idle, memory: by) or was closing (quit).
+    halted: (id) => { if (live.get(id)?.turn) return false;
+      const end = db.prepare("SELECT type, data ->> '$.stopReason' AS reason FROM events WHERE conversation = ? AND type IN ('turn-end', 'interrupted', 'exited', 'stopped') AND json_valid(data) AND data ->> '$.by' IS NULL AND data ->> '$.quit' IS NULL ORDER BY cursor DESC LIMIT 1").get(id);
+      return end?.type === 'stopped' || end?.reason === 'cancelled'; },
     lastPicks, // O207 FIX1 (delegate.mjs startSprint): what carry sets a stopped chat back to
     pause(lead) { if (pausedOf(lead)) return false; setPaused(lead, []); wakeAll('paused'); return true; },
     // O141: Close lets go of a worker its lead held. What it kept joins its sprint's own list while the sprint is paused (the
