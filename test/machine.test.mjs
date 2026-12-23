@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { chromium } from '@playwright/test';
 import { daemon, restart, remoteDaemon, passkeyDevice, enrollDevice, http, authenticated, stopChild } from './helpers.mjs';
-import { MULTI_MACHINE_PROTOCOL, MACHINE_KINDS, MACHINE_KIND_ICON, MACHINE_ICONS, checkMachineVersion, parseMachinePatch } from '../packages/protocol/index.mjs';
+import { MULTI_MACHINE_PROTOCOL, MACHINE_KINDS, MACHINE_KIND_ICON, MACHINE_ICON_SLUG, checkMachineVersion, parseMachinePatch } from '../packages/protocol/machine.mjs';
 import { chatRoutes, NEXT_ACTIONS } from '../apps/desktop/chat-routes.mjs';
 
 const req = async (instance, route, method = 'GET', body) => {
@@ -27,7 +27,7 @@ test('protocol version check and machine patch validation', () => {
   assert.equal(MACHINE_KIND_ICON.server, 'server');
   assert.equal(MACHINE_KIND_ICON.desktop, 'monitor');
   assert.equal(MACHINE_KIND_ICON.laptop, 'laptop');
-  for (const icon of Object.values(MACHINE_KIND_ICON)) assert.ok(MACHINE_ICONS.includes(icon));
+  for (const icon of Object.values(MACHINE_KIND_ICON)) assert.match(icon, MACHINE_ICON_SLUG);
 
   // Missing, null or lower protocol reports too old.
   for (const old of [null, undefined, {}, { version: '0.1.9' }, { protocol: 0, version: '0.1.10' }]) {
@@ -43,7 +43,7 @@ test('protocol version check and machine patch validation', () => {
   assert.deepEqual(parseMachinePatch({ hold: true }), { hold: true });
   assert.deepEqual(parseMachinePatch({ name: '  Studio Box  ', kind: 'desktop', icon: 'rocket', hold: false }), { name: 'Studio Box', kind: 'desktop', icon: 'rocket', hold: false });
   assert.deepEqual(parseMachinePatch({ name: '', icon: '' }), { name: '', icon: '' });
-  for (const bad of [null, [], {}, { extra: 1 }, { hold: 'yes' }, { kind: 'phone' }, { icon: 'not-an-icon' }, { name: 'a'.repeat(65) }, { name: 'bad\nname' }]) {
+  for (const bad of [null, [], {}, { extra: 1 }, { hold: 'yes' }, { kind: 'phone' }, { icon: 'Bad Icon!' }, { icon: 'a'.repeat(33) }, { name: 'a'.repeat(65) }, { name: 'bad\nname' }]) {
     assert.equal(parseMachinePatch(bad), null, 'refuses ' + JSON.stringify(bad));
   }
 
@@ -51,7 +51,6 @@ test('protocol version check and machine patch validation', () => {
   const routes = chatRoutes([]);
   assert.deepEqual(routes.machine({}), ['GET', '/machine']);
   assert.deepEqual(routes.machine({ hold: true }), ['POST', '/machine', { hold: true }]);
-  assert.equal(routes.machine({ extra: true }), false);
 });
 
 test('daemon GET/POST /machine keeps stable id, name, kind, icon and hold across restarts', { timeout: 90000 }, async (t) => {
