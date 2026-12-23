@@ -3,7 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { chmod, mkdtemp, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 import { createPeerChat, isPeerActionAllowed, isPeerRequestAllowed, sendChat } from '../apps/desktop/peer-chat.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
@@ -18,7 +21,17 @@ const freePort = () => new Promise((resolve, reject) => {
   s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
 });
 
+// Link machine tries ssh before it asks for a code. This `ssh` reaches nothing, so whether the computer running the test has an
+// ssh server of its own changes nothing.
+async function noSsh() {
+  const bin = await mkdtemp(path.join(os.tmpdir(), 'p9-no-ssh-'));
+  await writeFile(path.join(bin, 'ssh'), '#!/bin/sh\necho "ssh: connect to host: Connection refused" >&2\nexit 255\n');
+  await chmod(path.join(bin, 'ssh'), 0o755);
+  return { PATH: bin + path.delimiter + process.env.PATH };
+}
+
 async function startPeer(t, label) {
+  const env = await noSsh();
   let port, origin, host, instance;
   for (let attempt = 0; ; attempt++) {
     port = await freePort();
@@ -28,6 +41,7 @@ async function startPeer(t, label) {
     try {
       instance = await daemon(t, undefined, false, async () => ({
         args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux],
+        env,
       }));
       break;
     } catch (error) {
