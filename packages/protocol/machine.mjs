@@ -40,3 +40,27 @@ export function parseMachinePatch(body) {
   }
   return out;
 }
+
+// Tailnet-wide WebAuthn RP ID for *.ts.net origins (ts.net and *.c.ts.net are public suffixes); other hosts stay exact.
+export function tailnetRpId(hostname) {
+  if (typeof hostname !== 'string') return '';
+  const host = hostname.trim().toLowerCase().replace(/\.$/, '');
+  const parts = host.split('.');
+  if (parts.length >= 4 && parts.at(-2) === 'ts' && parts.at(-1) === 'net' && parts.at(-3) !== 'c' && parts.every(Boolean)) {
+    return parts.slice(-3).join('.');
+  }
+  return host;
+}
+
+// Validates a peer machine's remote origin: https, or http://localhost / *.localhost for tests, with no path or auth.
+export function parsePeerOrigin(input) {
+  if (typeof input !== 'string') return null;
+  const trimmed = input.trim().replace(/\/+$/, '');
+  if (!trimmed || trimmed.length > 256) return null;
+  let url;
+  try { url = new URL(trimmed); } catch { return null; }
+  if (url.origin !== trimmed || url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null;
+  const ok = url.protocol === 'https:'
+    || (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname.endsWith('.localhost')));
+  return ok ? url.origin : null;
+}

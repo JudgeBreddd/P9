@@ -1,24 +1,29 @@
-// Remote logins (phase 10): per-device passkeys. A device can enroll only after the desktop approves it over the Unix
-// socket; the TCP port alone can never add a device. Lock means the device needs a fresh passkey; revoke is final.
+// Remote logins: per-device passkeys, synced device records across linked machines, and single-use login passes.
+// A device can enroll only after the desktop approves it over the Unix socket; the TCP port alone can never add a device.
+// Lock means the device needs a fresh passkey; revoke is final and always wins during cross-machine sync.
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse,
   verifyRegistrationResponse } from '@simplewebauthn/server';
 
 const APPROVAL_MS = 10 * 60 * 1000;
 const CHALLENGE_MS = 2 * 60 * 1000;
-// P2 (v0.1.6): a session lasts 12 h from its last use, never more than 7 days from its login; a device (one passkey) keeps up to
-// MAX_SESSIONS of them, one per browser it signs in from, so a login in one browser no longer ends the others.
+export const PASS_MS = 2 * 60 * 1000;
+// A session lasts 12 h from its last use, never more than 7 days from its login; a device keeps up to MAX_SESSIONS.
 export const SESSION_MS = 12 * 3600 * 1000, SESSION_MAX_MS = 7 * 24 * 3600 * 1000;
 const MAX_SESSIONS = 4;
 const WINDOW_MS = 5 * 60 * 1000;
 const MAX_FAILURES = 10;
 const MAX_PENDING = 3;
 const MAX_CHALLENGES = 256;
+const MAX_PASSES = 64;
 const hash = (token) => createHash('sha256').update(token).digest('hex');
 const NAME = /^[\p{L}\p{N} ._'-]{1,40}$/u;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DEVICE_STATES = new Set(['active', 'locked', 'revoked']);
 
 // verify is replaceable so a test can hold a ceremony's await open and race a revoke or reset against it.
-export function createAuth({ ledger, rpID, origin, now = Date.now,
+export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date.now,
+  isLinkActive = () => false, onDeviceChange = null,
   verify = { registration: verifyRegistrationResponse, authentication: verifyAuthenticationResponse } }) {
   const db = ledger.db;
   db.exec(`CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, credential TEXT UNIQUE NOT NULL,
@@ -26,18 +31,29 @@ export function createAuth({ ledger, rpID, origin, now = Date.now,
     CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, device TEXT NOT NULL, csrf TEXT NOT NULL, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS enrollments (id TEXT PRIMARY KEY, name TEXT NOT NULL, code TEXT NOT NULL, state TEXT NOT NULL,
       challenge TEXT, user TEXT NOT NULL, created INTEGER NOT NULL, approved INTEGER);
+    CREATE TABLE IF NOT EXISTS device_meta (device TEXT PRIMARY KEY, rp_id TEXT, via TEXT, updated INTEGER);
     CREATE TABLE IF NOT EXISTS audit (at INTEGER NOT NULL, event TEXT NOT NULL, device TEXT, detail TEXT);`);
-  // P2: a session made before 0.1.6 has no login time; it counts from 12 h before its end.
   if (!db.prepare('PRAGMA table_info(sessions)').all().some((column) => column.name === 'created')) db.exec('ALTER TABLE sessions ADD COLUMN created INTEGER');
+  const setMeta = (device, { rpId, via, updated }) => {
+    db.prepare(`INSERT INTO device_meta (device, rp_id, via, updated) VALUES (?, ?, ?, ?)
+      ON CONFLICT(device) DO UPDATE SET
+        rp_id = COALESCE(excluded.rp_id, device_meta.rp_id),
+        via = COALESCE(excluded.via, device_meta.via),
+        updated = COALESCE(excluded.updated, device_meta.updated)`).run(device, rpId ?? null, via ?? null, updated ?? null);
+  };
+  const getMeta = (device) => db.prepare('SELECT rp_id, via, updated FROM device_meta WHERE device = ?').get(device) ?? {};
+
   const challenges = new Map();
+  const passes = new Map();
   const failures = [];
   const noise = [];
-  // Login ceremonies are ordered against desktop actions: a challenge issued before a device's last lock, revoke,
-  // login or reset cannot log it in. Kept in memory: a daemon restart ends every ceremony anyway.
+  // Login ceremonies and passes are ordered against desktop actions: a challenge or pass issued before a device's last
+  // lock, revoke, login or reset cannot log it in. Kept in memory: a daemon restart ends every ceremony anyway.
   let seq = 0, resetSeq = 0;
   const changed = new Map();
   const bump = (device) => changed.set(device, ++seq);
   const closers = new Set();
+  const notifyChange = () => { try { onDeviceChange?.(); } catch {} };
 
   function audit(event, device = null, detail = null) {
     db.prepare('INSERT INTO audit VALUES (?, ?, ?, ?)').run(now(), event, device, detail);
@@ -56,21 +72,27 @@ export function createAuth({ ledger, rpID, origin, now = Date.now,
     if (noise.length < MAX_FAILURES) { noise.push(now()); audit(event, null, detail); }
   }
   const close = (device) => { for (const closer of closers) closer(device); };
-  function issue(device, unlock = false) {
-    // A login or enrollment adds a session for this browser (P2): the device's other browsers stay signed in. Only the
-    // oldest beyond MAX_SESSIONS goes. An unlock starts clean: no session from before the lock comes back with it.
+  function issue(device, unlock = false, { createdAt } = {}) {
+    const t = now();
+    const created = createdAt !== undefined ? Math.min(t, Math.max(0, Number(createdAt))) : t;
+    const expires = Math.min(t + SESSION_MS, created + SESSION_MAX_MS);
+    if (!Number.isFinite(expires) || expires <= t) return null;
     if (unlock) { db.prepare('DELETE FROM sessions WHERE device = ?').run(device); close(device); }
-    db.prepare('DELETE FROM sessions WHERE device = ? AND expires < ?').run(device, now());
+    db.prepare('DELETE FROM sessions WHERE device = ? AND expires < ?').run(device, t);
     db.prepare('DELETE FROM sessions WHERE hash IN (SELECT hash FROM sessions WHERE device = ? ORDER BY COALESCE(created, expires - ?) DESC, rowid DESC LIMIT -1 OFFSET ?)').run(device, SESSION_MS, MAX_SESSIONS - 1);
     const token = randomBytes(32).toString('base64url'), csrf = randomBytes(32).toString('base64url');
-    db.prepare('INSERT INTO sessions (hash, device, csrf, expires, created) VALUES (?, ?, ?, ?, ?)').run(hash(token), device, csrf, now() + SESSION_MS, now());
-    return { token, csrf };
+    db.prepare('INSERT INTO sessions (hash, device, csrf, expires, created) VALUES (?, ?, ?, ?, ?)').run(hash(token), device, csrf, expires, created);
+    return { token, csrf, expires, created };
   }
-  // Review #11: the deadline counts from the approval once there is one, so a phone that waited 9 minutes for the
-  // desktop still gets 10 to finish; an unapproved request still lapses 10 minutes after it was made.
   function expire() {
     db.prepare("UPDATE enrollments SET state = 'expired' WHERE state IN ('pending', 'approved', 'verifying') AND COALESCE(approved, created) < ?").run(now() - APPROVAL_MS);
   }
+  const legacyCounts = () => {
+    if (!legacyRpID) return { total: 0, legacy: 0 };
+    const rows = db.prepare("SELECT d.id, m.rp_id FROM devices d LEFT JOIN device_meta m ON m.device = d.id WHERE d.state != 'revoked'").all();
+    const legacy = rows.filter((r) => (r.rp_id ?? legacyRpID) === legacyRpID).length;
+    return { total: rows.length, legacy };
+  };
 
   return {
     onClose: (closer) => closers.add(closer),
@@ -109,7 +131,6 @@ export function createAuth({ ledger, rpID, origin, now = Date.now,
       const options = await generateRegistrationOptions({ rpName: 'P9', rpID, userName: row.name,
         userID: Buffer.from(row.user), attestationType: 'none',
         authenticatorSelection: { residentKey: 'required', userVerification: 'required' } });
-      // Two concurrent calls both saw no challenge; only the first write wins, so the second gets no usable options.
       if (!db.prepare("UPDATE enrollments SET challenge = ? WHERE id = ? AND state = 'approved' AND challenge IS NULL").run(options.challenge, id).changes) return { status: 403, error: 'approval-required' };
       return { status: 200, options };
     },
@@ -118,8 +139,6 @@ export function createAuth({ ledger, rpID, origin, now = Date.now,
       expire();
       const row = db.prepare("SELECT * FROM enrollments WHERE id = ? AND state = 'approved' AND challenge IS NOT NULL").get(String(id));
       if (!row) { quiet('enroll-refused-unapproved', String(id).slice(0, 64)); return { status: 403, error: 'approval-required' }; }
-      // One attempt per approval: a failed or replayed registration burns it, and a new one needs the desktop again.
-      // 'verifying' while the check awaits, so a desktop refuse or reset meanwhile cancels it.
       db.prepare("UPDATE enrollments SET state = 'verifying' WHERE id = ?").run(id);
       const finish = () => db.prepare("UPDATE enrollments SET state = 'used' WHERE id = ? AND state = 'verifying' AND COALESCE(approved, created) >= ?").run(id, now() - APPROVAL_MS).changes;
       let verified;
@@ -131,87 +150,227 @@ export function createAuth({ ledger, rpID, origin, now = Date.now,
       if (!verified?.verified) { audit('enroll-failed', null, id); return { status: 400, error: 'registration-refused' }; }
       const { credential } = verified.registrationInfo;
       if (db.prepare('SELECT id FROM devices WHERE credential = ?').get(credential.id)) { audit('enroll-duplicate', null, id); return { status: 409, error: 'credential-exists' }; }
-      const device = randomUUID();
-      db.prepare("INSERT INTO devices VALUES (?, ?, ?, ?, ?, 'active', ?)").run(device, row.name, credential.id,
-        Buffer.from(credential.publicKey), credential.counter, now());
+      const device = randomUUID(), t = now();
+      db.prepare("INSERT INTO devices VALUES (?, ?, ?, ?, ?, 'active', ?)").run(
+        device, row.name, credential.id, Buffer.from(credential.publicKey), credential.counter, t);
+      setMeta(device, { rpId: rpID, via: null, updated: t });
       audit('enrolled', device);
+      notifyChange();
       return { status: 201, device, ...issue(device) };
     },
-    async loginOptions() {
+    async loginOptions(body = {}) {
       if (limited()) return { status: 429, error: 'rate-limited' };
-      const options = await generateAuthenticationOptions({ rpID, userVerification: 'required' });
+      const counts = legacyCounts();
+      const useLegacy = Boolean(legacyRpID && (body?.legacy === true || (counts.total > 0 && counts.legacy === counts.total)));
+      const chosenRpID = useLegacy ? legacyRpID : rpID;
+      const options = await generateAuthenticationOptions({ rpID: chosenRpID, userVerification: 'required' });
       for (const [challenge, entry] of challenges) if (entry.expires < now()) challenges.delete(challenge);
       if (challenges.size >= MAX_CHALLENGES) { quiet('challenge-cap'); return { status: 429, error: 'rate-limited' }; }
-      challenges.set(options.challenge, { expires: now() + CHALLENGE_MS, issued: seq });
-      return { status: 200, options };
+      challenges.set(options.challenge, { expires: now() + CHALLENGE_MS, issued: seq, rpID: chosenRpID });
+      return { status: 200, options, ...(legacyRpID && !useLegacy && counts.legacy > 0 ? { legacyAvailable: true } : {}) };
     },
     async loginVerify(response) {
       if (limited()) return { status: 429, error: 'rate-limited' };
       const device = db.prepare("SELECT * FROM devices WHERE credential = ? AND state != 'revoked'").get(String(response?.id ?? ''));
+      const meta = device ? getMeta(device.id) : {};
+      const expectedRPID = device ? (meta.rp_id || legacyRpID || rpID) : rpID;
       let verified, issued;
       try {
-        verified = device && await verify.authentication({ response, expectedOrigin: origin, expectedRPID: rpID,
+        verified = device && await verify.authentication({ response, expectedOrigin: origin, expectedRPID,
           requireUserVerification: true,
-          // Single use: the challenge is spent the moment it is checked, pass or fail, so a concurrent replay finds it gone.
-          expectedChallenge: (challenge) => { const entry = challenges.get(challenge); challenges.delete(challenge); issued = entry?.issued; return (entry?.expires ?? 0) >= now(); },
+          expectedChallenge: (challenge) => { const entry = challenges.get(challenge); challenges.delete(challenge); issued = entry?.issued; return (entry?.expires ?? 0) >= now() && entry?.rpID === expectedRPID; },
           credential: { id: device.credential, publicKey: new Uint8Array(device.public_key), counter: device.counter } });
       } catch { verified = null; }
       if (!verified?.verified) { fail('login-failed', device?.id ?? null); return { status: 401, error: 'login-refused' }; }
-      // A lock, revoke, login or reset after the challenge was issued wins, and so does any change during the await.
       const stale = issued === undefined || (changed.get(device.id) ?? 0) > issued || resetSeq > issued;
       if (stale || !db.prepare("UPDATE devices SET counter = ?, state = 'active' WHERE id = ? AND state = ?").run(verified.authenticationInfo.newCounter, device.id, device.state).changes) {
         audit('login-cancelled', device.id);
         return { status: 401, error: 'login-refused' };
       }
+      setMeta(device.id, { updated: now() });
       bump(device.id);
       audit(device.state === 'locked' ? 'unlocked' : 'login', device.id);
+      if (device.state === 'locked') notifyChange();
       return { status: 200, device: device.id, ...issue(device.id, device.state === 'locked') };
     },
     // Every remote request: 0 with the session, or 401 / 423.
     session(token) {
       if (typeof token !== 'string' || !token) return { status: 401 };
-      const row = db.prepare('SELECT s.device, s.csrf, s.expires, s.created, d.state FROM sessions s JOIN devices d ON d.id = s.device WHERE s.hash = ?').get(hash(token));
-      if (!row || row.expires < now() || row.state === 'revoked') return { status: 401 };
-      if (row.state === 'locked') return { status: 423, device: row.device };
-      // Sliding (P2): use in the second half of the 12 h moves the end to 12 h from now, capped at 7 days from the login.
-      const end = Math.min(now() + SESSION_MS, (row.created ?? row.expires - SESSION_MS) + SESSION_MAX_MS);
+      const row = db.prepare('SELECT s.device, s.csrf, s.expires, s.created, d.state FROM sessions s LEFT JOIN devices d ON d.id = s.device WHERE s.hash = ?').get(hash(token));
+      if (!row || row.expires < now()) return { status: 401 };
+      if (row.device.startsWith('link:')) {
+        if (!isLinkActive(row.device.slice(5))) return { status: 401 };
+      } else {
+        if (!row.state || row.state === 'revoked') return { status: 401 };
+        if (row.state === 'locked') return { status: 423, device: row.device };
+      }
+      const created = row.created ?? (row.expires - SESSION_MS);
+      const end = Math.min(now() + SESSION_MS, created + SESSION_MAX_MS);
       if (end - row.expires > SESSION_MS / 2) {
         db.prepare('UPDATE sessions SET expires = ? WHERE hash = ?').run(end, hash(token));
-        return { status: 0, device: row.device, csrf: row.csrf, expires: end, renewed: true };
+        return { status: 0, device: row.device, csrf: row.csrf, expires: end, created, renewed: true };
       }
-      return { status: 0, device: row.device, csrf: row.csrf, expires: row.expires };
+      return { status: 0, device: row.device, csrf: row.csrf, expires: row.expires, created };
     },
     lock(device, by) {
-      const changed = db.prepare("UPDATE devices SET state = 'locked' WHERE id = ? AND state = 'active'").run(device).changes;
-      if (changed) { bump(device); audit('locked', device, by); close(device); }
-      return changed ? { status: 200, result: 'locked' } : { status: 404, error: 'unknown-device' };
+      const updated = db.prepare("UPDATE devices SET state = 'locked' WHERE id = ? AND state = 'active'").run(device).changes;
+      if (updated) { setMeta(device, { updated: now() }); bump(device); audit('locked', device, by); close(device); notifyChange(); }
+      return updated ? { status: 200, result: 'locked' } : { status: 404, error: 'unknown-device' };
     },
     revoke(device) {
-      const changed = db.prepare("UPDATE devices SET state = 'revoked' WHERE id = ? AND state != 'revoked'").run(device).changes;
-      if (!changed) return { status: 404, error: 'unknown-device' };
+      const updated = db.prepare("UPDATE devices SET state = 'revoked' WHERE id = ? AND state != 'revoked'").run(device).changes;
+      if (!updated) return { status: 404, error: 'unknown-device' };
+      setMeta(device, { updated: now() });
       bump(device);
       db.prepare('DELETE FROM sessions WHERE device = ?').run(device);
       audit('revoked', device);
       close(device);
+      notifyChange();
       return { status: 200, result: 'revoked' };
     },
-    // Reset: every device revoked and every open enrollment dropped; the next device needs the desktop again.
     reset() {
       const devices = db.prepare("SELECT id FROM devices WHERE state != 'revoked'").all().map((row) => row.id);
+      const t = now();
       db.prepare("UPDATE devices SET state = 'revoked'").run();
+      for (const device of devices) setMeta(device, { updated: t });
       resetSeq = ++seq;
       db.prepare('DELETE FROM sessions').run();
       db.prepare("UPDATE enrollments SET state = 'refused' WHERE state IN ('pending', 'approved', 'verifying')").run();
       audit('reset', null, String(devices.length));
       for (const device of devices) close(device);
+      notifyChange();
       return { status: 200, result: 'reset', revoked: devices.length };
+    },
+    // Public keys and device states only (never sessions or secrets) for syncing across linked machines.
+    exportDevices() {
+      return db.prepare('SELECT d.id, d.name, d.credential, d.public_key, d.counter, d.state, d.created, m.rp_id, m.via, m.updated FROM devices d LEFT JOIN device_meta m ON m.device = d.id ORDER BY d.created').all().map((r) => ({
+        id: r.id,
+        name: r.name,
+        credential: r.credential,
+        publicKey: Buffer.from(r.public_key).toString('base64'),
+        counter: r.counter,
+        state: r.state,
+        created: r.created,
+        rpId: r.rp_id ?? (legacyRpID ?? rpID),
+        via: r.via ?? null,
+        updated: r.updated ?? r.created,
+      }));
+    },
+    // Merges device records from a linked machine; revoked always wins and immediately drops sessions and sockets.
+    mergeDevices(incoming, sourceName) {
+      if (!Array.isArray(incoming)) return 0;
+      let applied = 0;
+      for (const item of incoming) {
+        if (!item || typeof item !== 'object') continue;
+        if (typeof item.id !== 'string' || !UUID.test(item.id)) continue;
+        if (typeof item.name !== 'string' || !NAME.test(item.name)) continue;
+        if (typeof item.credential !== 'string' || !item.credential || item.credential.length > 512) continue;
+        if (typeof item.publicKey !== 'string' || !item.publicKey || item.publicKey.length > 4096) continue;
+        if (!Number.isSafeInteger(item.counter) || item.counter < 0) continue;
+        if (!DEVICE_STATES.has(item.state)) continue;
+        if (!Number.isFinite(item.created) || item.created < 0) continue;
+        const pub = Buffer.from(item.publicKey, 'base64');
+        if (!pub.length || pub.length > 2048) continue;
+        const itemUpdated = Number.isFinite(item.updated) ? item.updated : item.created;
+        const itemRpId = typeof item.rpId === 'string' && item.rpId.length > 0 && item.rpId.length <= 253 ? item.rpId : rpID;
+        const itemVia = typeof item.via === 'string' && item.via.length > 0 && item.via.length <= 64 ? item.via : (sourceName || null);
+
+        const existing = db.prepare('SELECT * FROM devices WHERE id = ? OR credential = ?').get(item.id, item.credential);
+        if (!existing) {
+          db.prepare('INSERT INTO devices VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+            item.id, item.name, item.credential, pub, item.counter, item.state, item.created);
+          setMeta(item.id, { rpId: itemRpId, via: itemVia, updated: itemUpdated });
+          audit('device-synced', item.id, itemVia);
+          applied++;
+          continue;
+        }
+        if (existing.state === 'revoked') continue;
+        if (item.state === 'revoked') {
+          db.prepare("UPDATE devices SET state = 'revoked' WHERE id = ?").run(existing.id);
+          setMeta(existing.id, { updated: Math.max(now(), itemUpdated) });
+          bump(existing.id);
+          db.prepare('DELETE FROM sessions WHERE device = ?').run(existing.id);
+          audit('revoked-sync', existing.id, sourceName || null);
+          close(existing.id);
+          applied++;
+          continue;
+        }
+        const existingUpdated = getMeta(existing.id).updated ?? existing.created;
+        if (itemUpdated > existingUpdated) {
+          const nextCounter = Math.max(existing.counter, item.counter);
+          db.prepare('UPDATE devices SET state = ?, counter = ? WHERE id = ?').run(item.state, nextCounter, existing.id);
+          setMeta(existing.id, { updated: itemUpdated });
+          if (item.state === 'locked' && existing.state !== 'locked') {
+            bump(existing.id);
+            audit('locked-sync', existing.id, sourceName || null);
+            close(existing.id);
+          }
+          applied++;
+        } else if (item.counter > existing.counter) {
+          db.prepare('UPDATE devices SET counter = ? WHERE id = ?').run(item.counter, existing.id);
+        }
+      }
+      return applied;
+    },
+    // Mints a single-use, 2-minute login pass for a synced phone device or a linked machine's desktop window.
+    mintPass({ kind, deviceId, linkId, sessionCreated }) {
+      const t = now();
+      for (const [key, entry] of passes) if (entry.expires < t) passes.delete(key);
+      if (passes.size >= MAX_PASSES) return { status: 429, error: 'rate-limited' };
+      if (!linkId || !isLinkActive(linkId)) return { status: 403, error: 'link-required' };
+      if (kind === 'desktop') {
+        const token = randomBytes(32).toString('base64url');
+        const expires = t + PASS_MS;
+        passes.set(token, { kind: 'desktop', device: 'link:' + linkId, linkId, createdAt: t, expires, issued: seq });
+        audit('pass-minted', 'link:' + linkId, 'desktop');
+        return { status: 200, pass: token, expires };
+      }
+      if (kind !== 'device' || typeof deviceId !== 'string' || !UUID.test(deviceId)) return { status: 400, error: 'request-refused' };
+      const row = db.prepare('SELECT id, state FROM devices WHERE id = ?').get(deviceId);
+      if (!row || row.state !== 'active') return { status: 403, error: row?.state === 'locked' ? 'device-locked' : 'device-refused' };
+      const createdAt = Number.isFinite(Number(sessionCreated)) ? Math.min(t, Math.max(0, Number(sessionCreated))) : t;
+      if (createdAt + SESSION_MAX_MS <= t) return { status: 401, error: 'session-expired' };
+      const token = randomBytes(32).toString('base64url');
+      const expires = t + PASS_MS;
+      passes.set(token, { kind: 'device', device: row.id, linkId, createdAt, expires, issued: seq });
+      audit('pass-minted', row.id, linkId);
+      return { status: 200, pass: token, expires };
+    },
+    // Redeems a single-use login pass (deleted on first read, pass or fail) and issues a bounded session.
+    redeemPass(passToken) {
+      if (limited()) return { status: 429, error: 'rate-limited' };
+      if (typeof passToken !== 'string' || !passToken) { fail('pass-failed', null, 'missing'); return { status: 401, error: 'login-refused' }; }
+      const entry = passes.get(passToken);
+      passes.delete(passToken);
+      if (!entry || entry.expires < now() || resetSeq > entry.issued || !isLinkActive(entry.linkId)) {
+        fail('pass-failed', entry?.device ?? null, 'invalid-or-expired');
+        return { status: 401, error: 'login-refused' };
+      }
+      if (entry.kind === 'device') {
+        const row = db.prepare('SELECT id, state FROM devices WHERE id = ?').get(entry.device);
+        if (!row || row.state !== 'active' || (changed.get(row.id) ?? 0) > entry.issued) {
+          fail('pass-failed', entry.device, 'device-changed');
+          return { status: 401, error: 'login-refused' };
+        }
+      }
+      const issued = issue(entry.device, false, { createdAt: entry.createdAt });
+      if (!issued) { fail('pass-failed', entry.device, 'session-expired'); return { status: 401, error: 'login-refused' }; }
+      audit('pass-redeemed', entry.device, entry.kind);
+      return { status: 200, device: entry.device, ...issued };
+    },
+    // Revokes every session and pending pass belonging to an unlinked machine's desktop sessions.
+    revokeLink(linkId) {
+      const key = 'link:' + linkId;
+      for (const [token, entry] of passes) if (entry.linkId === linkId) passes.delete(token);
+      db.prepare('DELETE FROM sessions WHERE device = ?').run(key);
+      close(key);
+      audit('link-sessions-revoked', key);
     },
     list() {
       expire();
       db.prepare('DELETE FROM sessions WHERE expires < ?').run(now());
       return {
-        devices: db.prepare('SELECT id, name, state, created FROM devices ORDER BY created').all(),
-        // O205: expires, so the window shows when a request lapses (expire() above uses the same sum).
+        devices: db.prepare('SELECT d.id, d.name, d.state, d.created, m.via FROM devices d LEFT JOIN device_meta m ON m.device = d.id ORDER BY d.created').all(),
         enrollments: db.prepare("SELECT id, name, code, state, created, COALESCE(approved, created) + ? AS expires FROM enrollments WHERE state IN ('pending', 'approved') ORDER BY created").all(APPROVAL_MS),
         audit: db.prepare('SELECT at, event, device, detail FROM audit ORDER BY rowid DESC LIMIT 50').all(),
       };

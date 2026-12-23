@@ -43,13 +43,20 @@ try { localStorage.removeItem('p9-phone-cache-v1'); } catch {}
 // P2: the phone app sent us here because its session ended; say so, and that nothing typed was lost.
 if (sessionStorage.getItem('p9-ended')) status('Your sign-in ended. Log in again: what you typed is kept.');
 document.getElementById('login').onclick = async () => {
-  const start = await post('/auth/login/options');
-  if (start.status !== 200) return status('Refused (' + (start.body.error ?? start.status) + ')');
-  const options = start.body.options;
-  const credential = await navigator.credentials.get({ publicKey: { ...options, challenge: bytes(options.challenge),
-    allowCredentials: [] } }).catch(() => null);
-  if (!credential) return status('Cancelled.');
-  done(await post('/auth/login/verify', encode(credential)));
+  const attempt = async (body) => {
+    const start = await post('/auth/login/options', body);
+    if (start.status !== 200) return { error: 'Refused (' + (start.body.error ?? start.status) + ')' };
+    const options = start.body.options;
+    const credential = await navigator.credentials.get({ publicKey: { ...options, challenge: bytes(options.challenge),
+      allowCredentials: [] } }).catch(() => null);
+    return { credential, legacyAvailable: !!start.body.legacyAvailable };
+  };
+  let run = await attempt({});
+  if (run.error) return status(run.error);
+  if (!run.credential && run.legacyAvailable) run = await attempt({ legacy: true });
+  if (run.error) return status(run.error);
+  if (!run.credential) return status('Cancelled.');
+  done(await post('/auth/login/verify', encode(run.credential)));
 };
 document.getElementById('enroll').onclick = async () => {
   // One request at a time: a second tap used to ask the desktop for a second approval (S1).
