@@ -142,6 +142,7 @@ let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false, focusWired =
 const ProjectPage = lazy(() => import("./project-page").then((m) => ({ default: m.ProjectPage })))
 const MachineIcon = lazy(() => import("./machine-icon").then((m) => ({ default: m.MachineIcon })))
 import type { PreviewStore } from "./link-preview"
+const LinkPreview = lazy(() => import("./link-preview"))
 const ThreadPeek = lazy(() => import("./thread-peek").then((m) => ({ default: m.ThreadPeek })))
 const RemoteConnect = lazy(() => import("./remote-connect"))
 const RemoteFolders = lazy(() => import("./remote-folders"))
@@ -176,12 +177,13 @@ const MacroOutput = lazy(() => import("./macro-form").then((m) => ({ default: m.
 const PreviewPanel = lazy(() => import("./preview").then((m) => ({ default: m.PreviewPanel })))
 // Dev Focus (the editor view, its files-only width and the terminal drawer): loaded on the first switch to Dev.
 const DevFocus = lazy(() => import("./dev").then((m) => ({ default: m.DevFocus })))
-const LiveFiles = lazy(() => import("./files").then((m) => ({ default: m.LiveFiles })))
-const PhoneFiles = lazy(() => import("./files").then((m) => ({ default: m.PhoneFiles })))
+const loadFiles = () => import("./files")
+const LiveFiles = lazy(() => loadFiles().then((m) => ({ default: m.LiveFiles })))
+const PhoneFiles = lazy(() => loadFiles().then((m) => ({ default: m.PhoneFiles })))
 const Terminal = lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
 const PhoneBento = lazy(() => import("./phone-board").then((m) => ({ default: m.PhoneBento })))
 const DeskBento = lazy(() => import("./phone-board").then((m) => ({ default: m.DeskBento })))
-const ReplyFile = lazy(() => import("./files").then((m) => ({ default: m.ReplyFile })))
+const ReplyFile = lazy(() => loadFiles().then((m) => ({ default: m.ReplyFile })))
 const Anymouse = lazy(() => import("./anymouse"))
 const CommandListDialog = lazy(() => import("./command-list"))
 const UsagePage = lazy(() => import("./usage-page").then((m) => ({ default: m.UsagePage })))
@@ -1035,7 +1037,6 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const composerBox = () => composerIn(chatMainRef.current)
   const threadScrollRef = React.useRef<HTMLDivElement>(null)
   const [scrollEl, setScrollEl] = React.useState<HTMLDivElement | null>(null)
-  const [linkPreview, setLinkPreview] = React.useState<{ Part: typeof import("./link-preview").LinkPreview; target: Element } | null>(null)
   const scrollMount = React.useCallback((el: HTMLDivElement | null) => { threadScrollRef.current = el; setScrollEl(el) }, [])
   // Reading column geometry is written straight to the DOM (no React state) so a sidebar drag never lags a frame and snaps back.
   const threadColRef = React.useRef<HTMLDivElement>(null)
@@ -1083,7 +1084,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       if (!a || (e.type === "keydown" && (e as KeyboardEvent).key !== "Enter")) return
       e.preventDefault()
       const chat = a.dataset.pathChat ?? "", project = (store.getState().chats as { id: string; projectId?: string }[]).find((c) => c.id === chat)?.projectId
-      void import("./files").then((m) => m.openReplyPath(chat, a.dataset.path ?? "", project, isPhone)).then((open) => {
+      void loadFiles().then((m) => m.openReplyPath(chat, a.dataset.path ?? "", project, isPhone)).then((open) => {
         if (!open) return
         if (!("dir" in open)) return setReplyFile(open)
         setFilesAt((was) => ({ dir: open.dir, n: (was?.n ?? 0) + 1 }))
@@ -3135,11 +3136,6 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             ref={scrollMount}
             data-slot="thread-scroll"
             data-thread-chat={activeChat?.id}
-            onPointerOver={linkPreview ? undefined : ({ pointerType, buttons, target }) => {
-              if (pointerType === "mouse" && !buttons && target instanceof Element && target.closest("[data-msg] a.link")) {
-                void import("./link-preview").then(({ LinkPreview: Part }) => setLinkPreview(current => current ?? { Part, target }), () => {})
-              }
-            }}
             onPointerDown={(e) => { touchRef.current = e.pointerType === "touch" }}
             onMouseUp={readSel}
             onKeyUp={readSel}
@@ -3159,8 +3155,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             }}
             className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-6 md:px-8 md:pt-8 md:pb-8"
           >
-          {linkPreview && scrollEl && activeChat &&
-            <linkPreview.Part target={linkPreview.target} container={scrollEl} chat={activeChat.id} store={store as PreviewStore} />}
+          {scrollEl && activeChat && isLive && <React.Suspense fallback={null}>
+            <LinkPreview container={scrollEl} store={store as PreviewStore} chat={activeChat.id} />
+          </React.Suspense>}
           <div
             ref={threadColMount}
             data-slot="thread-column"

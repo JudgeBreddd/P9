@@ -4,8 +4,7 @@ import { Popover, PopoverContent } from "@/components/ui/popover"
 type Preview = { title: string; site: string }
 export type PreviewStore = { linkPreview?: (chat: string, url: string) => Promise<Preview | null> }
 
-export function LinkPreview({ target, container, chat, store }: {
-  target: Element
+export default function LinkPreview({ container, chat, store }: {
   container: HTMLElement
   chat: string
   store: PreviewStore
@@ -39,9 +38,8 @@ export function LinkPreview({ target, container, chat, store }: {
     }, { signal })
     container.addEventListener("pointerdown", close, { signal })
     container.addEventListener("scroll", close, { signal })
-    hover(target)
     return () => { listeners.abort(); clearTimeout(timer); link = null; setResult(null) }
-  }, [target, container, chat, store])
+  }, [container, chat, store])
 
   if (!result) return null
   return (
