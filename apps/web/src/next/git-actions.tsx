@@ -13,6 +13,16 @@ import { Textarea } from "@/components/ui/textarea"
 import { quickAction, menuItems, onDefault, prRow, prTask, failText, METHOD, GIT_WHY, gitSaid } from "../git-state.mjs"
 import { WRITE_WHY } from "../write-why.mjs"
 import { say } from "./say"
+import { liveCall } from "../live-call.mjs"
+import { cn } from "@/lib/utils"
+
+// The repository's worktrees, each with the open chats last shown in it (git-actions.mjs worktrees); the list is its own chunk.
+export type Worktree = { folder: string; head: string | null; branch: string | null; bare: boolean; prunable: boolean; chats: string[] }
+export type TreeChat = { id: string; title: string; state: string }
+const WorktreeList = React.lazy(() => import("./worktree-list"))
+// The desktop bridge's call, as the PR view makes it: git is desktop-only, so no phone fallback.
+export const gitCall = (action: string, body: object): Promise<GitAnswer> =>
+  liveCall((a: string, b: object) => (window as any).p9.chat(a, b), action, body).then((x: { r: GitAnswer }) => x.r, () => null)
 
 type GitFile = { path: string; from?: string; xy: string; filtered?: boolean }
 export type GitStatus = { root: string; branch: string | null; head?: string | null; stamp?: unknown; isDefault?: boolean; files: GitFile[]; more?: boolean }
@@ -35,8 +45,12 @@ const draftKey = (chatId: string, x: { source?: unknown; branch?: unknown }) => 
 const drafts = new Map<string, { message: string; nb: string; off: string[] }>()
 
 // NextApp keys it by chat; an answer's notice shows wherever the person is, as the old card's toasts do.
-export default function GitActions({ chatId, st, run, pr, act, write, wantPr, viewPr, github, toComposer, ask, asked }: {
+export default function GitActions({ chatId, st, run, pr, act, write, wantPr, viewPr, github, toComposer, ask, asked, only, trees }: {
   chatId: string; st: GitStatus; run: string | null; pr: GitPr
+  /** A worktree row: only these actions; the rest show off, with the reason. */
+  only?: string[]
+  /** The chat's own card: its summary line of the repository's worktrees, and what a row needs to name and open a chat. */
+  trees?: { chats: TreeChat[]; openChat: (id: string) => void }
   /** A Git row of the command list (Ctrl+K): the action to run here, as the menu would; asked() clears it once taken. */
   ask?: string | null; asked?: () => void
   act: (a: Act, label: string) => Promise<GitAnswer>
@@ -102,7 +116,14 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
     void send({ action: action === "pr-ready" ? "ready" : "merge", ...base })
   }
   const q: { label: string; action?: string; disabled?: boolean; why?: string } = run ? { label: run, disabled: true, why: "Running" } : quickAction(st)
-  const items: { action: string; label: string; disabled: boolean; why: string }[] = menuItems(st, pr)
+  const items: { action: string; label: string; disabled: boolean; why: string }[] = menuItems(st, pr).filter((i: { action: string }) => !only || only.includes(i.action))
+  if (only && q.action && !only.includes(q.action)) Object.assign(q, { disabled: true, why: "That runs from a chat in this folder." })
+  // The summary line: read on mount and when the menu opens; shown once the repository has more than one worktree.
+  const [list, setList] = React.useState<{ here: string; worktrees: Worktree[] } | null>(null)
+  const [listing, setListing] = React.useState(false)
+  const readTrees = () => { if (trees) void gitCall("gitWorktrees", { id: chatId }).then((r) => r?.status === 200 && setList(r.body)) }
+  React.useEffect(readTrees, [chatId, !!trees]) // eslint-disable-line react-hooks/exhaustive-deps
+  const agents = list ? new Set(list.worktrees.flatMap((w) => w.chats).filter((id) => trees?.chats.some((c) => c.id === id))).size : 0
   // A linked project: its open PRs from GitHub, whatever is checked out (github-reference-dialog.tsx).
   if (github) items.push({ action: "pulls", label: "Pull requests", disabled: false, why: "" })
   return (
@@ -125,7 +146,7 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
           onClick={() => q.action && go(q.action)} className="h-7 rounded-l-lg rounded-r-none border-r-0 px-2.5 text-xs">
           {q.label}
         </Button>
-        <DropdownMenu onOpenChange={(open) => { if (open) wantPr() }}>
+        <DropdownMenu onOpenChange={(open) => { if (open) { wantPr(); readTrees() } }}>
           <DropdownMenuTrigger render={<Button type="button" variant="outline" size="xs" aria-label="More git actions" data-slot="git-menu" disabled={!!run} className="h-7 rounded-l-none rounded-r-lg px-1.5" />}>
             <ChevronDownIcon className="size-3.5" />
           </DropdownMenuTrigger>
@@ -139,6 +160,18 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      {trees && list && list.worktrees.length > 1 && (
+        <Button type="button" variant="ghost" size="xs" data-slot="git-trees" onClick={() => setListing(true)}
+          className={cn("h-6 justify-start px-0 text-xs text-muted-foreground hover:text-foreground", listing && "text-foreground")}>
+          {list.worktrees.length} folders · {agents} agent{agents === 1 ? "" : "s"} in them
+        </Button>
+      )}
+      {trees && listing && list && (
+        <React.Suspense fallback={null}>
+          <WorktreeList chatId={chatId} list={list} chats={trees.chats} openChat={(id) => { setListing(false); trees.openChat(id) }} github={!!github}
+            reread={readTrees} close={() => setListing(false)} />
+        </React.Suspense>
+      )}
       <Dialog open={!!merge} onOpenChange={(open) => { if (!open) setMerge(null) }}>
         <DialogContent data-slot="git-merge-ask" showCloseButton={false} className="sm:max-w-md">
           {merge && (

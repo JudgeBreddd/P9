@@ -9,7 +9,7 @@ const refused = { status: 400, body: { error: 'request-refused' } };
 // Reads the live store makes on its own that the daemon refuses every phone (server.mjs: no /profiles on the phone's
 // listener, desktop() on git; /setup is the desktop's, read by the phone's Bento agent list): answered here as the daemon would, so a phone's start asks nothing it is refused.
 // ponytail: kept by hand beside the daemon's routes; a read the daemon later opens to phones must leave this list.
-const DESKTOP_READS = { setup: { status: 404, body: { error: 'not-found' } }, gitStatus: { status: 403, body: { error: 'desktop-only' } }, gitPr: { status: 403, body: { error: 'desktop-only' } } };
+const DESKTOP_READS = { setup: { status: 404, body: { error: 'not-found' } }, gitStatus: { status: 403, body: { error: 'desktop-only' } }, gitWorktrees: { status: 403, body: { error: 'desktop-only' } }, gitPr: { status: 403, body: { error: 'desktop-only' } } };
 
 // Leaving for the login page throws the page away, so what is unsaved is kept first: each function in beforeLogin runs
 // (files.tsx keeps the editor's drafts, NextApp the message boxes), as the old phone page's toLogin() does; one that

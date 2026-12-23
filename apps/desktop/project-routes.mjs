@@ -71,7 +71,10 @@ export const projectRoutes = (uuid) => {
     jobs: ({ job, ...rest }) => !Object.keys(rest).length && (job === undefined ? ['GET', '/jobs'] : uuid(job) ? ['DELETE', `/jobs/${job}`] : body(job) && ['POST', '/jobs', job]),
     goalLine: ({ id, text, ...rest }) => uuid(id) && typeof text === 'string' && !Object.keys(rest).length && ['POST', `/chat/${id}/goal-line`, { text }],
     // Git actions (SECURITY.md § Git actions): the card's git state and one commit on the chat's folder.
-    gitStatus: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/git`],
+    // folder: one of the repository's worktrees (the Git card's worktree list), checked by the server against git's own list.
+    gitStatus: ({ id, folder, ...rest }) => uuid(id) && (folder === undefined || typeof folder === 'string' && folder.length <= 4096) && !Object.keys(rest).length
+      && ['GET', `/chat/${id}/git${folder === undefined ? '' : '?folder=' + encodeURIComponent(folder)}`],
+    gitWorktrees: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/git/worktrees`],
     // merge: { repo, prHead, confirm? } posts the merge instead, checked by the server (git-actions.mjs mergeReference),
     // as gitAct's act is.
     githubReference: ({ id, number, diff, merge, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (diff === undefined || diff === true)

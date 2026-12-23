@@ -5,7 +5,7 @@
 // never a path from the request.
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { access, constants, copyFile, link, lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { access, constants, copyFile, link, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { devNull, tmpdir } from 'node:os';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
@@ -142,16 +142,66 @@ export function parsePorcelain(text) {
 }
 
 export function createGit({ link, writer = null }) {
-  const busy = new Set(); // folders with an action running: one at a time per folder
+  // Repositories with an action running, one at a time each: keyed by git's common folder, which every worktree of a
+  // repository shares with its refs and origin, so two worktrees' fetch and push never race for the same ref lock.
+  const busy = new Set();
+  const repoOf = async (cwd) => { const r = await look(cwd, ['rev-parse', '--git-common-dir']); return r.code === 0 && r.stdout.trim() ? path.resolve(cwd, r.stdout.trim()) : cwd; };
 
-  async function folderOf(id) {
+  // folder: one of the repository's worktrees (the Git card's worktree list), exactly as git lists it; else the chat's own.
+  async function folderOf(id, folder) {
     const row = UUID.test(id ?? '') ? link.row(id) : null;
     if (!row) return { status: 404, body: { error: 'not-found' } };
     const github = link.githubOf?.(row);
+    let cwd;
     try {
-      if (github) return { cwd: await link.gitCheckout(github.folder), github };
-      return { cwd: await (link.gitCwd ?? link.cwd)(row) };
+      cwd = github ? await link.gitCheckout(github.folder) : await (link.gitCwd ?? link.cwd)(row);
     } catch { return refuse(409, github ? 'linked-checkout-unavailable' : 'folder-unavailable'); }
+    if (folder === undefined) return { cwd, ...(github && { github }) };
+    if (!str(folder, 4096)) return refuse(400, 'bad-folder');
+    const list = await treesOf(cwd);
+    if (!list?.some(w => w.folder === folder && !w.bare && !w.prunable)) return refuse(409, 'not-a-worktree');
+    return { cwd: folder, ...(github && { github }) };
+  }
+
+  // git worktree list --porcelain -z: each record's folder, HEAD, branch (null when detached), bare and prunable; null
+  // when git cannot list them.
+  async function treesOf(cwd) {
+    const r = await look(cwd, ['worktree', 'list', '--porcelain', '-z']);
+    if (r.code !== 0) return null;
+    const out = [];
+    let w = null;
+    for (const f of r.stdout.split('\0')) {
+      if (!f) { if (w) out.push(w); w = null; continue; }
+      const sp = f.indexOf(' '), k = sp < 0 ? f : f.slice(0, sp), v = sp < 0 ? '' : f.slice(sp + 1);
+      if (k === 'worktree') w = { folder: v, head: null, branch: null, bare: false, prunable: false };
+      else if (!w) continue;
+      else if (k === 'HEAD') w.head = v;
+      else if (k === 'branch') w.branch = v.replace(/^refs\/heads\//, '');
+      else if (k === 'bare' || k === 'prunable') w[k] = true;
+    }
+    if (w) out.push(w);
+    return out;
+  }
+
+  // The Git card's worktree list: the repository's worktrees, each with the open chats last shown in it (the deepest
+  // worktree holding the chat's folder). A bare or prunable one is listed and offers nothing.
+  async function worktrees(id) {
+    const f = await folderOf(id); if (!f.cwd) return f;
+    const top = await look(f.cwd, ['rev-parse', '--show-toplevel']);
+    const list = top.code === 0 ? await treesOf(top.stdout.trim()) : null;
+    if (!list) return refuse(409, 'status-failed');
+    // Git spells a folder its own way (forward slashes on Windows, symlinks resolved): both sides are compared as the
+    // disk names them, or resolved when gone (a prunable worktree, a chat folder since deleted).
+    const real = (p) => realpath(p).catch(() => path.resolve(p));
+    const inside = (dir, folder) => folder === dir || folder.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+    const rows = await Promise.all(list.map(async w => ({ ...w, chats: [], at: await real(w.folder) })));
+    for (const c of link.chatsAt?.() ?? []) {
+      const folder = await real(c.folder);
+      const at = rows.filter(w => inside(w.at, folder)).sort((a, b) => b.at.length - a.at.length)[0];
+      if (at) at.chats.push(c.id);
+    }
+    for (const w of rows) delete w.at;
+    return { status: 200, body: { here: top.stdout.trim(), worktrees: rows } };
   }
 
   // The chat folder's repository, read from its top folder (root): status paths are relative to it, and every action
@@ -241,8 +291,8 @@ export function createGit({ link, writer = null }) {
     return { remote, ref, url: urls[0] };
   }
 
-  async function status(id) {
-    const f = await folderOf(id); if (!f.cwd) return f;
+  async function status(id, folder) {
+    const f = await folderOf(id, folder); if (!f.cwd) return f;
     return { status: 200, body: await read(f.cwd, f.github) };
   }
 
@@ -254,6 +304,8 @@ export function createGit({ link, writer = null }) {
   // confirmDefault? }
   async function act(id, body) {
     const b = Object(body);
+    // A worktree row of the Git card commits, pushes and pulls there; the rest act on the chat's own folder only.
+    if (b.folder !== undefined && !['commit', 'push', 'pull', 'write'].includes(b.action)) return refuse(400, 'bad-folder');
     if (b.action === 'push') return push(id, b);
     if (b.action === 'pull') return pull(id, b);
     if (b.action === 'open-pr') return openPr(id, b);
@@ -270,7 +322,7 @@ export function createGit({ link, writer = null }) {
     // Commit on a new branch: the commit goes on a branch made from the seen commit, and the checkout moves onto it.
     if (b.newBranch !== undefined && !(str(b.newBranch, 255) && b.newBranch && !b.newBranch.startsWith('-'))) return refuse(400, 'bad-new-branch');
     const nb = b.newBranch ?? null;
-    const f = await folderOf(id); if (!f.cwd) return f;
+    const f = await folderOf(id, b.folder); if (!f.cwd) return f;
     const first = await read(f.cwd, f.github);
     if (first.error) return refuse(409, first.error);
     if (nb) {
@@ -278,10 +330,11 @@ export function createGit({ link, writer = null }) {
       if (cf.code !== 0 || cf.stdout.trim() !== nb) return refuse(400, 'bad-new-branch');
       if ((await look(first.root, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + nb])).code === 0) return refuse(409, 'branch-exists');
     }
-    // One action at a time per repository (its top folder), whichever chat or package folder it came from.
+    // One action at a time per repository (all its worktrees), whichever chat or package folder it came from.
     const cwd = first.root;
-    if (busy.has(cwd)) return refuse(409, 'busy');
-    busy.add(cwd);
+    const slot = await repoOf(cwd);
+    if (busy.has(slot)) return refuse(409, 'busy');
+    busy.add(slot);
     const end = Date.now() + LIMITS.actionMs, left = () => Math.max(1000, end - Date.now());
     const git = (args, o = {}) => run('git', args, { cwd, ...o, timeout: left() });
     let index = null, msg = null, lock = null, held = null, headLock = null, headHeld = null;
@@ -418,7 +471,7 @@ export function createGit({ link, writer = null }) {
       await held?.close().catch(() => {}); await headHeld?.close().catch(() => {});
       if (headLock) await rm(headLock, { force: true }).catch(() => {}); // HEAD's lock before the index's, as above
       await Promise.all([lock, index, index && index + '.lock', index && index + '.next', index && index + '.next.lock', msg].filter(Boolean).map(x => rm(x, { recursive: true, force: true }))).catch(() => {}); // busy is let go even so
-      busy.delete(cwd);
+      busy.delete(slot);
     }
   }
 
@@ -438,7 +491,7 @@ export function createGit({ link, writer = null }) {
     if (!['commit', 'pr'].includes(b.kind)) return refuse(400, 'bad-kind');
     if (b.kind === 'commit' && !(Array.isArray(b.files) && b.files.length && b.files.length <= LIMITS.files && b.files.every(p => str(p, 4096) && p))) return refuse(400, 'no-files');
     if (!writer) return refuse(409, 'writer-unavailable');
-    const f = await folderOf(id); if (!f.cwd) return f;
+    const f = await folderOf(id, b.folder); if (!f.cwd) return f;
     if (writing.has(id)) return refuse(409, 'writing');
     writing.add(id);
     try {
@@ -506,12 +559,13 @@ export function createGit({ link, writer = null }) {
     if (!str(b.root, 4096)) return refuse(400, 'bad-root');
     if (!(typeof b.head === 'string' && /^[0-9a-f]{40,64}$/.test(b.head))) return refuse(400, 'bad-head');
     if (b.confirm !== undefined && !str(b.confirm, 64)) return refuse(400, 'bad-confirm');
-    const f = await folderOf(id); if (!f.cwd) return f;
+    const f = await folderOf(id, b.folder); if (!f.cwd) return f;
     const st = await read(f.cwd, f.github);
     if (st.error) return refuse(409, st.error);
     const cwd = st.root;
-    if (busy.has(cwd)) return refuse(409, 'busy');
-    busy.add(cwd);
+    const slot = await repoOf(cwd);
+    if (busy.has(slot)) return refuse(409, 'busy');
+    busy.add(slot);
     try {
       if (st.root !== b.root) return refuse(409, 'folder-moved', { now: st.root });
       if (st.branch === null) return refuse(409, 'detached');
@@ -558,7 +612,7 @@ export function createGit({ link, writer = null }) {
       }
       const now = await read(cwd, f.github);
       return { status: 200, body: { done: ['push'], remote, ref, tracked, git: now.error ? null : now } };
-    } finally { busy.delete(cwd); }
+    } finally { busy.delete(slot); }
   }
 
   // body: { action: 'pull', root, branch, head (what the card showed) }. Fetches the upstream's branch, then moves this
@@ -573,8 +627,9 @@ export function createGit({ link, writer = null }) {
     const st = await read(f.cwd, f.github);
     if (st.error) return refuse(409, st.error);
     const cwd = st.root, to = st.defaultBranch ?? 'main';
-    if (busy.has(cwd)) return refuse(409, 'busy');
-    busy.add(cwd);
+    const slot = await repoOf(cwd);
+    if (busy.has(slot)) return refuse(409, 'busy');
+    busy.add(slot);
     try {
       if (st.root !== b.root) return refuse(409, 'folder-moved', { now: st.root });
       if (st.branch !== null) return refuse(409, 'not-detached', { now: st.branch });
@@ -591,19 +646,20 @@ export function createGit({ link, writer = null }) {
       if (r.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'switch', output: r.out, done: [] } };
       const now = await read(cwd, f.github);
       return { status: 200, body: { done: ['switch'], branch: to, git: now.error ? null : now } };
-    } finally { busy.delete(cwd); }
+    } finally { busy.delete(slot); }
   }
 
   async function pull(id, b) {
     if (!str(b.branch, 255) || !b.branch) return refuse(400, 'bad-branch');
     if (!str(b.root, 4096)) return refuse(400, 'bad-root');
     if (b.head !== null && !(typeof b.head === 'string' && /^[0-9a-f]{40,64}$/.test(b.head))) return refuse(400, 'bad-head');
-    const f = await folderOf(id); if (!f.cwd) return f;
+    const f = await folderOf(id, b.folder); if (!f.cwd) return f;
     const st = await read(f.cwd, f.github);
     if (st.error) return refuse(409, st.error);
     const cwd = st.root;
-    if (busy.has(cwd)) return refuse(409, 'busy');
-    busy.add(cwd);
+    const slot = await repoOf(cwd);
+    if (busy.has(slot)) return refuse(409, 'busy');
+    busy.add(slot);
     try {
       if (st.root !== b.root) return refuse(409, 'folder-moved', { now: st.root });
       if (st.branch === null) return refuse(409, 'detached');
@@ -635,7 +691,7 @@ export function createGit({ link, writer = null }) {
       if (m.code !== 0) return { status: 409, body: { error: /would be overwritten|untracked working tree files/i.test(m.out) ? 'pull-dirty' : 'step-failed', step: 'merge', output: m.out, done: ['fetch'] } };
       const now = await read(cwd, f.github);
       return { status: 200, body: { done: ['fetch', 'merge'], from: st.head, to: tip, git: now.error ? null : now } };
-    } finally { busy.delete(cwd); }
+    } finally { busy.delete(slot); }
   }
 
   // The branch's open PR -> { root, remote, branch, repo, gh, pr }. root/remote/branch say which status it answers, so
@@ -798,8 +854,9 @@ export function createGit({ link, writer = null }) {
     const st = await read(f.cwd, f.github);
     if (st.error) return refuse(409, st.error);
     const cwd = st.root;
-    if (busy.has(cwd)) return refuse(409, 'busy');
-    busy.add(cwd);
+    const slot = await repoOf(cwd);
+    if (busy.has(slot)) return refuse(409, 'busy');
+    busy.add(slot);
     try {
       if (st.root !== b.root) return refuse(409, 'folder-moved', { now: st.root });
       if (st.branch === null) return refuse(409, 'detached');
@@ -818,7 +875,7 @@ export function createGit({ link, writer = null }) {
         return x.code === 0 ? { status: 200, body: { ready: true, number: b.number, repo: r.pr.repo } } : refuse(502, 'step-failed', { step: 'ready', output: x.out });
       }
       return await mergePull(r.pr, det, b, r.api);
-    } finally { busy.delete(cwd); }
+    } finally { busy.delete(slot); }
   }
 
   async function mergePull(pr, det, b, api) {
@@ -953,8 +1010,9 @@ export function createGit({ link, writer = null }) {
     const st = await read(f.cwd, f.github);
     if (st.error) return refuse(409, st.error);
     const cwd = st.root;
-    if (busy.has(cwd)) return refuse(409, 'busy');
-    busy.add(cwd);
+    const slot = await repoOf(cwd);
+    if (busy.has(slot)) return refuse(409, 'busy');
+    busy.add(slot);
     try {
       if (st.root !== b.root) return refuse(409, 'folder-moved', { now: st.root });
       if (st.branch === null) return refuse(409, 'detached');
@@ -1004,10 +1062,10 @@ export function createGit({ link, writer = null }) {
         const x = JSON.parse(c.stdout);
         return { status: 200, body: { pr: { number: x.number, title: String(x.title ?? ''), url: x.html_url, isDraft: !!x.draft, repo: base }, source: r.repo, branch: r.branch } };
       } catch { return refuse(502, 'pr-unknown', { output: '' }); }
-    } finally { busy.delete(cwd); }
+    } finally { busy.delete(slot); }
   }
 
   // As server.mjs's reply() takes it: { status, ...body }.
   const flat = ({ status, body }) => ({ status, ...body });
-  return { mergeReference: (id, number, body) => mergeReference(id, number, body).then(flat), reference: (id, number, diff) => reference(id, number, diff).then(flat), pulls: (id) => pulls(id).then(flat), status: (id) => status(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
+  return { mergeReference: (id, number, body) => mergeReference(id, number, body).then(flat), reference: (id, number, diff) => reference(id, number, diff).then(flat), pulls: (id) => pulls(id).then(flat), status: (id, folder) => status(id, folder).then(flat), worktrees: (id) => worktrees(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
 }

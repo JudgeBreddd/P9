@@ -3799,6 +3799,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       gitCheckout: async (folder) => { await folderCheck(folder); return folderPath(folder); },
       gitCwd: async (conversation) => { const repo = repoOf(conversation.id); if (repo === null) return startOf(conversation); await folderCheck(repo); return folderPath(repo); },
       projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null, lock: (id) => projects.lock(id, true),
+      // The Git card's worktree list: each open chat with the folder it was last shown in (its newest 'folder' event).
+      chatsAt: () => db.prepare('SELECT id FROM conversations WHERE archived = 0').all()
+        .map((r) => ({ id: r.id, folder: lastFolder(r.id)?.folder })).filter((r) => typeof r.folder === 'string'),
       record: appendEvent, flush: flushChunks, publish, park: parkStrict,
       epoch: epochOf, // U11 hooks: the chat's newest user event's cursor, a hook's epoch
       gen: (id) => ({ stop: 0, turn: 0, ...gens.get(id) }), // and its lifecycle generation (above)
