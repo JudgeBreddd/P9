@@ -472,7 +472,8 @@ test('at 390 px the phone reviews each changed file from Files, then commits', {
   await commit.locator('[name="msg"]').fill('Reviewed on the phone');
   await commit.locator('[data-slot="git-commit-ok"]').click();
   await until(() => g(site, 'log', '-1', '--format=%s') === 'Reviewed on the phone', 'the commit');
-  assert.equal(g(site, 'status', '--porcelain'), '');
+  // git moves the branch before it writes its index, so a status read between the two still lists the files.
+  await until(() => g(site, 'status', '--porcelain') === '', 'every file is in the commit');
   await view.getByText('Nothing has changed since the last commit.').waitFor();
   const push = view.locator('[data-slot="git-go"]', { hasText: 'Push' });
   await push.waitFor();
@@ -497,7 +498,8 @@ test('at 390 px a save in Files brings up the changed files, and the view keeps 
   await context.addInitScript((csrf) => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); sessionStorage.setItem('p9-csrf', csrf); }, session.csrf);
   const page = await context.newPage(), errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const pr = (r) => r.url().endsWith(`/chat/${chat}/git/pr`), first = page.waitForResponse(pr, { timeout: 30000 });
+  let asked = 0, askedAt = 0;
+  page.on('request', (r) => { if (r.url().endsWith(`/chat/${chat}/git/pr`)) { asked++; askedAt = Date.now(); } });
   await page.goto(server.origin + '/next/#chat=' + chat);
   await page.getByText('echo:hello', { exact: true }).waitFor({ timeout: 30000 });
   await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Files', exact: true }).click();
@@ -507,9 +509,9 @@ test('at 390 px a save in Files brings up the changed files, and the view keeps 
   await files.locator('[data-dir="site"]').click();
   await files.locator('[data-file="site/base.txt"]').click();
   assert.equal(await open.count(), 0);
-  await first; // the chat's own read of its pull request
-  let asked = 0;
-  page.on('request', (r) => { if (pr(r)) asked++; });
+  // The chat's own reads of its pull request, as it opened, are over: a status read during the first one asks once more.
+  await until(() => asked && Date.now() - askedAt > 2000, 'the pull request was read');
+  asked = 0;
   const editor = page.locator('[data-slot="file-editor"]');
   await editor.locator('[data-slot="file-text"]').fill('edited\n');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
