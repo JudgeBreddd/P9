@@ -10,7 +10,7 @@ export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]
 // closed sprint's folder copy and Folder sprints, and the Bento board (k9/, k9-board.mjs). An action not here is refused
 // (test/next-live-2.test.mjs checks the list).
 export const NEXT_MISSION = [
-  'folders', 'list', 'overview', 'answer', 'projectList', 'read', 'projectRead', 'image', 'projectImage', 'save', 'fileMake', 'fileRename', 'fileRemove',
+  'folders', 'list', 'overview', 'answer', 'projectList', 'read', 'projectRead', 'image', 'projectImage', 'save', 'fileMake', 'fileRename', 'fileRemove', 'fileRun', 'scratch',
   'sprintCopies', 'sprintPreview', 'sprintClose', 'sprintApply',
   // Bento: tiles, cards, lists, runs, Allow, notes, Archive, Fix with Claude, the saved layout and community widgets.
   'data', 'dataAllow', 'card', 'checklist', 'checklistSet', 'run', 'output', 'launch', 'folder', 'folderFile', 'folderArchive',
@@ -155,7 +155,7 @@ export const chatRoutes = (AGENT_IDS) => {
     list: () => ['GET', '/chat?lists=fresh'], // with each agent's model lists
     // Machine identity and hold switch: {} reads it, anything else updates it (the daemon checks the shape).
     machine: body => !Object.keys(body).length ? ['GET', '/machine'] : ['POST', '/machine', body],
-    // Linked machines (desktop-only): list, request, complete, approve, refuse, unlink, sync, the tailnet's suffix, or this machine's own
+    // Linked machines (address is the desktop's alone): list, request, complete, approve, refuse, unlink, sync, the tailnet's suffix, or this machine's own
     // private https address: address: null reads it, true and false turn it on and off.
     machineLink: b => {
       const k = Object.keys(b);
@@ -199,8 +199,7 @@ export const chatRoutes = (AGENT_IDS) => {
     profiles: () => ['GET', '/profiles'],
     profileSave: body => ['POST', '/profiles', body],
     profileRemove: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['DELETE', '/profiles/' + id],
-    // Settings > Devices: the phones that asked and the ones signed in, over this socket only (the TCP port has no
-    // /devices); the page names an id, never a route.
+    // Settings > Devices: the phones that asked and the ones signed in; the page names an id, never a route.
     devices: body => !Object.keys(body).length && ['GET', '/devices'],
     deviceApprove: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['POST', `/devices/enrollments/${id}/approve`],
     deviceRefuse: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['POST', `/devices/enrollments/${id}/refuse`],
