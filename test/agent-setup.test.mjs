@@ -291,7 +291,9 @@ test('/next: a chat\'s Sign in opens the agents step as Sign-in expired; Sign in
 // the program's own update command, then reads the version again rather than trusting its exit code.
 test('/setup/programs names each agent program with its version, the newest and its commands; Update runs its own update and reads the version again', { skip: !linux, timeout: 60000 }, async (t) => {
   const { createServer } = await import('node:http');
+  let asked = 0;
   const registry = createServer((q, s) => {
+    asked++;
     const version = { '/@openai/codex/latest': '0.180.0', '/@anthropic-ai/claude-code/latest': '2.1.400' }[q.url];
     s.writeHead(version ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify(version ? { version } : {}));
   });
@@ -302,7 +304,10 @@ test('/setup/programs names each agent program with its version, the newest and 
     const r = await call(instance, '/setup/programs/update', 'POST', body);
     assert.deepEqual([r.status, r.error], [400, 'request-refused'], JSON.stringify(body));
   }
-  let r = await call(instance, '/setup/programs');
+  // The sidebar arrow's read (?latest=0) does not ask npm.
+  let r = await call(instance, '/setup/programs?latest=0');
+  assert.deepEqual([r.programs.map((p) => p.latest), asked], [[null, null], 0], 'npm is not asked');
+  r = await call(instance, '/setup/programs');
   assert.deepEqual(r.programs.map((p) => [p.id, p.name, p.version, p.latest, p.error, p.install, p.update]), [
     ['claude', 'Claude Code', null, '2.1.400', 'not-installed', 'curl -fsSL https://claude.ai/install.sh | bash', 'claude update'],
     ['codex', 'Codex', null, '0.180.0', 'not-installed', 'curl -fsSL https://chatgpt.com/codex/install.sh | sh', 'codex update']]);

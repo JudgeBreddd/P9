@@ -207,8 +207,9 @@ export const chatRoutes = (AGENT_IDS) => {
     installAgents: body => body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length > 0
       && Object.keys(body).every(a => AGENT_IDS.includes(a) && typeof body[a] === 'boolean')
       && ['POST', '/setup/agents', Object.fromEntries(Object.keys(body).map(a => [a, body[a]]))],
-    // The Updates popover: the agents' own programs, and one's own update command run by the daemon.
-    programs: (body) => !Object.keys(body).length && ['GET', '/setup/programs'],
+    // The Updates popover: the agents' own programs, and one's own update command run by the daemon. latest false: the
+    // sidebar arrow's read, which does not ask npm.
+    programs: ({ latest, ...rest }) => (latest === undefined || latest === false) && !Object.keys(rest).length && ['GET', latest === false ? '/setup/programs?latest=0' : '/setup/programs'],
     // An agent id's shape only (a phone has no catalog here); the daemon updates only the programs it lists.
     updateProgram: ({ agent, ...rest }) => typeof agent === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(agent) && !Object.keys(rest).length && ['POST', '/setup/programs/update', { agent }],
     adminTerminal: ({ id, ...rest }) => ['tmux', 'ssh'].includes(id) && !Object.keys(rest).length && ['POST', '/setup/admin-terminal', { id }],

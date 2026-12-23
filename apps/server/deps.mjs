@@ -106,6 +106,7 @@ export async function agentCli(agent, options = {}) {
 // The newest release of an agent's program on npm (Claude Code and Codex both publish there), kept 30 minutes; null when
 // the registry does not answer. P9_NPM_REGISTRY: the tests' stand-in registry.
 // ponytail: npm's latest, not Claude Code's own release channel; a "stable" install can sit a few versions behind it.
+// Only the Updates popover shows this comparison; the sidebar arrow colors only for a too-old program.
 const latestSeen = new Map();
 export async function latestCli(agent) {
   const pkg = CLI[agent]?.npm, kept = latestSeen.get(pkg);
