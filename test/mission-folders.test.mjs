@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, readFile, symlink, utimes, realpath, access } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, symlink, utimes, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { daemon, http, authenticated, root, remoteDaemon } from './helpers.mjs';
 import { phoneNext } from './phone-c16-helpers.mjs';
@@ -234,10 +234,5 @@ test('folder lists on a phone\'s /next Bento board at 390x844', { timeout: 90000
   assert.equal(await create({ root: 'vault', path: 'outside.md', content: 'x' }), 404, 'outside the quick note folder');
   assert.equal(await create({ root: 'vault', path: 'plans/sub/deeper.md', content: 'x' }), 404, 'a subfolder is outside too');
   assert.equal(await create({ root: 'vault', path: 'plans/big.md', content: 'x'.repeat(70 * 1024) }), 413, 'size cap');
-  // Attach (any bytes) is desktop only: the phone has no control for it.
-  const attach = await page.evaluate(async (csrf) => { const r = await fetch('/mission/notes/attach', { method: 'POST', headers: { 'content-type': 'application/json', 'x-p9-csrf': csrf, 'x-p9-op': crypto.randomUUID() }, body: JSON.stringify({ root: 'vault', path: 'plans/phone.png', data: 'iVBORw0KGgo=' }) });
-    return { status: r.status, body: await r.json().catch(() => ({})) }; }, session.csrf);
-  assert.deepEqual(attach, { status: 403, body: { error: 'desktop-only' } }, 'a phone cannot attach');
-  await assert.rejects(access(path.join(vaultDir, 'plans', 'phone.png')), 'nothing was written');
   console.log('PASS phone: counts 3/3/2/refused, 3 refs + not found, files newest first, one opens read-only');
 });

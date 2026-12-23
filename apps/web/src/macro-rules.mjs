@@ -25,7 +25,7 @@ export const FORM_WHY = { 'args-trigger': ARGS_NO, 'bad-input': 'An input is not
   'too-many-macros': 'This project has 50 macros, the most it keeps.', 'macros-file-invalid': 'This project\'s macros file has entries P9 cannot read, so P9 does not write to it. Fix the file first.',
   'macros-file-changed': 'This project\'s macros file changed on disk while P9 wrote it, so nothing changed. Try again, or Cancel and open the form again to see the file as it is now.',
   'macro-changed': 'This macro changed since the form opened. Cancel and open it again to see the change.', 'unknown-macro': 'This macro is gone from the project.',
-  'desktop-only': 'Macros are added and edited in the desktop app.', 'request-refused': 'P9 refused this macro. Check each field.' };
+  'request-refused': 'P9 refused this macro. Check each field.' };
 
 // Why the form's fields x cannot be saved (null: they can). others: the project's other macros; clash(key): the name of a
 // screen command that key runs, if any (the old screen's registry; none on /next yet).

@@ -691,8 +691,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/mission/folder/file', async (c) => reply(c, await mission.folderRead(c.req.query('id'), c.req.query('path'))));
   api.get('/mission/notes', async (c) => reply(c, await mission.notesList(c.req.query('root'))));
   api.post('/mission/notes/create', async (c) => reply(c, await mission.notesCreate(await json(c))));
-  // Desktop only: attach writes any bytes under any allowed name (an .exe, an .html), and the phone has no form that calls it.
-  api.post('/mission/notes/attach', async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, await mission.notesAttach(await json(c)))));
+  api.post('/mission/notes/attach', async (c) => reply(c, await mission.notesAttach(await json(c))));
   api.post('/scripts/:id/run', async (c) => reply(c, await mission.run(c.req.param('id'), await json(c))));
   api.get('/runs/:id', (c) => reply(c, mission.output(c.req.param('id'), Number(c.req.query('from') ?? 0))));
   api.post('/apps/:id/launch', async (c) => reply(c, await mission.launch('apps', c.req.param('id'), await json(c))));
@@ -847,12 +846,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/projects/:id/files/remove', async (c) => { const body = await json(c);
     return reply(c, body && typeof body === 'object' && Object.keys(body).join() === 'name' ? await chat.projects.removeFile(c.req.param('id'), body.name) : { status: 400, error: 'request-refused' }); });
   // Skills (SECURITY.md § Skills): a project's (:id) and the all-chats ones (/skills). Adding names a path on this
-  // computer, so only the desktop adds; reading SKILL.md, switching and removing are on both listeners like Files.
+  // computer. All of them are on both listeners like Files.
   const skillScope = (c) => (c.req.param('id') === undefined ? null : c.req.param('id'));
-  const desktopAdd = async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, await chat.projects.addSkill(skillScope(c), await json(c))));
   for (const base of ['/projects/:id/skills', '/skills']) {
     api.get(base, async (c) => reply(c, await chat.projects.skills(skillScope(c))));
-    api.post(base, desktopAdd);
+    api.post(base, async (c) => reply(c, await chat.projects.addSkill(skillScope(c), await json(c))));
     api.get(base + '/:name', async (c) => reply(c, await chat.projects.skillText(skillScope(c), c.req.param('name'))));
     api.post(base + '/:name', async (c) => reply(c, await chat.projects.setSkill(skillScope(c), c.req.param('name'), await json(c))));
     api.post(base + '/:name/remove', async (c) => reply(c, await chat.projects.removeSkill(skillScope(c), c.req.param('name'))));
@@ -866,20 +864,19 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Peer help: the user opens a chat to questions from other chats in its project.
   api.post('/chat/:id/askable', async (c) => reply(c, chat.setAskable(c.req.param('id'), await json(c))));
   api.post('/chat/:id/pin', async (c) => reply(c, chat.setPinned(c.req.param('id'), await json(c))));
-  api.post('/chat/:id/repo', async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, await chat.setRepo(c.req.param('id'), await json(c))))); // the chat's git repository folder
+  api.post('/chat/:id/repo', async (c) => reply(c, await chat.setRepo(c.req.param('id'), await json(c)))); // the chat's git repository folder
   api.post('/chat/:id/delete', async (c) => reply(c, await chat.projects.chats.delete(c.req.param('id'), await json(c))));
   api.get('/chat/:id/images/:hash', async (c) => reply(c, await chat.image(c.req.param('id'), c.req.param('hash'))));
   api.get('/chat/:id/shots/:cursor/:n', (c) => reply(c, chat.shot(c.req.param('id'), c.req.param('cursor'), c.req.param('n'))));
-  // U11 Macros: the list on both listeners (the phone runs them); editing a project's macros is the desktop's.
-  const desktop = (c, fn) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : fn());
-  api.post('/projects/:id/github', async (c) => desktop(c, async () => reply(c,
-    await chat.projects.setGithub(c.req.param('id'), await json(c), async (folder) => githubCheckout(folder, await chat.checkedFolder(folder))))));
+  api.post('/projects/:id/github', async (c) => reply(c,
+    await chat.projects.setGithub(c.req.param('id'), await json(c), async (folder) => githubCheckout(folder, await chat.checkedFolder(folder)))));
+  // U11 Macros: listed, saved, removed and run on both listeners.
   api.get('/projects/:id/macros', async (c) => reply(c, await macros.list(c.req.param('id'))));
   // rev: an edit's, the entry as the form opened it; the rest is the macro.
-  api.put('/projects/:id/macros/:mid', async (c) => desktop(c, async () => { const { rev, ...body } = Object(await json(c));
-    return reply(c, await macros.save(c.req.param('id'), c.req.param('mid'), body, rev)); }));
-  api.delete('/projects/:id/macros/:mid', async (c) => desktop(c, async () =>
-    reply(c, await macros.remove(c.req.param('id'), c.req.param('mid'), c.req.query('rev'))))); // rev in the query: a DELETE goes without a body
+  api.put('/projects/:id/macros/:mid', async (c) => { const { rev, ...body } = Object(await json(c));
+    return reply(c, await macros.save(c.req.param('id'), c.req.param('mid'), body, rev)); });
+  api.delete('/projects/:id/macros/:mid', async (c) =>
+    reply(c, await macros.remove(c.req.param('id'), c.req.param('mid'), c.req.query('rev')))); // rev in the query: a DELETE goes without a body
   // trigger: the phone's runs are 'phone' whatever the body says; the desktop sends click or key.
   api.post('/chat/:id/macros/:mid/run', async (c) => {
     const body = await json(c).catch(() => ({}));
@@ -905,18 +902,17 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/asks/setting', async (c) => asked(c, mcp.ownerAsks?.setOn((await json(c).catch(() => null))?.on)));
   api.post('/asks/:id/answer', async (c) => asked(c, await mcp.ownerAsks?.answer(c.req.param('id'), await json(c).catch(() => null))));
   api.post('/asks/:id/withdraw', (c) => asked(c, mcp.ownerAsks?.withdraw(c.req.param('id'), 'user')));
-  // Git actions (SECURITY.md § Git actions): the chat folder's status and the card's commit; desktop-only (no MCP
-  // tool or phone reaches it). The linked repo's PRs, issues and a PR's Merge are GitHub's, not the folder's: the phone
-  // reads and merges them too.
-  api.get('/chat/:id/git', async (c) => desktop(c, async () => reply(c, await git.status(c.req.param('id'), c.req.query('folder')))));
-  api.get('/chat/:id/git/worktrees', async (c) => desktop(c, async () => reply(c, await git.worktrees(c.req.param('id')))));
+  // Git actions (SECURITY.md § Git actions): the chat folder's status, the card's commit, push and the
+  // rest, and the linked repo's PRs and issues; the desktop and a signed-in phone, no MCP tool.
+  api.get('/chat/:id/git', async (c) => reply(c, await git.status(c.req.param('id'), c.req.query('folder'))));
+  api.get('/chat/:id/git/worktrees', async (c) => reply(c, await git.worktrees(c.req.param('id'))));
   api.post('/chat/:id/github/:number/merge', async (c) => reply(c,
     await git.mergeReference(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
   api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'))));
   api.get('/chat/:id/github/:number', async (c) => reply(c,
     await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1')));
-  api.get('/chat/:id/git/pr', async (c) => desktop(c, async () => reply(c, await git.pr(c.req.param('id')))));
-  api.post('/chat/:id/git', async (c) => desktop(c, async () => reply(c, await git.act(c.req.param('id'), await json(c).catch(() => null)))));
+  api.get('/chat/:id/git/pr', async (c) => reply(c, await git.pr(c.req.param('id'))));
+  api.post('/chat/:id/git', async (c) => reply(c, await git.act(c.req.param('id'), await json(c).catch(() => null))));
   // Output (the card): a P9 terminal attached to the running run's own session (SECURITY.md § Macros). exec: the terminal
   // ends when the run's session does or the person detaches, so one per press does not pile up.
   api.post('/chat/:id/macros/:mid/output', async (c) => { const r = macros.output(c.req.param('id'), c.req.param('mid'), (await json(c).catch(() => null))?.run);

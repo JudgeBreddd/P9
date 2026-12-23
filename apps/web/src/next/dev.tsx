@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils"
 import { copy, dragBar as drag } from "../helpers.mjs"
 import { SIDE_GAP, SIDE_MIN } from "../side.mjs"
 import { reachedOver, shown, underDialog } from "./over-view"
-import { phoneRequest } from "./phone-chat.mjs"
+import { openTab, phoneRequest } from "./phone-chat.mjs"
 
 // What the editor page shows: open tabs, its file list's width (0 hidden) and the rest beside it (the icon strip).
 type Shows = { tabs: number; list: number; rest: number } | null
@@ -262,7 +262,7 @@ export function TerminalDrawer({ onHide, target, float, onFloat }: { onHide?: ()
       const ask = phone ? (a: string) => a === "list" ? phoneRequest("GET", "/terminals") : phoneRequest("POST", "/terminals", {}) : p9().terminal
       t = (createTerminal as unknown as (o: Record<string, unknown>) => any)({ screen: screen.current, connect: phone ? phoneSocket : desktopSocket(p9()),
         state: (text: string, on: boolean) => setState({ text, on }),
-        open: phone ? (url: string) => { Object.assign(document.createElement("a"), { href: url, target: "_blank", rel: "noopener" }).click() } : (url: string) => p9().openLink(url).catch(() => {}) })
+        open: phone ? openTab : (url: string) => p9().openLink(url).catch(() => {}) })
       ro.observe(screen.current)
       // A phone: a tap brings the keyboard up; a press and hold or a double tap opens the copy sheet.
       if (phone) touchScreen(screen.current, { tap: () => t.focus(), copy: () => setCopyText(t.text()) })
