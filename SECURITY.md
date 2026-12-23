@@ -367,6 +367,9 @@ enrollment mutation; a missing or different Origin is 403.
   only `Authorization: Bearer` with a link token (after approval) and refuse any request carrying `Origin`. Linking
   makes the machines one trust zone: code running as you on one can get a session on the other. Unlink on either side
   ends the link both ways and closes that peer's desktop sessions at once.
+- **Naming a machine to link.** For a bare name in the link form, the daemon runs `tailscale status --peers=false --json`
+  (read only, 3 s cap, the same trimmed environment as its other starts) and keeps only the tailnet's DNS suffix. The
+  route is on the desktop socket only. The result is still an https address, shown before linking.
 - **One passkey for a tailnet.** On a `*.ts.net` origin (outside `*.c.ts.net`), a new passkey's RP ID is the tailnet
   name (a registrable domain: `ts.net` is a public suffix), so it verifies on every machine of that tailnet; logins also
   accept the old per-host RP ID for devices enrolled before the change. Other origins keep the exact host.

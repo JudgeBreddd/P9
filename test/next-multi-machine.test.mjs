@@ -3,12 +3,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { http, authenticated } from './helpers.mjs';
 import { openDist } from './next-live-shared.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { createLiveStore } from '../apps/web/src/next/live-store.mjs';
 import { createFakeStore } from '../apps/web/src/next/fake-store.mjs';
-import { createMachineCatalog, MACHINES_STORAGE_KEY, normalizeAddress, setActiveCatalog, subscribeCatalog } from '../apps/web/src/next/machines.mjs';
+import { createMachineCatalog, MACHINES_STORAGE_KEY, normalizeAddress, expandAddress, setActiveCatalog, subscribeCatalog } from '../apps/web/src/next/machines.mjs';
 import { createMultiStore } from '../apps/web/src/next/multi-store.mjs';
 import { phoneRequest } from '../apps/web/src/next/phone-chat.mjs';
 import { start as startAgentDaemon, agent as startAgent, call as daemonCall } from './delegate-helpers.mjs';
@@ -386,6 +389,152 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   } finally {
     tA.close();
     tB.close();
+    await page.close().catch(() => {});
+  }
+});
+
+test('expandAddress: a bare MagicDNS name or a scheme-less ts.net name becomes an https address; nothing else gets looser', () => {
+  const at = (raw) => expandAddress(raw, 'tail1234.ts.net');
+  assert.equal(at('my-server'), 'https://my-server.tail1234.ts.net');
+  assert.equal(at('  My-Server '), 'https://my-server.tail1234.ts.net');
+  assert.equal(at('other.tail9999.ts.net'), 'https://other.tail9999.ts.net');
+  assert.equal(expandAddress('my-server.tail1234.ts.net./', null), 'https://my-server.tail1234.ts.net');
+  assert.equal(expandAddress('my-server', null), null, 'no suffix, no guess');
+  // Full addresses pass as before, with or without a suffix.
+  for (const full of ['https://alpha.example/', 'http://127.0.0.1:4321', 'http://evil.example', 'https://a.example/path']) {
+    assert.equal(at(full), normalizeAddress(full), full);
+    assert.equal(expandAddress(full, null), normalizeAddress(full), full);
+  }
+  for (const bad of ['', 'evil.example', 'my-server:8787', 'my-server/path', 'my_server', '-server', 'me@my-server', 'me@a.tail1234.ts.net', 'a.tail1234.ts.net/path', 'a.ts.net.evil.example', 'http:my-server']) {
+    assert.equal(at(bad), null, bad);
+  }
+  // A suffix that is not a ts.net or DNS name never reaches the address.
+  for (const suffix of ['evil.example/path', 'a b', 'x@evil.example', '']) assert.equal(expandAddress('my-server', suffix), null, suffix);
+});
+
+// A stand-in `tailscale` first on the daemon's PATH: its body is rewritten between asks; each call's arguments are logged.
+async function fakeTailscale(t) {
+  const bin = await mkdtemp(path.join(os.tmpdir(), 'p9-test-tailscale-'));
+  const log = path.join(bin, 'args');
+  const answer = (body) => writeFile(path.join(bin, 'tailscale'), `#!/bin/sh\necho "$@" >> '${log}'\n${body}\n`, { mode: 0o755 });
+  const json = (value) => answer(`cat <<'JSON'\n${JSON.stringify(value)}\nJSON`);
+  await json({ MagicDNSSuffix: 'tail1234.ts.net' });
+  const daemon = await startAgentDaemon(t, { PATH: bin + path.delimiter + process.env.PATH });
+  return { daemon, answer, json, calls: async () => (await readFile(log, 'utf8').catch(() => '')).trim().split('\n') };
+}
+
+test('the daemon reads the tailnet suffix from the local tailscale, read only, and says null when it cannot', { timeout: 60000, skip: process.platform === 'win32' }, async (t) => {
+  const { daemon, answer, json, calls } = await fakeTailscale(t);
+  const suffix = async () => (await daemonCall(daemon, '/machines/tailnet')).body;
+  assert.deepEqual(await suffix(), { suffix: 'tail1234.ts.net' });
+  assert.deepEqual(await calls(), ['status --peers=false --json']);
+  await json({ Self: { DNSName: 'my-server.tail5678.ts.net.' } });
+  assert.deepEqual(await suffix(), { suffix: 'tail5678.ts.net' }, 'from this machine\'s own DNS name');
+  await json({ MagicDNSSuffix: 'evil.example/path' });
+  assert.deepEqual(await suffix(), { suffix: null });
+  await answer('echo not json');
+  assert.deepEqual(await suffix(), { suffix: null });
+  await answer('exit 1');
+  assert.deepEqual(await suffix(), { suffix: null });
+  await answer('exec sleep 30');
+  const began = Date.now();
+  assert.deepEqual(await suffix(), { suffix: null });
+  assert.ok(Date.now() - began < 10000, 'the call has a time cap');
+  // No tailscale at all.
+  await answer('exit 127');
+  assert.deepEqual(await suffix(), { suffix: null });
+  const routes = chatRoutes(['claude']);
+  assert.deepEqual(routes.machineLink({ tailnet: true }), ['GET', '/machines/tailnet']);
+  assert.equal(routes.machineLink({ tailnet: true, origin: 'https://my-server.tail1234.ts.net' }), false);
+});
+
+test('/next UI: Your machines expands a bare name, says so before linking, and its help button opens the guide', { timeout: 120000, skip: process.platform === 'win32' }, async (t) => {
+  const { daemon, answer, json } = await fakeTailscale(t);
+  const desk = socketTransport(daemon);
+  await desk('machine', { name: 'Home Server', kind: 'server' });
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    const errors = [], linked = [], docs = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.exposeFunction('__p9Docs', (section) => { docs.push(section); });
+    // The link request itself stops here: no test reaches out to a tailnet.
+    await page.exposeFunction('__p9Primary', (action, payload) => {
+      if (action === 'machineLink' && payload.origin) { linked.push(payload.origin); return { status: 502, body: { error: 'unreachable' } }; }
+      return desk(action, payload);
+    });
+    await page.addInitScript(() => {
+      window.p9 = {
+        version: '0.2.0',
+        getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, bento: true }, pet: {}, name: '' }),
+        setSettings: async (s) => s,
+        server: async () => ({ host: null, connected: false, hosts: [], remotes: [], self: 'home-server', names: {} }),
+        remotes: async () => ({ remotes: [], names: {} }),
+        mission: async () => ({ status: 200, body: { queue: [] } }),
+        openDocs: (section) => window.__p9Docs(section),
+        chat: (action, payload) => window.__p9Primary(action, payload),
+      };
+    });
+    const section = page.locator('[data-slot="settings-machines"]');
+    const input = section.getByRole('textbox', { name: 'Machine address to link' });
+    const preview = section.locator('[data-slot="machine-link-preview"]');
+    const open = async () => {
+      await page.locator('[data-slot="sidebar-footer-settings"]').click();
+      await page.getByRole('button', { name: 'Remote Connect' }).click();
+      await section.waitFor({ timeout: 20000 });
+      await input.scrollIntoViewIfNeeded();
+    };
+    const shots = async (name) => {
+      for (const dark of [false, true]) {
+        await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+        await page.waitForTimeout(500);
+        if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
+      }
+    };
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await open();
+
+    const help = section.getByRole('button', { name: 'How to link a machine' });
+    await help.hover();
+    await page.locator('[data-slot="tooltip-content"]', { hasText: 'How to link a machine' }).waitFor();
+    await shots('o546-help');
+    await help.click();
+    await page.waitForTimeout(200);
+    assert.deepEqual(docs, ['your-machines']);
+
+    await input.fill('my-server');
+    await preview.getByText('https://my-server.tail1234.ts.net').waitFor();
+    await shots('o546-preview');
+    await input.fill('https://other.tail1234.ts.net');
+    await preview.waitFor({ state: 'detached' });
+    await input.fill('my-server');
+    await input.press('Enter');
+    await section.getByRole('alert').filter({ hasText: 'Could not reach https://my-server.tail1234.ts.net' }).waitFor();
+    assert.deepEqual(linked, ['https://my-server.tail1234.ts.net']);
+
+    // No tailscale to ask: the name is not guessed, and nothing is sent.
+    await answer('exit 1');
+    await page.reload();
+    await open();
+    await input.fill('my-server');
+    await input.press('Enter');
+    await section.getByRole('alert').filter({ hasText: 'full https address, for example https://my-server.tail1234.ts.net' }).waitFor();
+    assert.equal(await preview.count(), 0);
+    assert.equal(linked.length, 1, 'no link request without an address');
+    await shots('o546-no-tailnet');
+
+    // The name can be read only now, on the press itself: the address is shown first, and the next press links.
+    await json({ MagicDNSSuffix: 'tail1234.ts.net' });
+    await input.press('Enter');
+    await preview.getByText('https://my-server.tail1234.ts.net').waitFor();
+    assert.equal(linked.length, 1, 'an address not yet shown is not sent');
+    await input.press('Enter');
+    await section.getByRole('alert').filter({ hasText: 'Could not reach https://my-server.tail1234.ts.net' }).waitFor();
+    assert.equal(linked.length, 2);
+
+    assert.deepEqual(errors, []);
+  } finally {
+    desk.close();
     await page.close().catch(() => {});
   }
 });

@@ -304,6 +304,11 @@ test('a phone\'s Settings shows only General, with what a phone can use (Who may
   assert.equal(await docs.getAttribute('href'), 'https://github.com/JudgeBreddd/P9/blob/main/docs/guide.md');
   assert.equal(await docs.getAttribute('target'), '_blank');
   assert.equal(await win.getByRole('button', { name: 'Back to the old screen' }).count(), 0);
+  // Your machines links to its part of the guide the same way.
+  const linking = win.getByRole('link', { name: 'How to link a machine' });
+  await linking.waitFor();
+  assert.equal(await linking.getAttribute('href'), 'https://github.com/JudgeBreddd/P9/blob/main/docs/guide.md#your-machines');
+  assert.equal(await linking.getAttribute('target'), '_blank');
   // The section has the window's width, not half of it beside a page list.
   assert.ok((await win.locator('section[aria-label="General"]').boundingBox()).width >= 280, 'General has the width');
   await shot(page, 'phone-next-settings');

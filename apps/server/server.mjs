@@ -55,6 +55,7 @@ import { linkPreviews } from './link-preview.mjs';
 import { webLink } from '../../packages/protocol/web-link.mjs';
 import { createMachine } from './machine.mjs';
 import { createMachineLinks } from './machine-links.mjs';
+import { tailnetSuffix } from './tailnet.mjs';
 
 // RS1: a restart is done when /health names a different boot, not when the old process is gone.
 const boot = { pid: process.pid, started: Date.now() };
@@ -986,6 +987,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   }
   // Linked machines: desktop-only control routes over the local Unix socket.
   app.get('/machines/links', (c) => c.json(links.list()));
+  app.get('/machines/tailnet', async (c) => c.json({ suffix: await tailnetSuffix() }));
   app.post('/machines/links/request', async (c) => reply(c, await links.startRequest((await json(c))?.origin)));
   app.post('/machines/links/complete', async (c) => reply(c, await links.finishRequest((await json(c))?.requestId)));
   app.post('/machines/links/requests/:id/approve', (c) => reply(c, links.approveRequest(c.req.param('id'))));
