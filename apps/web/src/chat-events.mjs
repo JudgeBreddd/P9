@@ -201,6 +201,9 @@ export function applyEvent(s, ev, into, on = {}) {
       // the row's own tool_call (a repeat after a compaction too, whose updates Show earlier carries up) or Show earlier.
       // ponytail: kept while the chat is open, as a row's ups are; a call that never loads keeps its updates in memory.
       else if (d.sessionUpdate === 'tool_call_update') { const tool = d.toolCallId != null ? toolsOf(s.events).get(d.toolCallId) : undefined; if (tool) { toolUpdate(tool, d); upKept(tool.ups ??= [], d); } else if (d.toolCallId != null && rowTakes(d)) { const l = s.loose ??= new Map(); if (!l.has(d.toolCallId)) l.set(d.toolCallId, []); upKept(l.get(d.toolCallId), d); } }
+      // The daemon's copies of the local pictures this turn's visuals name, by their src (chat.mjs visualImages).
+      else if (d.sessionUpdate === 'p9_visual_images' && Array.isArray(d.content)) { const pics = {}; for (const b of d.content) { const src = typeof b?.src === 'string' && imgSrc(b); if (src) pics[b.src] = src; }
+        for (let i = s.events.length - 1; i >= 0 && s.events[i].t !== 'user'; i--) if (s.events[i].t === 'agent') s.events[i].pics = { ...s.events[i].pics, ...pics }; }
       else if (d.sessionUpdate === 'available_commands_update' && Array.isArray(d.availableCommands)) { s.commands = d.availableCommands.slice(0, 1000).map(c => ({ name: String(c?.name ?? ''), desc: String(c?.description ?? '') })).filter(c => c.name); on.commands?.(s.agent, s.commands); }
       // The agent's own title only on a chat the user never named, nor on a sprint chat's role name (the list's named, sprintFields),
       // nor on the front chat, which keeps its name (the daemon keeps it too, chat.mjs session_info_update).

@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
@@ -542,4 +542,23 @@ d3.select('#c').append('svg').attr('width', 300).attr('height', 120).selectAll('
   await page.waitForTimeout(3000);
   assert.equal(await reports(), 2, 'one report, not one per draw');
   assert.deepEqual(errors.filter((e) => e !== 'again' && e !== 'boom'), [], 'only the two broken visuals\' own errors, which their frames report');
+});
+test('/next desktop: a visual shows a local picture from the chat\'s folder, copied at the turn\'s end, and nothing from outside it', { timeout: 120000 }, async (t) => {
+  const { page, shot, turn, extra: ws } = await open(t, [], async (instance) => instance.workspace);
+  const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const inside = path.join(ws, 'proj', 'pic.png'), outside = path.join(ws, 'out.png');
+  await writeFile(inside, png); await writeFile(outside, png);
+  await turn(`Here:\n\n${F}html artifact Photo\n<img id="in" src="${inside}" style="width:120px;height:80px"> <img id="out" src="${outside}" style="width:120px;height:80px">\n${F}\n`, 'echo:Here');
+  // The copy is made at the turn's end: the file can go and the picture stays.
+  await rename(inside, inside + '.moved');
+  const frame = page.locator('[data-slot="visual"]').filter({ hasText: 'Photo' }).frameLocator('iframe');
+  await frame.locator('#in').waitFor({ timeout: 20000 });
+  for (const end = Date.now() + 15000; !await frame.locator('#in').evaluate((i) => i.complete && i.naturalWidth > 0); await page.waitForTimeout(200)) assert.ok(Date.now() < end, 'the chat folder\'s picture drew from its copy');
+  assert.match(await frame.locator('#in').getAttribute('src'), /^data:image\/png;base64,/);
+  assert.equal(await frame.locator('#out').getAttribute('src'), outside, 'a picture outside the chat\'s folders is not read');
+  assert.equal(await frame.locator('#out').evaluate((i) => i.naturalWidth), 0);
+  await page.locator('[data-slot="visual"]').filter({ hasText: 'Photo' }).evaluate((v) => v.scrollIntoView({ block: 'center' }));
+  await shot('next-visual-picture');
+  assert.deepEqual(errors, []);
 });
