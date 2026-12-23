@@ -451,7 +451,7 @@ test('stopped chats: a lead wakes its own worker with no question; now stops tha
   const made = await a.tool('open_chat', { text: 'mcp', title: 'Kid' }); assert.ok(made.chat, JSON.stringify(made));
   const K = made.chat, kid = await connect(t, instance, K);
   await settled(instance, K);
-  assert.equal((await kid.tool('send_chat', { chat: A, text: 'x', when: 'now' })).error, 'chat-not-found');
+  assert.equal((await kid.tool('send_chat', { chat: A, text: 'x', when: 'now' })).error, 'request-refused');
   await link();
   const refused = await a.tool('send_chat', { chat: B, text: 'x', when: 'now' });
   assert.equal(refused.error, 'request-refused', JSON.stringify(refused));
@@ -486,6 +486,23 @@ test('stopped chats: the front chat wakes them on its own while Settings lets it
   const p = await agent(t, instance, { front: true, project, title: 'Front' });
   await settled(instance, p.conversation);
   assert.equal((await call(instance, '/front')).body.wake, true, 'on from the start');
+  assert.equal((await p.tool('send_chat', { chat: B, text: 'hello' })).sent, 'started a turn');
+  await settled(instance, B); await stop(instance, B);
+  // Its back lane acts as the front chat, here too: under the same switch, and its question is on the front chat.
+  let at = await now(instance);
+  const made = await p.tool('open_chat', { text: 'hello', title: 'Kid' }); assert.ok(made.chat, JSON.stringify(made));
+  const row = await until(instance, (e) => e.conversation === p.conversation && e.type === 'lane', at), lane = row.hit.data.lane;
+  at = await now(instance);
+  await say(instance, lane, 'mcp');
+  const l = await connect(t, instance, lane, at);
+  assert.equal((await l.tool('send_chat', { chat: B, text: 'from the lane' })).sent, 'started a turn');
+  await settled(instance, B); await stop(instance, B);
+  assert.equal((await call(instance, '/front/setting', 'POST', { wake: false })).body.wake, false);
+  assert.match((await l.tool('send_chat', { chat: B, text: 'from the lane' })).sent, /^not yet/);
+  const [ask] = await asks(instance);
+  assert.equal(ask.chat, p.conversation, JSON.stringify(ask));
+  await press(instance, ask, 'Leave it stopped');
+  assert.equal((await call(instance, '/front/setting', 'POST', { wake: true })).body.wake, true);
   assert.equal((await p.tool('send_chat', { chat: B, text: 'hello' })).sent, 'started a turn');
   await settled(instance, B); await stop(instance, B);
   assert.equal((await call(instance, '/front/setting', 'POST', { wake: 'no' })).status, 400);
