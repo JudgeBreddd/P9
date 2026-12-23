@@ -2,7 +2,7 @@
 // pause, never overwritten silently, a failed save kept on screen. Then the box in the built page over a stand-in bridge.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createNote, NOTE_LIMIT } from '../apps/web/src/next/quick-note-state.mjs';
+import { createNote, noteFor, settleNote, NOTE_LIMIT } from '../apps/web/src/next/quick-note-state.mjs';
 import { bridge, openDist, waitFor } from './next-live-shared.mjs';
 
 // The daemon's side: one note with a revision. down: 'lost' saves but never answers, 'off' does nothing.
@@ -75,6 +75,25 @@ test('a failed save keeps the text and says so; Retry saves it; a lost answer is
   at.down = 'lost'; note.type('a slip'); await pause();
   at.down = null; note.type('saved, unheard, and more'); await pause();
   assert.equal(at.text, 'saved, unheard, and more');
+});
+
+test('before a chat is replaced, what was typed is saved first; a save that failed or a choice still open says no', async () => {
+  const at = server(), note = noteFor('a', at.call);
+  await note.read();
+  assert.equal(await settleNote('never-opened'), true);
+  let go; at.hold = new Promise((r) => { go = r; });
+  note.type('milk');
+  const first = note.save();
+  note.type('milk, eggs'); // typed while the first save is out
+  const settled = settleNote('a');
+  at.hold = null; go();
+  assert.equal(await settled, true);
+  assert.equal(at.text, 'milk, eggs', 'settled waits for the save in flight and the one after it');
+  await first;
+  at.down = 'off'; note.type('tea');
+  assert.equal(await settleNote('a'), false, 'a failed save');
+  at.down = null; at.text = 'theirs'; at.rev++;
+  assert.equal(await settleNote('a'), false, 'a choice still open');
 });
 
 test('a first read that fails is asked again, and Clear can be undone', async () => {

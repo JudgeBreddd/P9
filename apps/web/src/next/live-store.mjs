@@ -885,8 +885,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (!id) return end(chatFailed('create', r?.body, 0) ?? 'The chat could not be replaced.');
     if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project, folder, created: Date.now(), profile: profile && { ...profile, model } }), loaded: true });
     // The quick note goes along. The delete takes the old chat's, so it is copied first, and a failed copy keeps the old
-    // chat (404: a daemon with no quick notes).
-    const n = await call('quickNote', { id: old });
+    // chat (404: a daemon with no quick notes). So does typing that never reached the machine (a failed save, an open choice).
+    const n = (await (await import('./quick-note-state.mjs')).settleNote(old)) && await call('quickNote', { id: old });
     if (n?.status !== 404 && !(n?.status === 200 && (!n.body?.text || (await call('quickNote', { id, text: n.body.text, rev: 0 }))?.status === 200))) { call('deleteChat', { id, empty: true }); chats.delete(id); return end('The chat could not be replaced.'); }
     const d = await call('deleteChat', { id: old, empty: true });
     // Refused (a message got there first, a move, or the agent would not stop): the old one is still there, so the new goes.

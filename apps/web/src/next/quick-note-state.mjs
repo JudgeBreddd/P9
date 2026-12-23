@@ -6,11 +6,30 @@ export const NOTE_LIMIT = 20000;
 export function createNote(call, delay = 1000) {
   const listeners = new Set();
   // lost: text sent with no answer back. It may be saved, so finding it there is this screen's own save, not a conflict.
-  let timer = null, saving = false, reread = false, lost = null;
+  let timer = null, saving = false, going = null, reread = false, lost = null;
   let s = { text: '', saved: '', rev: null, conflict: null, error: null, cleared: null };
   const set = patch => { s = { ...s, ...patch }; for (const fn of listeners) fn(); };
   const both = () => [s.text, s.conflict?.text].filter(Boolean).join('\n\n');
   const ask = async (args) => { try { return await call(args); } catch { return {}; } }; // no answer
+  // One save at a time; who asks during one waits for it (it saves what was typed meanwhile before it ends).
+  const send = async () => {
+    if (s.conflict || s.rev === null) return;
+    if (s.text === s.saved && lost === null) { if (s.error) set({ error: null }); return; }
+    saving = true;
+    const text = s.text; set({ error: null });
+    const r = await ask({ text, rev: s.rev });
+    saving = false;
+    let again = false;
+    if (r?.status === 200) { lost = null; set({ saved: text, rev: r.body.rev }); again = true; }
+    else if (r?.status === 409 && r.body?.error === 'note-changed') {
+      if (r.body.text === lost) { set({ saved: lost, rev: r.body.rev }); again = true; }
+      else set({ conflict: { text: r.body.text, rev: r.body.rev } });
+      lost = null;
+    } else if (r?.body?.error === 'moving' || r?.body?.error === 'moved') set({ error: 'moved' });
+    else { lost = text; set({ error: 'save' }); }
+    if (reread) { reread = false; await note.read(); }
+    if (again && s.text !== s.saved) await note.save();
+  };
   const note = {
     get: () => s,
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
@@ -29,25 +48,7 @@ export function createNote(call, delay = 1000) {
       set({ text, cleared: null });
       clearTimeout(timer); timer = setTimeout(note.save, delay);
     },
-    async save() {
-      clearTimeout(timer);
-      if (saving || s.conflict || s.rev === null) return;
-      if (s.text === s.saved && lost === null) { if (s.error) set({ error: null }); return; }
-      saving = true;
-      const text = s.text; set({ error: null });
-      const r = await ask({ text, rev: s.rev });
-      saving = false;
-      let again = false;
-      if (r?.status === 200) { lost = null; set({ saved: text, rev: r.body.rev }); again = true; }
-      else if (r?.status === 409 && r.body?.error === 'note-changed') {
-        if (r.body.text === lost) { set({ saved: lost, rev: r.body.rev }); again = true; }
-        else set({ conflict: { text: r.body.text, rev: r.body.rev } });
-        lost = null;
-      } else if (r?.body?.error === 'moving' || r?.body?.error === 'moved') set({ error: 'moved' });
-      else { lost = text; set({ error: 'save' }); }
-      if (reread) { reread = false; await note.read(); }
-      if (again && s.text !== s.saved) await note.save();
-    },
+    save() { clearTimeout(timer); return saving ? going : (going = send()); },
     retry() { if (s.rev !== null) return note.save(); set({ error: null }); return note.read(); },
     clear() { const was = s.text; note.type(''); set({ cleared: was }); return note.save(); },
     undo() { if (s.cleared === null) return; note.type(s.cleared); return note.save(); },
@@ -70,4 +71,13 @@ export function noteFor(chatId, call) {
   let note = notes.get(chatId);
   if (!note) notes.set(chatId, note = createNote(call));
   return note;
+}
+
+// Before a chat is replaced: saves what was typed, and is false while some of it has not reached the chat's machine.
+export async function settleNote(chatId) {
+  const note = notes.get(chatId);
+  if (!note) return true;
+  await note.save();
+  const s = note.get();
+  return s.text === s.saved;
 }
