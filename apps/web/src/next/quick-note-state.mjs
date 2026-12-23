@@ -1,0 +1,73 @@
+// One chat's quick note on this screen: what the box holds, what the chat's machine has saved, and the choice when two
+// devices typed at once. The box is quick-note.tsx; both load only once the note is on or its menu row is drawn.
+export const NOTE_LIMIT = 20000;
+
+// call(args): the daemon's answer for this chat's note, { status, body }. {} reads; { text, rev } saves.
+export function createNote(call, delay = 1000) {
+  const listeners = new Set();
+  // lost: text sent with no answer back. It may be saved, so finding it there is this screen's own save, not a conflict.
+  let timer = null, saving = false, reread = false, lost = null;
+  let s = { text: '', saved: '', rev: null, conflict: null, error: null, cleared: null };
+  const set = patch => { s = { ...s, ...patch }; for (const fn of listeners) fn(); };
+  const both = () => [s.text, s.conflict?.text].filter(Boolean).join('\n\n');
+  const ask = async (args) => { try { return await call(args); } catch { return {}; } }; // no answer
+  const note = {
+    get: () => s,
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    async read() {
+      if (saving) { reread = true; return; }
+      const r = await ask({});
+      if (saving) { reread = true; return; }
+      if (r?.status !== 200) { if (s.rev === null) set({ error: 'read' }); return; }
+      const { text, rev } = r.body;
+      if (s.rev !== null && rev < s.rev) return; // an older answer
+      if (s.text === s.saved && lost === null || s.rev === null) set({ text, saved: text, rev, conflict: null, error: null, cleared: text === s.text ? s.cleared : null });
+      else if (text === s.text || text === lost) { lost = null; set({ saved: text, rev, conflict: null, error: null }); if (s.text !== text) await note.save(); }
+      else if (rev !== s.rev) { lost = null; set({ conflict: { text, rev }, error: null }); }
+    },
+    type(text) {
+      set({ text, cleared: null });
+      clearTimeout(timer); timer = setTimeout(note.save, delay);
+    },
+    async save() {
+      clearTimeout(timer);
+      if (saving || s.conflict || s.rev === null) return;
+      if (s.text === s.saved && lost === null) { if (s.error) set({ error: null }); return; }
+      saving = true;
+      const text = s.text; set({ error: null });
+      const r = await ask({ text, rev: s.rev });
+      saving = false;
+      let again = false;
+      if (r?.status === 200) { lost = null; set({ saved: text, rev: r.body.rev }); again = true; }
+      else if (r?.status === 409 && r.body?.error === 'note-changed') {
+        if (r.body.text === lost) { set({ saved: lost, rev: r.body.rev }); again = true; }
+        else set({ conflict: { text: r.body.text, rev: r.body.rev } });
+        lost = null;
+      } else if (r?.body?.error === 'moving' || r?.body?.error === 'moved') set({ error: 'moved' });
+      else { lost = text; set({ error: 'save' }); }
+      if (reread) { reread = false; await note.read(); }
+      if (again && s.text !== s.saved) await note.save();
+    },
+    retry() { if (s.rev !== null) return note.save(); set({ error: null }); return note.read(); },
+    clear() { const was = s.text; note.type(''); set({ cleared: was }); return note.save(); },
+    undo() { if (s.cleared === null) return; note.type(s.cleared); return note.save(); },
+    // The other device's text, mine over it, or one after the other.
+    canKeepBoth: () => both().length <= NOTE_LIMIT,
+    keep(which) {
+      const c = s.conflict; if (!c) return;
+      if (which === 'theirs') return set({ text: c.text, saved: c.text, rev: c.rev, conflict: null, error: null });
+      if (which === 'both' && !note.canKeepBoth()) return;
+      set({ text: which === 'both' ? both() : s.text, saved: c.text, rev: c.rev, conflict: null });
+      return note.save();
+    },
+  };
+  return note;
+}
+
+// One per chat for the window: text typed and not saved yet survives a chat switch and the note turned off and on.
+const notes = new Map();
+export function noteFor(chatId, call) {
+  let note = notes.get(chatId);
+  if (!note) notes.set(chatId, note = createNote(call));
+  return note;
+}

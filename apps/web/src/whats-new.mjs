@@ -11,5 +11,6 @@ export const WHATS_NEW = {
     "The usage ping is now on by default (a random ID, the version, the system). Untick it here to keep it off.",
     "An Ask you have not answered shows what the agent went with: keep it, or pick another.",
     "Back lane turns are now one line above the newest reply, not a row each; open it to see the last 10.",
+    "Quick note: a note per chat in the Workspace card, on every device. Right-click the card to turn it on.",
   ],
 };
