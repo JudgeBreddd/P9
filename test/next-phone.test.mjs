@@ -214,8 +214,6 @@ test('a phone\'s /next hides what only the desktop can do, and its message box k
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
   const { device, session } = await signedIn(t, server, 'next-hide');
   const { page } = device;
-  const asked = [];
-  page.on('request', (r) => asked.push(new URL(r.url()).pathname));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(server.origin + '/next/');
   await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
@@ -241,14 +239,41 @@ test('a phone\'s /next hides what only the desktop can do, and its message box k
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('[data-slot="macro-card"]').getByRole('button', { name: 'New', exact: true }).count(), 0);
   await page.keyboard.press('Escape'); // the card's drawer, after its checklist
-  // A chat's menu: no Pin and no Open to questions (the daemon answers a phone desktop-only).
-  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
-  await page.getByRole('button', { name: /^More for /, includeHidden: false }).first().click({ force: true });
-  await page.getByRole('menuitem', { name: /Rename/ }).waitFor();
-  assert.equal(await page.getByRole('menuitem', { name: /^(Pin|Unpin)$/ }).count(), 0);
-  assert.equal(await page.getByRole('menuitem', { name: /to questions/ }).count(), 0);
-  await shot(page, 'phone-next-menu');
-  assert.ok(!asked.some((p) => /\/(askable|pin)$/.test(p)), asked.join(' '));
+  const sidebar = page.getByRole('button', { name: 'Open threads sidebar', exact: true });
+  await sidebar.click();
+  const more = page.getByRole('button', { name: /^More for / }).first();
+  const item = (name) => page.getByRole('menuitem', { name, exact: true });
+  const openMenu = async () => {
+    await more.click({ force: true });
+    await item('Rename…').waitFor();
+  };
+  await openMenu();
+  await item('Pin').waitFor({ timeout: 5000 });
+  await item('Open to questions').waitFor({ timeout: 5000 });
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    await shot(page, 'phone-next-menu-' + colorScheme);
+  }
+
+  const id = created.body.conversation;
+  const conversation = async () => (await server.desk('/chat')).body.conversations.find((chat) => chat.id === id);
+  const toggle = async (name, route, field, on, confirmation) => {
+    const result = page.waitForResponse((r) => r.url() === server.origin + '/chat/' + id + '/' + route && r.request().method() === 'POST');
+    await item(name).click();
+    assert.equal((await result).status(), 200);
+    assert.equal(Boolean((await conversation())[field]), on);
+    await item(name).waitFor({ state: 'hidden' });
+    if (confirmation) {
+      await page.locator('[data-slot="row-note"]').getByText(confirmation).waitFor();
+      await sidebar.click();
+    }
+    await openMenu();
+  };
+  await toggle('Pin', 'pin', 'pinned', true);
+  await toggle('Unpin', 'pin', 'pinned', false);
+  await toggle('Open to questions', 'askable', 'askable', true, /is open to questions/);
+  await toggle('Close to questions', 'askable', 'askable', false, /no longer takes questions/);
+  await item('Open to questions').waitFor();
 });
 
 test('a phone\'s Settings shows only General, with what a phone can use (Who may start workers, no Pets), and asks the daemon nothing it refuses', { timeout: 120000 }, async (t) => {
