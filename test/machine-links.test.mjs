@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { chromium } from '@playwright/test';
 import { tailnetRpId, parsePeerOrigin } from '../packages/protocol/machine.mjs';
 import { createAuth, SESSION_MAX_MS, PASS_MS } from '../apps/server/auth.mjs';
+import { createMachineLinks } from '../apps/server/machine-links.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { daemon, http, authenticated, passkeyDevice, enrollDevice, remoteSession, fixture, ledgerPath } from './helpers.mjs';
 
@@ -146,7 +147,7 @@ test('tailnet RP ID registers under tailnet, accepts legacy host passkey, and en
     const directLogin = await authB.loginVerify({ id: 'cred-tail1234.ts.net', rpID: 'tail1234.ts.net', challenge: directOpts.options.challenge });
     assert.equal(directLogin.status, 200);
 
-    // Single-use pass respects 2-min TTL, 7-day cap from first login, and device revoke before redemption.
+    // Single-use pass respects 2-min TTL, 7-day cap from first login, per-device cap, reset cleanup, and unlock-sync session drop.
     const nearCap = clock - (SESSION_MAX_MS - 60_000);
     const pass1 = authB.mintPass({ kind: 'device', deviceId: enrolled.device, linkId: 'link-a', sessionCreated: nearCap });
     assert.equal(pass1.status, 200);
@@ -155,18 +156,97 @@ test('tailnet RP ID registers under tailnet, accepts legacy host passkey, and en
     assert.equal(redeemed1.expires, clock + 60_000, 'redeemed session capped at first login + 7 days');
     assert.equal(authB.redeemPass(pass1.pass).status, 401, 'replayed pass is refused');
 
-    // Expired pass refused.
-    const passExp = authB.mintPass({ kind: 'device', deviceId: enrolled.device, linkId: 'link-a', sessionCreated: clock });
-    clock += PASS_MS + 1;
-    assert.equal(authB.redeemPass(passExp.pass).status, 401);
+    // Lock then unlock on A and sync to B: pre-lock session on B must be deleted (401), never resurrected as 200.
+    clock += 1000;
+    assert.equal(authA.lock(enrolled.device, 'desktop').status, 200);
+    authB.mergeDevices(authA.exportDevices(), 'Machine A');
+    assert.equal(authB.session(redeemed1.token).status, 423);
+    clock += 1000;
+    const unlockOpts = await authA.loginOptions();
+    const unlockedA = await authA.loginVerify({ id: 'cred-tail1234.ts.net', rpID: 'tail1234.ts.net', challenge: unlockOpts.options.challenge });
+    assert.equal(unlockedA.status, 200);
+    authB.mergeDevices(authA.exportDevices(), 'Machine A');
+    assert.equal(authB.session(redeemed1.token).status, 401, 'pre-lock session on B is deleted on unlock-sync');
 
-    // Revoking device cancels any already-minted pass and always wins over a stale active record on merge.
-    const passPreRevoke = authB.mintPass({ kind: 'device', deviceId: enrolled.device, linkId: 'link-a', sessionCreated: clock });
-    const staleActive = authA.exportDevices();
-    authB.revoke(enrolled.device);
-    assert.equal(authB.redeemPass(passPreRevoke.pass).status, 401);
-    authB.mergeDevices(staleActive.map((d) => ({ ...d, updated: clock + 10000 })), 'Stale A');
-    assert.equal(authB.list().devices.find((d) => d.id === enrolled.device)?.state, 'revoked');
+    // Per-device pending pass cap returns 429 on the 9th concurrent pass.
+    const burst = [];
+    for (let i = 0; i < 8; i++) burst.push(authB.mintPass({ kind: 'device', deviceId: enrolled.device, linkId: 'link-a', sessionCreated: clock }));
+    assert.ok(burst.every((p) => p.status === 200));
+    assert.equal(authB.mintPass({ kind: 'device', deviceId: enrolled.device, linkId: 'link-a', sessionCreated: clock }).status, 429);
+
+    // auth.reset() closes linked desktop sessions too and clears pending passes.
+    const closed = [];
+    authB.onClose((id) => closed.push(id));
+    const deskP = authB.mintPass({ kind: 'desktop', linkId: 'link-a' });
+    assert.equal(deskP.status, 200);
+    const deskS = authB.redeemPass(deskP.pass);
+    assert.equal(deskS.status, 200);
+    const pendingPass = authB.mintPass({ kind: 'desktop', linkId: 'link-a' });
+    assert.equal(pendingPass.status, 200);
+    authB.reset();
+    assert.ok(closed.includes('link:link-a'), 'reset() closes link:<id> sockets');
+    assert.equal(authB.redeemPass(pendingPass.pass).status, 401, 'reset() clears pending passes');
+
+    // Re-enroll on A and check expired pass + revoke-wins merge on fresh authB.
+    const ledgerC = openLedger(path.join(workspace, 'c.db'));
+    try {
+      const authC = createAuth({
+        ledger: ledgerC, rpID: 'tail1234.ts.net', legacyRpID: 'c.tail1234.ts.net', origin: 'https://c.tail1234.ts.net',
+        now: () => clock, isLinkActive: (id) => activeLinks.has(id), verify: fakeVerify,
+      });
+      authC.mergeDevices(authA.exportDevices(), 'Machine A');
+      const passExp = authC.mintPass({ kind: 'device', deviceId: enrolled.device, linkId: 'link-a', sessionCreated: clock });
+      clock += PASS_MS + 1;
+      assert.equal(authC.redeemPass(passExp.pass).status, 401);
+
+      const passPreRevoke = authC.mintPass({ kind: 'device', deviceId: enrolled.device, linkId: 'link-a', sessionCreated: clock });
+      const staleActive = authA.exportDevices();
+      authC.revoke(enrolled.device);
+      assert.equal(authC.redeemPass(passPreRevoke.pass).status, 401);
+      authC.mergeDevices(staleActive.map((d) => ({ ...d, updated: clock + 10000 })), 'Stale A');
+      assert.equal(authC.list().devices.find((d) => d.id === enrolled.device)?.state, 'revoked');
+
+      // peerPost passes redirect: 'error', caps response size, and startRequest/finishRequest validate peer fields.
+      let seenRedirect = null;
+      const selfId = randomUUID();
+      const mockMachine = { read: () => ({ id: selfId, name: 'Self' }) };
+      const linksMock = createMachineLinks({
+        db: ledgerC.db,
+        machine: mockMachine,
+        remote: { origin: 'https://self.tail1234.ts.net' },
+        auth: authC,
+        fetch: async (_url, init) => {
+          seenRedirect = init.redirect;
+          return { status: 201, text: async () => 'x'.repeat(300 * 1024) };
+        },
+      });
+      const huge = await linksMock.startRequest('https://peer.tail1234.ts.net');
+      assert.equal(seenRedirect, 'error');
+      assert.equal(huge.status, 502);
+      assert.equal(huge.error, 'response-too-large');
+
+      // Self-link machineId and short tokenForPeer are rejected.
+      let step = 0;
+      const reqId = randomUUID();
+      const peerId = randomUUID();
+      const linksBad = createMachineLinks({
+        db: ledgerC.db,
+        machine: mockMachine,
+        remote: { origin: 'https://self.tail1234.ts.net' },
+        auth: authC,
+        fetch: async () => {
+          step++;
+          if (step === 1) return { status: 201, text: async () => JSON.stringify({ requestId: reqId, code: '123456', machineId: selfId, name: 'Bad' }) };
+          if (step === 2) return { status: 201, text: async () => JSON.stringify({ requestId: reqId, code: '123456', machineId: peerId, name: 'Peer' }) };
+          return { status: 200, text: async () => JSON.stringify({ machineId: peerId, name: 'Peer', tokenForPeer: 'short' }) };
+        },
+      });
+      assert.equal((await linksBad.startRequest('https://peer.tail1234.ts.net')).status, 502);
+      assert.equal((await linksBad.startRequest('https://peer.tail1234.ts.net')).status, 201);
+      assert.equal((await linksBad.finishRequest(reqId)).status, 502);
+    } finally {
+      ledgerC.db.close();
+    }
   } finally {
     ledgerA.db.close();
     ledgerB.db.close();
@@ -186,8 +266,15 @@ test('two real daemons: link approval, pair once with real passkey, silent cross
   assert.equal((await b.remote('/machines/sync', { method: 'POST', body: { devices: [] } })).status, 403);
   assert.equal((await b.remote('/machines/pass', { method: 'POST', body: {} })).status, 403);
   assert.equal((await b.remote('/machines/unlink', { method: 'POST', body: {} })).status, 403);
-  // Missing bearer token without Origin is 401.
-  assert.equal((await b.remote('/machines/sync', { method: 'POST', body: { devices: [] }, omitOrigin: true })).status, 401);
+  // Missing bearer token without Origin is 401 (checked before JSON parsing), >256 KiB payload is 413, bad URI is 400.
+  assert.equal((await b.remote('/machines/sync', { method: 'POST', headers: { 'content-type': 'text/plain' }, omitOrigin: true })).status, 401);
+  assert.equal((await b.remote('/machines/link/%ZZ/complete', { method: 'POST', body: {}, omitOrigin: true })).status, 400);
+  const bigRes = await http({
+    port: b.port, route: '/machines/link', method: 'POST',
+    headers: { host: b.host, 'content-type': 'application/json' },
+    body: JSON.stringify({ pad: 'a'.repeat(270 * 1024) }),
+  });
+  assert.equal(bigRes.status, 413);
 
   // 2. Link A <-> B via 6-digit desktop approval.
   const started = await a.desk('/machines/links/request', 'POST', { origin: b.origin });
@@ -255,11 +342,14 @@ test('two real daemons: link approval, pair once with real passkey, silent cross
   assert.equal(passRes.status, 200, JSON.stringify(passRes.body));
   assert.ok(passRes.body.pass);
 
-  // Preflight OPTIONS from linked origin A succeeds with credentials; foreign origin is refused.
-  const preflightOk = await b.remote('/auth/pass', { method: 'OPTIONS', headers: { origin: a.origin } });
+  // Preflight OPTIONS from linked origin A succeeds with full allowed methods and credentials; foreign origin is refused.
+  const preflightOk = await b.remote('/files', { method: 'OPTIONS', headers: { origin: a.origin } });
   assert.equal(preflightOk.status, 204);
   assert.equal(preflightOk.headers['access-control-allow-origin'], a.origin);
   assert.equal(preflightOk.headers['access-control-allow-credentials'], 'true');
+  for (const m of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
+    assert.ok(preflightOk.headers['access-control-allow-methods']?.includes(m), 'CORS allows ' + m);
+  }
   const preflightEvil = await b.remote('/auth/pass', { method: 'OPTIONS', headers: { origin: 'https://evil.example' } });
   assert.notEqual(preflightEvil.status, 204);
 
@@ -288,23 +378,65 @@ test('two real daemons: link approval, pair once with real passkey, silent cross
   // Reusing the same pass fails.
   assert.equal((await b.remote('/auth/pass', { method: 'POST', headers: { origin: a.origin }, body: { pass: passRes.body.pass } })).status, 401);
 
-  // 5. Revoking the phone on A revokes it on B immediately (sessions killed, 401 on B).
+  // 5. Star topology (A <-> B <-> C): revoke on A propagates past 1 hop through B to C automatically.
+  const c = await startPeer(t, 'gamma');
+  await c.desk('/machine', 'POST', { name: 'Gamma Laptop', kind: 'laptop' });
+  const linkBC = await b.desk('/machines/links/request', 'POST', { origin: c.origin });
+  assert.equal(linkBC.status, 201);
+  assert.equal((await c.desk('/machines/links/requests/' + linkBC.body.requestId + '/approve', 'POST')).status, 200);
+  assert.equal((await b.desk('/machines/links/complete', 'POST', { requestId: linkBC.body.requestId })).status, 200);
+  // C now has the synced phone from B.
+  assert.equal((await c.desk('/devices')).body.devices.find((d) => d.id === phoneSessA.device)?.state, 'active');
+
+  // Revoking the phone on A revokes it on B immediately AND propagates through B to C.
   assert.equal((await a.desk('/devices/' + phoneSessA.device + '/revoke', 'POST')).status, 200);
   await a.desk('/machines/links/sync', 'POST');
   assert.equal((await b.remote('/machine', { session: phoneSessB, headers: { origin: a.origin } })).status, 401);
   assert.equal((await b.desk('/devices')).body.devices.find((d) => d.id === phoneSessA.device)?.state, 'revoked');
+  // Wait briefly for B's multi-hop broadcastSync to reach C.
+  let stateOnC = 'active';
+  for (let i = 0; i < 30; i++) {
+    stateOnC = (await c.desk('/devices')).body.devices.find((d) => d.id === phoneSessA.device)?.state;
+    if (stateOnC === 'revoked') break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.equal(stateOnC, 'revoked', 'revoke propagated past 1 hop from A -> B -> C');
 
-  // 6. Desktop vouching: A's desktop gets a pass to B over its Unix socket; unlinking B kills that session on B at once.
-  const deskPass = await a.desk('/machines/links/' + idB + '/pass', 'POST');
+  // 6. Desktop vouching: A's desktop gets a pass to B over its Unix socket (with x-p9-op); raw passes are NEVER stored in operations.
+  const deskPassRes = await http({
+    socketPath: a.credentials.socketPath,
+    route: '/machines/links/' + idB + '/pass',
+    method: 'POST',
+    headers: { ...authenticated(a.credentials), 'content-type': 'application/json', 'x-p9-op': randomUUID() },
+    body: '{}',
+  });
+  const deskPass = { status: deskPassRes.status, body: JSON.parse(deskPassRes.text) };
   assert.equal(deskPass.status, 200, JSON.stringify(deskPass.body));
+  const opsDbA = new DatabaseSync(ledgerPath(a), { readOnly: true });
+  try {
+    const ops = opsDbA.prepare('SELECT body FROM operations').all();
+    assert.ok(!ops.some((r) => String(r.body).includes(deskPass.body.pass)), 'desktop pass is never stored in operations ledger');
+    assert.ok(!ops.some((r) => String(r.body).includes(passRes.body.pass)), 'phone pass is never stored in operations ledger');
+  } finally {
+    opsDbA.close();
+  }
   const deskRedeem = await b.remote('/auth/pass', { method: 'POST', body: { pass: deskPass.body.pass } });
   assert.equal(deskRedeem.status, 200);
   const deskSessB = remoteSession(deskRedeem);
   assert.equal((await b.remote('/machine', { session: deskSessB })).status, 200);
 
   // Unlink on A ends the link on both A and B and revokes A's desktop session on B immediately.
-  assert.equal((await a.desk('/machines/links/' + idB + '/unlink', 'POST')).status, 200);
+  const unlinked = await a.desk('/machines/links/' + idB + '/unlink', 'POST');
+  assert.equal(unlinked.status, 200);
+  assert.equal(unlinked.body.peerNotified, true);
   assert.equal((await a.desk('/machines/links')).body.links.length, 0);
-  assert.equal((await b.desk('/machines/links')).body.links.length, 0);
+  assert.equal((await b.desk('/machines/links')).body.links.length, 1); // B still linked to C
   assert.equal((await b.remote('/machine', { session: deskSessB })).status, 401);
+
+  // Unlinking when peer is unreachable still succeeds locally and reports peerNotified: false.
+  const idC = (await c.desk('/machine')).body.id;
+  await c.stop();
+  const offlineUnlink = await b.desk('/machines/links/' + idC + '/unlink', 'POST');
+  assert.equal(offlineUnlink.status, 200);
+  assert.equal(offlineUnlink.body.peerNotified, false);
 });

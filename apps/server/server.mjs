@@ -961,7 +961,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (status) return c.json({ error: status === 401 ? 'login-required' : 'request-refused' }, status);
     await next();
   });
-  app.use('*', hardening, limit, operations(ledger, 'desktop'));
+  app.use('*', hardening, limit);
+  // Desktop pass relay sits before operations() so raw single-use passes are never written to p9.db.
+  app.post('/machines/links/:id/pass', async (c) => reply(c, await links.requestPassFor(c.req.param('id'), { kind: 'desktop' })));
+  app.use('*', operations(ledger, 'desktop'));
   if (auth) {
     // The only way a device is approved, locked, revoked or reset: the desktop, over the Unix socket.
     app.get('/devices', (c) => c.json(auth.list()));
@@ -978,7 +981,6 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   app.post('/machines/links/requests/:id/approve', (c) => reply(c, links.approveRequest(c.req.param('id'))));
   app.post('/machines/links/requests/:id/refuse', (c) => reply(c, links.refuseRequest(c.req.param('id'))));
   app.post('/machines/links/:id/unlink', async (c) => reply(c, await links.removeLink(c.req.param('id'))));
-  app.post('/machines/links/:id/pass', async (c) => reply(c, await links.requestPassFor(c.req.param('id'), { kind: 'desktop' })));
   app.post('/machines/links/sync', async (c) => { await links.broadcastSync(); return c.json({ ok: true }); });
   // Send to server (D14, threat model row 51, move.mjs): the desktop moves a chat; the phone never sees these routes.
   // O48 provider profiles: desktop only; the phone has /profiles/names above and nothing here. The reply never holds a key.
@@ -1305,34 +1307,38 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       c.header('Access-Control-Allow-Credentials', 'true');
       c.header('Vary', 'Origin', { append: true });
     };
-    // Daemon-to-daemon link routes refuse any request carrying Origin and never accept cookies.
-    remoteApp.use('*', async (c, next) => {
-      const p = c.req.path;
-      if (!isLinkDaemonPath(p)) return next();
-      const headers = Object.fromEntries(c.req.raw.headers);
-      if (headers.host !== remote.host || headers.origin !== undefined) return c.json({ error: 'request-refused' }, 403);
+    // Dedicated sub-app for daemon-to-daemon link routes: refuses any Origin header, authenticates peer bearer
+    // tokens before reading/parsing JSON, and applies standard hardening + 256 KiB linkLimit middleware.
+    const linkDaemonApp = new Hono();
+    linkDaemonApp.onError(onError);
+    linkDaemonApp.use('*', hardening, async (c, next) => {
+      if (c.req.header('host') !== remote.host || c.req.header('origin') !== undefined) return c.json({ error: 'request-refused' }, 403);
       if (c.req.method !== 'POST') return c.json({ error: 'request-refused' }, 405);
-      let out;
-      const limited = await hardening(c, () => linkLimit(c, async () => {
-        const body = await json(c);
-        if (p === '/machines/link') { out = reply(c, links.receiveRequest(body)); return; }
-        const complete = LINK_COMPLETE_RE.exec(p);
-        if (complete) { out = reply(c, links.completeRequest(decodeURIComponent(complete[1]), body)); return; }
-        const peer = links.authenticatePeer(headers.authorization);
-        if (!peer) { out = c.json({ error: 'unauthorized' }, 401); return; }
-        if (p === '/machines/sync') { out = reply(c, links.receiveSync(peer, body)); return; }
-        if (p === '/machines/pass') { out = reply(c, links.receivePass(peer, body)); return; }
-        out = reply(c, links.receiveUnlink(peer));
-      }));
-      return limited ?? out;
+      await next();
     });
+    const requirePeer = async (c, next) => {
+      const peer = links.authenticatePeer(c.req.header('authorization'));
+      if (!peer) return c.json({ error: 'unauthorized' }, 401);
+      c.set('peer', peer);
+      await next();
+    };
+    linkDaemonApp.post('/machines/link', linkLimit, async (c) => reply(c, links.receiveRequest(await json(c))));
+    linkDaemonApp.post('/machines/link/:id/complete', linkLimit, async (c) => {
+      let id;
+      try { id = decodeURIComponent(c.req.param('id')); } catch { return c.json({ error: 'request-refused' }, 400); }
+      return reply(c, links.completeRequest(id, await json(c)));
+    });
+    linkDaemonApp.post('/machines/sync', requirePeer, linkLimit, async (c) => reply(c, links.receiveSync(c.get('peer'), await json(c))));
+    linkDaemonApp.post('/machines/pass', requirePeer, linkLimit, async (c) => reply(c, links.receivePass(c.get('peer'), await json(c))));
+    linkDaemonApp.post('/machines/unlink', requirePeer, linkLimit, async (c) => reply(c, links.receiveUnlink(c.get('peer'))));
+    remoteApp.use('*', async (c, next) => (isLinkDaemonPath(c.req.path) ? linkDaemonApp.fetch(c.req.raw) : next()));
     remoteApp.use('*', async (c, next) => {
       const headers = Object.fromEntries(c.req.raw.headers);
       const linkedOrigins = links.activeOrigins();
       const linkedOrigin = Boolean(headers.host === remote.host && headers.origin && linkedOrigins.has(headers.origin));
       if (c.req.method === 'OPTIONS' && linkedOrigin) {
         setCors(c, headers.origin);
-        c.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        c.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
         c.header('Access-Control-Allow-Headers', 'content-type, x-p9-csrf, x-p9-op');
         return c.body(null, 204);
       }
@@ -1395,10 +1401,17 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       await next();
     });
     // Linked peers and one-time pass relay: authenticated phone routes before the operations ledger so raw passes are never stored.
+    const passHits = new Map();
+    const PASS_FOR_WINDOW = 5 * 60 * 1000, PASS_FOR_MAX = 20;
     remoteApp.get('/machines/peers', (c) => c.json({ peers: links.listPeers() }));
     remoteApp.post('/machines/pass-for', async (c) => {
       const device = c.get('device');
       if (typeof device !== 'string' || device.startsWith('link:')) return c.json({ error: 'device-required' }, 403);
+      const nowMs = Date.now();
+      const list = (passHits.get(device) ?? []).filter((t) => t >= nowMs - PASS_FOR_WINDOW);
+      if (list.length >= PASS_FOR_MAX) { passHits.set(device, list); return c.json({ error: 'rate-limited' }, 429); }
+      list.push(nowMs);
+      passHits.set(device, list);
       const body = await json(c);
       const result = await links.requestPassFor(body?.machineId, { kind: 'device', deviceId: device, sessionCreated: c.get('sessionCreated') });
       stillAuthorized();

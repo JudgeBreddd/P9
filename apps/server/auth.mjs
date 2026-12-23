@@ -16,6 +16,7 @@ const MAX_FAILURES = 10;
 const MAX_PENDING = 3;
 const MAX_CHALLENGES = 256;
 const MAX_PASSES = 64;
+const MAX_PASSES_PER_DEVICE = 8;
 const hash = (token) => createHash('sha256').update(token).digest('hex');
 const NAME = /^[\p{L}\p{N} ._'-]{1,40}$/u;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -187,7 +188,7 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
         audit('login-cancelled', device.id);
         return { status: 401, error: 'login-refused' };
       }
-      setMeta(device.id, { updated: now() });
+      if (device.state === 'locked') setMeta(device.id, { updated: now() });
       bump(device.id);
       audit(device.state === 'locked' ? 'unlocked' : 'login', device.id);
       if (device.state === 'locked') notifyChange();
@@ -230,14 +231,16 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
     },
     reset() {
       const devices = db.prepare("SELECT id FROM devices WHERE state != 'revoked'").all().map((row) => row.id);
+      const sessionDevices = db.prepare('SELECT DISTINCT device FROM sessions').all().map((row) => row.device);
       const t = now();
       db.prepare("UPDATE devices SET state = 'revoked'").run();
       for (const device of devices) setMeta(device, { updated: t });
       resetSeq = ++seq;
+      passes.clear();
       db.prepare('DELETE FROM sessions').run();
       db.prepare("UPDATE enrollments SET state = 'refused' WHERE state IN ('pending', 'approved', 'verifying')").run();
       audit('reset', null, String(devices.length));
-      for (const device of devices) close(device);
+      for (const device of new Set([...devices, ...sessionDevices])) close(device);
       notifyChange();
       return { status: 200, result: 'reset', revoked: devices.length };
     },
@@ -304,6 +307,12 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
             bump(existing.id);
             audit('locked-sync', existing.id, sourceName || null);
             close(existing.id);
+          } else if (existing.state === 'locked' && item.state === 'active') {
+            // An unlock on a linked machine starts clean: pre-lock sessions on this machine must not resurrect.
+            bump(existing.id);
+            db.prepare('DELETE FROM sessions WHERE device = ?').run(existing.id);
+            audit('unlocked-sync', existing.id, sourceName || null);
+            close(existing.id);
           }
           applied++;
         } else if (item.counter > existing.counter) {
@@ -318,6 +327,10 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       for (const [key, entry] of passes) if (entry.expires < t) passes.delete(key);
       if (passes.size >= MAX_PASSES) return { status: 429, error: 'rate-limited' };
       if (!linkId || !isLinkActive(linkId)) return { status: 403, error: 'link-required' };
+      const targetDevice = kind === 'desktop' ? 'link:' + linkId : deviceId;
+      let perDevice = 0;
+      for (const entry of passes.values()) if (entry.device === targetDevice) perDevice++;
+      if (perDevice >= MAX_PASSES_PER_DEVICE) return { status: 429, error: 'rate-limited' };
       if (kind === 'desktop') {
         const token = randomBytes(32).toString('base64url');
         const expires = t + PASS_MS;

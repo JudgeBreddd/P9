@@ -9,6 +9,7 @@ const WINDOW_MS = 5 * 60 * 1000;
 const MAX_FAILURES = 10;
 const MAX_PENDING = 3;
 const MAX_OUTBOUND = 8;
+const MAX_PEER_RESPONSE = 256 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEX64 = /^[0-9a-f]{64}$/;
 const NAME = /^[\p{L}\p{N} ._'-]{1,64}$/u;
@@ -87,12 +88,16 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
           headers: { ...headers, host: url.host, 'content-length': Buffer.byteLength(payload) },
           timeout: 10000,
         }, (res) => {
-          let text = '';
-          res.setEncoding('utf8');
-          res.on('data', (chunk) => { text += chunk; });
+          const chunks = [];
+          let bytes = 0;
+          res.on('data', (chunk) => {
+            bytes += chunk.length;
+            if (bytes > MAX_PEER_RESPONSE) { req.destroy(); resolve({ status: 502, body: { error: 'response-too-large' } }); return; }
+            chunks.push(chunk);
+          });
           res.on('end', () => {
             let parsed = {};
-            try { parsed = JSON.parse(text); } catch {}
+            try { parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {}
             resolve({ status: res.statusCode ?? 503, body: parsed });
           });
         });
@@ -104,11 +109,30 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
     try {
       const response = await (customFetch ?? globalThis.fetch)(origin + route, {
         method: 'POST',
+        redirect: 'error',
         headers,
         body: payload,
         signal: AbortSignal.timeout(10000),
       });
-      const parsed = await response.json().catch(() => ({}));
+      const reader = response.body?.getReader?.();
+      let text = '';
+      if (reader) {
+        const chunks = [];
+        let bytes = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          bytes += value.byteLength;
+          if (bytes > MAX_PEER_RESPONSE) { await reader.cancel().catch(() => {}); return { status: 502, body: { error: 'response-too-large' } }; }
+          chunks.push(Buffer.from(value));
+        }
+        text = Buffer.concat(chunks).toString('utf8');
+      } else {
+        text = await response.text().catch(() => '');
+        if (Buffer.byteLength(text) > MAX_PEER_RESPONSE) return { status: 502, body: { error: 'response-too-large' } };
+      }
+      let parsed = {};
+      try { parsed = JSON.parse(text); } catch {}
       return { status: response.status, body: parsed };
     } catch {
       return { status: 503, body: { error: 'peer-unreachable' } };
@@ -133,15 +157,17 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
     const devices = auth ? auth.exportDevices() : [];
     const res = await peerPost(row.origin, '/machines/sync', { devices }, row.outbound_token);
     if (res.status !== 200) return { ok: false, status: res.status };
-    if (auth && Array.isArray(res.body?.devices)) auth.mergeDevices(res.body.devices, res.body.name || row.name);
+    const applied = auth && Array.isArray(res.body?.devices) ? auth.mergeDevices(res.body.devices, res.body.name || row.name) : 0;
     if (typeof res.body?.name === 'string' && NAME.test(res.body.name) && res.body.name !== row.name) {
       db.prepare('UPDATE machine_links SET name = ?, updated = ? WHERE machine_id = ?').run(res.body.name, now(), row.machine_id);
     }
+    if (applied > 0) void broadcastSync(row.machine_id);
     return { ok: true, status: 200 };
   }
 
-  async function broadcastSync() {
-    const rows = db.prepare("SELECT * FROM machine_links WHERE state = 'active' AND origin IS NOT NULL AND outbound_token IS NOT NULL").all();
+  async function broadcastSync(excludeMachineId = null) {
+    const rows = db.prepare("SELECT * FROM machine_links WHERE state = 'active' AND origin IS NOT NULL AND outbound_token IS NOT NULL").all()
+      .filter((row) => row.machine_id !== excludeMachineId);
     await Promise.allSettled(rows.map((row) => syncPeer(row)));
   }
 
@@ -218,9 +244,10 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
       };
     },
 
-    // Authenticated daemon-to-daemon: swap device states; revoked always wins.
+    // Authenticated daemon-to-daemon: swap device states; revoked always wins and forwards changes to other peers.
     receiveSync(peer, body) {
-      if (auth && Array.isArray(body?.devices)) auth.mergeDevices(body.devices, peer.name);
+      const applied = auth && Array.isArray(body?.devices) ? auth.mergeDevices(body.devices, peer.name) : 0;
+      if (applied > 0) void broadcastSync(peer.machine_id);
       const self = machine.read();
       return { status: 200, machineId: self.id, name: self.name, devices: auth ? auth.exportDevices() : [] };
     },
@@ -258,8 +285,14 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
         origin: remote?.origin ?? null,
         claimHash: hash(claimSecret),
       });
-      if (res.status !== 201 || typeof res.body?.requestId !== 'string' || typeof res.body?.code !== 'string') {
+      if (res.status !== 201 || typeof res.body?.requestId !== 'string' || !UUID.test(res.body.requestId)
+          || outboundPending.has(res.body.requestId) || typeof res.body?.code !== 'string' || !/^\d{6}$/.test(res.body.code)) {
         return { status: res.status >= 400 ? res.status : 502, error: res.body?.error ?? 'link-request-failed' };
+      }
+      if (res.body.machineId !== undefined && res.body.machineId !== null) {
+        if (typeof res.body.machineId !== 'string' || !UUID.test(res.body.machineId) || res.body.machineId === self.id) {
+          return { status: 502, error: 'invalid-peer-response' };
+        }
       }
       outboundPending.set(res.body.requestId, {
         peerOrigin,
@@ -291,7 +324,10 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
         ...(tokenForPeer ? { tokenForPeer } : {}),
       });
       if (res.status !== 200) return { status: res.status, error: res.body?.error ?? 'complete-failed' };
-      if (typeof res.body?.machineId !== 'string' || !UUID.test(res.body.machineId) || typeof res.body?.tokenForPeer !== 'string') {
+      const self = machine.read();
+      if (typeof res.body?.machineId !== 'string' || !UUID.test(res.body.machineId) || res.body.machineId === self.id
+          || (pending.peerMachineId && res.body.machineId !== pending.peerMachineId)
+          || typeof res.body?.tokenForPeer !== 'string' || res.body.tokenForPeer.length < 32 || res.body.tokenForPeer.length > 256) {
         return { status: 502, error: 'invalid-peer-response' };
       }
       outboundPending.delete(String(requestId));
@@ -326,8 +362,12 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
       if (!row) return { status: 404, error: 'unknown-link' };
       db.prepare("UPDATE machine_links SET state = 'unlinked', outbound_token = NULL, inbound_hash = NULL, updated = ? WHERE machine_id = ?").run(now(), row.machine_id);
       auth?.revokeLink(row.machine_id);
-      if (row.origin && row.outbound_token) await peerPost(row.origin, '/machines/unlink', {}, row.outbound_token);
-      return { status: 200, result: 'unlinked' };
+      let peerNotified = true;
+      if (row.origin && row.outbound_token) {
+        const res = await peerPost(row.origin, '/machines/unlink', {}, row.outbound_token);
+        peerNotified = res.status === 200;
+      }
+      return { status: 200, result: 'unlinked', peerNotified };
     },
 
     // Ask a linked peer for a one-time pass (used by phone POST /machines/pass-for and desktop POST /machines/links/:id/pass).
