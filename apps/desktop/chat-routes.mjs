@@ -86,6 +86,7 @@ export const NEXT_ACTIONS = [
   'repoChat',
   'archiveChat',
   'askableChat',
+  'unlinkChat',
   'gitAct',
   'saveMacro',
   'deleteMacro',

@@ -105,7 +105,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { createSeededFakeStore } from "./fake-store.mjs"
+import { createFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import type { UserAsk } from "./ask-block"
 const AskBlock = lazy(() => import("./ask-block").then((m) => ({ default: m.AskBlock })))
@@ -115,7 +115,7 @@ import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs
 import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { askingChat } from "../phone-projects.mjs"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf } from "../helpers.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
@@ -145,6 +145,7 @@ let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false, focusWired =
 // A project's page loads the first time one opens (never on screen at startup; pays for the hover card's bytes).
 const ProjectPage = lazy(() => import("./project-page").then((m) => ({ default: m.ProjectPage })))
 const MachineIcon = lazy(() => import("./machine-icon").then((m) => ({ default: m.MachineIcon })))
+import { agentColour, nameParts, namesIn } from "./at-names.mjs"
 import type { PreviewStore } from "./link-preview"
 const LinkPreview = lazy(() => import("./link-preview"))
 const ThreadPeek = lazy(() => import("./thread-peek").then((m) => ({ default: m.ThreadPeek })))
@@ -154,6 +155,8 @@ const ServerMenu = lazy(() => import("./server-menu"))
 const NewProject = lazy(() => import("./new-project"))
 const GithubReferences = lazy(() => import("./github-reference-dialog"))
 const HashPicker = lazy(() => import("./hash-picker"))
+const AtPicker = lazy(() => import("./at-picker"))
+const LinkRow = lazy(() => import("./link-row"))
 const GitActions = lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
@@ -378,6 +381,11 @@ onCodeColours(redrawReplies)
 const subscribeColours = (f: () => void) => (colourSubs.add(f), () => { colourSubs.delete(f) })
 let pathsSeen = 0
 const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
+// A text with each linked chat's name in its provider's colour. In the box it is drawn over the words themselves (composer.tsx
+// marks), so there only a look that keeps the letters' widths: a stroke, no weight.
+const named = (text: string, names: { title: string; agent?: string }[], box?: boolean, github?: boolean) => nameParts(text, names).map((p, k) =>
+  typeof p !== "string" ? <span key={k} data-slot="at-name" className={box ? undefined : "font-semibold"} style={{ color: agentColour(p.agent), WebkitTextStroke: box ? "0.5px" : undefined }}>@{p.title}</span>
+    : github ? <GitHubText key={k} text={p} /> : p)
 function GitHubText({ text }: { text: string }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
   return React.useMemo(() => <span dangerouslySetInnerHTML={{ __html: pathAsk.links(esc(text), undefined, true) }} />, [text, v])
@@ -413,7 +421,8 @@ function Markdown({ text, chat, github }: { text: string; chat?: string; github?
 type Quote = { key: number; msg: string; text: string; comment: string; at?: number; before?: string; after?: string; back?: true; file?: string } // file: a saved draft's file chip, kept so it goes back on the list as it came
 // waiting: hand-backs that would put the box over what one message may carry (attach.mjs overLimit, the text cap), each kept
 // whole in the order handed back; the first comes into the box once the box's send is taken (handleSend).
-type Back = { sentText: string; files: Att[]; kept?: { typed: string; quotes: Quote[] } }
+type Back = { sentText: string; files: Att[]; kept?: Kept }
+type Kept = { typed?: string; quotes?: Quote[]; names?: AtName[] }
 // Why a dropped folder did not go in (dropped-folder.mjs's refusals).
 // The start of the message a failed visual sends the agent (a reply to one never reports again).
 const VISUAL_FAILED = "A visual in your reply failed to draw. Fix it and send it again:"
@@ -428,19 +437,22 @@ const FOLDER_SAY: Record<string, string> = {
 type Saved = { id?: string; text: string; at?: number; quotes?: { text: string; comment: string; file?: string }[] }
 const DRAFTS = "p9-drafts"
 const asSaved = (d: Draft): Saved => ({ id: Date.now().toString(36) + Math.random().toString(36).slice(2), text: d.text, at: Date.now(), ...(d.quotes?.length ? { quotes: d.quotes.map(({ text, comment, file }) => ({ text, comment, ...(file ? { file } : {}) })) } : {}) })
-type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quotes?: Quote[]; waiting?: Back[] }
+// names: the chats picked from the @ list in this box; a send links the ones its text still names. They go with
+// it and come back with it (kept): the same name typed by hand links nothing.
+type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quotes?: Quote[]; waiting?: Back[]; names?: AtName[] }
+type AtName = { id: string; title: string; agent?: string }
 
 // A hand-back put in a box: its words at the top, after the ones handed back before; files and quote chips likewise.
 // kept: the typed words and quotes of a refused send (handleSend gives them with it): the words come back as typed and
 // the quotes as chips, after chips handed back before and ahead of ones added since, as handed-back files go.
 function mergeBack(was: Draft, { sentText, files: back_files, kept }: Back): Draft {
-  const text = kept ? kept.typed : sentText
+  const text = kept?.typed ?? sentText, names = kept?.names
   const keep = !!was.back && was.text.startsWith(was.back), broke = !!was.back && !keep
   const files = broke ? (was.files ?? []).map(({ back: _, ...f }): Att => f) : was.files ?? [], n = files.findIndex((f) => !f.back)
   const at = n < 0 ? files.length : n, came = back_files.map((f): Att => ({ ...f, back: true }))
   const qs = broke ? (was.quotes ?? []).map(({ back: _, ...q }): Quote => q) : was.quotes ?? [], m = qs.findIndex((q) => !q.back)
   const qat = m < 0 ? qs.length : m, qcame = (kept?.quotes ?? []).map((q): Quote => ({ ...q, back: true }))
-  const d = { ...was, files: [...files.slice(0, at), ...came, ...files.slice(at)], quotes: [...qs.slice(0, qat), ...qcame, ...qs.slice(qat)], ...(broke ? { back: undefined } : {}) }
+  const d = { ...was, files: [...files.slice(0, at), ...came, ...files.slice(at)], quotes: [...qs.slice(0, qat), ...qcame, ...qs.slice(qat)], ...(broke ? { back: undefined } : {}), ...(names?.length && { names: [...names.filter((n) => !was.names?.some((o) => o.id === n.id)), ...(was.names ?? [])] }) }
   if (!text) return d
   // A line of the block the user went on typing stays whole: the next comes after the end of that line.
   const end = keep ? (d.text.indexOf("\n", d.back!.length) + 1 || d.text.length + 1) - 1 : 0
@@ -451,7 +463,7 @@ function mergeBack(was: Draft, { sentText, files: back_files, kept }: Back): Dra
 
 // How many wait for the turn's end and how long the oldest has (a stuck queue shows), ticking on its own.
 // A queued message edited where it waits (the old screen's pencil): Enter saves, Shift+Enter is a new line, Esc cancels;
-// read-only while its save is out. Drawn again from the store's words when another window's save moves them along.
+// a touch screen has Save and Cancel instead, and its Enter is a new line. Read-only while its save is out. Drawn again from the store's words when another window's save moves them along.
 type HeldEdits = {
   heldEdit?: (held: string) => { text: string; was: string; saving: string | null } | null
   editHeld?: (chat: string, held: string, text: string | null) => void
@@ -476,18 +488,26 @@ function NearView({ children }: { children: () => React.ReactNode }) {
 
 function HeldEdit({ store, chat, held, edit }: { store: HeldEdits; chat: string; held: string; edit: { text: string; saving: string | null } }) {
   const [text, setText] = React.useState(edit.text)
-  const saving = edit.saving != null
+  const saving = edit.saving != null, [touch] = React.useState(touchScreen)
   return (
+    <>
     <Textarea data-slot="held-edit" rows={2} autoFocus readOnly={saving} value={saving ? (edit.saving as string) : text}
-      aria-label={saving ? "Saving this edit" : "Edit this queued message (Enter saves, Esc cancels)"} title={saving ? "Saving…" : undefined}
+      aria-label={saving ? "Saving this edit" : touch ? "Edit this queued message" : "Edit this queued message (Enter saves, Esc cancels)"} title={saving ? "Saving…" : undefined}
       className="min-h-0 text-sm"
       onFocus={(e) => e.currentTarget.setSelectionRange(1e6, 1e6)}
       onChange={(e) => { setText(e.target.value); store.editText?.(held, e.target.value) }}
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing) return
         if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); store.editHeld?.(chat, held, null) }
-        else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); void store.saveHeld?.(held) }
+        else if (e.key === "Enter" && !e.shiftKey && !touch) { e.preventDefault(); e.stopPropagation(); void store.saveHeld?.(held) }
       }} />
+    {touch && (
+      <div className="mt-2 flex justify-end gap-2">
+        <Button type="button" variant="outline" className="h-11" disabled={saving} onClick={() => store.editHeld?.(chat, held, null)}>Cancel</Button>
+        <Button type="button" className="h-11" disabled={saving} onClick={() => void store.saveHeld?.(held)}>{saving ? "Saving…" : "Save"}</Button>
+      </div>
+    )}
+    </>
   )
 }
 
@@ -561,6 +581,7 @@ function CacheClock({ from }: { from: number | null }) {
 const GREETINGS = ["What are we working on today?", "What are we building today?", "Where should we start?", "What's on the list today?", "What should we tackle first?"]
 const greeting = (id: string) => GREETINGS[[...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % GREETINGS.length]
 
+const NO_NAMES: AtName[] = []
 type ChatThread = {
   id: string
   title: string
@@ -581,6 +602,10 @@ type ChatThread = {
   pinned: boolean
   archived: boolean
   askable?: boolean // live: other chats in its project may ask it a question
+  links?: string[] // live: the chats it is linked to, the newest first
+  names?: { title: string; agent?: string }[] // live, the open chat: linked chats' names its messages may hold
+  usedAt?: number
+  machineId?: string // live, several machines: the one it is on
   front?: boolean // live: the front chat, marked at its start
   repo?: string | null // live: the git repository folder the user set for it, when not its own folder
   worker?: boolean // live: a sprint worker (it has a parent chat), so it has a notes file
@@ -705,22 +730,22 @@ const PAGE_COPY: Record<Exclude<FooterPage, "usage" | "files" | "bento">, { titl
 }
 
 // In the app (the window's bridge is there) the chats are live, and on a phone (the daemon marks the page it serves one) they
-// are live over HTTP; in a plain browser and the layout tests, the fake store.
-function makeStore(): ReturnType<typeof createSeededFakeStore> {
-  const fake = createSeededFakeStore()
+// are live over HTTP; in a plain browser and the layout tests, the sample chats the page loaded (demo).
+function makeStore(demo?: Store): Store {
+  const fake = demo ?? createFakeStore()
   if ((window as { p9?: { chat?: unknown } }).p9?.chat) return createLiveStore(fake).start()
   return document.querySelector('meta[name="p9-remote"]') ? createLiveStore(fake, phoneChat()).start() : fake
 }
 
-type Store = ReturnType<typeof createSeededFakeStore>
+type Store = ReturnType<typeof createFakeStore>
 // pane: split view's right pane, a whole chat (its steps, artifacts, queue, Stop and box) drawn by this same component on
 // the store as that chat sees it (store.view). It draws only the chat stage; the window's sidebar, top bar, cards, keys and
 // page-wide listeners stay the main pane's. clear: the main pane's cards float over it, so its column keeps clear of them.
 // pane: split view's right pane, a chat on its own store view. drafts: the window's boxes, one per chat, kept by the main
 // pane, so a chat's unsent words stay with it in either pane and a handed-back message goes in its box once.
 type Drafts = [Record<string, Draft>, React.Dispatch<React.SetStateAction<Record<string, Draft>>>]
-export default function NextApp({ pane }: { pane?: { store: Store; clear: boolean; drafts: Drafts } } = {}) {
-  const [store, setStore] = React.useState<Store>(() => pane?.store ?? makeStore())
+export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: boolean; drafts: Drafts }; demo?: Store } = {}) {
+  const [store, setStore] = React.useState<Store>(() => pane?.store ?? makeStore(demo))
   const storeRef = React.useRef(store)
   storeRef.current = store
   const [isPhone] = React.useState(onPhone)
@@ -954,7 +979,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       // Ctrl B in Chat and Dev, as the old screen's panel; the terminal keeps its own Ctrl B (tmux's prefix). The message
       // box has no Ctrl B of its own, so the key works from it too. The phone keeps its drawer, so neither the key nor the row is there.
       ["Chats sidebar", flipSidebar, { hint: "Ctrl B", key: (e: KeyboardEvent) => e.ctrlKey && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "b",
-        when: (e?: KeyboardEvent) => ["chat", "dev", "bento"].includes(store.getState().focus) && matchMedia("(min-width: 48rem)").matches && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"], [contenteditable]') }],
+        when: (e?: KeyboardEvent) => ["chat", "dev", "bento"].includes(store.getState().focus) && matchMedia("(min-width: 48rem)").matches && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"], [contenteditable]:not([data-slot="file-text"])') }],
       ["Toggle terminal", toggleTerm, { hint: "Ctrl `", key: (e: KeyboardEvent) => e.ctrlKey && e.code === "Backquote", when: () => termHere }],
       // Ctrl or Alt 1-3 switch focus from anywhere (Alt for a browser, where Chrome keeps Ctrl 1-8 for its tabs), each while
       // its mode is on. Ctrl Tab goes back to the chat shown before this one, in Chat. Ctrl =, - and 0 zoom: the window has
@@ -1089,7 +1114,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // opens the file in the editor, a workspace folder in Files, and a pdf or other kind in main where the app is (files.tsx
   // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: there a workspace pdf or other
   // kind comes over and opens, shares or downloads there (files.tsx openHere).
-  const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number } | null>(null)
+  const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number; chat: string } | null>(null)
   const [filesAt, setFilesAt] = React.useState<{ dir: string; n: number } | null>(null)
   // Browse files: Files focuses its own search box (its code may still be loading when asked).
   const [findFiles, setFindFiles] = React.useState(false)
@@ -1110,7 +1135,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       const chat = a.dataset.pathChat ?? "", project = (store.getState().chats as { id: string; projectId?: string }[]).find((c) => c.id === chat)?.projectId
       void loadFiles().then((m) => m.openReplyPath(chat, a.dataset.path ?? "", project, isPhone)).then((open) => {
         if (!open) return
-        if (!("dir" in open)) return setReplyFile(open)
+        if (!("dir" in open)) return setReplyFile({ ...open, chat })
         setFilesAt((was) => ({ dir: open.dir, n: (was?.n ?? 0) + 1 }))
         // The cards open too, as the paperclip's Files does: below 1400 px they start closed, and Files would not show.
         if (isPhone) setPage("files"); else { setShowFiles(true); setCardsPref(true) }
@@ -1411,9 +1436,27 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     const mod = await import("../phone-link.mjs").catch(() => null)
     setPhone({ id, html: mod ? mod.phoneDialogBody(r?.status === 200 ? r.body.remoteOrigin : "", id) : null })
   }
-  const patchDraft = (fn: (d: Draft) => Draft) =>
-    setDrafts((all) => ({ ...all, [activeId]: fn(all[activeId] ?? { text: "", chips: [] }) }))
+  const patchDraft = (fn: (d: Draft) => Draft, id = activeId) =>
+    setDrafts((all) => ({ ...all, [id]: fn(all[id] ?? { text: "", chips: [] }) }))
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
+  const addText = (t: string, id?: string) => patchDraft((d) => ({ ...d, text: d.text ? d.text + "\n" + t : t }), id)
+  // A closing dialog holds the cursor until it has faded, then gives it back to what opened it: the box takes it after that,
+  // behind its text (one drawn just now starts in front).
+  const typeIn = (box: () => HTMLTextAreaElement | null, frames = 60) => {
+    requestAnimationFrame(() => {
+      if (frames && document.querySelector('[role="dialog"]')) return typeIn(box, frames - 1)
+      const b = box()
+      b?.focus()
+      b?.setSelectionRange(b.value.length, b.value.length)
+    })
+  }
+  /** Text for the open chat's message box, after what is typed there; nothing is sent. */
+  const toComposer = (t: string) => { addText(t); typeIn(composerBox) }
+  // From an open file: what hides or covers the message box goes (a page, Bento, Dev without its chat, the cards' drawer).
+  const askFromFile = activeId ? (t: string) => { setPage(null); setProjectPage(null); showChat(); if (!floatStack) closeCards(); toComposer(t) } : undefined
+  // A file opened from the right pane's chat asks that chat.
+  const askFromReply = splitShown && replyFile?.chat === split.id
+    ? (t: string) => { addText(t, replyFile.chat); typeIn(() => composerIn(document.querySelector('[data-slot="split-pane"]'))) } : askFromFile
   // Text a live chat hands back (a refused send, or a held one Stop returned) goes in front of what was typed since, after
   // what came back before it (back: the put-back block at the top of the box), so two come back in the order sent.
   // Its files come back the same way: after the files marked back at the front, in front of any attached since. The marks
@@ -1446,7 +1489,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   }), [store])
   const quoteNo = React.useRef(0)
   // One that would put the box over a limit waits whole behind it (waiting), as does every one after it.
-  React.useEffect(() => pane ? undefined : store.onPutBack?.((id: string, sentText: string, files: Att[] = [], kept?: { typed: string; quotes: Quote[] }) =>
+  React.useEffect(() => pane ? undefined : store.onPutBack?.((id: string, sentText: string, files: Att[] = [], kept?: Kept) =>
     setDrafts((all) => {
       const was0 = all[id] ?? { text: "", chips: [] }, was = empty(was0) && was0.waiting?.length ? promote(was0) : was0
       const b = { sentText, files, kept }, d = mergeBack(was, b)
@@ -1683,7 +1726,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // below: where that touch button goes, and the thread's edges it stays inside.
   const [sel, setSel] = React.useState<{ msg: string; text: string; top: number; left: number; at: number; before?: string; after?: string; below?: { top: number; left: number; right: number; bottom: number } } | null>(null)
   const boxOpenRef = React.useRef(false)
-  const touchRef = React.useRef(typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches)
+  const touchRef = React.useRef(touchScreen())
   const readSel = () => {
     if (boxOpenRef.current) return
     const s = window.getSelection(), text = s?.toString() ?? ""
@@ -2351,6 +2394,13 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // ponytail: the # list reads the draft's end, not the caret; a #word typed mid-text gets no list.
   const hashFor = githubRepo ? /(?:^|\s)#(\w*)$/.exec(draft)?.[1] : undefined
   const hashKey = React.useRef<((e: React.KeyboardEvent) => void) | null>(null)
+  // The @ list, read from the draft's end as the # list is; a name just picked gets none.
+  const names = drafts[activeId]?.names ?? NO_NAMES
+  const atWord = isLive ? /(?:^|\s)@([^\s@]*)$/.exec(draft)?.[1] : undefined
+  const atFor = atWord !== undefined && names.some((n) => n.title === atWord) ? undefined : atWord
+  const inBox = namesIn(draft, names)
+  const boxMarks = inBox.length ? named(draft, inBox, true) : undefined
+  const linked = (activeChat?.links ?? []).flatMap((id) => chats.find((c) => c.id === id) ?? [])
   const onSlashKey = (e: React.KeyboardEvent) => {
     const first = slashList[0]
     if (!first || e.shiftKey || e.nativeEvent.isComposing || (e.target as HTMLElement).getAttribute("aria-label") !== "Message composer") return
@@ -2415,7 +2465,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     // and the key does what a text box does. Before this it sent unless the keyboard was mid-word (a suggestion showing:
     // keyCode 229, which the box leaves alone), so it sent only sometimes. A mouse screen keeps Enter sends.
     if (!e.isPropagationStopped() && e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.target === composerBox()
-      && matchMedia("(pointer: coarse)").matches) e.stopPropagation()
+      && touchScreen()) e.stopPropagation()
   }
   // how: Steer (Enter, the send mark, its button) or Interrupt; none queues it (Tab, Queue) or, with no turn running, sends it.
   const handleSend = (text: string, how?: "steer" | "now") => {
@@ -2429,7 +2479,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     const body = quoted(going, trimmed)
     if (isLive && addingRef.current.has(activeChat.id)) return setAttachSay("Still adding a file or folder. Send again in a moment.")
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
-    const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && going.length && { keep: { typed: trimmed, quotes: going } }), ...(how && { when: how }), ...(isPhone && { phone: true }) })
+    const linking = namesIn(trimmed, names)
+    const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && (going.length || linking.length) && { keep: { ...(going.length && { typed: trimmed, quotes: going }), ...(linking.length && { names: linking }) } }), ...(how && { when: how }), links: linking.map((n) => n.id), ...(isPhone && { phone: true }) })
     if (!sent) return
     followRef.current = true // the reader's own message: the thread follows it down, as on the old screen
     sentAt.current = Date.now()
@@ -2849,7 +2900,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                       wantPr={() => (store as unknown as { gitPr: () => void }).gitPr()}
                       viewPr={() => (store as unknown as { viewPr: () => Promise<{ url?: string; why?: string }> }).viewPr()}
                       github={!!githubRepo}
-                      toComposer={(t) => { setDraft(draft ? draft + "\n" + t : t); requestAnimationFrame(() => composerBox()?.focus()) }}
+                      toComposer={toComposer}
                       ask={gitAsk} asked={() => setGitAsk(null)}
                       trees={{ chats, openChat: (id) => { store.selectChat(id); setPage(null); setProjectPage(null) } }} />
                   </React.Suspense>
@@ -2967,7 +3018,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         {showFiles && isLive && (
           <div className={wrapClass}>
             <React.Suspense fallback={null}>
-              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} send={sendFiles} last={lastRemote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} />
+              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} send={sendFiles} last={lastRemote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile} />
             </React.Suspense>
           </div>
         )}
@@ -3347,7 +3398,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             ) : page === "usage" ? (
               <React.Suspense fallback={null}><UsagePage names={usageNames} onClose={() => setPage(null)} /></React.Suspense>
             ) : page === "files" ? (
-              <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} /></React.Suspense>
+              <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile} /></React.Suspense>
             ) : page === "terminal" && isPhone ? (
               <React.Suspense fallback={null}><Terminal /></React.Suspense>
             ) : page === "bento" ? (
@@ -3486,26 +3537,26 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                           {msg.held && activeChat && (() => {
                             const { id, back, now, edit } = msg.held, unhold = (store as { unhold?: (chat: string, held: string, drop?: boolean, now?: boolean) => Promise<unknown> }).unhold
                             const edits = store as HeldEdits
+                            const held = "-my-1 pointer-coarse:h-11 pointer-coarse:w-9" // big enough for a finger, and the four still fit beside the label
                             return (
                               <>
-                                {/* The desktop only: the daemon refuses a phone's edit. */}
-                                {edit && !isPhone && edits.editHeld && !edits.heldEdit?.(id) && (
-                                  <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Edit it where it waits" title="Edit it where it waits" onClick={() => edits.editHeld?.(activeChat.id, id, msg.text ?? "")}>
+                                {edit && edits.editHeld && !edits.heldEdit?.(id) && (
+                                  <Button type="button" variant="ghost" size="icon-xs" className={held} aria-label="Edit it where it waits" title="Edit it where it waits" onClick={() => edits.editHeld?.(activeChat.id, id, msg.text ?? "")}>
                                     <SquarePenIcon />
                                   </Button>
                                 )}
                                 {now && (
-                                  <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Send this now" title="Send this now (stops this turn)" onClick={() => void unhold?.(activeChat.id, id, false, true)}>
+                                  <Button type="button" variant="ghost" size="icon-xs" className={held} aria-label="Send this now" title="Send this now (stops this turn)" onClick={() => void unhold?.(activeChat.id, id, false, true)}>
                                     <ZapIcon />
                                   </Button>
                                 )}
                                 {back && (
-                                  <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Take it back into the box" title="Take it back into the box" onClick={() => void unhold?.(activeChat.id, id)}>
+                                  <Button type="button" variant="ghost" size="icon-xs" className={held} aria-label="Take it back into the box" title="Take it back into the box" onClick={() => void unhold?.(activeChat.id, id)}>
                                     <Undo2Icon />
                                   </Button>
                                 )}
                                 {(back || !id.startsWith("local:")) && (
-                                  <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Drop it" title="Drop it (not sent)" onClick={() => void unhold?.(activeChat.id, id, true)}>
+                                  <Button type="button" variant="ghost" size="icon-xs" className={held} aria-label="Drop it" title="Drop it (not sent)" onClick={() => void unhold?.(activeChat.id, id, true)}>
                                     <Trash2Icon />
                                   </Button>
                                 )}
@@ -3518,8 +3569,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                           const edit = msg.held && activeChat && (store as HeldEdits).heldEdit?.(msg.held.id)
                           return edit && msg.held && activeChat
                             ? <HeldEdit key={edit.was} store={store as HeldEdits} chat={activeChat.id} held={msg.held.id} edit={edit} />
-                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}>{githubRepo
-                              ? <GitHubText text={msg.text ?? ""} /> : msg.text}</div>
+                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}>{named(msg.text ?? "", activeChat?.names ?? NO_NAMES, false, !!githubRepo)}</div>
                         })()}
                         {pictures(msg.images, "Sent picture")}
                         {msg.attached && msg.attached.length > 0 && (
@@ -3539,7 +3589,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 return (
                   <div key={msg.id} data-msg={msg.id} className="flex flex-col gap-2">
                     <div className="flex items-baseline gap-2 text-[12px]">
-                      <span className="font-medium text-ring">
+                      <span className="font-medium text-ring" style={activeChat?.agentId && msg.author === activeChat.agent ? { color: agentColour(activeChat.agentId) } : undefined}>
                         {msg.author ?? "Primary Agent · Model Large"}
                       </span>
                       {msg.time && <span className="text-muted-foreground" title={msg.timeFull}>· {msg.time}</span>}
@@ -3797,6 +3847,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
               {hashFor !== undefined && activeId && <React.Suspense fallback={null}>
                 <HashPicker key={activeId} chat={activeId} draft={draft} word={hashFor} setDraft={setDraft} keys={hashKey} />
               </React.Suspense>}
+              {atFor !== undefined && activeChat && <React.Suspense fallback={null}>
+                <AtPicker key={activeId} me={activeChat} chats={chats} draft={draft} word={atFor} patch={patchDraft} keys={hashKey} />
+              </React.Suspense>}
               {slashList.length > 0 && (
                 <div className="relative">
                   <div data-slot="slash-list" role="group" aria-label="Commands" className="absolute inset-x-0 bottom-0 z-10 flex max-h-[260px] flex-col overflow-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md">
@@ -3837,10 +3890,11 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   away?.state === "moved" ? "This chat carries on at " + (away.movedTo || "the remote") + ": open it there (the title-bar badge switches to it)"
                   : awayLine ? "Moving to the remote…"
                   : isDesktop
-                    ? "Message agent… (/ for commands)"
+                    ? isLive ? "Message agent… (/ for commands, @ for chats)" : "Message agent… (/ for commands)"
                     : "Message agent…"
                 }
                 textareaProps={{ "aria-label": "Message composer" }}
+                marks={boxMarks}
                 className="border border-transparent focus-within:border-ring/50"
                 trailing={
                   <>
@@ -3957,7 +4011,12 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   </>
                 }
               />
-
+              {linked.length > 0 && activeChat && <React.Suspense fallback={null}>
+                <LinkRow links={linked} compact={isPhone} onOpen={handleSelectThread} onUnlink={(c) => {
+                  patchDraft((d) => ({ ...d, names: d.names?.filter((n) => n.id !== c.id) })) // still in the box: words now, no link
+                  void chatAct(activeChat, "unlink", c.id)
+                }} />
+              </React.Suspense>}
             </div>
           </div>
         )}
@@ -3985,6 +4044,23 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     </div>
   )
 
+  // The PR view and its list. What its buttons send goes to this chat, queued behind a turn or an open ask; Ask a question
+  // adds #N to what the box holds and sends nothing.
+  const githubView = githubRepo && activeId && <React.Suspense fallback={null}>
+    <GithubReferences key={activeId + githubRepo} first={rowPr} took={() => setRowGo(null)} chat={activeId} project={activeChat?.projectId} store={store} openLink={openLink} Markdown={Markdown} pane={!!pane}
+      say={async (text) => {
+        const sent = store.sendMessage(activeId, text, "user", { when: "queue", ...(isPhone && { phone: true }) }) as Promise<string | null> | null
+        if (!sent) return "Not sent: this chat takes no messages now."
+        const why = await sent
+        if (!why && activeIdRef.current === activeId) followRef.current = true
+        return why
+      }}
+      ask={(n) => {
+        patchDraft((d) => ({ ...d, text: `${d.text}${/\S$/.test(d.text) ? " " : ""}#${n} ` }))
+        requestAnimationFrame(() => { const box = composerBox(); box?.focus(); box?.setSelectionRange(box.value.length, box.value.length) })
+      }} />
+  </React.Suspense>
+
   // Split view's pane is this shell without the top bar, banners and status bar: the chat stage and the dialogs its chat opens.
   const shell = (
     <div
@@ -3994,6 +4070,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       style={pane?.clear ? { marginRight: 300 } : undefined}
     >
       {/* Calm 48px borderless top bar */}
+      {pane && githubView}
       {!pane && <header className="next-topbar relative flex h-12 shrink-0 items-center justify-between gap-2 px-3 max-md:h-11 max-md:px-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex items-center gap-2">
@@ -4049,10 +4126,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
           )
         })()}
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setPage(null); setProjectPage(null) }} />
-        {githubRepo && activeId && <React.Suspense fallback={null}>
-          <GithubReferences key={activeId + githubRepo} first={rowPr} took={() => setRowGo(null)} chat={activeId} project={activeChat?.projectId} store={store} openLink={openLink} Markdown={Markdown} />
-        </React.Suspense>}
-        {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
+        {githubView}
+        {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} ask={askFromReply} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
         {jobsOpen && <React.Suspense fallback={null}><Jobs store={store as any} projects={snap.projects} project={activeChat?.projectId} close={() => setJobsOpen(false)} /></React.Suspense>}

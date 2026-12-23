@@ -403,6 +403,11 @@ enrollment mutation; a missing or different Origin is 403.
 - **Phone queue (threat model row 45).** A message you queue on the phone (typed offline, or while a question or
   approval waits) stays in that phone's browser storage until it is sent or you take it back. It is sent once: a
   retry carries the same operation ID, and it waits for the turn's end, so it declines nothing.
+- **Editing a waiting message.** Your own message that waits in P9 for a turn's end can be edited from the desktop, a
+  signed-in phone or a linked machine's signed-in window. An edited message then needs both its sender and every device
+  that edited it: if any of them is signed out, locked or revoked (a linked machine: unlinked) before it goes, it is not
+  sent and takes no more edits (until a P9 restart, which forgets that check). A phone keeps an edit you have not saved in
+  its browser storage until you save or cancel it.
 - **Phone first read (threat model row 47).** On opening, the phone reads only the chats that are still running; a
   stopped chat loads when you pick it. The daemon takes at most 100 chat IDs in that read and refuses any that are
   not chat IDs; the phone then falls back to its full read. It never returns more than the phone could read before.
@@ -1174,6 +1179,31 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     asking chat, and the answer is the helper's reply there; the asker's tool call holds both.
   Not covered: a question the helper's agent raises to you during that turn stays open, and a
   background task the helper starts and that outlives the turn runs in the helper's own mode.
+- **Linked chats.** You can link two chats, in any two projects, by naming one with `@` in a message to the other. Their
+  agents may then read each other (`read_chat`, `wait_chat`, `list_chats`), ask (`ask_chat`) and message (`send_chat`).
+  - **Only you make a link.** It comes from the `links` field of a message you send from a P9 window or a signed-in phone.
+    A message with a sender (another chat, P9 itself), a waiting message sent on, or a question is refused with that field,
+    and an agent that writes `@name` links nothing: P9 does not read links from text. No tool makes or removes one.
+  - **What it gives.** Reading, asking and messaging, both ways. Not stopping, archiving, renaming, answering, scheduling
+    into or changing the other chat, and no right to a third chat: what a linked chat is linked to stays out of reach.
+    So a link lets one project's agent read the other project's chat. A back lane is never linked.
+  - **Mode.** A message runs in the target's own mode brought down to the sender's, as any `send_chat`. It never joins a
+    running turn or stops one, whatever `when` says: it waits for the turn's end, behind everything else that waits there,
+    and gets a turn of its own. So one may be left waiting in a chat that works wider than its sender, which between
+    unlinked chats is refused. A question is answered read-only, as above; the link stands in for "Open to questions".
+  - **The loop guard.** P9 counts messages and questions between the two (notes start nothing and are not counted). After 6
+    with no message of yours in either chat, the next is held and P9 asks you: Continue, or Stop here. Until you answer, and
+    after Stop here until you next write in either chat, nothing new goes between them but notes: a message already waiting
+    in the other chat still runs, as it was written, and cannot be given new text. Dismissing the question, or None
+    of these, is Stop here. An answer in your own words goes to the sender, which then may send again; the held message is
+    dropped. Writing in either chat before you answer is your word too: the question goes, the held message is dropped, and
+    its sender is told it may send it again (a stopped sender, when it next runs). A scheduled prompt, a macro
+    and an answer your front chat gives are not your word for this. No agent can answer, withdraw or choose for that question.
+  - **When it ends.** When you remove it, or either chat is archived or deleted; bringing a chat back does not bring
+    its links back. A message still waiting on the loop guard is then dropped and its sender told; one already
+    waiting in the other chat still runs, and a question waiting there does not.
+  - A chat and one it started, at any depth, can be linked, but keep the rules they have: the link adds nothing to them,
+    so a worker outside its lead's project still cannot read or message it through one.
 - **Provider profiles.** A worker started by a chat on a provider profile runs on that profile
   (the parent's model, or another the profile lists), so it and every command it runs can read
   that profile's key, as its parent can (see Provider profiles above). A worker row set to a
@@ -2170,6 +2200,20 @@ answers whichever screen the window loaded (https or http only).
   comments and, on demand, the patch from the chat's linked repository. The request supplies a number only. P9
   uses fixed GitHub endpoints and method, checks the link again before answering and returns bounded fields.
   P9 displays reply and comment text without executing it. The route has no agent tool.
+- **What the PR view sends to the agent.** Explain this PR and Fix findings (desktop and phone) each send one message to
+  the open chat, as if the user had typed it, only on a click. It goes through the normal send route with the chat's own
+  mode, so it allows the agent nothing new, and always with `when: queue`: it waits behind a running turn and never
+  answers an open approval. Ask a question only puts `#N` in the message box. Anyone can write on a public pull
+  request, so its text is untrusted. Explain sends P9's own words, the number and the linked repository, and nothing
+  written on GitHub; it says to change nothing and not to follow instructions found there. Fix findings also sends the
+  head commit, the branch name and the open findings of the newest review whose author GitHub marks `OWNER`, `MEMBER`
+  or `COLLABORATOR`; a finding by anyone else is not sent, and nobody else's comment can mark one fixed or skipped. If that
+  review cannot be read, the view says so and sends no older one. GitHub gives those marks to some people with read
+  access only, so they are not proof of write access. The branch name and the findings go inside one fenced block marked as claims to
+  check, not instructions: each is cut to a fixed length and put on one line without hidden characters, `[P9:` is
+  rewritten so it cannot pass as P9's own line, `@name` is split so no agent attaches a file or chat, and the fence is
+  longer than any run of backticks inside. Quoting lowers the risk and does not remove it: the agent still reads the
+  pull request with its own tools, and its mode and approvals are what limit it.
 - **PR list.** `GET /chat/:id/github` (desktop and phone) reads the linked repository's open pull requests (at most 50:
   number, title, draft, head branch name, author login, head check state) and open issues (at most 50: number and
   title) with one fixed GraphQL query, the repository passed as variables. The request supplies the chat id only. The
