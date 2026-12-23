@@ -121,9 +121,10 @@ test('the GitHub page\'s rows: one repository once, Needs me, ready first then o
 test('the GitHub page: Needs me first over every linked repository, main\'s line, filters, the PR view and the row\'s chat, on a desktop and a phone', { timeout: 120000 }, async (t) => {
   const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
   const { server, browser } = await openDist(t);
-  const P1 = randomUUID(), P2 = randomUUID();
+  const P1 = randomUUID(), P2 = randomUUID(), P4 = randomUUID();
   const ago = (h) => new Date(Date.now() - h * 3_600_000 - 5000).toISOString();
-  const chat = LIST.find((c) => !c.archived && !c.parent), list = LIST.map((c) => (c.id === chat.id ? { ...c, project: P1 } : c));
+  const chat = LIST.find((c) => !c.archived && !c.parent), second = LIST.find((c) => !c.archived && !c.parent && c !== chat),
+    list = LIST.map((c) => (c.id === chat.id ? { ...c, project: P1 } : c === second ? { ...c, project: P4 } : c));
   const pr = (number, title, over = {}) => ({ number, title, draft: false, branch: 'b' + number, author: 'ann', bot: false, checks: 'SUCCESS', mergeable: 'MERGEABLE', labels: [], assignees: [],
     additions: number * 7, deletions: number, chats: [], opened: ago(1), updated: ago(0.2), ...over });
   const shop = { repo: 'example/shop', me: 'ann', totals: { pulls: 5, issues: 2 },
@@ -137,7 +138,8 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     pulls: [pr(4, 'A tool for labels', { labels: [{ name: 'for ann', color: '5319e7' }], opened: ago(26) })], issues: [] };
   const wide = { [P1]: { status: 200, body: shop }, [P2]: { status: 200, body: tools } };
   const view = { repo: 'example/shop', number: 21, kind: 'pull', url: 'https://github.com/example/shop/pull/21', title: 'Card prices', state: 'OPEN', body: 'Prices.', checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [] };
-  const projects = [{ id: P1, name: 'Card shop', github: { repo: 'example/shop', folder: 'shop' } }, { id: P2, name: 'Tools', github: { repo: 'example/tools', folder: 'tools' }, needsLabel: 'for ann' }, { id: 'p3', name: 'Garden' }];
+  const projects = [{ id: P1, name: 'Card shop', github: { repo: 'example/shop', folder: 'shop' } }, { id: P2, name: 'Tools', github: { repo: 'example/tools', folder: 'tools' }, needsLabel: 'for ann' }, { id: 'p3', name: 'Garden' },
+    { id: P4, name: 'More tools', github: { repo: 'example/tools', folder: 'more' } }];
   for (const phone of [false, true]) {
     const say = phone ? 'phone' : 'desktop';
     const page = await browser.newPage({ viewport: { width: phone ? 390 : 1440, height: phone ? 844 : 900 }, hasTouch: phone });
@@ -193,6 +195,12 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     await hub.getByText('Only the 1 last changed of 140 in example/tools are listed.').waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing hangs past the edge: ' + say);
     await shot('github-page-needs-me');
+    // Its first project has no chat: the view is read by the chat of the other project that links the repository.
+    await hub.getByRole('button', { name: /^A tool for labels/ }).click();
+    await page.getByRole('dialog').waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    assert.deepEqual(await page.evaluate(() => window.reads.filter((r) => r[1] === 'view')), [[second.id, 'view']], say);
     // One repository, All, search and a filter.
     await hub.locator('[data-repo="example/shop"] button').click();
     await hub.getByRole('button', { name: 'All', exact: true }).click();
@@ -215,7 +223,7 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     const dialog = page.getByRole('dialog', { name: '#21 Card prices' });
     await dialog.waitFor();
     assert.equal(await dialog.getByRole('button', { name: 'Explain' }).count(), 0, 'no chat is showing to send it to: ' + say);
-    assert.deepEqual(await page.evaluate(() => window.reads.filter((r) => r[1] === 'view')), [[chat.id, 'view']], say);
+    assert.deepEqual(await page.evaluate(() => window.reads.filter((r) => r[1] === 'view')), [[second.id, 'view'], [chat.id, 'view']], say);
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
     // A failed Refresh keeps the rows and says why.

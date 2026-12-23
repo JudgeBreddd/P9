@@ -143,13 +143,14 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
     return () => { seq.current++; clearInterval(t); document.removeEventListener("visibilitychange", tick) }
   }, [read])
 
-  // The view reads and works from a chat: the row's own, else the newest of the project that answered, else that project.
+  // The view reads and works from a chat: the row's own, else the newest of the project that answered, else of
+  // another that links the repository, else the project itself.
   const openRow = (x: Item) => {
     const r = repos.find((y) => y.repo === x.repo)
     if (!r) return
     const from = reads[r.repo]?.id ?? r.id
     const c = chats.find((y) => y.id === chatOf(x.chats ?? [], chats)?.id)
-      ?? chats.filter((y) => !y.archived && y.projectId === from).sort((a, b) => (b.usedAt ?? 0) - (a.usedAt ?? 0))[0]
+      ?? chats.filter((y) => !y.archived && r.projects.includes(y.projectId ?? "")).sort((a, b) => Number(b.projectId === from) - Number(a.projectId === from) || (b.usedAt ?? 0) - (a.usedAt ?? 0))[0]
     setOpen({ n: x.number, chat: c?.id ?? from, project: c?.projectId ?? from, at: Date.now() })
   }
   // Work on PR made a chat: it shows, not this page. A merge: the list is read again.
