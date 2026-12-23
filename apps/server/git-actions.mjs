@@ -259,6 +259,7 @@ export function createGit({ link, writer = null }) {
     if (b.action === 'open-pr') return openPr(id, b);
     if (b.action === 'merge' || b.action === 'ready') return prAct(id, b);
     if (b.action === 'write') return write(id, b);
+    if (b.action === 'switch-main') return switchMain(id, b);
     if (b.action !== 'commit') return refuse(400, 'bad-action');
     if (!str(b.branch, 255)) return refuse(400, 'bad-branch');
     if (!str(b.root, 4096)) return refuse(400, 'bad-root');
@@ -564,6 +565,29 @@ export function createGit({ link, writer = null }) {
   // branch to it only by a fast-forward (git merge --ff-only, as a terminal pull --ff-only: changes in the working tree
   // that the new commits touch make git refuse, the rest are carried). Never a merge commit or a rebase: a branch with
   // its own commits the upstream lacks is refused (409 diverged) and keeps everything.
+  // Switch to main: a detached HEAD back onto the default branch (main when P9 cannot tell), only from a clean tree, so
+  // nothing the person has is carried over or lost. No local branch of that name: git makes it from the remote's.
+  async function switchMain(id, b) {
+    if (!str(b.root, 4096)) return refuse(400, 'bad-root');
+    const f = await folderOf(id); if (!f.cwd) return f;
+    const st = await read(f.cwd, f.github);
+    if (st.error) return refuse(409, st.error);
+    const cwd = st.root, to = st.defaultBranch ?? 'main';
+    if (busy.has(cwd)) return refuse(409, 'busy');
+    busy.add(cwd);
+    try {
+      if (st.root !== b.root) return refuse(409, 'folder-moved', { now: st.root });
+      if (st.branch !== null) return refuse(409, 'not-detached', { now: st.branch });
+      if (st.op) return refuse(409, 'in-progress', { op: st.op });
+      if (st.unmerged || st.files.length) return refuse(409, 'dirty');
+      if (to.startsWith('-')) return refuse(409, 'bad-branch');
+      const r = await run('git', ['switch', '--no-recurse-submodules', to], { cwd, timeout: LIMITS.actionMs });
+      if (r.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'switch', output: r.out, done: [] } };
+      const now = await read(cwd, f.github);
+      return { status: 200, body: { done: ['switch'], branch: to, git: now.error ? null : now } };
+    } finally { busy.delete(cwd); }
+  }
+
   async function pull(id, b) {
     if (!str(b.branch, 255) || !b.branch) return refuse(400, 'bad-branch');
     if (!str(b.root, 4096)) return refuse(400, 'bad-root');
@@ -653,6 +677,26 @@ export function createGit({ link, writer = null }) {
       return { id: p.id, state: p.state, isDraft: !!p.isDraft, mergeable: word(p.mergeable, /^[A-Z_]+$/), review: word(p.reviewDecision, /^[A-Z_]+$/),
         checks: word(roll?.state, /^[A-Z_]+$/), ...(allChecks && { checkList }), failing, headOid: p.headRefOid, base: String(p.baseRefName ?? ''), methods };
     } catch { return null; }
+  }
+
+  // The linked repository's open PRs, newest change first (at most 50), from GitHub by name, whatever the folder has
+  // checked out: { repo, pulls: [{ number, title, draft, branch, author, checks (the head's rollup or null) }] }.
+  const PULLS = 'query($o:String!,$n:String!){repository(owner:$o,name:$n){pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title isDraft headRefName author{login} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}';
+  async function pulls(id) {
+    const row = UUID.test(id ?? '') ? link.row(id) : null;
+    if (!row) return refuse(404, 'not-found');
+    const repo = link.githubOf?.(row)?.repo;
+    if (!repo) return refuse(409, 'github-not-linked');
+    const [o, n] = repo.split('/');
+    const x = await ghApi(['graphql', '-f', 'query=' + PULLS, '-f', `o=${o}`, '-f', `n=${n}`], { timeout: LIMITS.prMs });
+    if (x.code !== 0) return refuse(502, 'gh-' + ghWhy(x));
+    try {
+      const word = (v) => typeof v === 'string' && /^[A-Z_]+$/.test(v) ? v : null;
+      const list = JSON.parse(x.stdout).data.repository.pullRequests.nodes.filter(p => validNumber(String(p?.number))).map(p => ({
+        number: p.number, title: String(p.title ?? '').slice(0, 300), draft: !!p.isDraft, branch: String(p.headRefName ?? '').slice(0, 255),
+        author: String(p.author?.login ?? '').slice(0, 100), checks: word(p.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state) }));
+      return { status: 200, body: { repo, pulls: list } };
+    } catch { return refuse(502, 'gh-error'); }
   }
 
   const validNumber = (number) => /^[1-9][0-9]{0,9}$/.test(number) && Number(number) <= 2147483647;
@@ -941,5 +985,5 @@ export function createGit({ link, writer = null }) {
 
   // As server.mjs's reply() takes it: { status, ...body }.
   const flat = ({ status, body }) => ({ status, ...body });
-  return { mergeReference: (id, number, body) => mergeReference(id, number, body).then(flat), reference: (id, number, diff) => reference(id, number, diff).then(flat), status: (id) => status(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
+  return { mergeReference: (id, number, body) => mergeReference(id, number, body).then(flat), reference: (id, number, diff) => reference(id, number, diff).then(flat), pulls: (id) => pulls(id).then(flat), status: (id) => status(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
 }

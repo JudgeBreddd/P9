@@ -28,14 +28,58 @@ export type GithubAnswer = { status?: number; body?: Partial<ReferenceResult> & 
 
 const messages: Record<string, string> = {
   "github-reference-unavailable": "GitHub could not find this reference or the current login cannot read it.",
-  "gh-missing": "Install the GitHub CLI on the machine running P9.",
-  "gh-signed-out": "Sign in to the GitHub CLI on the machine running P9.",
+  "gh-missing": "Install the GitHub CLI (gh) on the machine running P9, then run gh auth login there.",
+  "gh-signed-out": "Sign in to GitHub on the machine running P9: run gh auth login in a terminal there.",
   "github-not-linked": "This project has no linked GitHub repository.",
   "github-link-changed": "The project’s GitHub link changed. Reopen the reference to see the current repository.",
 }
 
-function GithubReferenceDialog({ number, read, merge, close, openLink }: {
+type Pull = { number: number; title: string; draft: boolean; branch: string; author: string; checks: string | null }
+// #N in P9's blue (the kit's, apps/web/src/k9/kit.mjs: the light theme's --ring is grey). The head's checks as a word and its colour: green passed, red failing, plain while running or with none.
+const CHECKS: Record<string, [string, string]> = { SUCCESS: ["passed", "text-success"], FAILURE: ["failing", "text-destructive"], ERROR: ["failing", "text-destructive"],
+  PENDING: ["running", ""], EXPECTED: ["waiting", ""] }
+
+// The linked repository's open PRs, read from GitHub (git-actions.mjs pulls), whatever the folder has checked out;
+// a row opens that PR's view.
+function PullList({ read, pick, close }: { read: () => Promise<GithubAnswer>; pick: (n: number) => void; close: () => void }) {
+  const [answer, setAnswer] = React.useState<GithubAnswer | null>(null)
+  const [attempt, setAttempt] = React.useState(0)
+  React.useEffect(() => { let on = true; read().then((r) => { if (on) setAnswer(r) }); return () => { on = false } }, [attempt]) // eslint-disable-line react-hooks/exhaustive-deps
+  const list = answer?.status === 200 ? (answer.body as unknown as { repo: string; pulls: Pull[] }) : null
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) close() }}>
+      <DialogContent data-slot="github-pulls" className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Pull requests</DialogTitle>
+          <DialogDescription>{list ? `${list.repo} · ${list.pulls.length} open` : "Open pull requests on GitHub"}</DialogDescription>
+        </DialogHeader>
+        {!answer && <p role="status">Reading GitHub…</p>}
+        {answer && !list && <div className="flex flex-col items-start gap-2">
+          <p role="alert" className="text-sm text-destructive">{messages[answer.body?.error ?? ""] ?? "GitHub did not answer."}</p>
+          <Button type="button" variant="outline" size="sm" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button>
+        </div>}
+        {list && !list.pulls.length && <p className="text-sm text-muted-foreground">No open pull requests.</p>}
+        {list && <ul className="flex flex-col">{list.pulls.map((p) => {
+          const [word, tone] = CHECKS[p.checks ?? ""] ?? ["no checks", ""]
+          return <li key={p.number}>
+            <Button type="button" variant="ghost" data-pull={p.number} onClick={() => pick(p.number)}
+              className="h-auto w-full min-w-0 flex-col items-stretch gap-0.5 px-2 py-1.5 text-left font-normal">
+              <span className="flex min-w-0 gap-2 text-sm"><b className="shrink-0 font-medium text-link">#{p.number}</b><span className="truncate">{p.title}</span></span>
+              <span className="flex min-w-0 font-mono text-xs text-muted-foreground">
+                <span className={tone}>{word}</span><span className="truncate">{[p.draft && "draft", p.branch, p.author].filter(Boolean).map((x) => "\u00a0· " + x).join("")}</span>
+              </span>
+            </Button>
+          </li>
+        })}</ul>}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function GithubReferenceDialog({ number, read, merge, close, back, openLink }: {
   number: number
+  /** Opened from the PR list: a way back to it. */
+  back?: () => void
   read: (diff?: true) => Promise<GithubAnswer>
   merge: (action: GithubMerge) => Promise<GithubAnswer>
   close: () => void
@@ -98,6 +142,7 @@ function GithubReferenceDialog({ number, read, merge, close, openLink }: {
         </div>}
         {item && <>
           <div className="flex flex-wrap gap-2">
+            {back && <Button type="button" variant="ghost" size="sm" onClick={back}>All pull requests</Button>}
             <Button type="button" variant="outline" size="sm" onClick={() => openLink(item.url)}>Open on GitHub</Button>
             {item.canMerge && !mergeAsk && !merged && <Button type="button" variant="outline" size="sm" disabled={merging}
               onClick={() => void sendMerge()}>{merging ? "Checking merge…" : "Merge pull request…"}</Button>}
@@ -151,20 +196,23 @@ const call = (action: string, body: object): Promise<GithubAnswer> =>
 
 // Mounted by NextApp only while a desktop chat of a linked project is showing (keyed by chat and repository, so either
 // changing closes the view). A #N reference button in the chat, or the Git card's View PR (the "p9-github" event),
-// opens that number here; kept out of NextApp so none of it is parsed before /next is usable.
+// opens that number here, and the card's Pull requests (the event with 0) the list; kept out of NextApp so none of it is parsed before /next is usable.
 export default function GithubReferences({ chat, store, openLink }: { chat: string; store: unknown; openLink: (url: string) => void }) {
   const [number, setNumber] = React.useState<number | null>(null)
+  const [fromList, setFromList] = React.useState(false)
+  const show = (n: number | null, listed = false) => { setNumber(n); setFromList(listed) }
   React.useEffect(() => {
     const click = (event: MouseEvent) => {
       const button = (event.target as Element | null)?.closest?.<HTMLElement>("[data-github-reference]")
-      if (button) setNumber(Number(button.dataset.githubReference))
+      if (button) show(Number(button.dataset.githubReference))
     }
-    const ask = (event: Event) => setNumber((event as CustomEvent<number>).detail)
+    const ask = (event: Event) => show((event as CustomEvent<number>).detail)
     document.addEventListener("click", click)
     window.addEventListener("p9-github", ask)
     return () => { document.removeEventListener("click", click); window.removeEventListener("p9-github", ask) }
   }, [])
-  return number ? <GithubReferenceDialog key={number} number={number} close={() => setNumber(null)}
+  if (number === 0) return <PullList read={() => call("githubPulls", { id: chat })} pick={(n) => show(n, true)} close={() => show(null)} />
+  return number ? <GithubReferenceDialog key={number} number={number} close={() => show(null)} back={fromList ? () => show(0) : undefined}
     read={(diff) => call("githubReference", { id: chat, number, ...(diff && { diff: true }) })}
     merge={(merge) => call("githubReference", { id: chat, number, merge }).then(r => { if (r.status === 200) (store as { gitPr: () => void }).gitPr(); return r })}
     openLink={openLink} /> : null

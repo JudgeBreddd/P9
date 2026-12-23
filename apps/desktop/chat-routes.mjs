@@ -90,6 +90,7 @@ export const NEXT_ACTIONS = [
   'deleteMacro',
   'gitPr',
   'githubReference',
+  'githubPulls',
   'lock',
   'setLock',
   'delegation',

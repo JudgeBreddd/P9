@@ -12,8 +12,8 @@ const OP = op => `A ${op} is not finished: finish or abort it in a terminal firs
 export function quickAction(st) {
   if (!st) return OFF('Git', 'Reading git status');
   if (st.error) return OFF('Git', st.error === 'not-a-repo' ? 'This folder is not a git repository.' : 'Git status could not be read.');
-  if (st.branch === null) return OFF('Commit', 'Detached HEAD: check out a branch first.');
   if (st.op) return OFF('Commit', OP(st.op));
+  if (st.branch === null) return ACT('Switch to ' + (st.defaultBranch ?? 'main'), 'switch-main');
   if (st.unmerged) return OFF('Commit', GIT_WHY.unmerged);
   if (st.files.length) return ACT('Commit', 'commit', onDefault(st) ? { confirmDefault: true } : {});
   const p = pushWhy(st);
@@ -99,6 +99,8 @@ export const GIT_WHY = {
   'folder-moved': 'The chat\'s folder is now a different repository. Nothing was changed; look again.',
   'bad-root': 'The card had no folder to act on. Look again.',
   busy: 'A git action is already running in this folder.',
+  dirty: 'This folder has uncommitted changes. Commit or stash them first. Nothing was changed.',
+  'not-detached': 'The folder is on a branch already. Nothing was changed.',
   unpushed: 'GitHub does not show this branch at this commit. Push it first, or check that gh can read this repository.',
   'pr-same-branch': 'This branch is the repository\'s default branch, which a pull request goes into.',
   'gh-missing': 'Install the GitHub CLI (gh) to open a pull request.',
@@ -153,6 +155,7 @@ export function failText(r) {
 export function gitSaid(act, r) {
   const b = r.body ?? {};
   if (r.status !== 200) return { txt: (act.action === 'commit' && b.done?.includes('commit') ? 'Committed. ' : '') + failText(r) + (b.error === 'hook-added' && b.files?.length ? ' (' + b.files.slice(0, 3).join(', ') + ')' : ''), level: 'warn' };
+  if (act.action === 'switch-main') return { txt: `Switched to ${b.branch}.`, level: 'ok' };
   if (act.action === 'pull') return { txt: b.upToDate ? `Already up to date with ${act.branch}'s upstream.` : `Pulled: ${act.branch} is now at ${String(b.to).slice(0, 7)}.`, level: 'ok' };
   if (act.action === 'push') return { txt: `Pushed to ${b.ref} on ${b.remote}` + (b.tracked ? '' : '. Git did not record it as the branch\'s upstream.'), level: b.tracked ? 'ok' : 'warn' };
   const to = b.branch ?? act.branch;

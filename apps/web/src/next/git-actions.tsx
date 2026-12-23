@@ -26,7 +26,7 @@ export type GitPr = { pr: { number: number; title: string; url: string; detail?:
 
 // What an action says while it is out.
 const runOf = (a: Act) => a.action === "merge" ? (a.confirm ? "Merging…" : "Asking GitHub…") : a.action === "ready" ? "Marking ready…"
-  : a.action === "open-pr" ? (a.confirm ? "Opening PR…" : "Asking GitHub…") : ({ commit: "Committing…", push: "Pushing…", pull: "Pulling…" } as Record<string, string>)[a.action]
+  : a.action === "open-pr" ? (a.confirm ? "Opening PR…" : "Asking GitHub…") : ({ commit: "Committing…", push: "Pushing…", pull: "Pulling…", "switch-main": "Switching…" } as Record<string, string>)[a.action]
 // What the Open PR dialog held, per chat, source repository and branch, until a PR is opened or found:
 // a refused or failed one reopens with it, never on another branch's PR.
 const prDrafts = new Map<string, { title: string; body: string; draft: boolean }>()
@@ -87,6 +87,8 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
     if (action === "push") return void send({ action: "push", root: st.root, branch: st.branch, head: st.head })
     if (action === "pull") return void send({ action: "pull", root: st.root, branch: st.branch, head: st.head ?? null })
     if (action === "view-pr") return void view()
+    if (action === "switch-main") return void send({ action, root: st.root })
+    if (action === "pulls") return void window.dispatchEvent(new CustomEvent("p9-github", { detail: 0 }))
     if (action === "open-pr") void send({ action: "open-pr", root: st.root, branch: st.branch, head: st.head })
   }
   React.useEffect(() => { if (ask) { asked?.(); go(ask) } }, [ask]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -101,6 +103,8 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
   }
   const q: { label: string; action?: string; disabled?: boolean; why?: string } = run ? { label: run, disabled: true, why: "Running" } : quickAction(st)
   const items: { action: string; label: string; disabled: boolean; why: string }[] = menuItems(st, pr)
+  // A linked project: its open PRs from GitHub, whatever is checked out (github-reference-dialog.tsx).
+  if (github) items.push({ action: "pulls", label: "Pull requests", disabled: false, why: "" })
   return (
     <div data-slot="git-actions" className="mt-1.5 flex flex-col gap-1 pl-5">
       {row && (
