@@ -1,7 +1,7 @@
 // The window's chat actions (main.mjs p9:chat): each names a daemon route and passes the body on; the daemon checks every
 // field again. Its own module so a phone's /next can name the same routes over HTTP. agentIds: the agent catalog's ids.
 // NEXT_MISSION is the other channel's list (p9:mission), kept here so a test can import it without Electron.
-import { TAIL_MAX, parseMachinePatch } from '../../packages/protocol/index.mjs';
+import { TAIL_MAX } from '../../packages/protocol/index.mjs';
 import { projectRoutes } from './project-routes.mjs';
 
 export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
@@ -143,7 +143,8 @@ export const chatRoutes = (AGENT_IDS) => {
     || (key === 'notes_roots' && typeof value === 'object' && Object.keys(value).length <= 16 && Object.entries(value).every(([name, folder]) => name.length <= 64 && short(folder)))));
   return {
     list: () => ['GET', '/chat?lists=fresh'], // with each agent's model lists
-    machine: body => !Object.keys(body).length ? ['GET', '/machine'] : !!parseMachinePatch(body) && ['POST', '/machine', body],
+    // Machine identity and hold switch: {} reads it, anything else updates it (the daemon checks the shape).
+    machine: body => !Object.keys(body).length ? ['GET', '/machine'] : ['POST', '/machine', body],
     // only/until (E2): one chat's history, or the chats still running at launch; the daemon checks them again.
     // tail (P20, with only): the newest tail blocks of each of those chats. shots: images as places.
     events: ({ after = 0, wait = 0, only, until, tail }) => Number.isSafeInteger(after) && after >= 0 && Number.isSafeInteger(wait) && wait >= 0 && wait <= 8000

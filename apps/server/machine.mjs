@@ -1,7 +1,7 @@
 // Persistent machine identity and hold state for this daemon, stored in the ledger prefs table.
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
-import { MULTI_MACHINE_PROTOCOL, MACHINE_KINDS, MACHINE_KIND_ICON, MACHINE_ICONS, parseMachinePatch } from '../../packages/protocol/index.mjs';
+import { MULTI_MACHINE_PROTOCOL, MACHINE_KINDS, MACHINE_KIND_ICON, MACHINE_ICON_SLUG, parseMachinePatch } from '../../packages/protocol/machine.mjs';
 
 const inferKind = () => (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? 'server' : 'desktop');
 
@@ -22,7 +22,7 @@ export function createMachine({ db, version, hostname = os.hostname(), defaultKi
     const kind = MACHINE_KINDS.includes(savedKind) ? savedKind : (MACHINE_KINDS.includes(defaultKind) ? defaultKind : 'desktop');
     const customName = getPref('machine-name') ?? '';
     const savedIcon = getPref('machine-icon') ?? '';
-    const customIcon = MACHINE_ICONS.includes(savedIcon) ? savedIcon : '';
+    const customIcon = savedIcon && MACHINE_ICON_SLUG.test(savedIcon) ? savedIcon : '';
     const hold = getPref('machine-hold') === 'on';
     return {
       id,
