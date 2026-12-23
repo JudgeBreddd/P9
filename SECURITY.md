@@ -2115,6 +2115,15 @@ answers whichever screen the window loaded (https or http only).
   act only on the chat's own folder. Each step in that folder keeps the card's checks (seen root, branch, head, stamp,
   the push question's token), and all of a repository's worktrees share its one-action-at-a-time lock (keyed by git's
   common folder), so two rows never fetch or push at once. The list offers no delete.
+- **Work on PR.** `POST /chat/:id/git` with `{ action: 'work-pr', number }` (desktop only through `gitAct`; 403 on the
+  phone listener; the phone's PR view shows no button) takes a PR number of 1 to 2147483647 (else 400 `bad-pr`) and
+  needs the project's linked GitHub checkout (else 409 `github-not-linked`). It reads that PR from the linked repo and refuses one that is not open (`pr-closed`),
+  whose head is in another repository (`pr-from-fork`), or whose branch fails `git check-ref-format --branch` or starts
+  with `-` (`bad-branch`). A worktree already on that branch is reused and nothing is written. Otherwise the new folder
+  is `<main worktree>-pr-<N>` beside the main checkout; its parent must pass the chat-folder rules (`folder-refused`)
+  before git runs, and an existing path answers `folder-exists`. Git then adds the worktree on the local branch of that
+  name, or fetches only `refs/heads/<branch>` from the linked checkout's `origin` and adds it tracking that. The chat
+  that starts there is made by the normal create call, so the folder is checked again. Nothing is deleted or reset.
 - **Project GitHub checkout.** The desktop project page sets or clears the checkout through
   `POST /projects/:id/github` (403 on the phone listener, no MCP tool). P9 checks the folder under the same rules as
   chat folders, requires the checkout root and reads one effective GitHub `origin` URL using the read-only Git

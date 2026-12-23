@@ -3798,6 +3798,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       githubOf: (conversation) => projects.githubOf(conversation.project),
       gitCheckout: async (folder) => { await folderCheck(folder); return folderPath(folder); },
       gitCwd: async (conversation) => { const repo = repoOf(conversation.id); if (repo === null) return startOf(conversation); await folderCheck(repo); return folderPath(repo); },
+      // Work on PR: the folder a new chat would start in for this absolute path (workspace-relative inside the workspace),
+      // or a rejection under the same rules as a chat folder.
+      chatFolder: async (dir) => { const rel = path.relative(workspace, dir), at = rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel)) ? rel : dir; await folderCheck(at); return at; },
       projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null, lock: (id) => projects.lock(id, true),
       // The Git card's worktree list: each open chat with the folder it was last shown in (its newest 'folder' event).
       chatsAt: () => db.prepare('SELECT id FROM conversations WHERE archived = 0').all()

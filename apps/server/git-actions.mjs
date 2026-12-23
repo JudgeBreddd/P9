@@ -312,6 +312,7 @@ export function createGit({ link, writer = null }) {
     if (b.action === 'merge' || b.action === 'ready') return prAct(id, b);
     if (b.action === 'write') return write(id, b);
     if (b.action === 'switch-main') return switchMain(id, b);
+    if (b.action === 'work-pr') return workPr(id, b.number);
     if (b.action !== 'commit') return refuse(400, 'bad-action');
     if (!str(b.branch, 255)) return refuse(400, 'bad-branch');
     if (!str(b.root, 4096)) return refuse(400, 'bad-root');
@@ -646,6 +647,80 @@ export function createGit({ link, writer = null }) {
       if (r.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'switch', output: r.out, done: [] } };
       const now = await read(cwd, f.github);
       return { status: 200, body: { done: ['switch'], branch: to, git: now.error ? null : now } };
+    } finally { busy.delete(slot); }
+  }
+
+  // Work on PR: a worktree on the linked repository's open PR branch, beside the main checkout (<checkout>-pr-<N>), or the
+  // one already on that branch, for a new chat there. The folder must be one a chat may start in (link.chatFolder: the
+  // workspace, or anywhere in Unrestricted mode), checked before git makes it. A fork's PR is refused: its branch is
+  // not on this repository's remote. The branch is fetched from the linked checkout's origin as it is configured; its
+  // URL was checked against the repository when the project was linked and is not read again here.
+  async function workPr(id, number) {
+    if (!Number.isSafeInteger(number) || !validNumber(String(number))) return refuse(400, 'bad-pr');
+    const f = await folderOf(id); if (!f.cwd) return f;
+    if (!f.github) return refuse(409, 'github-not-linked');
+    const repo = f.github.repo;
+    const top = await look(f.cwd, ['rev-parse', '--show-toplevel']);
+    if (top.code !== 0) return refuse(409, 'status-failed');
+    const root = top.stdout.trim();
+    const got = await ghApi([`repos/${repo}/pulls/${number}`], { timeout: LIMITS.prMs });
+    if (got.code !== 0) return /HTTP 404\b/.test(got.out) ? refuse(404, 'github-reference-unavailable') : refuse(502, 'gh-' + ghWhy(got));
+    let p; try { p = JSON.parse(got.stdout); } catch { return refuse(502, 'gh-error'); }
+    if (p?.state !== 'open') return refuse(409, 'pr-closed');
+    if (typeof p.head?.repo?.full_name !== 'string' || p.head.repo.full_name.toLowerCase() !== repo.toLowerCase()) return refuse(409, 'pr-from-fork');
+    const branch = p.head.ref;
+    if (!str(branch, 255) || !branch || branch.startsWith('-') || (await look(root, ['check-ref-format', '--branch', branch])).code !== 0) return refuse(409, 'bad-branch');
+    const chatFolder = (folder) => link.chatFolder(folder).then((at) => at, () => null);
+    // The branch's upstream, set the way push sets it when it has none: also on a reused worktree, since a worktree add
+    // that made the branch and folder can still exit non-zero (a failing post-checkout hook) before it was set.
+    const track = async () => {
+      if ((await look(root, ['config', '--get', `branch.${branch}.remote`])).code === 0) return null;
+      for (const [k, v] of [['remote', 'origin'], ['merge', 'refs/heads/' + branch]]) {
+        const c = await run('git', ['config', `branch.${branch}.${k}`, v], { cwd: root, timeout: LIMITS.actionMs });
+        if (c.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'worktree', output: c.out, done: ['fetch'] } };
+      }
+      return null;
+    };
+    // A kept local branch that is not at the PR's head (the PR was rebased on GitHub, or it has commits of its own) is
+    // said in the answer, so the view can tell the folder is not the PR as it is now.
+    const offHead = async () => typeof p.head.sha === 'string' && (await look(root, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + branch])).stdout.trim() !== p.head.sha;
+    const list = await treesOf(root);
+    if (!list) return refuse(409, 'status-failed');
+    const there = list.find(w => w.branch === branch && !w.bare && !w.prunable);
+    if (there) {
+      const at = await chatFolder(there.folder);
+      if (at === null) return refuse(409, 'folder-refused');
+      const t = await track(); if (t) return t;
+      return { status: 200, body: { folder: at, branch, reused: true, ...(await offHead() && { notPrHead: true }) } };
+    }
+    const main = list[0] && !list[0].bare ? list[0].folder : root, folder = `${main}-pr-${number}`;
+    if (await chatFolder(path.dirname(folder)) === null) return refuse(409, 'folder-refused');
+    const slot = await repoOf(root);
+    if (busy.has(slot)) return refuse(409, 'busy');
+    busy.add(slot);
+    try {
+      if (await lstat(folder).then(() => true, () => false)) return refuse(409, 'folder-exists');
+      // A worktree whose folder was deleted by hand stays registered and holds its path and branch: drop that one record
+      // (the folder is known to be gone). Not a whole prune, which would also drop a worktree on a drive not mounted now.
+      await run('git', ['worktree', 'remove', '--force', '--', folder], { cwd: root, timeout: LIMITS.actionMs });
+      // The PR's branch is always fetched by its full name (a single-branch or shallow clone's refspec does not cover it).
+      const env = { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK }, remote = `refs/remotes/origin/${branch}`;
+      const fe = await run('git', ['fetch', '--no-tags', '--recurse-submodules=no', '--', 'origin', `+refs/heads/${branch}:${remote}`], { cwd: root, timeout: LIMITS.actionMs, env });
+      if (fe.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'fetch', output: fe.out, done: [] } };
+      // A local branch of that name (one an earlier Work on PR left) is moved up to the PR's tip when it is behind it;
+      // one with commits of its own is checked out as it is. Else a new branch on the PR's tip, its upstream set the way
+      // push sets it (--track would be refused where no fetch refspec maps origin/<branch>).
+      const local = (await look(root, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + branch])).code === 0;
+      if (local && (await look(root, ['merge-base', '--is-ancestor', 'refs/heads/' + branch, remote])).code === 0) {
+        const ff = await run('git', ['branch', '-f', '--', branch, remote], { cwd: root, timeout: LIMITS.actionMs });
+        if (ff.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'worktree', output: ff.out, done: ['fetch'] } };
+      }
+      const add = await run('git', ['worktree', 'add', '--quiet', ...(local ? ['--', folder, branch] : ['--no-track', '-b', branch, '--', folder, remote])], { cwd: root, timeout: LIMITS.actionMs });
+      if (add.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'worktree', output: add.out, done: ['fetch'] } };
+      const t = await track(); if (t) return t;
+      // The parent passed the chat-folder check; should the made folder not, the answer still names it.
+      const at = await chatFolder(folder);
+      return at === null ? refuse(409, 'folder-refused', { folder }) : { status: 200, body: { folder: at, branch, reused: false, ...(await offHead() && { notPrHead: true }) } };
     } finally { busy.delete(slot); }
   }
 
