@@ -3,7 +3,7 @@
 // agent-first-workspace (_engine/acp-connection.ts, os-process.ts, provider-service.ts); the adapter
 // versions and the rules followed here are pinned in contracts.md.
 import { execFile } from 'node:child_process';
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
 import { found, agentCli } from './deps.mjs';
@@ -300,14 +300,15 @@ const MAX_AGENT_IMAGE = 8 * 1024 * 1024, IMAGE_NOTE = '\n\n[image not shown: onl
 // An image the agent opened from disk arrives as a resource_link naming only its path (Codex's view_image). The daemon
 // reads that file once, here, and keeps it only when it is a regular file of at most 6 MiB whose first bytes say PNG,
 // JPEG, GIF or WebP (threat model row 27); anything else stays a plain link and nothing is read.
-function fileImage(block) {
+// max and flags: a visual's image (visualImages) is read with its own cap and O_NOFOLLOW.
+function fileImage(block, max = MAX_AGENT_IMAGE / 4 * 3, flags = 0) {
   let file = typeof block.uri === 'string' ? block.uri : '', fd;
   try {
     if (file.startsWith('file:')) file = fileURLToPath(file);
     if (!path.isAbsolute(file) || !/\.(png|jpe?g|gif|webp)$/i.test(file)) return block;
-    fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK); // non-blocking: a FIFO named x.png cannot stall the daemon
+    fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK | flags); // non-blocking: a FIFO named x.png cannot stall the daemon
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size < 12 || stat.size > MAX_AGENT_IMAGE / 4 * 3) return block;
+    if (!stat.isFile() || stat.size < 12 || stat.size > max) return block;
     const bytes = Buffer.alloc(stat.size);
     const mimeType = readSync(fd, bytes, 0, stat.size, 0) === stat.size && imageType(bytes);
     return mimeType ? { type: 'image', mimeType, data: bytes.toString('base64') } : block;
@@ -450,6 +451,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const replyEnd = db.prepare(`SELECT group_concat(text, '') AS text FROM (SELECT text FROM (SELECT cursor, json_extract(${valid}, '$.content.text') AS text FROM events
     WHERE conversation = ? AND cursor > ? AND cursor <= ? AND type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
     AND text NOT LIKE '${WARN}%' ORDER BY cursor DESC LIMIT 400) ORDER BY cursor)`);
+  // The whole reply since the chat's last user message (visualImages, at its turn-end).
+  // turn: the cursor of that user message, which the window keys the turn's pictures by.
+  const replySince = db.prepare(`WITH u AS (SELECT COALESCE(MAX(cursor), 0) AS turn FROM events WHERE conversation = ?1 AND type = 'user')
+    SELECT (SELECT turn FROM u) AS turn, (SELECT group_concat(text, '') FROM (SELECT json_extract(${valid}, '$.content.text') AS text FROM events
+    WHERE conversation = ?1 AND cursor > (SELECT turn FROM u)
+    AND type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk' ORDER BY cursor)) AS text`);
   const preview = (id) => {
     const last = said.get(id);
     if (!last) return '';
@@ -784,6 +791,35 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const dir = root && path.join(root, name);
     return dir && lstatSync(root, { throwIfNoEntry: false })?.isDirectory() && lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ? realpath(dir).catch(() => null) : null;
   })).then((a) => a.filter(Boolean));
+  // An html visual in a reply may show a local image by its path (<img src="/abs/x.png">, or a file: URL). When the
+  // turn ends the daemon reads each such file once and writes them as one p9_visual_images update just before the turn-end,
+  // so the picture stays when the file moves or goes; the window draws them by their src (visual.tsx). Only a file whose real
+  // path is under the chat's folder, its temp folder or its attachments (each a real folder, not a link, as in mineOf), a PNG,
+  // JPEG, GIF or WebP by its first bytes, at most 5 MB (fileImage), MAX_IMAGES a turn. Any other src stays as written and the
+  // frame, which loads nothing, shows no picture. ponytail: read in the daemon's thread, as an agent's opened image is.
+  const VISUAL_IMAGE = 5 * 1024 * 1024;
+  const visualImages = (id) => {
+    try {
+      const { text, turn } = replySince.get(id) ?? {};
+      if (!text || !text.includes('<img')) return;
+      const srcs = new Set();
+      for (const [, , body] of text.matchAll(/^(`{3,})html artifact\b[^\n]*\n([\s\S]*?)^\1[ \t]*$/gm))
+        for (const [, , src] of body.matchAll(/<img\b[^>]*?\bsrc\s*=\s*(["'])([^"'<>]{1,4096})\1/gi)) if (/^(\/|file:\/)/.test(src)) srcs.add(src);
+      if (!srcs.size) return;
+      const own = (root, dir) => { try { return lstatSync(root).isDirectory() && lstatSync(dir).isDirectory() ? [realpathSync(dir)] : []; } catch { return []; } };
+      const cwd = live.get(id)?.cwd;
+      const roots = [...(cwd ? own(cwd, cwd) : []), ...(tmpRoot ? own(tmpRoot, path.join(tmpRoot, tmpName(id))) : []), ...(attachDir ? own(attachDir, path.join(attachDir, id)) : [])];
+      const content = [];
+      for (const src of srcs) {
+        if (content.length >= MAX_IMAGES) break;
+        let real; try { real = realpathSync(src.startsWith('file:') ? fileURLToPath(src) : src); } catch { continue; }
+        if (!roots.some((r) => { const rel = path.relative(r, real); return rel && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel); })) continue;
+        const image = fileImage({ uri: real }, VISUAL_IMAGE, constants.O_NOFOLLOW ?? 0);
+        if (image.type === 'image') content.push({ ...image, src });
+      }
+      if (content.length) emit(id, 'update', { sessionUpdate: 'p9_visual_images', turn, content });
+    } catch {}
+  };
   const tmpOf = (id) => {
     mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
     if (!lstatSync(tmpRoot).isDirectory()) throw new Error('tmp-not-a-folder');
@@ -1071,6 +1107,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (shape && held?.shape === shape && held.size + size <= MAX_EVENT && held.text.length + piece.length <= READ_MAX
       && !(held.text.length < WARN.length && warns(held.text + piece))) { held.text += piece; held.size += size; return; }
     flushChunks(conversation);
+    if (type === 'turn-end') visualImages(conversation); // its pictures go before the end that closes the reply
     if (!shape) return write(conversation, type, data, also, strict);
     const timer = setTimeout(() => flushChunks(conversation), CHUNK_MS);
     timer.unref?.();

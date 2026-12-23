@@ -314,6 +314,7 @@ type ChatMessage = {
   cur?: number // live: the ledger cursor of its first event, where a search hit scrolls to (live-store toMessages)
   attached?: string[]
   parts?: ({ text: string } | { artifact: Artifact })[] // a live reply cut at its artifact blocks (live-store partsOf)
+  pics?: Record<string, string> // its visuals' local pictures, by src: data: or shot: (chat.mjs visualImages)
   images?: string[] // a live chat's pictures: sent ones by hash, the agent's and tools' as data: or shot: (store.imageOf draws them)
   steps?: Step[]
   summary?: string // the folded line of the steps, when it says more than a count
@@ -2059,9 +2060,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     try { localStorage.setItem("p9.visualFailed", JSON.stringify([...sent, key].slice(-200))) } catch {} // full storage: sent anyway
     store.sendMessage(chat, `${VISUAL_FAILED} "${a.title}": ${error}`)
   }
-  const visual = (a: Artifact, key: React.Key, msgId?: string) => (
+  const visual = (a: Artifact, key: React.Key, msgId?: string, pics?: Record<string, string>) => (
     <React.Suspense key={key} fallback={null}>
-      <InlineVisual a={a} onFull={() => openArtifact({ ...a, mode: "full" })}
+      <InlineVisual a={a} pics={pics} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onFull={() => openArtifact({ ...a, mode: "full" })}
         onError={activeChat && msgId && msgId === lastReply?.id && !asked.startsWith(VISUAL_FAILED) ? reportVisual(activeChat.id, a) : undefined} />
     </React.Suspense>
   )
@@ -3466,7 +3467,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                       )}
                     </div>
                     <div data-reply={msg.ask ? undefined : msg.id} data-cur={msg.cur} className={cn("text-sm leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
-                      {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? p.artifact.mode === "inline" ? visual(p.artifact, k, msg.id) : chip(p.artifact, k)
+                      {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? p.artifact.mode === "inline" ? visual(p.artifact, k, msg.id, msg.pics) : chip(p.artifact, k)
                         : <Markdown key={k} text={p.text} chat={activeChat?.id} github={!!githubRepo} />))
                         : <Markdown text={msg.text ?? ""} chat={activeChat?.id} github={!!githubRepo} />}
                     </div>

@@ -118,6 +118,11 @@ export function toMessages(s, titleOf = () => null, skip = null) {
   const asks = new Map(), open = [];
   for (const e of s.events) if (e.t === 'userAsk') asks.set(e.ask.id, e.ask);
   let steps = null;
+  // A reply's visual pictures (s.pics, by the cursor of its turn's user message). ponytail: a reply whose user message is
+  // not loaded yet takes the newest turn with pictures before it, so a turn of its own with none could show an older copy.
+  const turns = Object.keys(s.pics ?? {}).map(Number).sort((x, y) => x - y);
+  let turn = null;
+  const picsOf = cur => s.pics?.[turn ?? (cur == null ? NaN : turns.findLast(t => t < cur))];
   s.events.forEach(e => {
     if (!eventIds.has(e)) eventIds.set(e, `${s.id}:${++eventNo}`);
     const id = eventIds.get(e);
@@ -147,6 +152,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
     // An open ask is drawn last (below), so it does not split the steps around its place into two groups side by side.
     if (e.t !== 'approval' && e.t !== 'question') steps = null;
     if (e.t === 'user') {
+      if (e.cur != null) turn = e.cur;
       // Sent pictures by their hash (drawn from the daemon's copy, imageOf); files by name. An old event without the hash names them.
       const pics = (Array.isArray(e.images) ? e.images : []).map(i => i?.hash).filter(h => typeof h === 'string');
       const attached = [...(e.files ?? []).map(f => f?.name ?? 'file'), ...(Array.isArray(e.images) ? e.images : []).filter(i => typeof i?.hash !== 'string').map((_, k) => `picture ${k + 1}`)];
@@ -154,7 +160,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
       // A message P9 sent again after a restart (repeat) says so, as the agent was told.
       const who = e.ask || e.info || e.from, by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && 'sent again after a restart, may be a repeat'].filter(Boolean).join(' · ') || null;
       out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && stamp(e.at)), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
-    } else if (e.t === 'agent') { const parts = partsOf(e); out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }) }); }
+    } else if (e.t === 'agent') { const parts = partsOf(e); out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }), ...(picsOf(e.cur) && { pics: picsOf(e.cur) }) }); }
     else if (e.t === 'userAsk') { if (asks.has(e.ask.id)) { out.push({ id: `${s.id}:userAsk:${e.ask.id}`, role: 'steps', userAsk: asks.get(e.ask.id) }); asks.delete(e.ask.id); } }
     else if (e === skip) return; // the open worker report: shown above the composer instead (the old screen's rule)
     // A worker report stays in the chat as a message under its own name, drawn as Markdown (the old screen's report block).

@@ -48,7 +48,9 @@ export const INSTRUCTIONS = 'P9 Mission Control, for this chat. Call describe_mi
   + 'Use one for numbers, comparisons, timelines and tables of more than a few rows. It runs sandboxed with no network. P9 gives it its theme: '
   + 'use var(--p9-text), --p9-muted, --p9-line, --p9-blue (what matters), --p9-good and --p9-bad, not your own colours; tables come styled, '
   + 'and a td with data-num aligns right. For charts in html, add <script src="p9:charts"></script> and use window.d3 (line, bar, area, heatmap); '
-  + 'plain SVG is fine for a simple one. React may import only react and react-dom. A visual that throws shows its error, '
+  + 'plain SVG is fine for a simple one. To show a local picture in html, give <img> its absolute path: a PNG, JPEG, GIF or WebP '
+  + 'up to 5 MB under the chat\'s real folder, its temp folder or its attachments, copied when the turn ends. '
+  + 'React may import only react and react-dom. A visual that throws shows its error, '
   + 'and the error comes back to you as one message; the user\'s comments come back as one message too.';
 
 const hashField = { type: 'string', description: 'The file\'s hash from a resource read or the last write. A file changed since is reported as hash-conflict, not overwritten.' };
