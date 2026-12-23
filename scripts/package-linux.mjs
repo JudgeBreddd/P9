@@ -97,7 +97,7 @@ await mkdir(path.join(daemonExtra, 'scripts', 'launcher'), { recursive: true });
 // and install-service.mjs / uninstall-service.mjs are what Setup's Change the folder runs from that copy.
 for (const file of ['package.json', 'scripts/teh.mjs', 'scripts/launcher/p9-launch.sh', 'scripts/install-service.mjs', 'scripts/uninstall-service.mjs', 'scripts/p9.mjs', 'scripts/doctor.mjs'])
   await copyFile(path.join(root, file), path.join(daemonExtra, file));
-await writeFile(path.join(licenses, 'daemon-NOTICES.md'), await bundleDaemon(root, daemonExtra, 'linux-x64'));
+await writeFile(path.join(licenses, 'daemon-NOTICES.md'), await bundleDaemon(root, daemonExtra));
 // --publish never as on Windows; the feed goes into resources/app-update.yml and latest-linux.yml beside the AppImage.
 // O1 (0.1.8): the static AppImage runtime (toolset 1.0.3, labelled beta by electron-builder) carries its own FUSE code, so
 // a stock Ubuntu Desktop opens it without libfuse2t64 and an admin password; the legacy default needs that package.

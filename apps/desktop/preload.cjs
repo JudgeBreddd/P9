@@ -42,7 +42,6 @@ contextBridge.exposeInMainWorld('p9', Object.freeze({
   serverOff: () => ipcRenderer.invoke('p9:server-off'), // O8 Disconnect: back to this computer, then P9 on the remote is turned off
   remotes: (...a) => ipcRenderer.invoke('p9:remotes', ...a), // 'add', 'remove' or 'open-on' and one host; 'name', a host ('' this computer) and its name
   remoteKeep: (yes, remember) => ipcRenderer.invoke('p9:remote-keep', yes, remember), // row I1: Keep P9 running on this remote?
-  remoteAgents: (names) => ipcRenderer.invoke('p9:remote-agents', names),
   remoteKeepSetting: (host, choice) => ipcRenderer.invoke('p9:remote-keep-setting', host, choice), // true, false or null (ask)
   remoteState: host => ipcRenderer.invoke('p9:remote-state', host), // 'p9', 'no-p9' or 'unreachable'; saved or last-used remotes only
   // With a Send files plan for the chat's folder: its id and the prompt's answer (item 23).

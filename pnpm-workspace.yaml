@@ -2,6 +2,24 @@ packages:
   - apps/*
   - packages/*
 
+# P9 runs the user's own claude and codex (agents.mjs cli), so the agents' binary packages (about 700 MB) are not
+# installed or shipped. codex-acp still lists @openai/codex, but only runs CODEX_PATH; the 60 KB wrapper stays.
+ignoredOptionalDependencies:
+  - '@openai/codex-linux-x64'
+  - '@openai/codex-linux-arm64'
+  - '@openai/codex-darwin-x64'
+  - '@openai/codex-darwin-arm64'
+  - '@openai/codex-win32-x64'
+  - '@openai/codex-win32-arm64'
+  - '@anthropic-ai/claude-agent-sdk-linux-x64'
+  - '@anthropic-ai/claude-agent-sdk-linux-arm64'
+  - '@anthropic-ai/claude-agent-sdk-linux-x64-musl'
+  - '@anthropic-ai/claude-agent-sdk-linux-arm64-musl'
+  - '@anthropic-ai/claude-agent-sdk-darwin-x64'
+  - '@anthropic-ai/claude-agent-sdk-darwin-arm64'
+  - '@anthropic-ai/claude-agent-sdk-win32-x64'
+  - '@anthropic-ai/claude-agent-sdk-win32-arm64'
+
 # pnpm 12 reads overrides only from here (O90): package.json's "pnpm" field is no longer read.
 # #137: asn1js 4, the version the peculiar 3 ASN.1 packages need.
 overrides:

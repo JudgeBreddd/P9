@@ -439,8 +439,8 @@ jobs:
           if-no-files-found: warn
 
   # Item 15 on Windows: GitHub has no bare Windows, so what each program P9 ships needs is read from the program itself.
-  # Every DLL that node.exe (setup-node's 26.14.0 is the nodejs.org build package-windows.mjs ships) and the Claude and
-  # Codex programs in the adapters import is either part of Windows (System32, an api-ms-/ext-ms- set) or a NEEDS line;
+  # Every DLL that node.exe (setup-node's 26.14.0 is the nodejs.org build package-windows.mjs ships; P9 ships no Claude or
+  # Codex program, it runs the user's own) imports is either part of Windows (System32, an api-ms-/ext-ms- set) or a NEEDS line;
   # the VC++ runtime (vcruntime140, msvcp140) is a NEEDS line even though this runner has it, since a fresh Windows does
   # not. Then each runs with PATH cut to Windows' own folders.
   bare-windows:
@@ -466,8 +466,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $dumpbin = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -find '**\dumpbin.exe' | Select-Object -First 1
           if (-not $dumpbin) { throw 'dumpbin not found' }
-          $programs = @((Get-Command node).Source) + @(Get-ChildItem node_modules\.pnpm -Recurse -Filter *.exe | Where-Object { $_.FullName -match 'claude|codex' } | ForEach-Object FullName)
-          foreach ($cli in 'claude.exe', 'codex.exe') { if (-not ($programs | Where-Object { (Split-Path $_ -Leaf) -eq $cli })) { throw "$cli not found in node_modules: the adapters ship it some other way here" } }
+          $programs = @((Get-Command node).Source)
           $out = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\bare-windows"
           foreach ($program in $programs) {
             $text = & $dumpbin /nologo /dependents $program
@@ -487,7 +486,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $node = (Get-Command node).Source
-          $programs = @($node) + @(Get-ChildItem node_modules\.pnpm -Recurse -Include claude.exe, codex.exe | ForEach-Object FullName)
+          $programs = @($node)
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
           $failed = 0
           foreach ($program in $programs) {

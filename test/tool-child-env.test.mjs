@@ -1,7 +1,6 @@
 // PD-2 (second half): the update's pnpm install (plus Electron's download settings, INSTALL_NAMES) and the phone's Rebuild + reload start with childEnv() plus child-env.mjs's
 // TOOL_NAMES, not the daemon's whole environment. A token the daemon holds (npm_config__authToken) or a GIT_DIR from a
-// git hook stays behind; the owner's proxy (HTTPS_PROXY) still reaches pnpm. The agents fetch (setup-routes.mjs) runs only in
-// a daemon bundle (agents.json beside it; slim-bundle.test.mjs drives it), so here its list is read from the source.
+// git hook stays behind; the owner's proxy (HTTPS_PROXY) still reaches pnpm.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -93,22 +92,4 @@ test('the phone\'s Rebuild + reload gets childEnv() plus the tool names: no npm 
   check(env, 'rebuild');
   for (const name of Object.keys(ELECTRON)) assert.equal(env[name], undefined, 'rebuild: ' + name + ' is the update install\'s alone');
   console.log('PASS tool child env: the rebuild got no npm_config__authToken, GIT_DIR, P9_GITHUB_TOKEN, P9_MCP_TOKEN or Electron download settings; HTTPS_PROXY reached it');
-});
-
-// CI on the first head: the fetch was given TOOL_NAMES alone, so scripts/agents.mjs lost P9_AGENTS_FROM, went for the real
-// download, and slim-bundle.test.mjs hung on its FIFO. Whatever list the fetch's start names must keep every P9_* name the
-// script reads, and still drop the planted token and GIT_DIR.
-test('the agents fetch keeps the P9_* names scripts/agents.mjs reads, and drops the npm token and GIT_DIR', async () => {
-  const route = await readFile(new URL('../apps/server/setup-routes.mjs', import.meta.url), 'utf8');
-  const start = route.slice(route.indexOf("'/setup/agents-fetch'"));
-  const list = /execFile\(process\.execPath, \[script[^\n]*env: childEnv\(process\.env, process\.platform, (\w+)\)/.exec(start)?.[1];
-  assert.ok(list && Array.isArray(childEnvModule[list]), 'the fetch starts with childEnv() and a list child-env.mjs exports: ' + list);
-  const script = await readFile(new URL('../scripts/agents.mjs', import.meta.url), 'utf8');
-  const reads = [...new Set([...script.matchAll(/process\.env\.(P9_\w+)/g)].map(([, name]) => name))];
-  assert.ok(reads.includes('P9_AGENTS_FROM'), 'agents.mjs reads P9_AGENTS_FROM');
-  const source = { HOME: '/h', PATH: '/usr/bin', ...PLANTED, ...Object.fromEntries(reads.map((name) => [name, '/from'])) };
-  const env = childEnvModule.childEnv(source, 'linux', childEnvModule[list]);
-  for (const name of reads) assert.equal(env[name], '/from', 'the fetch keeps ' + name);
-  check(env, 'agents fetch');
-  console.log('PASS tool child env: the agents fetch keeps ' + reads.join(', ') + ' and HTTPS_PROXY, drops the npm token, GIT_DIR, P9_GITHUB_TOKEN and P9_MCP_TOKEN');
 });

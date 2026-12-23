@@ -262,7 +262,7 @@ test('U8: install.sh --slim: the slim start (slim=1, its folder), the old agents
   assert.match(start, /^slim=1$/m);
   assert.ok(start.includes("checkout='" + slim.replaceAll("'", "'\\''") + "'"), start.slice(0, 400));
   assert.ok(existsSync(path.join(s.runDir, 'background')));
-  assert.ok((await nodeLog(s)).includes('scripts/agents.mjs --keep ' + slim), await nodeLog(s));
+  assert.ok(!(await nodeLog(s)).includes('agents.mjs'), 'no agents fetch: ' + await nodeLog(s));
   assert.equal(await read(path.join(s.dir, 'pnpm.log')), '', 'no pnpm install or build');
   assert.equal(await starts(s), 0, 'started at the next connect, not here');
 });

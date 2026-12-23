@@ -549,7 +549,7 @@ test('Server mode in the window: badge, status, local-only actions, switch back'
   await status({ status: 'ok' });
   assert.equal(await page.evaluate(() => window.p9.agents.local), true, 'back on this computer: local');
   assert.ok(await gone(forward));
-  assert.deepEqual(JSON.parse(await readFile(path.join(profile, 'p9-server.json'), 'utf8')), { host: null, last: 'test-host', remotes: [], keep: {}, noKey: [], agents: {}, devPorts: {} });
+  assert.deepEqual(JSON.parse(await readFile(path.join(profile, 'p9-server.json'), 'utf8')), { host: null, last: 'test-host', remotes: [], keep: {}, noKey: [], devPorts: {} });
 });
 
 // Rows I1 and I2 in the window: the Temporary or Always on question (U6), the status line with Make it always on, the admin password window
@@ -805,7 +805,7 @@ test('U6: a fresh remote goes Connect, install, the Temporary or Always on quest
   assert.ok(install.includes('--slim "$d"') && install.includes('d="$s/remote"'), 'the slim install');
   const sent = await new Promise((resolve) => execFile('tar', ['-tzf', path.join(s.directory, 'sent.tgz')], { maxBuffer: 1 << 26 }, (error, out) => resolve(error ? '' : out)));
   const files = sent.split('\n');
-  assert.ok(files.includes('agents.json') && files.includes('apps/server/main.mjs'), sent.slice(0, 400));
+  assert.ok(files.includes('NOTICES.md') && files.includes('apps/server/main.mjs') && !files.includes('agents.json'), sent.slice(0, 400));
   assert.ok(!files.some((f) => /^(p9\/|README\.md|AGENTS\.md|apps\/web\/)/.test(f)), 'no source tree');
   assert.ok(ran.every((c) => !c.argv.length || c.argv.includes('StrictHostKeyChecking=accept-new')), 'trust on first use on every ssh');
   // Temporary: the status line says so, with Make it always on.
@@ -1036,47 +1036,6 @@ test('U9 Disconnect on the remote label goes back to this computer and O8 turns 
   assert.equal(await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: 'Chat' }).count(), 1, 'Ctrl 3 from the editor opens no Bento on the slim P9');
   assert.equal(await bento.count(), 0);
   await evidence(page, 'u8-slim-no-mission');
-  // The agents question, in the same window after connecting, when main says it is due (agentsAsk);
-  // the boxes go to p9:remote-agents, and the download's phase shows on the status line, Try again when it failed.
-  await app.evaluate(({ ipcMain }) => {
-    const k = globalThis.slimTest, base = { status: 'ok', mode: 'server', host: 'test-host', background: true, slim: true, ask: false };
-    // agentsCan: the catalog's downloadable agents, a stand-in third one (Later) among them; said: the job's short names.
-    const agentsCan = [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }, { id: 'later', name: 'Later' }];
-    k.status = { ...base, agentsAsk: [], agentsCan }; k.agents = [];
-    ipcMain.removeHandler('p9:get-status'); ipcMain.handle('p9:get-status', () => k.status);
-    ipcMain.removeHandler('p9:remote-agents'); ipcMain.handle('p9:remote-agents', (_, names) => { k.agents.push(names); k.status = names ? { ...base, agents: { phase: 'running', names, said: names.map(n => agentsCan.find(a => a.id === n).name) } } : { ...base, agentsAsk: ['claude'], agentsCan }; return { ok: true }; });
-  });
-  await page.evaluate(() => dispatchEvent(new Event('p9:status-now')));
-  await page.locator('[data-slot="keep-ask"]').waitFor({ timeout: 10000 });
-  assert.equal(await page.locator('[data-slot="keep-ask"] [data-slot="dialog-title"]').textContent(), 'Connected to test-host');
-  assert.equal(await page.locator('[data-slot="keep-ask"] div', { hasText: 'AI agents to download there' }).isVisible(), true);
-  // One box per downloadable catalog agent, named as main names it, a third one included; the others are installed by hand.
-  assert.deepEqual(await page.locator('[data-slot="keep-ask"] div:has(> span:text("AI agents to download there")) label').allInnerTexts(), ['Claude', 'Codex', 'Later']);
-  assert.match(await page.locator('[data-slot="keep-ask"] div', { hasText: 'AI agents to download there' }).innerText(), /Other agents have no download: install them on that machine yourself/);
-  assert.deepEqual(await page.locator('[data-slot="keep-ask"] [role="checkbox"]').evaluateAll(b => b.map(x => x.getAttribute('aria-checked') === 'true')), [false, false, false]);
-  assert.deepEqual(await page.locator('[data-slot="keep-ask"] [data-slot="dialog-footer"] button').allTextContents(), ['Done']);
-  await page.locator('[data-slot="keep-ask"]').getByRole('checkbox', { name: 'Claude', exact: true }).click();
-  await evidence(page, 'agents-ask');
-  await page.locator('[data-slot="keep-ask"] [data-slot="dialog-footer"] button', { hasText: 'Done' }).click();
-  await page.locator('[data-slot="keep-note"] [role="status"]', { hasText: 'Downloading Claude on test-host… the editor and terminal work meanwhile' }).waitFor({ timeout: 10000 });
-  assert.deepEqual(await app.evaluate(() => globalThis.slimTest.agents), [['claude']]);
-  await app.evaluate(() => { const k = globalThis.slimTest; k.status = { ...k.status, agents: { phase: 'failed', names: ['claude'], said: ['Claude'], error: 'agents-not-fetched' } }; });
-  await page.evaluate(() => dispatchEvent(new Event('p9:status-now')));
-  await page.locator('[data-slot="keep-note"] [role="status"]', { hasText: 'Claude could not be downloaded on test-host (agents-not-fetched)' }).waitFor({ timeout: 10000 });
-  assert.equal(await page.locator('[data-slot="keep-note"] button').textContent(), 'Try again');
-  await page.locator('[data-slot="keep-note"] button').click();
-  for (const end = Date.now() + 5000; Date.now() < end && (await app.evaluate(() => globalThis.slimTest.agents.length)) < 2;) await page.waitForTimeout(100);
-  assert.deepEqual(await app.evaluate(() => globalThis.slimTest.agents), [['claude'], ['claude']]);
-  assert.equal(await page.locator('[data-slot="keep-ask"]').count(), 0, 'answered: not asked again');
-  // The machine menu asks again, at once, with the stored choice ticked; Esc stores nothing.
-  await cardsOn(page);
-  await page.locator('[data-slot="workspace-server"]').click();
-  await page.getByRole('menuitem', { name: 'AI agents on test-host…' }).click();
-  await page.locator('[data-slot="keep-ask"]').waitFor({ timeout: 5000 });
-  assert.deepEqual(await page.locator('[data-slot="keep-ask"] [role="checkbox"]').evaluateAll(b => b.map(x => x.getAttribute('aria-checked') === 'true')), [true, false, false]);
-  await page.keyboard.press('Escape');
-  await page.locator('[data-slot="keep-ask"]').waitFor({ state: 'hidden', timeout: 5000 });
-  assert.deepEqual(await app.evaluate(() => globalThis.slimTest.agents), [['claude'], ['claude'], null]);
   await disconnect.click();
   for (const end = Date.now() + 5000; Date.now() < end && !(await app.evaluate(() => globalThis.slimTest.calls.some((c) => c.length)));) await page.waitForTimeout(100);
   assert.deepEqual((await app.evaluate(() => globalThis.slimTest.calls)).filter((c) => c.length), [['off']], 'O8: Disconnect is p9:server-off');

@@ -9,20 +9,19 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { root, daemon } from './helpers.mjs';
-import { appLocalRuntime, bundleDaemon } from '../scripts/bundle-daemon.mjs';
+import { bundleDaemon } from '../scripts/bundle-daemon.mjs';
 
-// B10: package-windows.mjs builds the installer's daemon folder with bundleDaemon; this builds the same layout with this
-// platform's agent binaries and runs it, so a bundle that cannot start or find its agents fails here before Windows CI.
+// B10: package-windows.mjs builds the installer's daemon folder with bundleDaemon; this builds the same layout and runs it,
+// so a bundle that cannot start or load its adapters fails here before Windows CI.
 // O71: CI jobs 132372666811 (#108) and #111's linux (2) sat on this file for 29 min with no result. Every wait here is
 // bounded, so a stuck step fails with this test's name: the test, each child run, and the adapters (killed outright).
 // A synchronous run blocks every timer until its child exits, so each one is killed with SIGKILL (SIGTERM can be ignored)
 // and must exit 0: output printed before a timeout is not a pass.
-test('B10: the bundled daemon is a few dozen files, starts, and its agents answer from the bundled layout', { timeout: 180000 }, async (t) => {
-  // Outside the repo, so nothing resolves from the workspace's node_modules. ponytail: about 670 MB of agent binaries;
-  // the test sandbox's /tmp is 1 GB, so move this to a disk folder with no node_modules above it if that fills.
+test('B10: the bundled daemon is a few dozen files, starts, and its adapters answer from the bundled layout', { timeout: 180000 }, async (t) => {
+  // Outside the repo, so nothing resolves from the workspace's node_modules.
   const out = await mkdtemp(path.join(os.tmpdir(), 'p9-bundle-'));
   t.after(() => rm(out, { recursive: true, force: true }));
-  const notices = await bundleDaemon(root, out, `${process.platform}-${process.arch}`);
+  const notices = await bundleDaemon(root, out);
   const files = (await readdir(out, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile());
   // 0.1.3 shipped 26,028 files in daemon/node_modules; codex's binary package alone is about 46 of these.
   assert.ok(files.length < 100, files.length + ' files in the bundled daemon');
@@ -75,8 +74,12 @@ test('B10: the bundled daemon is a few dozen files, starts, and its agents answe
     }
     await rm(home, { recursive: true, force: true });
   });
+  // P9 ships no codex: codex-acp gets CODEX_PATH (as chat.mjs sets it), here a stand-in app-server that answers each
+  // request with an empty result, enough for initialize.
+  const codex = path.join(home, 'codex');
+  await writeFile(codex, `#!${process.execPath}\nrequire('readline').createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l); if (m.id !== undefined && m.method) process.stdout.write(JSON.stringify({ id: m.id, result: {} }) + '\\n'); });\n`, { mode: 0o755 });
   for (const adapter of ['claude-agent-acp', 'codex-acp']) {
-    const child = spawn(process.execPath, [path.join(modules, '@agentclientprotocol', adapter, 'dist', 'index.js')], { env: { PATH: process.env.PATH, HOME: home }, detached: linux });
+    const child = spawn(process.execPath, [path.join(modules, '@agentclientprotocol', adapter, 'dist', 'index.js')], { env: { PATH: process.env.PATH, HOME: home, CODEX_PATH: codex }, detached: linux });
     if (linux) groups.push(child.pid); else children.push(child);
     let output = '', errors = '';
     child.stderr.on('data', (chunk) => { errors += chunk; });
@@ -88,38 +91,13 @@ test('B10: the bundled daemon is a few dozen files, starts, and its agents answe
     });
     assert.equal(JSON.parse(output.split('\n')[0]).result?.agentInfo?.name, '@agentclientprotocol/' + adapter, adapter + ' said: ' + output.slice(0, 500) + errors.slice(-500));
   }
-  // claude-agent-acp finds claude through import.meta.resolve, which session/new reaches only with a login; the bundle
-  // must keep that call, and the same call from the bundle's folder must find this platform's binary.
-  const claudeDist = path.join(modules, '@agentclientprotocol', 'claude-agent-acp', 'dist');
-  assert.match(await readFile(path.join(claudeDist, 'index.js'), 'utf8'), /createRequire\(import\.meta\.resolve\("@anthropic-ai\/claude-agent-sdk"\)\)/);
-  await writeFile(path.join(claudeDist, 'probe.mjs'), "import { createRequire } from 'node:module';\n"
-    + "console.log(createRequire(import.meta.resolve('@anthropic-ai/claude-agent-sdk')).resolve(process.argv[2]));\n");
-  const probe = spawnSync(process.execPath, [path.join(claudeDist, 'probe.mjs'), `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`], { encoding: 'utf8', timeout: 30000, killSignal: 'SIGKILL' });
-  assert.ok(!probe.error && probe.status === 0, 'probe: ' + (probe.error?.message ?? 'exit ' + probe.status + ' ' + probe.signal) + ' ' + probe.stderr.slice(-500));
-  assert.equal(probe.stdout.trim(), path.join(modules, '@anthropic-ai', `claude-agent-sdk-${process.platform}-${process.arch}`, 'claude'), probe.stderr);
   // claude-usage.mjs (the Claude 5 h meter) imports the SDK by path from the adapter's folder: 0.1.6's Windows build
   // shipped without sdk.mjs and the meter showed a dash.
+  const claudeDist = path.join(modules, '@agentclientprotocol', 'claude-agent-acp', 'dist');
   await writeFile(path.join(claudeDist, 'probe-sdk.mjs'), "import { createRequire } from 'node:module';\n"
     + "const sdk = await import(createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk'));\n"
     + "console.log(typeof sdk.query);\n");
   const sdkProbe = spawnSync(process.execPath, [path.join(claudeDist, 'probe-sdk.mjs')], { encoding: 'utf8', timeout: 30000, killSignal: 'SIGKILL' });
   assert.ok(!sdkProbe.error && sdkProbe.status === 0, 'probe-sdk: ' + (sdkProbe.error?.message ?? 'exit ' + sdkProbe.status + ' ' + sdkProbe.signal) + ' ' + sdkProbe.stderr.slice(-500));
   assert.equal(sdkProbe.stdout.trim(), 'function', sdkProbe.stderr);
-});
-
-// Item 15 (Windows): CI run 40611561200 found rg.exe importing vcruntime140.dll on Windows arm64 with no copy beside it.
-test('Item 15: a Windows bundle puts the vcruntime140.dll Codex ships beside rg.exe, and a Codex without it fails the package', async (t) => {
-  const vendor = await mkdtemp(path.join(os.tmpdir(), 'p9-vendor-'));
-  t.after(() => rm(vendor, { recursive: true, force: true }));
-  const bin = path.join(vendor, 'aarch64-pc-windows-msvc', 'codex-resources', 'voice', 'bin'), rg = path.join(vendor, 'aarch64-pc-windows-msvc', 'codex-path');
-  await mkdir(bin, { recursive: true });
-  await mkdir(rg, { recursive: true });
-  await writeFile(path.join(bin, 'vcruntime140.dll'), 'arm64 runtime');
-  await writeFile(path.join(rg, 'rg.exe'), 'rg');
-  await appLocalRuntime(vendor);
-  assert.equal(await readFile(path.join(rg, 'vcruntime140.dll'), 'utf8'), 'arm64 runtime');
-  await rm(path.join(bin, 'vcruntime140.dll'));
-  await rm(path.join(rg, 'vcruntime140.dll'));
-  await assert.rejects(appLocalRuntime(vendor), { code: 'ENOENT' });
-  console.log('PASS item 15 Windows: vcruntime140.dll copied beside rg.exe; a missing source fails the package');
 });

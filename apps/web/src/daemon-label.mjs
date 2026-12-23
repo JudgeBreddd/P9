@@ -83,14 +83,6 @@ export const keepLine = (host, background, k, slim) => {
   return background ? ['P9 on ' + host + ' is temporary' + (slim ? ' (no Mission Control)' : '') + ': it stops when you disconnect', 'Make it always on'] : null;
 };
 
-// said: the agents' short names from the catalog (main.mjs sends them with the job); ids only from an older main.
-export const agentNames = (a) => (a.said ?? a.names).join(' and ');
-/** @returns {[string, string]} */
-export const agentsLine = (host, a) => a.phase === 'running'
-  ? ['Downloading ' + agentNames(a) + ' on ' + host + '… the editor and terminal work meanwhile', '']
-  : a.phase === 'done' ? [agentNames(a) + (a.names.length > 1 ? ' are' : ' is') + ' ready on ' + host, '']
-  : [agentNames(a) + ' could not be downloaded on ' + host + (a.error === 'daemon-outdated' ? ': P9 there is older than this app' : ' (' + a.error + ')'), 'Try again'];
-
 export const elapsed = (started) => {
   const s = started ? Math.max(0, Math.round((Date.now() - started) / 1000)) : 0;
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');

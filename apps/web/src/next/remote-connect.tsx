@@ -6,27 +6,25 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
-import { REMOTE_WHY, keyChanged, keyNeeded, KEY_SAID, lastLine, installWhy, keepLine, agentsLine, elapsed } from "../daemon-label.mjs"
+import { REMOTE_WHY, keyChanged, keyNeeded, KEY_SAID, lastLine, installWhy, keepLine, elapsed } from "../daemon-label.mjs"
 import hole from "../black-hole.html?raw"
 import "../styles/black-hole.css"
 
-type Agent = string
 type Install = { phase: "starting" | "running" | "done" | "failed" | "already-there" | "admin"; line?: string; tail?: string; error?: string; started?: number; need?: string[]; command?: string; server?: string }
 type Keeping = { action: "keep" | "release"; phase: string; command?: string }
 type SshAsk = { id: number; prompt: string; again?: boolean; dropped?: boolean }
 export type RemoteStatus = {
   status: string; mode?: string; host?: string; error?: string; background?: boolean; slim?: boolean; ask?: boolean
   knownHosts?: { file: string; line: number }; install?: Install; sshAsk?: SshAsk; keyOffer?: { id: number }; keeping?: Keeping
-  agentsAsk?: Agent[]; agentsCan?: { id: Agent; name: string }[]; agents?: { phase: "running" | "done" | "failed"; names: Agent[]; said?: string[]; error?: string }
 }
 type Answer = { ok?: boolean; error?: string }
 type Bridge = {
   server?: (host: string | null) => Promise<unknown>; sshAnswer?: (answer: string | null) => Promise<unknown>
   remoteAdmin?: (password: string) => Promise<Answer>; remoteKeep?: (yes: boolean, remember: boolean) => Promise<unknown>
-  sshKey?: (yes: boolean, never: boolean) => Promise<Answer>; remoteAgents?: (names: Agent[] | null) => Promise<unknown>
+  sshKey?: (yes: boolean, never: boolean) => Promise<Answer>
 }
 type AdminAsk = { title: string; lead: string; need: string[]; command: string; ok: string; error: string }
-type KeepAsk = { host: string; keep: boolean; offer: boolean; agents: boolean }
+type KeepAsk = { host: string; keep: boolean; offer: boolean }
 
 const WRONG = "That password did not work. Check it and try again."
 const PERSON = /^ssh-(refused|cancelled|failed)$/
@@ -38,13 +36,13 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
   // The remote this window has shown connected; once shown, a slow or failed poll opens nothing (main reconnects on its own),
   // only a login that needs the person does.
   const shown = React.useRef("")
-  const seen = React.useRef({ admin: "", ssh: 0, key: 0, keep: false, agents: false })
+  const seen = React.useRef({ admin: "", ssh: 0, key: 0, keep: false })
   const [layer, setLayer] = React.useState(false)
   const [retrying, setRetrying] = React.useState(false)
   const [ssh, setSsh] = React.useState<SshAsk | null>(null)
   const [admin, setAdmin] = React.useState<AdminAsk | null>(null)
   const [keep, setKeep] = React.useState<KeepAsk | null>(null)
-  const [boxes, setBoxes] = React.useState({ remember: false, key: false, agents: [] as Agent[] })
+  const [boxes, setBoxes] = React.useState({ remember: false, key: false })
   const [keySaid, setKeySaid] = React.useState("")
   const [noteBusy, setNoteBusy] = React.useState(false)
   // The password fields are not React state: what was typed is read once on submit, and the field goes with its window.
@@ -75,17 +73,14 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
     }
     if (!RETRY.test(r.error ?? "") && phase !== "failed" && phase !== "already-there") setRetrying(false)
     // One window after connecting: Temporary or Always on when that question is due; after a password login, the key
-    // checkbox (ticked); on a slim Temporary P9, which agents to download there.
-    if (!r.agentsAsk) seen.current.agents = false
+    // checkbox (ticked).
     const keepDue = ok && !!r.ask && !seen.current.keep && !!p9?.remoteKeep
     const offer = ok && !!r.keyOffer && r.keyOffer.id !== seen.current.key && !!p9?.sshKey
-    const agents = ok && !!r.agentsAsk && !seen.current.agents && !!p9?.remoteAgents
-    if (!keep && (keepDue || offer || agents)) {
+    if (!keep && (keepDue || offer)) {
       if (keepDue) seen.current.keep = true
       if (offer) seen.current.key = r.keyOffer!.id
-      if (agents) seen.current.agents = true
-      setBoxes({ remember: false, key: false, agents: (r.agentsCan ?? []).map((a) => a.id).filter((n) => !!r.agentsAsk?.includes(n)) })
-      setKeep({ host, keep: keepDue, offer, agents })
+      setBoxes({ remember: false, key: false })
+      setKeep({ host, keep: keepDue, offer })
     }
   }, [r]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -108,7 +103,6 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
   const answerKeep = (v: "" | "yes" | "no" | "done") => {
     if (!keep) return
     setKeep(null)
-    if (keep.agents && v) void p9?.remoteAgents?.(boxes.agents).finally(ask)
     if (keep.keep && (v === "yes" || v === "no")) void p9?.remoteKeep?.(v === "yes", boxes.remember).finally(ask)
     if (!keep.offer) return
     // Unticked, or Esc: adds nothing, and the no is remembered (Settings > Remote Connect offers it again).
@@ -120,17 +114,15 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
     })
   }
 
-  // The Keep note beside the daemon line: a failed key add, the agents downloading, or how P9 runs there.
-  const agentLine = ok && !keySaid && r.agents ? agentsLine(host, r.agents) : null
-  const line = !ok || !p9?.remoteKeep ? null : keySaid ? [keySaid, ""] : agentLine ?? keepLine(host, r.background, r.keeping, r.slim)
+  // The Keep note beside the daemon line: a failed key add, or how P9 runs there.
+  const line = !ok || !p9?.remoteKeep ? null : keySaid ? [keySaid, ""] : keepLine(host, r.background, r.keeping, r.slim)
   // The button comes back with the first status after its call settles, also when that status changes nothing,
   // so it never shows its old words while main's answer is on its way.
   const flying = React.useRef(false)
   React.useEffect(() => { if (!flying.current) setNoteBusy(false) }, [r])
   const settle = () => { flying.current = false; ask() }
   const k = r.keeping
-  const noteClick = agentLine ? () => { setNoteBusy(true); flying.current = true; void p9?.remoteAgents?.(r.agents?.names ?? []).finally(settle) }
-    : (k?.phase === "refused" || k?.phase === "wrong-password") && k.command
+  const noteClick = (k?.phase === "refused" || k?.phase === "wrong-password") && k.command
     ? () => askAdmin({ title: "Make P9 always on for " + host, lead: "For P9 to keep running after you sign out, your account there needs one admin setting.",
       need: [], command: k.command!, ok: "Make it always on", error: k.phase === "wrong-password" ? WRONG : "" }, (pw) => p9!.remoteAdmin!(pw))
     : () => { setNoteBusy(true); flying.current = true; void p9?.remoteKeep?.(true, false).finally(settle) }
@@ -231,7 +223,7 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
           </form>
         </DialogContent>
       </Dialog>
-      {/* After connecting: Temporary or Always on, the key checkbox, the agents to download there. */}
+      {/* After connecting: Temporary or Always on, and the key checkbox. */}
       <Dialog open={!!keep} onOpenChange={(open) => { if (!open) answerKeep("") }}>
         <DialogContent data-slot="keep-ask" showCloseButton={false} className="sm:max-w-lg">
           <DialogTitle>{keep?.keep ? "How should P9 run on " + keep.host + "?" : "Connected to " + keep?.host}</DialogTitle>
@@ -243,13 +235,6 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
             </dl>
           )}
           {keep?.keep && <label className="flex items-center gap-2 text-xs"><Checkbox checked={boxes.remember} onCheckedChange={(v) => setBoxes({ ...boxes, remember: v })} /> Do not ask again for this machine</label>}
-          {keep?.agents && (
-            <div className="flex flex-wrap items-center gap-2 text-xs"><span>AI agents to download there:</span>
-              {/* One box per catalog agent main says can be downloaded there (agentsCan). */}
-              {(r.agentsCan ?? []).map(({ id: n, name }) => <label key={n} className="flex items-center gap-1"><Checkbox checked={boxes.agents.includes(n)} onCheckedChange={(v) => setBoxes({ ...boxes, agents: v ? [...boxes.agents, n] : boxes.agents.filter((a) => a !== n) })} /> {name}</label>)}
-              <span className="text-muted-foreground">None: just the editor and terminal. Other agents have no download: install them on that machine yourself.</span>
-            </div>
-          )}
           {keep?.offer && <label className="flex items-center gap-2 text-xs"><Checkbox checked={boxes.key} onCheckedChange={(v) => setBoxes({ ...boxes, key: v })} /> Log in without a password next time</label>}
           <DialogFooter>
             {keep?.keep ? <>

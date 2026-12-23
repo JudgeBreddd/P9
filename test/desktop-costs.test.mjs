@@ -121,7 +121,7 @@ test('Desktop costs, node: update follow, daemon requests, ssh options, slim tar
 
   // Item 28: slimArchive's tar call, with a stand-in tar on PATH that records its arguments and what it got on stdin.
   const bundle = await mkdtemp(path.join(os.tmpdir(), 'p9-costs-slim-')), tool = await mkdtemp(path.join(os.tmpdir(), 'p9-costs-tar-'));
-  await writeFile(path.join(bundle, 'agents.json'), '{}');
+  await writeFile(path.join(bundle, 'NOTICES.md'), '');
   await writeFile(path.join(bundle, 'package.json'), '{}');
   for (let d = 0; d < 30; d++) {
     await mkdir(path.join(bundle, 'apps/server/some-package-folder-' + d), { recursive: true });

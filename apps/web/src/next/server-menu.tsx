@@ -17,7 +17,6 @@ import { machineLine, machineName, type Machine } from "./machine"
 type Bridge = {
   server: (host?: string | null) => Promise<unknown>; serverOff?: () => Promise<unknown>
   remoteState?: (host: string) => Promise<string>; getStatus?: () => Promise<{ status?: string; error?: string }>
-  remoteAgents?: (names: null) => Promise<unknown>
 }
 // Each machine's row says how it stands, as the old menu: a saved or last-used
 // remote is asked whether P9 runs there; the remote in use, whether this window still reaches its P9.
@@ -29,10 +28,8 @@ const OFF: Said = ["off", ""]
 const own = (o: Record<string, Said>, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined)
 const DOT = { off: "bg-muted-foreground/30", ok: "bg-success", warn: "bg-status-interrupted", bad: "bg-destructive", wait: "bg-muted-foreground/50 animate-pulse" }
 
-export default function ServerMenu({ line, machine, reread, addMachine, slim, askNow }: {
+export default function ServerMenu({ line, machine, reread, addMachine }: {
   line: string; machine: Machine | null; reread: () => void; addMachine: () => void
-  slim?: boolean // the remote in use runs a Temporary P9, which downloads only the agents picked for it
-  askNow?: () => void // read main's status now, so the agents question opens at once
 }) {
   const p9 = (window as unknown as { p9: Bridge }).p9
   const { host = null, last = null, remotes = [], hosts = [] } = machine ?? {}
@@ -85,12 +82,6 @@ export default function ServerMenu({ line, machine, reread, addMachine, slim, as
           ))}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
-        {/* The after-connect question again, with only which agents to download there (remote-connect.tsx). */}
-        {host && slim && p9.remoteAgents && (
-          <DropdownMenuItem onClick={() => void p9.remoteAgents!(null).catch(() => {}).finally(() => askNow?.())} className="text-xs">
-            AI agents on {line}…
-          </DropdownMenuItem>
-        )}
         {host && (
           <DropdownMenuItem
             title={"Back to this computer, and P9 on " + line + " turns off. Pick another machine above to leave it running."}
