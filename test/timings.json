@@ -219,6 +219,7 @@
   "remote-keep.test.mjs": 31,
   "remote-reconnect.test.mjs": 1,
   "remote-speed.test.mjs": 49,
+  "remote-windows.test.mjs": 1,
   "remote.test.mjs": 509,
   "rename-wins.test.mjs": 4,
   "restart-come-back.test.mjs": 12,

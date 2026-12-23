@@ -7,13 +7,14 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { connectServer, startServer, sshCall, sshOptions, forgetPassword, useEnv, CONTROL_DIR, HOST, PASSWORD } from '../desktop/remote.mjs';
+import { connectWindows, startWindows } from '../desktop/remote-windows.mjs';
 import { sshLogin } from '../desktop/ssh-login.mjs';
 import { installRemote, sourceArchive } from '../desktop/remote-install.mjs';
 import { updateServer } from '../desktop/server-update.mjs';
 import { childEnv } from './child-env.mjs';
 import { daemonRequest } from './daemon-client.mjs';
 
-const START_MS = 30_000, REACH_MS = 60_000, RETRY_MS = 2000, ADDRESS_MS = 60_000;
+const START_MS = 30_000, REACH_MS = 60_000, RETRY_MS = 2000, ADDRESS_MS = 60_000, WINDOWS_MS = 30_000;
 // What address.mjs answers when the person has something to do, on either machine.
 const STEPS = new Set(['no-certificates', 'no-operator', 'serve-denied', 'no-tailscale', 'tailscale-off', 'no-port', 'serve-failed', 'set-by-flags']);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -44,19 +45,34 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     if (wrong) throw stop('password', 'wrong-password');
     throw stop('failed', 'ssh-refused');
   };
-  const connect = (host) => connectServer({ host, ssh, editor: false, signal: ending.signal, folder: path.join(CONTROL_DIR, 'link-' + randomBytes(4).toString('hex')) });
+  const folder = () => path.join(CONTROL_DIR, 'link-' + randomBytes(4).toString('hex'));
+  const connect = (host) => connectServer({ host, ssh, editor: false, signal: ending.signal, folder: folder() });
+  const connectPipe = (host) => connectWindows({ host, ssh, signal: ending.signal, folder: folder() });
   // Right after P9 was started or installed there: it takes a moment to answer.
-  const connectSoon = async (host) => {
+  const connectSoon = async (host, reach = connect) => {
     for (const end = Date.now() + START_MS; ;) {
-      try { return await connect(host); } catch (error) {
+      try { return await reach(host); } catch (error) {
         if (!/^server-(no-p9|not-answering)$/.test(error.message) || Date.now() > end || ending.signal.aborted) throw error;
         await sleep(RETRY_MS);
       }
     }
   };
+  // The P9 on a Windows machine, started if it is not running. null: the machine is not Windows.
+  const openWindows = async (host) => {
+    try { return await connectPipe(host); } catch (error) {
+      if (!/^server-(no-p9|not-answering)$/.test(error.message)) throw error;
+      const started = await startWindows(host, ssh);
+      if (started === 'none') throw stop('failed', 'no-p9-there');
+      if (started !== 'ok') throw new Error('server-not-answering');
+      return connectSoon(host, connectPipe);
+    }
+  };
   // The full P9, running all the time: a machine is linked so that it can be reached later.
   const install = async (host) => {
     const system = await new Promise((resolve) => sshCall(execFile, ssh, host, [...sshOptions(), host, 'uname -s'], { timeout: 20_000 }, (error, out) => resolve(error ? '' : String(out).trim())));
+    // A Unix shell on Windows (Git's, Cygwin) answers uname, and has no P9 of its own.
+    const windows = /^(MINGW|MSYS|CYGWIN)/.test(system) ? await openWindows(host) : null;
+    if (windows) return windows;
     if (system !== 'Linux') throw stop('failed', 'no-p9-there');
     set({ phase: 'installing' });
     const done = await installRemote({ host, ssh, version, keep: true, archive: packaged ? null : sourceArchive(root),
@@ -67,6 +83,9 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
   };
   const open = async (host, password) => {
     const first = () => connect(host).catch(async (error) => {
+      // cmd and PowerShell can't run the read a Unix shell gets.
+      const windows = error.answered ? await openWindows(host) : null;
+      if (windows) return windows;
       if (!/^server-(no-p9|not-answering)$/.test(error.message)) throw error;
       const started = await startServer(host, ssh);
       if (started === 'ok') return connectSoon(host);
@@ -95,7 +114,8 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
 
   async function run(host, password, update) {
     let tunnel = null;
-    const there = async (method, route, body, timeout) => {
+    // On Windows every call is its own ssh login and PowerShell start.
+    const there = async (method, route, body, timeout = tunnel.windows ? WINDOWS_MS : undefined) => {
       const answer = await daemonRequest(tunnel.state, method, route, body, randomUUID(), timeout);
       if (answer.status === 401) throw new Error('server-not-answering');
       return answer;
@@ -103,11 +123,11 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     try {
       tunnel = await open(host, password);
       let addressed = await there('GET', '/machines/address');
-      if (addressed.status === 404 && update) { tunnel = await updated(tunnel, host); addressed = await there('GET', '/machines/address'); }
+      if (addressed.status === 404 && update && !tunnel.windows) { tunnel = await updated(tunnel, host); addressed = await there('GET', '/machines/address'); }
       const peer = (await there('GET', '/machine')).body, self = machine.read();
       if (peer?.id && peer.id === self.id) throw stop('failed', 'self-link');
       if (typeof peer?.name === 'string') state.name = peer.name.slice(0, 64);
-      if (addressed.status !== 200 || typeof peer?.id !== 'string') throw stop('old', 'too-old', { version: peer?.version });
+      if (addressed.status !== 200 || typeof peer?.id !== 'string') throw stop('old', 'too-old', { version: peer?.version, ...(tunnel.windows ? { by: 'hand' } : {}) });
 
       set({ phase: 'address' });
       const on = async (where, now, turnOn) => {

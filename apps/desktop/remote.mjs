@@ -211,8 +211,9 @@ function readServer(host, ssh, signal, script = READ) {
   // 60 s: a background start waits up to 30 s for its daemon.
   return new Promise((resolve, reject) => sshCall(execFile, ssh, host, [...sshOptions(), host, script], { timeout: 60000, maxBuffer: 65536, signal }, (error, out, err) => {
     // No ssh program on this computer: said as such, not as an unreachable remote.
+    // answered: ssh got in and the shell there failed (ssh's own failures exit 255), as Windows' does with this script.
     // An abort (P9 quits, or a newer attempt) is not ssh refusing: it keeps a held password (connectServer).
-    if (error) return error.code === 'ENOENT' ? reject(new Error('ssh-missing')) : error.name === 'AbortError' ? reject(error) : askable(ssh).then((asks) => reject(sshFailure(err, !asks)));
+    if (error) return error.code === 'ENOENT' ? reject(new Error('ssh-missing')) : error.name === 'AbortError' ? reject(error) : askable(ssh).then((asks) => reject(Object.assign(sshFailure(err, !asks), { answered: typeof error.code === 'number' && error.code !== 255 })));
     // U8: a slim line before the JSON marks the Temporary remote's small P9 (remote-install.mjs slimScript).
     let [runtime, ...rest] = out.split('\n');
     const slim = rest[0] === 'slim';

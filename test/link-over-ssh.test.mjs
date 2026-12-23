@@ -21,13 +21,13 @@ const skip = process.platform === 'win32';
 
 // The other machine as ssh sees it: its $XDG_RUNTIME_DIR, holding the state folder of the daemon that runs there.
 async function sshTo(state = null) {
-  const top = await mkdtemp(path.join(os.tmpdir(), 'p9-ls-')), runtime = path.join(top, 'there'), bin = path.join(top, 'bin'), log = path.join(top, 'ssh.log'), install = path.join(top, 'install');
+  const top = await mkdtemp(path.join(os.tmpdir(), 'p9-ls-')), runtime = path.join(top, 'there'), bin = path.join(top, 'bin'), log = path.join(top, 'ssh.log'), install = path.join(top, 'install'), start = path.join(top, 'start');
   await mkdir(runtime); await mkdir(bin);
   if (state) await symlink(state, path.join(runtime, 'p9-foundation'));
-  await writeFile(path.join(bin, 'ssh'), `#!/bin/sh\nFAKE_RUNTIME='${runtime}' FAKE_SSH_LOG='${log}' FAKE_PASSWORD='${PASSWORD}' FAKE_INSTALL='${install}' FAKE_HOME='${top}' exec '${process.execPath}' '${path.join(root, 'test/fake-ssh.mjs')}' "$@"\n`);
+  await writeFile(path.join(bin, 'ssh'), `#!/bin/sh\nFAKE_RUNTIME='${runtime}' FAKE_SSH_LOG='${log}' FAKE_PASSWORD='${PASSWORD}' FAKE_INSTALL='${install}' FAKE_START='${start}' FAKE_HOME='${top}' exec '${process.execPath}' '${path.join(root, 'test/fake-ssh.mjs')}' "$@"\n`);
   await chmod(path.join(bin, 'ssh'), 0o755);
   return { bin, runtime, env: { PATH: bin + path.delimiter + process.env.PATH },
-    install: (script) => writeFile(install, script),
+    install: (script) => writeFile(install, script), start: (script) => writeFile(start, script),
     calls: async () => (await readFile(log, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) };
 }
 const deskOf = (d) => async (route, method = 'GET', body) => {
@@ -165,6 +165,44 @@ test('Link over ssh to a P9 from before private addresses says too old and chang
   assert.ok(done.seen.some((now) => now.phase === 'updating'));
   assert.deepEqual(asked.filter((line) => !line.startsWith('GET')), ['POST /update/fetch']);
   assert.deepEqual((await linked(b.desk)).links.map((l) => l.origin), [a.origin]);
+});
+
+test('Link over ssh to a Windows machine goes through its pipe and starts the P9 there', { timeout: 120000, skip }, async (t) => {
+  const b = await remoteDaemon(t), ssh = await sshTo(), a = await remoteDaemon(t, { setup: () => ({ env: ssh.env }) });
+  for (const host of ['windows-b', 'windows-git-b']) {
+    const none = await link(a.desk, { ssh: host });
+    assert.deepEqual([none.phase, none.error], ['failed', 'no-p9-there'], host + ' ' + JSON.stringify(none));
+  }
+  await ssh.start(`ln -s '${b.state}' '${path.join(ssh.runtime, 'p9-foundation')}'\n`);
+  const done = await link(a.desk, { ssh: 'windows-b' });
+  assert.equal(done.phase, 'done', JSON.stringify(done));
+  const [atA, atB] = [await linked(a.desk), await linked(b.desk)];
+  assert.equal(await passes(a.desk, atA.links[0].machineId), 200);
+  assert.equal(await passes(b.desk, atB.links[0].machineId), 200);
+  assert.equal((await link(a.desk, { ssh: 'windows-git-b' })).phase, 'done');
+  const calls = await ssh.calls(), control = calls.flatMap((call) => call.argv).find((arg) => arg.startsWith('ControlPath=/')).slice('ControlPath='.length);
+  assert.ok(!calls.some((call) => call.argv.includes('-L')), 'no port or socket is forwarded');
+  assert.ok(!JSON.stringify(calls).includes(b.credentials.cookie), 'the credentials are in no ssh argument');
+  assert.deepEqual((await readdir(path.dirname(control)).catch(() => [])).filter((name) => name.startsWith('link-')), []);
+  for (const { pid } of calls) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, 'no ssh is left running');
+});
+
+test('Link over ssh to a Windows P9 from before private addresses says to update it there', { timeout: 60000, skip }, async (t) => {
+  const state = await mkdtemp(path.join(os.tmpdir(), 'p9-old-')), socketPath = path.join(state, 'daemon.sock'), asked = [];
+  const old = createServer((req, res) => {
+    asked.push(req.method + ' ' + req.url);
+    const body = { 'GET /health': { status: 'ok', version: '0.1.9' }, 'GET /machine': { id: randomUUID(), name: 'Old Tower', version: '0.1.9' } }[req.method + ' ' + req.url];
+    res.writeHead(body ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify(body ?? { error: 'not-found' }));
+  });
+  await new Promise((resolve) => old.listen(socketPath, resolve));
+  t.after(() => new Promise((resolve) => { old.close(resolve); old.closeAllConnections(); }));
+  await writeFile(path.join(state, 'desktop.json'), JSON.stringify({ socketPath, cookie: 'a'.repeat(64), csrf: 'b'.repeat(64) }));
+  const ssh = await sshTo(state), a = await remoteDaemon(t, { setup: () => ({ env: ssh.env }) });
+  for (const body of [{ ssh: 'windows-b' }, { ssh: 'windows-b', update: true }]) {
+    const end = await link(a.desk, body);
+    assert.deepEqual([end.phase, end.error, end.by, end.name], ['old', 'too-old', 'hand', 'Old Tower'], JSON.stringify(end));
+  }
+  assert.ok(asked.every((line) => line.startsWith('GET')), 'nothing was changed there');
 });
 
 test('Link over ssh names the machine a missing Tailscale step is on, and turns nothing else on', { timeout: 60000, skip }, async (t) => {
@@ -356,6 +394,14 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Update and link').click();
     await progress.waitFor();
     assert.deepEqual(asked.at(-1), { ssh: 'studio' + TAIL, update: true });
+    // On Windows the update is done there.
+    job = { phase: 'old', host: 'studio' + TAIL, name: 'studio', error: 'too-old', version: '0.1.9', by: 'hand' };
+    await section.getByText('P9 on studio is too old (v0.1.9): update it there, then link.').waitFor();
+    assert.equal(await button('Update and link').count(), 0);
+    await shots('o553-too-old-windows');
+    await button('Try again').click();
+    await progress.waitFor();
+    assert.deepEqual(asked.at(-1), { ssh: 'studio' + TAIL });
 
     // Opened again: a job that is still running is shown, and one it did not start never asks for a code.
     job = { phase: 'updating', host: 'studio' + TAIL, name: 'studio', turns: 2 };

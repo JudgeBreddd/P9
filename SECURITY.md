@@ -385,17 +385,21 @@ enrollment mutation; a missing or different Origin is 403.
   address, only within the same tailnet, and never with this machine's or another linked machine's address.
 - **Linking over ssh.** **Link** on a machine starts it, and the route is on the owner-only desktop socket: a phone, a
   linked machine and an agent's P9 tools have none. P9 logs in with your own `ssh`, keys first, and reaches the P9 there on
-  its owner-only socket, as you would sitting at it. There it may do these things, and nothing else: start or install P9
-  when it is not running or not there (Linux; the Always-on P9 for your user, never as root: what needs an admin is shown as
-  a command for you to run), update a P9 that is too old after you press **Update and link**, turn on **Private https
-  address** on both machines, and approve the link request it has just made itself. It checks that the machine answering at
-  that https address is the one ssh logged in to, and never approves, or refuses, another machine's request. A link that
-  stops half way is taken back on both sides; an address that was turned on, and a P9 that was installed, stay.
+  its owner-only socket (on Windows its named pipe, below), as you would sitting at it. There it may do these things, and
+  nothing else: start or install P9 when it is not running or not there (Linux; the Always-on P9 for your user, never as
+  root: what needs an admin is shown as a command for you to run), update a P9 that is too old after you press **Update
+  and link**, turn on **Private https address** on both machines, and approve the link request it has just made itself. It
+  checks that the machine answering at that https address is the one ssh logged in to, and never approves, or refuses,
+  another machine's request. A link that stops half way is taken back on both sides; an address that was turned on, and a
+  P9 that was installed, stay.
   - A **changed host key** stops it, and P9 does not offer the code in its place. A host ssh has not seen before is
     accepted and remembered, as in Remote Connect.
   - A **password**, when no key works, goes from the form through the desktop socket to ssh as in "Server mode ssh
     passwords" below, answers one password question once, and is in no file, log, command line, or state P9 can be asked
     for. On Linux and macOS that login stays open to P9 for 10 idle minutes, so **Check again** does not ask for it again.
+  - **On Windows** the pipe lets in only the user P9 runs as, so ssh must log in as that user. ssh cannot forward a pipe, so
+    each connection is one ssh that runs a few lines of PowerShell there, copying between that ssh and the pipe. No port is
+    opened on either machine. P9 there is started by its own scheduled task; it is never installed or updated this way.
   - Where ssh cannot do it (no login, no answer, no P9 on a machine that is not Linux), P9 asks with the 6-digit code.
 - **Naming a machine to link.** The daemon runs `tailscale status --json` when Your machines opens (read only, 3 s cap, the
   same trimmed environment as its other starts) and keeps the tailnet's DNS suffix and, for your own computers on it, the
