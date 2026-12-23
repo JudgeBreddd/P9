@@ -992,6 +992,10 @@ test('a phone\'s /next Files makes a scratch file, runs it, answers what it asks
   const shows = (text) => page.waitForFunction((x) => document.querySelector('[data-slot="file-run"] .xterm-rows')?.textContent.includes(x), text, { timeout: 20000 });
   const running = async () => (await server.desk('/terminals')).body.terminals.filter((x) => x.state === 'running').length;
   await view.locator('[data-file="note.txt"]').waitFor({ timeout: 30000 });
+  // Before the first scratch file there is no folder to open, and the real daemon's answer is said so.
+  await scratch.click();
+  await page.getByRole('menuitem', { name: 'Open scratch folder' }).click();
+  await page.locator('[data-slot="toast"]').getByText('There is no scratch folder yet. A new scratch file makes it.').first().waitFor();
   await scratch.click();
   await shot(page, 'phone-next-files-scratch');
   await page.getByRole('menuitem', { name: 'Python', exact: true }).click();
@@ -1064,9 +1068,12 @@ test('a phone\'s /next Files makes a scratch file, runs it, answers what it asks
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'detached' });
   await view.locator('[data-dir="tries"]').click();
+  const search = view.getByRole('textbox', { name: 'Search files' });
+  await search.fill('nothing has this name');
   await scratch.click();
   await page.getByRole('menuitem', { name: 'Open scratch folder' }).click();
   await view.locator('[data-file^="tries/scratch-"]').waitFor();
+  assert.equal(await search.inputValue(), '', 'a search left there would hide the folder\'s files');
   assert.deepEqual(errors, []);
 });
 

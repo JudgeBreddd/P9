@@ -280,7 +280,7 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
     if ("error" in got) return <Note depth={0}>Not readable: {got.error}</Note>
     const all = got.entries.filter((e) => e.dir)
     if (!all.length) return <Note depth={0}>No folders in it</Note>
-    return all.map((e) => <PanelRow key={e.name} data-into={e.name} onClick={() => browse(moving!.path, (dir && dir + "/") + e.name)} className="gap-2 text-xs max-sm:h-10"><FolderIcon className="size-3.5 shrink-0 text-ring/80" /><span className="truncate">{e.name}</span></PanelRow>)
+    return all.map((e) => <PanelRow key={e.name} data-into={e.name} disabled={busy} onClick={() => browse(moving!.path, (dir && dir + "/") + e.name)} className="gap-2 text-xs max-sm:h-10"><FolderIcon className="size-3.5 shrink-0 text-ring/80" /><span className="truncate">{e.name}</span></PanelRow>)
   }
   const level = (dir: string, depth: number): React.ReactNode => {
     const got = dirs[dir]
@@ -357,7 +357,7 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
               <DialogTitle className="truncate pr-8">Move {moving.path.split("/").pop()}</DialogTitle>
               <DialogDescription role="status" className="break-words">{note || "To " + (moving.to || "the top folder") + "."}</DialogDescription>
               <div ref={picker} tabIndex={-1} aria-label="Folders" role="group" className="next-scroll flex h-64 flex-col overflow-y-auto rounded-lg border border-border bg-card p-1 outline-none">
-                {moving.to && <PanelRow data-up onClick={() => browse(moving.path, parentOf(moving.to))} className="gap-2 text-xs max-sm:h-10"><CornerLeftUpIcon className="size-3.5 shrink-0 text-muted-foreground" />Up to {parentOf(moving.to).split("/").pop() || "the top folder"}</PanelRow>}
+                {moving.to && <PanelRow data-up disabled={busy} onClick={() => browse(moving.path, parentOf(moving.to))} className="gap-2 text-xs max-sm:h-10"><CornerLeftUpIcon className="size-3.5 shrink-0 text-muted-foreground" />Up to {parentOf(moving.to).split("/").pop() || "the top folder"}</PanelRow>}
                 {inside(moving.to)}
               </div>
               <DialogFooter>
@@ -750,8 +750,8 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt, fi
   const files = React.useMemo(() => mission && desktopFiles(mission, host), [mission, host])
   const [scope, setScope] = React.useState<Scope>(() => openAt ? "workspace" : readScope())
   const [shown, show] = useShown(openAt)
-  React.useEffect(() => { if (shown) setScope("workspace") }, [shown])
   const [query, setQuery] = React.useState("")
+  React.useEffect(() => { if (shown) { setScope("workspace"); setQuery("") } }, [shown]) // a search would hide the folder's files
   const [openName, setOpenName] = React.useState<string | null>(null)
   const [sending, setSending] = React.useState(false), [reads, setReads] = React.useState(0)
   const root = scope === "workspace" ? "" : at.root, label = scope === "workspace" ? "Workspace" : at.label
@@ -871,6 +871,7 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
   const [place, setPlace] = React.useState<string | null | undefined>(undefined)
   const [shown, show] = useShown(openAt)
   const [query, setQuery] = React.useState("")
+  React.useEffect(() => { if (shown) setQuery("") }, [shown]) // a search would hide the folder's files
   const [openName, setOpenName] = React.useState<string | null>(null)
   const [asking, setAsking] = React.useState(false)
   const [typed, setTyped] = React.useState("")

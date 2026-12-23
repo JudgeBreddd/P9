@@ -41,6 +41,7 @@ async function open(t, { width = 1440, height = 900, touch = false, dark = true 
         if (action === 'save') { window.saves.push(body); return window.saveAnswer ?? { status: 200, body: { hash: 'h2' } }; }
         if (action === 'fileRun') { window.runs.push(body); return window.runAnswer ?? { status: 201, body: { terminal: 't' + window.runs.length } }; }
         if (action === 'scratch') return window.scratchAnswer;
+        if (action === 'fileRename' && window.moveAnswer) return window.moveAnswer;
         if (action === 'fileRename') { disk[body.to] = disk[body.path]; delete disk[body.path]; return { status: 200, body: { kind: 'moved' } }; }
         if (action === 'fileMake') { disk[body.path] = ''; return { status: 201, body: { kind: 'created' } }; }
         return new Promise(() => {});
@@ -494,6 +495,42 @@ test('/next Files: a renamed file takes its run with it, and a new file under th
   await close();
   await file('moved.py').click();
   await shows();
+  assert.deepEqual(errors, []);
+});
+
+test('/next Files: Move to takes a file\'s unsaved edits and its run to the new folder, waits for its answer, and a refusal moves nothing', { timeout: 60000 }, async (t) => {
+  const { page, ed, text, errors, close } = await open(t);
+  await page.evaluate(() => { window.folders = { '': [{ name: 'box', dir: true }, { name: 'small.py' }], box: [{ name: 'deep', dir: true }] }; });
+  await filesPane(page);
+  const files = page.locator('[data-slot="files-panel"]'), file = (p) => files.locator(`[data-file="${p}"]`), move = page.locator('[data-slot="file-move"]');
+  const here = move.getByRole('button', { name: 'Move here' }), pane = ed.locator('[data-slot="file-run"]'), box = move.locator('[data-into="box"]'), up = move.locator('[data-up]');
+  if (!await file('small.py').isVisible()) await files.getByRole('button', { name: 'Workspace' }).click();
+  await file('small.py').click();
+  await ed.getByRole('button', { name: 'Run', exact: true }).click();
+  await pane.waitFor();
+  await text.click();
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.type('unsaved = 7 ');
+  await close();
+  await file('small.py').hover();
+  await files.getByRole('button', { name: 'More for small.py' }).click();
+  await page.getByRole('menuitem', { name: 'Move to…' }).click();
+  await box.click();
+  // The answer is held: no other folder can be shown under it.
+  await page.evaluate(() => { window.moveAnswer = new Promise((r) => { window.refuse = () => r({ status: 409, body: { error: 'other-drive' } }); }); });
+  await here.click();
+  assert.deepEqual([await up.isDisabled(), await move.locator('[data-into="deep"]').isDisabled()], [true, true]);
+  await page.evaluate(() => window.refuse());
+  await move.getByText('Not moved: that folder is on another drive; use the terminal.').waitFor();
+  assert.equal(await up.isDisabled(), false);
+  await page.evaluate(() => { delete window.moveAnswer; window.folders[''].pop(); window.folders.box.push({ name: 'small.py' }); });
+  await here.click();
+  await move.waitFor({ state: 'detached' });
+  await file('small.py').waitFor({ state: 'detached' });
+  if (!await file('box/small.py').isVisible()) await files.locator('[data-dir="box"]').click();
+  await file('box/small.py').click();
+  await pane.waitFor();
+  assert.match(await text.innerText(), /^unsaved = 7 /, 'the unsaved text came along');
   assert.deepEqual(errors, []);
 });
 
