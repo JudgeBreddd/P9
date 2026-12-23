@@ -340,3 +340,65 @@ test('chat-events: a visual\'s pictures find their reply on an older page (Show 
   for (const e of [said(visual, 6), pics]) applyEvent(top, e);
   assert.deepEqual(drawn(top), ['data:image/png;base64,iVBORw0K'], 'a reply at the top of the page');
 });
+
+const turn = (n) => ({ conversation: 'c1', type: 'lane', data: { events: ['[p9] W' + n + ' ended its turn'], reply: 'told W' + n }, at: n });
+const reply = (s, text, mid) => applyEvent(s, up({ sessionUpdate: 'agent_message_chunk', messageId: mid, content: { type: 'text', text } }));
+const drawnLane = (s) => toMessages(s).map((m) => (m.role === 'lane' ? 'lane' : m.role === 'steps' ? 'steps ' + m.steps?.length : m.text));
+
+test('lane line: every back-lane turn is in one line, directly above the newest front reply', () => {
+  const s = chat();
+  applyEvent(s, turn(1));
+  assert.deepEqual(drawnLane(s), ['lane'], 'no reply yet: the end of the thread');
+  reply(s, 'one', 'm1');
+  applyEvent(s, turn(2));
+  applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'go on' }, at: 3 });
+  reply(s, 'two', 'm2');
+  applyEvent(s, turn(3));
+  assert.deepEqual(drawnLane(s), ['one', 'go on', 'lane', 'two'], 'above the second reply, the later turn in the same line');
+  const line = toMessages(s).find((m) => m.role === 'lane');
+  assert.deepEqual(line.events.map((e) => e.label), ['W1 ended its turn', 'W2 ended its turn', 'W3 ended its turn']);
+  assert.equal(line.events[0].detail, '[p9] W1 ended its turn\n\ntold W1');
+  assert.equal(line.dropped, false);
+  applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'more' }, at: 4 });
+  reply(s, 'three', 'm3');
+  assert.deepEqual(drawnLane(s), ['one', 'go on', 'two', 'more', 'lane', 'three'], 'it moves down with a third');
+});
+
+test('lane line: 12 turns give the newest 10, the newest last; a turn that took two events is one', () => {
+  const s = chat();
+  for (let n = 1; n <= 11; n++) applyEvent(s, turn(n));
+  applyEvent(s, { conversation: 'c1', type: 'lane', data: { events: ['[p9] W12 ended its turn', '[p9] W13 ended its turn'], reply: '' }, at: 12 });
+  const [line, ...rest] = toMessages(s);
+  assert.equal(rest.length, 0);
+  assert.equal(line.dropped, true);
+  assert.equal(line.events.length, 10);
+  assert.deepEqual([line.events[0].label, line.events.at(-1).label], ['W3 ended its turn', 'W12 ended its turn (+1)']);
+});
+
+test('lane line: a back-lane turn that lands mid-turn cuts neither the reply nor a group of steps', () => {
+  const s = chat();
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Run', kind: 'execute', status: 'completed' }));
+  applyEvent(s, turn(1));
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't2', title: 'Run', kind: 'execute', status: 'completed' }));
+  for (const [mid, say] of [['m1', 'numbered'], [undefined, 'unnumbered']]) {
+    reply(s, 'half ' + say, mid);
+    applyEvent(s, turn(2));
+    reply(s, ', whole', mid);
+    applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't-' + say, title: 'Run', kind: 'execute', status: 'completed' }));
+  }
+  assert.deepEqual(drawnLane(s), ['steps 2', 'half numbered, whole', 'steps 1', 'lane', 'half unnumbered, whole', 'steps 1']);
+});
+
+test('lane line: a later reply of its own message is not glued onto the one before a back-lane turn', () => {
+  const s = chat();
+  reply(s, 'one', 'm1');
+  applyEvent(s, turn(1));
+  reply(s, 'two', 'm2');
+  assert.deepEqual(drawnLane(s), ['one', 'lane', 'two']);
+});
+
+test('lane line: a thought a back-lane turn lands in stays one', () => {
+  const s = chat(), think = (text) => applyEvent(s, up({ sessionUpdate: 'agent_thought_chunk', messageId: 'm1', content: { type: 'text', text } }));
+  think('half'); applyEvent(s, turn(1)); think(', whole');
+  assert.deepEqual(s.events.filter((e) => e.t === 'thought').map((e) => e.text), ['half, whole']);
+});
