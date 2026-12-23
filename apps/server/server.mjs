@@ -822,8 +822,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat/:id/cancel', async (c) => { const reason = (c.req.header('content-type') ? await json(c) : null)?.reason ?? 'unnamed';
     return reply(c, typeof reason === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(reason) ? await chat.cancel(c.req.param('id'), undefined, undefined, reason) : { status: 400, error: 'request-refused' }); });
   api.post('/chat/:id/unhold', async (c) => reply(c, await chat.unhold(c.req.param('id'), await json(c))));
-  // A2 step 3: desktop only. The phone has no editor, and an edit keeps the sender's authority, so a phone revoked later must not have worded it.
-  api.post('/chat/:id/held-text', async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, chat.editHeld(c.req.param('id'), await json(c), c.req.header('x-p9-op')))));
+  // A waiting message's words, edited where it waits. An edited one needs its editor signed in too, not only its sender (chat.mjs editHeld).
+  api.post('/chat/:id/held-text', async (c) => reply(c, chat.editHeld(c.req.param('id'), await json(c), c.req.header('x-p9-op'))));
   api.post('/chat/:id/stop', async (c) => reply(c, await chat.stop(c.req.param('id'), c.req.header('content-type') ? await json(c) : {})));
   // Hand off (PH5): the chat stops; a new P9 terminal opens in its folder with the claude command typed in. The user
   // presses Enter, so nothing reaches claude.ai before they do.
@@ -863,6 +863,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat/:id/goal', async (c) => reply(c, await chat.setGoal(c.req.param('id'), await json(c)))); // O265: the goal line's Set again and Clear
   // Peer help: the user opens a chat to questions from other chats in its project.
   api.post('/chat/:id/askable', async (c) => reply(c, chat.setAskable(c.req.param('id'), await json(c))));
+  api.post('/chat/:id/unlink', async (c) => reply(c, chat.unlink(c.req.param('id'), await json(c)))); // made by a message's links (prompt)
   api.post('/chat/:id/pin', async (c) => reply(c, chat.setPinned(c.req.param('id'), await json(c))));
   api.post('/chat/:id/repo', async (c) => reply(c, await chat.setRepo(c.req.param('id'), await json(c)))); // the chat's git repository folder
   api.post('/chat/:id/delete', async (c) => reply(c, await chat.projects.chats.delete(c.req.param('id'), await json(c))));
