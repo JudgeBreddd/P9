@@ -12,6 +12,7 @@ export const WHATS_NEW = {
     "An Ask you have not answered shows what the agent went with: keep it, or pick another.",
     "Files has a real editor on the phone and desktop: colours as you type, line numbers, undo, and find and replace.",
     "Back lane turns are now one line above the newest reply, not a row each; open it to see the last 10.",
+    "Quick note: a note per chat in the Workspace card, on every device. Right-click the card to turn it on.",
     "In a file on the phone, a key row has Tab, brackets, arrows, undo and find. Select lines to Ask the agent about them.",
     "Run a Python, TypeScript or JavaScript file from Files, on the phone too. Scratch makes a new file to try things in.",
     "On the phone, Files shows what the open chat changed: read each file's changes, then Commit and Push from there.",
