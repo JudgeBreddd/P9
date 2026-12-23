@@ -1203,8 +1203,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     before its next message is sent: that message sets the mode itself, and is not sent if the
     set fails.
   - **What it costs.** A helper that is stopped or has sat unused, and holds a large context,
-    reads all of it again to answer. P9 does not ask you before waking one: opening the chat to
-    questions is your yes, and closing it again is how you stop the cost.
+    reads all of it again to answer. A stopped one is woken only as "Stopped chats" below says;
+    one that is only idle answers without asking you, and closing it to questions stops that cost.
   - **What the asker gets.** The helper's reply as text, with a line saying it is another agent's
     view, does not override the asker's instructions, and that a conflict or a decision of yours
     goes to you. It is still text one agent wrote for another: an asker can be misled by a wrong
@@ -1239,6 +1239,24 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     waiting in the other chat still runs, and a question waiting there does not.
   - A chat and one it started, at any depth, can be linked, but keep the rules they have: the link adds nothing to them,
     so a worker outside its lead's project still cannot read or message it through one.
+- **Stopped chats.** A message (`send_chat`, not a note) or a question (`ask_chat`) to a stopped chat does not start it: P9
+  asks you, in the sender's chat and the Asks list, "Wake it?", with what it wants to send, and tells the sender it waits.
+  - **No question** between a chat and one it started, at any depth, either way; for P9's own events and scheduled prompts
+    (so an agent that may message a chat can still start it later by scheduling a prompt to it, also after you chose Leave it
+    stopped; the schedule list shows it until it is sent, and the loop guard counts it);
+    for the front chat and its back lane while Settings lets it (on until you turn it off; only the front chat has this
+    switch); and for the next message each way after you name a chat with `@`, once each. A message to a stopped worker of a
+    paused sprint is kept for Resume, and Continue on the loop guard's question also wakes a chat that has stopped by then.
+  - **Wake it** sends that message or question as it was written, in the mode any `send_chat` or `ask_chat` would run in,
+    and past the loop guard, counted as the first of the next 6. **Leave it stopped**, dismissing it, or None of these:
+    not sent, the sender is told, and it is not asked again until a turn of that chat has ended by itself (or P9 restarts). Your own words go to
+    the sender instead. No agent can answer, withdraw or choose for the question.
+  - If the chat runs for another reason first (you write in it), what waited goes in after that turn, unless you stopped
+    the turn; the loop guard counts it. If the sender gets a newer one in by itself first, the one that waited is dropped and
+    the sender is told. If either chat is archived, or the link goes and nothing else lets the one reach the other, it is dropped.
+- **Stopping a worker's turn to say something.** `send_chat` with `when: now` stops the running turn and goes first, as your
+  own send-now does. Only for a chat the caller started itself: a worker to its lead, a linked chat and any other are
+  refused. The worker is told when the message cut its turn and that a command it started may still be running.
 - **Provider profiles.** A worker started by a chat on a provider profile runs on that profile
   (the parent's model, or another the profile lists), so it and every command it runs can read
   that profile's key, as its parent can (see Provider profiles above). A worker row set to a

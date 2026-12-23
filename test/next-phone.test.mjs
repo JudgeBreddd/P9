@@ -367,11 +367,21 @@ test('a phone shows the front chat\'s headset on its row, its header and the but
   await page.waitForFunction((name) => document.querySelector('[data-slot="front-button"]')?.getAttribute('aria-label') === 'Open ' + name, FRONT_NAME, { timeout: 10000 });
   await shot(page, 'phone-front-row');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  const box = page.locator('[data-slot="settings-window"]').getByRole('checkbox', { name: FRONT_NAME });
+  const box = page.locator('[data-slot="settings-window"]').getByRole('checkbox', { name: FRONT_NAME, exact: true });
   await box.waitFor({ timeout: 10000 });
   await box.scrollIntoViewIfNeeded();
   assert.equal(await box.isChecked(), true);
   await shot(page, 'phone-front-switch');
+  const wake = page.locator('[data-slot="settings-window"]').getByRole('checkbox', { name: `Let ${FRONT_NAME} wake stopped chats` });
+  assert.equal(await wake.isChecked(), true, 'on from the start');
+  await wake.click();
+  for (let i = 0; i < 100 && (await server.desk('/front')).body.wake !== false; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await server.desk('/front')).body.wake, false);
+  await page.waitForFunction((el) => el.getAttribute('aria-checked') !== 'true' && !el.checked, await wake.elementHandle());
+  await wake.scrollIntoViewIfNeeded();
+  await shot(page, 'phone-front-wake');
+  await page.evaluate(() => document.documentElement.classList.toggle('dark'));
+  await shot(page, 'phone-front-wake-other');
   assert.deepEqual(errors, []);
 });
 
