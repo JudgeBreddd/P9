@@ -112,7 +112,7 @@ function Page({ a, pictures, openLink, Markdown }: { a: Artifact } & Shared) {
 // A picture can sit inside a link: a press on it shows or retries the picture and does not open the link as well.
 const only = (e: React.MouseEvent, act: () => void) => { e.preventDefault(); e.stopPropagation(); act() }
 
-// A picture P9 does not fetch (any other address): its words as a plain link. Inside a link (a build badge) they are that
+// A picture P9 does not fetch (any other address): its words as a plain link. In a link, such as a build badge, they are that
 // link's words, so a press opens where it leads.
 function Elsewhere({ href, alt, linked, openLink }: { linked: boolean; href: string; alt: string; openLink: (url: string) => void }) {
   const u = webLink(href)

@@ -366,9 +366,11 @@ function GithubReferenceDialog({ number, read, artifacts, merge, work, say, ask,
   // The state chip: blue open, green merged, plain draft or closed.
   const [stateWord, stateTone] = !item ? ["", ""] : item.state === "MERGED" ? ["Merged", "border-success/40 text-success"]
     : item.draft ? ["Draft", "border-border text-muted-foreground"] : item.state === "OPEN" ? ["Open", "border-link/40 text-link"] : ["Closed", "border-border text-muted-foreground"]
+  // A P9 too old for this read has no such route: a linked machine's, or a phone's, answers a 404 with no word for it.
+  const tooOld = art?.body?.error === "daemon-outdated" || (art?.status === 404 && !art.body?.error)
   const tabs: [Tab, string, number?][] = pull
     ? [["overview", "Overview"], ["diff", "Diff"], ["checks", "Checks", item.checks?.length], ["comments", "Comments", item.comments.length], ["commits", "Commits", item.commits?.length],
-      ...(art && art.body?.error !== "daemon-outdated" && (!artList || artList.length || tab === "artifacts") ? [["artifacts", "Artifacts", artList?.length] as [Tab, string, number?]] : [])]
+      ...(art && !tooOld && (!artList || artList.length || tab === "artifacts") ? [["artifacts", "Artifacts", artList?.length] as [Tab, string, number?]] : [])]
     : [["overview", "Overview"], ["comments", "Comments", item?.comments.length]]
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>

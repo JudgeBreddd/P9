@@ -98,12 +98,12 @@ test('the daemon fetches a picture only by its place in an artifact, only from G
   assert.equal((await read(0)).status, 502, 'another repository: its own artifacts are asked for, never the kept ones');
 });
 
-test('a picture that never arrives is given up on, and only so many are fetched at once', async (t) => {
+test('a picture that never arrives is given up on, and only so many are fetched at once', { timeout: 10000 }, async (t) => {
   const { pictureMs } = LIMITS, good = png(2, 2, [200, 30, 30]), awake = setInterval(() => {}, 1000);
   t.after(() => { LIMITS.pictureMs = pictureMs; clearInterval(awake); });
   let open = 0, most = 0, release;
   const held = new Promise((r) => { release = r; }), all = [1, 2, 3, 4, 5, 6, 7, 8, 9];
-  const files = { [at(1)]: (signal) => new ReadableStream({ start: (c) => { c.enqueue(good); signal.addEventListener('abort', () => c.error(signal.reason)); } }) };
+  const files = { [at(1)]: (signal) => new ReadableStream({ start: (c) => { c.enqueue(good); signal?.addEventListener('abort', () => c.error(signal.reason)); } }) };
   for (const n of all.slice(1)) files[at(n)] = async () => { most = Math.max(most, ++open); await held; open--; return good; };
   const d = await daemon(t, { list: [artifact(2, 'screenshots', all.map((n) => `![p](${at(n)})`).join('\n'))] }, files);
   const read = (n) => d.git.artifactPicture(d.id, '13', '2', String(n));
@@ -311,10 +311,13 @@ test('pictures are asked for three at a time and near the view, and a press does
 });
 
 test('a P9 too old to read artifacts shows no tab', { timeout: 60000 }, async (t) => {
-  const p = await openPr(t, await openDist(t), [{ status: 404, body: { error: 'daemon-outdated' } }]);
-  await p.page.waitForFunction(() => window.asked.length === 1);
-  await p.page.waitForTimeout(300);
-  assert.equal(await p.tab.count(), 0);
+  const dist = await openDist(t);
+  for (const body of [{ error: 'daemon-outdated' }, {}]) { // this machine's, then a linked one's
+    const p = await openPr(t, dist, [{ status: 404, body }]);
+    await p.page.waitForFunction(() => window.asked.length === 1);
+    await p.page.waitForTimeout(300);
+    assert.equal(await p.tab.count(), 0);
+  }
 });
 
 test('a failed read says why under the tab, and Retry reads again', { timeout: 60000 }, async (t) => {
