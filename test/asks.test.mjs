@@ -399,19 +399,21 @@ test('an Ask\'s timer waits while an approval is open; the user\'s answer then i
   assert.equal(await told(a.conversation, 'Which colour?'), 0, 'told to go on with its choice after the user had answered');
 });
 
-test('an Ask\'s timer tries again when the stopped chat it wakes fails to start: that is not the user\'s Stop', { timeout: 120000 }, async (t) => {
-  const { instance, db, a, due, later, idleStop } = await timing(t);
+test('an Ask\'s timer tells a stopped chat that fails to start once, not every minute; the Ask then waits for the user', { timeout: 120000 }, async (t) => {
+  const { instance, db, a, due, later, told, idleStop } = await timing(t);
   const { askId } = await a.tool('ask_user', { question: 'Which colour?', recommended: 'Blue', ifNoAnswer: {} });
   await a.done(a.conversation).catch(() => {});
   await idleStop(a.conversation);
-  const session = (value) => db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(value, a.conversation);
-  const real = db.prepare('SELECT session FROM conversations WHERE id = ?').get(a.conversation).session;
-  session('gone'); // its agent refuses the resume
+  db.prepare("UPDATE conversations SET session = 'gone' WHERE id = ?").run(a.conversation); // its agent refuses the resume
   await later(askId);
-  await until(instance, (e) => e.conversation === a.conversation && e.type === 'stopped' && e.data.by === 'p9');
-  session(real);
+  await until(instance, (e) => e.conversation === a.conversation && e.type === 'stopped' && e.data.by !== 'idle');
   await due(askId);
-  await said(instance, a.conversation, 'echo:[p9] No answer yet to your Ask: Which colour?');
+  const next = () => db.prepare('SELECT due FROM asks WHERE id = ?').get(askId).due;
+  for (let i = 0; i < 100 && next() === 1; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(next(), null, 'it tries again every minute');
+  assert.equal(await told(a.conversation, 'Which colour?'), 1);
+  const ask = (await call(instance, '/asks')).body.asks.find((x) => x.id === askId);
+  assert.equal(ask.chose, undefined, 'the Ask says it went on, and the agent never started');
 });
 
 test('an Ask\'s timer starts no worker in a paused sprint or past the worker limit; it tries again and goes once there is room', { timeout: 120000 }, async (t) => {

@@ -1746,7 +1746,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       clearTimeout(cap);
       if (how !== 'cap' || live.get(session.id) !== session || session.stopping) return;
       emit(session.id, 'error', { message: 'The agent did not answer a setting for ' + Math.round(SET_CAP_MS / 1000) + ' s, so P9 is stopping it.' });
-      stopConversation(session.id, { by: { by: 'p9' } });
+      stopConversation(session.id);
     }).finally(() => { session.setWaits -= 1; });
     return ms ? Promise.race([set, wait(ms).then(() => { gaveUp = true; throw new Error('timeout'); })]) : set;
   };
@@ -2243,7 +2243,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (live.has(conversation.id)) return live.get(conversation.id);
     const profile = profileOf(conversation.id);
     // PD-1 (d): the user event put the page on Running; 'stopped' takes it off, as after a failed start below.
-    if (profile?.gone) { emit(conversation.id, 'error', { message: PROFILE_ERRORS['profile-gone'] }); emit(conversation.id, 'stopped', { result: 'stopped', by: 'p9' }); throw Object.assign(new Error('profile-gone'), { status: 409, reason: 'profile-gone' }); }
+    if (profile?.gone) { emit(conversation.id, 'error', { message: PROFILE_ERRORS['profile-gone'] }); emit(conversation.id, 'stopped', { result: 'stopped' }); throw Object.assign(new Error('profile-gone'), { status: 409, reason: 'profile-gone' }); }
     // O48: the adapter reads the model name from its own environment only (one outside model per agent process). Not a secret.
     // O39: on a resume the Claude adapter sets the session to the computer's default model (the user's own Claude settings)
     // unless its environment names one. Naming the chat's own model there keeps the resume on it: no switch away and back.
@@ -2252,7 +2252,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // The user's own Claude Code or Codex; a missing or too-old one ends the start here, saying how to fix it.
     let cli = {};
     if (!held) try { cli = await cliEnv(conversation.provider); } catch (error) {
-      emit(conversation.id, 'error', { message: error.cli }); emit(conversation.id, 'stopped', { result: 'stopped', by: 'p9' });
+      emit(conversation.id, 'error', { message: error.cli }); emit(conversation.id, 'stopped', { result: 'stopped' });
       throw Object.assign(new Error(error.message), { status: 409, reason: error.message });
     }
     // The check above is the one wait before this start registers itself: a start or Stop that came meanwhile wins.
@@ -2533,7 +2533,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       emit(conversation.id, 'error', { message: missing ? SHORT[conversation.provider] + ' is not installed on this computer, and it does not come with P9. Install it, sign in to it once in a terminal, then send again.'
         : PROFILE_ERRORS[error?.message] ?? profileError(error, session), stderr: stderr().slice(-1000) });
       settle(conversation.id, proc, result);
-      emit(conversation.id, 'stopped', { result, by: 'p9' });
+      emit(conversation.id, 'stopped', { result });
       throw Object.assign(new Error('adapter-start-failed'), { status: 502 });
     } finally {
       clearTimeout(timer);
@@ -2604,7 +2604,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // until it ends. The row then holds the real outcome; cleanup-failed keeps refusing prompts until a later Stop
   // confirms the scope is empty.
   // quiet: a handoff or a Send to remote, whose work goes on there: no settle hook.
-  // by: why P9 stopped it when the user did not (idle-stop.mjs: { by: 'idle', minutes } or { by: 'memory' }; 'p9': it failed); the
+  // by: why P9 stopped it when the user did not (idle-stop.mjs: { by: 'idle', minutes } or { by: 'memory' }); the
   // stopped event carries it, so every screen can say which chat P9 stopped and why.
   const idling = new Set(), idleFailed = new Set(); // #646: chats the idle stop is stopping (idle-stop.mjs), and those it left cleanup-failed
   function stopConversation(id, { quiet = false, by } = {}) {
@@ -3813,11 +3813,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     macroHooks: (h) => { macroHook = h; }, // server.mjs: createMacros().hooks (settle)
     lastMode,
     // The chat's last run was ended on purpose (a Stop, its tab closed) and nothing ran since: P9's own timers leave it
-    // stopped. Not when P9 stopped it itself (idle, memory: by) or was closing (quit): what ended it before then counts. A
-    // start or setting that failed (by p9) is no Stop, and something had started it since the last one.
+    // stopped. Not when P9 stopped it itself (idle, memory: by) or was closing (quit).
     halted: (id) => { if (live.get(id)?.turn) return false;
-      const end = db.prepare("SELECT type, data ->> '$.stopReason' AS reason, data ->> '$.by' AS by FROM events WHERE conversation = ? AND type IN ('turn-end', 'interrupted', 'exited', 'stopped') AND json_valid(data) AND COALESCE(data ->> '$.by', 'p9') = 'p9' AND data ->> '$.quit' IS NULL ORDER BY cursor DESC LIMIT 1").get(id);
-      return end?.by !== 'p9' && (end?.type === 'stopped' || end?.reason === 'cancelled'); },
+      const end = db.prepare("SELECT type, data ->> '$.stopReason' AS reason FROM events WHERE conversation = ? AND type IN ('turn-end', 'interrupted', 'exited', 'stopped') AND json_valid(data) AND data ->> '$.by' IS NULL AND data ->> '$.quit' IS NULL ORDER BY cursor DESC LIMIT 1").get(id);
+      return end?.type === 'stopped' || end?.reason === 'cancelled'; },
     lastPicks, // O207 FIX1 (delegate.mjs startSprint): what carry sets a stopped chat back to
     pause(lead) { if (pausedOf(lead)) return false; setPaused(lead, []); wakeAll('paused'); return true; },
     // O141: Close lets go of a worker its lead held. What it kept joins its sprint's own list while the sprint is paused (the
@@ -4150,7 +4149,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // A chat running on the removed profile is stopped: its agent still holds the key and would go on answering.
       async remove(id) {
         if (!profiles.remove(id)) return refused(404, 'not-found');
-        await Promise.all([...live].filter(([, session]) => session.profile?.id === id).map(([conversation]) => stopConversation(conversation, { by: { by: 'p9' } })));
+        await Promise.all([...live].filter(([, session]) => session.profile?.id === id).map(([conversation]) => stopConversation(conversation)));
         return { status: 200 };
       } },
     // Events after a cursor; waits up to waitMs for the first new one so a client can long-poll.
