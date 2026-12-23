@@ -333,8 +333,8 @@ The files panel's **Send files to remote** copies your workspace's files to the 
 Link two P9 machines and each one's chats and Asks show in the other's window. Link only machines you trust with each other: linked machines are one trust zone.
 
 1. On the machine you want to reach, turn on [phone access](#turn-on-phone-access). Linking uses the same https address.
-2. On the machine you are at, open Settings → Remote Connect → Your machines and enter the other machine's address. On a tailnet its name is enough (`my-server`): P9 asks this computer's `tailscale` for the rest and shows the address, for example `https://my-server.tail1234.ts.net`, before you link. A full https address works too.
-3. Choose **Link machine**. A 6-digit code appears.
+2. On the machine you are at, open Settings → Remote Connect → Your machines and enter the other machine's address. On a tailnet its name is enough (`my-server`): P9 asks the `tailscale` of the machine you are linking from for the rest and shows the address, for example `https://my-server.tail1234.ts.net`, before you link. A full https address works too.
+3. Choose **Link machine**. A 6-digit code appears. Keep this page open until the other machine approves.
 4. On the other machine, in the same place under **Waiting to link**, check the code matches and choose **Approve**. The request lasts 10 minutes.
 
 The link form is in the desktop app. To link both ways, the machine you are at needs phone access on too; without it the other machine cannot reach back. **Unlink** on either machine ends the link.

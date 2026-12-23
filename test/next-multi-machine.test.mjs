@@ -449,7 +449,7 @@ test('the daemon reads the tailnet suffix from the local tailscale, read only, a
 });
 
 test('/next UI: Your machines expands a bare name, says so before linking, and its help button opens the guide', { timeout: 120000, skip: process.platform === 'win32' }, async (t) => {
-  const { daemon, answer } = await fakeTailscale(t);
+  const { daemon, answer, json } = await fakeTailscale(t);
   const desk = socketTransport(daemon);
   await desk('machine', { name: 'Home Server', kind: 'server' });
   const { server, browser } = await openDist(t);
@@ -522,6 +522,15 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
     assert.equal(await preview.count(), 0);
     assert.equal(linked.length, 1, 'no link request without an address');
     await shots('o546-no-tailnet');
+
+    // The name can be read only now, on the press itself: the address is shown first, and the next press links.
+    await json({ MagicDNSSuffix: 'tail1234.ts.net' });
+    await input.press('Enter');
+    await preview.getByText('https://my-server.tail1234.ts.net').waitFor();
+    assert.equal(linked.length, 1, 'an address not yet shown is not sent');
+    await input.press('Enter');
+    await section.getByRole('alert').filter({ hasText: 'Could not reach https://my-server.tail1234.ts.net' }).waitFor();
+    assert.equal(linked.length, 2);
 
     assert.deepEqual(errors, []);
   } finally {

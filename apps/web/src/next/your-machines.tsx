@@ -148,7 +148,10 @@ export function YourMachines() {
     e.preventDefault()
     setLinking(true)
     setNote("")
-    const clean = normalizeAddress(peerUrl) ?? expandAddress(peerUrl, suffix ?? await readSuffix())
+    const shown = normalizeAddress(peerUrl) ?? expandAddress(peerUrl, suffix)
+    const clean = shown ?? expandAddress(peerUrl, await readSuffix())
+    // An address that only now expanded has not been on screen yet: show it and wait for the next press.
+    if (clean && !shown) { setLinking(false); return }
     if (!clean) {
       setLinking(false)
       setNote(bareName(peerUrl)
