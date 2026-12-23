@@ -6,19 +6,8 @@ import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTitle } from "@/components/ui/popover"
 import { Row, DesktopUpdate, PhoneUpdate, UpToDate } from "./settings"
 import { onPhone } from "./settings-core"
-import { phoneChat } from "./phone-chat.mjs"
 
-// GET /setup/programs: the version here, npm's newest, and the official commands. error: not-installed, no-version, too-old.
-type Program = { id: string; name: string; version: string | null; latest: string | null; error: string | null; message: string | null; install: string; update: string }
-const chat = (action: string, body: object = {}): Promise<{ status: number; body: any }> => {
-  const w = (window as any).p9
-  return (w?.chat?.bind(w) ?? phoneChat())(action, body).catch(() => ({ status: 503, body: { error: "daemon-unavailable" } }))
-}
-const newer = (a: string, b: string) => {
-  const [x, y] = [a, b].map((v) => v.split(".").map(Number))
-  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]
-  return false
-}
+import { behind, chat, type Program } from "./programs"
 
 function Copy({ text }: { text: string }) {
   const [done, setDone] = React.useState(false)
@@ -45,12 +34,12 @@ function ProgramRow({ p, reload }: { p: Program; reload: (p: Program) => void })
   }
   if (p.error === "not-installed" || p.error === "no-version")
     return <Row title={p.name} note={p.message ?? undefined} bad><code className="max-w-full break-all rounded bg-muted px-1.5 py-0.5 text-xs">{p.install}</code><Copy text={p.install} /></Row>
-  const behind = p.error === "too-old" || (!!p.version && !!p.latest && newer(p.latest, p.version))
-  const note = said?.text ?? (p.error === "too-old" ? p.message! : behind ? `${p.name} ${p.latest} is out (this computer has ${p.version}).`
+  const waits = behind(p)
+  const note = said?.text ?? (p.error === "too-old" ? p.message! : waits ? `${p.name} ${p.latest} is out (this computer has ${p.version}).`
     : `${p.name} ${p.version}` + (p.latest ? " is the newest." : "; the newest release could not be checked."))
   return (
     <Row title={p.name} note={note} bad={said?.bad || p.error === "too-old"}>
-      {behind ? <Button size="sm" disabled={busy} onClick={update}>{busy ? "Updating…" : "Update"}</Button> : p.latest ? <UpToDate /> : null}
+      {waits ? <Button size="sm" disabled={busy} onClick={update}>{busy ? "Updating…" : "Update"}</Button> : p.latest ? <UpToDate /> : null}
     </Row>
   )
 }

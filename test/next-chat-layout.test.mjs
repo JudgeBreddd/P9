@@ -1074,7 +1074,7 @@ test('phone: scrolling past the end of a chat moves only the thread, never the w
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT overscroll-end-390 ' + (await page.screenshot()).toString('base64'));
 });
 
-// L168: the sidebar's Updates arrow, colored while a P9 update waits. It opens the Updates popover: a row for P9 and one for
+// L168: the sidebar's Updates arrow, colored while a P9 update or an agent program's update waits. It opens the Updates popover: a row for P9 and one for
 // each agent program (Claude Code, Codex), each with its update, a green check when up to date, or the install command to
 // copy when missing. Settings no longer has an Updates row. A page with no daemon: no arrow.
 test('L168: the Updates arrow opens a popover with P9 and the agent programs, each updated or checked', { timeout: 60000 }, async (t) => {
@@ -1084,7 +1084,9 @@ test('L168: the Updates arrow opens a popover with P9 and the agent programs, ea
   const program = (id, name, version, latest, error) => ({ id, name, version, latest, error, install: `install ${id}`, update: `${id} update`,
     message: error === 'not-installed' ? `${name} is not installed on this computer.` : error === 'too-old' ? `${name} ${version} is too old for P9.` : null });
   // A failed download keeps its version but is not waiting; a window that can only open the updates page shows the arrow muted.
-  for (const [state, waits] of [[{ state: 'idle', available: '0.2.0' }, true], [{ state: 'idle' }, false], [{ state: 'error', available: '0.2.0' }, false], [{ only: true }, false]]) {
+  // The last: P9 is current but Codex is too old, so the arrow is colored for the program alone.
+  for (const [state, waits, programOnly] of [[{ state: 'idle', available: '0.2.0' }, true], [{ state: 'idle' }, false], [{ state: 'error', available: '0.2.0' }, false], [{ only: true }, false],
+    [{ state: 'idle' }, true, true]]) {
     const programs = waits ? [program('claude', 'Claude Code', '2.1.400', '2.1.400', null), program('codex', 'Codex', '0.170.0', '0.180.0', 'too-old')]
       : [program('claude', 'Claude Code', null, '2.1.400', 'not-installed'), program('codex', 'Codex', '0.180.0', '0.180.0', null)];
     const { page } = await openNext(t, { width: 1440, height: 900 }, ([u, programs]) => {
@@ -1100,7 +1102,7 @@ test('L168: the Updates arrow opens a popover with P9 and the agent programs, ea
     assert.equal(await arrow.getAttribute('aria-label'), waits ? 'Update available' : 'Updates');
     const [c, muted] = await arrow.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el.nextElementSibling || el.previousElementSibling).color]);
     assert.equal(c !== muted, waits, `the arrow is ${waits ? '' : 'not '}colored (${c} vs ${muted})`);
-    if (state.state !== 'idle') continue;
+    if (state.state !== 'idle' || programOnly) continue;
     await arrow.click();
     const pop = page.locator('[data-slot="updates"]');
     await pop.waitFor();

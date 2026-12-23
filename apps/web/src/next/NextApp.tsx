@@ -888,15 +888,16 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
   const settingsOpenRef = React.useRef(settingsOpen)
   settingsOpenRef.current = settingsOpen
-  // L168: the sidebar's Updates arrow, colored while a P9 update waits (main's updater, a window with one). It opens the
-  // Updates popover in every window on a daemon (the agents' programs are in it too); undefined hides it (a page with no
-  // daemon). Read on open, then every 30 minutes and when Settings closes.
+  // L168: the sidebar's Updates arrow, colored while an update waits: P9's (main's updater, a window with one) or an agent
+  // program's (programs.ts, loaded after the page). It opens the Updates popover in every window on a daemon;
+  // undefined hides it (a page with no daemon). Read on open, then every 30 minutes and when Settings or the popover closes.
   const [update, setUpdate] = React.useState<boolean | undefined>(undefined)
   React.useEffect(() => {
     const w = (window as any).p9
     if (pane) return // the main pane reads it
-    if (!w?.updates) { if (w || onPhone()) setUpdate(false); return }
-    const read = () => w.updates().then((u: { state?: string; available?: string }) => setUpdate(u?.state === "ready" || (!!u?.available && u?.state !== "error")), () => {})
+    if (!w && !onPhone()) return
+    const p9 = () => w?.updates ? w.updates().then((u: { state?: string; available?: string }) => u?.state === "ready" || (!!u?.available && u?.state !== "error"), () => false) : false
+    const read = () => Promise.all([p9(), import("./programs").then((m) => m.programsWaiting(), () => false)]).then(([a, b]) => setUpdate(a || b))
     if (!settingsOpen && !updatesOpen) read() // read again when Settings or the Updates popover closes: a check may have run there
     const t = setInterval(read, 30 * 60_000)
     return () => clearInterval(t)
