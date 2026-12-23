@@ -291,11 +291,12 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // the user is asked, once (userAsks.raise), before the next goes. pairCount: null when it may go and is counted, else why not.
   // Synchronous from the check to the count, so two sent at once are two.
   const pairOf = (a, b) => (act) => act.kind === 'loop' && [act.from, act.to].includes(a) && [act.from, act.to].includes(b);
-  function pairCount(from, to, text) {
+  // swap: this one takes its own waiting message's place, so it is not one more, and is refused where that one would be now.
+  function pairCount(from, to, text, swap = false) {
     const at = chat.links.state(from, to);
     if (!at) return { error: 'chat-not-found', detail: 'The user removed the link just now.' };
     if (at.stopped) return { error: 'stopped-by-user', detail: 'The user stopped you two from writing to each other. It opens again when the user next writes in either chat. Go on without it.' };
-    if (at.n < LINK_ROUNDS) { chat.links.count(from, to, 1); return null; }
+    if (swap ? !userAsks?.raised(pairOf(from, to)).length : at.n < LINK_ROUNDS) { if (!swap) chat.links.count(from, to, 1); return null; }
     if (!userAsks) return { error: 'waiting-for-user', detail: 'You two went back and forth ' + LINK_ROUNDS + ' times. It opens again when the user next writes in either chat.' };
     if (userAsks.raised(pairOf(from, to)).length) return { error: 'waiting-for-user', detail: 'The user is already asked whether you two may go on. Do not send it again: go on without it, or end your turn.' };
     const name = (id) => '"' + String(chat.info(id)?.title ?? 'untitled').slice(0, 80) + '"';
@@ -331,8 +332,11 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   chat.links?.onWord((id, other) => { for (const act of userAsks?.lower(pairOf(id, other)) ?? []) {
     const line = `The user wrote in ${act.from === id ? 'this chat' : 'chat ' + id}, so you and chat ${act.to} may go on. Your last ${act.text === null ? 'question' : 'message'} to it was not sent: send it again if it still fits what the user wants.`;
     if (act.from === id) chat.links.aside(id, `[P9: ${line}]`);
-    else if (['stopped', 'stopping'].includes(chat.info(act.from)?.state)) chat.note(act.from, line, 'p9').catch(() => {});
-    else chat.prompt(act.from, { text: '[p9] ' + line, when: 'queue' }, undefined, 'p9').catch(() => {});
+    else {
+      const note = () => chat.note(act.from, line, 'p9').catch(() => {}); // also when it cannot take a turn now (starting, or a Stop ending one)
+      if (['stopped', 'stopping'].includes(chat.info(act.from)?.state)) note();
+      else chat.prompt(act.from, { text: '[p9] ' + line, when: 'queue' }, undefined, 'p9').then((sent) => { if (sent.status >= 300) note(); }, note);
+    }
   } });
   const lastLine = (reply) => reply.split('\n').map((line) => line.trim()).filter(Boolean).at(-1) ?? '';
   // The mode a message from caller may run target in: the target's own, brought down to the caller's tier.
@@ -1399,9 +1403,8 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     // F8: a stopped worker gave up its place, so starting it again needs a free one, like open_chat. A worker that is
     // idle or waiting on an answer still holds its place and is never refused here.
     const place = target.parent && await stoppedNow(args.chat, target) ? take(target.parent) : null;
-    // A correction that takes its own waiting message's place is not one more.
-    const counts = peer && !continued && !place?.error && !(args.replaces !== undefined && chat.waits(args.chat, args.replaces, caller));
-    const no = counts ? pairCount(caller, args.chat, args.text) : null;
+    const guarded = peer && !continued && !place?.error, swap = guarded && args.replaces !== undefined && chat.waits(args.chat, args.replaces, caller), counts = guarded && !swap;
+    const no = guarded ? pairCount(caller, args.chat, args.text, swap) : null;
     if (no) { place?.release(); return no; }
     if (place?.error) { if (told) chat.rekey(args.chat, target.key ?? null); return place; }
     const sent = await chat.prompt(args.chat, { text: args.text, ...(told && { notice: told }), mode: picked.mode, ...re, ...(when && when !== 'auto' && { when }), ...(args.replaces !== undefined && { replaces: args.replaces }) }, undefined, caller).finally(() => place?.release());

@@ -138,6 +138,26 @@ test('links: after 6 with no word from the user the next is held; Continue sends
   assert.ok(!(await users(instance, B)).some((e) => e.data.text === 'never sent'));
 });
 
+test('links: while the loop question is open, and after Stop here, a waiting message cannot be given new text', { timeout: 240000 }, async (t) => {
+  const { instance, a, A, B, link } = await two(t);
+  await link();
+  const at = await now(instance);
+  await say(instance, B, 'slow');
+  await until(instance, (e) => e.conversation === B && e.data?.content?.text === 'working', at);
+  let last;
+  for (let i = 0; i < 6; i++) last = await a.tool('send_chat', { chat: B, text: 'wait ' + i });
+  assert.ok(last.held, JSON.stringify(last));
+  assert.match((await a.tool('send_chat', { chat: B, text: 'over' })).sent, /^not yet/);
+  const swap = () => a.tool('send_chat', { chat: B, text: 'new words', replaces: last.held });
+  assert.equal((await swap()).error, 'waiting-for-user');
+  const [ask] = await asks(instance);
+  assert.equal((await call(instance, `/asks/${ask.id}/answer`, 'POST', { text: 'Stop here', via: 'list' })).status, 200);
+  assert.equal((await swap()).error, 'stopped-by-user');
+  await call(instance, `/chat/${B}/cancel`, 'POST', {});
+  await until(instance, (e) => e.conversation === B && e.type === 'user' && e.data.text?.includes('wait 5'), at);
+  assert.ok(!(await users(instance, B)).some((e) => e.data.text?.includes('new words')));
+});
+
 test('links: the user\'s own words on the loop guard go to the sender; dismissing it stops them', { timeout: 240000 }, async (t) => {
   const { instance, a, A, B, link } = await two(t);
   await link();
