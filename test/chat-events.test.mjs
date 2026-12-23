@@ -317,3 +317,26 @@ test('chat-events: a resume that could not restore the model or mode says so in 
   applyEvent(s, { conversation: 'c1', type: 'resumed', data: { session: 'fake', restoreNotice: ['Model: Default', 'Mode: Manual'] }, at: 1 });
   assert.ok(toMessages(s).some((m) => m.divider === 'Could not restore Model: Default, Mode: Manual'), JSON.stringify(toMessages(s)));
 });
+
+test('chat-events: a visual\'s pictures find their reply on an older page (Show earlier), past a note, and at the top of a page', () => {
+  const ev = (type, data, cursor) => ({ conversation: 'c1', type, data, at: cursor, cursor });
+  const said = (text, cursor) => ev('update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }, cursor);
+  const F = '```', visual = `${F}html artifact Photo\n<img src="/w/pic.png">\n${F}\n`;
+  const pics = ev('update', { sessionUpdate: 'p9_visual_images', turn: 5, content: [{ type: 'image', mimeType: 'image/png', data: 'iVBORw0K', src: '/w/pic.png' }] }, 300);
+  const drawn = (s) => toMessages(s).filter((m) => m.role === 'assistant').map((m) => m.pics?.['/w/pic.png'] ?? null);
+  // The newest page holds the pictures but not the reply (a long turn of tool calls after it); Show earlier brings the reply.
+  const s = chat(), old = chat();
+  for (let c = 10; c < 260; c++) applyEvent(s, ev('update', { sessionUpdate: 'tool_call', toolCallId: 't' + c, title: 'Run', kind: 'execute', status: 'completed' }, c));
+  applyEvent(s, pics);
+  for (const e of [ev('user', { text: 'draw' }, 5), said(visual, 6)]) applyEvent(old, e);
+  prependPage(s, old);
+  assert.deepEqual(drawn(s), ['data:image/png;base64,iVBORw0K'], 'the reply on the older page draws its picture');
+  // A note in the middle of the turn is not its start: the reply before it keeps its picture.
+  const n = chat();
+  for (const e of [ev('user', { text: 'draw' }, 5), said(visual, 6), ev('note', { text: 'P9: low memory' }, 7), said('more', 8), pics]) applyEvent(n, e);
+  assert.equal(drawn(n)[0], 'data:image/png;base64,iVBORw0K', 'a visual before a note');
+  // A page that starts inside the turn, its user message not loaded yet.
+  const top = chat();
+  for (const e of [said(visual, 6), pics]) applyEvent(top, e);
+  assert.deepEqual(drawn(top), ['data:image/png;base64,iVBORw0K'], 'a reply at the top of the page');
+});

@@ -452,9 +452,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     WHERE conversation = ? AND cursor > ? AND cursor <= ? AND type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
     AND text NOT LIKE '${WARN}%' ORDER BY cursor DESC LIMIT 400) ORDER BY cursor)`);
   // The whole reply since the chat's last user message (visualImages, at its turn-end).
-  const replySince = db.prepare(`SELECT group_concat(text, '') AS text FROM (SELECT json_extract(${valid}, '$.content.text') AS text FROM events
-    WHERE conversation = ?1 AND cursor > COALESCE((SELECT MAX(cursor) FROM events WHERE conversation = ?1 AND type = 'user'), 0)
-    AND type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk' ORDER BY cursor)`);
+  // turn: the cursor of that user message, which the window keys the turn's pictures by.
+  const replySince = db.prepare(`WITH u AS (SELECT COALESCE(MAX(cursor), 0) AS turn FROM events WHERE conversation = ?1 AND type = 'user')
+    SELECT (SELECT turn FROM u) AS turn, (SELECT group_concat(text, '') FROM (SELECT json_extract(${valid}, '$.content.text') AS text FROM events
+    WHERE conversation = ?1 AND cursor > (SELECT turn FROM u)
+    AND type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk' ORDER BY cursor)) AS text`);
   const preview = (id) => {
     const last = said.get(id);
     if (!last) return '';
@@ -798,7 +800,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const VISUAL_IMAGE = 5 * 1024 * 1024;
   const visualImages = (id) => {
     try {
-      const text = replySince.get(id)?.text;
+      const { text, turn } = replySince.get(id) ?? {};
       if (!text || !text.includes('<img')) return;
       const srcs = new Set();
       for (const [, , body] of text.matchAll(/^(`{3,})html artifact\b[^\n]*\n([\s\S]*?)^\1[ \t]*$/gm))
@@ -815,7 +817,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const image = fileImage({ uri: real }, VISUAL_IMAGE, constants.O_NOFOLLOW ?? 0);
         if (image.type === 'image') content.push({ ...image, src });
       }
-      if (content.length) emit(id, 'update', { sessionUpdate: 'p9_visual_images', content });
+      if (content.length) emit(id, 'update', { sessionUpdate: 'p9_visual_images', turn, content });
     } catch {}
   };
   const tmpOf = (id) => {

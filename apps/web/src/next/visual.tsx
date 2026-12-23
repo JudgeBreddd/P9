@@ -17,7 +17,8 @@ const CAP = 640, MAX = 8000
 // pics: the daemon's copies of local pictures the visual names, by src (chat.mjs visualImages); srcOf draws one (a data:
 // address, or '' while a shot: is read). Each <img src> named there is drawn from its copy: the frame loads nothing itself.
 export default function InlineVisual({ a: given, pics, srcOf, onFull, onError }: { a: Artifact; pics?: Record<string, string>; srcOf?: (key: string) => string; onFull: () => void; onError?: (error: string) => void }) {
-  const a = pics && srcOf ? { ...given, src: given.src.replace(/(<img\b[^>]*?\bsrc\s*=\s*)(["'])([^"'<>]+)\2/gi, (m, at, q, src) => (pics[src] && srcOf(pics[src])) ? at + q + srcOf(pics[src]) + q : m) } : given
+  const drawn = pics && srcOf ? Object.values(pics).map(srcOf).join() : "" // which copies are read yet: '' while a shot: loads
+  const a = React.useMemo(() => pics && srcOf ? { ...given, src: given.src.replace(/(<img\b[^>]*?\bsrc\s*=\s*)(["'])([^"'<>]+)\2/gi, (m, at, q, src) => (pics[src] && srcOf(pics[src])) ? at + q + srcOf(pics[src]) + q : m) } : given, [given, drawn]) // eslint-disable-line react-hooks/exhaustive-deps
   const box = React.useRef<HTMLDivElement>(null)
   const [height, setHeight] = React.useState(0)
   const [all, setAll] = React.useState(false)
