@@ -16,7 +16,8 @@ import { versionNote } from './use-installed.mjs';
 import { droppedFolder } from './dropped-folder.mjs';
 import { connectServer, forwardPath, restartServer, startServer, stopServer, sshHosts, serverFolder, probeServer, remoteMode, remoteDeps, HOST, PASSWORD, useKey, forgetPassword, sweepAsks } from './remote.mjs';
 import { updateServer, updateAsker, slimOnce } from './server-update.mjs';
-import { installRemote, sourceArchive, slimArchive, slimSource, adminLocal, adminArgs } from './remote-install.mjs';
+import { installRemote, sourceArchive, slimArchive, adminLocal, adminArgs } from './remote-install.mjs';
+import { slimSource } from './slim-source.mjs';
 import { adminCommand } from '../server/deps.mjs';
 import { AGENT_IDS, SIGN_IN_KIND, publicAgents } from '../server/agents.mjs';
 import { trimLog, unitOf, windowsTaskName } from '../server/windows.mjs';
@@ -870,7 +871,7 @@ export async function createDesktop({ state, open } = {}) {
   // answered without P9, one at a time. An unpackaged app sends its own source (sourceArchive); a packaged app has the remote
   // download its version. started: when it began, for the window's elapsed time; a throw ends it failed, never stuck running.
   // admin: row I2's password, after the install stopped at an admin step; passed to installRemote once, kept nowhere.
-  // U8: a remote that is not Always on gets the slim Temporary P9 (remote-install.mjs slimSource), never ~/p9; Always on (keep), or full (that
+  // U8: a remote that is not Always on gets the slim Temporary P9 (slim-source.mjs), never ~/p9; Always on (keep), or full (that
   // remote has the full P9 already, or Keep asked for it), gets row 67's full install as before.
   runInstall = (admin = null, { full = false, keep = keeper.keep[serverHost] === true } = {}) => {
     const host = serverHost, started = Date.now(), asked = remoteInstall;

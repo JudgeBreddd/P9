@@ -6,8 +6,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { stat } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
 import { names } from './server-update.mjs';
 // PASSWORD: one line, so the remote's read takes exactly it and the archive after it is untouched.
 import { HOST, sshOptions, sshCall, PASSWORD } from './remote.mjs';
@@ -36,7 +34,8 @@ const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}(-[0-9A-Za-z.]{1,40})?$/;
 const LIMIT_MS = 30 * 60_000, KEEP = 64 * 1024;
 const quote = (text) => "'" + text.replace(/'/g, "'\\''") + "'";
 // The tools needed before Node, their reasons and the admin step (apps/desktop/tools.sh, shared with install.sh).
-const TOOLS = readFileSync(new URL('./tools.sh', import.meta.url), 'utf8');
+// ../desktop: the daemon reads this file's code too, inlined in its bundle in apps/server.
+const TOOLS = readFileSync(new URL('../desktop/tools.sh', import.meta.url), 'utf8');
 // p9_newer A B: A is a later version than B (U8: an older app never replaces a newer P9 there). sort -V for the numbers; with
 // the same numbers a release is later than its pre-release, as semver says and sort -V does not.
 const NEWER = 'p9_newer() { [ "$1" != "$2" ] || return 1; if [ "${1%%-*}" = "${2%%-*}" ]; then case $1 in *-*) case $2 in *-*) ;; *) return 1 ;; esac ;; *) return 0 ;; esac; fi; '
@@ -146,19 +145,6 @@ export const SLIM = ['apps/server', 'apps/desktop/tools.sh', 'apps/desktop/edito
 // P9 carries only what chat and the ssh editor need). Licence and notice files stay.
 const NOT_RUN = /(^|\/)(readme|changelog|history|contributing)[^/]*$|\.(d\.[cm]?ts|map)$/i;
 const DOC = /\.(md|markdown)$/i, LEGAL = /(^|\/)(licen[cs]e|notice|copying)[^/]*$/i;
-// U8: the folder the slim archive is made from. A packaged app has it (resources/daemon, bundleDaemon's out, with NOTICES.md);
-// an unpackaged one builds it from this checkout (bundle-daemon.mjs slimBundle; rolldown is a dev dependency) into temp, and
-// main.mjs removes it after (built). null: neither, so the full install runs, as before U8. main.mjs passes its app's facts:
-// packaged (app.isPackaged or P9_PACKAGED=1), resources (process.resourcesPath) and temp, a function giving
-// app.getPath('temp'), read inside the try as before (a throw there means the full install).
-export async function slimSource({ packaged, resources, temp }) {
-  const folder = path.join(resources ?? '', 'daemon');
-  if (packaged) return await stat(path.join(folder, 'NOTICES.md')).then(() => ({ folder }), () => null);
-  try {
-    const { slimBundle } = await import('../../scripts/bundle-daemon.mjs');
-    return { folder: await slimBundle(fileURLToPath(new URL('../../', import.meta.url)), temp()), built: true };
-  } catch { return null; }
-}
 export function slimArchive(folder) {
   const present = SLIM.filter((name) => existsSync(path.join(folder, name)));
   if (!present.includes('NOTICES.md') || !present.includes('apps/server')) throw new Error('slim-bundle-incomplete');

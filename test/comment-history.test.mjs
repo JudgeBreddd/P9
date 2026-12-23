@@ -89,7 +89,7 @@ const ALLOW = {
   'scripts/mem-guard.mjs': 1,
   'scripts/package-windows.mjs': 2,
   'scripts/shot.mjs': 1,
-  'scripts/teh.mjs': 7,
+  'scripts/teh.mjs': 4,
   'scripts/with-tmp.mjs': 2
 };
 

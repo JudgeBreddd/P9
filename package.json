@@ -153,6 +153,7 @@
       "apps/web/dist/**",
       "apps/dev/dist/**",
       "apps/server/child-env.mjs",
+      "apps/server/daemon-client.mjs",
       "apps/server/anymouse.mjs",
       "apps/server/ledger.mjs",
       "apps/server/checkpoint.mjs",

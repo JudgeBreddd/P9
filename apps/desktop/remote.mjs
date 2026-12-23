@@ -12,7 +12,7 @@ import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
-import { health, RESTART_UNIT, RESTART_GRACE } from '../../scripts/teh.mjs';
+import { health, RESTART_UNIT, RESTART_GRACE } from '../server/daemon-client.mjs';
 // The admin password's shape (row I2): one line, at most 1024 characters. Also remote-install.mjs's.
 export const PASSWORD = (value) => typeof value === 'string' && value.length > 0 && value.length <= 1024 && !/[\0\r\n]/.test(value);
 
