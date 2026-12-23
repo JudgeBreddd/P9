@@ -37,6 +37,8 @@ export type SidebarThread = {
   projectName?: string
   /** The project's picked icon, drawn before its name (the app makes it). */
   projectIcon?: React.ReactNode
+  /** Mono machine icon, drawn when 2+ machines are connected (the app makes it). */
+  machineIcon?: React.ReactNode
   updated?: string
   elapsed?: string
   /** When its turn began (ms since the epoch): the row counts up from it; elapsed is a fixed figure instead. */
@@ -116,6 +118,7 @@ function ThreadCard({
       <div className={cn("flex w-full items-center justify-between gap-2 text-[11px] leading-none text-muted-foreground", menu && "[@media(hover:none)]:pr-6")}>
         <span data-slot="thread-project" className="min-w-0 truncate">{thread.projectIcon}{thread.projectName ?? "Workspace"}</span>
         <span className="inline-flex shrink-0 items-center gap-1.5">
+          {thread.machineIcon && <span data-slot="thread-machine" className="inline-flex shrink-0 text-muted-foreground/80 [&_svg]:size-3">{thread.machineIcon}</span>}
           {!!thread.asks && (
             <span data-slot="thread-asks" className="rounded-full border border-ring/50 px-1.5 py-0.5 font-medium text-ring tabular-nums">
               {thread.asks === 1 ? "1 Ask" : `${thread.asks} Asks`}

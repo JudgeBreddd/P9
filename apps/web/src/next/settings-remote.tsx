@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Row, Pick, settings, save, type SettingsAt } from "./settings"
 import { chosenName, machineName } from "./machine"
+import { YourMachines } from "./your-machines"
 
 const p9 = () => (window as any).p9
 // The Send files limits (label, unit, most).
@@ -197,5 +198,5 @@ function SendFiles({ at }: { at?: SettingsAt | null }) {
 
 export default function RemotePage({ at }: { at?: SettingsAt | null }) {
   if (!p9()?.xferPlan && !p9()?.remotes && !p9()?.chat) return <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>
-  return <div className="flex flex-col"><Remote /><Devices /><SendFiles at={at} /></div>
+  return <div className="flex flex-col"><YourMachines /><Remote /><Devices /><SendFiles at={at} /></div>
 }

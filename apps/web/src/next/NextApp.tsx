@@ -140,6 +140,7 @@ let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false, focusWired =
 // The sidebar rows' hover card loads the first time one opens (it is never on screen at startup).
 // A project's page loads the first time one opens (never on screen at startup; pays for the hover card's bytes).
 const ProjectPage = lazy(() => import("./project-page").then((m) => ({ default: m.ProjectPage })))
+const MachineIcon = lazy(() => import("./machine-icon").then((m) => ({ default: m.MachineIcon })))
 const ThreadPeek = lazy(() => import("./thread-peek").then((m) => ({ default: m.ThreadPeek })))
 const RemoteConnect = lazy(() => import("./remote-connect"))
 const RemoteFolders = lazy(() => import("./remote-folders"))
@@ -155,8 +156,6 @@ import { wireRemoteNotices } from "./remote-notices"
 import { ChatSearch, type SearchHit } from "./chat-search"
 import { Box, focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
 const SettingsWindow = lazy(() => import("./settings").then((m) => ({ default: m.SettingsWindow })))
-const MAINTAIN_IDS = new Set(["mtReload", "mtRestart", "mtRepair", "mtRebuild"])
-import { MAINTENANCE } from "../maintenance.mjs"
 import { tellMode } from "./session-mode"
 import { oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
 const ChatPet = lazy(() => import("./pets"))
@@ -698,12 +697,28 @@ type Store = ReturnType<typeof createSeededFakeStore>
 // pane, so a chat's unsent words stay with it in either pane and a handed-back message goes in its box once.
 type Drafts = [Record<string, Draft>, React.Dispatch<React.SetStateAction<Record<string, Draft>>>]
 export default function NextApp({ pane }: { pane?: { store: Store; clear: boolean; drafts: Drafts } } = {}) {
-  const storeRef = React.useRef<Store | null>(null)
-  if (!storeRef.current) storeRef.current = pane?.store ?? makeStore()
+  const [store, setStore] = React.useState<Store>(() => pane?.store ?? makeStore())
   const [isPhone] = React.useState(onPhone)
-  const store = storeRef.current
   // The window's first draw is on screen and its buttons answer: test/next-bundle.test.mjs counts the JS parsed before it.
   React.useEffect(() => { if (!pane) performance.mark("p9-next-usable") }, [])
+  // Load multi-machine client support after first paint so startup JS stays unchanged.
+  React.useEffect(() => {
+    if (pane) return
+    const p9 = (window as { p9?: { chat?: unknown; machineChat?: (addr: string, a: string, b?: unknown) => Promise<unknown> } }).p9
+    const primaryChat = p9?.chat ? p9.chat : document.querySelector('meta[name="p9-remote"]') ? phoneChat() : null
+    if (!primaryChat) return
+    let dead = false
+    let multi: { stop?: () => void } | null = null
+    import("./multi-store.mjs").then(({ attachMultiMachine }) => {
+      if (dead) return
+      const transportFor = (entry: { address: string }) => (p9?.machineChat
+        ? (a: string, b?: unknown) => p9.machineChat!(entry.address, a, b)
+        : phoneChat({ baseUrl: entry.address }))
+      multi = attachMultiMachine(store, primaryChat, transportFor)
+      setStore(multi as unknown as Store)
+    }).catch(() => {})
+    return () => { dead = true; multi?.stop?.() }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const [snap, setSnap] = React.useState(() => store.getState())
   React.useEffect(() => {
@@ -937,9 +952,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         if (!matchMedia("(min-width: 48rem)").matches) setPage("files"); else { setShowFiles(true); setCardsPref(true) }
         setFindFiles(true)
       }],
-      ["Toggle chat split", () => splitRef.current(), { when: () => store.getState().focus === "chat" && matchMedia("(min-width: 48rem)").matches }],
-      // Settings > Maintenance's fixes, each where this window offers it (Refresh Mission: /next has no Mission).
-      ...MAINTENANCE.filter((m) => MAINTAIN_IDS.has(m.id) && m.when()).map((m) => [m.label, () => void import("./settings").then((s) => s.MAINTAIN[m.id]?.())] as const))
+      ["Toggle chat split", () => splitRef.current(), { when: () => store.getState().focus === "chat" && matchMedia("(min-width: 48rem)").matches }])
     return c
   }, [])
   React.useEffect(() => {
@@ -1931,11 +1944,15 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const projectIcons = React.useMemo(() => new Map((snap.projects as { id: string; icon?: string; color?: string }[]).filter((p) => p.icon || p.color)
     .map((p) => [p.id, <ProjectIcon key={p.id} icon={p.icon} color={p.color} className="mr-1 inline size-[1em] align-[-0.125em] text-muted-foreground" />])), [snap.projects])
   const rowProjectIcon = (id?: string | null) => (id ? projectIcons.get(id) : undefined)
+  // Mono machine icons appear on sidebar rows only once 2+ machines are paired.
+  const showMachineIcons = ((snap as { machines?: unknown[] }).machines?.length ?? 0) >= 2
+  const rowMachineIcon = (c: { machineIcon?: string; machineKind?: string; machineName?: string }) => (showMachineIcons && c.machineIcon
+    ? <React.Suspense fallback={null}><MachineIcon icon={c.machineIcon} kind={c.machineKind} label={c.machineName} className="size-3" /></React.Suspense> : undefined)
   // The front chat's row wears the headset (sidebar-nav's titleIcon), labelled with its name.
   const headset = <HeadsetIcon data-slot="thread-front" role="img" aria-label={front?.name || undefined} />
   const threads = families.sort((a, b) => Number(b[0].pinned) - Number(a[0].pinned)).flat() // pinned first in either store
-    .map((c) => ({ ...c, ...(c.front && { titleIcon: headset }), projectIcon: rowProjectIcon(c.projectId), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
-  const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, projectIcon: rowProjectIcon(c.projectId), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
+    .map((c) => ({ ...c, ...(c.front && { titleIcon: headset }), projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as { machineIcon?: string; machineKind?: string; machineName?: string }), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
+  const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as { machineIcon?: string; machineKind?: string; machineName?: string }), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
 
   // The chat row's ⋯ menu (live): the old screen's items and words. Move and Archive say so with an Undo for 6 s.
   const [rowNote, setRowNote] = React.useState<{ text: string; undo?: () => void } | null>(null)
@@ -2371,7 +2388,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     return sent && !(await sent) ? { how: "sent" as const, chat } : { how: "copy" as const, chat }
   }
   // The command list's chat rows: with nothing typed, the 5 newest open chats; else up to 20 whose title matches.
-  const commandRows = (q: string) => {
+  const commandRows = (q: string, extra: import("./command-list").Row[] = []) => {
     const open = chats.filter((c) => !c.archived), hit = q ? open.filter((c) => c.title.toLowerCase().includes(q)).slice(0, 20) : open.slice(0, 5)
     // This chat's macros, as its card's Run button runs them.
     const macros = (snap.macros as { id: string; title: string; running?: boolean }[]).filter((m) => m.title.toLowerCase().includes(q))
@@ -2382,7 +2399,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     // With something typed, the projects whose name matches, to their page (the old palette's project jumps).
     const projects = q ? (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived && p.name.toLowerCase().includes(q))
       .map((p) => [p.name, () => { store.setFocus("chat"); setPage(null); setProjectPage(p.id) }, undefined, "Project"] as import("./command-list").Row) : []
-    return [...cmds.rows(q), ...starts, ...macros, ...projects, ...hit.map((c) => [c.title, () => { store.setFocus("chat"); handleSelectThread(c.id) }, undefined, `${c.projectName} · ${c.updated}`])] as import("./command-list").Row[]
+    return [...cmds.rows(q), ...extra, ...starts, ...macros, ...projects, ...hit.map((c) => [c.title, () => { store.setFocus("chat"); handleSelectThread(c.id) }, undefined, `${c.projectName} · ${c.updated}`])] as import("./command-list").Row[]
   }
 
   const handleAttachChip = (label: string) => {
@@ -2865,6 +2882,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 {openAsks.length ? openAsks.map((ask) => {
                   // Its block in the chat, when the chat's loaded page holds it (Show earlier may not have reached it).
                   const inChat = activeChat?.messages.some((m) => m.userAsk?.id === ask.id)
+                  const otherChat = !inChat && ask.chat && ask.chat !== activeChat?.id ? ask.chat : null
                   return (
                     <div key={ask.id} className="flex flex-col gap-1">
                     {ask.from && <p data-slot="ask-from" className="truncate text-xs text-muted-foreground">From {ask.from}</p>}
@@ -2873,6 +2891,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                       onJump={inChat ? () => {
                         if (!floatStack) closeCards()
                         document.querySelector(`[data-ask-block="${CSS.escape(ask.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })
+                      } : otherChat ? () => {
+                        if (!floatStack) closeCards()
+                        store.selectChat(otherChat)
                       } : undefined} />
                     </React.Suspense>
                     </div>

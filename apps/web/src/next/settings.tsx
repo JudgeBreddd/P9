@@ -25,6 +25,7 @@ const ChatFocusPage = lazy(() => import("./settings-chat"))
 const PhoneAsks = lazy(() => import("./settings-chat").then((m) => ({ default: m.Asks })))
 const PhoneFront = lazy(() => import("./settings-chat").then((m) => ({ default: m.Front })))
 const PhoneWorkers = lazy(() => import("./settings-chat").then((m) => ({ default: m.Workers })))
+const PhoneMachines = lazy(() => import("./your-machines").then((m) => ({ default: m.YourMachines })))
 const GitPage = lazy(() => import("./settings-git"))
 const RemotePage = lazy(() => import("./settings-remote"))
 const Skills = lazy(() => import("./project-skills"))
@@ -132,8 +133,8 @@ function General({ follow, runners, close, stop, show, updates }: { follow: (on:
       {/* Only a window that keeps pets (a phone has none, as on the old phone page). */}
       {s && p9()?.listPets && <React.Suspense fallback={null}><Pets runners={runners} /></React.Suspense>}
       <Security follow={follow} />
-      {/* A phone shows General alone, so Asks, Who may start workers and the front-chat switch from Chat Focus show here too. */}
-      {onPhone() && <React.Suspense fallback={null}><PhoneAsks /><PhoneWorkers /><PhoneFront /></React.Suspense>}
+      {/* A phone shows General alone, so Asks, Who may start workers, Your machines and the front-chat switch show here too. */}
+      {onPhone() && <React.Suspense fallback={null}><PhoneMachines /><PhoneAsks /><PhoneWorkers /><PhoneFront /></React.Suspense>}
       <Privacy />
       <React.Suspense fallback={null}><Sessions stop={stop} show={show} /></React.Suspense>
       <Maintenance show={updates} />
