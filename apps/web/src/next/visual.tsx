@@ -13,7 +13,8 @@ const CAP = 640, MAX = 8000
 // the same sandboxed frame as every artifact (artifact.mjs mountVisual: P9's theme, type and table style put in). Its height
 // follows its content up to CAP; Show all lifts the cap, the full-screen button opens it in the artifact view (Esc returns).
 // Loaded on its own, only when a reply has one, so it adds nothing to the page's startup.
-export default function InlineVisual({ a, onFull }: { a: Artifact; onFull: () => void }) {
+// onError, when given, hears its error once it has one (so a visual that broke mid-turn reports when the turn ends).
+export default function InlineVisual({ a, onFull, onError }: { a: Artifact; onFull: () => void; onError?: (error: string) => void }) {
   const box = React.useRef<HTMLDivElement>(null)
   const [height, setHeight] = React.useState(0)
   const [all, setAll] = React.useState(false)
@@ -37,6 +38,9 @@ export default function InlineVisual({ a, onFull }: { a: Artifact; onFull: () =>
     frame.className = "visual-frame block size-full"
     return () => frame.remove()
   }, [a.kind, a.lang, a.src, a.closed]) // eslint-disable-line react-hooks/exhaustive-deps -- a new object per streamed chunk, the same visual
+  const report = React.useRef(onError)
+  report.current = onError
+  React.useEffect(() => { if (error) report.current?.(error) }, [error, !!onError])
   const tall = height > CAP
   return (
     <figure data-slot="visual" data-no-quote className="my-3 w-full min-w-0">

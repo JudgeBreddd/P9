@@ -407,6 +407,8 @@ type Quote = { key: number; msg: string; text: string; comment: string; at?: num
 // whole in the order handed back; the first comes into the box once the box's send is taken (handleSend).
 type Back = { sentText: string; files: Att[]; kept?: { typed: string; quotes: Quote[] } }
 // Why a dropped folder did not go in (dropped-folder.mjs's refusals).
+// The start of the message a failed visual sends the agent (a reply to one never reports again).
+const VISUAL_FAILED = "A visual in your reply failed to draw. Fix it and send it again:"
 const FOLDER_CAP = `Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`
 const FOLDER_SAY: Record<string, string> = {
   remote: "This folder is on this computer; the agent runs on the server and cannot read it.",
@@ -2035,9 +2037,24 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // Focus starts on its title, not in the frame: a key pressed in the frame goes to the frame's page, so Esc would not close it.
   const artifactTitle = React.useRef<HTMLHeadingElement>(null)
   // A visual reply (no placement word): inline at full width; its full-screen button opens the artifact view full screen.
-  const visual = (a: Artifact, key: React.Key) => (
+  // A visual that fails in the newest reply of a finished turn tells the agent, as one message, so it can fix it. Once per
+  // chat and visual on this device (a reload or a second look sends nothing), and never for a reply to such a report, so a
+  // visual the agent cannot fix ends after one retry instead of looping.
+  // ponytail: kept per device, so a phone and a desktop both open on that chat can each send it once; the daemon would dedupe.
+  const lastReply = isLive && activeChat?.state !== "running" ? activeChat?.messages?.findLast((m) => m.role === "assistant") : undefined
+  const asked = activeChat?.messages?.findLast((m) => m.role === "user")?.text ?? ""
+  const reportVisual = (chat: string, a: Artifact) => (error: string) => {
+    const key = `${chat}:${artSig(a)}`
+    let sent: string[] = []
+    try { sent = JSON.parse(localStorage.getItem("p9.visualFailed") ?? "[]") } catch {}
+    if (sent.includes(key)) return
+    localStorage.setItem("p9.visualFailed", JSON.stringify([...sent, key].slice(-200)))
+    store.sendMessage(chat, `${VISUAL_FAILED} "${a.title}": ${error}`)
+  }
+  const visual = (a: Artifact, key: React.Key, msgId?: string) => (
     <React.Suspense key={key} fallback={null}>
-      <InlineVisual a={a} onFull={() => openArtifact({ ...a, mode: "full" })} />
+      <InlineVisual a={a} onFull={() => openArtifact({ ...a, mode: "full" })}
+        onError={activeChat && msgId && msgId === lastReply?.id && !asked.startsWith(VISUAL_FAILED) ? reportVisual(activeChat.id, a) : undefined} />
     </React.Suspense>
   )
   const chip = (a: Artifact, key: React.Key) => (
@@ -3440,7 +3457,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                       )}
                     </div>
                     <div data-reply={msg.ask ? undefined : msg.id} data-cur={msg.cur} className={cn("text-sm leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
-                      {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? p.artifact.mode === "inline" ? visual(p.artifact, k) : chip(p.artifact, k)
+                      {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? p.artifact.mode === "inline" ? visual(p.artifact, k, msg.id) : chip(p.artifact, k)
                         : <Markdown key={k} text={p.text} chat={activeChat?.id} github={!!githubRepo} />))
                         : <Markdown text={msg.text ?? ""} chat={activeChat?.id} github={!!githubRepo} />}
                     </div>

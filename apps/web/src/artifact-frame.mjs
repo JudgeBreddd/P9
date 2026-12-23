@@ -17,7 +17,9 @@ const fail = "e => parent.postMessage({ p9: 'frame', kind: 'error', text: String
 const struck = html => html.replace(/(<input checked="" disabled="" type="checkbox">\s*)([\s\S]*?)(?=<\/li>|<\/p>|<(?:ul|ol|pre|p|blockquote|table|h[1-6]|hr|div)\b)/g,
   (_, box, label) => label.trim() ? `${box}<s>${label}</s>` : box + label);
 export function frameDoc(a) {
-  if (a.kind === 'html') return { html: a.src, runtimes: [] };
+  // A visual that names <script src="p9:charts"> gets d3 as window.d3 (dist/frame/charts.js) before its own scripts run. The
+  // tag itself stays: the frame's CSP refuses it as it refuses any script from outside, and that is no error on the page.
+  if (a.kind === 'html') return { html: a.src, runtimes: /<script\b[^>]*\bsrc\s*=\s*["']?p9:charts\b/i.test(a.src) ? ['charts'] : [] };
   if (a.kind === 'svg') return { html: page(a.src), runtimes: [] };
   if (a.kind === 'markdown') return { html: page(md.parse(a.src)), runtimes: [] };
   if (a.kind === 'plan') return { html: page(struck(md.parse(a.src))), runtimes: [] };

@@ -12,6 +12,7 @@ import { withSettings } from '../apps/web/src/k9/settings.mjs';
 import { omakasePrompt } from '../apps/web/src/k9/omakase.mjs';
 import { kitCss } from '../apps/web/src/k9/kit.mjs';
 import { md } from '../apps/web/src/helpers.mjs';
+import { INSTRUCTIONS } from '../apps/server/mcp.mjs';
 import { cardNotes, needsOf, ASKS_LINE, shareDraft } from '../apps/web/src/k9/ekiben.mjs';
 import { mountCard } from '../apps/web/src/artifact-frame.mjs';
 
@@ -332,4 +333,12 @@ test('a Markdown table aligns number columns right, and a column of version numb
   const html = md.parse('| Name | Size | Version |\n|---|---|---|\n| core | 1,240 | 1.2.3 |\n| web | 8.1 MB | 0.10.0 |\n');
   const right = [...html.matchAll(/<t[hd] align="right">([^<]*)</g)].map((m) => m[1]);
   assert.deepEqual(right, ['Size', '1,240', '8.1 MB']);
+});
+
+test('the P9 MCP server teaches visual replies: inline by default, the theme\'s tokens (each one the kit sets), charts with p9:charts', () => {
+  assert.match(INSTRUCTIONS, /no placement word, the default, it draws inline/);
+  assert.match(INSTRUCTIONS, /<script src="p9:charts"><\/script> and use window\.d3/);
+  const set = new Set([...kitCss(true, () => '').matchAll(/(--p9-[a-z]+):/g)].map((m) => m[1]));
+  const named = [...INSTRUCTIONS.matchAll(/--p9-[a-z]+/g)].map((m) => m[0]);
+  assert.ok(named.length >= 6 && named.every((n) => set.has(n)), named.filter((n) => !set.has(n)).join() || 'too few named');
 });

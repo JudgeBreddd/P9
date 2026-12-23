@@ -116,7 +116,7 @@ export async function mutationInventory(directory, files) {
   // /usage only marks that someone looks (no input reaches the query), and the answer is read for the 5 h and 7 d windows only.
   // phone rebuild (c18, row 64) = server.mjs's POST /rebuild: pnpm build (or P9_BUILD in tests) with fixed argv, no shell, in the checkout it serves, 10 minutes, one at a time; it writes only what the build writes (apps/web/dist).
   // phone Security settings (c18, row 66) = no new writes: the phone listener gets the desktop's POST /agent-lock and /file-protection (prefs rows) and /setup/settings (settings.json, .bak, temp + rename).
-  // frame runtimes (item 19, row 65) = scripts/frame-runtimes.mjs, a build step: copies Mermaid's and TypeScript's browser builds and writes the React bundle into apps/web/dist/frame; nothing at run time.
+  // frame runtimes (item 19, row 65) = scripts/frame-runtimes.mjs, a build step: copies Mermaid's, TypeScript's and d3's browser builds and writes the React bundle into apps/web/dist/frame; nothing at run time.
   // delegate = fixed git status in the worker folder, no shell, hooks and fsmonitor disabled; repository clean filters may still run.
   // windows trimLog (0107bfa) = daemon.log beside P9's state folder (the Windows task's, Linux background mode's; none beside the unit's): copied to daemon.log.1, then truncated in place when over 5 MB; the desktop's p9-freeze.log in its profile folder the same way (main.mjs); fixed paths, never one a request names.
   // desktop rollback (AU5) = update-state.json in the profile folder and rollback.json's shown mark in P9's folder (a temp file, then rename); it starts nothing (main does).
