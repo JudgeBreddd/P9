@@ -6,12 +6,13 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { once } from 'node:events';
 import { http, authenticated, ledgerPath, remoteDaemon, restart } from './helpers.mjs';
-import { start, call, pause } from './delegate-helpers.mjs';
+import { start, call, events, pause, until } from './delegate-helpers.mjs';
 import { openDist } from './next-live-shared.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { createAddress } from '../apps/server/address.mjs';
@@ -65,6 +66,30 @@ test('on opens the address in the running daemon, a turn keeps going, and off cu
   assert.equal((await call(p9, '/devices')).status, 404);
   assert.equal(await busy(), 'turn');
   await call(p9, `/chat/${conversation}/cancel`, 'POST');
+});
+
+test('a message a phone left waiting is sent after the address went off and on; one from a phone signed out meanwhile is not', { timeout: 120000, skip }, async (t) => {
+  const { tailscale, p9 } = await boot(t);
+  await turn(p9, true);
+  const port = proxied(await tailscale.serve());
+  // Two phones already signed in, as the passkey login leaves them.
+  const db = new DatabaseSync(ledgerPath(p9)); t.after(() => db.close()); db.exec('PRAGMA busy_timeout = 5000');
+  for (const id of ['kept', 'gone']) {
+    db.prepare("INSERT INTO devices VALUES (?, ?, ?, ?, 0, 'active', 0)").run(id, id, id, Buffer.from([1]));
+    db.prepare('INSERT INTO sessions (hash, device, csrf, expires, created) VALUES (?, ?, ?, ?, ?)')
+      .run(createHash('sha256').update('token-' + id).digest('hex'), id, 'csrf-' + id, Date.now() + 12 * 3600e3, Date.now());
+  }
+  const { body: { conversation } } = await call(p9, '/chat', 'POST', { provider: 'claude' });
+  await call(p9, `/chat/${conversation}/prompt`, 'POST', { text: 'slow 1\n' + 'x'.repeat(80) }); // about 8 s
+  const send = (id) => http({ port, route: `/chat/${conversation}/prompt`, method: 'POST', body: JSON.stringify({ text: 'from ' + id, when: 'queue' }),
+    headers: { host: HOST, origin: ORIGIN, 'content-type': 'application/json', cookie: 'p9s=token-' + id, 'x-p9-csrf': 'csrf-' + id } });
+  for (const id of ['kept', 'gone']) { const r = await send(id); assert.equal(r.status, 202, r.text); assert.ok(JSON.parse(r.text).held, 'it waits for the turn'); }
+  await turn(p9, false); await turn(p9, true);
+  db.prepare("UPDATE devices SET state = 'revoked' WHERE id = 'gone'").run();
+  const { hit } = await until(p9, (e) => e.type === 'user' && JSON.stringify(e.data).includes('from kept'));
+  assert.doesNotMatch(JSON.stringify(hit.data), /from gone/);
+  const back = (await events(p9, conversation)).filter((e) => e.type === 'unheld' && e.data.why === 'session-ended');
+  assert.deepEqual(back.map((e) => e.data.text), ['from gone']);
 });
 
 test('another service on 443, a public port and a busy port are left alone', { timeout: 120000, skip }, async (t) => {

@@ -1416,8 +1416,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       // Handlers call stillAuthorized() before a side effect that follows an await; this is the check they run.
       // Counted until the response has gone out, not just until the handler returns: queued bytes stay cuttable.
       c.env.outgoing.once('close', () => running.set(device, running.get(device) - 1));
-      // The address turned off meanwhile ends it too: this listener is then no longer the open one.
-      await authority.run(() => server.remote === remoteServer && auth.session(token).status === 0, next);
+      await authority.run(() => auth.session(token).status === 0, next);
       if (linkedOrigin) setCors(c, headers.origin);
       // A renewed session gets its cookie again with the new end, so the browser keeps it as long as the daemon does.
       if (result.renewed) c.header('Set-Cookie', cookie(token, result.expires - Date.now()), { append: true });
