@@ -4,7 +4,7 @@ export const MAX_BYTES = 2 * 1024 * 1024;
 export const PINS_BYTES = MAX_BYTES / 2;
 // Remote listener only (phase 10): the login page and passkey ceremonies. Everything else needs a device session.
 export const PUBLIC_ROUTES = Object.freeze(['/login', '/login.js', '/auth']);
-export const ROUTES = Object.freeze(['/health', '/files', '/mission', '/scripts', '/runs', '/apps', '/pages', '/terminals', '/chat', '/usage', '/anymouse', '/phone', '/next', '/_astro', '/manifest.webmanifest', '/sw.js', '/rebuild', '/update', '/stop-all', '/agent-lock', '/agents', '/file-protection', '/setup/settings', '/frame', '/projects', '/sprints', '/asks']);
+export const ROUTES = Object.freeze(['/health', '/machine', '/files', '/mission', '/scripts', '/runs', '/apps', '/pages', '/terminals', '/chat', '/usage', '/anymouse', '/phone', '/next', '/_astro', '/manifest.webmanifest', '/sw.js', '/rebuild', '/update', '/stop-all', '/agent-lock', '/agents', '/file-protection', '/setup/settings', '/frame', '/projects', '/sprints', '/asks']);
 // Item 19 (threat model row 65): the artifact frame page's CSP, desktop (p9://frame/) and phone (/frame/) alike; each adds its
 // frame-ancestors. The page is also framed with sandbox="allow-scripts": an opaque origin, no network, no forms, no top navigation.
 export const FRAME_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'";
@@ -126,4 +126,50 @@ export function serverUpdateNotice(u) {
   const steps = u.phase === 'too-old' ? ['git pull', 'pnpm install --frozen-lockfile', 'pnpm build', 'bash scripts/install.sh', 'systemctl --user restart p9-foundation'] : null;
   const a = { kind: u.phase === 'dropped' ? 'remote' : 'remote update', txt: say[0], level: say[1], ...(steps ? { steps, after: 'Then connect again: from 0.1.6 on, it updates itself when you connect.' } : {}), ...(u.fix ? { start: u.fix } : {}) };
   return { a, keep: !!say[2] };
+}
+
+// Multi-machine protocol version, machine kinds, icon defaults and shared patch validation.
+export const MULTI_MACHINE_PROTOCOL = 1;
+export const MACHINE_KINDS = Object.freeze(['server', 'desktop', 'laptop']);
+export const MACHINE_KIND_ICON = Object.freeze({ server: 'server', desktop: 'monitor', laptop: 'laptop' });
+export const MACHINE_ICONS = Object.freeze([
+  'server', 'monitor', 'laptop', 'folder', 'code', 'terminal', 'bot', 'globe', 'book', 'school', 'work', 'money',
+  'cart', 'home', 'heart', 'star', 'rocket', 'zap', 'lab', 'tools', 'game', 'music', 'camera', 'art', 'car', 'leaf',
+]);
+const MACHINE_PATCH_KEYS = Object.freeze(['hold', 'name', 'kind', 'icon']);
+
+// Checks whether a peer daemon speaks a compatible multi-machine protocol.
+export function checkMachineVersion(peer, minProtocol = MULTI_MACHINE_PROTOCOL) {
+  const version = typeof peer?.version === 'string' ? peer.version : null;
+  if (!peer || typeof peer !== 'object' || !Number.isInteger(peer.protocol) || peer.protocol < minProtocol) {
+    return { ok: false, reason: 'too-old', message: 'too old: update first, then connect', version };
+  }
+  return { ok: true, protocol: peer.protocol, version };
+}
+
+// Validates a POST /machine patch; returns normalized fields or null on any invalid or unknown key.
+export function parseMachinePatch(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const keys = Object.keys(body);
+  if (!keys.length || keys.some((k) => !MACHINE_PATCH_KEYS.includes(k))) return null;
+  const out = {};
+  if ('hold' in body) {
+    if (typeof body.hold !== 'boolean') return null;
+    out.hold = body.hold;
+  }
+  if ('name' in body) {
+    if (typeof body.name !== 'string') return null;
+    const trimmed = body.name.trim();
+    if (trimmed.length > 64 || /[\0-\x1f\x7f]/.test(trimmed)) return null;
+    out.name = trimmed;
+  }
+  if ('kind' in body) {
+    if (typeof body.kind !== 'string' || !MACHINE_KINDS.includes(body.kind)) return null;
+    out.kind = body.kind;
+  }
+  if ('icon' in body) {
+    if (typeof body.icon !== 'string' || (body.icon !== '' && !MACHINE_ICONS.includes(body.icon))) return null;
+    out.icon = body.icon;
+  }
+  return out;
 }
