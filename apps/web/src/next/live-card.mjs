@@ -19,7 +19,7 @@ export const turnEnded = (was, now, shown) => !!now.id && shown && was.id === no
   && was.users !== undefined && (was.first === undefined || now.first === was.first)
   && (!!was.going || now.users > was.users || (!!was.open && now.users === was.users));
 import { kindOf, linesOf, fwd, diffText } from '../chat-files.mjs';
-import { prFor, prMark, prRow, viewPr } from '../git-state.mjs';
+import { prFor, prMark, prRow, viewPr } from '../pr-state.mjs';
 const DAMAGED = 'Some entries in this project\'s macros file could not be read. The others still run.'; // the old card's words
 
 const LIVE = ['starting', 'running', 'ending'];
