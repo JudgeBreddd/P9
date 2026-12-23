@@ -26,7 +26,7 @@ const COMMANDS = { 'claude:login': 'claude auth login', 'codex:login': 'codex lo
 
 // A daemon whose PATH holds node, tmux and the given stand-in CLIs only, on its own tmux socket and TMUX_TMPDIR.
 // without: a machine lacking those programs instead (item 15): every program in /usr/bin but them, plus node and tmux.
-async function start(t, clis, { without } = {}) {
+async function start(t, clis, { without, env: more } = {}) {
   const tmpdir = await mkdtemp(path.join(os.tmpdir(), 'p9-tmux-')), bin = await mkdtemp(path.join(os.tmpdir(), 'p9-bin-')), socket = 'p9a-' + randomUUID().slice(0, 8);
   t.after(() => rm(bin, { recursive: true, force: true }));
   // Each answers --version with a version above any floor (the wizard's Continue checks it), and says it ran otherwise.
@@ -41,7 +41,7 @@ async function start(t, clis, { without } = {}) {
     PATH = [bin, programs].join(':');
   }
   const env = { ...process.env, TMUX_TMPDIR: tmpdir };
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake, '--tmux-socket', socket], path: PATH, env: { TMUX_TMPDIR: tmpdir } }));
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake, '--tmux-socket', socket], path: PATH, env: { TMUX_TMPDIR: tmpdir, ...more } }));
   t.after(() => { try { execFileSync('tmux', ['-L', socket, 'kill-server'], { env, stdio: 'ignore' }); } catch {} });
   const tmux = (...args) => execFileSync('tmux', ['-L', socket, ...args], { env }).toString();
   return { instance, tmux, PATH };
@@ -284,6 +284,46 @@ test('/next: a chat\'s Sign in opens the agents step as Sign-in expired; Sign in
 // agents picked are installed (P9 ships none); one missing says why with its install command, and Retry checks again. Codex
 // signs in with its one-time code (codex login --device-auth): the code shows, OpenAI's page opens only
 // when asked, and a codex without code sign-in is named. The page sends two booleans and nothing else.
+// The Updates popover's routes: each agent program's version here and npm's newest (a stand-in registry), and Update runs
+// the program's own update command, then reads the version again rather than trusting its exit code.
+test('/setup/programs names each agent program with its version, the newest and its commands; Update runs its own update and reads the version again', { skip: !linux, timeout: 60000 }, async (t) => {
+  const { createServer } = await import('node:http');
+  const registry = createServer((q, s) => {
+    const version = { '/@openai/codex/latest': '0.180.0', '/@anthropic-ai/claude-code/latest': '2.1.400' }[q.url];
+    s.writeHead(version ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify(version ? { version } : {}));
+  });
+  await new Promise((r) => registry.listen(0, '127.0.0.1', r));
+  t.after(() => registry.close());
+  const { instance } = await start(t, [], { env: { P9_NPM_REGISTRY: `http://127.0.0.1:${registry.address().port}`, https_proxy: 'http://proxy.test:3128', NO_PROXY: '127.0.0.1' } });
+  for (const body of [{}, { agent: 'agy' }, { agent: 'constructor' }, { agent: 'codex', x: 1 }, { agent: 1 }, []]) {
+    const r = await call(instance, '/setup/programs/update', 'POST', body);
+    assert.deepEqual([r.status, r.error], [400, 'request-refused'], JSON.stringify(body));
+  }
+  let r = await call(instance, '/setup/programs');
+  assert.deepEqual(r.programs.map((p) => [p.id, p.name, p.version, p.latest, p.error, p.install, p.update]), [
+    ['claude', 'Claude Code', null, '2.1.400', 'not-installed', 'curl -fsSL https://claude.ai/install.sh | bash', 'claude update'],
+    ['codex', 'Codex', null, '0.180.0', 'not-installed', 'curl -fsSL https://chatgpt.com/codex/install.sh | sh', 'codex update']]);
+  r = await call(instance, '/setup/programs/update', 'POST', { agent: 'codex' });
+  assert.deepEqual([r.status, r.error], [409, 'agent-not-installed'], 'P9 installs nothing');
+  assert.match(r.detail, /^Codex is not installed on this computer\./);
+  // Codex's update replaces it with a newer one; Claude's says it updated and changes nothing.
+  const dir = path.join(instance.directory, '.local', 'bin');
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, 'codex'), `#!/bin/sh\nif [ "$1" = update ]; then printf '#!/bin/sh\\necho "codex-cli 0.180.0"\\n' > "$0"; echo "updated via $https_proxy"; exit 0; fi\necho "codex-cli 0.170.0"\n`, { mode: 0o755 });
+  await writeFile(path.join(dir, 'claude'), '#!/bin/sh\nif [ "$1" = update ]; then sleep 2; echo "Successfully updated"; exit 0; fi\necho "2.1.357 (Claude Code)"\n', { mode: 0o755 });
+  r = await call(instance, '/setup/programs');
+  assert.deepEqual(r.programs.map((p) => [p.id, p.version, p.error]), [['claude', '2.1.357', null], ['codex', '0.170.0', 'too-old']]);
+  r = await call(instance, '/setup/programs/update', 'POST', { agent: 'codex' });
+  assert.deepEqual([r.status, r.before, r.after, r.failed, r.output, r.program.version, r.program.error], [200, '0.170.0', '0.180.0', false, 'updated via http://proxy.test:3128', '0.180.0', null], 'the updater gets the proxy settings');
+  // One update per agent at a time: a second press while the first runs is told so.
+  const both = await Promise.all([1, 2].map(() => call(instance, '/setup/programs/update', 'POST', { agent: 'claude' })));
+  assert.deepEqual(both.map((x) => x.status).sort(), [200, 409]);
+  assert.equal(both.find((x) => x.status === 409).error, 'update-running');
+  r = both.find((x) => x.status === 200);
+  assert.deepEqual([r.status, r.before, r.after, r.output, r.program.latest], [200, '2.1.357', '2.1.357', 'Successfully updated', '2.1.400'], 'an update that changed nothing says so');
+  console.log('PASS programs: 6 bad bodies refused; versions, newest and commands named; an update is judged by the version read after it');
+});
+
 test('/next wizard on a real daemon: Continue checks the agents picked are installed, a missing one is named with its install command and Retry goes on, and Codex shows its code and opens its page on request', { skip: !linux, timeout: 120000 }, async (t) => {
   const { instance } = await start(t, [], { without: ['ssh'] });
   const bin = path.join(instance.directory, '.local', 'share', 'p9', 'bin');

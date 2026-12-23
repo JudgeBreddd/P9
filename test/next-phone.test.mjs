@@ -417,7 +417,7 @@ test('a phone\'s /next Settings switches the agent lock, File protection and Unr
 });
 
 // The daemon's /update answers are stood in for (test/self-update.test.mjs runs the real ones): what the row shows in each.
-test('a phone\'s /next Settings updates P9: a failed build, a failed check, both versions in the confirm, the steps, then the page loads again', { timeout: 120000 }, async (t) => {
+test('a phone\'s /next Updates popover updates P9: a failed build, a failed check, both versions in the confirm, the steps, then the page loads again', { timeout: 120000 }, async (t) => {
   const { page, errors } = await phoneWithChat(t, 'next-phone-update');
   const FROM = '0.1.10', TO = '0.2.0-beta.3';
   // A build that failed in this run: its words, and Try again (the server tries it again on a press).
@@ -426,17 +426,19 @@ test('a phone\'s /next Settings updates P9: a failed build, a failed check, both
   await page.route('**/update', (r) => r.request().method() === 'POST'
     ? (posted.push(r.request().postData()), r.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ id: 'u1', phase: 'downloading' }) }))
     : r.fulfill({ status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body) }));
+  // The agents' programs, stood in for: this test is P9's row.
+  await page.route('**/setup/programs', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ programs: [] }) }));
+  // The drawer's foot has Updates, which opens the popover with P9's row.
   const settings = async () => {
     await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Updates', exact: true }).click();
   };
   await settings();
-  const win = page.locator('[data-slot="settings-window"]');
-  // The row sits low in a scrolling window: centre it so each shot shows its whole note.
-  const centre = () => win.getByText('Update P9', { exact: true }).evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  const win = page.locator('[data-slot="updates"]');
+  const centre = () => win.getByText('P9', { exact: true }).evaluate((e) => e.scrollIntoView({ block: 'center' }));
   await win.getByText(`P9 on this server was not updated to ${TO}: the new version did not build. It runs on as before.`).waitFor({ timeout: 10000 });
   assert.ok(await win.getByRole('button', { name: 'Try again', exact: true }).isEnabled());
-  await centre(); await shot(page, 'phone-next-settings-update-failed');
+  await centre(); await shot(page, 'phone-next-updates-failed');
 
   answer = { status: 503, body: { error: 'daemon-unavailable' } };
   await page.reload();
@@ -444,14 +446,14 @@ test('a phone\'s /next Settings updates P9: a failed build, a failed check, both
   const again = win.getByRole('button', { name: 'Check again', exact: true });
   await again.waitFor({ timeout: 10000 });
   await win.getByText('Could not check for a newer P9 (daemon-unavailable).').waitFor();
-  await centre(); await shot(page, 'phone-next-settings-update-error');
+  await centre(); await shot(page, 'phone-next-updates-error');
 
   answer = { status: 200, body: { version: FROM, supported: true, latest: TO, newer: true } };
   await again.click();
   const update = win.getByRole('button', { name: 'Update', exact: true });
   await update.waitFor({ timeout: 10000 });
   await win.getByText(`P9 ${TO} is out (this server runs ${FROM}). The update waits for running turns to finish, then restarts.`).waitFor();
-  await centre(); await shot(page, 'phone-next-settings-update');
+  await centre(); await shot(page, 'phone-next-updates');
   const asked = [];
   page.on('dialog', (d) => { asked.push(d.message()); void (asked.length === 1 ? d.dismiss() : d.accept()); });
   await update.click();
@@ -464,7 +466,7 @@ test('a phone\'s /next Settings updates P9: a failed build, a failed check, both
   await win.getByText(`P9 on this server will update to ${TO}: waiting for 2 chats to finish their turn.`).waitFor({ timeout: 10000 });
   assert.deepEqual(posted, ['{}'], 'one POST, naming no version');
   assert.equal(await win.getByRole('button', { name: 'Updating…', exact: true }).isDisabled(), true);
-  await centre(); await shot(page, 'phone-next-settings-update-waiting');
+  await centre(); await shot(page, 'phone-next-updates-waiting');
   // No answer before the restart step is not called a restart.
   answer = { status: 503, body: { error: 'daemon-unavailable' } };
   await win.getByText('Lost touch with this server (daemon-unavailable); still checking.').waitFor({ timeout: 10000 });
@@ -510,11 +512,11 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Files', 'Terminal', 'Bento']);
   assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');
   // The bottom tabs are the phone's one way around: no top switcher (and so no Dev), and the Chats drawer's foot holds
-  // Settings and Scheduled jobs only, not Usage, Terminal or Split view again.
+  // Settings, Scheduled jobs and Updates only, not Usage, Terminal or Split view again.
   assert.equal(await page.locator('[data-slot="focus-switcher"]').count(), 0, 'no top switcher on a phone');
   await page.getByRole('button', { name: 'Open threads sidebar' }).click();
   const foot = page.getByRole('dialog', { name: 'Chats' }).locator('[data-slot="sidebar-footer"]');
-  assert.deepEqual(await foot.getByRole('button').allInnerTexts(), ['Settings', 'Scheduled jobs'], 'the drawer foot is Settings and Scheduled jobs only');
+  assert.deepEqual(await foot.getByRole('button').allInnerTexts(), ['Settings', 'Scheduled jobs', 'Updates'], 'the drawer foot is Settings, Scheduled jobs and Updates only');
   await shot(page, 'phone-next-nav-drawer');
   // Scheduled jobs opens over the drawer, inside the phone's width; with no project yet it says to add one.
   await foot.getByRole('button', { name: 'Scheduled jobs' }).click();

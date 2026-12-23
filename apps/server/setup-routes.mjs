@@ -6,7 +6,7 @@ import { CATALOG, CLI as CLI_OF, BINARY as BIN_OF, WHY as WHY_OF } from './agent
 import os from 'node:os';
 import { readdir, access, stat, mkdir, open } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
-import { found as onPath, wizardDependencies, agentCli, AGENTS, adminCommand } from './deps.mjs';
+import { found as onPath, wizardDependencies, agentCli, latestCli, updateCli, AGENTS, adminCommand } from './deps.mjs';
 import { createDirectory, createFile } from '../../packages/files/index.mjs';
 import { SETTINGS } from './mission-fields.mjs';
 import { ARCHIVE_HOURS } from './auto-archive.mjs';
@@ -176,6 +176,31 @@ export function setupRoutes(outer) {
     const missing = checks.filter(([, check]) => check.error);
     if (missing.length) return outer.reply(c, { status: 409, error: 'agents-not-installed', detail: missing.map(([, check]) => check.message).join(' ') });
     return outer.reply(c, { status: 200, installed: checks.map(([agent]) => agent) });
+  });
+  // The Updates popover and p9 doctor: each agent program P9 runs (Claude Code, Codex), its version here, the newest on npm,
+  // and its official install and update commands. Update runs the program's own update command (one at a time per agent)
+  // and answers the version it reads afterwards. On api, so the phone has them too (unlike the rest of /setup; SECURITY.md).
+  // The phone gets no file paths (as /setup/settings): its messages drop " at <path>" and an update's output is left out.
+  const unpathed = (message, file, phone) => (phone && message && file ? message.replaceAll(` at ${file}`, '') : message ?? null);
+  const program = async (agent, phone) => {
+    const [cli, latest] = await Promise.all([agentCli(agent), latestCli(agent)]);
+    return { id: agent, name: CATALOG.find((a) => a.id === agent).name, version: cli.version ?? null, latest, error: cli.error ?? null, message: unpathed(cli.message, cli.path, phone),
+      install: process.platform === 'win32' ? CLI_OF[agent].installWindows : CLI_OF[agent].install, update: CLI_OF[agent].update };
+  };
+  outer.api.get('/setup/programs', async (c) => outer.reply(c, { status: 200, programs: await Promise.all(AGENTS.filter((agent) => CLI_OF[agent]).map((agent) => program(agent, !!c.get('device')))) }));
+  const updating = new Set();
+  outer.api.post('/setup/programs/update', async (c) => {
+    const body = await outer.json(c);
+    if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'agent' || !Object.hasOwn(CLI_OF, body.agent) || !CLI_OF[body.agent]) return outer.reply(c, { status: 400, error: 'request-refused' });
+    if (updating.has(body.agent)) return outer.reply(c, { status: 409, error: 'update-running' });
+    updating.add(body.agent);
+    try {
+      const done = await updateCli(body.agent);
+      const phone = !!c.get('device'), program_ = await program(body.agent, phone);
+      if (done.error === 'not-installed' || done.error === 'no-version') return outer.reply(c, { status: 409, error: 'agent-not-installed', detail: unpathed(done.message, done.path, phone) });
+      const { path: file, ...answer } = done;
+      return outer.reply(c, { status: 200, ...answer, message: unpathed(done.message, file, phone), ...(phone ? { output: undefined } : {}), program: program_ });
+    } finally { updating.delete(body.agent); }
   });
   // Item 15 (threat model row 61): a system package P9 cannot carry, installed with the admin password. The command comes
   // from deps.mjs's table for a dependency that is missing now, typed into a new P9 terminal and never run: the owner reads

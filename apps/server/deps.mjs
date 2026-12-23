@@ -97,10 +97,40 @@ export async function agentCli(agent, options = {}) {
   const file = await locate(BINARY[agent], { ...options, ...(cli.exeOnly && { exts: ['.exe'] }) });
   if (!file) return { error: 'not-installed', message: `${NAME[agent]} is not installed on this computer${cli.exeOnly && platform === 'win32' ? ' (P9 needs its native claude.exe, not an npm install)' : ''}. P9 runs your own copy, and does not come with one. Install it in a terminal: ${platform === 'win32' ? cli.installWindows : cli.install} Sign in to it once, then try again.` };
   const version = await versionOf(file, { platform, run: options.run });
-  if (!version) return { error: 'no-version', message: `${NAME[agent]} at ${file} did not say its version. Check that it runs (${BINARY[agent]} --version in a terminal), or reinstall it: ${platform === 'win32' ? cli.installWindows : cli.install}` };
+  if (!version) return { error: 'no-version', path: file, message: `${NAME[agent]} at ${file} did not say its version. Check that it runs (${BINARY[agent]} --version in a terminal), or reinstall it: ${platform === 'win32' ? cli.installWindows : cli.install}` };
   // Not kept when too old: npm extracts with a fixed mtime, so an update can keep the file's mtime and size.
   if (older(version, cli.min)) { versions.delete(file); return { error: 'too-old', version, path: file, message: `${NAME[agent]} ${version} at ${file} is too old for P9, which needs ${cli.min} or newer. Update it in a terminal: ${cli.update} Then try again.` }; }
   return { path: file, version };
+}
+
+// The newest release of an agent's program on npm (Claude Code and Codex both publish there), kept 30 minutes; null when
+// the registry does not answer. P9_NPM_REGISTRY: the tests' stand-in registry.
+// ponytail: npm's latest, not Claude Code's own release channel; a "stable" install can sit a few versions behind it.
+const latestSeen = new Map();
+export async function latestCli(agent) {
+  const pkg = CLI[agent]?.npm, kept = latestSeen.get(pkg);
+  if (!pkg) return null;
+  if (kept && Date.now() - kept.at < 30 * 60_000) return kept.version;
+  const registry = process.env.P9_NPM_REGISTRY || 'https://registry.npmjs.org';
+  const version = await fetch(`${registry}/${pkg}/latest`, { signal: AbortSignal.timeout(8000) })
+    .then((r) => (r.ok ? r.json() : null)).then((b) => (/^\d+\.\d+\.\d+$/.test(b?.version ?? '') ? b.version : null), () => null);
+  if (version) latestSeen.set(pkg, { version, at: Date.now() });
+  return version;
+}
+
+// The updaters download, so they get the proxy settings --version never needs. 9 minutes: under the desktop's 10 for this route.
+const updateEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(https?_proxy|no_proxy|all_proxy)$/i.test(k)));
+
+// The program's own update command (claude update, codex update), run here with its output kept; then its version is read
+// again, since an update that exits 0 may have changed nothing. A missing program is not installed by P9.
+export async function updateCli(agent, { run = execFile, platform = process.platform } = {}) {
+  const before = await agentCli(agent, { platform, run });
+  if (before.error === 'not-installed' || before.error === 'no-version') return before;
+  const shell = platform === 'win32' && /\.cmd$/i.test(before.path);
+  const output = await new Promise((resolve) => run(shell ? `"${before.path}"` : before.path, ['update'], { timeout: 9 * 60_000, windowsHide: true, shell, env: { ...childEnvLite(), ...updateEnv() }, maxBuffer: 4 * 1024 * 1024 },
+    (error, stdout, stderr) => resolve({ failed: !!error, text: (String(stdout) + String(stderr)).trim().slice(-2000) })));
+  const after = await agentCli(agent, { platform, run });
+  return { before: before.version, after: after.version ?? null, failed: output.failed, output: output.text, error: after.error, path: after.path, message: after.message };
 }
 
 // The system packages P9 uses, by what each package manager calls them. ssh: Server mode and Send to server only.

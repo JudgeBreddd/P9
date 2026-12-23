@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, stat, writeFile } from 'no
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { diagnose, format, runDoctor, agentsOnPath, FIRST_PROMPT, memoryLines, systemLines, setupLines, databaseLines, sliceEvidence, memoryEvidence, folderSize, writeWhole, sameInstall, issue, VERSION } from '../scripts/doctor.mjs';
+import { diagnose, format, runDoctor, agentsOnPath, FIRST_PROMPT, memoryLines, systemLines, setupLines, programLines, databaseLines, sliceEvidence, memoryEvidence, folderSize, writeWhole, sameInstall, issue, VERSION } from '../scripts/doctor.mjs';
 import { writeCommand, COMMAND_MARK } from '../scripts/teh.mjs';
 import { NEW_ISSUE } from '../apps/server/anymouse.mjs';
 import { root } from './helpers.mjs';
@@ -364,6 +364,15 @@ test('connections and setup: the setup answer, sign-ins with their commands, Ser
   assert.match(bad[3].fix, /Claude Code: claude auth login; Codex: codex login/);
   assert.equal(bad[4].fix, 'Run: sudo apt install tmux. Confirm: p9 doctor no longer shows this line.');
   assert.ok(bad.filter((l) => !l.ok).every((l) => /Confirm: /.test(l.fix)));
+  // The agents' programs (GET /setup/programs): missing, too old or behind npm's newest is a note with its official command.
+  const P = (id, name, version, latest, error) => ({ id, name, version, latest, error, install: 'install ' + id, update: id + ' update' });
+  assert.deepEqual(programLines(null), []);
+  assert.equal(format(programLines([P('claude', 'Claude Code', '2.1.400', '2.1.400', null), P('codex', 'Codex', '0.180.0', null, null)])), '✓ Claude Code 2.1.400, the newest.\n✓ Codex 0.180.0.\n');
+  const behind = programLines([P('claude', 'Claude Code', null, '2.1.400', 'not-installed'), P('codex', 'Codex', '0.170.0', '0.180.0', 'too-old'), P('codex', 'Codex', '0.178.0', '0.180.0', null)]);
+  assert.deepEqual(behind.map((l) => [l.mark, l.text, l.fix]), [
+    ['!', 'Claude Code is not installed on this computer (P9 runs your own copy).', 'Install it in a terminal: install claude. Confirm: p9 doctor no longer shows this line.'],
+    ['!', 'Codex 0.170.0 is too old for P9.', 'Update it in a terminal: codex update. Confirm: p9 doctor no longer shows this line.'],
+    ['!', 'Codex 0.180.0 is out (this computer has 0.178.0).', 'Update it in a terminal: codex update. Confirm: p9 doctor no longer shows this line.']]);
   // The database: schema and the rollback copy; a newer schema, a damaged file, a cut-off update.
   assert.equal(format(databaseLines({ file: '/s/p9.db', version: 4, backups: ['p9.db.v2.bak', 'p9.db.v3.bak'], check: null })), "✓ P9's chat database opens (schema 4). The copy a rollback uses: p9.db.v3.bak.\n");
   assert.match(databaseLines({ file: 'f', version: 99, backups: [] })[0].text, /schema 99; this P9 reads up to \d+/);

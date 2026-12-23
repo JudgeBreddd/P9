@@ -167,6 +167,7 @@ import { SetupHost, firstStart, openSetup, setupStore } from "./setup-open"
 const MacroForm = lazy(() => import("./macro-form"))
 const ScheduleDialog = lazy(() => import("./schedule"))
 const Jobs = lazy(() => import("./jobs"))
+const Updates = lazy(() => import("./updates-popover"))
 // The picture viewer: loaded the first time a picture is opened.
 const PictureView = lazy(() => import("./picture-view").then((m) => ({ default: m.PictureView })))
 const ScheduledSection = lazy(() => import("./schedule").then((m) => ({ default: m.ScheduledSection })))
@@ -872,6 +873,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // Any chat opened (the bell, New chat, a row) closes it; the bell also when it opens the chat already shown.
   React.useEffect(() => setProjectPage(null), [snap.activeChatId])
   const [settingsOpen, setSettingsOpen] = React.useState(false)
+  const [updatesOpen, setUpdatesOpen] = React.useState(false)
   // The chat beside the editor in Dev Focus: off by default, kept where the old screen kept it.
   const [devChat, setDevChatNow] = React.useState(() => { try { return localStorage.getItem("eh-dan-chat:dev") === "on" } catch { return false } })
   const setDevChat = (on: boolean) => { setDevChatNow(on); try { localStorage.setItem("eh-dan-chat:dev", on ? "on" : "off") } catch {} }
@@ -888,18 +890,24 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
   const settingsOpenRef = React.useRef(settingsOpen)
   settingsOpenRef.current = settingsOpen
-  // L168: the sidebar's Updates arrow, colored while an update waits. It reads what Settings' Updates row reads (main's
-  // updater, a window with one); undefined hides the arrow. Read on open, then every 30 minutes and when Settings closes.
+  // L168: the sidebar's Updates arrow, colored while an update waits: P9's (main's updater, a window with one) or an agent
+  // program's (programs.ts, loaded after the page). It opens the Updates popover in every window on a daemon;
+  // undefined hides it (a page with no daemon). Read on open, then every 30 minutes and when Settings or the popover closes.
   const [update, setUpdate] = React.useState<boolean | undefined>(undefined)
   React.useEffect(() => {
     const w = (window as any).p9
     if (pane) return // the main pane reads it
-    if (!w?.updates) { if (w?.openUpdates) setUpdate(false); return }
-    const read = () => w.updates().then((u: { state?: string; available?: string }) => setUpdate(u?.state === "ready" || (!!u?.available && u?.state !== "error")), () => {})
-    if (!settingsOpen) read()
+    if (!w && !onPhone()) return
+    const p9 = () => w?.updates ? w.updates().then((u: { state?: string; available?: string }) => u?.state === "ready" || (!!u?.available && u?.state !== "error"), () => false) : false
+    // P9's answer shows the arrow at once; a slow or unanswered programs read only colors it later.
+    const read = () => Promise.resolve(p9()).then((a) => {
+      setUpdate(a)
+      if (!a) import("./programs").then((m) => m.programsWaiting(), () => false).then((b) => { if (b) setUpdate(true) })
+    })
+    if (!settingsOpen && !updatesOpen) read() // read again when Settings or the Updates popover closes: a check may have run there
     const t = setInterval(read, 30 * 60_000)
     return () => clearInterval(t)
-  }, [settingsOpen])
+  }, [settingsOpen, updatesOpen])
   // The Workspace card's machine line: main's p9:server on the desktop, read again when its menu opens, a name changes in
   // Settings > Remote Connect, or the remote comes up (remote-connect.tsx); a phone or browser on the daemon has its hostname in the page.
   const [machine, setMachine] = React.useState<Machine | null>(null)
@@ -2568,19 +2576,20 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             <SettingsIcon />Settings
           </Button>
           <Button variant="ghost" size="sm" data-slot="sidebar-footer-jobs" onClick={() => setJobsOpen(!jobsOpen)} className="text-muted-foreground">Scheduled jobs</Button>
+          <Button variant="ghost" size="sm" data-slot="sidebar-footer-updates" aria-pressed={updatesOpen} onClick={() => setUpdatesOpen(!updatesOpen)} className="text-muted-foreground">Updates</Button>
         </div>
       ) : <SidebarFooter
         update={update}
         active={settingsOpen ? "settings" : page && page !== "files" && page !== "bento" ? page : termHere && term[termFocus(snap.focus)] ? "terminal" : splitShown ? "split" : null}
         onAction={(action) => {
           if (action === "settings") setSettingsOpen(true)
-          else if (action === "updates") { setSettingsAt({ page: "General", id: "updates" }); setSettingsOpen(true) }
+          else if (action === "updates") setUpdatesOpen(!updatesOpen)
           else if (action === "split") toggleSplit()
           else if (action === "jobs") setJobsOpen(!jobsOpen)
           else if (action === "terminal" && termHere) toggleTerm()
           else { setPage((cur) => (cur === action ? null : action)); if (page !== action) showChat() }
-          // The jobs clock stays in the page (the narrow window's drawer stays open) so the popover sits on it.
-          action === "jobs" || setMobileDrawer(null)
+          // The jobs clock and the Updates arrow stay in the page (the narrow window's drawer stays open) so the popover sits on it.
+          action === "jobs" || action === "updates" || setMobileDrawer(null)
         }}
       />}
       {isPhone && <div data-slot="status-bar" className="next-status px-1">{statusLine}</div>}
@@ -3949,6 +3958,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         </React.Suspense>}
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
+        {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
         {jobsOpen && <React.Suspense fallback={null}><Jobs store={store as any} projects={snap.projects} project={activeChat?.projectId} close={() => setJobsOpen(false)} /></React.Suspense>}
         {settingsOpen && <React.Suspense fallback={null}><SettingsWindow skills={skillsApi} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}

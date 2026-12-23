@@ -3,7 +3,7 @@
 // (the focus modes, the send limits, the New Chat switch) are kept as they are. Pets: pets.tsx, a lazy chunk.
 import * as React from "react"
 import { lazy } from "./lazy"
-import { ChevronDownIcon } from "lucide-react"
+import { ChevronDownIcon, CircleCheckIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -62,7 +62,7 @@ export function FocusBox({ f }: { f: Focus }) {
   )
 }
 
-function General({ follow, runners, close, stop, show, updates }: { follow: (on: boolean) => void; runners: () => Runners; close: () => void; stop?: () => void; show?: boolean; updates?: boolean }) {
+function General({ follow, runners, close, stop, show }: { follow: (on: boolean) => void; runners: () => Runners; close: () => void; stop?: () => void; show?: boolean }) {
   const s = React.useSyncExternalStore(settings.subscribe, settings.get)
   // null: P9 did not answer, so the row is off until Settings opens again (the old screen's rule).
   const [greet, setGreet] = React.useState<boolean | null | undefined>(undefined)
@@ -137,7 +137,7 @@ function General({ follow, runners, close, stop, show, updates }: { follow: (on:
       {onPhone() && <React.Suspense fallback={null}><PhoneMachines /><PhoneAsks /><PhoneWorkers /><PhoneFront /></React.Suspense>}
       <Privacy />
       <React.Suspense fallback={null}><Sessions stop={stop} show={show} /></React.Suspense>
-      <Maintenance show={updates} />
+      <Maintenance />
     </div>
   )
 }
@@ -274,7 +274,7 @@ type Offer = { version: string; supported: boolean; latest: string | null; newer
 const HERE = "this server", notice = (e: object) => serverUpdateNotice({ host: HERE, ...e })?.a.txt as string | undefined
 // The phone's Update (threat model row 62): the desktop's server update, started here. The daemon picks the release; the
 // page follows the steps and loads again once the server answers with the new version.
-function PhoneUpdate() {
+export function PhoneUpdate() {
   const [o, setO] = React.useState<Offer | null>(null), [lost, setLost] = React.useState<string | null>(null)
   const [busy, setBusy] = React.useState(false), [follow, setFollow] = React.useState<{ id: string; from: string; to: string } | null>(null)
   const load = React.useCallback(() => phoneRequest("GET", "/update").then((r) => {
@@ -316,19 +316,42 @@ function PhoneUpdate() {
     : o.newer ? [`P9 ${o.latest} is out (this server runs ${o.version}). The update waits for running turns to finish, then restarts.`, false, "Update"]
     : ["This server runs P9 " + o.version + "; no newer release is out.", false, null]
   return (
-    <Row title="Update P9" note={note} bad={bad}>
+    <Row title="P9" note={note} bad={bad}>
       {act && <Button variant={act === "Update" ? "default" : "outline"} size="sm" disabled={busy} onClick={() => (act === "Check again" ? void load() : start())}>{busy ? "Starting…" : act}</Button>}
       {!act && (running || follow) && <Button variant="outline" size="sm" disabled>Updating…</Button>}
+      {o && !lost && !o.newer && !running && !follow && <UpToDate />}
     </Row>
   )
 }
 
-// The old screen's Maintenance group (maintenance.mjs): the Updates row, the Nightly switch and the fixes, each where this
-// window offers it. Refresh Mission is left out: /next has no Mission.
+// The desktop's P9 row in the Updates popover: main's updater (p9:updates), as the old Settings row read it.
+export function DesktopUpdate() {
+  const [u, setU] = React.useState<Updates | null>(null)
+  const ask = React.useCallback((a?: object) => p9().updates(...(a ? [a] : [])).then(setU, () => {}), [])
+  React.useEffect(() => { if (p9()?.updates) ask() }, [ask])
+  React.useEffect(() => {
+    if (!u || !["checking", "downloading"].includes(u.state)) return
+    const t = setTimeout(() => ask(), 2000)
+    return () => clearTimeout(t)
+  }, [u, ask])
+  const shown = u ?? (p9()?.openUpdates ? { state: "off" } : null)
+  if (!shown) return null
+  return (
+    <Row title="P9" note={updateLine(shown)} bad={shown.state === "error"}>
+      {shown.state === "ready" ? <Button size="sm" onClick={() => ask({ install: true })}>Restart to update</Button>
+        : opens(shown) ? <Button variant="outline" size="sm" onClick={() => p9().openUpdates()}>Check now</Button>
+        : <>{shown.state === "idle" && !shown.available && <UpToDate />}
+          <Button variant="outline" size="sm" disabled={["off", "checking", "downloading"].includes(shown.state)} onClick={() => ask({ check: true })}>Check now</Button></>}
+    </Row>
+  )
+}
+export const UpToDate = () => <span data-slot="up-to-date" className="flex items-center gap-1 text-xs text-(--status-green)"><CircleCheckIcon className="size-4" />Up to date</span>
+
+// The old screen's Maintenance group (maintenance.mjs): the Nightly switch and the fixes, each where this window offers it.
+// Updating P9 and the agents' programs is the sidebar's Updates popover (updates-popover.tsx). Refresh Mission is left out:
+// /next has no Mission.
 type Updates = { state: string; nightly?: boolean } & Record<string, unknown>
-// show: opened from the sidebar's Updates arrow, so the group scrolls into view.
-function Maintenance({ show }: { show?: boolean }) {
-  const top = React.useRef<HTMLDivElement>(null)
+function Maintenance() {
   const [u, setU] = React.useState<Updates | null>(null)
   const [busy, setBusy] = React.useState<string | null>(null)
   const ask = React.useCallback((a?: object) => p9().updates(...(a ? [a] : [])).then(setU, () => {}), [])
@@ -343,18 +366,10 @@ function Maintenance({ show }: { show?: boolean }) {
   const phone = onPhone(), [build, setBuild] = React.useState<{ available?: boolean; running?: boolean } | null>(null)
   React.useEffect(() => { if (phone) void phoneRequest("GET", "/rebuild").then((r) => setBuild(r.status === 200 ? r.body : null)) }, [phone])
   const shown = u ?? (p9()?.openUpdates ? { state: "off" } : null)
-  React.useEffect(() => { if (show && shown) top.current?.scrollIntoView({ block: "start" }) }, [show, !!shown])
   const run = Object.fromEntries(Object.entries(MAINTAIN).map(([id, go]) => [id, () => go(setBusy)]))
   return (
-    <div ref={top} data-slot="settings-maintenance" className="flex flex-col divide-y divide-border">
+    <div data-slot="settings-maintenance" className="flex flex-col divide-y divide-border">
       <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Maintenance</span>
-      {shown && (
-        <Row title="Updates" note={updateLine(shown)}>
-          {shown.state === "ready" ? <Button size="sm" onClick={() => ask({ install: true })}>Restart to update</Button>
-            : opens(shown) ? <Button variant="outline" size="sm" onClick={() => p9().openUpdates()}>Check now</Button>
-            : <Button variant="outline" size="sm" disabled={["off", "checking", "downloading"].includes(shown.state)} onClick={() => ask({ check: true })}>Check now</Button>}
-        </Row>
-      )}
       {shown && shown.state !== "off" && (
         <Box title="Nightly builds" on={!!shown.nightly} busy={false} change={(nightly) => ask({ nightly })}
           note={NIGHTLY_NOTE} />
@@ -364,7 +379,6 @@ function Maintenance({ show }: { show?: boolean }) {
           <Button variant="outline" size="sm" disabled={busy === m.id || (phone && build?.running)} onClick={run[m.id]}>{(busy === "mtRebuild" || (phone && build?.running)) && m.id === "mtRebuild" ? "Rebuilding…" : m.label.split(" ")[0]}</Button>
         </Row>
       ))}
-      {phone && <PhoneUpdate />}
       {phone && build?.available === false && <Row title={MAINTENANCE.find((m) => m.id === "mtRebuild")!.label} note={"Rebuild + reload is for a P9 that runs from its source code. This machine runs an installed build."}>{null}</Row>}
     </div>
   )
@@ -388,7 +402,7 @@ export function SettingsWindow({ open, close, follow, runners, at, reloadProfile
               ))}
             </nav>}
             <section aria-label={page} className="next-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
-              {page === "General" ? <General follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} updates={at?.id === "updates"} />
+              {page === "General" ? <General follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} />
                 : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage />{!onPhone() && <Profiles profiles={runners().profiles} reload={reloadProfiles} />}{skills && <div className="mt-6"><Skills id={null} api={skills} scope="every chat" /></div>}</React.Suspense>
                 : page === "Dev Focus" ? <FocusBox f="dev" />
                 : page === "Git" ? <React.Suspense fallback={null}><GitPage runners={runners} /></React.Suspense>
