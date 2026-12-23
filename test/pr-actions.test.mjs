@@ -89,6 +89,7 @@ test('Ask a question closes the view, adds #N to what the box holds, focuses it 
   await p.show();
   await p.button('Ask a question').click();
   await gone(p.dialog);
+  await p.page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Message composer'); // on the next frame, late on a busy machine
   await p.page.waitForTimeout(500); // past the dialog's own focus return
   assert.equal(await p.box.inputValue(), 'Before you go on, #13 ');
   assert.deepEqual(await p.box.evaluate(b => [document.activeElement === b, b.selectionStart, b.selectionEnd]), [true, 22, 22]);

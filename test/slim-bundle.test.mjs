@@ -12,7 +12,8 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { bundleDaemon, slimBundle } from '../scripts/bundle-daemon.mjs';
-import { slimArchive, slimSource } from '../apps/desktop/remote-install.mjs';
+import { slimArchive } from '../apps/desktop/remote-install.mjs';
+import { slimSource } from '../apps/desktop/slim-source.mjs';
 import { authenticated, daemon, http, root } from './helpers.mjs';
 
 const skip = process.platform === 'win32' ? 'sh and tar' : false;
@@ -66,7 +67,7 @@ test('U8: a FIFO write with no reader fails within its limit and leaves nothing 
   assert.deepEqual([ended, out.trim()], ['exit 0', 'ENXIO'], 'the write ends on its own and the process exits');
 });
 
-// U8, packaged: a packaged app sends resources/daemon (remote-install.mjs slimSource), never a fresh slimBundle. This lays that folder
+// U8, packaged: a packaged app sends resources/daemon (slim-source.mjs), never a fresh slimBundle. This lays that folder
 // out the way the AppImage gets it: package-linux.mjs's daemon-extra (its extra files, then bundleDaemon), placed
 // by package.json's electron-builder extraResources (the top list, then linux's), with node_modules left out of a folder
 // unless the entry names it (what the 0.1.5 AppImage's resources/daemon holds). Its slim archive must be the checkout's,
@@ -109,7 +110,7 @@ test('U8 packaged: the AppImage\'s resources/daemon, laid out as electron-builde
     await cp(source, dest, { recursive: true, filter: (f) => !path.relative(source, f).split(path.sep).includes('node_modules') });
   }
   const daemonFolder = path.join(resources, 'daemon');
-  // What a packaged app's slimSource (remote-install.mjs, main.mjs's U8 install) gives: resources/daemon when NOTICES.md is there,
+  // What a packaged app's slimSource (slim-source.mjs, main.mjs's U8 install) gives: resources/daemon when NOTICES.md is there,
   // else null (the full install).
   assert.deepEqual(await slimSource({ packaged: true, resources, temp: () => tmp }), { folder: daemonFolder });
   assert.equal(await slimSource({ packaged: true, resources: path.join(tmp, 'no-resources'), temp: () => tmp }), null);

@@ -16,7 +16,8 @@ import { versionNote } from './use-installed.mjs';
 import { droppedFolder } from './dropped-folder.mjs';
 import { connectServer, forwardPath, restartServer, startServer, stopServer, sshHosts, serverFolder, probeServer, remoteMode, remoteDeps, HOST, PASSWORD, useKey, forgetPassword, sweepAsks } from './remote.mjs';
 import { updateServer, updateAsker, slimOnce } from './server-update.mjs';
-import { installRemote, sourceArchive, slimArchive, slimSource, adminLocal, adminArgs } from './remote-install.mjs';
+import { installRemote, sourceArchive, slimArchive, adminLocal, adminArgs } from './remote-install.mjs';
+import { slimSource } from './slim-source.mjs';
 import { adminCommand } from '../server/deps.mjs';
 import { AGENT_IDS, SIGN_IN_KIND, publicAgents } from '../server/agents.mjs';
 import { trimLog, unitOf, windowsTaskName } from '../server/windows.mjs';
@@ -789,11 +790,12 @@ export async function createDesktop({ state, open } = {}) {
     // host: which P9 did not answer, so the page can say so in words (chatFailed in helpers.mjs).
     const where = serverHost ? { host: serverHost } : {};
     if (!state) return { status: 503, body: { error: 'daemon-unavailable', ...where } };
-    const timeoutMs = action === 'prompt' ? AGENT_START_MS : ['startSprint', 'runSprintScript', 'gitAct', 'updateProgram'].includes(action) ? SPRINT_START_MS : ['gitStatus', 'gitPr'].includes(action) || action === 'machineLink' && rest.address !== undefined ? 60_000 : undefined;
+    const timeoutMs = action === 'prompt' ? AGENT_START_MS : ['startSprint', 'runSprintScript', 'gitAct', 'updateProgram'].includes(action) ? SPRINT_START_MS : ['gitStatus', 'gitPr', 'githubArtifacts'].includes(action) || action === 'machineLink' && rest.address !== undefined ? 60_000 : undefined;
     // window-10: Start sprint waits for the lead's agent (up to a minute) and then each chat under it, staggered. The daemon
     // goes on if this gives up first (its route takes no signal); a press meanwhile is refused as sprint-starting.
     // A git status read is several git calls, each up to 10 s: it waits as long as the page's own deadline (60 s), so a
-    // slow one is answered once instead of timing out here and being asked again.
+    // slow one is answered once instead of timing out here and being asked again. An artifact's picture is the same: the
+    // daemon gives it 20 s once its turn comes.
     try {
       return await sendChat(peerChat, { state, action, peer, route, rest, op, timeoutMs }, () => daemonRequest(state, route[0], route[1], route[2], op, timeoutMs));
     } catch (error) { const reply = failedReply(error); return { ...reply, body: { ...reply.body, ...where } }; }
@@ -876,7 +878,7 @@ export async function createDesktop({ state, open } = {}) {
   // answered without P9, one at a time. An unpackaged app sends its own source (sourceArchive); a packaged app has the remote
   // download its version. started: when it began, for the window's elapsed time; a throw ends it failed, never stuck running.
   // admin: row I2's password, after the install stopped at an admin step; passed to installRemote once, kept nowhere.
-  // U8: a remote that is not Always on gets the slim Temporary P9 (remote-install.mjs slimSource), never ~/p9; Always on (keep), or full (that
+  // U8: a remote that is not Always on gets the slim Temporary P9 (slim-source.mjs), never ~/p9; Always on (keep), or full (that
   // remote has the full P9 already, or Keep asked for it), gets row 67's full install as before.
   runInstall = (admin = null, { full = false, keep = keeper.keep[serverHost] === true } = {}) => {
     const host = serverHost, started = Date.now(), asked = remoteInstall;

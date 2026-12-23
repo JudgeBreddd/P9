@@ -8,12 +8,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { access, constants, copyFile, link, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { devNull, tmpdir } from 'node:os';
 import path from 'node:path';
+import { imageType, MAX_IMAGE } from '../../packages/files/index.mjs';
 import { stillAuthorized } from './authority.mjs';
 import { childEnv } from './child-env.mjs';
 
 // actionMs: one action, every command in it together, ends inside the window's 10 minute wait (live-call.mjs).
 // prMs: the PR read, from the request's arrival, inside the desktop's 60 s wait.
-export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10_000, actionMs: 480_000, prMs: 30_000, prBody: 60_000 };
+export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10_000, actionMs: 480_000, prMs: 30_000, prBody: 60_000, artifacts: 30, artifactBody: 100_000, pictures: 6, pictureMs: 20_000 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // One process; resolves { code, out } (out: stdout+stderr, the last LIMITS.output characters), never rejects.
@@ -142,7 +143,34 @@ export function parsePorcelain(text) {
   return out;
 }
 
-export function createGit({ link, writer = null }) {
+// One picture GitHub holds for a pull request, by its asset id: read from github.com with no sign-in, following one
+// redirect and only to the hosts GitHub keeps these files on. { mimeType, data } (base64), or { error }: the type is read
+// from the bytes (PNG, JPEG, GIF or WebP; an SVG is none of them), and a picture over MAX_IMAGE is dropped as it arrives.
+const ASSET = /https:\/\/github\.com\/user-attachments\/assets\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![\w-])/g;
+const ASSET_HOSTS = new Set(['github-production-user-asset-6210df.s3.amazonaws.com', 'private-user-images.githubusercontent.com', 'objects.githubusercontent.com']);
+async function assetPicture(asset, fetch) {
+  const signal = AbortSignal.timeout(LIMITS.pictureMs), gone = { error: 'picture-unavailable' };
+  const get = (url) => fetch(url, { method: 'GET', redirect: 'manual', credentials: 'omit', signal });
+  try {
+    let r = await get('https://github.com/user-attachments/assets/' + asset);
+    if (r.status >= 300 && r.status < 400) {
+      void r.body?.cancel().catch(() => {});
+      const to = URL.parse(r.headers.get('location') ?? '');
+      if (to?.protocol !== 'https:' || to.port || to.username || to.password || !ASSET_HOSTS.has(to.hostname)) return gone;
+      r = await get(to.href);
+    }
+    if (r.status !== 200 || !r.body) { void r.body?.cancel().catch(() => {}); return gone; }
+    const chunks = []; let size = 0;
+    for await (const chunk of r.body) { // leaving the loop early cancels the rest
+      if ((size += chunk.length) > MAX_IMAGE) return { error: 'picture-too-big' };
+      chunks.push(chunk);
+    }
+    const bytes = Buffer.concat(chunks), mimeType = imageType(bytes);
+    return mimeType ? { mimeType, data: bytes.toString('base64') } : { error: 'not-an-image' };
+  } catch { return gone; }
+}
+
+export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
   // Repositories with an action running, one at a time each: keyed by git's common folder, which every worktree of a
   // repository shares with its refs and origin, so two worktrees' fetch and push never race for the same ref lock.
   const busy = new Set();
@@ -881,6 +909,7 @@ export function createGit({ link, writer = null }) {
     const row = link.row(id);
     return row ? link.githubOf?.(row)?.repo ?? null : link.projectGithub?.(id)?.repo;
   };
+  const linkedTo = (id, repo) => linkedRepo(id) === repo;
   async function pulls(id, wide = false) {
     const repo = linkedRepo(id);
     if (repo === undefined) return refuse(404, 'not-found');
@@ -949,7 +978,7 @@ export function createGit({ link, writer = null }) {
     const api = (args) => ghApi(args, { timeout: Math.max(1, end - Date.now()) });
     const issue = `repos/${repo}/issues/${number}`, pull = `repos/${repo}/pulls/${number}`;
     const response = await api(diff ? ['-H', 'Accept:application/vnd.github.diff', pull] : [issue]);
-    const current = () => linkedRepo(id) === repo;
+    const current = () => linkedTo(id, repo);
     if (!current()) return refuse(409, 'github-link-changed');
     if (response.code !== 0) {
       if (/HTTP 404\b/.test(response.out)) return refuse(404, 'github-reference-unavailable');
@@ -1004,6 +1033,55 @@ export function createGit({ link, writer = null }) {
           additions: count(info?.additions), deletions: count(info?.deletions), files: count(info?.changed_files), commits }),
       } };
     } catch { return refuse(502, 'gh-error'); }
+  }
+
+  // A pull request's artifacts (screenshots, notes), each one's newest version whatever its commit, all GitHub's own
+  // preview API answers in one read: { repo, artifacts: [{ number, name, markdown, body, cut, commit, pictures (the asset
+  // ids in its text, in order) }] }. None, and a repository without the preview (GitHub's 404), are both an empty list.
+  // The last answers are kept, so a picture is found by its place without asking GitHub for the list again.
+  const artifactReads = new Map();
+  async function artifactsOf(id, number, kept) {
+    if (!validNumber(number)) return refuse(400, 'bad-pr');
+    const repo = linkedRepo(id);
+    if (repo === undefined) return refuse(404, 'not-found');
+    if (!repo) return refuse(409, 'github-not-linked');
+    const key = repo + '#' + number;
+    if (kept && artifactReads.has(key)) return { status: 200, body: artifactReads.get(key) };
+    const x = await ghApi([`repos/${repo}/pulls/${number}/artifacts?commit_oid=all&per_page=${LIMITS.artifacts}`], { timeout: LIMITS.prMs });
+    if (!linkedTo(id, repo)) return refuse(409, 'github-link-changed');
+    if (x.code !== 0 && !/HTTP 404\b/.test(x.out)) return refuse(502, 'gh-' + ghWhy(x));
+    try {
+      const list = x.code === 0 ? JSON.parse(x.stdout) : [];
+      const artifacts = list.filter(a => validNumber(String(a?.number))).slice(0, LIMITS.artifacts).map(a => {
+        const markdown = a.type === 'generic', text = markdown ? String(a.body ?? '') : '', body = text.slice(0, LIMITS.artifactBody);
+        return { number: a.number, name: String(a.name ?? '').slice(0, 200), markdown, body, cut: body.length < text.length,
+          commit: /^[0-9a-f]{40,64}$/.test(a.commit_oid ?? '') ? a.commit_oid : null, pictures: [...new Set([...body.matchAll(ASSET)].map(m => m[1]))] };
+      });
+      artifactReads.delete(key);
+      if (artifactReads.size >= 20) artifactReads.delete(artifactReads.keys().next().value);
+      artifactReads.set(key, { repo, artifacts });
+      return { status: 200, body: { repo, artifacts } };
+    } catch { return refuse(502, 'gh-error'); }
+  }
+  // At most LIMITS.pictures fetched at once, whoever asks: each is held whole in memory. The rest wait their turn, and a
+  // picture's time starts with it.
+  let fetching = 0;
+  const waiting = [];
+  async function inTurn(get) {
+    if (fetching < LIMITS.pictures) fetching++; else await new Promise(go => waiting.push(go));
+    try { return await get(); } finally { const next = waiting.shift(); if (next) next(); else fetching--; }
+  }
+  // One picture of an artifact, by its place in it, never by an address: { asset, mimeType, data }. asset lets the view
+  // drop a picture whose artifact changed since its text was read.
+  async function artifactPicture(id, number, artifact, index) {
+    if (!validNumber(artifact) || !/^\d{1,4}$/.test(index)) return refuse(400, 'bad-picture');
+    const r = await artifactsOf(id, number, true);
+    if (r.status !== 200) return r;
+    const asset = r.body.artifacts.find(a => a.number === Number(artifact))?.pictures[Number(index)];
+    if (!asset) return refuse(404, 'picture-unavailable');
+    const got = await inTurn(() => assetPicture(asset, fetch));
+    if (!linkedTo(id, r.body.repo)) return refuse(409, 'github-link-changed');
+    return got.error ? refuse(502, got.error) : { status: 200, body: { asset, ...got } };
   }
 
   // body: { action: 'merge' | 'ready', root, branch (what the card showed), number, prHead (the PR's head commit the row
@@ -1239,5 +1317,5 @@ export function createGit({ link, writer = null }) {
 
   // As server.mjs's reply() takes it: { status, ...body }.
   const flat = ({ status, body }) => ({ status, ...body });
-  return { mergeReference: (id, number, body) => mergeReference(id, number, body).then(flat), reference: (id, number, diff) => reference(id, number, diff).then(flat), fileDiff: (id, file) => fileDiff(id, file).then(flat), pulls: (id, wide) => pulls(id, wide).then(flat), status: (id, folder) => status(id, folder).then(flat), worktrees: (id) => worktrees(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
+  return { mergeReference: (id, number, body) => mergeReference(id, number, body).then(flat), reference: (id, number, diff) => reference(id, number, diff).then(flat), fileDiff: (id, file) => fileDiff(id, file).then(flat), pulls: (id, wide) => pulls(id, wide).then(flat), artifacts: (id, number) => artifactsOf(id, number).then(flat), artifactPicture: (id, number, artifact, index) => artifactPicture(id, number, artifact, index).then(flat), status: (id, folder) => status(id, folder).then(flat), worktrees: (id) => worktrees(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
 }

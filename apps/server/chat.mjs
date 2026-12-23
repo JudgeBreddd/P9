@@ -3335,7 +3335,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const halting = conversation.state === 'turn' && live.get(id)?.turn && live.get(id).halt === live.get(id).turn;
       if (own && !halting && body.macro === undefined && !relayed.has(body)) links.word(id);
       // A chat that is gone, archived, a back lane or this one is left out: the message goes on without that link.
-      for (const other of new Set(halting ? [] : body.links ?? [])) { const it = other !== id && row(other); if (it && !it.archived && !api.laneOf(other) && !api.laneOf(id)) link(id, other); }
+      for (const other of new Set(halting ? [] : body.links ?? [])) { const it = other !== id && row(other); if (it && !it.archived && !api.laneOf(other) && !api.laneOf(id)) { link(id, other); links.grant(id, other); } }
       delete body.links; // once: a held or kept message is sent again from this body
       if (conversation.state === 'turn') {
         const session = live.get(id);
@@ -3983,7 +3983,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // Links between chats (links.mjs), made by the user's own message (prompt's links) and removed here, from either end.
     // Whether this sender's message still waits for chat id's turn to end (a replaces that will take its place).
     waits: (id, held, from) => { const s = live.get(id); return Boolean(s && [...s.held, ...s.queued].some((x) => x.id === held && senders.get(x.body) === from)); },
-    links: { peer: links.peer, state: links.state, count: links.count, set: links.set, gone: links.gone, onWord: links.onWord, aside },
+    links: { peer: links.peer, state: links.state, count: links.count, set: links.set, woke: links.woke, gone: links.gone, onWord: links.onWord, aside },
     unlink(id, body) {
       if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
       if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'chat' || typeof body.chat !== 'string' || !ID.test(body.chat)) return refused(400, 'request-refused');
@@ -4000,6 +4000,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // Its switch (Chat settings, prefs front: 'on' or unset; off until the user turns it on) and the one open front chat.
     frontOn: () => db.prepare("SELECT value FROM prefs WHERE key = 'front'").get()?.value === 'on',
     setFrontOn(on) { if (typeof on !== 'boolean') return refused(400, 'request-refused'); db.prepare("INSERT INTO prefs (key, value) VALUES ('front', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? 'on' : 'off'); return api.frontSetting(); },
+    // Settings: the front chat's message or question may start a stopped chat (delegate.mjs, wakeFirst). On until the user turns it off.
+    frontWakes: () => db.prepare("SELECT value FROM prefs WHERE key = 'front-wake'").get()?.value !== 'off',
+    setFrontWakes(on) { if (typeof on !== 'boolean') return refused(400, 'request-refused'); db.prepare("INSERT INTO prefs (key, value) VALUES ('front-wake', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? 'on' : 'off'); return api.frontSetting(); },
     openFront: () => db.prepare("SELECT c.id FROM conversations c JOIN prefs p ON p.key = 'prime:' || c.id AND p.value = 'on' WHERE c.archived = 0 ORDER BY c.created LIMIT 1").get()?.id ?? null,
     // Its two prompts (the front chat's settings): the user's edit (prefs prompt:front, prompt:lane), else the shipped one. A front edit
     // reaches the next front chat (its system prompt); a lane edit reaches the lane at its next event (delegate.mjs toLane).
@@ -4010,7 +4013,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       else db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('prompt:' + kind, text);
       return api.frontSetting();
     },
-    frontSetting() { return { on: api.frontOn(), name: FRONT_NAME, open: api.openFront(),
+    frontSetting() { return { on: api.frontOn(), wake: api.frontWakes(), name: FRONT_NAME, open: api.openFront(),
       prompts: Object.fromEntries(Object.keys(PROMPTS).map((k) => [k, { text: api.capcomPrompt(k), shipped: PROMPTS[k], changed: api.capcomPrompt(k) !== PROMPTS[k] }])) }; },
     // The back lane: laneOf(lane) is its front chat, backLane(front) its lane; both null when there is none.
     laneOf: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('lane:' + id)?.value ?? null,
@@ -4169,6 +4172,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined),
     idleLive: () => [...live].filter(([, s]) => !s.turn && !s.stopping && !s.compacting && !s.quiet && !s.ghost && !s.tasks?.size && !s.held.length && !s.queued.length && !s.pending.size).map(([id]) => id),
     // Only a running chat still idle by row state too (a prompt sets 'turn' before its first await).
+    idleStuck: (id) => idleFailed.has(id) && row(id)?.state === 'cleanup-failed', // an idle stop that did not end: its next message ends it and starts the chat
     stopIdle: (id, by) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); const p = stopConversation(id, { quiet: true, by }).finally(() => { idling.delete(id); const r = row(id); if (r?.state === 'cleanup-failed') idleFailed.add(id); else if (r?.archived) dropTmp(id); }); p.catch(() => {}); return p; },
     // Which Settings row a worker started on (0 is the first); kept so a row frees only when its worker stops.
     setDelegation(value) { db.prepare("INSERT INTO prefs (key, value) VALUES ('delegation', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(value)); return this.delegation(); },

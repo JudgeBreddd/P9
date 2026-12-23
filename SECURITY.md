@@ -342,9 +342,10 @@ enrollment mutation; a missing or different Origin is 403.
   shared list or ask for a pass in a listed device's name, neither of which an unlink undoes. After unlinking a machine
   you no longer trust, reset. Another machine's 401 or 423 while linking is answered here as 502, so it never reads as
   this machine ending the phone's session.
-- **Desktop only.** `/setup` (it names the workspace and settings file) and `/machines/address` (the Private https
-  address switch: turned off from a phone it would cut that phone off with no way back) exist only on the Unix socket;
-  on TCP they are 404. Three routes are also on the phone's listener since 0.1.6, behind its session, CSRF check,
+- **Desktop only.** `/setup` (it names the workspace and settings file), `/machines/address` (the Private https
+  address switch: turned off from a phone it would cut that phone off with no way back) and `/machines/links/ssh` (linking
+  over ssh, below) exist only on the Unix socket; on TCP they are 404 (a linked machine's window, which may change no
+  link, gets 403 when it posts to the last). Three routes are also on the phone's listener since 0.1.6, behind its session, CSRF check,
   Origin check and operation ledger: the agent lock, File protection, and `/setup/settings`, which Settings >
   Mission Control files uses. `/setup/settings` changes settings.json through the same checks P9 runs at start and
   keeps the old file as settings.json.bak (threat model row 49); the phone's read of it leaves out the file path and
@@ -388,14 +389,48 @@ enrollment mutation; a missing or different Origin is 403.
 - **The 6-digit code** is shown on the phone and by `teh devices` for you to compare by eye;
   the server does not check it. The owner's approval is the gate.
 - **Linked machines.** Two P9 machines are linked only when the owner approves the request on the receiving machine,
-  on its desktop or a phone signed in to it (6-digit code compared by eye, as for a device). Each then holds a link token for the other; the receiver
-  keeps only its SHA-256. Link routes (`/machines/link*`, `/machines/sync`, `/machines/pass`, `/machines/unlink`) accept
+  on its desktop or a phone signed in to it (6-digit code compared by eye, as for a device), or proves the machine is
+  theirs by logging in to it over ssh (next point). Each then holds a link token for the other; the receiver keeps only
+  its SHA-256. Link routes (`/machines/link*`, `/machines/sync`, `/machines/pass`, `/machines/unlink`) accept
   only `Authorization: Bearer` with a link token (after approval) and refuse any request carrying `Origin`. Linking
   makes the machines one trust zone: code running as you on one can get a session on the other. Unlink on either side
   ends the link both ways and closes that peer's desktop sessions at once.
-- **Naming a machine to link.** For a bare name in the link form, the daemon runs `tailscale status --peers=false --json`
-  (read only, 3 s cap, the same trimmed environment as its other starts) and keeps only the tailnet's DNS suffix. The
-  route answers the desktop and a signed-in session. The result is still an https address, shown before linking.
+  A linked machine says its own https address at each sync. A new one replaces the old only for a link that already had an
+  address, only within the same tailnet, and never with this machine's or another linked machine's address.
+- **Linking over ssh.** **Link** on a machine starts it, and the route is on the owner-only desktop socket: a phone, a
+  linked machine and an agent's P9 tools have none. P9 logs in with your own `ssh`, keys first (P9's own key too, once you
+  let Remote Connect make one), and reaches the P9 there on its owner-only socket, as you would sitting at it. There it
+  may do these things, and nothing else: start or install P9 when it is not running or not there (Linux; the Always-on P9
+  for your user, never as root: what needs an admin is shown as a command for you to run), update a P9 that is too old
+  after you press **Update and link** (one on Temporary is replaced by the Always-on P9, and the card says so first), turn
+  on **Private https address** on both machines, end the link it already has with this machine when that is only half
+  there or to an address this machine no longer has, refuse requests waiting there that carry this machine's id, and
+  approve the link request it has just made itself. Before it approves, it reads that request through ssh and checks that
+  it is the one sent from here (this machine's id and address, and the hash of its secret) and that the machine named at
+  that https address is the one ssh logged in to. It never approves another machine's request, and refuses only ones that
+  carry this machine's id: ones it left earlier, or a stranger's that copies the id. A machine that gives the id of one
+  already linked at another address is not linked: that link stays as it is until you unlink it. This machine's own side
+  of an old link is ended only after that check. This does not detect a machine that holds the address's name and
+  certificate and passes the request on unchanged (it then sees the secret and both link tokens, and can swap the tokens);
+  the 6-digit code does not either. A link that stops half way is taken back on both sides; an address that was turned on,
+  a P9 that was installed, and an old link that was ended to make the new one, are not put back.
+  **Cancel** stops it while it connects or waits for an update there; an update that has started goes on.
+  - A **changed host key** stops it, and P9 does not offer the code in its place. A host ssh has not seen before is
+    accepted and remembered, as in Remote Connect.
+  - A **password**, when no key works, goes from the form through the desktop socket to ssh as in "Server mode ssh
+    passwords" below, answers one password question once, and only that machine's: when a jump host on the way (as `ssh
+    -G` shows) asks for a password, P9 stops. An ssh from before it put user@host in front of a machine's own questions
+    can't show a jump host that words its question as the other machine's. On Windows P9 can't see whose question it is,
+    so there it gives no password when there is a jump host. The password is in no file, log, command line, or state P9
+    can be asked for. On Linux and macOS that login stays open to P9 for 10 idle minutes, so **Check again** does not ask
+    for it again.
+  - Where ssh cannot do it (no login, no answer, no P9 on a machine that is not Linux), P9 asks with the 6-digit code.
+- **Naming a machine to link.** The daemon runs `tailscale status --json` when Your machines opens in the desktop
+  app, or when a phone's address field is first used (read only, 3 s cap, the same trimmed environment as its other
+  starts) and keeps the tailnet's DNS suffix and, for your own computers on it, the name, address, system, and whether
+  it is online. Machines of other people and shared ones are left out. That list is for the desktop socket only: a
+  signed-in session gets the DNS suffix and nothing else. A bare name typed in the form becomes an https address, shown
+  before linking.
 - **One passkey for a tailnet.** On a `*.ts.net` origin (outside `*.c.ts.net`), a new passkey's RP ID is the tailnet
   name (a registrable domain: `ts.net` is a public suffix), so it verifies on every machine of that tailnet; logins also
   accept the old per-host RP ID for devices enrolled before the change. Other origins keep the exact host.
@@ -1203,8 +1238,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     before its next message is sent: that message sets the mode itself, and is not sent if the
     set fails.
   - **What it costs.** A helper that is stopped or has sat unused, and holds a large context,
-    reads all of it again to answer. P9 does not ask you before waking one: opening the chat to
-    questions is your yes, and closing it again is how you stop the cost.
+    reads all of it again to answer. A stopped one is woken only as "Stopped chats" below says;
+    one that is only idle answers without asking you, and closing it to questions stops that cost.
   - **What the asker gets.** The helper's reply as text, with a line saying it is another agent's
     view, does not override the asker's instructions, and that a conflict or a decision of yours
     goes to you. It is still text one agent wrote for another: an asker can be misled by a wrong
@@ -1239,6 +1274,24 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     waiting in the other chat still runs, and a question waiting there does not.
   - A chat and one it started, at any depth, can be linked, but keep the rules they have: the link adds nothing to them,
     so a worker outside its lead's project still cannot read or message it through one.
+- **Stopped chats.** A message (`send_chat`, not a note) or a question (`ask_chat`) to a stopped chat does not start it: P9
+  asks you, in the sender's chat and the Asks list, "Wake it?", with what it wants to send, and tells the sender it waits.
+  - **No question** between a chat and one it started, at any depth, either way; for P9's own events and scheduled prompts
+    (so an agent that may message a chat can still start it later by scheduling a prompt to it, also after you chose Leave it
+    stopped; the schedule list shows it until it is sent, and the loop guard counts it);
+    for the front chat and its back lane while Settings lets it (on until you turn it off; only the front chat has this
+    switch); and for the next message each way after you name a chat with `@`, once each. A message to a stopped worker of a
+    paused sprint is kept for Resume, and Continue on the loop guard's question also wakes a chat that has stopped by then.
+  - **Wake it** sends that message or question as it was written, in the mode any `send_chat` or `ask_chat` would run in,
+    and past the loop guard, counted as the first of the next 6. **Leave it stopped**, dismissing it, or None of these:
+    not sent, the sender is told, and it is not asked again until a turn of that chat has ended by itself (or P9 restarts). Your own words go to
+    the sender instead. No agent can answer, withdraw or choose for the question.
+  - If the chat runs for another reason first (you write in it), what waited goes in after that turn, unless you stopped
+    the turn; the loop guard counts it. If the sender gets a newer one in by itself first, the one that waited is dropped and
+    the sender is told. If either chat is archived, or the link goes and nothing else lets the one reach the other, it is dropped.
+- **Stopping a worker's turn to say something.** `send_chat` with `when: now` stops the running turn and goes first, as your
+  own send-now does. Only for a chat the caller started itself: a worker to its lead, a linked chat and any other are
+  refused. The worker is told when the message cut its turn and that a command it started may still be running.
 - **Provider profiles.** A worker started by a chat on a provider profile runs on that profile
   (the parent's model, or another the profile lists), so it and every command it runs can read
   that profile's key, as its parent can (see Provider profiles above). A worker row set to a
@@ -2185,6 +2238,8 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   write). A save names the revision it was typed on; a stale one is refused with the saved text. The op ledger keeps a
   refused save's reply, which holds that text, as it keeps any reply (dropped after a week).
 - A chat sent to a remote takes its note with it, over the same connection as its history.
+- Text not saved yet is also kept in that browser's `localStorage` (`p9-note:<chat>`), as the message box's drafts are
+  kept, so it survives a reload; it is removed once saved, or when the chat is deleted while that window is open.
 
 ## Git actions
 
@@ -2256,9 +2311,21 @@ answers whichever screen the window loaded (https or http only).
   count, a pull request's changed line counts and whether it merges cleanly, the IDs of this repository's chats on its
   branch, the signed-in `gh` login, and the default branch's name, check state, failing check names and how long it has
   failed. Its queries are fixed too. The page reads by project ID, so a linked project with no chat is
-  read, and a numbered reference takes one as well; both still reach only that project's linked repository. The page reads
+  read, and a numbered reference and a pull request's artifacts take one as well; all still reach only that project's
+  linked repository. The page reads
   each linked repository when it opens, on Refresh and each minute while it shows; it writes nothing to GitHub.
   `needsLabel` on a project (`POST /projects/:id`, at most 50 characters) is only compared with label names here.
+- **Pull request artifacts.** `GET /chat/:id/github/:number/artifacts` (desktop and phone) reads what GitHub holds beside a
+  pull request (screenshots, notes) from the linked repository: at most 30, the first 100,000 characters of each. Anyone
+  who may write to the pull request can write one, so the text is untrusted: P9's Markdown draws it, an HTML artifact is
+  not run or shown (its name and a link to GitHub only), and none of it is sent to an agent. The page still loads
+  pictures from P9 only (`img-src 'self' data:`), so `GET /chat/:id/github/:number/artifacts/:artifact/:picture` fetches one. The
+  request gives numbers only: the pull request, the artifact and the picture's place in it; P9 finds the address in the
+  artifact itself. It fetches only `https://github.com/user-attachments/assets/<id>`, sends no sign-in, follows one
+  redirect and only over https to the three hosts GitHub keeps these files on, listed by exact name. It takes
+  at most 6 MiB in 20 seconds, six pictures at once, and answers only bytes that are a PNG, JPEG, GIF or WebP; an SVG is
+  refused. The page asks for three at a time and stops loading them by itself after 100 MB. A picture at any other
+  address stays a link. The routes have no agent tool.
 - **Phone.** Every git and GitHub route here is open on the phone listener, behind its session, Origin check, CSRF token
   and operation ID, with the same checks as the desktop's. A link token and an MCP token reach none of them;
   a linked machine, or a phone signed in to one, first signs in here with a pass (§ Phase 10 remote access, Passes) and then can use

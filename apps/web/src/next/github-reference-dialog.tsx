@@ -1,5 +1,6 @@
 import * as React from "react"
 import { GIT_WHY, METHOD, failText } from "../git-state.mjs"
+import { Artifacts, usePictures, type Artifact } from "./github-artifacts"
 import { shownChat } from "./phone-chat.mjs"
 import { CHECKS } from "./github-rows.mjs"
 import { CircleCheck, CircleMinus, CircleX, ExternalLink, LoaderCircle } from "lucide-react"
@@ -47,6 +48,9 @@ export const messages: Record<string, string> = {
   "github-reference-unavailable": "GitHub could not find this reference or the current login cannot read it.",
   "gh-missing": "Install the GitHub CLI (gh) on the machine running P9, then run gh auth login there.",
   "gh-signed-out": "Sign in to GitHub on the machine running P9: run gh auth login in a terminal there.",
+  "picture-too-big": "This picture is over 6 MB.",
+  "not-an-image": "This is not a PNG, JPEG, GIF or WebP picture.",
+  "picture-unavailable": "GitHub did not give P9 this picture. P9 asks without a sign-in, so a private repository’s pictures do not show here.",
   "github-not-linked": "This project has no linked GitHub repository.",
   "github-link-changed": "The project’s GitHub link changed. Reopen the reference to see the current repository.",
 }
@@ -230,8 +234,8 @@ export function FileDiff({ file, target = null, bare }: { file: FilePatch; targe
   </section>
 }
 
-type MarkdownView = React.ComponentType<{ text: string; github?: boolean }>
-type Tab = "overview" | "diff" | "checks" | "comments" | "commits"
+export type MarkdownView = React.ComponentType<{ text: string; github?: boolean }>
+type Tab = "overview" | "diff" | "checks" | "comments" | "commits" | "artifacts"
 
 // Work on PR's refusals the git messages do not already say.
 const WORK_WHY: Record<string, string> = {
@@ -243,7 +247,7 @@ const WORK_WHY: Record<string, string> = {
   "github-reference-unavailable": "GitHub did not find this pull request.",
 }
 
-function GithubReferenceDialog({ number, read, merge, work, say, ask, pane, close, back, openLink, Markdown }: {
+function GithubReferenceDialog({ number, read, artifacts, merge, work, say, ask, pane, close, back, openLink, Markdown }: {
   number: number
   /** Explain and Fix findings: sends the text to the chat; why it was not sent, or null once it was (the view closes).
    *  Without say and ask (the GitHub page: no chat is showing) those three buttons are not there. */
@@ -255,6 +259,8 @@ function GithubReferenceDialog({ number, read, merge, work, say, ask, pane, clos
   /** Opened from the PR list: a way back to it. */
   back?: () => void
   read: (diff?: true) => Promise<GithubAnswer>
+  /** The pull request's artifacts, or one picture of one. */
+  artifacts: (artifact?: number, picture?: number) => Promise<GithubAnswer>
   merge: (action: GithubMerge) => Promise<GithubAnswer>
   /** Work on PR: makes or finds the worktree and opens a chat there; what went wrong, or null. */
   work: (anyway: boolean) => Promise<string | { note: string } | null>
@@ -299,6 +305,24 @@ function GithubReferenceDialog({ number, read, merge, work, say, ask, pane, clos
       else if (why) toast.add({ title: `Pull request #${number}: the message was not sent`, description: why, type: "error" })
     })
   }
+  // The pull request's artifacts, read once it is on screen, and again for a new head commit. No tab until there are some
+  // or the read failed, and none on a P9 too old to read them.
+  const [art, setArt] = React.useState<GithubAnswer | null>(null)
+  const [artAttempt, setArtAttempt] = React.useState(0)
+  const [readingArt, setReadingArt] = React.useState(false)
+  const artRef = React.useRef(artifacts)
+  artRef.current = artifacts
+  const pictures = usePictures((a, n) => artRef.current(a, n), (e) => messages[e ?? ""] ?? "GitHub did not answer.")
+  const [artNumber, setArtNumber] = React.useState<number | null>(null)
+  const artFor = item?.kind === "pull" ? item.head ?? "" : null
+  React.useEffect(() => {
+    if (artFor === null) return
+    let current = true
+    setReadingArt(true)
+    artRef.current().then((reply) => { if (current) { setArt(reply); setReadingArt(false) } })
+    return () => { current = false }
+  }, [artFor, artAttempt])
+  const artList = art?.status === 200 ? (art.body as { artifacts: Artifact[] }).artifacts : null
   const loadDiff = async () => {
     setLoadingDiff(true)
     setPatch(await readRef.current(true))
@@ -343,8 +367,11 @@ function GithubReferenceDialog({ number, read, merge, work, say, ask, pane, clos
   // The state chip: blue open, green merged, plain draft or closed.
   const [stateWord, stateTone] = !item ? ["", ""] : item.state === "MERGED" ? ["Merged", "border-success/40 text-success"]
     : item.draft ? ["Draft", "border-border text-muted-foreground"] : item.state === "OPEN" ? ["Open", "border-link/40 text-link"] : ["Closed", "border-border text-muted-foreground"]
+  // A P9 too old for this read has no such route: a linked machine's, or a phone's, answers a 404 with no word for it.
+  const tooOld = art?.body?.error === "daemon-outdated" || (art?.status === 404 && !art.body?.error)
   const tabs: [Tab, string, number?][] = pull
-    ? [["overview", "Overview"], ["diff", "Diff"], ["checks", "Checks", item.checks?.length], ["comments", "Comments", item.comments.length], ["commits", "Commits", item.commits?.length]]
+    ? [["overview", "Overview"], ["diff", "Diff"], ["checks", "Checks", item.checks?.length], ["comments", "Comments", item.comments.length], ["commits", "Commits", item.commits?.length],
+      ...(art && !tooOld && (!artList || artList.length || tab === "artifacts") ? [["artifacts", "Artifacts", artList?.length] as [Tab, string, number?]] : [])]
     : [["overview", "Overview"], ["comments", "Comments", item?.comments.length]]
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
@@ -435,6 +462,11 @@ function GithubReferenceDialog({ number, read, merge, work, say, ask, pane, clos
                 <span className="min-w-0 flex-1 truncate">{c.title}</span>
                 <span className="shrink-0 text-xs text-muted-foreground">{[c.author, day(c.at)].filter(Boolean).join(" · ")}</span>
               </li>)}</ul>)}
+            {tab === "artifacts" && (artList ? <Artifacts list={artList} head={item.head} url={item.url} number={artNumber} choose={setArtNumber} pictures={pictures} openLink={openLink} Markdown={Markdown} />
+              : <div className="flex flex-col items-start gap-2">
+                <p role="alert">{messages[art?.body?.error ?? ""] ?? "GitHub did not answer."}</p>
+                <Button type="button" variant="outline" size="sm" disabled={readingArt} onClick={() => setArtAttempt((n) => n + 1)}>{readingArt ? "Reading GitHub…" : "Retry"}</Button>
+              </div>)}
           </div>
         </>}
       </DialogContent>
@@ -470,6 +502,7 @@ export default function GithubReferences({ chat, project, store, say, ask, pane,
   if (number === 0) return <PullList read={() => call("githubPulls", { id: chat })} pick={(n) => show(n, true)} close={() => show(null)} />
   return number ? <GithubReferenceDialog key={number} number={number} close={() => show(null)} back={fromList ? () => show(0) : undefined}
     read={(diff) => call("githubReference", { id: chat, number, ...(diff && { diff: true }) })}
+    artifacts={(artifact, picture) => call("githubArtifacts", { id: chat, number, ...(artifact !== undefined && { artifact, picture }) })}
     merge={(merge) => call("githubReference", { id: chat, number, merge }).then(r => { if (r.status === 200) (store as { gitPr: () => void }).gitPr(); return r })}
     // Work on PR: the daemon makes a worktree on the PR's branch, then a new chat there in this chat's project.
     // Answers what went wrong, or null once the chat opened.

@@ -9,7 +9,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { daemonRequest } from '../../scripts/teh.mjs';
+import { daemonRequest } from '../server/daemon-client.mjs';
 import { failureWords, newer, triedBefore } from '../server/update.mjs';
 import { PIECE } from '../server/pieces.mjs';
 

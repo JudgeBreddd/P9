@@ -12,7 +12,7 @@ import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
-import { health, RESTART_UNIT, RESTART_GRACE } from '../../scripts/teh.mjs';
+import { health, forgetCredentials, RESTART_UNIT, RESTART_GRACE } from '../server/daemon-client.mjs';
 // The admin password's shape (row I2): one line, at most 1024 characters. Also remote-install.mjs's.
 export const PASSWORD = (value) => typeof value === 'string' && value.length > 0 && value.length <= 1024 && !/[\0\r\n]/.test(value);
 
@@ -57,6 +57,10 @@ const SSH_OPTIONS = ['-o', 'BatchMode=yes', ...TOFU, '-o', 'ConnectTimeout=10', 
 // stops ssh trying its default key files, so the ones that exist are listed first, in ssh's order: the person's keys still go first.
 let KEY = null;
 export const useKey = (file) => { KEY = file; };
+// The environment every ssh here starts with: this app's own. The daemon passes the allow-list its other programs get.
+let ENV = () => process.env;
+export const useEnv = (make) => { ENV = make; };
+export const sshEnv = () => ENV();
 const DEFAULT_KEYS = ['id_rsa', 'id_ecdsa', 'id_ecdsa_sk', 'id_ed25519', 'id_ed25519_sk', 'id_xmss', 'id_dsa'];
 const identity = () => KEY && existsSync(KEY)
   ? [...DEFAULT_KEYS.map(k => path.join(os.homedir(), '.ssh', k)).filter(existsSync), KEY].flatMap(f => ['-o', 'IdentityFile=' + f]) : [];
@@ -72,8 +76,10 @@ const changed = (err) => Object.assign(new Error('ssh-host-key-changed'), { know
 // (askable below), so a remote that refuses every key needs one from this computer (ssh-key-needed), and how to add one; an
 // unknown host key there is not that, so it stays server-unreachable.
 const KEYLESS = /Permission denied|No more authentication methods/;
+// ssh names what the remote would take: one that lists no kind of password login can't be opened with a password.
+const NO_PASSWORD = /Permission denied \((?![^)]*(?:password|keyboard-interactive))[^)]*\)/;
 export const sshFailure = (err, keysOnly = false) => CHANGED.test(err) ? changed(err)
-  : new Error(!LOGIN.test(err) ? 'server-unreachable' : !keysOnly ? 'ssh-login-needed' : KEYLESS.test(err) ? 'ssh-key-needed' : 'server-unreachable');
+  : Object.assign(new Error(!LOGIN.test(err) ? 'server-unreachable' : !keysOnly ? 'ssh-login-needed' : KEYLESS.test(err) ? 'ssh-key-needed' : 'server-unreachable'), { noPassword: NO_PASSWORD.test(err) });
 // With no control master the password goes through SSH_ASKPASS_REQUIRE=force, OpenSSH 8.4 and later. Windows 10's own ssh
 // (OpenSSH_for_Windows_7.7p1) is older and would read a hidden console instead, so there P9 stays keys only. `ssh -V` once
 // per ssh program; a version it cannot read counts as too old. A -V that fails or times out (an antivirus scan on first run)
@@ -82,7 +88,7 @@ export const asksForce = (version) => { const m = /OpenSSH\S*?_(\d+)\.(\d+)/.exe
 const versions = new Map();
 const askable = (ssh) => {
   if (!noMaster()) return Promise.resolve(true); // the control master's login has no such need
-  if (!versions.has(ssh)) versions.set(ssh, new Promise((resolve) => execFile(ssh, ['-V'], { timeout: 10000, windowsHide: true }, (error, out, err) => {
+  if (!versions.has(ssh)) versions.set(ssh, new Promise((resolve) => execFile(ssh, ['-V'], { timeout: 10000, windowsHide: true, env: ENV() }, (error, out, err) => {
     if (error) versions.delete(ssh);
     resolve(asksForce(String(err) + String(out)));
   })));
@@ -112,13 +118,16 @@ export const askpassCmd = (exec, script, sock) => { const p = (s) => '"' + Strin
 // here. At start, those older than an hour go: a login is killed after 5 minutes and removes its own, so another P9's
 // login in progress is never one of them (a tunnel's helper is used only at its login). Only this user's own folder is
 // swept; the control sockets beside them are left. A file that will not go (busy on Windows) is skipped.
+// A link job's folder, link-<pid>-<id>, holds the other machine's credentials: it goes once that process is gone, whatever its age.
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code !== 'ESRCH'; } };
 export async function sweepAsks(dir = CONTROL_DIR, now = Date.now()) {
   if (!WINDOWS) { const folder = await lstat(dir).catch(() => null); if (!folder?.isDirectory() || folder.uid !== process.getuid()) return []; }
-  const names = (await readdir(dir).catch(() => [])).filter((n) => /^ask-[0-9a-f]+(\.(cmd|js|sock|log))?$/.test(n)), gone = [];
+  const names = (await readdir(dir).catch(() => [])).filter((n) => /^(ask-[0-9a-f]+(\.(cmd|js|sock|log))?|link-\d+-[0-9a-f]+)$/.test(n)), gone = [];
   for (const name of names) {
     const file = path.join(dir, name), st = await lstat(file).catch(() => null);
-    if (!st || st.isDirectory() || now - st.mtimeMs <= 3600_000) continue;
-    try { await rm(file, { force: true }); gone.push(name); } catch (error) { console.error('p9: ' + name + ' was not removed:', error.code ?? error.message); }
+    const job = /^link-(\d+)-/.exec(name);
+    if (!st || (job ? !st.isDirectory() || alive(Number(job[1])) : st.isDirectory() || now - st.mtimeMs <= 3600_000)) continue;
+    try { await rm(file, { force: true, recursive: !!job }); gone.push(name); } catch (error) { console.error('p9: ' + name + ' was not removed:', error.code ?? error.message); }
   }
   return gone;
 }
@@ -165,8 +174,8 @@ export async function sshCall(run, ssh, host, argv, options = {}, callback) {
   const password = held.get(host);
   let given = false;
   const ask = password ? await askpass(() => given ? null : (given = true, password)).catch(() => null) : null;
-  options = { windowsHide: true, ...options };
-  const child = run(ssh, ask ? [...ASKING, ...argv] : argv, ask ? { ...options, env: { ...(options.env ?? process.env), ...ask.env } } : options, ...(callback ? [callback] : []));
+  options = { windowsHide: true, env: ENV(), ...options };
+  const child = run(ssh, ask ? [...ASKING, ...argv] : argv, ask ? { ...options, env: { ...options.env, ...ask.env } } : options, ...(callback ? [callback] : []));
   if (ask) child.once('close', () => ask.close().catch(() => {}));
   return child;
 }
@@ -197,6 +206,14 @@ export async function sshHosts(file = path.join(os.homedir(), '.ssh', 'config'))
   const hosts = text.split('\n').map(line => /^\s*Host\s+(.+)$/i.exec(line)?.[1].trim().split(/\s+/) ?? []).flat();
   return [...new Set(hosts.filter(h => HOST.test(h)))];
 }
+
+// Whom ssh would log in to for host, as its own questions name it (`ssh -G`: the person's config applied, nothing connected),
+// and whether another machine is on the way. An answer it cannot read counts as proxied, with a name no question has.
+export const sshTarget = (host, ssh = 'ssh') => new Promise((resolve) => execFile(ssh, ['-G', host], { timeout: 10000, windowsHide: true, env: ENV() }, (error, out) => {
+  const has = (key) => new RegExp('^' + key + ' (.+)$', 'm').exec(error ? '' : out)?.[1].trim(), via = (key) => (has(key) ?? 'none') !== 'none';
+  const user = has('user'), name = has('hostkeyalias') ?? has('hostname');
+  resolve(user && name ? { user, host: name, proxied: via('proxyjump') || via('proxycommand') } : { user: '', host: '', proxied: true });
+}));
 
 // Where a host's forward lives: the same path on every reconnect, so main's state folder stays valid across a drop.
 export const serverFolder = (host, runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir()) => path.join(runtime, 'p9-server', host);
@@ -260,13 +277,13 @@ export function remoteDeps(host, ssh = 'ssh', password = null) {
 
 // startServer(host): Start P9 there, for a remote that answered without a running P9 (never a terminal command, row I1).
 // Its user service if one is installed and P9 is not in background mode, else the background start script. Fixed argv, BatchMode.
-// -> 'ok' | 'none' (nothing to start there: Install P9 there) | 'failed'.
-export function startServer(host, ssh = 'ssh') {
+// -> 'ok' | 'none' (nothing to start there: Install P9 there) | 'failed' (signal aborted too).
+export function startServer(host, ssh = 'ssh', signal = undefined) {
   if (!HOST.test(host)) return Promise.resolve('failed');
   const command = 'b=' + RUN + '; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; '
     + 'if [ -e "$HOME/.config/systemd/user/p9-foundation.service" ] && [ ! -f "$b/background" ]; then systemctl --user start p9-foundation.service >/dev/null 2>&1; '
     + 'elif [ -f "$b/start" ]; then sh "$b/start" up >/dev/null 2>&1; else echo P9_START none; exit 0; fi && echo P9_START ok || echo P9_START failed';
-  return new Promise(resolve => sshCall(execFile, ssh, host, [...sshOptions(), host, command], { timeout: 60000 }, (error, out) =>
+  return new Promise(resolve => sshCall(execFile, ssh, host, [...sshOptions(), host, command], { timeout: 60000, signal }, (error, out) =>
     resolve(/^P9_START (ok|none)$/m.exec(out ?? '')?.[1] ?? 'failed')));
 }
 
@@ -301,6 +318,7 @@ export function restartServer(host, ssh = 'ssh') {
 // preview has no pv.sock: its forward stays unused (preview-ipc.mjs says server-old). pv.sock, not preview.sock: no name is
 // longer than editor.sock's, so a state folder near the Unix socket path limit still fits. tcp has no preview forward: a
 // loopback port would let any local process reach it for the whole connection (preview-ipc.mjs says so on Windows).
+// folder: where the forward's files go instead of the host's usual folder, so a second connection to it never takes the first one's.
 // onDrop runs when the tunnel ends without close() (lid closed, network gone, server restarted); the caller reconnects.
 // signal: aborted when P9 quits, so a forward still waiting for /health is ended too, never left running on its own.
 // tcp (Windows): ssh forwards a loopback port to each server socket (Windows OpenSSH has no local Unix socket forward)
@@ -310,10 +328,10 @@ export function restartServer(host, ssh = 'ssh') {
 // and found no P9 (or none answering yet), nor an abort: setUp starts or installs P9 there with the same password.
 const SSH_REFUSED = new Set(['ssh-login-needed', 'ssh-host-key-changed', 'ssh-key-needed', 'server-unreachable']);
 export const connectServer = (options) => connectOnce(options).catch((error) => { if (SSH_REFUSED.has(error.message)) forgetPassword(options.host); throw error; });
-async function connectOnce({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), editor = true, onDrop = () => {}, signal, tcp = WINDOWS }) {
+async function connectOnce({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), editor = true, onDrop = () => {}, signal, tcp = WINDOWS, folder = null }) {
   if (typeof host !== 'string' || !HOST.test(host)) throw new Error('server-host-refused');
   const { remoteSocket, remoteEditor, remotePreview, credentials, background, slim } = await readServer(host, ssh, signal);
-  const state = serverFolder(host, runtime), parent = path.dirname(state);
+  const state = folder ?? serverFolder(host, runtime), parent = path.dirname(state);
   await mkdir(state, { recursive: true, mode: 0o700 });
   await chmod(parent, 0o700); await chmod(state, 0o700);
   const socketPath = forwardPath(state, 'daemon', tcp && WINDOWS), editorSocket = forwardPath(state, 'editor', tcp && WINDOWS), previewSocket = forwardPath(state, 'pv', tcp && WINDOWS);
@@ -361,7 +379,7 @@ async function connectOnce({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIM
   const unrelay = () => { for (const relay of relays.splice(0)) relay.close(); };
   // The master keeps a forward it was handed until cancelled, and takes the same one again as already there: one a
   // tunnel before this left (a crash, an older P9) would hold the path with its socket file gone. Cancelled first, then.
-  const cancel = () => noMaster() || tcp ? null : new Promise(resolve => execFile(ssh, [...sshOptions(), '-O', 'cancel', ...forwards, host], { timeout: 10000, windowsHide: true }, () => resolve()));
+  const cancel = () => noMaster() || tcp ? null : new Promise(resolve => execFile(ssh, [...sshOptions(), '-O', 'cancel', ...forwards, host], { timeout: 10000, windowsHide: true, env: ENV() }, () => resolve()));
   await cancel();
   const child = await sshCall(spawn, ssh, host, [...sshOptions(), '-o', 'ExitOnForwardFailure=yes', '-o', 'StreamLocalBindUnlink=yes', '-o', 'StreamLocalBindMask=0177',
     ...forwards, host, 'exec cat >/dev/null'], { stdio: ['pipe', 'ignore', 'ignore'], signal });
@@ -369,9 +387,10 @@ async function connectOnce({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIM
   child.stdin.on('error', () => {});
   let closed = false, exited = false, ready = false;
   const ended = new AbortController();
-  const close = async () => { closed = true; if (!exited) child.kill(); unrelay(); await cancel(); await rm(state, { recursive: true, force: true }); };
+  const remove = () => { forgetCredentials(state); return rm(state, { recursive: true, force: true }); };
+  const close = async () => { closed = true; if (!exited) child.kill(); unrelay(); await cancel(); await remove(); };
   // Before ready, the loop below sees exited and closes (awaited); only a drop removes the folder here.
-  child.on('exit', () => { exited = true; ended.abort(); unrelay(); if (!closed && ready) { closed = true; rm(state, { recursive: true, force: true }).catch(() => {}); onDrop(); } });
+  child.on('exit', () => { exited = true; ended.abort(); unrelay(); if (!closed && ready) { closed = true; remove().catch(() => {}); onDrop(); } });
   // Ready when the server daemon answers /health through the forward; 15 s, the same wait the installer gives a fresh daemon
   // (a deadline: a check can take up to 10 s).
   for (const end = Date.now() + 15000; Date.now() < end;) {
