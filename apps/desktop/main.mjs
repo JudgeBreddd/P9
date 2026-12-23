@@ -33,7 +33,7 @@ import { readState, writeState, begin, timedOut, healthy, quit, rolledBack, star
 import { REPO, NEW_ISSUE } from '../server/anymouse.mjs';
 import { copyName } from '../server/file-kind.mjs';
 import { updatedFrom } from './whats-new.mjs';
-import { createPeerChat, isPeerActionAllowed } from './peer-chat.mjs';
+import { createPeerChat, isPeerRequestAllowed, sendChat } from './peer-chat.mjs';
 import { trusted, setTrust, unrestricted, chatFolder, openFolder } from './dev-folder.mjs';
 import { PET_NAME, addPet } from './pet-files.mjs';
 import { devErrorPage, inlineHashes, assets, fileOf } from './served-pages.mjs';
@@ -796,7 +796,7 @@ export async function createDesktop({ state, open } = {}) {
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
         || args.length > 2 || !Object.hasOwn(chatRoutes, action) || !NEXT_ACTIONS.includes(action) || action === 'newChatDefaults' && Object.keys(payload).some(k => k !== 'op' && k !== 'set') || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     const { op, peer, ...rest } = payload;
-    if (peer !== undefined && (!uuid(peer) || !isPeerActionAllowed(action))) return { status: 400, body: { error: 'request-refused' } };
+    if (!isPeerRequestAllowed(action, peer)) return { status: 400, body: { error: 'request-refused' } };
     const route = (op === undefined || uuid(op)) && chatRoutes[action](rest);
     if (!route) return { status: 400, body: { error: 'request-refused' } };
     // A Default save given up on (no answer in time) frees the page's queue, but may still reach the daemon after the next
@@ -808,17 +808,12 @@ export async function createDesktop({ state, open } = {}) {
     const where = serverHost ? { host: serverHost } : {};
     if (!state) return { status: 503, body: { error: 'daemon-unavailable', ...where } };
     const timeoutMs = action === 'prompt' ? AGENT_START_MS : ['startSprint', 'runSprintScript', 'gitAct'].includes(action) ? SPRINT_START_MS : ['gitStatus', 'gitPr'].includes(action) ? 60_000 : undefined;
-    if (peer) {
-      return peerChat.request(state, peer, route[0], route[1], route[2], op, timeoutMs);
-    }
     // window-10: Start sprint waits for the lead's agent (up to a minute) and then each chat under it, staggered. The daemon
     // goes on if this gives up first (its route takes no signal); a press meanwhile is refused as sprint-starting.
     // A git status read is several git calls, each up to 10 s: it waits as long as the page's own deadline (60 s), so a
     // slow one is answered once instead of timing out here and being asked again.
     try {
-      const res = await daemonRequest(state, route[0], route[1], route[2], op, timeoutMs);
-      if (action === 'machineLink' && rest.unlink && res?.status === 200) peerChat.clear(rest.unlink);
-      return res;
+      return await sendChat(peerChat, { state, action, peer, route, rest, op, timeoutMs }, () => daemonRequest(state, route[0], route[1], route[2], op, timeoutMs));
     } catch (error) { const reply = failedReply(error); return { ...reply, body: { ...reply.body, ...where } }; }
   });
   // Terminal dock (a real shell in the dock; threat model row 13): one of P9's own tmux sessions, the same

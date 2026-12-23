@@ -83,6 +83,9 @@ export function YourMachines() {
       } else if (r.status === 404) {
         setOutbound(null)
         setNote("Link request expired or was refused. Start a new request to try again.")
+      } else if (r.status === 409) {
+        setOutbound(null)
+        setNote(`${outbound.peerName} is already linked to this machine.`)
       }
     }
     const timer = setInterval(() => void check(), 2000)
@@ -135,7 +138,14 @@ export function YourMachines() {
     if (r?.status === 201 && r.body?.requestId && r.body?.code) {
       setOutbound({ requestId: r.body.requestId, code: r.body.code, peerName: r.body.peerName || clean, peerOrigin: clean })
     } else {
-      setNote(`Could not reach ${clean} (${r?.body?.error || "no answer"}). Make sure P9 remote access is on there.`)
+      const refused: Record<string, string> = {
+        "already-linked": `${clean} is already linked to this machine.`,
+        "self-link": `${clean} is this machine.`,
+        "too-many-pending": "Too many link requests are waiting. Approve or refuse them, or try again in 10 minutes.",
+        "rate-limited": `${clean} has had too many link requests. Try again in 5 minutes.`,
+        "invalid-origin": "Enter the other machine's https address (for example https://machine.tailnet.ts.net).",
+      }
+      setNote(refused[r?.body?.error] ?? `Could not reach ${clean} (${r?.body?.error || "no answer"}). Make sure P9 remote access is on there.`)
     }
   }
 
@@ -194,7 +204,7 @@ export function YourMachines() {
         <div data-slot="machine-link-requests" className="flex flex-col py-2">
           <p className="pb-1 text-xs font-medium">Waiting to link</p>
           {requests.map((req) => (
-            <Row key={req.id} title={req.name} note={(req.origin ? req.origin + " · " : "") + (req.state === "approved" ? `Approved · waiting for ${req.name} to finish, until ${at(req.expires)}` : `Code ${req.code} · asks until ${at(req.expires)}. Approve only if ${req.name} shows this code.`)}>
+            <Row key={req.id} title={req.name} note={(req.state === "approved" ? `Approved · waiting for ${req.name} to finish, until ${at(req.expires)}` : `Code ${req.code} · asks until ${at(req.expires)}. Approve only if ${req.name} shows this code.`) + (req.origin ? ` It says it is at ${req.origin}.` : "")}>
               {req.state === "pending" && <Button size="sm" aria-label={"Approve machine " + req.name} onClick={() => void answerRequest(req, true)}>Approve</Button>}
               <Button variant="outline" size="sm" aria-label={"Refuse machine " + req.name} onClick={() => void answerRequest(req, false)}>Refuse</Button>
             </Row>
@@ -204,7 +214,7 @@ export function YourMachines() {
       {isDesktop && outbound && (
         <div data-slot="machine-link-code" className="flex items-center justify-between gap-3 py-2 text-xs">
           <span>Approve code <strong className="font-mono text-sm">{outbound.code}</strong> on {outbound.peerName} (Settings → Remote Connect → Your machines).</span>
-          <Button variant="ghost" size="sm" onClick={() => setOutbound(null)}>Cancel</Button>
+          <Button variant="ghost" size="sm" onClick={() => { setNote(`Cancelled here. If ${outbound.peerName} still shows the request, refuse it there.`); setOutbound(null) }}>Cancel</Button>
         </div>
       )}
       {isDesktop && (

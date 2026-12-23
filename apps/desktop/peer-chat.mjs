@@ -9,6 +9,18 @@ const PEER_DENY = new Set([
 ]);
 
 export const isPeerActionAllowed = (action) => !PEER_DENY.has(action);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// The window's p9:chat names a linked machine with peer: a machine id, and never for a denied action.
+export const isPeerRequestAllowed = (action, peer) => peer === undefined || (typeof peer === 'string' && UUID.test(peer) && isPeerActionAllowed(action));
+
+// One p9:chat action after its route is built: to the linked machine when peer is set, else to this daemon through
+// local(); an unlink that worked forgets that machine's cached session.
+export async function sendChat(peerChat, { state, action, peer, route, rest, op, timeoutMs }, local) {
+  if (peer) return peerChat.request(state, peer, route[0], route[1], route[2], op, timeoutMs);
+  const res = await local();
+  if (action === 'machineLink' && rest.unlink && res?.status === 200) peerChat.clear(rest.unlink);
+  return res;
+}
 
 function parseSessionCookie(setCookieHeader) {
   const list = Array.isArray(setCookieHeader) ? setCookieHeader : setCookieHeader ? [setCookieHeader] : [];

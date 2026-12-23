@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { chromium } from '@playwright/test';
-import { createPeerChat, isPeerActionAllowed } from '../apps/desktop/peer-chat.mjs';
+import { createPeerChat, isPeerActionAllowed, isPeerRequestAllowed, sendChat } from '../apps/desktop/peer-chat.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { createMachineCatalog } from '../apps/web/src/next/machines.mjs';
 import { addLinkedPeers, createPhonePeerTransport, syncLinkedPeers } from '../apps/web/src/next/peer-auth.mjs';
@@ -318,10 +318,35 @@ test('/next Settings > Your machines: 6-digit link code, desktop approval, and D
     const idC = (await c.desk('/machine')).body.id;
     await page.locator(`[data-slot="machine-row"][data-machine="${idC}"]`).waitFor({ timeout: 15000 });
     assert.ok(await page.getByRole('button', { name: 'Unlink machine Garage Box' }).isVisible());
+    // Linking it again from here says so in words, not "could not reach".
+    await urlInput.fill(c.origin);
+    await page.getByRole('button', { name: 'Link machine', exact: true }).click();
+    await page.getByText(c.origin + ' is already linked to this machine.').waitFor({ timeout: 10000 });
 
     assert.deepEqual(errors, []);
   } finally {
     bridgeA.close();
     await page.close();
   }
+});
+
+test("the desktop window's p9:chat sends a peer action to that machine only, and an unlink forgets its session", async () => {
+  const peer = randomUUID();
+  assert.equal(isPeerRequestAllowed('machine', undefined), true);
+  assert.equal(isPeerRequestAllowed('machine', peer), true);
+  assert.equal(isPeerRequestAllowed('machine', 'not-an-id'), false);
+  assert.equal(isPeerRequestAllowed('machineLink', peer), false, 'linking is never done on another machine');
+  assert.equal(isPeerRequestAllowed('deviceApprove', peer), false);
+
+  const calls = [];
+  const peerChat = { request: async (...args) => { calls.push(['peer', ...args]); return { status: 200 }; }, clear: (id) => calls.push(['clear', id]) };
+  const local = (status) => async () => { calls.push(['local']); return { status }; };
+  await sendChat(peerChat, { state: 's', action: 'machine', peer, route: ['GET', '/machine'], rest: {}, op: undefined, timeoutMs: 5 }, local(200));
+  assert.deepEqual(calls, [['peer', 's', peer, 'GET', '/machine', undefined, undefined, 5]], 'peer actions never reach this daemon');
+  calls.length = 0;
+  await sendChat(peerChat, { state: 's', action: 'machineLink', route: ['POST', '/machines/links/x/unlink'], rest: { unlink: peer } }, local(500));
+  assert.deepEqual(calls, [['local']], 'a failed unlink keeps the session');
+  calls.length = 0;
+  await sendChat(peerChat, { state: 's', action: 'machineLink', route: ['POST', '/machines/links/x/unlink'], rest: { unlink: peer } }, local(200));
+  assert.deepEqual(calls, [['local'], ['clear', peer]]);
 });
