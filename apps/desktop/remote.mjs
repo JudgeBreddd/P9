@@ -207,6 +207,14 @@ export async function sshHosts(file = path.join(os.homedir(), '.ssh', 'config'))
   return [...new Set(hosts.filter(h => HOST.test(h)))];
 }
 
+// Whom ssh would log in to for host, as its own questions name it (`ssh -G`: the person's config applied, nothing connected),
+// and whether another machine is on the way. An answer it cannot read counts as proxied, with a name no question has.
+export const sshTarget = (host, ssh = 'ssh') => new Promise((resolve) => execFile(ssh, ['-G', host], { timeout: 10000, windowsHide: true, env: ENV() }, (error, out) => {
+  const has = (key) => new RegExp('^' + key + ' (.+)$', 'm').exec(error ? '' : out)?.[1].trim(), via = (key) => (has(key) ?? 'none') !== 'none';
+  const user = has('user'), name = has('hostkeyalias') ?? has('hostname');
+  resolve(user && name ? { user, host: name, proxied: via('proxyjump') || via('proxycommand') } : { user: '', host: '', proxied: true });
+}));
+
 // Where a host's forward lives: the same path on every reconnect, so main's state folder stays valid across a drop.
 export const serverFolder = (host, runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir()) => path.join(runtime, 'p9-server', host);
 

@@ -13,6 +13,12 @@ if (argv.includes('-O')) process.exit(0); // close()'s -O cancel: no control mas
 // "fail" plays a -V that fails (an antivirus scan holding ssh.exe). Not logged.
 if (argv[0] === '-V' && process.env.FAKE_SSH_VERSION === 'fail') process.exit(1);
 if (argv[0] === '-V') { process.stderr.write((process.env.FAKE_SSH_VERSION || 'OpenSSH_9.6p1') + ', OpenSSL 3.0.13 30 Jan 2024\n'); process.exit(0); }
+// -G: the settings ssh would use, one a line. A host with -via- in its name is reached through the jump host "jump".
+if (argv.includes('-G')) {
+  const to = argv.at(-1);
+  process.stdout.write('host ' + to + '\nuser tester\nhostname ' + to + '\n' + (to.includes('-via-') ? 'proxyjump jump\n' : ''));
+  process.exit(0);
+}
 appendFileSync(process.env.FAKE_SSH_LOG, JSON.stringify({ pid: process.pid, argv }) + '\n');
 const forwards = [];
 const opts = {};
@@ -49,6 +55,12 @@ if (host.startsWith('password')) {
   if (!(master && existsSync(master)) && !keyed()) {
     const refuse = () => { process.stderr.write(host + ': Permission denied (publickey,password).\n'); process.exit(255); };
     if (opts.batchmode !== 'no' || !process.env.SSH_ASKPASS) refuse();
+    // The jump host's own ssh asks first, with the same helper, when no key works there either.
+    if (host.includes('-via-asking')) {
+      const asked = spawnSync(process.env.SSH_ASKPASS, ["tester@jump's password: "], { encoding: 'utf8', timeout: 60000 });
+      appendFileSync(process.env.FAKE_SSH_LOG, JSON.stringify({ pid: process.pid, argv: [], jump: asked.stdout }) + '\n');
+      if (asked.status !== 0) { process.stderr.write('tester@jump: Permission denied (publickey,password).\n'); process.exit(255); }
+    }
     let ok = false;
     for (let n = 0; n < Number(opts.numberofpasswordprompts || 3) && !ok; n++) {
       const asked = spawnSync(process.env.SSH_ASKPASS, ['tester@' + host + "'s password: "], { encoding: 'utf8', timeout: 60000 });

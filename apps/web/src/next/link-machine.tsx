@@ -12,7 +12,7 @@ export type Tailnet = { suffix: string | null; machines?: Machine[]; error?: str
 export type Job = {
   phase: string; host: string; name?: string; error?: string; ago?: number; line?: string; turns?: number; where?: "here" | "there"; link?: string; command?: string
   need?: string[]; why?: string; tail?: string; server?: string; version?: string; by?: string; temporary?: boolean; knownHosts?: { file: string; line: number }
-  unlinked?: boolean; updating?: boolean
+  unlinked?: boolean; updating?: boolean; slim?: boolean; address?: string
 }
 type Start = { ssh: string; password?: string; update?: true }
 
@@ -27,7 +27,7 @@ export const hostOf = (job: Job) => job.host.replace(/^.*@/, "")
 export const nameOf = (job: Job) => job.name ?? hostOf(job).split(".")[0]
 
 // ssh itself could not do it, so the 6-digit code still can. A changed host key is not one: that stops the link.
-const NO_SSH = /^(ssh-(refused|key-needed|failed|missing)|server-.+|no-p9-there)$/
+const NO_SSH = /^(ssh-(refused|jump-password|key-needed|failed|missing)|server-.+|no-p9-there)$/
 export const codeCan = (job: Job) => job.phase === "failed" && NO_SSH.test(job.error ?? "")
 // Why it failed, in words with no full stop where the code's own line follows (codeCan).
 export const linkWhy = (job: Job) => {
@@ -35,6 +35,7 @@ export const linkWhy = (job: Job) => {
   const said: Record<string, string> = {
     "ssh-host-key-changed": keyChanged(hostOf(job), job.knownHosts), // the name ssh keeps the key under
     "ssh-refused": `${name} did not let P9 log in over SSH`,
+    "ssh-jump-password": `Another machine on the way to ${name} asked for a password, and P9 gives yours only to ${name}`,
     "ssh-missing": "The machine P9 runs on has no ssh program",
     "ssh-key-needed": `${name} takes only an ssh key, and this machine has none for it`,
     "server-unreachable": `${name} does not answer over SSH`,
@@ -45,6 +46,7 @@ export const linkWhy = (job: Job) => {
     "update-failed": `Updating P9 on ${name} stopped${job.why ? ` (${job.why})` : ""}. Update it there, then press Try again.`,
     "self-link": `${name} is this machine.`,
     "other-machine": `Another machine answered at ${name}'s address, so P9 did not link it.`,
+    "linked-elsewhere": `${name} says it is a machine you have linked already${job.address ? `, at ${job.address}` : ""}. If it is, unlink that one under Your machines, then press Try again.`,
     "peer-unreachable": `${name}'s private https address is on but does not answer yet. A new one can take a few minutes: press Try again then.`,
     "too-many-pending": `Too many link requests are waiting on ${name}. Approve or refuse them there, or try again in 10 minutes.`,
     "rate-limited": `${name} has had too many link requests. Try again in 5 minutes.`,
@@ -177,7 +179,7 @@ export function LinkProgress({ job, where, start, code, cancel, dismiss }: { job
   if (job.phase === "old") {
     return (
       <div data-slot="machine-link-old" role="status" className={card}>
-        <p>P9 on {name} is too old{job.version ? ` (v${job.version})` : ""}: update it {job.by === "hand" ? "there" : "first"}, then link.{job.by === "hand" ? "" : " The update waits for running turns there to finish."}</p>
+        <p>P9 on {name} is too old{job.version ? ` (v${job.version})` : ""}: update it {job.by === "hand" ? "there" : "first"}, then link.{job.by === "hand" ? "" : job.slim ? " It is on Temporary now. Update and link installs P9 there to run all the time (Always on)." : " The update waits for running turns there to finish."}</p>
         <div className="flex flex-wrap gap-2">{job.by === "hand" ? <Button size="sm" variant="outline" onClick={again}>Try again</Button> : <Button size="sm" onClick={() => start({ ssh: job.host, update: true })}>Update and link</Button>}{byCode}{close}</div>
       </div>
     )
