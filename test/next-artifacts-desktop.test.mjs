@@ -492,5 +492,17 @@ test('/next desktop: a visual that streams in draws once its block closes, in on
   assert.equal(h2, h1, `it settled: ${h1} then ${h2}`);
   assert.ok(h1 < 640, `short: ${h1}`);
   assert.equal(await full.getByRole('button', { name: 'Show all' }).count(), 0);
+  // A page that really grows in equal steps (a row per click) keeps growing: only an overshoot that answers the frame's own
+  // resize at once is the window-tall loop.
+  const rows = `<button id="add">Add</button><div id="list"></div><script>document.getElementById('add').onclick = () => document.getElementById('list').insertAdjacentHTML('beforeend', '<div style="height:30px">row</div>')</script>`;
+  await turn(`Here:\n\n${F}html artifact Rows\n${rows}\n${F}\n`, 'echo:Here');
+  const list = page.locator('[data-slot="visual"]').filter({ hasText: 'Rows' });
+  await list.frameLocator('iframe').locator('#add').waitFor({ timeout: 20000 });
+  await list.frameLocator('iframe').locator('#add').click(); // past the box's 64 px floor first
+  await page.waitForTimeout(1000);
+  const r0 = (await list.locator('iframe').boundingBox()).height;
+  for (let n = 0; n < 3; n++) { await list.frameLocator('iframe').locator('#add').click(); await page.waitForTimeout(700); }
+  const r3 = (await list.locator('iframe').boundingBox()).height;
+  assert.ok(Math.abs(r3 - r0 - 90) <= 4, `three 30 px rows: ${r0} then ${r3}`);
   assert.deepEqual(errors, []);
 });

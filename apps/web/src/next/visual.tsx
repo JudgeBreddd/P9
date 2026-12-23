@@ -18,18 +18,19 @@ export default function InlineVisual({ a, onFull }: { a: Artifact; onFull: () =>
   const [height, setHeight] = React.useState(0)
   const [all, setAll] = React.useState(false)
   const [error, setError] = React.useState("")
-  const grew = React.useRef(0)
   React.useEffect(() => {
     const el = box.current
     if (!el || a.closed === false) return // a block still being written: drawn once it closes (half a graph would fail)
     setError("")
     const page = location.protocol === "p9:" ? "p9://frame/" : "/frame/"
+    let grew = { over: 0, at: 0 } // per frame: a new one starts over
     const frame = mountVisual(el, a, { page, base: new URL("/frame/", location.href).href, onHeight: (h: number) => {
         // A page as tall as its window reports the frame's height plus its margins, so following it grows without end: the
-        // same overshoot twice running stops it. MAX bounds any other page that grows with its frame.
-        const over = Math.ceil(h) - frame.clientHeight
-        if (over > 0 && over === grew.current) return
-        grew.current = over
+        // same overshoot again, answering our own resize at once, stops it. A page that grows by the same step on a click
+        // answers later, so it still grows. MAX bounds any other page that grows with its frame.
+        const over = Math.ceil(h) - frame.clientHeight, now = performance.now()
+        if (over > 0 && over === grew.over && now - grew.at < 200) return
+        grew = { over, at: now }
         setHeight(Math.min(Math.ceil(h), MAX))
       },
       onState: (kind: string, text: string) => { if (kind === "error") setError(text || "It drew nothing.") } }) // a later "rendered" keeps it
