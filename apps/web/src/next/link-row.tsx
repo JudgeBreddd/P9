@@ -12,16 +12,16 @@ const ACROSS = 4
 // The chats this one is linked to, under the message box: the newest first. Wide: up to four names, each with its x, then
 // +N for the rest. Compact (a phone): the newest and how many more, as one button. +N and the compact button list the links,
 // each with its x. A name opens that chat; resting on it shows the side bar's hover card.
-export default function LinkRow({ links, compact, open, unlink }: {
+export default function LinkRow({ links, compact, onOpen, onUnlink }: {
   links: Linked[]
   compact: boolean
-  open: (id: string) => void
-  unlink: (chat: Linked) => void
+  onOpen: (id: string) => void
+  onUnlink: (chat: Linked) => void
 }) {
   const [listed, setListed] = React.useState(false)
   const name = (c: Linked, card = true) => {
     const button = (
-      <Button type="button" variant="ghost" size="xs" data-slot="link-name" onClick={() => { setListed(false); open(c.id) }}
+      <Button type="button" variant="ghost" size="xs" data-slot="link-name" onClick={() => { setListed(false); onOpen(c.id) }}
         className="h-6 min-w-0 shrink justify-start px-1 text-xs font-semibold" style={{ color: agentColour(c.agentId) }}>
         <span className="truncate">@{c.title}</span>
       </Button>
@@ -29,7 +29,7 @@ export default function LinkRow({ links, compact, open, unlink }: {
     return card ? <PeekCard peek={() => <ThreadPeek c={c} />} side="top" row={button} /> : button
   }
   const x = (c: Linked) => (
-    <Button type="button" variant="ghost" size="icon-xs" aria-label={`Unlink ${c.title}`} title="Unlink: the two chats can no longer read or message each other" onClick={() => unlink(c)}
+    <Button type="button" variant="ghost" size="icon-xs" aria-label={`Unlink ${c.title}`} title="Unlink: the two chats can no longer read or message each other" onClick={() => onUnlink(c)}
       className="size-5 shrink-0 text-muted-foreground hover:text-foreground max-md:size-8">
       <XIcon className="size-3" />
     </Button>

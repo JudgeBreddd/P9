@@ -3978,7 +3978,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 }
               />
               {linked.length > 0 && activeChat && <React.Suspense fallback={null}>
-                <LinkRow links={linked} compact={isPhone} open={handleSelectThread} unlink={(c) => {
+                <LinkRow links={linked} compact={isPhone} onOpen={handleSelectThread} onUnlink={(c) => {
                   patchDraft((d) => ({ ...d, names: d.names?.filter((n) => n.id !== c.id) })) // still in the box: words now, no link
                   void chatAct(activeChat, "unlink", c.id)
                 }} />
