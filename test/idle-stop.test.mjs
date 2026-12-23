@@ -157,14 +157,14 @@ test('archives in one turn share one idle-stop pass, and that pass stops only th
   assert.deepEqual(stopped.sort(), ['a', 'b', 'd']);
 });
 
-test('a chat an update kept is stopped by the set minutes like any other: not at its first idle point, never at Never', async () => {
+test('a chat used just now is not stopped at its first idle point nor at Never, and is stopped once older than the minutes', async () => {
   const { idleStop } = await import(path.join(root, 'apps/server/idle-stop.mjs'));
   const now = Date.now();
-  for (const [minutes, used, want] of [[61, now, []], [0, now, []], [0, 0, []], [61, 0, ['kept', 'fresh']]]) {
-    const chats = [{ id: 'kept' }, { id: 'fresh' }].map((c) => ({ ...c, provider: 'claude', used, state: 'idle', archived: false }));
+  for (const [minutes, used, want] of [[61, now, []], [0, now, []], [0, 0, []], [61, 0, ['a', 'b']]]) {
+    const chats = [{ id: 'a' }, { id: 'b' }].map((c) => ({ ...c, provider: 'claude', used, state: 'idle', archived: false }));
     const stopped = [];
     const chat = {
-      stopAfter: () => minutes, idleLive: () => chats.map((c) => c.id), list: () => chats, kept: (id) => id === 'kept',
+      stopAfter: () => minutes, idleLive: () => chats.map((c) => c.id), list: () => chats,
       isLive: () => true, info: () => ({ state: 'idle' }), stopIdle: (id) => { stopped.push(id); return true; },
     };
     const db = { prepare: () => ({ get: () => undefined, all: () => [] }) };
@@ -186,8 +186,8 @@ for (const [provider, agentFile, hold, release] of [['claude', 'fake-acp-agent.m
     }
     const first = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test', agentFile)],
       path: bin + path.delimiter + process.env.PATH, env: { INVOCATION_ID: 'test', XDG_RUNTIME_DIR: runtime } }));
-    let pass = null;
-    t.after(() => { if (pass) fs.rmSync(pass, { force: true }); }); // its holder stops once no daemon holds it
+    const passes = [];
+    t.after(() => { for (const pass of passes) fs.rmSync(pass, { force: true }); }); // each holder stops once no daemon holds it
     t.after(() => fs.rmSync(runtime, { recursive: true, force: true }));
     const count = async (instance, id, type) => (await events(instance, id)).filter((e) => e.type === type).length;
     const said = async (instance, id, text) => {
@@ -203,7 +203,8 @@ for (const [provider, agentFile, hold, release] of [['claude', 'fake-acp-agent.m
     await said(first, idle, 'hello echo');
     // The update's pass (update.mjs grant), then the old daemon goes down and leaves the agents to the next one.
     for (const folder of fs.readdirSync(path.join(runtime, 'p9-holders'))) {
-      pass = path.join(runtime, 'p9-holders', folder, 'pass.json');
+      const pass = path.join(runtime, 'p9-holders', folder, 'pass.json');
+      passes.push(pass);
       fs.writeFileSync(pass, JSON.stringify({ deadline: Date.now() + 120_000 }));
     }
     const before = Object.fromEntries(await Promise.all([task, idle].map(async (id) => [id, (await events(first, id)).length])));
