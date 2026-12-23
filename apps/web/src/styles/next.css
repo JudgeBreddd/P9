@@ -425,7 +425,7 @@ body.kbd .next-phone-nav { display: none; }
 
 /* Code blocks (components/ui/code-block.tsx, lib/highlighter.tsx): Shiki's css-variables theme, coloured as the old
    reply code colours were, each hue mixed into the look's own text colour so it keeps the look's contrast. */
-[data-slot="code-block"] {
+[data-slot="code-block"], [data-slot="pr-diff"] {
   --cb-key: color-mix(in oklch, var(--primary) 70%, var(--foreground));
   --cb-fn: color-mix(in oklch, var(--glow2, var(--primary)) 65%, var(--foreground));
   --cb-str: color-mix(in oklch, oklch(.78 .13 75) 60%, var(--foreground));

@@ -663,7 +663,7 @@ export function createGit({ link, writer = null }) {
   // { id, state, isDraft, mergeable, review, checks (the head's rollup), failing: [{ name, url }] (at most 20), headOid,
   // base, methods (the repository's allowed merge methods, squash first) }, or null when GitHub did not answer as expected.
   const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
-  const DETAIL = 'query($o:String!,$n:String!,$k:Int!){repository(owner:$o,name:$n){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed pullRequest(number:$k){id state isDraft mergeable reviewDecision headRefOid baseRefName commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion detailsUrl} ... on StatusContext{context state targetUrl}}}}}}}}}}';
+  const DETAIL = 'query($o:String!,$n:String!,$k:Int!){repository(owner:$o,name:$n){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed pullRequest(number:$k){id state isDraft mergeable reviewDecision headRefOid baseRefName commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt completedAt} ... on StatusContext{context state targetUrl}}}}}}}}}}';
   async function detail(r, allChecks = false) {
     const [o, n] = r.pr.repo.split('/');
     const x = await r.api(['graphql', '-f', 'query=' + DETAIL, '-f', `o=${o}`, '-f', `n=${n}`, '-F', `k=${r.pr.number}`]);
@@ -675,9 +675,12 @@ export function createGit({ link, writer = null }) {
       const url = (u) => typeof u === 'string' && /^https:\/\//.test(u) ? u : null;
       const failing = (roll?.contexts?.nodes ?? []).filter(c => FAILED.has(c?.conclusion ?? c?.state))
         .map(c => ({ name: String(c.name ?? c.context ?? '').slice(0, 200), url: url(c.detailsUrl ?? c.targetUrl) })).slice(0, 20);
+      // The PR view's Checks tab: each check's state, its log (https only) and how long it ran (whole seconds, once done).
+      const ran = (c) => { const t = Date.parse(c?.completedAt) - Date.parse(c?.startedAt); return t >= 0 ? Math.round(t / 1000) : null; };
       const checkList = (roll?.contexts?.nodes ?? []).slice(0, 100).map(c => ({
         name: String(c?.name ?? c?.context ?? '').slice(0, 200),
         state: word(c?.conclusion ?? c?.state ?? c?.status, /^[A-Z_]+$/) ?? 'PENDING',
+        url: url(c?.detailsUrl ?? c?.targetUrl), seconds: ran(c),
       }));
       const methods = [repo.squashMergeAllowed && 'squash', repo.mergeCommitAllowed && 'merge', repo.rebaseMergeAllowed && 'rebase'].filter(Boolean);
       return { id: p.id, state: p.state, isDraft: !!p.isDraft, mergeable: word(p.mergeable, /^[A-Z_]+$/), review: word(p.reviewDecision, /^[A-Z_]+$/),
@@ -708,6 +711,8 @@ export function createGit({ link, writer = null }) {
     } catch { return refuse(502, 'gh-error'); }
   }
 
+  // A GitHub time as it came (ISO 8601, UTC), or null.
+  const when = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v) ? v : null;
   const validNumber = (number) => /^[1-9][0-9]{0,9}$/.test(number) && Number(number) <= 2147483647;
   async function reference(id, number, diff) {
     if (!validNumber(number)) return refuse(400, 'bad-pr');
@@ -745,16 +750,23 @@ export function createGit({ link, writer = null }) {
           if (got.some((list) => !Array.isArray(list))) return null;
           const list = newestFirst ? got[0].slice(0, 30).reverse() : got.flat().slice(-30);
           return list.map(c => ({
-            id: c.id, body: String(c.body ?? '').slice(0, 12_000), author: String(c.user?.login ?? '').slice(0, 100),
+            id: c.id, body: String(c.body ?? '').slice(0, 12_000), author: String(c.user?.login ?? '').slice(0, 100), at: when(c.created_at),
             ...(typeof c.path === 'string' && { path: c.path.slice(0, 4096) }),
           }));
         } catch { return null; }
       };
       const isPull = kind === 'pull';
-      const [comments, inline, det] = await Promise.all([
+      // The PR view's header (branches, size, merged) and Commits tab (the first 100); either read failing leaves it out.
+      const json = (args) => api(args).then((r) => r.code === 0 ? JSON.parse(r.stdout) : null).catch(() => null);
+      const [comments, inline, det, info, commitList] = await Promise.all([
         commentsOf(issue, false), isPull ? commentsOf(pull, true) : [],
         isPull ? detail({ pr: { repo, number }, api }, true) : null,
+        isPull ? json([pull]) : null, isPull ? json([`${pull}/commits?per_page=100`]) : null,
       ]);
+      const count = (n) => Number.isInteger(n) && n >= 0 ? n : null;
+      const commits = Array.isArray(commitList) ? commitList.filter(c => /^[0-9a-f]{40,64}$/.test(c?.sha ?? '')).map(c => ({
+        sha: c.sha, title: String(c.commit?.message ?? '').split('\n')[0].slice(0, 300),
+        author: String(c.author?.login ?? c.commit?.author?.name ?? '').slice(0, 100), at: when(c.commit?.author?.date) })) : null;
       if (!current()) return refuse(409, 'github-link-changed');
       return { status: 200, body: {
         repo, number: Number(number), kind, url: `https://github.com/${repo}/${kind === 'pull' ? 'pull' : 'issues'}/${number}`,
@@ -762,6 +774,9 @@ export function createGit({ link, writer = null }) {
         body: String(value.body ?? '').slice(0, 60_000), draft: det?.isDraft ?? value.draft === true,
         canMerge: !!det?.methods.length && det.state === 'OPEN' && !det.isDraft, checks: det?.checkList ?? null, head: det?.headOid ?? null, base: det?.base ?? null,
         comments: [...(comments ?? []), ...(inline ?? [])], commentsIncomplete: comments === null || inline === null || pages > 1 || inline.length === 30,
+        author: String(value.user?.login ?? '').slice(0, 100), opened: when(value.created_at), updated: when(value.updated_at), closed: when(value.closed_at),
+        ...(isPull && { branch: typeof info?.head?.ref === 'string' ? info.head.ref.slice(0, 255) : null, mergedAt: when(info?.merged_at),
+          additions: count(info?.additions), deletions: count(info?.deletions), files: count(info?.changed_files), commits }),
       } };
     } catch { return refuse(502, 'gh-error'); }
   }
