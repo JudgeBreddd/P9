@@ -472,3 +472,37 @@ test('link requests count toward the rate limit, and a machine already linked ca
   assert.equal(again.status, 409);
   assert.equal(again.error, 'already-linked');
 });
+
+test('waiting for approval never trips the rate limit, a refusal ends the wait, and a second approved request cannot replace a live link', () => {
+  let clock = 1_700_000_000_000;
+  const db = new DatabaseSync(':memory:');
+  const self = { id: randomUUID(), name: 'Home Server' };
+  const links = createMachineLinks({ db, machine: { read: () => self }, remote: null, now: () => clock });
+  const secret = 'claim-secret';
+  const claimHash = createHash('sha256').update(secret).digest('hex');
+  const ask = (machineId) => links.receiveRequest({ machineId, name: 'Laptop', origin: null, claimHash });
+  const peer = randomUUID();
+
+  // The asking machine checks every 2 s while the owner walks to the other machine.
+  const a = ask(peer), b = ask(peer);
+  for (let i = 0; i < 30; i++) assert.equal(links.completeRequest(a.requestId, { claimSecret: secret }).error, 'approval-required');
+  assert.equal(ask(randomUUID()).status, 201, 'polling did not use up the limit');
+
+  // Wrong claims still count, but they cannot lock the owner's own completion out.
+  for (let i = 0; i < 12; i++) links.completeRequest(a.requestId, { claimSecret: 'guess' + i });
+  assert.equal(links.completeRequest(a.requestId, { claimSecret: 'guess' }).status, 429);
+  links.approveRequest(a.requestId);
+  assert.equal(links.completeRequest(a.requestId, { claimSecret: secret }).status, 200);
+  assert.ok(links.isLinkActive(peer));
+  clock += 5 * 60 * 1000 + 1;
+
+  // A request from the same machine that was waiting before the link went active cannot replace it.
+  assert.equal(links.approveRequest(b.requestId).status, 409);
+  db.prepare("UPDATE link_requests SET state = 'approved', approved = ? WHERE id = ?").run(clock, b.requestId);
+  assert.equal(links.completeRequest(b.requestId, { claimSecret: secret }).status, 409);
+
+  // A refused request tells the asker to stop instead of looking like it is still waiting.
+  const c = ask(randomUUID());
+  links.refuseRequest(c.requestId);
+  assert.equal(links.completeRequest(c.requestId, { claimSecret: secret }).status, 404);
+});

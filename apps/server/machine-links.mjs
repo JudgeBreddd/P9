@@ -210,15 +210,21 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
 
     // Public daemon-to-daemon (Origin header refused): requester claims an approved link using its claimSecret.
     completeRequest(id, body) {
-      if (limited()) return { status: 429, error: 'rate-limited' };
       expire();
-      const row = db.prepare("SELECT * FROM link_requests WHERE id = ? AND state = 'approved'").get(String(id));
-      if (!row) { fail(); return { status: 403, error: 'approval-required' }; }
+      const row = db.prepare('SELECT * FROM link_requests WHERE id = ?').get(String(id));
       const claimSecret = body?.claimSecret;
-      if (typeof claimSecret !== 'string' || !claimSecret || !equal(hash(claimSecret), row.claim_hash)) {
+      // Only a wrong or missing claim counts toward the limit: the asker checks every 2 s while it waits for approval,
+      // and a flood of guesses must not lock the real claim out.
+      if (!row || typeof claimSecret !== 'string' || !claimSecret || !equal(hash(claimSecret), row.claim_hash)) {
+        if (limited()) return { status: 429, error: 'rate-limited' };
         fail();
-        return { status: 403, error: 'invalid-claim' };
+        return { status: 403, error: row ? 'invalid-claim' : 'approval-required' };
       }
+      if (row.state === 'pending') return { status: 403, error: 'approval-required' };
+      // Refused, expired or used: tell the asker to stop waiting.
+      if (row.state !== 'approved') return { status: 404, error: 'unknown-request' };
+      // A request that was waiting before this machine's link went active must not replace the link's tokens and origin.
+      if (isLinkActive(row.machine_id)) return { status: 409, error: 'already-linked' };
       let outboundToken = null;
       if (row.origin) {
         if (typeof body?.tokenForPeer !== 'string' || body.tokenForPeer.length < 32 || body.tokenForPeer.length > 256) {
@@ -352,6 +358,8 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
     // Desktop (Unix socket): approve or refuse an inbound link request.
     approveRequest(id) {
       expire();
+      const asked = db.prepare("SELECT machine_id FROM link_requests WHERE id = ? AND state = 'pending'").get(String(id));
+      if (asked && isLinkActive(asked.machine_id)) return { status: 409, error: 'already-linked' };
       const updated = db.prepare("UPDATE link_requests SET state = 'approved', approved = ? WHERE id = ? AND state = 'pending'").run(now(), id).changes;
       return updated ? { status: 200, result: 'approved' } : { status: 404, error: 'unknown-request' };
     },
