@@ -122,7 +122,7 @@ function ThreadCard({
         <span className="inline-flex shrink-0 items-center gap-1.5">
           {thread.machineIcon && <span data-slot="thread-machine" className="inline-flex shrink-0 text-muted-foreground/80 [&_svg]:size-3">{thread.machineIcon}</span>}
           {!!thread.asks && (
-            <span data-slot="thread-asks" className="rounded-full border border-ring/50 px-1.5 py-0.5 font-medium text-ring tabular-nums">
+            <span data-slot="thread-asks" className="rounded-full border border-(--status-amber)/50 px-1.5 py-0.5 font-medium text-(--status-amber) tabular-nums">
               {thread.asks === 1 ? "1 Ask" : `${thread.asks} Asks`}
             </span>
           )}
@@ -142,7 +142,7 @@ function ThreadCard({
             <WorkingFor since={thread.since} fixed={thread.elapsed} />
           </span>
         ) : thread.state === "needs-review" ? (
-          <span data-slot="thread-needs" className="shrink-0 text-[11px] font-medium text-ring">Needs you</span>
+          <span data-slot="thread-needs" className="shrink-0 text-[11px] font-medium text-(--status-amber)">Needs you</span>
         ) : (
           <span className="inline-flex shrink-0 items-center gap-1">
             {thread.pr && (

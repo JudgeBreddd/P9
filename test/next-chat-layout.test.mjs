@@ -34,7 +34,7 @@ async function startStaticDist(t) {
   return server.address().port;
 }
 
-test('/next v4 chat layout: floating overlay clearance, model menu, project switcher, state groups, red stop, and 390px bounds', { timeout: 60000 }, async (t) => {
+test('/next v4 chat layout: floating overlay clearance, model menu, project switcher, state groups, round stop, and 390px bounds', { timeout: 60000 }, async (t) => {
   const port = await startStaticDist(t);
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -125,33 +125,23 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   await page.keyboard.press('Escape');
   await page.waitForTimeout(150);
 
-  // 6. Composer while running: send becomes a round red stop button
+  // 6. Composer while running: send becomes a round Stop, grey at rest (next-colour-touches covers its red).
   await cards.filter({ hasText: 'Working' }).first().click();
   await page.waitForTimeout(150);
-  // The button is the Send button restyled in place, so its fill fades in (transition-colors): wait until Stop exists and
-  // its fill is exactly the --destructive red (resolved through a probe beside it), and fail if it never gets there.
-  const red = () => {
-    const btn = document.querySelector('[data-slot="composer"] button[aria-label="Stop"]');
-    if (!btn) return false;
-    const probe = document.createElement('i');
-    probe.style.backgroundColor = 'var(--destructive)';
-    btn.parentElement.appendChild(probe);
-    const want = getComputedStyle(probe).backgroundColor;
-    probe.remove();
-    return want !== 'rgba(0, 0, 0, 0)' && getComputedStyle(btn).backgroundColor === want; // a missing token is no red
-  };
-  await page.waitForFunction(red, null, { timeout: 2000 }).catch(async () => {
-    const got = await page.evaluate(() => { const b = document.querySelector('[data-slot="composer"] button[aria-label="Stop"]'); return b ? getComputedStyle(b).backgroundColor : 'no Stop button'; });
-    assert.fail(`Stop button must have the red --destructive fill, got ${got}`);
-  });
   const stopBtnInfo = await page.evaluate(() => {
     const btn = document.querySelector('[data-slot="composer"] button[aria-label="Stop"]');
     if (!btn) return null;
+    const probe = document.createElement('i');
+    probe.style.backgroundColor = 'var(--destructive)';
+    btn.parentElement.appendChild(probe);
+    const red = getComputedStyle(probe).backgroundColor;
+    probe.remove();
     const cs = getComputedStyle(btn);
-    return { radius: parseFloat(cs.borderRadius), bg: cs.backgroundColor };
+    return { radius: parseFloat(cs.borderRadius), bg: cs.backgroundColor, red };
   });
   assert.ok(stopBtnInfo, 'running chat must show Stop button in composer');
   assert.ok(stopBtnInfo.radius >= 16, `Stop button must be round (radius=${stopBtnInfo.radius})`);
+  assert.notEqual(stopBtnInfo.bg, stopBtnInfo.red, 'Stop is not red at rest');
 
   // Switch back to Coordinator thread
   await page.locator('[data-slot="sidebar-chats"] [data-slot="sidebar-thread-card"]', { hasText: 'P9 0.1.9 Coordinator' }).click();
@@ -250,6 +240,13 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   await tasksRow.locator('[data-slot="collapsible-trigger"]').click();
   await page.waitForTimeout(200);
   assert.equal(await page.locator('[data-slot="workspace-task-row"]:visible').count(), 2, 'accordion lists both running tasks');
+  // A task's Stop is grey until pointed at. Only the preview has one: no live agent takes a stop for one task.
+  const taskStop = page.locator('button[aria-label="Stop Index workspace search"]');
+  const redNow = () => taskStop.evaluate((el) => { const i = el.appendChild(document.createElement('i')); i.style.color = 'var(--destructive)'; const same = getComputedStyle(i).color === getComputedStyle(el).color; i.remove(); return same; });
+  assert.equal(await redNow(), false, 'a task\'s Stop is not red at rest');
+  await taskStop.hover();
+  for (let i = 0; i < 40 && !await redNow(); i++) await page.waitForTimeout(50);
+  assert.equal(await redNow(), true, 'and red under the pointer');
   await page.click('button[aria-label="Stop Index workspace search"]');
   await page.waitForTimeout(100);
   assert.equal(await tasksRow.count(), 0, 'one running task drops the accordion');

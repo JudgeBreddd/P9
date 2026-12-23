@@ -2295,13 +2295,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {/* One action on hover or focus (Part 4): go to the Ask while it waits on you, else Stop while it works, else Archive. */}
         {(t.state === "needs-review" || !!t.asks) ? (
           <Button variant="ghost" size="icon-xs" data-slot="thread-go-ask" aria-label={`Go to the Ask in ${t.title}`} title="Go to the Ask" onClick={() => goRow(t)}
-            className="absolute top-1 right-8 bg-card text-ring opacity-0 focus-visible:opacity-100 group-hover/thread:opacity-100 [@media(hover:none)]:hidden">
+            className="absolute top-1 right-8 bg-card text-(--status-amber) opacity-0 hover:text-(--status-amber) focus-visible:opacity-100 group-hover/thread:opacity-100 [@media(hover:none)]:hidden">
             <HandIcon className="size-3" />
           </Button>
         ) : t.canStop ? (
           <Button variant="ghost" size="icon-xs" data-slot="thread-stop" aria-label={`Stop ${t.title}`} title={`Stop ${usageNames[t.agent as keyof typeof usageNames] ?? t.agent} in this chat`}
             onClick={() => store.toggleThreadState(t.id)}
-            className="absolute top-1 right-8 bg-card text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/thread:opacity-100 [@media(hover:none)]:hidden">
+            className="absolute top-1 right-8 bg-card text-muted-foreground opacity-0 hover:text-destructive focus-visible:text-destructive focus-visible:opacity-100 group-hover/thread:opacity-100 [@media(hover:none)]:hidden">
             <SquareIcon className="size-3" />
           </Button>
         ) : t.state !== "running" && !t.archived && (
@@ -3234,7 +3234,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               </div>
               {/* A phone's narrow header keeps its room for the title: Idle is said only on a wider screen. A moved chat says where instead (away-label). */}
               {isLive && activeChat && !activeChat.loading && !awayLine && (isDesktop || activeChat.state !== "idle") && (
-                <span data-slot="chat-state" data-state={activeChat.state} className={cn("shrink-0 text-xs", activeChat.state === "needs-review" ? "text-ring" : "text-muted-foreground")}>
+                <span data-slot="chat-state" data-state={activeChat.state} className={cn("shrink-0 text-xs", activeChat.state === "needs-review" ? "text-(--status-amber)" : activeChat.state === "running" ? "text-ring" : "text-muted-foreground")}>
                   {activeChat.state === "needs-review" ? "Waiting on you" : activeChat.state === "running" ? "Running" : activeChat.state === "stopped" ? "Stopped" : "Idle"}
                 </span>
               )}
@@ -3760,7 +3760,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 const steps = ms.slice(from + 1).findLast((m) => m.role === "steps")?.steps
                 const last = steps?.findLast((s) => s.status === "running") ?? steps?.at(-1)
                 return last ? (
-                  <div data-slot="now-step" data-running={last.status === "running" || undefined} role="status" className="truncate px-1 text-xs text-muted-foreground">
+                  <div data-slot="now-step" data-running={last.status === "running" || undefined} role="status" className="truncate px-1 text-xs text-ring">
                     {last.status === "running" && <Loader2Icon className="mr-1.5 inline size-3 animate-spin align-[-2px] text-ring" aria-hidden="true" />}{last.label}
                   </div>
                 ) : null
@@ -4123,8 +4123,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           if (!waiting && !working) return null
           const text = waiting ? (waiting > 1 ? `${waiting} agents wait on you` : "An agent waits on you") : working > 1 ? `${working} agents working…` : "Working…"
           return (
-            <span data-slot="agent-ind" data-state={waiting ? "waiting" : "working"} role="status" title={text} className="inline-flex shrink-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
-              {waiting ? <span className="size-2 rounded-full bg-ring" aria-hidden="true" /> : <Loader2Icon className="size-3.5 animate-spin text-ring" aria-hidden="true" />}
+            <span data-slot="agent-ind" data-state={waiting ? "waiting" : "working"} role="status" title={text} className={cn("inline-flex shrink-0 items-center gap-1.5 px-1 text-xs", waiting ? "text-muted-foreground" : "text-ring")}>
+              {waiting ? <span className="size-2 rounded-full bg-(--status-amber)" aria-hidden="true" /> : <Loader2Icon className="size-3.5 animate-spin text-ring" aria-hidden="true" />}
               <span className="max-lg:sr-only">{text}</span>
             </span>
           )
@@ -4201,7 +4201,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                       aria-label={`${c.title} · ${stripLabel(c)}`} aria-current={c.id === activeChat?.id || undefined} onClick={() => handleSelectThread(c.id)}
                       className={cn("relative text-muted-foreground aria-[current]:bg-accent aria-[current]:text-foreground", c.state === "running" && "text-ring")}>
                       <BotIcon className={cn(c.state === "running" && "animate-pulse")} />
-                      {c.state === "needs-review" ? <HandIcon className="absolute -right-0.5 -bottom-0.5 size-3 text-ring" aria-hidden="true" />
+                      {c.state === "needs-review" ? <HandIcon className="absolute -right-0.5 -bottom-0.5 size-3 text-(--status-amber)" aria-hidden="true" />
                         : c.state === "running" ? null : c.unseen === "failed" ? <XIcon className="absolute -right-0.5 -bottom-0.5 size-3 text-destructive" aria-hidden="true" />
                         : c.unseen === "done" ? <span className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-ring" aria-hidden="true" /> : null}
                     </Button>

@@ -228,7 +228,7 @@
       "source": "_engine/registry/ui/macro-card.tsx",
       "target": "src/components/ui/macro-card.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "1217a457717694aece996130671f8fc2e9fcc0deefd867d191d10a6086e3ff4b",
+      "sha256": "22b10c9f2b5b5fe911e2edc53edbcab598542e91b94bb6e3ff30afd3d2328276",
       "origin": "p9/composed/macro-card"
     },
     {
@@ -244,7 +244,7 @@
       "source": "_engine/registry/ui/sidebar-nav.tsx",
       "target": "src/components/ui/sidebar-nav.tsx",
       "commit": "aadae429d884d898f27d9549e704ba14a0ea55d9",
-      "sha256": "44705af3af1230b8d1c86b399b7589308ee20af9e78a4cc41fc6770ee0c94305",
+      "sha256": "2b7bb1bde005a5979792d8be6950370778ed7a0d937ed780f18887ba01797933",
       "origin": "p9/composed/sidebar-nav"
     },
     {
@@ -348,7 +348,7 @@
       "source": "_engine/registry/ui/workspace-panel.tsx",
       "target": "src/components/ui/workspace-panel.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "be498ac653c05b90b66c03f355bca9532ab3de214b304295b9bf46119ed7d804",
+      "sha256": "88bb0adeb4cee4de047df8c2c5361ead99d6ff22df133622c6dc97fd49aa3b82",
       "origin": "p9/composed/workspace-panel"
     },
     {
