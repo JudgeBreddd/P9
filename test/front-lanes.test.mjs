@@ -5,7 +5,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { start, call, agent, connect, rows, until, events } from './delegate-helpers.mjs';
+import { chromium } from '@playwright/test';
+import { remoteDaemon, passkeyDevice, enrollDevice } from './helpers.mjs';
+import { sticksOut } from './next-live-shared.mjs';
+import { start, call, agent, connect, rows, until, events, fake } from './delegate-helpers.mjs';
 import { PROVIDER_RULE } from '../apps/server/agents.mjs';
 
 const said = (instance, chat, words, after) => until(instance, (e) => e.conversation === chat && e.data?.content?.text?.includes(words), after);
@@ -97,26 +100,140 @@ test('Capcom lanes: a plain parent still gets today\'s note when its worker ends
   console.log('PASS Capcom lanes: plain parent got "' + note.hit.data.text + '" as a note');
 });
 
-test('Capcom lanes: the back lane\'s turns are collapsed rows on Capcom\'s chat; one opens to what the lane did', { timeout: 240000 }, async (t) => {
+// The back lane's line (lane-line.tsx): its button, and where it and the newest reply are drawn.
+const laneLine = (page, label) => page.locator('[data-slot="lane-line"]').getByRole('button', { name: label, exact: true });
+const top = async (locator) => (await locator.boundingBox()).y;
+const frames = (page) => page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+const shotOf = (page) => async (name) => { await page.waitForTimeout(300); const png = await page.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
+// Ordinary talk first, so the screenshots are of a chat and not of the helper's setup turn.
+const PLAN = 'Plan for today:\n\n' + Array.from({ length: 9 }, (_, i) => `- step ${i + 1} of the plan`).join('\n');
+// One more worker ends, so the back lane takes one more turn.
+const worker = async (instance, p, title) => {
+  const after = (await call(instance, '/chat/events?after=0')).body.cursor;
+  assert.ok((await p.tool('open_chat', { text: 'hello', title })).chat);
+  await laneRow(instance, p.conversation, after);
+};
+const turn = async (instance, chat, text) => {
+  const after = (await call(instance, '/chat/events?after=0')).body.cursor;
+  await call(instance, `/chat/${chat}/prompt`, 'POST', { text });
+  await until(instance, (e) => e.conversation === chat && e.type === 'turn-end', after);
+};
+
+test('Capcom lanes: the back lane\'s turns are one line above the newest reply; it opens to them, moves with a new reply and never moves what is read', { timeout: 240000 }, async (t) => {
   const { setupNext } = await import('./composer-setup.mjs');
   const { page, instance, errors } = await setupNext(t, 'lanes');
-  const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ type: 'png' })).toString('base64')); };
+  const shot = shotOf(page);
   const p = await agent(t, instance, { front: true, title: 'Capcom' });
-  for (const title of ['W1', 'W2']) {
-    const after = (await call(instance, '/chat/events?after=0')).body.cursor;
-    assert.ok((await p.tool('open_chat', { text: 'hello', title })).chat);
-    await laneRow(instance, p.conversation, after);
-  }
+  await turn(instance, p.conversation, PLAN);
+  await turn(instance, p.conversation, 'how are the workers');
+  for (const title of ['W1', 'W2']) await worker(instance, p, title);
   await page.getByText('Capcom', { exact: true }).first().click();
-  const row = page.getByText(/^Back lane · W1 ended its turn/).first();
-  await row.waitFor({ timeout: 20000 });
-  await page.getByText(/^Back lane · W2 ended its turn/).first().waitFor({ timeout: 20000 });
-  await shot('lanes-collapsed');
-  await row.click();
+  const reply = (text) => page.locator('[data-msg]').filter({ hasText: 'echo:' + text }).first();
+  await reply('how are the workers').waitFor({ timeout: 20000 });
+  const line = laneLine(page, 'Back lane · 2 events');
+  await line.waitFor({ timeout: 20000 });
+  assert.equal(await page.locator('[data-slot="lane-line"]').count(), 1);
+  assert.ok(await top(line) < await top(reply('how are the workers')), 'the line is above the newest reply');
+  const w1 = page.getByText(/^W1 ended its turn/), w2 = page.getByText(/^W2 ended its turn/);
+  assert.equal(await w1.count() + await w2.count(), 0, 'closed: no event is drawn');
+  await shot('lanes-closed');
+
+  await line.focus();
+  await page.keyboard.press('Enter');
+  await w1.waitFor(); await w2.waitFor();
+  assert.equal(await line.getAttribute('aria-expanded'), 'true');
+  await page.keyboard.press('Space');
+  await w1.waitFor({ state: 'detached' });
+  const before = await top(line);
+  await line.click();
+  await w1.waitFor();
+  await frames(page);
+  assert.ok(Math.abs(await top(line) - before) < 2, 'opening it does not move it');
+  await w1.click();
   await page.getByText(/echo:\[p9\] W1 ended its turn: goal sent/).first().waitFor({ timeout: 10000 });
   await shot('lanes-opened');
+  await w1.click();
+  // /next has dark looks only, so the second look is a second colour theme.
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'olympus'; });
+  await shot('lanes-opened-olympus');
+  await line.click();
+  await shot('lanes-closed-olympus');
+  await line.click();
+  await page.evaluate(() => { delete document.documentElement.dataset.theme; });
+
+  // A new reply: the line moves down to it, still open, and the keyboard stays on it.
+  await line.focus();
+  await turn(instance, p.conversation, 'and now');
+  await reply('and now').waitFor({ timeout: 20000 });
+  await frames(page);
+  assert.ok(await top(reply('how are the workers')) < await top(line), 'below the older reply');
+  assert.ok(await top(line) < await top(reply('and now')), 'above the newest reply');
+  assert.equal(await line.getAttribute('aria-expanded'), 'true', 'it stays open as it moves');
+  assert.equal(await line.evaluate((n) => n === document.activeElement), true, 'focus stays on it');
+
+  // Reading down a long newest reply, the open line above the view: an event joins the line and a reply moves it away,
+  // with the browser's own scroll anchoring off (a phone's may have none) and then on.
+  const scroller = page.locator('[data-slot="thread-scroll"]');
+  let count = 2;
+  for (const [anchor, title] of [['none', 'W3'], ['auto', 'W4']]) {
+    const word = 'part ' + title;
+    await turn(instance, p.conversation, Array.from({ length: 60 }, (_, i) => `${word} line ${i}`).join('\n\n'));
+    const read = page.locator('[data-msg] p').filter({ hasText: new RegExp(`^${word} line 30$`) }).last();
+    await read.waitFor({ state: 'attached', timeout: 20000 });
+    await scroller.evaluate((el, a) => { el.style.overflowAnchor = a; }, anchor);
+    await read.evaluate((n) => n.scrollIntoView({ block: 'start' }));
+    await frames(page);
+    const held = await top(read);
+    await worker(instance, p, title);
+    await laneLine(page, `Back lane · ${++count} events`).waitFor({ state: 'attached', timeout: 20000 });
+    await frames(page);
+    assert.ok(Math.abs(await top(read) - held) < 2, `an event moved the text read (anchoring ${anchor}): ${held} to ${await top(read)}`);
+    await turn(instance, p.conversation, 'short ' + title);
+    await reply('short ' + title).waitFor({ state: 'attached', timeout: 20000 });
+    await frames(page);
+    assert.ok(Math.abs(await top(read) - held) < 2, `a reply moved the text read (anchoring ${anchor}): ${held} to ${await top(read)}`);
+  }
+
+  await page.getByRole('button', { name: 'Hide steps' }).click();
+  await page.locator('[data-slot="lane-line"]').waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
-  console.log('PASS Capcom lanes rows: two collapsed back-lane rows on Capcom; W1\'s opened to the lane\'s reply');
+  console.log('PASS Capcom lane line: one line above the newest reply, opened by keys and click, moved with a reply, the text read stayed put');
+});
+
+test('Capcom lanes: on a phone the line\'s label is a full-size touch target and the opened events fit the width', { timeout: 240000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup: async () => ({ args: ['--acp-override', fake] }) });
+  await call(server, '/delegation', 'POST', { start: 'agent' });
+  const p = await agent(t, server, { front: true, title: 'Capcom' });
+  await turn(server, p.conversation, PLAN);
+  await turn(server, p.conversation, 'how are the workers');
+  for (const title of ['W1', 'W2']) await worker(server, p, title);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'lane-line');
+  const session = await enrollDevice(server, device);
+  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  // No network in the dev space, so Chromium reports navigator.onLine false: the page is told it is online.
+  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { page } = device, errors = [], shot = shotOf(page);
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/#chat=' + p.conversation);
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  const line = laneLine(page, 'Back lane · 2 events');
+  await line.waitFor({ timeout: 30000 });
+  assert.ok((await line.boundingBox()).height >= 44, 'a full-size touch target');
+  await shot('lanes-phone-closed');
+  await line.click();
+  await page.getByText(/^W2 ended its turn/).waitFor();
+  assert.deepEqual(await sticksOut(page, '[data-slot="lane-line"]'), []);
+  await shot('lanes-phone-opened');
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'olympus'; });
+  await shot('lanes-phone-opened-olympus');
+  await line.click();
+  await shot('lanes-phone-closed-olympus');
+  assert.deepEqual(errors, []);
+  console.log('PASS Capcom lane line on a phone: a ' + Math.round((await line.boundingBox()).height) + ' px target, events inside the width');
 });
 
 test('Capcom lanes: Capcom stopped, its lane still sends workers their next step; no late second lane turn; a worker cannot ask_chat its Capcom; Capcom\'s delete takes its lane', { timeout: 180000 }, async (t) => {

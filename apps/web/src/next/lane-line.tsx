@@ -1,0 +1,63 @@
+import * as React from "react"
+import { ChevronRight } from "lucide-react"
+
+import { cn } from "@/lib/utils"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { StepList, type Step } from "@/components/ui/tool-steps"
+
+/**
+ * The back lane's turns as one line across the chat, its label in a break at the middle so it never reads as a group of
+ * steps. Opened, the newest turns, oldest first. The whole line is the button.
+ */
+export function LaneLine({ events, dropped, phone, onToggle }: { events: Step[]; dropped?: boolean; phone?: boolean; onToggle: () => void }) {
+  const [open, setOpen] = React.useState(false)
+  return (
+    <Collapsible data-slot="lane-line" open={open} onOpenChange={(next) => { setOpen(next); onToggle() }} className="flex flex-col gap-1.5">
+      {/* The look of shadcn's marker, separator variant: a rule on each side, drawn by the button itself. */}
+      <CollapsibleTrigger className={cn("group/lane flex w-full items-center gap-2 rounded-sm font-mono text-xs text-muted-foreground outline-none transition-colors before:mr-1 before:h-px before:min-w-4 before:flex-1 before:bg-border after:ml-1 after:h-px after:min-w-4 after:flex-1 after:bg-border hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50", phone && "min-h-11")}>
+        <span className="flex items-center gap-1 whitespace-nowrap">
+          {`Back lane · ${dropped ? "last " : ""}${events.length} ${events.length === 1 ? "event" : "events"}`}
+          <ChevronRight className="size-3.5 transition-transform group-data-[panel-open]/lane:rotate-90" />
+        </span>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <StepList steps={events} />
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+type Place = { at?: Element; top: number; focus: HTMLElement | null }
+
+/**
+ * Holds the reader's place when the back lane's line moves or changes above what they read (a phone's browser may not
+ * anchor the scroll itself), and keeps the keyboard on the line when the move takes it off. A class: only
+ * getSnapshotBeforeUpdate sees the thread before React moves it. line: the line's message; next: the one after it.
+ */
+export class KeepPlace extends React.Component<{ line: unknown; next?: string; scroller: () => HTMLElement | null; follows: () => boolean; kept: (el: HTMLElement) => void }> {
+  getSnapshotBeforeUpdate(was: Readonly<KeepPlace["props"]>): Place | null {
+    if (was.line === this.props.line && was.next === this.props.next) return null
+    const el = this.props.scroller(), rows = el?.querySelector('[data-slot="thread-messages"]') // display: contents, its rows are what is drawn
+    if (!el || !rows) return null
+    const line = rows.querySelector(':scope > [data-slot="lane-line"]')
+    const focus = line?.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null
+    if (this.props.follows()) return { top: 0, focus }
+    // The first thing in view that stays itself: a row of the thread, or one inside the open line.
+    const view = el.getBoundingClientRect().top
+    const at = [...rows.children]
+      .flatMap((row) => (row === line ? [...row.querySelectorAll('[data-slot="step-list"] > div')] : [row]))
+      .find((row) => row.getBoundingClientRect().bottom > view)
+    return { at, top: at?.getBoundingClientRect().top ?? 0, focus }
+  }
+  componentDidUpdate(_: unknown, __: unknown, place?: Place | null) {
+    const el = this.props.scroller()
+    if (!place || !el) return
+    if (place.focus?.isConnected && document.activeElement !== place.focus) place.focus.focus({ preventScroll: true })
+    if (!place.at?.isConnected) return
+    const moved = place.at.getBoundingClientRect().top - place.top
+    if (Math.abs(moved) < 1) return
+    el.scrollTop += moved
+    this.props.kept(el)
+  }
+  render() { return null }
+}

@@ -79,6 +79,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Tag } from "@/components/ui/tag"
 import { Textarea } from "@/components/ui/textarea"
 import { StepGroup, type Step } from "@/components/ui/tool-steps"
+import { KeepPlace, LaneLine } from "./lane-line"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { UsagePace } from "@/components/ui/usage-pace"
 import { WorkspacePanel, type WorkspaceInfo, type WorkspaceSection } from "@/components/ui/workspace-panel"
@@ -303,7 +304,9 @@ function ArtifactNotes({ notes, set, onSend }: { notes: ArtNotes; set: (f: (n: A
 
 type ChatMessage = {
   id: string
-  role: "user" | "assistant" | "steps"
+  role: "user" | "assistant" | "steps" | "lane" // lane: the back lane's line (lane-line.tsx)
+  events?: Step[] // the line's newest back-lane turns, oldest first
+  dropped?: boolean // older ones are not in it
   author?: string
   time?: string
   timeFull?: string // the full date and time, on hover
@@ -1822,6 +1825,14 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const followRef = React.useRef(true)
   // A phone scrolled well up a chat shows Jump to latest over the box (the old phone page's button): one tap back down.
   const [farUp, setFarUp] = React.useState(false)
+  // Opening or closing the back lane's line: the reader follows the newest line only if they are still at the end after it.
+  const laneToggled = () => requestAnimationFrame(() => {
+    const el = threadScrollRef.current
+    if (!el) return
+    followRef.current = atEnd(el)
+    readTopRef.current = restTop(el)
+    if (isPhone) setFarUp(gap(el) > 400)
+  })
   // Show earlier pressed: how far the view was from the bottom, kept until the older page is drawn.
   const earlierRef = React.useRef<{ below: number; pages?: number } | null>(null)
   // Where the scroller was last seen at rest: set by the reader's scroll (onScroll) and by each scroll made here, so a scroll
@@ -2044,7 +2055,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const turnSeen = React.useRef<{ id?: string; going?: boolean; users?: number; first?: string; open?: boolean }>({}), artSeen = React.useRef(new Map<string, Set<string>>())
   React.useEffect(() => {
     const c = activeChat, was = turnSeen.current, going = !!c && !["idle", "stopped"].includes(c.state)
-    const msgs = c?.messages ?? [], users = c && !c.loading ? msgs.filter((m) => m.role === "user").length : undefined, first = msgs[0]?.id
+    const msgs = c?.messages ?? [], users = c && !c.loading ? msgs.filter((m) => m.role === "user").length : undefined, first = msgs.find((m) => m.role !== "lane")?.id // the lane's line moves
     const now = { id: c?.id, going, users, first }, ended = turnEnded(was, now, chatShown)
     turnSeen.current = { ...now, open: ended }
     if (!isLive || !c || c.loading) return // seen is filled from the chat's history once it is read
@@ -3413,6 +3424,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                     </div>
                   )
                 }
+                // Hide steps takes the back lane's line with the steps.
+                if (msg.role === "lane") return hideSteps ? null : <LaneLine key={msg.id} events={msg.events!} dropped={msg.dropped} phone={isPhone} onToggle={laneToggled} />
                 if (msg.role === "steps") {
                   // Hide steps: the tool calls and thinking go; a notice and a tool's pictures stay.
                   if (hideSteps && msg.steps && !msg.divider && !msg.images?.length) return null
@@ -3573,6 +3586,10 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   </div>
                 )
               }))}
+              {(() => {
+                const ms = activeChat?.messages ?? [], at = ms.findIndex((m) => m.role === "lane")
+                return <KeepPlace key={activeChat?.id} line={ms[at]} next={at < 0 ? undefined : ms[at + 1]?.id} scroller={() => threadScrollRef.current} follows={() => followRef.current} kept={(el) => { readTopRef.current = restTop(el) }} />
+              })()}
             </div>
             )}
             </div>

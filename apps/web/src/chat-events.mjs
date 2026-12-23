@@ -91,8 +91,9 @@ function putLoose(tool, list) { for (const d of list) try { toolUpdate(tool, d);
 const rowTakes = d => { try { toolUpdate({ t: 'tool' }, d); return true; } catch { return false; } };
 // Another agent's rows (a background Agent's commands, marked with the call that started it) can land between the
 // pieces of one reply. A piece of the same message (messageId) goes back onto that reply, so its rows sit after it and
-// a fenced block is never cut in two. The reply's own rows, or anything else between, still start a new block.
-const sameReply = (events, mid) => { if (mid == null) return null; for (let i = events.length - 1; i >= 0; i--) { const e = events[i]; if (e.t === 'agent') return e.mid === mid ? e : null; if (!(e.t === 'tool' && e.sub)) return null; } return null; };
+// a fenced block is never cut in two. The reply's own rows, or anything else between, still start a new block. A back-lane
+// turn (lane) is not drawn where it lands, so it cuts nothing: the next piece joins what came before it.
+const sameReply = (events, mid) => { if (mid == null) return null; for (let i = events.length - 1; i >= 0; i--) { const e = events[i]; if (e.t === 'agent') return e.mid === mid ? e : null; if (!(e.t === 'tool' && e.sub) && e.t !== 'lane') return null; } return null; };
 // Why a held message the daemon hands back unsent goes into the box with its files: taken back, cancelled by a Stop, or
 // stopped (the chat closed, stopped or exited before its turn). Anything else is told as not sent.
 // Only the user's own: one another chat or P9 sent (from) is told as not sent, never put in the user's box.
@@ -193,7 +194,7 @@ export function applyEvent(s, ev, into, on = {}) {
       if (d.sessionUpdate === 'agent_message_chunk' || d.sessionUpdate === 'agent_thought_chunk') {
         const t = d.sessionUpdate === 'agent_message_chunk' ? 'agent' : 'thought', text = d.content?.type === 'text' ? d.content.text : '', img = t === 'agent' && imgSrc(d.content), warn = t === 'agent' && agentWarning(text);
         if (warn) s.events.push({ t: 'warn', text: warn }); // the adapter's warning, a notice line above the reply (helpers.mjs)
-        else { const to = last?.t === t ? last : t === 'agent' && sameReply(s.events, d.messageId); if (to) { to.text += text; if (img) (to.images ||= []).push(img); } else s.events.push({ t, text, at: ev.at, ...(ev.cursor != null && { cur: ev.cursor }), ...(img && { images: [img] }), ...(t === 'agent' && d.messageId != null && { mid: d.messageId }) }); }
+        else { const prev = last?.t === 'lane' ? s.events.findLast(e => e.t !== 'lane') : last, to = prev?.t === t ? prev : t === 'agent' && sameReply(s.events, d.messageId); if (to) { to.text += text; if (img) (to.images ||= []).push(img); } else s.events.push({ t, text, at: ev.at, ...(ev.cursor != null && { cur: ev.cursor }), ...(img && { images: [img] }), ...(t === 'agent' && d.messageId != null && { mid: d.messageId }) }); }
       } else if (d.sessionUpdate === 'tool_call' && d.toolCallId != null && toolsOf(s.events).has(d.toolCallId)) { /* after a compaction the adapter sends earlier calls again, pending, each followed by its update: the row it has is kept, not drawn twice and left pending */ }
       else if (d.sessionUpdate === 'tool_call') { const tool = { t: 'tool', id: d.toolCallId, at: ev.at, status: typeof d.status === 'string' ? d.status : 'pending', title: String(d.title || 'Tool call'), kind: d.kind, diff: toolDiff(d.content), output: toolText(d.content), input: inputText(d.rawInput), images: toolImages(d.content), plan: planText(d), ...(d._meta?.claudeCode?.parentToolUseId && { sub: true }) }; tool.files = editFiles(d, tool); s.events.push(tool); if (tool.id != null) toolsOf(s.events).set(tool.id, tool);
         const l = s.loose?.get(d.toolCallId); if (l) { s.loose.delete(d.toolCallId); putLoose(tool, l); } }
