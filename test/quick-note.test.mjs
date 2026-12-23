@@ -6,6 +6,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { daemon, http, authenticated, ledgerPath, root } from './helpers.mjs';
+import { projectRoutes } from '../apps/desktop/project-routes.mjs';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
 const call = (instance, route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
@@ -50,4 +51,11 @@ test('a chat keeps one quick note: saved by revision, never overwritten by a sta
   assert.deepEqual(kept(), ['quick-note:' + A]);
   assert.equal((await call(instance, `/chat/${A}/delete`, 'POST', {})).status, 200);
   assert.deepEqual(kept(), [], 'the note went with the chat');
+});
+
+test("the window reaches a chat's note by the daemon's two routes", () => {
+  const id = randomUUID(), { quickNote } = projectRoutes((v) => v === id);
+  assert.deepEqual(quickNote({ id }), ['GET', `/chat/${id}/quick-note`]);
+  assert.deepEqual(quickNote({ id, text: 'a', rev: 0 }), ['POST', `/chat/${id}/quick-note`, { text: 'a', rev: 0 }]);
+  assert.deepEqual([quickNote({ id, text: 'a' }), quickNote({ id: 'x' }), quickNote({ id, extra: 1 })], [false, false, false]);
 });
