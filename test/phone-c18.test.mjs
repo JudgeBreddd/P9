@@ -113,6 +113,21 @@ test('c18 row 66: the phone turns the agent lock and File protection on and off 
   // The rest of /setup stays the desktop's; a new file is the phone's too, through the same guarded route.
   for (const route of ['/setup/starter', '/setup/login', '/setup/agent-terminal']) assert.equal((await post(route, {})).status, 404, route);
   assert.equal((await post('/files', { path: 'phone-made.txt', content: 'x' })).status, 201);
+  // The Updates popover's agent programs are the phone's too, with no file paths: a too-old Codex here, its update changing nothing.
+  const bin = path.join(server.directory, '.local', 'bin');
+  await mkdir(bin, { recursive: true });
+  await writeFile(path.join(bin, 'codex'), '#!/bin/sh\nif [ "$1" = update ]; then echo "updated at $0"; exit 0; fi\necho "codex-cli 0.170.0"\n', { mode: 0o755 });
+  const codexOf = (body) => body.programs.find((p) => p.id === 'codex');
+  assert.ok(codexOf((await server.desk('/setup/programs')).body).message.includes(bin), 'the desktop is told where it is');
+  const listed = await server.remote('/setup/programs', { session });
+  assert.deepEqual([listed.status, codexOf(listed.body).version, codexOf(listed.body).error], [200, '0.170.0', 'too-old']);
+  assert.match(codexOf(listed.body).message, /^Codex 0\.170\.0 is too old for P9/);
+  const updated = await post('/setup/programs/update', { agent: 'codex' });
+  assert.deepEqual([updated.status, updated.body.before, updated.body.after, updated.body.output], [200, '0.170.0', '0.170.0', undefined]);
+  assert.ok(!JSON.stringify([listed.body, updated.body]).includes(server.directory), 'no path reaches the phone');
+  assert.equal((await post('/setup/programs/update', { agent: 'agy' })).status, 400);
+  assert.equal((await post('/setup/programs/update', { agent: 'codex' }, { 'x-p9-csrf': 'wrong' })).status, 403);
+  assert.equal((await server.remote('/setup/programs/update', { method: 'POST', body: { agent: 'codex' }, headers: op() })).status, 401);
   // Who may start workers is the phone's too, through the same checks as the desktop's.
   assert.deepEqual([(await server.remote('/delegation', { session })).status, (await post('/delegation', { start: 'agent' })).status, (await post('/delegation', { start: 'all' })).status], [200, 200, 400]);
   assert.deepEqual((await server.desk('/delegation')).body, { start: 'agent' }, 'the phone\'s save reached the daemon');

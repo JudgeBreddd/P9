@@ -5899,7 +5899,7 @@ test('/next: pets are off by default; Settings → General → Pets turns them o
   assert.deepEqual(errors, []);
 });
 
-test('/next: Settings → General has the Maintenance group: Updates and Nightly through the updater, the fixes with the old toasts', { timeout: 60000 }, async (t) => {
+test('/next: the Updates popover checks and installs P9 through the updater; Settings → General has Nightly and the fixes with the old toasts', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   // updater: this window's updater is on; source: a source checkout (Rebuild shows).
   const open = async ({ updater, source }) => {
@@ -5937,23 +5937,36 @@ test('/next: Settings → General has the Maintenance group: Updates and Nightly
       };
     }, { updater, source });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-    await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
-    const win = page.locator('[data-slot="settings-maintenance"]');
-    await win.waitFor({ timeout: 15000 });
-    return { page, win, errors, calls: () => page.evaluate(() => window.calls) };
+    // The sidebar's Updates arrow opens the popover with P9's row; Settings has the rest of Maintenance.
+    const arrow = page.locator('[data-slot="sidebar-footer-updates"]');
+    await arrow.click({ timeout: 15000 });
+    const pop = page.locator('[data-slot="updates"]');
+    await pop.waitFor();
+    const settings = async () => {
+      await arrow.click();
+      await pop.waitFor({ state: 'detached' });
+      await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+      const win = page.locator('[data-slot="settings-maintenance"]');
+      await win.waitFor({ timeout: 15000 });
+      return win;
+    };
+    return { page, pop, settings, errors, calls: () => page.evaluate(() => window.calls) };
   };
-  const { page, win, errors, calls } = await open({ updater: true, source: true });
+  const { page, pop, settings, errors, calls } = await open({ updater: true, source: true });
   const toast = page.locator('[data-slot="toast"]');
-  await win.getByText('You have P9 0.1.9. You have the newest P9.').waitFor();
-  if (!process.env.GITHUB_ACTIONS) { await win.scrollIntoViewIfNeeded(); await page.waitForTimeout(800); console.log('P9_SHOT maintenance ' + (await page.screenshot()).toString('base64')); }
-  assert.deepEqual(await win.getByRole('button').allInnerTexts(), ['Check now', 'Reload', 'Restart', 'Repair', 'Rebuild'], 'no Refresh Mission: /next has no Mission');
+  await pop.getByText('You have P9 0.1.9. You have the newest P9.').waitFor();
+  assert.equal(await pop.locator('[data-slot="up-to-date"]').count(), 1, 'P9 is up to date (the programs are still being read)');
   // Check now: checking (the button off), then the 2 s re-read finds the download, and Restart to update installs it.
-  await win.getByRole('button', { name: 'Check now' }).click();
-  await win.getByText('Checking for a newer P9…').waitFor();
-  assert.equal(await win.getByRole('button', { name: 'Check now' }).isDisabled(), true);
-  await win.getByRole('button', { name: 'Restart to update' }).click({ timeout: 5000 });
-  await win.getByText('P9 0.2.0 is downloaded.', { exact: false }).waitFor();
+  await pop.getByRole('button', { name: 'Check now' }).click();
+  await pop.getByText('Checking for a newer P9…').waitFor();
+  assert.equal(await pop.getByRole('button', { name: 'Check now' }).isDisabled(), true);
+  await pop.getByRole('button', { name: 'Restart to update' }).click({ timeout: 5000 });
+  await pop.getByText('P9 0.2.0 is downloaded.', { exact: false }).waitFor();
   await page.waitForFunction(() => window.calls.some(c => c[0] === 'updates' && c[1]?.install));
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT updates-popover ' + (await page.screenshot()).toString('base64'));
+  const win = await settings();
+  if (!process.env.GITHUB_ACTIONS) { await win.scrollIntoViewIfNeeded(); await page.waitForTimeout(800); console.log('P9_SHOT maintenance ' + (await page.screenshot()).toString('base64')); }
+  assert.deepEqual(await win.getByRole('button').allInnerTexts(), ['Reload', 'Restart', 'Repair', 'Rebuild'], 'no Updates row (the popover has it), and no Refresh Mission: /next has no Mission');
   const nightly = win.getByRole('checkbox', { name: 'Nightly builds' });
   await nightly.click();
   await page.waitForFunction(() => window.calls.some(c => c[0] === 'updates' && c[1]?.nightly === true));
@@ -5976,11 +5989,12 @@ test('/next: Settings → General has the Maintenance group: Updates and Nightly
   assert.deepEqual(errors, []);
   // No updater, not a source checkout: the off line says how to update, Check now opens the releases page, no Nightly or Rebuild.
   const off = await open({ updater: false, source: false });
-  await off.win.getByText("Automatic updates are off. Check now opens GitHub's newest release in your browser", { exact: false }).waitFor();
-  assert.deepEqual(await off.win.getByRole('button').allInnerTexts(), ['Check now', 'Reload', 'Restart', 'Repair']);
-  assert.equal(await off.win.getByRole('checkbox', { name: 'Nightly builds' }).count(), 0);
-  await off.win.getByRole('button', { name: 'Check now' }).click();
+  await off.pop.getByText("Automatic updates are off. Check now opens GitHub's newest release in your browser", { exact: false }).waitFor();
+  await off.pop.getByRole('button', { name: 'Check now' }).click();
   await off.page.waitForFunction(() => window.calls.some(c => c[0] === 'openUpdates'));
+  const offWin = await off.settings();
+  assert.deepEqual(await offWin.getByRole('button').allInnerTexts(), ['Reload', 'Restart', 'Repair']);
+  assert.equal(await offWin.getByRole('checkbox', { name: 'Nightly builds' }).count(), 0);
   assert.deepEqual(off.errors, []);
 });
 

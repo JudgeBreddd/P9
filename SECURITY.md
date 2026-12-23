@@ -334,6 +334,15 @@ enrollment mutation; a missing or different Origin is 403.
   archive, the build beside the running copy, the wait for running turns, the swap and its rollback. The other
   `/update/*` routes stay on the Unix socket only. Anyone holding your unlocked, signed-in phone can update P9 to a
   newer release, never pick or downgrade one; `p9 doctor` on the computer does the same over the Unix socket.
+- **Update an agent's program from the phone.** The Updates popover's rows for Claude Code and Codex come from
+  `GET /setup/programs` (each program's version, npm's newest, and its official install and update commands, with no
+  paths) behind the same session, CSRF check, Origin check and operation ledger. `POST /setup/programs/update` takes one
+  field, `agent`, which must be a catalog agent with a program; the daemon runs that program's own `update` command (a
+  fixed argument, never text from the request) with the trimmed child environment, one at a time per agent, and answers
+  the version it reads afterwards (the desktop also gets the last lines the program printed; the phone gets neither
+  those nor a program's path). P9 never installs a missing program: the
+  popover shows its official install command to copy. Anyone holding your unlocked, signed-in phone can update Claude Code
+  or Codex on the computer to the newest version their own updater picks.
 - **Rate limit and audit.** 10 failed logins in a sliding 5-minute window close
   `POST /auth/login/options`, `/auth/login/verify`, `/auth/enroll`,
   `/auth/enroll/:id/options` and `/auth/enroll/:id/verify` with 429. It is one global

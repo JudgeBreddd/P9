@@ -1074,30 +1074,59 @@ test('phone: scrolling past the end of a chat moves only the thread, never the w
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT overscroll-end-390 ' + (await page.screenshot()).toString('base64'));
 });
 
-// L168: the sidebar's Updates arrow. Colored while an update waits (what Settings' Updates row reads), it opens Settings
-// with the Updates row in view; the row stays in Settings. No updater: no arrow.
-test('L168: the sidebar Updates arrow is colored while an update waits and opens Settings at the Updates row', { timeout: 30000 }, async (t) => {
+// L168: the sidebar's Updates arrow, colored while a P9 update waits. It opens the Updates popover: a row for P9 and one for
+// each agent program (Claude Code, Codex), each with its update, a green check when up to date, or the install command to
+// copy when missing. Settings no longer has an Updates row. A page with no daemon: no arrow.
+test('L168: the Updates arrow opens a popover with P9 and the agent programs, each updated or checked', { timeout: 60000 }, async (t) => {
   const none = await openNext(t, { width: 1440, height: 900 });
-  assert.equal(await none.page.locator('[data-slot="sidebar-footer-updates"]').count(), 0, 'no updater, no arrow');
+  assert.equal(await none.page.locator('[data-slot="sidebar-footer-updates"]').count(), 0, 'no daemon, no arrow');
   const shot = async (page, name) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
+  const program = (id, name, version, latest, error) => ({ id, name, version, latest, error, install: `install ${id}`, update: `${id} update`,
+    message: error === 'not-installed' ? `${name} is not installed on this computer.` : error === 'too-old' ? `${name} ${version} is too old for P9.` : null });
   // A failed download keeps its version but is not waiting; a window that can only open the updates page shows the arrow muted.
   for (const [state, waits] of [[{ state: 'idle', available: '0.2.0' }, true], [{ state: 'idle' }, false], [{ state: 'error', available: '0.2.0' }, false], [{ only: true }, false]]) {
-    const { page } = await openNext(t, { width: 1440, height: 900 }, (u) => { window.p9 = u.only ? { openUpdates() {} } : { updates: async () => u }; }, state);
+    const programs = waits ? [program('claude', 'Claude Code', '2.1.400', '2.1.400', null), program('codex', 'Codex', '0.170.0', '0.180.0', 'too-old')]
+      : [program('claude', 'Claude Code', null, '2.1.400', 'not-installed'), program('codex', 'Codex', '0.180.0', '0.180.0', null)];
+    const { page } = await openNext(t, { width: 1440, height: 900 }, ([u, programs]) => {
+      const chat = async (action, body) => {
+        if (action === 'programs') return { status: 200, body: { programs } };
+        if (action === 'updateProgram') { window.updated = body; const p = { ...programs.find((q) => q.id === body.agent), version: '0.180.0', error: null, message: null }; return { status: 200, body: { before: '0.170.0', after: '0.180.0', output: '', program: p } }; }
+        throw new Error('not in this test');
+      };
+      window.p9 = u.only ? { openUpdates() {}, chat } : { updates: async () => u, chat };
+    }, [state, programs]);
     const arrow = page.locator('[data-slot="sidebar-footer-updates"]');
     await arrow.waitFor();
     assert.equal(await arrow.getAttribute('aria-label'), waits ? 'Update available' : 'Updates');
     const [c, muted] = await arrow.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el.nextElementSibling || el.previousElementSibling).color]);
     assert.equal(c !== muted, waits, `the arrow is ${waits ? '' : 'not '}colored (${c} vs ${muted})`);
-    if (state.state === 'idle') await shot(page, `update-arrow-${waits ? 'waiting' : 'none'}`);
-    if (!waits) continue;
+    if (state.state !== 'idle') continue;
     await arrow.click();
+    const pop = page.locator('[data-slot="updates"]');
+    await pop.waitFor();
+    if (waits) {
+      await pop.getByText('P9 0.2.0 is out.', { exact: false }).waitFor();
+      await pop.getByText('Claude Code 2.1.400 is the newest.').waitFor();
+      assert.equal(await pop.locator('[data-slot="up-to-date"]').count(), 1, 'Claude Code alone is up to date');
+      await pop.getByText('Codex 0.170.0 is too old for P9.').waitFor();
+      await shot(page, 'updates-popover-waiting');
+      await pop.getByRole('button', { name: 'Update' }).click();
+      await pop.getByText('Updated from 0.170.0 to 0.180.0.').waitFor();
+      assert.deepEqual(await page.evaluate(() => window.updated), { agent: 'codex' });
+      assert.equal(await pop.locator('[data-slot="up-to-date"]').count(), 2, 'Codex is up to date after its update');
+    } else {
+      await pop.getByText('Claude Code is not installed on this computer.').waitFor();
+      await pop.getByText('install claude', { exact: true }).waitFor();
+      await pop.getByRole('button', { name: 'Copy the command' }).waitFor();
+      assert.equal(await pop.locator('[data-slot="up-to-date"]').count(), 2, 'P9 and Codex are up to date');
+      await shot(page, 'updates-popover-missing');
+    }
+    // The arrow closes it again, and Settings has no Updates row now.
+    await arrow.click();
+    await pop.waitFor({ state: 'detached' });
+    await page.locator('[data-slot="sidebar-footer-settings"]').click();
     const dlg = page.getByRole('dialog', { name: 'Settings' });
-    await dlg.waitFor();
-    const row = dlg.locator('[data-slot="settings-maintenance"]');
-    await row.getByText('P9 0.2.0 is out.').waitFor();
-    await page.waitForTimeout(200);
-    const [r, s] = await Promise.all([row.boundingBox(), dlg.locator('section').boundingBox()]);
-    assert.ok(r.y >= s.y - 1 && r.y < s.y + s.height, `the Updates row is in view (${r.y} in ${s.y}..${s.y + s.height})`);
-    await shot(page, 'update-arrow-settings');
+    await dlg.locator('[data-slot="settings-maintenance"]').waitFor();
+    assert.equal(await dlg.locator('[data-slot="settings-maintenance"]').getByText('Updates', { exact: true }).count(), 0, 'no Updates row in Settings');
   }
 });

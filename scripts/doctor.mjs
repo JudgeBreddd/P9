@@ -13,6 +13,7 @@ import { shareRoot, readState, writeState, rolledBack, launcherCommand, sanitize
 import { issueLink } from '../apps/server/anymouse.mjs';
 import { unitOf, windowsTaskName, windowsStateRoot } from '../apps/server/windows.mjs';
 import { CATALOG } from '../apps/server/agents.mjs';
+import { older } from '../apps/server/deps.mjs';
 import { SCHEMA } from '../apps/server/ledger.mjs';
 import { probeServer } from '../apps/desktop/remote.mjs';
 import { newer, triedBefore } from '../apps/server/update.mjs';
@@ -127,6 +128,8 @@ export function computer({ state, from = 'the default', platform = process.platf
       { timeout: 10000 }, (error, stdout) => resolve(error ? '' : stdout.trimEnd()))),
     // The server's own setup check (workspace, settings, sign-ins, programs): the doctor reads it instead of redoing it.
     setup: () => daemonRequest(state, 'GET', '/setup', undefined, undefined, 8000).then((r) => r.body?.workspace ? r.body : null, () => null),
+    // The agents' own programs (Claude Code, Codex), as the Updates popover reads them: version, npm's newest, the commands.
+    programs: () => daemonRequest(state, 'GET', '/setup/programs', undefined, undefined, 30000).then((r) => (r.status === 200 ? r.body.programs : null), () => null),
     // Server mode: is a P9 on that host (ssh with keys or an agent only, 8 s at most; remote.mjs's own probe).
     probe: (host) => probeServer(host),
     // The chat database: its schema and kept copies always; the whole-file check (17 s for 2 GB) only when deep.
@@ -258,10 +261,21 @@ export function setupLines(s) {
   // A note, not a ✗: a chat through a provider profile brings its own key and starts with no sign-in here.
   if (agents.length && !signed.length) lines.push({ ok: true, mark: '!', text: 'No agent is signed in on this computer: only chats through a provider profile can start.', fix: `To use an agent's own account, sign it in (P9's setup does it too): ${not.map(how).join('; ')}. Confirm: p9 doctor shows "Signed in:".` });
   else if (signed.length) lines.push({ ok: true, text: `Signed in: ${signed.map((a) => a.name).join(', ')}.` + (not.length ? ` Not signed in: ${not.map(how).join('; ')}.` : '') });
-  // Programs P9 needs that are not part of it (tmux for terminals, ssh...); an agent's own program is in its sign-in above.
+  // Programs P9 needs that are not part of it (tmux for terminals, ssh...); an agent's own program is in programLines.
   for (const d of (s.dependencies ?? []).filter((d) => !d.ok && !CATALOG.some((a) => a.id === d.id)))
     lines.push({ ok: false, text: `Missing: ${d.why}`, fix: (d.command ? `Run: ${d.command}.` : `Install ${d.id}.`) + confirm });
   return lines;
+}
+
+// Each agent program P9 runs (GET /setup/programs): P9 comes with none, so a missing, old or outdated one is a note with its
+// official command. A note, not a ✗: an agent nobody uses may stay uninstalled.
+export function programLines(programs) {
+  const confirm = ' Confirm: p9 doctor no longer shows this line.';
+  return (programs ?? []).map((p) => p.error === 'not-installed' ? { ok: true, mark: '!', text: `${p.name} is not installed on this computer (P9 runs your own copy).`, fix: `Install it in a terminal: ${p.install}.` + confirm }
+    : p.error === 'no-version' ? { ok: true, mark: '!', text: `${p.name} did not say its version.`, fix: `Reinstall it in a terminal: ${p.install}.` + confirm }
+    : p.error === 'too-old' ? { ok: true, mark: '!', text: `${p.name} ${p.version} is too old for P9.`, fix: `Update it in a terminal: ${p.update}.` + confirm }
+    : p.latest && older(p.version, p.latest) ? { ok: true, mark: '!', text: `${p.name} ${p.latest} is out (this computer has ${p.version}).`, fix: `Update it in a terminal: ${p.update}.` + confirm }
+    : { ok: true, text: `${p.name} ${p.version}` + (p.latest ? ', the newest.' : '.') });
 }
 
 // The chat database (p9.db): it opens, its schema is one this P9 reads, a cut-off update, a damaged file, and the copy a rollback uses.
@@ -524,7 +538,7 @@ export async function diagnose(c) {
   lines.push(...system);
   lines.push(...memoryLines(memory, c.platform === 'linux' && !!(await c.workspace?.())));
   // The server's setup check only when it answers; the database check in full only when it does not (17 s for 2 GB).
-  if (!answer.error) lines.push(...setupLines(await c.setup?.()));
+  if (!answer.error) lines.push(...setupLines(await c.setup?.()), ...programLines(await c.programs?.()));
   lines.push(...databaseLines(await c.database?.(Boolean(answer.error)).catch(unchecked('the chat database'))));
 
   const watches = await c.watch();
