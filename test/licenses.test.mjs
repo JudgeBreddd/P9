@@ -23,8 +23,8 @@ test('licence rules: listed licences and SPDX OR/AND expressions; unlisted, miss
 });
 
 // pnpm-workspace.yaml names the agents' platform packages by hand; a new one (a new arch or libc) would be installed and
-// shipped again without this.
+// shipped again without this. Codex's builds are versions of @openai/codex itself ('@openai/codex@0.177.4-linux-x64').
 test('the lockfile resolves no Claude or Codex platform package', async () => {
   const lock = await readFile(new URL('../pnpm-lock.yaml', import.meta.url), 'utf8');
-  assert.deepEqual(lock.match(/^ {2}'?@(openai\/codex|anthropic-ai\/claude-agent-sdk)-[^@']+@/gm), null);
+  assert.deepEqual(lock.match(/^ {2}'?@(?:(?:openai\/codex|anthropic-ai\/claude-agent-sdk)-[^@']+@|openai\/codex@[^']*-(?:linux|darwin|win32)-)/gm), null);
 });
