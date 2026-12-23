@@ -452,7 +452,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // The file tree never shows the folders P9 does not crawl (HEAVY: node_modules, .venv and the like).
   api.get('/files/list', async (c) => {
     const target = await readTarget(c); if (target.error) return reply(c, target);
-    return c.json({ entries: (await listDirectory(target.root, c.req.query('path') ?? '', { privateRoot: target.privateRoot, opened: target.opened })).filter((entry) => !(entry.dir && HEAVY.includes(entry.name))) });
+    let entries;
+    try { entries = await listDirectory(target.root, c.req.query('path') ?? '', { privateRoot: target.privateRoot, opened: target.opened }); }
+    catch (error) { if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404); throw error; }
+    return c.json({ entries: entries.filter((entry) => !(entry.dir && HEAVY.includes(entry.name))) });
   });
   // U4 on a remote (a picker that steps in and out of folders): in Unrestricted mode the
   // desktop's New chat picker walks the whole computer, folders only, from an absolute path ('': the workspace). Links are
@@ -567,7 +570,12 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const asked = await explorer(c, 'path,to');
     if (asked.error) return reply(c, asked);
     try { await moveFile(asked.root, asked.input.path, asked.input.to, asked.options); fileRuns.moved(asked.root, asked.input.path, asked.input.to); return c.json({ kind: 'moved' }); }
-    catch (error) { return moveRefused(c, error); }
+    catch (error) {
+      if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404);
+      // Here the other drive is the chosen folder's (one mounted inside the root), not the recovery folder's.
+      if (error.code === 'EXDEV') return c.json({ error: 'other-drive' }, 409);
+      return moveRefused(c, error);
+    }
   });
   // A delete goes to the system trash (where: 'trash'), as a file manager's does; where there is none to use, the
   // recovery folder keeps it for DELETED_KEEP_MS (where: 'recovery'). permanent frees the space at once (where: 'gone').

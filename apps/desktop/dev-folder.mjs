@@ -32,7 +32,8 @@ const EXPLORER_WORDS = { 'request-refused': 'a locked name, a link, or a folder 
   'file-exists': 'that name is taken', 'registry-read-only': 'File protection keeps it read-only', 'too-big': 'it is over 2 MB; use the terminal',
   'daemon-unavailable': 'P9 did not answer; try again', 'dev-root-changed': 'the folder changed; open it again', 'dev-root-unset': 'the outside folder closed; open it again',
   'folder-in-workspace': 'P9 renames and deletes whole folders only in a folder you opened outside the workspace, and never the workspace or a folder holding it; use the terminal here',
-  'into-itself': 'a folder cannot move into itself', 'file-open': 'a file inside is open in another program; close it and try again', 'recovery-elsewhere': "P9's recovery folder is on another drive, so it cannot keep a copy; use the terminal" };
+  'into-itself': 'a folder cannot move into itself', 'file-open': 'a file inside is open in another program; close it and try again', 'recovery-elsewhere': "P9's recovery folder is on another drive, so it cannot keep a copy; use the terminal",
+  'other-drive': 'that folder is on another drive; use the terminal' };
 // Where a delete went, by the reply's where: Dev Focus's status bar and the /next Files panel say the same.
 export const deletedWords = (where) => ({ trash: 'Moved to the trash', recovery: "Kept in P9's recovery folder for 2 hours (no system trash here)",
   gone: 'Deleted permanently' })[where] ?? 'Deleted';
