@@ -3593,7 +3593,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
               }))}
               {(() => {
                 const ms = activeChat?.messages ?? [], at = ms.findIndex((m) => m.role === "lane")
-                return <KeepPlace key={activeChat?.id} line={ms[at]} next={at < 0 ? undefined : ms[at + 1]?.id} scroller={() => threadScrollRef.current} follows={() => followRef.current && !!threadScrollRef.current && !movedUp(threadScrollRef.current)} kept={(el) => { readTopRef.current = restTop(el) }} />
+                return <KeepPlace key={activeChat?.id} line={ms[at]} next={at < 0 ? undefined : ms[at + 1]?.id} scroller={() => threadScrollRef.current} follows={() => { const el = threadScrollRef.current; if (el && followRef.current && movedUp(el)) followRef.current = false; return followRef.current }} kept={(el) => { readTopRef.current = restTop(el) }} />
               })()}
             </div>
             )}

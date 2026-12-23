@@ -396,3 +396,9 @@ test('lane line: a later reply of its own message is not glued onto the one befo
   reply(s, 'two', 'm2');
   assert.deepEqual(drawnLane(s), ['one', 'lane', 'two']);
 });
+
+test('lane line: a thought a back-lane turn lands in stays one', () => {
+  const s = chat(), think = (text) => applyEvent(s, up({ sessionUpdate: 'agent_thought_chunk', messageId: 'm1', content: { type: 'text', text } }));
+  think('half'); applyEvent(s, turn(1)); think(', whole');
+  assert.deepEqual(s.events.filter((e) => e.t === 'thought').map((e) => e.text), ['half, whole']);
+});
