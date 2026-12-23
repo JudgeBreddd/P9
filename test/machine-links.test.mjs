@@ -11,7 +11,7 @@ import { tailnetRpId, parsePeerOrigin } from '../packages/protocol/machine.mjs';
 import { createAuth, SESSION_MAX_MS, PASS_MS } from '../apps/server/auth.mjs';
 import { createMachineLinks } from '../apps/server/machine-links.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
-import { daemon, http, authenticated, passkeyDevice, enrollDevice, remoteSession, fixture, ledgerPath } from './helpers.mjs';
+import { daemon, http, authenticated, passkeyDevice, enrollDevice, remoteSession, fixture, ledgerPath, stopChild } from './helpers.mjs';
 
 const freePort = () => new Promise((resolve, reject) => {
   const s = net.createServer();
@@ -435,7 +435,7 @@ test('two real daemons: link approval, pair once with real passkey, silent cross
 
   // Unlinking when peer is unreachable still succeeds locally and reports peerNotified: false.
   const idC = (await c.desk('/machine')).body.id;
-  await c.stop();
+  await stopChild(c.child);
   const offlineUnlink = await b.desk('/machines/links/' + idC + '/unlink', 'POST');
   assert.equal(offlineUnlink.status, 200);
   assert.equal(offlineUnlink.body.peerNotified, false);
