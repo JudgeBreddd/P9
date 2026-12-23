@@ -314,10 +314,13 @@ test('a touch phone\'s /next edits a message where it waits with Save and Cancel
   assert.ok(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'the phone has a touch screen');
   assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'gate' })).status, 202);
   await page.getByText('gating', { exact: true }).waitFor({ timeout: 20000 });
-  assert.ok((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'then fix the docs', when: 'queue' })).body.held, 'it waits');
+  const { held } = (await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'then fix the docs', when: 'queue' })).body;
+  assert.ok(held, 'it waits');
   const pencil = page.getByRole('button', { name: 'Edit it where it waits' }), editor = page.locator('[data-slot="held-edit"]');
   const save = page.getByRole('button', { name: 'Save', exact: true }), cancel = page.getByRole('button', { name: 'Cancel', exact: true });
-  await pencil.tap({ timeout: 20000 });
+  await pencil.waitFor({ timeout: 20000 });
+  assert.ok((await pencil.boundingBox()).height >= 44, 'the pencil is big enough for a finger');
+  await pencil.tap();
   await editor.fill('not kept');
   await cancel.tap();
   await editor.waitFor({ state: 'detached' });
@@ -332,21 +335,37 @@ test('a touch phone\'s /next edits a message where it waits with Save and Cancel
     await page.waitForTimeout(500); // the colours fade over
     await shot(page, 'phone-held-edit-' + (dark ? 'dark' : 'light'));
   }
+  // Typed and not saved, it is still open after the page was dropped.
+  await page.reload();
+  await editor.waitFor({ timeout: 20000 });
+  assert.equal(await editor.inputValue(), 'then fix the docs\nand the tests', 'the unsaved words are back');
+  // No signal: told at once, the editor still open.
+  await page.evaluate(() => localStorage.setItem('t-off', '1'));
+  await save.tap();
+  await page.getByText('was not saved: this phone is offline').waitFor({ timeout: 5000 });
+  assert.ok(await editor.isEditable(), 'the editor stays open');
+  await page.evaluate(() => localStorage.removeItem('t-off'));
+  // The desk's save came first: the phone names its own buttons, and a second Save puts its words over it.
+  assert.equal((await server.desk('/chat/' + chat + '/held-text', 'POST', { held, text: 'from the desk', was: 'then fix the docs' })).status, 200);
+  await save.tap();
+  await page.getByText('Save puts yours over it; Cancel keeps that one.').waitFor({ timeout: 20000 });
   await save.tap();
   await editor.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('p9-next-held-edits')).length), 0, 'a saved edit is not kept');
   await writeFile(path.join(server.workspace, 'go'), '');
   for (const end = Date.now() + 20000; !(await said('then fix the docs\nand the tests'));) { assert.ok(Date.now() < end, 'the edited message went'); await page.waitForTimeout(100); }
   assert.equal(await said('then fix the docs\nand the tests'), 1); assert.equal(await said('then fix the docs'), 0, 'the old words did not go');
   assert.deepEqual(errors, []);
 });
 
-// An edited message needs its sender and its editor: a phone revoked while the message waits stops the one it worded and
+// An edited message needs its sender and its editor: a phone revoked (or locked) while the message waits stops the one it worded and
 // the one it sent, whoever touched it last, and nothing else in the queue.
 test('a phone revoked while messages wait sends neither the one it edited nor the one it sent', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup, args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] });
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const session = await enrollDevice(server, await passkeyDevice(browser, server, 'held-' + randomUUID().slice(0, 5)));
+  const other = await enrollDevice(server, await passkeyDevice(browser, server, 'lock-' + randomUUID().slice(0, 5)));
   const chat = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
   const events = async () => (await server.desk('/chat/events?after=0&only=' + chat)).body.events;
   const until = async (check, what) => { for (const end = Date.now() + 20000; !(await check());) { assert.ok(Date.now() < end, 'timed out: ' + what); await new Promise((r) => setTimeout(r, 50)); } };
@@ -355,19 +374,24 @@ test('a phone revoked while messages wait sends neither the one it edited nor th
   assert.equal((await server.desk(prompt, 'POST', { text: 'gate' })).status, 202);
   await until(async () => (await events()).some((e) => e.data?.content?.text === 'gating'), 'the turn');
   const desk = [];
-  for (const text of ['desk alone', 'desk one', 'desk two']) desk.push((await server.desk(prompt, 'POST', { text, when: 'queue' })).body.held);
+  for (const text of ['desk alone', 'desk one', 'desk two', 'desk three']) desk.push((await server.desk(prompt, 'POST', { text, when: 'queue' })).body.held);
   const phones = (await onPhone(prompt, { text: 'phone one', when: 'queue' })).body.held;
-  assert.ok(desk.every(Boolean) && phones, 'all four wait');
+  assert.ok(desk.every(Boolean) && phones, 'all five wait');
   assert.equal((await onPhone(held, { held: desk[1], text: 'desk one, by the phone', was: 'desk one' })).status, 200);
   // The desk's own edit on top of a phone's does not drop the phone from it.
   assert.equal((await onPhone(held, { held: desk[2], text: 'desk two, by the phone', was: 'desk two' })).status, 200);
   assert.equal((await server.desk(held, 'POST', { held: desk[2], text: 'desk two, by both', was: 'desk two, by the phone' })).status, 200);
   assert.equal((await server.desk(held, 'POST', { held: phones, text: 'phone one, by the desk', was: 'phone one' })).status, 200);
-  for (const { id } of (await server.desk('/devices')).body.devices) assert.equal((await server.desk(`/devices/${id}/revoke`, 'POST')).status, 200);
+  assert.equal((await server.remote(held, { method: 'POST', session: other, body: { held: desk[3], text: 'desk three, by the other phone', was: 'desk three' } })).status, 200);
+  assert.equal((await server.desk(`/devices/${session.device}/revoke`, 'POST')).status, 200);
+  assert.equal((await server.desk(`/devices/${other.device}/lock`, 'POST')).status, 200);
+  // It will not go, so the desk's next edit is refused, not taken and then dropped.
+  const late = await server.desk(held, 'POST', { held: desk[1], text: 'the desk again', was: 'desk one, by the phone' });
+  assert.deepEqual([late.status, late.body.error], [409, 'sender-signed-out']);
   assert.equal((await onPhone(held, { held: desk[0], text: 'after the revoke', was: 'desk alone' })).status, 401);
   await writeFile(path.join(server.workspace, 'go'), '');
   await until(async () => (await events()).some((e) => e.type === 'user' && /desk alone/.test(e.data.text)), 'the queue to go');
   const all = await events();
   assert.deepEqual(all.filter((e) => e.type === 'user').map((e) => e.data.text), ['gate', 'desk alone'], 'only the message no phone touched');
-  assert.deepEqual(all.filter((e) => e.type === 'unheld').map((e) => [e.data.id, e.data.why]).sort(), [desk[1], desk[2], phones].map((id) => [id, 'session-ended']).sort());
+  assert.deepEqual(all.filter((e) => e.type === 'unheld').map((e) => [e.data.id, e.data.why]).sort(), [desk[1], desk[2], desk[3], phones].map((id) => [id, 'session-ended']).sort());
 });

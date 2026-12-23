@@ -6,7 +6,7 @@ import { applyEvent, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEve
 import { liveCall } from '../live-call.mjs';
 import { defaultEffort } from '../../../../packages/protocol/effort.mjs';
 import { raises } from '../../../../packages/protocol/index.mjs';
-import { chatFailed, modes, LOOSE, imgSrc, md, filesRoot, shownInput, fenceClosed } from '../helpers.mjs';
+import { chatFailed, modes, LOOSE, imgSrc, md, filesRoot, shownInput, fenceClosed, touchScreen } from '../helpers.mjs';
 import { artifactInfo } from '../artifact.mjs';
 import { MACRO_WHY } from '../macro-words.mjs';
 import { liveCard } from './live-card.mjs';
@@ -246,17 +246,35 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // saving }. was: the daemon's words the edit started from (a save sends it, so another window's save meanwhile is a
   // 409 changed, never overwritten); saving: the words sent, the box read-only until the answer.
   const edits = new Map();
+  // On a phone, an open edit's changed words are also in its storage (EK + chat ID: held ID -> { text, was, lost }), so a reload,
+  // an app the phone killed or a sign-in opens the edit again (editsBack, once its chat is read). Called after every change to e.
+  const EK = 'p9-next-held-edits:', keptEdits = chat => { try { return JSON.parse(localStorage.getItem(EK + chat)) || {}; } catch { return {}; } };
+  const keepEdit = e => {
+    if (!isRemotePhone()) return;
+    const all = keptEdits(e.chat);
+    if (edits.get(e.held) === e && e.text !== e.was) all[e.held] = { text: e.text, was: e.was, lost: e.saving ?? e.lost }; else delete all[e.held];
+    try { if (Object.keys(all).length) localStorage.setItem(EK + e.chat, JSON.stringify(all)); else localStorage.removeItem(EK + e.chat); } catch {}
+  };
+  const closeEdit = e => { edits.delete(e.held); keepEdit(e); };
+  // waiting: the chat's held messages as just read. Words the daemon already has (the page went before the save's answer) need no editor.
+  const editsBack = (chat, waiting) => {
+    if (isRemotePhone()) for (const [held, k] of Object.entries(keptEdits(chat))) {
+      if (edits.has(held) || typeof k?.text !== 'string' || typeof k.was !== 'string') continue;
+      const e = { chat, held, text: k.text, was: k.was, base: k.was, saving: null, op: null, lost: k.lost ?? null };
+      if (waiting.some(h => h.id === held && h.text === k.text)) closeEdit(e); else edits.set(held, e);
+    }
+  };
   // An edit's words: text (typed), was (what the save's guard sends), base (the daemon's newest), saving (out), op (its save's),
   // lost (words of a save with no sure answer). The note line says what became of it.
   const editNote = (chat, text) => { if (text) refused.set(chat, text); else if (refused.get(chat)?.startsWith(EDIT)) refused.delete(chat); };
   const editSeen = (e, d) => {
-    if (d.op && d.op === e.op) { editNote(e.chat, e.lost != null && EDIT + ' that got no sure answer was saved.'); if (e.saving != null || e.text === d.text) edits.delete(d.id); else { e.was = e.base = d.text; e.lost = null; } return; }
+    if (d.op && d.op === e.op) { editNote(e.chat, e.lost != null && EDIT + ' that got no sure answer was saved.'); if (e.saving != null || e.text === d.text) edits.delete(d.id); else { e.was = e.base = d.text; e.lost = null; } return keepEdit(e); }
     if (e.text === e.was) e.text = e.was = d.text;
     e.base = d.text;
   };
   // Its message left: a take-back returns the changed words for the box; else words the daemon does not have go in the box.
   const editGone = (e, toBack) => {
-    edits.delete(e.held); const changed = e.text !== e.base;
+    closeEdit(e); const changed = e.text !== e.base;
     if (toBack) return changed ? e.text : undefined;
     if (!changed || !e.text.trim()) return editNote(e.chat, null);
     back(e.chat, e.text, []);
@@ -387,7 +405,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const seenModes = {};
   // macroList: a run started (the card's Last run); usage: a turn reported new plan limits.
   const lastCommands = {};
-  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); if (unseen[s.id]) { delete unseen[s.id]; keepUnseen(); } if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
+  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); try { localStorage.removeItem(EK + s.id); } catch {} if (unseen[s.id]) { delete unseen[s.id]; keepUnseen(); } if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
     macroList: s => card.macroList(s), usage: () => card.usage(),
     modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); },
     commands: (agent, list) => { lastCommands[agent] = list; } };
@@ -781,6 +799,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     }
     // An open edit whose message left in events this read skipped is settled here; one still waiting meets its newest words.
     // A save in flight is settled by its answer instead.
+    editsBack(s.id, f.held);
     for (const e of [...edits.values()]) if (e.chat === s.id) { const h = f.held.find(h => h.id === e.held); if (h) editSeen(e, { id: h.id, text: h.text }); else if (e.saving == null) editGone(e, false); }
     emit();
     if (!bg && s.id === active && isRemotePhone()) setTimeout(prefetchRecent, 50);
@@ -1514,25 +1533,29 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     heldEdit(held) { return edits.get(held) ?? null; },
     editHeld(chatId, held, text) {
       if (text != null) edits.set(held, { chat: chatId, held, text, was: text, base: text, saving: null, op: null, lost: null });
-      else if (edits.get(held)?.saving == null) { edits.delete(held); editNote(chatId, null); }
+      else { const e = edits.get(held); if (e?.saving == null) { if (e) closeEdit(e); editNote(chatId, null); } }
       emit();
     },
-    editText(held, text) { const e = edits.get(held); if (e && e.saving == null) e.text = text; },
+    editText(held, text) { const e = edits.get(held); if (e && e.saving == null) { e.text = text; keepEdit(e); } },
     async saveHeld(held) {
       const e = edits.get(held); if (!e || e.saving != null) return;
-      if (e.text === e.was) { edits.delete(held); return emit(); }
-      e.saving = e.text; e.op = crypto.randomUUID(); e.lost = null; emit(); const base = e.base;
+      if (e.text === e.was) { closeEdit(e); return emit(); }
+      // A phone with no signal is told at once: the call would hold the editor shut while it tries again.
+      if (isRemotePhone() && offline()) { editNote(e.chat, EDIT + ' was not saved: this phone is offline. It is still open.'); return emit(); }
+      e.saving = e.text; e.op = crypto.randomUUID(); e.lost = null; keepEdit(e); emit(); const base = e.base;
       const r = await call('heldText', { op: e.op, id: e.chat, held, text: e.saving, was: e.was }).catch(() => null);
       if (edits.get(held) !== e) return; // its own event or its message leaving settled it
       const sent = e.saving, err = r?.body?.error, unsure = !r?.status || r.status === 503 || err === 'outcome-unknown', s = chats.get(e.chat);
       e.saving = null;
       if (unsure) e.lost = sent;
-      if (r?.status === 200) { edits.delete(held); editNote(e.chat, null); const h = s?.held?.find(h => h.id === held); if (h) h.text = sent; } // its event follows with the same words
+      if (r?.status === 200) { closeEdit(e); editNote(e.chat, null); const h = s?.held?.find(h => h.id === held); if (h) h.text = sent; } // its event follows with the same words
       // Its message already gone (a catch-up skipped its event): settled here.
       else if (s && !s.held?.some(h => h.id === held)) editGone(e, false);
       // A newer held-text event that came first already moved base on; the answer's older words do not set it back.
-      else if (err === 'changed' && typeof r.body.text === 'string') { if (e.base === base) e.base = r.body.text; e.was = e.base; editNote(e.chat, EDIT + ' was not saved: another window changed it to "' + e.base + '". ' + (globalThis.matchMedia?.('(pointer: coarse)').matches ? 'Save puts yours over it; Cancel keeps that one.' : 'Enter saves yours over it; Esc keeps that one.')); }
+      else if (err === 'changed' && typeof r.body.text === 'string') { if (e.base === base) e.base = r.body.text; e.was = e.base; editNote(e.chat, EDIT + ' was not saved: another window changed it to "' + e.base + '". ' + (touchScreen() ? 'Save puts yours over it; Cancel keeps that one.' : 'Enter saves yours over it; Esc keeps that one.')); }
+      else if (err === 'sender-signed-out') editNote(e.chat, EDIT + ' was not saved: a phone that wrote or edited this message is signed out, so it will not be sent. Take it back into the box to send it yourself.');
       else if (err !== 'not-held') editNote(e.chat, EDIT + (unsure ? ' got no sure answer, so it may or may not be saved.' : ' was not saved (' + (err || 'HTTP ' + r.status) + ').') + ' It is still open.');
+      if (edits.get(held) === e) keepEdit(e);
       emit();
     },
     unhold(chatId, held, drop, now) {

@@ -3691,6 +3691,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const item = session && [...session.held, ...session.queued].find((x) => x.id === body.held);
       if (!item) return refused(409, 'not-held');
       if (!editable(item.body)) return refused(409, 'not-editable');
+      if (!item.allowed()) return refused(409, 'sender-signed-out'); // it will not go (below), so no words are taken for it
       if (item.body.text !== body.was) return { status: 409, error: 'changed', text: item.body.text };
       if (!body.text.trim() && !item.images.length) return refused(400, 'request-refused');
       // Edited into a /goal line, it is read as prompt() reads a typed one: "/goal status" asks as a bare /goal, and a held
