@@ -1,6 +1,7 @@
 // The daemon's durable record (sqlite, in the 0700 state home): chat events with monotonic cursors, conversations,
 // and operation IDs. Every mutation carries an operation ID bound to its login and payload; a retry gets the stored
 // reply, an ID whose first attempt never finished gets "outcome unknown", and nothing runs twice.
+import { LINK_PREVIEW_ROUTE } from '../../packages/protocol/web-link.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
@@ -479,7 +480,7 @@ export function operations(ledger, login) {
   return async (c, next) => {
     // A file's pieces are a read sent as a POST (its offset in the body): nothing to replay, and up to 4 MiB of base64 each
     // that would otherwise sit in the ledger for a week.
-    if (['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) || READ_POST.test(c.req.path)) return next();
+    if (['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) || READ_POST.test(c.req.path) || c.req.path === LINK_PREVIEW_ROUTE) return next();
     const id = c.req.header('x-p9-op') ?? '';
     if (!UUID.test(id)) return c.json({ error: 'operation-id-required' }, 428);
     const fingerprint = createHash('sha256').update(c.req.method + ' ' + c.req.path + '\n' + await c.req.text()).digest('hex');

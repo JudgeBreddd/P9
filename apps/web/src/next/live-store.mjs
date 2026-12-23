@@ -1244,6 +1244,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     newSprint: (id, title) => call('newSprint', { id, title }),
     sprintSettings: (id, source, setup) => call('sprintSettings', { id, source, setup }),
     // The paths the daemon finds in a chat's reply (chat-paths.mjs pathAsk.ask): its found list, or null with no answer.
+    linkPreview: (_id, url) => chat('linkPreview', { url }).then(r => r.status === 200 ? r.body : null, () => null),
     paths: (id, list) => call('chatPaths', { id, paths: list }).then(r => r?.status === 200 && Array.isArray(r.body?.found) ? r.body.found : null),
     // The daemon sends no event for a rename or a delete, so the list (the rows' and breadcrumb's names) is read again.
     // A save that meets another read-then-save of the project is refused 409 locating, never queued (projects.mjs locked):

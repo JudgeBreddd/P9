@@ -141,6 +141,8 @@ let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false, focusWired =
 // A project's page loads the first time one opens (never on screen at startup; pays for the hover card's bytes).
 const ProjectPage = lazy(() => import("./project-page").then((m) => ({ default: m.ProjectPage })))
 const MachineIcon = lazy(() => import("./machine-icon").then((m) => ({ default: m.MachineIcon })))
+import type { PreviewStore } from "./link-preview"
+const LinkPreview = React.lazy(() => import("./link-preview").then(m => ({ default: m.LinkPreview }), () => ({ default: () => null })))
 const ThreadPeek = lazy(() => import("./thread-peek").then((m) => ({ default: m.ThreadPeek })))
 const RemoteConnect = lazy(() => import("./remote-connect"))
 const RemoteFolders = lazy(() => import("./remote-folders"))
@@ -1034,6 +1036,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const composerBox = () => composerIn(chatMainRef.current)
   const threadScrollRef = React.useRef<HTMLDivElement>(null)
   const [scrollEl, setScrollEl] = React.useState<HTMLDivElement | null>(null)
+  const [previewTarget, setPreviewTarget] = React.useState<Element | null>(null)
   const scrollMount = React.useCallback((el: HTMLDivElement | null) => { threadScrollRef.current = el; setScrollEl(el) }, [])
   // Reading column geometry is written straight to the DOM (no React state) so a sidebar drag never lags a frame and snaps back.
   const threadColRef = React.useRef<HTMLDivElement>(null)
@@ -3133,6 +3136,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             ref={scrollMount}
             data-slot="thread-scroll"
             data-thread-chat={activeChat?.id}
+            onPointerOver={previewTarget ? undefined : (e) => {
+              if (e.pointerType === "mouse" && !e.buttons && e.target instanceof Element && e.target.closest("[data-msg] a.link")) setPreviewTarget(e.target)
+            }}
             onPointerDown={(e) => { touchRef.current = e.pointerType === "touch" }}
             onMouseUp={readSel}
             onKeyUp={readSel}
@@ -3152,6 +3158,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             }}
             className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-6 md:px-8 md:pt-8 md:pb-8"
           >
+          {previewTarget && scrollEl && activeChat && <React.Suspense fallback={null}>
+            <LinkPreview target={previewTarget} container={scrollEl} chat={activeChat.id} store={store as PreviewStore} />
+          </React.Suspense>}
           <div
             ref={threadColMount}
             data-slot="thread-column"

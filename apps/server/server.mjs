@@ -51,6 +51,8 @@ import { daemonEditor, editorProblem, editorDownload, EDITOR_DIR } from '../desk
 import { AGENTS, adminCommand, wizardDependencies, found as onPath, placeAgents } from './deps.mjs';
 import pkg from '../../package.json' with { type: 'json' };
 import { setupRoutes } from './setup-routes.mjs';
+import { linkPreviews } from './link-preview.mjs';
+import { LINK_PREVIEW_ROUTE, webLink } from '../../packages/protocol/web-link.mjs';
 import { createMachine } from './machine.mjs';
 import { createMachineLinks } from './machine-links.mjs';
 
@@ -787,6 +789,14 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const sizes = ownership && planSizes({ limitsFile: path.join(ownership, 'usage-limits.db'), turnsFile: path.join(ownership, 'telemetry.db') });
   api.get('/usage/plan', async (c) => c.json(usageReport((await usageNow()).limits, Date.now(), sizes?.()))); // USE-1: plan_usage's answer
   api.post('/anymouse', async (c) => reply(c, await anymouse(await json(c))));
+  const previewLink = linkPreviews();
+  api.post(LINK_PREVIEW_ROUTE, async (c) => {
+    const url = webLink((await json(c).catch(() => null))?.url);
+    if (!url) return c.json({ error: 'invalid-url' }, 400);
+    stillAuthorized();
+    const preview = await previewLink(url);
+    return preview ? c.json(preview) : c.body(null, 204);
+  });
   api.get('/chat/:id/notes', (c) => reply(c, chat.workerNotes(c.req.param('id'))));
   api.get('/chat/:id/folder', async (c) => reply(c, await chat.folder(c.req.param('id'))));
   api.post('/chat/:id/paths', async (c) => { const body = await c.req.json().catch(() => null); return reply(c, await chat.paths(c.req.param('id'), body?.paths)); });
