@@ -54,7 +54,12 @@ const theme = EditorView.theme({
   ".cm-panel.cm-search label, .cm-panel.cm-goto-line label": { display: "inline-flex", alignItems: "center", gap: "0.25rem", fontSize: "inherit" },
   ".cm-panel [name=close], .cm-panel .cm-dialog-close": { top: "0.375rem", right: "0.375rem", width: "2rem", height: "2rem", fontSize: "1.25rem", color: "inherit" },
   // Finding by pattern and selecting every match are left to a wider screen, where Replace gets a row of its own.
-  "@media (width < 40rem)": { ".cm-panel.cm-search [name=select], .cm-panel.cm-search label:has([name=re])": { display: "none" } },
+  "@media (width < 40rem)": {
+    ".cm-panel.cm-search [name=select], .cm-panel.cm-search label:has([name=re])": { display: "none" },
+    ".cm-content": { padding: "0.25rem 0" },
+    ".cm-line": { padding: "0 0.25rem" },
+    ".cm-lineNumbers .cm-gutterElement": { minWidth: "1.5rem", padding: "0 0.25rem" },
+  },
   "@media (width >= 40rem)": { ".cm-panel.cm-search .cm-textfield[name=replace]": { flexBasis: "50%" } },
   // The page's own rule for phone fields (next.css) loses to this theme's selectors.
   "@media (width < 48rem), (pointer: coarse)": { ".cm-panel .cm-textfield": { fontSize: "1rem" } },
@@ -108,7 +113,7 @@ function KeyRow({ editor }: { editor: React.RefObject<EditorView | null> }) {
   return (
     // A press that reached the page would take the focus, and with it the keyboard.
     <div role="toolbar" aria-label="Editing keys" data-slot="editor-keys" onMouseDown={(e) => e.preventDefault()} onContextMenu={(e) => e.preventDefault()}
-      className="hidden touch-manipulation gap-1 select-none [-webkit-touch-callout:none] pointer-coarse:[.kbd_&]:flex">
+      className="hidden touch-manipulation gap-1 px-1 pb-1 select-none [-webkit-touch-callout:none] pointer-coarse:[.kbd_&]:flex">
       {KEYS.map((key) => (
         <Button key={key.name} type="button" variant="secondary" tabIndex={-1} aria-label={key.name} className={"h-10 min-w-0 flex-1 px-0 text-base" + (key.name === "Tab" ? " grow-[1.4] text-xs" : " font-mono")}
           onPointerDown={() => { stop(); held.current = false; if (key.hold) repeat(key, 350) }} onPointerUp={stop} onPointerCancel={stop} onPointerLeave={stop}

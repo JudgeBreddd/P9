@@ -107,6 +107,9 @@ test('/next Files editor: on a phone it fills the screen at 14 px text, and Mark
     assert.deepEqual(await ed.boundingBox(), { x: 0, y: 0, width: 390, height: 844 }, 'the whole screen');
     assert.equal(await text.evaluate((e) => getComputedStyle(e).fontSize), '14px');
     await ed.locator('.cc-heading').first().waitFor();
+    // The text has the screen's whole width and all but two slim rows of its height.
+    const code = await ed.locator('.cm-editor').boundingBox();
+    assert.ok(code.x === 0 && code.width === 390 && code.height >= 760, 'edge to edge: ' + JSON.stringify(code));
     await shot('phone-editor-md-edit-' + skin);
     await ed.getByRole('button', { name: 'Preview', exact: true }).tap();
     await ed.locator('[data-slot="file-rendered"] em', { hasText: 'words' }).waitFor();

@@ -635,6 +635,8 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await dock.waitFor();
   assert.match(await dock.inputValue(), /^`readme\.md` lines? [\d-]+:\n```markdown\n[^]*\*\*bold\*\*[^]*\n```\n$/);
   await dock.fill('');
+  // The notices of the saves above lie over the bottom tabs until they go or are closed.
+  for (const notice = page.getByRole('button', { name: 'Close toast' }); await notice.count();) { await notice.first().click(); await page.waitForTimeout(600); }
   await tab('Files').click();
   // An image is shown read-only.
   await view.locator('[data-file="dot.png"]').click();

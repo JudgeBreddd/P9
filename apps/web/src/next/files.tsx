@@ -403,12 +403,12 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
   const spot = line ? key + ":" + line : ""
   return (
     <Dialog open={!!name} onOpenChange={(o) => { if (!o) onClose() }}>
-      {/* On a phone it is the whole visible screen, above the keyboard. Ctrl S saves from anywhere in the editor, its title and buttons too (the old modal's own keys). */}
-      <DialogContent data-slot="file-editor" onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className="max-sm:z-[60] flex h-[min(85vh,48rem)] flex-col gap-3 max-sm:top-[var(--vvtop,0px)] max-sm:h-[var(--vvh,100dvh)] max-sm:max-w-none max-sm:translate-y-0 max-sm:gap-2 max-sm:rounded-none max-sm:p-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] max-sm:[.kbd_&]:pb-2 sm:max-w-4xl">
-        <DialogTitle className="truncate pr-8 font-mono text-sm">{shownName}</DialogTitle>
+      {/* On a phone it is the whole visible screen, above the keyboard, and the text runs edge to edge: only the rows around it keep a margin. Ctrl S saves from anywhere in the editor, its title and buttons too (the old modal's own keys). */}
+      <DialogContent data-slot="file-editor" onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className="max-sm:z-[60] flex h-[min(85vh,48rem)] flex-col gap-2 p-2 *:data-[slot=dialog-close]:top-1 *:data-[slot=dialog-close]:right-1 max-sm:top-[var(--vvtop,0px)] max-sm:h-[var(--vvh,100dvh)] max-sm:max-w-none max-sm:translate-y-0 max-sm:gap-0 max-sm:rounded-none max-sm:p-0 max-sm:pb-[env(safe-area-inset-bottom)] max-sm:[.kbd_&]:pb-0 sm:max-w-4xl">
+        <DialogTitle className="truncate pr-8 pl-1 font-mono text-sm max-sm:py-2 max-sm:pr-10 max-sm:pl-2">{shownName}</DialogTitle>
         <DialogDescription className="sr-only">{fixed || isImage ? "Read-only" : "Edit, then Ctrl S to save."}</DialogDescription>
         {conflict && (
-          <div data-slot="file-conflict" className="flex flex-col gap-2 rounded-lg border border-border bg-muted/50 p-3 text-xs">
+          <div data-slot="file-conflict" className="flex flex-col gap-2 rounded-md border border-border bg-muted/50 p-3 text-xs max-sm:rounded-none max-sm:border-x-0 max-sm:border-b-0 max-sm:p-2">
             {conflict.diskHash !== undefined ? (
               <>
                 <p>Changed on disk since you opened it. Your text is still here.</p>
@@ -427,7 +427,7 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
             )}
           </div>
         )}
-        <div className="flex min-h-0 flex-1 overflow-hidden rounded-lg border border-border bg-background">
+        <div className="flex min-h-0 flex-1 overflow-hidden rounded-md border border-border bg-background max-sm:rounded-none max-sm:border-x-0">
           {isImage ? (
             !image ? <p className="m-auto text-xs text-muted-foreground">Loading…</p>
               : "error" in image ? <p className="m-auto max-w-sm px-3 text-center text-xs text-muted-foreground">{(fileImageError as Record<string, string>)[image.error] ?? "Not readable: " + image.error}</p>
@@ -451,7 +451,7 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
             </React.Suspense>
           )}
         </div>
-        <div data-slot="file-foot" className="flex items-center gap-2 text-xs text-muted-foreground">
+        <div data-slot="file-foot" className="flex items-center gap-2 pl-1 text-xs text-muted-foreground max-sm:px-2 max-sm:py-1">
           <span className="min-w-0 truncate font-mono max-sm:hidden">{shownName}</span>
           <span className="flex-1" />
           {ask && hasPick && <Button variant="outline" size="sm" onMouseDown={(e) => e.preventDefault()} title="Puts the selected lines in the message box. You send it." onClick={() => {
