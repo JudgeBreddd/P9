@@ -228,6 +228,94 @@ test('a detached folder switches to main from the Git card, and Pull requests li
   assert.deepEqual(errors, []);
 });
 
+test('the Git card lists the repository\'s folders with their chats, PR and changes, and a row commits in its own folder', { timeout: 60000 }, async (t) => {
+  const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const D = '44444444-4444-4444-8444-444444444444';
+  const list = [...LIST, { id: D, provider: 'claude', title: 'Prices in cents', folder: '/w-prices', project: 'p1', created: LIST[0].created, used: LIST[0].used - 1000, state: 'turn' }];
+  await page.addInitScript(({ list, HISTORY, D }) => {
+    const ST = { root: '/w', branch: 'main', isDefault: true, defaultBranch: 'main', head: 'a'.repeat(40), remote: 'origin', upstream: 'origin/main', ahead: 0, behind: 0, stamp: 's1', files: [] };
+    const AT = {
+      '/w-prices': { ...ST, root: '/w-prices', branch: 'prices', isDefault: false, upstream: 'origin/prices', head: 'b'.repeat(40), stamp: 's2', files: [{ path: 'cart.ts', xy: '.M' }, { path: 'price.ts', xy: '??' }] },
+      '/w-old': { ...ST, root: '/w-old', branch: null, isDefault: false, upstream: null, head: 'c1d2e3f4'.repeat(5), stamp: 's3' },
+    };
+    window.sent = []; window.opened = [];
+    window.p9 = { openLink: async () => ({ opened: true }), chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }] } };
+      if (action === 'events' && body.only) { window.opened.push(...body.only); return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } }; }
+      if (action === 'gitStatus') return { status: 200, body: AT[body.folder] ?? ST };
+      if (action === 'gitWorktrees') return { status: 200, body: { here: '/w', worktrees: [
+        { folder: '/w', head: ST.head, branch: 'main', bare: false, prunable: false, chats: [list[0].id] },
+        { folder: '/w-prices', head: AT['/w-prices'].head, branch: 'prices', bare: false, prunable: false, chats: [D] },
+        { folder: '/w-old', head: AT['/w-old'].head, branch: null, bare: false, prunable: false, chats: [] },
+      ] } };
+      if (action === 'gitPr') return { status: 200, body: { root: '/w', remote: 'origin', branch: 'main', local: 'main', gh: 'ok', pr: null } };
+      if (action === 'gitAct') { window.sent.push(body.act); return { status: 200, body: { done: ['commit'], git: { ...AT[body.act.folder], files: [{ path: 'price.ts', xy: '??' }] } } }; }
+      if (action === 'githubPulls') return { status: 200, body: { repo: 'example/shop', pulls: [
+        { number: 21, title: 'Card prices keep their cents', draft: false, branch: 'prices', author: 'ann', checks: 'SUCCESS' }] } };
+      if (action === 'githubReference' && body.number === 21) return { status: 200, body: {
+        repo: 'example/shop', number: 21, kind: 'pull', url: 'https://github.com/example/shop/pull/21', title: 'Card prices keep their cents', state: 'OPEN',
+        body: 'Prices.', checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [] } };
+      if (action === 'macros') return { status: 200, body: { macros: [] } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+      if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { list, HISTORY, D });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const shot = async (name, el) => { await page.waitForTimeout(400); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await (el ?? page).screenshot()).toString('base64')); };
+  // The card's summary line: the folders git links to this repository, and how many open chats are in them.
+  const line = page.locator('[data-slot="git-trees"]');
+  await line.filter({ hasText: '3 folders · 2 agents in them' }).waitFor({ timeout: 15000 });
+  await shot('git-trees-line-dark', page.locator('[data-slot="git-actions"]').first().locator('..'));
+  await line.click();
+  const dialog = page.getByRole('dialog', { name: 'Folders of this repository' });
+  const rows = dialog.locator('[data-worktree]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="tree-changed"]').length === 3);
+  await dialog.locator('[data-tree-pr="21"]').waitFor();
+  assert.deepEqual(await rows.evaluateAll(r => r.map(li => li.dataset.worktree)), ['/w', '/w-prices', '/w-old']);
+  const text = async (f) => (await dialog.locator(`[data-worktree="${f}"] > div`).first().innerText()).replace(/\s+/g, ' ').trim();
+  assert.equal(await text('/w'), 'w main project folder 0 changed');
+  assert.equal(await text('/w-prices'), 'w-prices prices 2 changed #21 passed');
+  assert.equal(await text('/w-old'), 'w-old detached at c1d2e3f 0 changed');
+  // The chats there, by title; a working one says so, in P9's blue.
+  const chat = dialog.locator(`[data-tree-chat="${D}"]`);
+  assert.equal((await chat.innerText()).replace(/\s+/g, ' ').trim(), 'Prices in cents working');
+  assert.equal(await dialog.locator('[data-worktree="/w-old"] [data-tree-chat]').count(), 0);
+  await shot('git-trees-dark', dialog);
+  await page.evaluate(() => document.documentElement.classList.remove('dark'));
+  await shot('git-trees-light', dialog);
+  // A row's menu has only Commit, Push and Pull; its Commit sends that folder with the files it listed.
+  const row = dialog.locator('[data-worktree="/w-prices"]');
+  await row.locator('[data-slot="git-menu"]').click();
+  await page.locator('[data-slot="git-menu-items"] [data-git-item="pull"]').waitFor();
+  assert.deepEqual(await page.locator('[data-slot="git-menu-items"] [data-git-item]').evaluateAll(r => r.map(i => i.dataset.gitItem)), ['commit', 'push', 'pull']);
+  await page.keyboard.press('Escape');
+  await row.locator('[data-slot="git-go"]').filter({ hasText: 'Commit' }).click();
+  const commit = page.locator('[data-slot="git-commit"]');
+  await commit.locator('textarea[name="msg"]').fill('Prices keep their cents');
+  await commit.locator('[data-slot="git-commit-ok"]').click();
+  await page.waitForFunction(() => window.sent.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.sent[0]), { action: 'commit', root: '/w-prices', branch: 'prices', head: 'b'.repeat(40), stamp: 's2',
+    message: 'Prices keep their cents', files: ['cart.ts', 'price.ts'], folder: '/w-prices' });
+  await row.locator('[data-slot="tree-changed"]').filter({ hasText: '2 changed' }).waitFor(); // read again after the commit (the fake keeps two)
+  // View PR closes the list and opens that PR's view.
+  await row.locator('[data-tree-pr="21"]').click();
+  await dialog.waitFor({ state: 'hidden' });
+  const pr = page.getByRole('dialog', { name: '#21 Card prices keep their cents' });
+  await pr.waitFor();
+  await page.keyboard.press('Escape'); await pr.waitFor({ state: 'hidden' });
+  // A chat there opens that chat.
+  await line.click();
+  await chat.click();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.waitForFunction((D) => window.opened.includes(D), D);
+  assert.deepEqual(errors, []);
+});
+
 test('# in the message box lists the linked repo\'s open PRs and issues; picking one writes #N, and the phone opens the PR list', { timeout: 90000 }, async (t) => {
   const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
   const { server, browser } = await openDist(t);

@@ -2105,6 +2105,15 @@ answers whichever screen the window loaded (https or http only).
   refused one answers 409 `folder-unavailable`, never the chat folder's repository in its place. Git runs from that folder's repository top folder
   (`git rev-parse --show-toplevel`), so a chat linked to a package inside a bigger repository lists and commits the same
   repository paths. A chat with no folder answers 409 `folder-unavailable` and the card hides its git rows.
+- **Worktree folders.** `GET /chat/:id/git/worktrees` (desktop only; 403 on the phone listener) lists the chat
+  repository's worktrees as `git worktree list --porcelain -z` gives them, each with the open (not archived) chats whose
+  newest `folder` event lies in it (the deepest worktree wins). It runs no write. A worktree row's status read
+  (`GET /chat/:id/git?folder=`) and its `commit`, `push`, `pull` and `write` take a `folder` only when it is one of that
+  list's folders exactly as git prints it (no trailing slash, subfolder, `..` or other spelling) and is neither bare nor
+  prunable; anything else answers 409 `not-a-worktree`, and a non-string or over-long value 400 `bad-folder`. Every
+  other action with a `folder` answers 400 `bad-folder` before anything runs, so Switch to main, Open PR, Merge and Ready
+  act only on the chat's own folder. Each step in that folder keeps the card's checks (seen root, branch, head, stamp,
+  the push question's token). The list offers no delete.
 - **Project GitHub checkout.** The desktop project page sets or clears the checkout through
   `POST /projects/:id/github` (403 on the phone listener, no MCP tool). P9 checks the folder under the same rules as
   chat folders, requires the checkout root and reads one effective GitHub `origin` URL using the read-only Git

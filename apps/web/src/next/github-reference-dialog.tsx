@@ -50,9 +50,9 @@ export const messages: Record<string, string> = {
   "github-link-changed": "The project’s GitHub link changed. Reopen the reference to see the current repository.",
 }
 
-type Pull = { number: number; title: string; draft: boolean; branch: string; author: string; checks: string | null }
+export type Pull = { number: number; title: string; draft: boolean; branch: string; author: string; checks: string | null }
 // #N in P9's blue (the kit's, apps/web/src/k9/kit.mjs: the light theme's --ring is grey). The head's checks as a word and its colour: green passed, red failing, plain while running or with none.
-const CHECKS: Record<string, [string, string]> = { SUCCESS: ["passed", "text-success"], FAILURE: ["failing", "text-destructive"], ERROR: ["failing", "text-destructive"],
+export const CHECKS: Record<string, [string, string]> = { SUCCESS: ["passed", "text-success"], FAILURE: ["failing", "text-destructive"], ERROR: ["failing", "text-destructive"],
   PENDING: ["running", ""], EXPECTED: ["waiting", ""] }
 
 // The linked repository's open PRs, read from GitHub (git-actions.mjs pulls), whatever the folder has checked out;

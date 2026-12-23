@@ -2776,7 +2776,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                       viewPr={() => (store as unknown as { viewPr: () => Promise<{ url?: string; why?: string }> }).viewPr()}
                       github={!!githubRepo}
                       toComposer={(t) => { setDraft(draft ? draft + "\n" + t : t); requestAnimationFrame(() => composerBox()?.focus()) }}
-                      ask={gitAsk} asked={() => setGitAsk(null)} />
+                      ask={gitAsk} asked={() => setGitAsk(null)}
+                      trees={{ chats, openChat: (id) => { store.selectChat(id); setPage(null); setProjectPage(null) } }} />
                   </React.Suspense>
                 )}
                 tasks={snap.tasks}

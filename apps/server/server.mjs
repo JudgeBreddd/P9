@@ -900,7 +900,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Git actions (SECURITY.md § Git actions): the chat folder's status and the card's commit; desktop-only (no MCP
   // tool or phone reaches it). The linked repo's PRs, issues and a PR's Merge are GitHub's, not the folder's: the phone
   // reads and merges them too.
-  api.get('/chat/:id/git', async (c) => desktop(c, async () => reply(c, await git.status(c.req.param('id')))));
+  api.get('/chat/:id/git', async (c) => desktop(c, async () => reply(c, await git.status(c.req.param('id'), c.req.query('folder')))));
+  api.get('/chat/:id/git/worktrees', async (c) => desktop(c, async () => reply(c, await git.worktrees(c.req.param('id')))));
   api.post('/chat/:id/github/:number/merge', async (c) => reply(c,
     await git.mergeReference(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
   api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'))));
