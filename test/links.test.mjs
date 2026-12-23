@@ -154,8 +154,9 @@ test('links: while the loop question is open, and after Stop here, a waiting mes
   assert.equal((await call(instance, `/asks/${ask.id}/answer`, 'POST', { text: 'Stop here', via: 'list' })).status, 200);
   assert.equal((await swap()).error, 'stopped-by-user');
   await call(instance, `/chat/${B}/cancel`, 'POST', {});
-  await until(instance, (e) => e.conversation === B && e.type === 'user' && e.data.text?.includes('wait 5'), at);
-  assert.ok(!(await users(instance, B)).some((e) => e.data.text?.includes('new words')));
+  // A cancelled turn hands what waited back unsent, still in its first words.
+  const { hit } = await until(instance, (e) => e.conversation === B && e.type === 'unheld' && e.data.id === last.held, at);
+  assert.equal(hit.data.text, 'wait 5'); assert.equal(hit.data.why, 'cancelled');
 });
 
 test('links: the user\'s own words on the loop guard go to the sender; dismissing it stops them', { timeout: 240000 }, async (t) => {
