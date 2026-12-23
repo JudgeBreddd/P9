@@ -54,6 +54,9 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
   return { status: response.status, body: answer };
 }
 
+// The daemon this page belongs to, for a Settings page: the window's bridge, else the phone's own; null in neither.
+export const ownChat = () => { const p9 = /** @type {any} */ (globalThis).p9; return p9?.chat ? p9.chat.bind(p9) : document.querySelector('meta[name="p9-remote"]') ? phoneChat() : null; };
+
 // No agent ids: the routes that check them (agentTerminal, the agents fetch) are not /next's.
 export function phoneChat(net = {}) {
   const routes = chatRoutes([]);

@@ -144,9 +144,9 @@ test('Phase 10: auth state machine and threat model surface 12 with real passkey
   // CSRF and Origin on a session: a mutation without the token, or from another origin, is refused.
   assert.equal((await server.remote('/terminals', { method: 'POST', body: {}, headers: { cookie: 'p9s=' + sessionA.token } })).status, 403);
   assert.equal((await server.remote('/files?path=note.txt', { session: sessionA, headers: { origin: 'https://evil.example' } })).status, 403);
-  // Device management is desktop-only: the TCP port has no /devices routes even with a valid session.
-  assert.equal((await server.remote('/devices', { session: sessionA })).status, 404);
-  assert.equal((await server.remote('/devices/reset', { method: 'POST', session: sessionA })).status, 404);
+  // Device management takes a session (what one may do with it: phone-access.test.mjs).
+  assert.equal((await server.remote('/devices')).status, 401);
+  assert.equal((await server.remote('/devices/reset', { method: 'POST' })).status, 401);
   assert.equal((await server.desk('/auth/login/options', 'POST')).status, 404);
   // An operation ID one device used cannot be replayed by another device.
   const op = randomUUID();
@@ -166,7 +166,7 @@ test('Phase 10: auth state machine and threat model surface 12 with real passkey
   assert.equal((await server.remote('/auth/login/verify', { method: 'POST', body: again.response })).status, 401);
   sessionA = again;
   assert.equal((await server.remote('/health', { session: sessionA })).status, 200);
-  console.log('PASS CSRF/origin 403, /devices 404 on TCP, per-device operation IDs, second login keeps the first, replayed assertion 401');
+  console.log('PASS CSRF/origin 403, /devices 401 without a session, per-device operation IDs, second login keeps the first, replayed assertion 401');
 
   // Lock: 423 on every route for that device only; another device unlocking does not unlock it; its passkey does.
   assert.equal((await server.desk('/devices/' + deviceA + '/lock', 'POST')).status, 200);

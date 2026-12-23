@@ -1,4 +1,4 @@
-// The remote login page: request enrollment (the desktop approves it), register a passkey, or log in with one.
+// The remote login page: request enrollment (the user approves it), register a passkey, or log in with one.
 // Phase 11 builds the phone UI behind it; this page only gets a device a session.
 export const loginPage = '<!doctype html><html lang="en"><head><meta charset="utf-8">'
   + '<meta name="viewport" content="width=device-width, initial-scale=1"><title>P9 login</title>'
@@ -7,7 +7,7 @@ export const loginPage = '<!doctype html><html lang="en"><head><meta charset="ut
   + 'button{background:#2f5bd3;border:0}#code{font-size:2rem;letter-spacing:.3rem;text-align:center}</style></head><body>'
   + '<h1>P9</h1><button id="login">Log in with passkey</button>'
   + '<h2>New device</h2><input id="name" placeholder="Device name" maxlength="40" autocomplete="off">'
-  + '<button id="enroll">Ask the desktop to approve</button><p id="code"></p><p id="status" role="status"></p>'
+  + '<button id="enroll">Ask to join</button><p id="code"></p><p id="status" role="status"></p>'
   + '<script src="/login.js"></script></body></html>';
 
 export const loginScript = String.raw`
@@ -81,14 +81,14 @@ async function enroll() {
   const asked = await post('/auth/enroll', { name: document.getElementById('name').value.trim() });
   if (asked.status !== 201) return status('Refused (' + (asked.body.error ?? asked.status) + ')');
   document.getElementById('code').textContent = asked.body.code;
-  status('Approve this code on the desktop, then come back here.');
+  status('Approve this code on the computer or on a phone already signed in, then come back here.');
   for (let i = 0; i < 300; i++) {
     const start = await post('/auth/enroll/' + asked.body.enrollment + '/options');
     if (start.status === 200) {
       const options = start.body.options;
       const credential = await navigator.credentials.create({ publicKey: { ...options, challenge: bytes(options.challenge),
         user: { ...options.user, id: bytes(options.user.id) }, excludeCredentials: [] } }).catch(() => null);
-      if (!credential) return status('Cancelled. Ask the desktop again.');
+      if (!credential) return status('Cancelled. Ask to join again.');
       const result = await post('/auth/enroll/' + asked.body.enrollment + '/verify', encode(credential));
       // A passkey made now is under the current name, so a login asks for it first again.
       if (result.status < 300) localStorage.removeItem('p9-passkey-legacy');
