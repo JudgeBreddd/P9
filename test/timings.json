@@ -154,6 +154,7 @@
   "next-controller.test.mjs": 3,
   "next-live-2.test.mjs": 300,
   "next-live.test.mjs": 300,
+  "next-multi-machine.test.mjs": 25,
   "next-pets-links.test.mjs": 26,
   "next-phone-continue.test.mjs": 45,
   "next-phone.test.mjs": 55,

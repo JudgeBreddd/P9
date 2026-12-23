@@ -26,16 +26,17 @@ export function toLogin() {
   });
 }
 
-// One request from a phone's /next to this origin: a write carries the CSRF token and an operation ID (op, else a new one),
-// a 401 signs in again. Answers { status, body }; no answer at all is a 503 (unsure for a write).
-/** @param {string} method @param {string} path @param {unknown} [body] @param {{ fetch?: typeof globalThis.fetch, csrf?: typeof csrfToken, toLogin?: typeof toLogin, op?: string }} [o] */
-export async function phoneRequest(method, path, body, { fetch = globalThis.fetch, csrf = csrfToken, toLogin: leave = toLogin, op } = {}) {
-  const write = method !== 'GET', token = write ? csrf() : '';
+// One request from a phone's /next to this origin (or a peer machine's baseUrl): a write carries the CSRF token and an
+// operation ID (op, else a new one), a 401 signs in again on the primary origin. Cross-origin writes never fall back to
+// the primary origin's CSRF token and require a peer-scoped csrf getter. Answers { status, body }; no answer at all is 503.
+/** @param {string} method @param {string} path @param {unknown} [body] @param {{ fetch?: typeof globalThis.fetch, csrf?: typeof csrfToken, toLogin?: typeof toLogin, op?: string, baseUrl?: string }} [o] */
+export async function phoneRequest(method, path, body, { fetch = globalThis.fetch, csrf, toLogin: leave = toLogin, op, baseUrl = '' } = {}) {
+  const write = method !== 'GET', token = write ? (csrf ? csrf() : baseUrl ? '' : csrfToken()) : '';
   // A reopened phone with no token left signs in again for a fresh one, as the phone page does.
-  if (write && !token) { leave(); return { status: 401, body: { error: 'login-required' } }; }
+  if (write && !token) { if (!baseUrl) leave(); return { status: 401, body: { error: 'login-required' } }; }
   let response, answer;
   try {
-    response = await fetch(path, { method, cache: 'no-store', body: body === undefined ? undefined : JSON.stringify(body),
+    response = await fetch(baseUrl + path, { method, cache: 'no-store', ...(baseUrl && { credentials: 'include' }), body: body === undefined ? undefined : JSON.stringify(body),
       headers: { ...(write && { 'x-p9-csrf': token, 'x-p9-op': op ?? crypto.randomUUID() }), ...(body !== undefined && { 'content-type': 'application/json' }) } });
     // Only a body that is not JSON is an empty answer; a connection lost while reading it is no answer at all.
     answer = await response.json().catch((error) => { if (error instanceof SyntaxError) return {}; throw error; });
@@ -44,8 +45,8 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
     return { status: 503, body: { error: 'daemon-unavailable', ...(write && { unsure: true }) } };
   }
   // Left on the next task: the caller gets the 401 first, so a refused send is back in its box before the boxes are kept.
-  if (response.status === 401) setTimeout(leave);
-  if (response.status === 423) clearPhoneCache();
+  if (!baseUrl && response.status === 401) setTimeout(leave);
+  if (!baseUrl && response.status === 423) clearPhoneCache();
   return { status: response.status, body: answer };
 }
 

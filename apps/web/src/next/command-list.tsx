@@ -3,13 +3,20 @@
 // Lazy-loaded, so the page pays for it only on the first Ctrl+K.
 import * as React from "react"
 import { Command, CommandDialog, CommandEmpty, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command"
+import { MAINTENANCE } from "../maintenance.mjs"
 
 export type Row = [string, () => void, unknown, string | undefined]
+const MAINTAIN_IDS = new Set(["mtReload", "mtRestart", "mtRepair", "mtRebuild"])
 
-export default function CommandListDialog({ open, setOpen, rows }: { open: boolean; setOpen: (v: boolean) => void; rows: (q: string) => Row[] }) {
+export default function CommandListDialog({ open, setOpen, rows }: { open: boolean; setOpen: (v: boolean) => void; rows: (q: string, extra?: Row[]) => Row[] }) {
   const [q, setQ] = React.useState("")
   React.useEffect(() => { if (open) setQ("") }, [open])
-  const list = rows(q.trim().toLowerCase())
+  const needle = q.trim().toLowerCase()
+  // Settings > Maintenance rows load with the palette instead of at startup.
+  const extra: Row[] = MAINTENANCE
+    .filter((m) => MAINTAIN_IDS.has(m.id) && m.when() && (!needle || m.label.toLowerCase().includes(needle)))
+    .map((m) => [m.label, () => void import("./settings").then((s) => s.MAINTAIN[m.id]?.()), undefined, undefined])
+  const list = rows(needle, extra)
   return (
     <CommandDialog open={open} onOpenChange={setOpen} title="Command list" description="Run a command or open a chat">
       <Command shouldFilter={false}>
