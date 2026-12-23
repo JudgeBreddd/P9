@@ -7,7 +7,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { remoteDaemon, passkeyDevice, enrollDevice, root } from './helpers.mjs';
 import { openDist } from './next-live-shared.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
-import { nameParts, namesIn } from '../apps/web/src/next/at-names.mjs';
+import { atMatch, nameParts, namesIn } from '../apps/web/src/next/at-names.mjs';
 
 async function setup(paths) {
   await mkdir(path.join(paths.workspace, 'hub'), { recursive: true });
@@ -23,6 +23,13 @@ test('@names: a picked title is found where it stands as a word, the longest fir
   assert.deepEqual(namesIn('see @a.b (c)!', [odd]), [odd]);
   assert.deepEqual(nameParts('no names', [plan]), ['no names']);
   assert.deepEqual(nameParts('', [plan]), []);
+  // One picked and erased does not link by standing at the front of a longer title; two of one title count as often as it stands there.
+  assert.deepEqual(namesIn('see @Plan review', [plan, review]), [review]);
+  assert.deepEqual(namesIn('see @Plan review and @Plan', [plan, review]), [plan, review]);
+  const older = { title: 'Plan', id: 'a' }, newer = { title: 'Plan', id: 'b' };
+  assert.deepEqual(namesIn('see @Plan', [older, newer]), [newer]);
+  assert.deepEqual(namesIn('see @Plan and @Plan', [older, newer]), [older, newer]);
+  assert.deepEqual(['fix', 'SRC', 'rc', 'lay', '', 'x'].map((w) => atMatch('Fix src layout', w)), [2, 1, 0, 1, 2, 0]);
 });
 
 test('/next: @ lists chats, a pick is coloured and links on send, the row under the box opens and unlinks, a reload keeps a picked name, a phone gets the short row', { timeout: 240000 }, async (t) => {
@@ -70,6 +77,7 @@ test('/next: @ lists chats, a pick is coloured and links on send, the row under 
   await box.fill('Match this with @sens');
   await list.waitFor();
   assert.equal(await list.locator('[data-chat]').count(), 1);
+  assert.equal(await list.locator('[aria-current]').count(), 0, 'Enter would send, not take a title that only has the word later');
   await box.press('Tab');
   assert.equal(await box.inputValue(), 'Match this with @Greenhouse sensors ');
   await list.waitFor({ state: 'detached' });
@@ -98,10 +106,15 @@ test('/next: @ lists chats, a pick is coloured and links on send, the row under 
   assert.equal(await colour(sent), codex);
   await row.locator('[data-slot="link"]').waitFor();
 
+  // The pick went with its message: the same name typed by hand is only words.
+  await box.fill('More on @Greenhouse sensors here');
+  await page.waitForTimeout(300);
+  assert.equal(await mark.count(), 0, 'a name typed by hand has the look of a link');
+
   // Six linked: four names, the newest first, then +2.
   for (const title of ['Seed order', 'Watering plan', 'Plant labels', 'Compost notes', 'Capcom']) {
     await until(async () => (await daemon.desk('/chat')).body.conversations.find((c) => c.id === main).state !== 'turn', 'the turn ends');
-    await box.fill('And @' + title.slice(0, 5).trim()); await list.waitFor(); await box.press('Enter'); await box.press('Enter');
+    await box.fill((title === 'Seed order' ? '/goal ' : '') + 'And @' + title.slice(0, 5).trim()); await list.waitFor(); await box.press('Enter'); await box.press('Enter');
     await until(async () => (await linksOf()).includes(ids[title]), title + ' linked');
   }
   await page.waitForFunction(() => document.querySelectorAll('[data-slot="link-row"] > [data-slot="link"]').length === 4);
@@ -161,5 +174,19 @@ test('/next: @ lists chats, a pick is coloured and links on send, the row under 
   await shot(phone, 'at-box-phone');
   await phone.locator('[data-slot="chat-dock"]').getByRole('button', { name: /^Send/ }).first().click();
   await until(async () => (await linksOf()).includes(ids['Watering plan']), 'linked from the phone');
+
+  // Sent with no network, taken back after a reload: the name comes back as the pick it was.
+  await daemon.desk(`/chat/${main}/unlink`, 'POST', { chat: ids['Watering plan'] });
+  await phone.context().addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => false, configurable: true }); });
+  await phone.reload();
+  await mine.waitFor({ timeout: 30000 });
+  await mine.fill('Later @wat'); await phone.locator('[data-slot="at-list"] [data-chat]').first().click();
+  await phone.locator('[data-slot="chat-dock"]').getByRole('button', { name: /^Send/ }).first().click();
+  const back = phone.getByRole('button', { name: 'Take it back into the box' });
+  await back.waitFor();
+  await phone.reload();
+  await back.waitFor({ timeout: 30000 }); await back.click();
+  await phone.locator('[data-slot="composer-marks"] [data-slot="at-name"]', { hasText: '@Watering plan' }).waitFor();
+  assert.equal(await mine.inputValue(), 'Later @Watering plan');
   assert.deepEqual(errors, []);
 });

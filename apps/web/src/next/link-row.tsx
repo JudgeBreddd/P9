@@ -35,6 +35,7 @@ export default function LinkRow({ links, compact, open, unlink }: {
     </Button>
   )
   const across = compact ? [] : links.slice(0, ACROSS), more = links.length - (compact ? 1 : across.length)
+  if (listed && !compact && !more) setListed(false) // its last one unlinked: the next +N starts closed
   return (
     <div data-slot="link-row" role="group" aria-label="Linked chats" className="flex min-w-0 items-center gap-1.5 px-1">
       {across.map((c) => <span key={c.id} data-slot="link" className="flex max-w-48 min-w-0 items-center">{name(c)}{x(c)}</span>)}

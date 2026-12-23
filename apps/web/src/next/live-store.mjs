@@ -241,7 +241,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const askOf = a => ({ ...(asks.get(a.id) ?? a), ...(askSending.has(a.id) && { sending: true }), ...(askError.has(a.id) && { error: askError.get(a.id) }) });
   // Text going back in a chat's box (a refused send, or a held one the daemon hands back unsent): the page puts it there.
   // keep: what the screen gave with the send (sendMessage opts.keep), handed back with it untouched.
-  const back = (id, text, files = [], keep) => { for (const fn of backs) fn(id, text, files, keep); };
+  const back = (id, text, files = [], keep, names) => { for (const fn of backs) fn(id, text, files, keep, names); };
+  const picked = q => (q.links ?? []).flatMap(id => { const c = chats.get(id); return c ? [{ id, title: c.title, agent: c.agent }] : []; }); // a message kept on this phone may be older than the page, which knows its own sends
   // A queued message edited where it waits: held ID -> { chat, text, was,
   // saving }. was: the daemon's words the edit started from (a save sends it, so another window's save meanwhile is a
   // 409 changed, never overwritten); saving: the words sent, the box read-only until the answer.
@@ -660,7 +661,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
           const w = Math.min(60000, (qWait.get(id) ?? 1000) * 2); qWait.set(id, w); setTimeout(() => void drainQ(id), w); break;
         }
         qWait.delete(id); qDone.add(q.qid); keepQ(id, localQ(id));
-        if (r.status !== 200 && r.status !== 202) { refused.set(id, `Not sent: ${chatFailed('prompt', r.body, 0) ?? e ?? 'HTTP ' + r.status}`); back(id, q.text, []); break; }
+        if (r.status !== 200 && r.status !== 202) { refused.set(id, `Not sent: ${chatFailed('prompt', r.body, 0) ?? e ?? 'HTTP ' + r.status}`); back(id, q.text, [], undefined, picked(q)); break; }
         // Taken: what it carried is what later messages run after, as a send's (send() sets s.taken).
         const c = chats.get(id); if (c) { c.taken = { ...config, '': model }; refused.delete(id); c.earlierError = null; }
       }
@@ -1571,7 +1572,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // it), Drop removes it.
       if (held.startsWith('local:')) { const qid = held.slice(6), q = localQ(chatId).find(x => x.qid === qid); if (!q || qGoing.has(qid)) return Promise.resolve(null);
         if (!keepQ(chatId, localQ(chatId).filter(x => x.qid !== qid))) { refused.set(chatId, 'Not taken back: this phone\'s storage refused the change. It is still queued.'); emit(); return Promise.resolve(null); }
-        qDone.add(qid); if (!drop) back(chatId, q.text, []); emit(); return Promise.resolve(null); }
+        qDone.add(qid); if (!drop) back(chatId, q.text, [], undefined, picked(q)); emit(); return Promise.resolve(null); }
       return call('unhold', { id: chatId, held, ...(drop && { drop: true }), ...(now && { now: true }) }); }, // dropped: unheld why 'dropped', back in no box
     onPutBack(fn) { backs.add(fn); return () => backs.delete(fn); },
     // A chat replaced by one on another agent (old ID, new ID): the page moves its box over; the new chat shows once it has.
