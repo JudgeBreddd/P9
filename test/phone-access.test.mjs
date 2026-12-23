@@ -178,7 +178,9 @@ test('a signed-in phone manages devices and linked machines as the desktop does;
     assert.deepEqual([r.status, r.body], [403, { error: 'device-required' }], 'a linked window: ' + route);
   }
   for (const route of reads) assert.equal((await server.remote(route, { session: window })).status, 200, 'a linked window reads ' + route);
-  assert.match((await server.remote('/devices', { session: window })).body.self, /^link:/);
+  const seen = (await server.remote('/devices', { session: window })).body;
+  assert.match(seen.self, /^link:/);
+  assert.deepEqual([seen.audit, seen.enrollments.map((e) => [e.name, e.id])], [undefined, [['new-desk', undefined], ['new-phone', undefined]]], 'a linked window gets no audit and no ids to finish an enrollment with');
   assert.deepEqual(await state(), before, 'a refused caller changed nothing');
 
   // The owner, on either screen. self is the only thing a phone's answer adds: which device is asking.
@@ -216,6 +218,9 @@ test('a signed-in phone manages devices and linked machines as the desktop does;
   for (const event of ['locked', 'revoked']) assert.deepEqual(did(event), [session.device, 'desktop'], event);
   for (const event of ['enroll-approved', 'enroll-refused']) for (const [who, name] of [['phone', session.device], ['desk', 'desktop']])
     assert.ok(did(event).includes(`${asking[who]} by ${name}`), event + ' by ' + who);
+
+  for (const [event, times] of [['linked', 1], ['unlinked', 1], ['link-approved', 1], ['link-refused', 2]]) for (const name of [session.device, 'desktop'])
+    assert.ok(did(event).filter((detail) => detail.endsWith(' by ' + name)).length >= times, event + ' by ' + name);
 
   // Reset: the phone is told it worked, and that was its last answer. Everything it opened is shut with it.
   assert.ok((await ok('phone', '/devices/reset')).revoked >= 1);
@@ -258,6 +263,26 @@ test('a new phone cannot let itself in; one that removes itself is told so, and 
   assert.deepEqual((await server.desk('/machines/links')).body.links, []);
   // The desktop finishes the same request: the revoke stopped the link, not the machine.
   assert.equal((await server.desk('/machines/links/complete', 'POST', { requestId })).status, 200);
+});
+
+test('another machine that answers 401 or 423 while linking does not sign the phone out', { timeout: 120000 }, async (t) => {
+  const { server, session } = await start(t);
+  const requestId = randomUUID(), errors = { 401: 'login-required', 423: 'locked' };
+  let answer;
+  const old = createServer(async (req, res) => {
+    for await (const _ of req);
+    res.writeHead(answer, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(answer === 201 ? { requestId, code: '123456', name: 'Old' } : { error: errors[answer] }));
+  });
+  await new Promise((r) => old.listen(0, '127.0.0.1', r));
+  t.after(() => { old.closeAllConnections(); old.close(); });
+  const post = async (route, body) => { const r = await server.remote(route, { method: 'POST', session, body }); return [r.status, r.body.error]; };
+  const request = () => post('/machines/links/request', { origin: `http://old.p9.localhost:${old.address().port}` });
+  for (answer of [401, 423]) assert.deepEqual(await request(), [502, errors[answer]]);
+  answer = 201;
+  assert.deepEqual(await request(), [201, undefined]);
+  for (answer of [401, 423]) assert.deepEqual(await post('/machines/links/complete', { requestId }), [502, errors[answer]]);
+  assert.equal((await server.remote('/devices', { session })).status, 200, 'the phone is still signed in');
 });
 
 test('a phone revoked while its commit runs the pre-commit hook leaves the branch where it was', { timeout: 120000 }, async (t) => {
@@ -485,10 +510,19 @@ test('at 390 px a window signed in from a linked machine shows devices and links
   const context = await phoneBrowser(browser, server, window);
   await context.route(peer.origin + '/**', (r) => r.abort());
   const page = await context.newPage();
+  // The first answer held back: until it says whose window this is, nothing here offers to link.
+  let letGo;
+  const held = new Promise((r) => { letGo = r; });
+  await page.route('**/machines/links', async (r) => { await held; await r.continue(); });
   await page.goto(server.origin + '/next/#chat=' + chat);
   await page.getByText('echo:hello', { exact: true }).waitFor({ timeout: 30000 });
   await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const machines = page.locator('[data-slot="settings-machines"]');
+  await machines.waitFor();
+  await page.locator('[data-slot="settings-devices"]').getByText('Kitchen tablet').waitFor();
+  assert.equal(await machines.getByRole('button', { name: 'Link machine' }).count(), 0, 'before the first answer');
+  letGo();
   for (const slot of ['settings-devices', 'settings-machines']) {
     const part = page.locator(`[data-slot="${slot}"]`);
     await part.getByText(/signed in from a linked machine, so it can only look/).waitFor({ timeout: 15000 });

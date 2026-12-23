@@ -110,10 +110,11 @@ export function Remote() {
 }
 
 // Phone enrollments waiting for approval, and the devices signed in (the daemon's /devices routes), in the window and on a
-// signed-in phone. self: the device asking, so the phone in your hand is named, and a linked machine's window only reads. Asks again every 5 s while the page is open, so a phone that asks shows without a press.
+// signed-in phone. self: the device asking, so the phone in your hand is named, and a linked machine's window only reads
+// (its answer has no enrollment ids).
 // ponytail: polling, not a pushed event; one small socket request every 5 s while the page is open.
 type Device = { id: string; name: string; state: string; created: number; via?: string | null }
-type Enroll = { id: string; name: string; state: string; code: string; expires: number }
+type Enroll = { id?: string; name: string; state: string; code: string; expires: number }
 const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 // turned: goes up when the private https address above is turned on or off, so the list never says the old state.
 export function Devices({ turned }: { turned?: number }) {
@@ -155,7 +156,7 @@ export function Devices({ turned }: { turned?: number }) {
           {reads && <p className="text-xs text-muted-foreground">{LINKED_WINDOW}</p>}
           {asks.length > 0 && <p className="pt-1 text-xs font-medium">Waiting for approval</p>}
           {asks.map(e => (
-            <Row key={e.id} title={e.name} note={e.state === "approved" ? `Approved: waiting for the phone to finish, until ${at(e.expires)}` : `Code ${e.code} · asks until ${at(e.expires)}. Approve only if the phone shows this code.`}>
+            <Row key={e.id ?? e.code} title={e.name} note={e.state === "approved" ? `Approved: waiting for the phone to finish, until ${at(e.expires)}` : `Code ${e.code} · asks until ${at(e.expires)}. Approve only if the phone shows this code.`}>
               {!reads && <div className="flex gap-2">
                 {e.state === "pending" && <Button size="sm" aria-label={"Approve " + e.name} onClick={() => act(e, () => chat("deviceApprove", { id: e.id }))}>Approve</Button>}
                 <Button variant="outline" size="sm" aria-label={"Refuse " + e.name} onClick={() => act(e, () => chat("deviceRefuse", { id: e.id }))}>Refuse</Button>

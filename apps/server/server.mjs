@@ -1201,8 +1201,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const ownDevice = (c, next) => (c.req.method !== 'GET' && c.get('device')?.startsWith('link:') ? c.json({ error: 'device-required' }, 403) : next());
   api.use('/devices/*', ownDevice, (c, next) => (auth ? next() : c.json({ error: 'remote-disabled' }, 404)));
   api.use('/machines/links/*', ownDevice);
-  // self: the caller's own device, so a phone knows which row is the one in your hand.
-  api.get('/devices', (c) => c.json({ ...auth.list(), ...(c.get('device') && { self: c.get('device') }) }));
+  // self: the caller's own device, so a phone knows which row is the one in your hand. A linked machine's window gets no
+  // audit and no enrollment ids: whoever has an approved id can finish that enrollment.
+  api.get('/devices', (c) => {
+    const { audit, ...list } = auth.list(), self = c.get('device');
+    if (self?.startsWith('link:')) return c.json({ ...list, enrollments: list.enrollments.map(({ id, ...asking }) => asking), self });
+    return c.json({ ...list, audit, ...(self && { self }) });
+  });
   api.post('/devices/enrollments/:id/approve', (c) => reply(c, auth.approve(c.req.param('id'), actor(c))));
   api.post('/devices/enrollments/:id/refuse', (c) => reply(c, auth.refuse(c.req.param('id'), actor(c))));
   api.post('/devices/reset', (c) => reply(c, auth.reset(actor(c))));
@@ -1211,10 +1216,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/machines/links', (c) => c.json({ ...links.list(), ...(c.get('device') && { self: c.get('device') }) }));
   api.get('/machines/tailnet', async (c) => c.json({ suffix: await tailnetSuffix() }));
   api.post('/machines/links/request', async (c) => reply(c, await links.startRequest((await json(c))?.origin)));
-  api.post('/machines/links/complete', async (c) => reply(c, await links.finishRequest((await json(c))?.requestId)));
-  api.post('/machines/links/requests/:id/approve', (c) => reply(c, links.approveRequest(c.req.param('id'))));
-  api.post('/machines/links/requests/:id/refuse', (c) => reply(c, links.refuseRequest(c.req.param('id'))));
-  api.post('/machines/links/:id/unlink', async (c) => reply(c, await links.removeLink(c.req.param('id'))));
+  api.post('/machines/links/complete', async (c) => reply(c, await links.finishRequest((await json(c))?.requestId, actor(c))));
+  api.post('/machines/links/requests/:id/approve', (c) => reply(c, links.approveRequest(c.req.param('id'), actor(c))));
+  api.post('/machines/links/requests/:id/refuse', (c) => reply(c, links.refuseRequest(c.req.param('id'), actor(c))));
+  api.post('/machines/links/:id/unlink', async (c) => reply(c, await links.removeLink(c.req.param('id'), actor(c))));
   api.post('/machines/links/sync', async (c) => { await links.broadcastSync(); return c.json({ ok: true }); });
   app.route('/', api);
 
