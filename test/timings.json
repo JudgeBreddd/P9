@@ -153,6 +153,7 @@
   "next-chat-search.test.mjs": 11,
   "next-chats-daemon.test.mjs": 237,
   "next-controller.test.mjs": 3,
+  "next-link-preview.test.mjs": 15,
   "next-live-2.test.mjs": 300,
   "next-live.test.mjs": 300,
   "next-multi-machine.test.mjs": 25,
