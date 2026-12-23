@@ -443,6 +443,8 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
     assert.notEqual(await bg(added), await bg(removed));
     assert.notEqual(await bg(added), 'rgba(0, 0, 0, 0)');
     await cart.locator('[data-kind="add"] span[style]').first().waitFor();
+    const hues = await cart.locator('[data-kind="add"] span[style]').evaluateAll((els) => new Set(els.map((el) => getComputedStyle(el).color)).size);
+    assert.ok(hues > 1, 'the diff\'s code is coloured, not one plain colour: ' + hues);
     await dialog.getByRole('region', { name: 'src/price.js' }).getByText('+2').waitFor();
     await shot('diff-dark');
     // Commits.

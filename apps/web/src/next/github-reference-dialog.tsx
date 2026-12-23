@@ -305,9 +305,9 @@ function GithubReferenceDialog({ number, read, merge, close, back, openLink, Mar
           </section>}
           {mergeError && <p role="alert" className="text-sm text-destructive">{mergeError}</p>}
           {merged && <p role="status" className="text-sm">Merged pull request #{number}.</p>}
-          <div role="tablist" aria-label={pull ? "Pull request" : "Issue"} className="flex shrink-0 gap-1 overflow-x-auto border-b border-border">
+          <div role="tablist" aria-label={pull ? "Pull request" : "Issue"} className="flex shrink-0 gap-1 overflow-x-auto border-b border-border max-sm:gap-0">
             {tabs.map(([k, label, n]) => <Button key={k} type="button" variant="ghost" size="sm" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-              className="rounded-b-none border-b-2 border-transparent text-muted-foreground aria-selected:border-link aria-selected:text-foreground">
+              className="rounded-b-none border-0 border-b-2 border-transparent text-muted-foreground max-sm:px-1.5 aria-selected:border-b-link aria-selected:text-foreground">
               {label}{n != null && <span className="text-xs tabular-nums text-muted-foreground">{n}</span>}
             </Button>)}
           </div>
@@ -325,7 +325,7 @@ function GithubReferenceDialog({ number, read, merge, close, back, openLink, Mar
               {item.comments.length === 0 && !item.commentsIncomplete && <p className="text-muted-foreground">No comments.</p>}
               {item.comments.map((c, i) => <CommentCard key={`${c.path ? "inline" : "thread"}-${c.id}`} c={c} later={item.comments.slice(i + 1)} jump={pull ? jump : undefined} Markdown={Markdown} />)}
             </div>}
-            {tab === "diff" && (patch?.status === 200 ? <div className="flex flex-col gap-3">
+            {tab === "diff" && (patch?.status === 200 ? <div data-slot="pr-diff" className="flex flex-col gap-3">
               {files?.length ? files.map((f) => <FileDiff key={f.path} file={f} target={target?.file === f.path ? target.line : null} />) : <p className="text-muted-foreground">No diff.</p>}
               {patch.body?.truncated && <p className="text-xs text-muted-foreground">Showing the first part of the diff.</p>}
             </div> : patch ? <div className="flex flex-col items-start gap-2">
