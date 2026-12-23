@@ -344,8 +344,8 @@ enrollment mutation; a missing or different Origin is 403.
   this machine ending the phone's session.
 - **Desktop only.** `/setup` (it names the workspace and settings file), `/machines/address` (the Private https
   address switch: turned off from a phone it would cut that phone off with no way back) and `/machines/links/ssh` (linking
-  over ssh, below) exist only on the Unix socket;
-  on TCP they are 404. Three routes are also on the phone's listener since 0.1.6, behind its session, CSRF check,
+  over ssh, below) exist only on the Unix socket; on TCP they are 404 (a linked machine's window, which may change no
+  link, gets 403 when it posts to the last). Three routes are also on the phone's listener since 0.1.6, behind its session, CSRF check,
   Origin check and operation ledger: the agent lock, File protection, and `/setup/settings`, which Settings >
   Mission Control files uses. `/setup/settings` changes settings.json through the same checks P9 runs at start and
   keeps the old file as settings.json.bak (threat model row 49); the phone's read of it leaves out the file path and
@@ -425,11 +425,12 @@ enrollment mutation; a missing or different Origin is 403.
     can be asked for. On Linux and macOS that login stays open to P9 for 10 idle minutes, so **Check again** does not ask
     for it again.
   - Where ssh cannot do it (no login, no answer, no P9 on a machine that is not Linux), P9 asks with the 6-digit code.
-- **Naming a machine to link.** The daemon runs `tailscale status --json` when Your machines opens (read only, 3 s cap, the
-  same trimmed environment as its other starts) and keeps the tailnet's DNS suffix and, for your own computers on it, the
-  name, address, system, and whether it is online. Machines of other people and shared ones are left out. That list is
-  for the desktop socket only: a signed-in session gets the DNS suffix and nothing else. A bare name typed in
-  the form becomes an https address, shown before linking.
+- **Naming a machine to link.** The daemon runs `tailscale status --json` when Your machines opens in the desktop
+  app, or when a phone's address field is first used (read only, 3 s cap, the same trimmed environment as its other
+  starts) and keeps the tailnet's DNS suffix and, for your own computers on it, the name, address, system, and whether
+  it is online. Machines of other people and shared ones are left out. That list is for the desktop socket only: a
+  signed-in session gets the DNS suffix and nothing else. A bare name typed in the form becomes an https address, shown
+  before linking.
 - **One passkey for a tailnet.** On a `*.ts.net` origin (outside `*.c.ts.net`), a new passkey's RP ID is the tailnet
   name (a registrable domain: `ts.net` is a public suffix), so it verifies on every machine of that tailnet; logins also
   accept the old per-host RP ID for devices enrolled before the change. Other origins keep the exact host.

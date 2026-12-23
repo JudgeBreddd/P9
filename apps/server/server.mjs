@@ -1237,7 +1237,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return c.json(device ? { ...all, requests: all.requests.map(({ claimHash, ...request }) => request), self: device } : all);
   });
   api.get('/machines/tailnet', async (c) => c.json({ suffix: (await tailnet()).suffix }));
-  api.post('/machines/links/request', async (c) => reply(c, await links.startRequest((await json(c))?.origin)));
+  api.post('/machines/links/request', async (c) => {
+    const { claimHash, ...asked } = await links.startRequest((await json(c))?.origin);
+    return reply(c, asked);
+  });
   api.post('/machines/links/complete', async (c) => reply(c, await links.finishRequest((await json(c))?.requestId, actor(c))));
   api.post('/machines/links/requests/:id/approve', (c) => reply(c, links.approveRequest(c.req.param('id'), actor(c))));
   api.post('/machines/links/requests/:id/refuse', (c) => reply(c, links.refuseRequest(c.req.param('id'), actor(c))));
