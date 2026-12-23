@@ -107,8 +107,8 @@ function CheckIcon({ state }: { state: string }) {
 type Finding = { n: number; file?: string; summary?: string; outcome?: string }
 // P9's review reply (review-pass.sh posts it): its ```json block with findings, or null for any other comment.
 const findingsOf = (body: string): Finding[] | null => {
-  const m = /```json\s*\n([\s\S]*?)\n```/.exec(body)
-  try { const f = m && JSON.parse(m[1]).findings; return Array.isArray(f) && f.every((x) => Number.isInteger(x?.n)) ? f : null } catch { return null }
+  const open = /```json\s*\n/.exec(body), from = open ? open.index + open[0].length : 0, to = body.indexOf("\n```", from)
+  try { const f = open && to > 0 && JSON.parse(body.slice(from, to)).findings; return Array.isArray(f) && f.every((x) => Number.isInteger(x?.n)) ? f : null } catch { return null }
 }
 // A finding's outcome as shown: fixed, no change or skipped.
 const outcomeWord = (o: string) => o === "fixed" ? "fixed" : o === "skipped" ? "skipped" : "no change"
@@ -130,16 +130,16 @@ type Comment = ReferenceResult["comments"][number]
 
 // Fix findings: the newest findings block, less what later comments settled (outcomes, as the Comments tab shows it).
 // Only a block by someone GitHub ties to the repository counts: anyone can comment on a public one, and this text goes to
-// the agent. The newest one cut short by the read (12,000 characters) counts as no findings, never as an older block's.
+// the agent. The newest one that cannot be read (cut short, broken) answers null, never an older block's findings.
 const openFindings = (comments: Comment[]) => {
-  const at = comments.findLastIndex((c) => trusted(c) && /```json\s*\n[\s\S]*"findings"/.test(c.body))
+  const at = comments.findLastIndex((c) => trusted(c) && c.body.indexOf('"findings"', c.body.search(/```json\s*\n/) >>> 0) > 0)
   const said = outcomes(comments.slice(at + 1))
-  return at < 0 ? [] : (findingsOf(comments[at].body) ?? []).filter((f) => !settled(f, said))
+  return at < 0 ? [] : findingsOf(comments[at].body)?.filter((f) => !settled(f, said)) ?? null
 }
 // GitHub's text as one plain line: no line break or hidden character, no "[P9:" that could pass as P9's own line, and no
 // @word an agent or P9 could take as a file or a chat.
-const plain = (s: unknown, max: number) => String(s ?? "").replace(/[\p{C}\p{Z}\s]+/gu, " ").replace(/\[\s*P9\s*:/gi, "[P9 (quoted):")
-  .replace(/(^|[^\w.])@(?=\S)/g, "$1@ ").trim().slice(0, max)
+const plain = (s: unknown, max: number) => String(s ?? "").replace(/[\p{C}\p{Z}\p{DI}\s]+/gu, " ").replace(/\[\s*P9\s*:/gi, "[P9 (quoted):")
+  .replace(/(^|\W)@+(?=\S)/g, "$1@ ").trim().slice(0, max)
 // What Explain and Fix findings send: P9's own words with the number, the linked repository and the head commit. All else
 // written on GitHub, the branch's name too, is inside Fix's block, whose fence is longer than any run of ` in it.
 const explainText = (item: ReferenceResult) => `Explain pull request #${item.number} in ${item.repo} to me. Read it with your own tools, then tell me in plain English: what it changes, why, what to look at closely, and anything risky. Only read; change nothing.
@@ -285,7 +285,7 @@ function GithubReferenceDialog({ number, read, merge, work, say, ask, pane, clos
   }, [attempt])
   const item = answer?.status === 200 ? answer.body as ReferenceResult : null
   const error = answer?.body?.error
-  const toFix = React.useMemo(() => item?.kind === "pull" && item.state === "OPEN" ? openFindings(item.comments) : [], [item])
+  const toFix = React.useMemo(() => item?.kind === "pull" && item.state === "OPEN" ? openFindings(item.comments) : [], [item]) // null: there are some, unreadable
   const send = (what: "explain" | "fix", text: string) => {
     setSaying(what); setSayError("")
     void say(text).catch(() => "P9 did not answer.").then((why) => { setSaying(""); setSayError(why ?? "") })
@@ -375,10 +375,11 @@ function GithubReferenceDialog({ number, read, merge, work, say, ask, pane, clos
               <Button type="button" variant="outline" size="sm" data-slot="pr-explain" disabled={!!saying} onClick={() => send("explain", explainText(item))}>
                 {saying === "explain" ? "Sending…" : "Explain this PR"}</Button>
               <Button type="button" variant="outline" size="sm" data-slot="pr-ask" onClick={ask}>Ask a question</Button>
-              {toFix.length > 0 && <Button type="button" variant="outline" size="sm" data-slot="pr-fix" disabled={!!saying} onClick={() => send("fix", fixText(item, toFix))}>
+              {!!toFix?.length && <Button type="button" variant="outline" size="sm" data-slot="pr-fix" disabled={!!saying} onClick={() => send("fix", fixText(item, toFix))}>
                 {saying === "fix" ? "Sending…" : `Fix findings (${toFix.length})`}</Button>}
             </>}
           </div>
+          {!toFix && <p role="status" data-slot="pr-fix-unread" className="text-sm text-muted-foreground">The newest review’s findings could not be read here, so there is no Fix findings. Open on GitHub shows them.</p>}
           {sayError && <p role="alert" data-slot="pr-say-error" className="text-sm text-destructive">{sayError}</p>}
           {workError && <p role="alert" data-slot="pr-work-error" className="text-sm text-destructive">{workError}</p>}
           {workNote && <p role="status" data-slot="pr-work-note" className="text-sm text-link">{workNote}</p>}
@@ -444,9 +445,8 @@ export const call = async (action: string, body: { id: string; [k: string]: unkn
 export default function GithubReferences({ chat, project, store, say, ask, pane, openLink, Markdown, first, took }: { chat: string; project?: string | null; store: unknown; say: (text: string) => Promise<string | null>; ask: (n: number) => void; pane?: boolean; openLink: (url: string) => void; Markdown: MarkdownView; first?: number; took?: () => void }) {
   const [number, setNumber] = React.useState<number | null>(first ?? null)
   const [fromList, setFromList] = React.useState(false)
-  const shown = React.useRef<number | null>(null)
-  const show = (n: number | null, listed = false) => { setNumber(n); setFromList(listed) }
-  React.useEffect(() => { shown.current = number; return () => { shown.current = null } }, [number])
+  const opening = React.useRef(0) // raised by each open and close, so a send knows whether its own view is still up
+  const show = (n: number | null, listed = false) => { opening.current++; setNumber(n); setFromList(listed) }
   React.useEffect(() => {
     if (first) took?.() // a sidebar row's PR number, opened as this chat's view mounts
     const click = (event: MouseEvent) => {
@@ -456,7 +456,7 @@ export default function GithubReferences({ chat, project, store, say, ask, pane,
     const asked = (event: Event) => show((event as CustomEvent<number>).detail)
     document.addEventListener("click", click)
     if (!pane) window.addEventListener("p9-github", asked)
-    return () => { document.removeEventListener("click", click); window.removeEventListener("p9-github", asked) }
+    return () => { document.removeEventListener("click", click); window.removeEventListener("p9-github", asked); opening.current++ }
   }, [])
   if (number === 0) return <PullList read={() => call("githubPulls", { id: chat })} pick={(n) => show(n, true)} close={() => show(null)} />
   return number ? <GithubReferenceDialog key={number} number={number} close={() => show(null)} back={fromList ? () => show(0) : undefined}
@@ -476,9 +476,9 @@ export default function GithubReferences({ chat, project, store, say, ask, pane,
     }}
     // A refusal is said in the view; in a toast when the view was closed while the send was on its way.
     say={async (text) => {
-      const why = await say(text)
-      if (!why && shown.current === number) show(null)
-      if (why && shown.current !== number) toast.add({ title: `Pull request #${number}: the message was not sent`, description: why, type: "error" })
+      const mine = opening.current, why = await say(text), up = opening.current === mine
+      if (!why && up) show(null)
+      if (why && !up) toast.add({ title: `Pull request #${number}: the message was not sent`, description: why, type: "error" })
       return why
     }}
     ask={() => { show(null); ask(number) }} pane={pane}

@@ -12,6 +12,7 @@ test('GitHub references read only the linked repository and expose PR checks, co
   process.env.PATH = bin + path.delimiter + before;
   t.after(async () => { process.env.PATH = before; await rm(bin, { recursive: true, force: true }); });
   const head = 'a'.repeat(40);
+  const long = 'x'.repeat(15_000), findings = '\n```json\n{"findings": []}\n```';
   const responses = {
     'repos/example/shop/issues/12': { title: 'Issue title', state: 'open', body: 'Issue description', user: { login: 'author' } },
     'repos/example/shop/issues/13': { title: 'PR title', state: 'open', body: 'PR description', pull_request: {}, user: { login: 'author' },
@@ -23,8 +24,10 @@ test('GitHub references read only the linked repository and expose PR checks, co
       { sha: 'c'.repeat(40), commit: { message: 'Name the 100', author: { name: 'Bo', date: 'not a date' } }, author: null },
     ],
     'repos/example/shop/issues/12/comments?per_page=30': [],
-    'repos/example/shop/issues/13/comments?per_page=30': [{ id: 1, body: 'Looks good', user: { login: 'reviewer' }, author_association: 'MEMBER', created_at: '2026-12-02T08:00:00Z' }],
-    'repos/example/shop/pulls/13/comments?per_page=30&sort=created&direction=desc': [{ id: 2, path: 'app.js', body: 'Inline comment', user: { login: 'reviewer' }, author_association: 'OWNER, trust me' }],
+    'repos/example/shop/issues/13/comments?per_page=30': [{ id: 1, body: 'Looks good', user: { login: 'reviewer' }, author_association: 'MEMBER', created_at: '2026-12-02T08:00:00Z' },
+      // Longer than a plain comment may be: a review comes whole, its findings block being at the end.
+      { id: 3, body: long + findings, user: { login: 'reviewer' }, created_at: '2026-12-02T10:00:00Z' }, { id: 4, body: long, user: { login: 'reviewer' }, created_at: '2026-12-02T11:00:00Z' }],
+    'repos/example/shop/pulls/13/comments?per_page=30&sort=created&direction=desc': [{ id: 2, path: 'app.js', body: 'Inline comment', user: { login: 'reviewer' }, author_association: 'OWNER, trust me', created_at: '2026-12-02T09:00:00Z' }],
     // 31 comments: the viewer reads the last page, so the newest one is shown.
     'repos/example/shop/issues/14': { title: 'Busy issue', state: 'open', body: '', comments: 31, user: { login: 'author' } },
     'repos/example/shop/issues/14/comments?per_page=30&page=1': Array.from({ length: 30 }, (_, i) => ({ id: 100 + i, body: 'old ' + i, user: { login: 'bot' } })),
@@ -63,9 +66,10 @@ console.log(JSON.stringify(responses[args[0]]));`;
   assert.deepEqual(pr.commits, [{ sha: 'b'.repeat(40), title: 'Keep the cents', author: 'ann', at: '2026-12-01T09:00:00Z' },
     { sha: 'c'.repeat(40), title: 'Name the 100', author: 'Bo', at: null }]);
   assert.equal(pr.comments[0].at, '2026-12-02T08:00:00Z');
-  assert.deepEqual(pr.comments.map((c) => c.association), ['MEMBER', null], 'GitHub\'s word for the author, or null when it is not one');
+  assert.deepEqual(pr.comments.map((c) => c.association), ['MEMBER', null, null, null], 'GitHub\'s word for the author, or null when it is not one');
   assert.equal(issue.commits, undefined);
-  assert.deepEqual(pr.comments.map((c) => c.body), ['Looks good', 'Inline comment']);
+  // Both kinds in one list, by time.
+  assert.deepEqual(pr.comments.map((c) => c.body), ['Looks good', 'Inline comment', long + findings, long.slice(0, 12_000)]);
   assert.match((await git.reference(id, '13', true)).diff, /^diff --git/);
   const busy = await git.reference(id, '14');
   assert.deepEqual([busy.status, busy.comments.length, busy.comments[0].body, busy.comments.at(-1)?.body, busy.commentsIncomplete], [200, 30, 'old 1', 'newest', true]);

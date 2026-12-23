@@ -894,8 +894,9 @@ export function createGit({ link, writer = null }) {
             : await Promise.all(pages > 1 ? [read(`&page=${pages - 1}`), read(`&page=${pages}`)] : [read('')]);
           if (got.some((list) => !Array.isArray(list))) return null;
           const list = newestFirst ? got[0].slice(0, 30).reverse() : got.flat().slice(-30);
+          // A review with a findings block comes whole (65,536 is GitHub's own limit): the block is at its end.
           return list.map(c => ({
-            id: c.id, body: String(c.body ?? '').slice(0, 12_000), author: String(c.user?.login ?? '').slice(0, 100), at: when(c.created_at),
+            id: c.id, body: String(c.body ?? '').slice(0, String(c.body).includes('"findings"') ? 65_536 : 12_000), author: String(c.user?.login ?? '').slice(0, 100), at: when(c.created_at),
             // GitHub's word for the author's tie to the repository (OWNER, MEMBER, CONTRIBUTOR, NONE...): Fix findings reads it.
             association: /^[A-Z_]{1,40}$/.test(c.author_association) ? c.author_association : null,
             ...(typeof c.path === 'string' && { path: c.path.slice(0, 4096) }),
@@ -920,7 +921,8 @@ export function createGit({ link, writer = null }) {
         title: value.title.slice(0, 500), state: det?.state ?? (value.state === 'open' ? 'OPEN' : 'CLOSED'),
         body: String(value.body ?? '').slice(0, 60_000), draft: det?.isDraft ?? value.draft === true,
         canMerge: !!det?.methods.length && det.state === 'OPEN' && !det.isDraft, checks: det?.checkList ?? null, head: det?.headOid ?? null, base: det?.base ?? null,
-        comments: [...(comments ?? []), ...(inline ?? [])], commentsIncomplete: comments === null || inline === null || pages > 1 || inline.length === 30,
+        // By time, both kinds together: what a later comment says of a finding counts, an earlier one's does not.
+        comments: [...(comments ?? []), ...(inline ?? [])].sort((a, b) => (a.at ?? '~') < (b.at ?? '~') ? -1 : (a.at ?? '~') > (b.at ?? '~') ? 1 : 0), commentsIncomplete: comments === null || inline === null || pages > 1 || inline.length === 30,
         author: String(value.user?.login ?? '').slice(0, 100), opened: when(value.created_at), updated: when(value.updated_at), closed: when(value.closed_at),
         ...(isPull && { branch: typeof info?.head?.ref === 'string' ? info.head.ref.slice(0, 255) : null, mergedAt: when(info?.merged_at),
           additions: count(info?.additions), deletions: count(info?.deletions), files: count(info?.changed_files), commits }),

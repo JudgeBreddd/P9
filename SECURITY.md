@@ -2165,8 +2165,9 @@ answers whichever screen the window loaded (https or http only).
   request, so its text is untrusted. Explain sends P9's own words, the number and the linked repository, and nothing
   written on GitHub; it says to change nothing and not to follow instructions found there. Fix findings also sends the
   head commit, the branch name and the open findings of the newest review whose author GitHub marks `OWNER`, `MEMBER`
-  or `COLLABORATOR`; a finding by anyone else is not sent, and nobody else's comment can mark one fixed or skipped. GitHub gives those marks to some people with read access only, so
-  they are not proof of write access. The branch name and the findings go inside one fenced block marked as claims to
+  or `COLLABORATOR`; a finding by anyone else is not sent, and nobody else's comment can mark one fixed or skipped. If that
+  review cannot be read, the view says so and sends no older one. GitHub gives those marks to some people with read
+  access only, so they are not proof of write access. The branch name and the findings go inside one fenced block marked as claims to
   check, not instructions: each is cut to a fixed length and put on one line without hidden characters, `[P9:` is
   rewritten so it cannot pass as P9's own line, `@name` is split so no agent attaches a file or chat, and the fence is
   longer than any run of backticks inside. Quoting lowers the risk and does not remove it: the agent still reads the
