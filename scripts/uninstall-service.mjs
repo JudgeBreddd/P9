@@ -17,6 +17,11 @@ const directory = path.join(os.homedir(), '.config', 'systemd', 'user');
 // daemon: p9-foundation always, another p9-* unit (a dev P9) when its state folder holds a daemon's credentials.
 const own = process.env.XDG_RUNTIME_DIR && path.join(process.env.XDG_RUNTIME_DIR, values.unit.replace(/\.service$/, ''));
 if (own && (values.unit === 'p9-foundation.service' || existsSync(path.join(own, 'desktop.json')))) {
+  // Its private https address first: only the daemon knows which Tailscale entry is its own. Kept when the unit comes back.
+  if (!values['keep-menu']) {
+    const address = await daemonRequest(own, 'POST', '/machines/address', { on: false }, undefined, 45000).catch(() => null);
+    if (address?.body?.left) console.log('P9_ADDRESS_LEFT: Tailscale still lists the private https address; take it out with: ' + address.body.left);
+  }
   const stopped = await daemonRequest(own, 'POST', '/stop-all', {}).catch(() => null);
   console.log(stopped?.status === 200 ? 'P9_STOP_ALL_DONE'
     : "P9_STOP_ALL_SKIPPED: daemon not answering; check with systemctl --user list-units 'p9-*'");

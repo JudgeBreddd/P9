@@ -4001,7 +4001,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       emit(id, 'pinned', { on: body.on });
       return { status: 200, on: body.on };
     },
-    // The chat's git repository folder (prefs repo:<chat>; desktop only, server.mjs): { folder } checked like a chat's folder
+    // The chat's git repository folder (prefs repo:<chat>; the person's, from the desktop or a phone): { folder } checked like a chat's folder
     // (workspace-relative, or absolute in Unrestricted mode), or { folder: null } for the chat's own folder again. A running
     // agent is told with its next message; a new start is given the folder (startAgent).
     async setRepo(id, body) {
@@ -4010,6 +4010,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const folder = typeof body.folder === 'string' ? body.folder.trim() : body.folder;
       if (folder !== null && (typeof folder !== 'string' || folder.length > 4096)) return refused(400, 'request-refused'); // '' is the workspace itself
       if (folder !== null && !(await folderThere(folder))) return refused(409, 'folder-unavailable');
+      stillAuthorized();
       if (folder === null) db.prepare('DELETE FROM prefs WHERE key = ?').run('repo:' + id);
       else db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('repo:' + id, folder);
       const session = live.get(id);

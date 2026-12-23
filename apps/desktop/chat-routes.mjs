@@ -154,7 +154,8 @@ export const chatRoutes = (AGENT_IDS) => {
     list: () => ['GET', '/chat?lists=fresh'], // with each agent's model lists
     // Machine identity and hold switch: {} reads it, anything else updates it (the daemon checks the shape).
     machine: body => !Object.keys(body).length ? ['GET', '/machine'] : ['POST', '/machine', body],
-    // Linked machines (desktop-only): list, request, complete, approve, refuse, unlink, sync, or the tailnet's suffix.
+    // Linked machines (desktop-only): list, request, complete, approve, refuse, unlink, sync, the tailnet's suffix, or this machine's own
+    // private https address: address: null reads it, true and false turn it on and off.
     machineLink: b => {
       const k = Object.keys(b);
       if (!k.length) return ['GET', '/machines/links'];
@@ -165,6 +166,8 @@ export const chatRoutes = (AGENT_IDS) => {
       if (uuid(b.refuse)) return ['POST', `/machines/links/requests/${b.refuse}/refuse`, {}];
       if (uuid(b.unlink)) return ['POST', `/machines/links/${b.unlink}/unlink`, {}];
       if (b.tailnet === true) return ['GET', '/machines/tailnet'];
+      if (b.address === null) return ['GET', '/machines/address'];
+      if (typeof b.address === 'boolean') return ['POST', '/machines/address', { on: b.address }];
       return b.sync === true && ['POST', '/machines/links/sync', {}];
     },
     // Linked peer discovery and one-time pass relay for phone sessions.

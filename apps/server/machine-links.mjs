@@ -21,7 +21,7 @@ function equal(a, b) {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-export function createMachineLinks({ db, machine, remote, auth = null, now = Date.now, fetch: customFetch = null }) {
+export function createMachineLinks({ db, machine, remote = null, auth = null, now = Date.now, fetch: customFetch = null }) {
   // Plain-http peers (http://*.localhost) only when this daemon itself serves http, which only a test daemon does, so a
   // real daemon never sends a link token or the device list to a local port.
   const peerOriginOf = (input) => {
@@ -161,7 +161,11 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
   // Ends a link on this side and its desktop sessions here at once.
   function dropLink(machineId) {
     db.prepare("UPDATE machine_links SET state = 'unlinked', outbound_token = NULL, inbound_hash = NULL, updated = ? WHERE machine_id = ?").run(now(), machineId);
-    auth?.revokeLink(machineId);
+    if (auth) return auth.revokeLink(machineId);
+    // This machine's address is off, so there is no auth: its sessions wait in the table and would work again after a new link.
+    try { db.prepare('DELETE FROM sessions WHERE device = ?').run('link:' + machineId); } catch (error) {
+      if (!/no such table/.test(error.message)) throw error; // the address was never on here
+    }
   }
 
   async function syncPeer(row) {
@@ -186,6 +190,8 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
   }
 
   return {
+    // The phone listener opened (or closed) while this daemon runs: its address and device logins from here on.
+    bind(next) { remote = next.remote; auth = next.auth; },
     activeOrigins,
     isLinkActive,
     authenticatePeer,
