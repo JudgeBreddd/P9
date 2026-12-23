@@ -14,16 +14,37 @@ const languages = {
   bash: () => import("shiki/langs/shellscript.mjs"),
   css: () => import("shiki/langs/css.mjs"),
   diff: () => import("shiki/langs/diff.mjs"),
+  go: () => import("shiki/langs/go.mjs"),
   html: () => import("shiki/langs/html.mjs"),
   javascript: () => import("shiki/langs/javascript.mjs"),
   json: () => import("shiki/langs/json.mjs"),
   jsx: () => import("shiki/langs/jsx.mjs"),
   markdown: () => import("shiki/langs/markdown.mjs"),
   python: () => import("shiki/langs/python.mjs"),
+  rust: () => import("shiki/langs/rust.mjs"),
   sql: () => import("shiki/langs/sql.mjs"),
   tsx: () => import("shiki/langs/tsx.mjs"),
   typescript: () => import("shiki/langs/typescript.mjs"),
   yaml: () => import("shiki/langs/yaml.mjs"),
+}
+
+// Shiki's css-variables theme puts several kinds of word in one colour. These rules give each meaning one colour, as the
+// editor does (code-colours.mjs): plain names and keys stay text, symbols are punctuation, self is a keyword.
+const rule = (colour: string, ...scope: string[]) => ({ scope, settings: { foreground: `var(--shiki-${colour})` } })
+const base = createCssVariablesTheme({ name: "p9" })
+const theme = {
+  ...base,
+  tokenColors: [
+    ...(base.tokenColors ?? []),
+    rule("foreground", "meta.function-call.arguments", "variable.other.object", "variable.other.class", "variable.other.constant",
+      "support.type.property-name", "entity.name.tag.yaml"),
+    rule("token-function", "support.type", "support.class", "entity.name.tag"),
+    rule("token-constant", "keyword.other.unit"),
+    rule("token-keyword", "variable.language"),
+    rule("token-punctuation", "keyword.operator", "punctuation.separator.key-value", "punctuation.definition.tag",
+      "punctuation.section", "punctuation.terminator", "punctuation.accessor", "meta.brace"),
+    rule("token-keyword", "keyword.operator.new", "keyword.operator.expression", "keyword.operator.logical.python"),
+  ],
 }
 
 let highlighter: Promise<HighlighterCore> | undefined
@@ -31,7 +52,7 @@ let highlighter: Promise<HighlighterCore> | undefined
 function getHighlighter() {
   highlighter ??= createHighlighterCore({
     // P9: one theme of CSS variables, so the colours are the look's own (next.css --shiki-*), never a second palette.
-    themes: [createCssVariablesTheme({ name: "p9" })],
+    themes: [theme],
     langs: [],
     engine: createJavaScriptRegexEngine({ forgiving: true }),
   })

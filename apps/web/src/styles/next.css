@@ -423,34 +423,66 @@ body.kbd .next-phone-nav { display: none; }
   textarea:not([aria-label="Message composer"]), select, [contenteditable]:not([contenteditable="false"]) { font-size: 1rem; }
 }
 
-/* Code blocks (components/ui/code-block.tsx, lib/highlighter.tsx): Shiki's css-variables theme, coloured as the old
-   reply code colours were, each hue mixed into the look's own text colour so it keeps the look's contrast. */
+/* Code: one set of tokens for code blocks, the PR diff, Markdown previews (styles/code-colours.css) and the Files
+   editor. One colour per meaning; plain names keep the text colour. /next is dark only (--accent-starlight is its blue). */
+:root {
+  --code-keyword: var(--accent-starlight, var(--syn-keyword));
+  --code-function: var(--syn-name);
+  --code-string: var(--syn-string);
+  --code-number: var(--syn-number);
+  --code-comment: var(--muted-foreground);
+  --code-punct: color-mix(in oklch, var(--foreground) 75%, transparent);
+  --code-added: var(--success);
+  --code-removed: var(--destructive);
+  --code-cyan: oklch(0.8 0.1 210);
+}
+/* Azure keeps its own syntax colours, the same as its Dev Focus editor theme. */
+:root[data-theme="p9-event-horizon-azure"] {
+  --code-keyword: var(--p9-syntax-violet);
+  --code-function: var(--p9-syntax-azure);
+  --code-string: var(--p9-syntax-amber);
+  --code-number: var(--p9-syntax-mint);
+  --code-comment: var(--p9-text-muted);
+  --code-punct: var(--p9-text-secondary);
+  --code-added: var(--p9-syntax-mint);
+  --code-removed: var(--p9-syntax-red);
+  --code-cyan: var(--p9-syntax-azure);
+}
+
+/* Code blocks (components/ui/code-block.tsx, lib/highlighter.tsx): Shiki's css-variables theme on those tokens. Terminal
+   output keeps ANSI's own names: red is red, green green, and so on. */
 [data-slot="code-block"], [data-slot="pr-diff"] {
-  --cb-key: color-mix(in oklch, var(--primary) 70%, var(--foreground));
-  --cb-fn: color-mix(in oklch, var(--glow2, var(--primary)) 65%, var(--foreground));
-  --cb-str: color-mix(in oklch, oklch(.78 .13 75) 60%, var(--foreground));
-  --cb-const: color-mix(in oklch, oklch(.78 .11 170) 60%, var(--foreground));
-  --cb-red: color-mix(in oklch, var(--destructive, #e5484d) 75%, var(--foreground));
+  --ansi-green: var(--code-string);
+  --ansi-yellow: var(--code-number);
+  --ansi-blue: var(--code-keyword);
+  --ansi-magenta: var(--code-function);
   --shiki-foreground: var(--foreground);
   --shiki-background: transparent;
-  --shiki-token-keyword: var(--cb-key);
-  --shiki-token-function: var(--cb-fn);
-  --shiki-token-link: var(--cb-fn);
-  --shiki-token-string: var(--cb-str);
-  --shiki-token-string-expression: var(--cb-str);
-  --shiki-token-constant: var(--cb-const);
-  --shiki-token-comment: var(--muted-foreground);
-  --shiki-token-punctuation: color-mix(in oklch, var(--foreground) 75%, transparent);
+  --shiki-token-keyword: var(--code-keyword);
+  --shiki-token-function: var(--code-function);
+  --shiki-token-link: var(--code-function);
+  --shiki-token-string: var(--code-string);
+  --shiki-token-string-expression: var(--code-string);
+  --shiki-token-constant: var(--code-number);
+  --shiki-token-comment: var(--code-comment);
+  --shiki-token-punctuation: var(--code-punct);
   --shiki-token-parameter: var(--foreground);
-  --shiki-token-inserted: var(--cb-const);
-  --shiki-token-deleted: var(--cb-red);
-  --shiki-token-changed: var(--cb-str);
+  --shiki-token-inserted: var(--code-added);
+  --shiki-token-deleted: var(--code-removed);
+  --shiki-token-changed: var(--code-number);
   --shiki-ansi-black: var(--muted-foreground); --shiki-ansi-bright-black: var(--muted-foreground);
-  --shiki-ansi-red: var(--cb-red); --shiki-ansi-bright-red: var(--cb-red);
-  --shiki-ansi-green: var(--cb-const); --shiki-ansi-bright-green: var(--cb-const);
-  --shiki-ansi-yellow: var(--cb-str); --shiki-ansi-bright-yellow: var(--cb-str);
-  --shiki-ansi-blue: var(--cb-fn); --shiki-ansi-bright-blue: var(--cb-fn);
-  --shiki-ansi-magenta: var(--cb-key); --shiki-ansi-bright-magenta: var(--cb-key);
-  --shiki-ansi-cyan: var(--cb-const); --shiki-ansi-bright-cyan: var(--cb-const);
+  --shiki-ansi-red: var(--code-removed); --shiki-ansi-bright-red: var(--code-removed);
+  --shiki-ansi-green: var(--ansi-green); --shiki-ansi-bright-green: var(--ansi-green);
+  --shiki-ansi-yellow: var(--ansi-yellow); --shiki-ansi-bright-yellow: var(--ansi-yellow);
+  --shiki-ansi-blue: var(--ansi-blue); --shiki-ansi-bright-blue: var(--ansi-blue);
+  --shiki-ansi-magenta: var(--ansi-magenta); --shiki-ansi-bright-magenta: var(--ansi-magenta);
+  --shiki-ansi-cyan: var(--code-cyan); --shiki-ansi-bright-cyan: var(--code-cyan);
   --shiki-ansi-white: var(--foreground); --shiki-ansi-bright-white: var(--foreground);
+}
+/* Azure's code colours are not the hues ANSI names (its numbers are mint), so each is picked by its name. */
+:root[data-theme="p9-event-horizon-azure"] :is([data-slot="code-block"], [data-slot="pr-diff"]) {
+  --ansi-green: var(--p9-syntax-mint);
+  --ansi-yellow: var(--p9-syntax-amber);
+  --ansi-blue: var(--p9-syntax-blue);
+  --ansi-magenta: var(--p9-syntax-violet);
 }

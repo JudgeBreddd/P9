@@ -2,14 +2,15 @@
 // loads Shiki; "text" and any name not listed draw plain.
 export const codeLanguages = [
   ["text", "Plain text"], ["ansi", "Terminal (ANSI)"], ["bash", "Bash"], ["css", "CSS"], ["diff", "Diff"],
-  ["html", "HTML"], ["javascript", "JavaScript"], ["json", "JSON"], ["jsx", "JSX"], ["markdown", "Markdown"],
-  ["python", "Python"], ["sql", "SQL"], ["tsx", "TSX"], ["typescript", "TypeScript"], ["yaml", "YAML"],
+  ["go", "Go"], ["html", "HTML"], ["javascript", "JavaScript"], ["json", "JSON"], ["jsx", "JSX"], ["markdown", "Markdown"],
+  ["python", "Python"], ["rust", "Rust"], ["sql", "SQL"], ["tsx", "TSX"], ["typescript", "TypeScript"],
+  ["yaml", "YAML"],
 ] as const
 
 const aliases: Record<string, string> = {
   js: "javascript", mjs: "javascript", cjs: "javascript", md: "markdown", py: "python", sh: "bash", shell: "bash",
   shellscript: "bash", zsh: "bash", console: "bash", ts: "typescript", mts: "typescript", cts: "typescript",
-  yml: "yaml", jsonc: "json", patch: "diff", txt: "text", plaintext: "text",
+  yml: "yaml", golang: "go", rs: "rust", jsonc: "json", patch: "diff", txt: "text", plaintext: "text",
 }
 
 /** A fence's language as one of codeLanguages' keys, or "text". */

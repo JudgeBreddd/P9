@@ -623,6 +623,10 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
     await findings.getByRole('button', { name: 'src/price.js', exact: true }).click();
     await dialog.getByRole('region', { name: 'src/price.js' }).and(dialog.locator('[data-target]')).waitFor();
     await shot('diff-dark');
+    // Azure's diff code takes Azure's own colours (next.css --code-*).
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'p9-event-horizon-azure'; });
+    await shot('diff-azure');
+    await page.evaluate(() => { delete document.documentElement.dataset.theme; });
     // Commits.
     await dialog.getByRole('tab', { name: /^Commits/ }).click();
     if (say === 'phone') await dialog.getByText('Showing the first 100 commits.').waitFor();

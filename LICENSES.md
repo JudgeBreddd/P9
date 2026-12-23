@@ -13,6 +13,7 @@ the handlers and security boundary here are new code.
 | marked | MIT |
 | @lezer/highlight, @lezer/javascript, @lezer/python, @lezer/json, @lezer/css, @lezer/markdown (build time, bundled into the pages as code colour chunks) | MIT |
 | @codemirror/legacy-modes (build time, only its shell mode is bundled) | MIT |
+| simple-icons (build time, only the language logos a code block shows are bundled) | CC0-1.0 |
 | qrcode-generator (build time, bundled into the phone page) | MIT |
 | gridstack (build time, bundled into the Mission board) | MIT |
 | @hono/node-server | MIT |
