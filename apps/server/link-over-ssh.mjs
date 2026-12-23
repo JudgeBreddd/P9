@@ -66,7 +66,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
   };
   // The full P9, running all the time: a machine is linked so that it can be reached later.
   const install = async (host) => {
-    const system = await new Promise((resolve) => sshCall(execFile, ssh, host, [...sshOptions(), host, 'uname -s'], { timeout: 20_000 }, (error, out) => resolve(!error ? String(out).trim() : error.killed || error.code === 255 ? null : '')));
+    const system = await new Promise((resolve) => sshCall(execFile, ssh, host, [...sshOptions(), host, 'uname -s'], { timeout: 20_000, signal: job.signal }, (error, out) => resolve(!error ? String(out).trim() : error.killed || error.code === 255 ? null : '')));
     live();
     // ssh's own exit code is 255: the connection failed. Any other is the machine's answer, which has no uname.
     if (system === null) throw new Error('ssh-failed');
@@ -82,7 +82,8 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     const first = () => connect(host).catch(async (error) => {
       if (!/^server-(no-p9|not-answering)$/.test(error.message)) throw error;
       live();
-      const started = await startServer(host, ssh);
+      const started = await startServer(host, ssh, job.signal);
+      live();
       if (started === 'ok') return connectSoon(host);
       if (started === 'none') return install(host);
       throw new Error('server-not-answering');
@@ -95,7 +96,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
       return first();
     }
   };
-  // The other machine's P9 from before private addresses. update: the person pressed Update there.
+  // The other machine's P9 is from before linking over ssh. update: the person pressed Update there.
   const updated = async (tunnel, host) => {
     set({ phase: 'updating' });
     const done = await updateServer({ state: tunnel.state, check: tunnel.check, version, checkout, host, live: () => !job.signal.aborted,
@@ -118,12 +119,14 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     };
     try {
       tunnel = await open(host, password);
-      let addressed = await there('GET', '/machines/address');
-      if (addressed.status === 404 && update) { tunnel = await updated(tunnel, host); addressed = await there('GET', '/machines/address'); }
-      const known = await there('GET', '/machine'), peer = known.body, self = machine.read();
+      // A P9 from before linking over ssh has no such route. Asked first, so nothing there or here has changed by then.
+      const old = async () => (await there('GET', '/machines/links/ssh')).status === 404;
+      let dated = await old();
+      if (dated && update) { tunnel = await updated(tunnel, host); dated = await old(); }
+      const addressed = await there('GET', '/machines/address'), known = await there('GET', '/machine'), peer = known.body, self = machine.read();
       if (peer?.id && peer.id === self.id) throw stop('failed', 'self-link');
       if (typeof peer?.name === 'string') state.name = peer.name.slice(0, 64);
-      if (addressed.status === 404 || known.status === 404) throw stop('old', 'too-old', { version: peer?.version });
+      if (dated || known.status === 404) throw stop('old', 'too-old', { version: peer?.version });
       if (addressed.status !== 200 || typeof peer?.id !== 'string') throw stop('failed', 'address-failed', { where: 'there' });
       live();
 
@@ -158,10 +161,11 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
         await sleep(RETRY_MS);
       }
       if (asked.status !== 201) throw stop('failed', asked.error ?? 'link-failed');
-      // The machine that answered at that address must be the one ssh logged in to, and the request it named must be the one
-      // sent from here: an id alone could be another machine's request. Not ours: neither approved nor refused.
+      // Whoever answered at that address chose the id, and has seen the request. So what is approved is read through ssh, and
+      // must be the request sent from here in full: this machine, its address and the hash of its secret. Anything else there
+      // is another machine's: neither approved nor refused.
       const waiting = (await there('GET', '/machines/links')).body?.requests?.find((each) => each.id === asked.requestId);
-      if (asked.peerMachineId !== peer.id || !waiting || waiting.claimHash !== asked.claimHash) throw stop('failed', 'other-machine');
+      if (asked.peerMachineId !== peer.id || waiting?.machineId !== self.id || waiting.origin !== mine.origin || waiting.claimHash !== asked.claimHash) throw stop('failed', 'other-machine');
       const request = '/machines/links/requests/' + asked.requestId;
       try {
         if ((await there('POST', request + '/approve')).status !== 200) throw stop('failed', 'approve-failed');

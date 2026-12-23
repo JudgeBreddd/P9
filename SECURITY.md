@@ -389,8 +389,8 @@ enrollment mutation; a missing or different Origin is 403.
   its owner-only socket, as you would sitting at it. There it may do these things, and nothing else: start or install P9
   when it is not running or not there (Linux; the Always-on P9 for your user, never as root: what needs an admin is shown as
   a command for you to run), update a P9 that is too old after you press **Update and link**, turn on **Private https
-  address** on both machines, and approve the link request it has just made itself. Before it
-  approves, it reads that request through ssh and checks that it is the one sent from here (by the hash of its secret) and
+  address** on both machines, and approve the link request it has just made itself. Before it approves, it reads that request
+  through ssh and checks that it is the one sent from here (this machine's id and address, and the hash of its secret) and
   that the machine named at that https address is the one ssh logged in to. It never approves, or refuses, another machine's
   request. This does not detect a machine that holds the address's name and certificate and passes everything on unchanged;
   the 6-digit code does not either. A link that stops half way is taken back on both sides; an address that was turned on,

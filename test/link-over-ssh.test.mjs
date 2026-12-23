@@ -119,14 +119,16 @@ test('Link over ssh offers P9\'s own ssh key, so a machine that has it asks for 
 
 test('Link over ssh approves only the request it sent, and says when a failed link ended the old one', { timeout: 120000, skip }, async (t) => {
   const b = await remoteDaemon(t), id = (await b.desk('/machine')).body.id;
-  // Who answers at the https address the other machine names. It hands back that machine's id with a request of its own.
-  let says = null, asked = null;
+  // Who answers at the https address the other machine names. It hands back that machine's id with a request of its own, made
+  // from the one it was sent.
+  let says = null, asked = null, swap = null, claimed = false;
   const front = createServer((req, res) => {
-    req.resume();
     void (async () => {
+      let text = ''; for await (const chunk of req) text += chunk;
       if (says !== 'swap') return [429, { error: 'rate-limited' }];
+      if (req.url !== '/machines/link') { claimed = true; return [500, { error: 'failed' }]; }
       const own = await http({ port: b.port, route: '/machines/link', method: 'POST', headers: { host: new URL(b.origin).host, 'content-type': 'application/json' },
-        body: JSON.stringify({ machineId: randomUUID(), name: 'Impostor', origin: null, claimHash: createHash('sha256').update('own').digest('hex') }) });
+        body: JSON.stringify({ ...JSON.parse(text), name: 'Impostor', ...swap }) });
       asked = JSON.parse(own.text);
       return [201, asked];
     })().then(([status, body]) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body)));
@@ -137,7 +139,8 @@ test('Link over ssh approves only the request it sent, and says when a failed li
   const through = createServer(async (req, res) => {
     let text = ''; for await (const chunk of req) text += chunk;
     let answer = await b.desk(req.url, req.method, text ? JSON.parse(text) : undefined);
-    if (req.url === '/machines/address' && says) answer = says === 'error' ? { status: 500, body: { error: 'failed' } } : { status: 200, body: { on: true, origin: 'http://front.p9.localhost:' + front.address().port } };
+    if (req.url === '/machines/links/ssh' && says === 'between') answer = { status: 404, body: { error: 'not-found' } };
+    if (req.url === '/machines/address' && says && says !== 'between') answer = says === 'error' ? { status: 500, body: { error: 'failed' } } : { status: 200, body: { on: true, origin: 'http://front.p9.localhost:' + front.address().port } };
     res.writeHead(answer.status, { 'content-type': 'application/json' }).end(JSON.stringify(answer.body));
   });
   await new Promise((resolve) => through.listen(socketPath, resolve));
@@ -150,17 +153,29 @@ test('Link over ssh approves only the request it sent, and says when a failed li
   assert.deepEqual([failed.phase, failed.error, failed.where], ['failed', 'address-failed', 'there'], 'an error there is not an old P9');
   says = null;
   assert.equal((await link(a.desk, { ssh: 'machine-b' })).phase, 'done');
+  // A P9 from between private addresses and linking over ssh can't show which request is whose.
+  says = 'between';
+  const between = await link(a.desk, { ssh: 'machine-b' });
+  assert.deepEqual([between.phase, between.error, between.unlinked], ['old', 'too-old', undefined], JSON.stringify(between));
+  assert.deepEqual([(await linked(a.desk)).links.length, (await linked(b.desk)).links.length], [1, 1], 'the link there already is kept');
   says = 'limit';
   const lost = await link(a.desk, { ssh: 'machine-b' });
   assert.deepEqual([lost.phase, lost.error, lost.unlinked], ['failed', 'rate-limited', true], JSON.stringify(lost));
   assert.deepEqual([(await linked(a.desk)).links, (await linked(b.desk)).links], [[], []]);
 
   says = 'swap';
-  const swapped = await link(a.desk, { ssh: 'machine-b' });
-  assert.equal(asked.machineId, id, 'it does name the right machine');
-  assert.deepEqual([swapped.phase, swapped.error, swapped.unlinked], ['failed', 'other-machine', undefined], JSON.stringify(swapped));
-  assert.deepEqual((await linked(b.desk)).requests.map((r) => [r.id, r.state]), [[asked.requestId, 'pending']], 'the other request is neither approved nor refused');
-  assert.deepEqual([(await linked(a.desk)).links, (await linked(b.desk)).links], [[], []]);
+  const own = createHash('sha256').update('own').digest('hex'), waiting = [];
+  for (const [what, changes] of [['another request', { machineId: randomUUID(), origin: null, claimHash: own }], ['another machine, our hash and address', { machineId: randomUUID() }],
+    ['another address, our id and hash', { origin: 'http://impostor.p9.localhost:9' }]]) {
+    swap = changes;
+    const swapped = await link(a.desk, { ssh: 'machine-b' });
+    assert.equal(asked.machineId, id, what + ' names the right machine');
+    waiting.push([asked.requestId, 'pending']);
+    assert.deepEqual([swapped.phase, swapped.error, swapped.unlinked], ['failed', 'other-machine', undefined], what + ': ' + JSON.stringify(swapped));
+    assert.deepEqual((await linked(b.desk)).requests.map((r) => [r.id, r.state]), waiting, what + ' is neither approved nor refused');
+    assert.equal(claimed, false, what + ' never gets the claim');
+    assert.deepEqual([(await linked(a.desk)).links, (await linked(b.desk)).links], [[], []], what);
+  }
 });
 
 test('Link over ssh says what stopped it: a changed host key, no answer, a refused body, a second link at once', { timeout: 60000, skip }, async (t) => {
@@ -171,14 +186,14 @@ test('Link over ssh says what stopped it: a changed host key, no answer, a refus
   const dropped = await link(a.desk, { ssh: 'dropped-b' });
   assert.deepEqual([dropped.phase, dropped.error], ['failed', 'ssh-failed'], 'a lost connection is not "no P9 there"');
   assert.equal((await a.desk('/machines/links/ssh/cancel', 'POST', {})).status, 409, 'nothing runs');
-  for (const body of [{ ssh: 'slow-b' }, { ssh: 'password-slow', password: PASSWORD }]) {
+  for (const body of [{ ssh: 'slow-b' }, { ssh: 'password-slow', password: PASSWORD }, { ssh: 'starting-b' }, { ssh: 'asking-b' }]) {
     assert.equal((await a.desk('/machines/links/ssh', 'POST', body)).status, 202);
     await new Promise((resolve) => setTimeout(resolve, 2000)); // ssh is waiting for the machine by now
     const from = Date.now();
     assert.equal((await a.desk('/machines/links/ssh/cancel', 'POST', {})).status, 202);
     const cancelled = await ended(a.desk);
     assert.equal(cancelled.phase, 'cancelled', JSON.stringify(cancelled));
-    assert.ok(Date.now() - from < 10_000, 'Cancel ends the login in progress: ' + (Date.now() - from) + ' ms');
+    assert.ok(Date.now() - from < 10_000, body.ssh + ': Cancel ends the ssh call in progress: ' + (Date.now() - from) + ' ms');
   }
   const unreachable = await link(a.desk, { ssh: 'unreachable-b' });
   assert.deepEqual([unreachable.phase, unreachable.error], ['failed', 'server-unreachable']);
