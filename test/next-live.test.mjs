@@ -5409,7 +5409,7 @@ test('live store: an agent change takes the empty chat\'s quick note along, and 
   };
   const moved = await change({ status: 200, body: { rev: 1 } });
   assert.deepEqual(moved.calls, [['quickNote', N0, 'milk', 0], ['deleteChat', E, undefined, undefined]], 'copied to the new chat before the old one goes');
-  const kept = await change({ status: 503, body: { error: 'daemon-unavailable' } });
+  const kept = await change({ status: 400, body: { error: 'request-refused' } }); // a 503 would be asked again first
   assert.deepEqual(kept.calls, [['quickNote', N0, 'milk', 0], ['deleteChat', N0, undefined, undefined]], 'only the new chat is deleted');
   assert.equal(kept.store.getState().activeChatId, E);
 });
