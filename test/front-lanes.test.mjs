@@ -70,7 +70,7 @@ test('Capcom lanes: the back lane answers a worker\'s question as Capcom and log
   const kept = await l.tool('ledger', { choice: 'red for W2\'s colour' });
   assert.equal(kept.choices.at(-1).text, 'Capcom chose red for W2\'s colour (rule c)');
   // A merge question is the user's: the lane asks it as Capcom, so the Ask is on Capcom's chat.
-  const ask = await l.tool('ask_user', { question: 'W2 asks: merge PR #1 into main?' });
+  const ask = await l.tool('ask_user', { question: 'W2 asks: merge PR #1 into main?', ifNoAnswer: 'wait' });
   assert.ok(ask.askId, JSON.stringify(ask));
   const open = await until(instance, (e) => e.type === 'ask' && e.data?.id === ask.askId);
   assert.equal(open.hit.conversation, p.conversation, 'the Ask is not Capcom\'s');

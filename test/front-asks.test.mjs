@@ -44,7 +44,7 @@ test('Capcom Asks: a worker\'s Ask waits for the back lane; passed on, the user 
   const instance = await start(t);
   const { p, l, w, worker, lane, at } = await setUp(t, instance);
   hold(instance, true);
-  const asked = await w.tool('ask_user', { question: 'Pick a colour?', recommended: 'red' });
+  const asked = await w.tool('ask_user', { question: 'Pick a colour?', recommended: 'red', ifNoAnswer: 'wait' });
   assert.ok(asked.askId, JSON.stringify(asked));
   assert.match(asked.detail, /Capcom chat reads it first/);
   await reached(instance, lane, asked.askId, at);
@@ -80,7 +80,7 @@ test('Capcom Asks: the lane answers an Ask itself, marked as Capcom\'s, and hear
   const instance = await start(t);
   const { p, l, w, worker, lane, at } = await setUp(t, instance);
   hold(instance, true);
-  const asked = await w.tool('ask_user', { question: 'Tabs or spaces?' });
+  const asked = await w.tool('ask_user', { question: 'Tabs or spaces?', ifNoAnswer: 'wait' });
   await reached(instance, lane, asked.askId, at);
   const before = await cursor(instance);
   const out = await l.tool('pass_ask', { ask: asked.askId, answer: 'Spaces, as the repo does.' });
@@ -93,7 +93,7 @@ test('Capcom Asks: the lane answers an Ask itself, marked as Capcom\'s, and hear
   await laneSaid(instance, p.conversation, `ask ${asked.askId}`, at);
   // A held Ask closes with its worker.
   hold(instance, true);
-  const second = await w.tool('ask_user', { question: 'Which branch?' });
+  const second = await w.tool('ask_user', { question: 'Which branch?', ifNoAnswer: 'wait' });
   await reached(instance, lane, second.askId, before);
   assert.ok(!(await p.tool('archive_chat', { chat: worker })).error);
   const closed = (await call(instance, '/asks?state=all')).body.asks.find((a) => a.id === second.askId);
@@ -106,7 +106,7 @@ test('Capcom Asks: the lane answers an Ask itself, marked as Capcom\'s, and hear
 test('Capcom Asks: a lane turn that ends without passing an Ask on shows it to the user; withdrawn, its Status line no longer needs the user', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   const { p, w, at } = await setUp(t, instance);
-  const asked = await w.tool('ask_user', { question: 'Left held?' });
+  const asked = await w.tool('ask_user', { question: 'Left held?', ifNoAnswer: 'wait' });
   await laneSaid(instance, p.conversation, `ask ${asked.askId}`, at); // the lane's turn ended, with no pass_ask
   await until(instance, (e) => e.type === 'ask' && e.data?.id === asked.askId && e.data.state === 'open', at);
   assert.ok((await call(instance, '/asks')).body.asks.some((a) => a.id === asked.askId), 'a held Ask the lane left is not in the list');
@@ -215,7 +215,7 @@ test('Capcom screens: the Status bar with a line that needs the user and its PR,
   const instance = await start(t, { PATH: bin + path.delimiter + process.env.PATH });
   const { p, l, w, worker } = await setUp(t, instance);
   assert.ok((await l.tool('ledger', { chat: worker, status: 'PR open, waiting on a colour', pr: 'https://github.com/acme/demo/pull/7' })).workers[worker].pr);
-  const asked = await w.tool('ask_user', { question: 'Pick a colour?', recommended: 'red', options: ['red', 'blue'] });
+  const asked = await w.tool('ask_user', { question: 'Pick a colour?', recommended: 'red', options: ['red', 'blue'], ifNoAnswer: 'wait' });
   assert.deepEqual(await l.tool('pass_ask', { ask: asked.askId }), { ask: asked.askId, passed: 'to the user' });
   const { _electron } = await import('@playwright/test');
   const { versionSeen } = await import('./helpers.mjs');

@@ -128,8 +128,11 @@ for it before it is added. Such a widget cannot also name `data`.
 
 - It gets the open Asks, oldest first, as its `p9data` event: `event.detail` is `{ "asks": [...] }`, read again as soon
   as an Ask is opened, answered or withdrawn, and every 30 seconds. Each Ask is
-  `{ id, question, recommended?, options?, why?, title, folder, at, age }`: `title` and `folder` are the asking
-  chat's, `at` is when it asked (ISO time) and `age` how long ago in milliseconds. Nothing else of the chat is sent.
+  `{ id, question, recommended?, options?, why?, agent?, chose?, ifNoAnswer?, title, folder, at, age }`: `title` and
+  `folder` are the asking chat's, `at` is when it asked (ISO time) and `age` how long ago in milliseconds. `chose` is
+  `{ choice, why?, by, at }` once the agent went on without the answer: show it as "<agent> went with <choice>", and
+  answer with that same `choice` to keep it. `ifNoAnswer` is `{ choice, at }`: what it goes with, and when. Nothing
+  else of the chat is sent.
   With Asks off in Settings, the list is empty and the tile says Asks are off.
 - `p9answer(askId, text)` answers one. The answer goes to the chat that asked, marked as coming from this widget.
   Bento sends it only right after a click or a key in the widget, so call it from a button's click or Enter in a text
