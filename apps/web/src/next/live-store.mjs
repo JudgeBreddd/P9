@@ -1086,8 +1086,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // its way or a held message still queues, never past them.
     // 'idle' (Create PR, as the old screen sends it): the daemon takes it only while no turn runs or waits on an ask. A refusal
     // puts nothing back in the box and adds no line under it; the caller gets the daemon's code (null once taken), and says it.
+    // 'queue' (the PR view's Explain and Fix findings): waits its turn, behind an open ask too (sent bare it would decline it).
+    // A refusal is the caller's to say, as with 'idle', but in words.
     const s = chats.get(id), mid = !s.pending && !!s.working, behind = sending.get(id) || !s.pending && s.held?.length;
-    const when = how === 'idle' ? 'idle' : how === 'now' && mid ? 'now' : behind ? 'queue' : mid ? (how === 'steer' ? 'steer' : 'queue') : undefined;
+    const when = how === 'idle' || how === 'queue' ? how : how === 'now' && mid ? 'now' : behind ? 'queue' : mid ? (how === 'steer' ? 'steer' : 'queue') : undefined;
     store('p9-agent-last', s.agent); // the old screen's usedAgent: New chat starts on the agent last sent to
     // The picks as they are now go with it (the old screen's rule): one changed while it waits is the next message's. The mode
     // always goes (as the old screen sends it), so two messages waiting under different modes are never run as one; so does
@@ -1118,7 +1120,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       }
       if (r.status === 202 && r.body?.held && taken.get(r.body.held) === undefined) { if (!ours.has(id)) ours.set(id, new Set()); ours.get(id).add(r.body.held); }
       if (r.status === 202 && cargo && r.body?.held) { const h = r.body.held, was = taken.get(h), p = parked.get(h); taken.delete(h); if (p) { p.files = files; p.keep = keep; flush(id, false); } else if (was && !stopped) back(id, '', files); else if (was === undefined) carry.set(h, { files, keep }); }
-      return r.status === 200 || r.status === 202 ? null : chatFailed('prompt', r.body, Date.now() - start, macro) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}).${macro ? '' : ' It is back in the box.'}`;
+      return r.status === 200 || r.status === 202 ? null : chatFailed('prompt', r.body, Date.now() - start, macro ?? (how === 'queue' && 'button')) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}).${macro || how === 'queue' ? '' : ' It is back in the box.'}`;
     };
     let code; const stop = stops.get(id)?.done;
     const mine = (lines.get(id) ?? Promise.resolve()).then(() => stop).then(go);
@@ -1126,7 +1128,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     return mine.then(why => {
       sending.set(id, sending.get(id) - 1); shares.delete(id);
       if (cargo && !filing.set(id, filing.get(id) - 1).get(id)) flush(id, true);
-      if (how === 'idle' && why) { if (!stopped) emit(); return code || 'outcome-unknown'; }
+      if ((how === 'idle' || how === 'queue') && why) { if (!stopped) emit(); return how === 'queue' ? why : code || 'outcome-unknown'; }
       if (why) {
         const cur = chats.get(id);
         if (optimistic && cur) cur.events = cur.events.filter(e => e.opt !== no);

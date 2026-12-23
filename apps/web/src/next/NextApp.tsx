@@ -3972,6 +3972,23 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     </div>
   )
 
+  // The PR view and its list. What its buttons send goes to this chat, queued behind a turn or an open ask; Ask a question
+  // adds #N to what the box holds and sends nothing.
+  const githubView = githubRepo && activeId && <React.Suspense fallback={null}>
+    <GithubReferences key={activeId + githubRepo} first={rowPr} took={() => setRowGo(null)} chat={activeId} project={activeChat?.projectId} store={store} openLink={openLink} Markdown={Markdown} pane={!!pane}
+      say={async (text) => {
+        const sent = store.sendMessage(activeId, text, "user", { when: "queue", ...(isPhone && { phone: true }) }) as Promise<string | null> | null
+        if (!sent) return "Not sent: this chat takes no messages now."
+        const why = await sent
+        if (!why && activeIdRef.current === activeId) followRef.current = true
+        return why
+      }}
+      ask={(n) => {
+        patchDraft((d) => ({ ...d, text: `${d.text}${/\S$/.test(d.text) ? " " : ""}#${n} ` }))
+        requestAnimationFrame(() => { const box = composerBox(); box?.focus(); box?.setSelectionRange(box.value.length, box.value.length) })
+      }} />
+  </React.Suspense>
+
   // Split view's pane is this shell without the top bar, banners and status bar: the chat stage and the dialogs its chat opens.
   const shell = (
     <div
@@ -3981,6 +3998,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       style={pane?.clear ? { marginRight: 300 } : undefined}
     >
       {/* Calm 48px borderless top bar */}
+      {pane && githubView}
       {!pane && <header className="next-topbar relative flex h-12 shrink-0 items-center justify-between gap-2 px-3 max-md:h-11 max-md:px-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex items-center gap-2">
@@ -4036,9 +4054,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
           )
         })()}
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setPage(null); setProjectPage(null) }} />
-        {githubRepo && activeId && <React.Suspense fallback={null}>
-          <GithubReferences key={activeId + githubRepo} first={rowPr} took={() => setRowGo(null)} chat={activeId} project={activeChat?.projectId} store={store} openLink={openLink} Markdown={Markdown} />
-        </React.Suspense>}
+        {githubView}
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
