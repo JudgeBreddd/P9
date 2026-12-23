@@ -1101,6 +1101,17 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   const shelved = (id) => chat.list(undefined, [id]).some((c) => c.id === id && c.archived);
   const SHELVED = { error: 'chat-archived', detail: 'It is archived. Bring it back first: archive_chat with archived: false.' };
 
+  // P9 is about to start a turn there itself (a scheduled prompt, an Ask's timer): why it may not, or the place a stopped
+  // worker takes under Workers per chat, held until release(), or null.
+  const mayStart = (id) => {
+    if (chat.lock(id).on) return { error: 'agent-lock-on' };
+    if (shelved(id)) return SHELVED;
+    const me = chat.info(id);
+    return me?.parent && ['stopped', 'moved'].includes(me.state) ? take(me.parent) : null;
+  };
+  // Its messages from agents and P9 are kept for Resume: its sprint is paused, or its lead holds it (chat.mjs prompt).
+  const onHold = (id) => { const parent = chat.info(id)?.parent; return Boolean((parent && chat.paused(parent)) || (!chat.sprintFiles.exists(id) && chat.paused(id))); };
+
   // O140: a chat's scheduled prompts. To itself one goes as a queued prompt from P9, marked as scheduled (its own wake-up,
   // not the user's words), so a paused sprint keeps it for Resume (S13) and a stopped worker takes a place under Workers
   // per chat as send_chat's start does. To another chat it goes as that chat's send_chat with when: queue, checked then.
@@ -1124,10 +1135,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     const shut = asleep(s.owner) ?? asleep(s.chat); // the owner, or a chat elsewhere whose schedule names a sprint's worker
     if (shut) return shut;
     if (s.chat !== s.owner) return sendChat(s.owner, { chat: s.chat, text: s.text, when: 'queue' });
-    if (chat.lock(s.owner).on) return { error: 'agent-lock-on' };
-    if (shelved(s.owner)) return SHELVED;
-    const me = chat.info(s.owner);
-    const place = me?.parent && ['stopped', 'moved'].includes(me.state) ? take(me.parent) : null;
+    const place = mayStart(s.owner);
     if (place?.error) return place;
     const sent = await chat.prompt(s.owner, { text: '[P9: your scheduled prompt ' + s.id + ' (list_schedules). It is not a message from the user.]\n\n' + s.text, when: 'queue' }, undefined, 'p9').finally(() => place?.release());
     return sent.status === 202 || sent.status === 200 ? { sent: sent.when === 'pause' ? 'kept for the sprint\'s resume' : true } : { error: sent.error ?? 'refused' };
@@ -1153,7 +1161,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // Asks (asks.mjs): no database, none, as for schedules.
   // A front chat worker's Ask and the user's answer to it are events for the front chat's back lane (the answer itself goes to the worker).
   const frontOf = (id) => { const at = chat.info(id)?.parent; return at && chat.front?.(at) && !shelved(at) ? at : null; };
-  const userAsks = chat.db ? createAsks({ chat, asleep, told: (kind, r) => { const front = frontOf(r.chat); if (!front) return;
+  const userAsks = chat.db ? createAsks({ chat, asleep, wake: (id) => (onHold(id) ? { error: 'paused' } : mayStart(id)), told: (kind, r) => { const front = frontOf(r.chat); if (!front) return;
     chat.planBar(front);
     if (kind === 'answered') notify(front, 'answered', `[p9] The user answered ${chat.info(r.chat)?.title ?? r.chat}'s Ask "${r.question.slice(0, 200)}": ${String(r.answer ?? '').slice(0, 600)}`, r.chat + ':answered:' + r.id); } }) : null, NO_ASKS = { error: 'asks-unavailable' };
   function askUser(caller, args) {

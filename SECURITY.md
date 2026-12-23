@@ -947,7 +947,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   says it is not the user's answer or approval, and widens nothing: the chat keeps its mode and its approvals still ask. The
   agent names the choice and P9 cannot judge it, so "wait for what cannot be undone" is an instruction, not a control; a
   permissions list (`hands_off`) never times out and no agent can choose on it. A chat the user stopped is not
-  started by it. The answer comes from the user
+  started by it. A stopped worker it starts takes a worker place, as a scheduled prompt's does; with the agent lock on, the
+  sprint paused or an approval open, it waits and the Ask shows no choice. The answer comes from the user
   over the same authenticated routes as the chat (`/asks`, the phone included, which can also change the switch)
   and goes to the asking chat as the user's own message, the way Send does, so it carries the agent's question text
   inside a user message to the same chat that wrote it. An archived, gone or moved asker gets a new chat in its folder

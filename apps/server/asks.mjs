@@ -4,6 +4,7 @@
 // UPDATE ... WHERE state = 'open', so two answers at once cannot both be delivered.
 import { randomUUID } from 'node:crypto';
 import { FRONT_NAME, SHORT } from './agents.mjs';
+import { authority } from './authority.mjs';
 
 export const QUESTION_MAX = 500, OPTION_MAX = 120, OPTIONS_MAX = 6, WHY_MAX = 500, OPEN_MAX = 10, ANSWER_MAX = 10_000;
 export const CHOICE_MAX = 800, MINUTES = 10, MINUTES_MAX = 7 * 24 * 60; // CHOICE_MAX fits every option of a tick-some Ask, one a line
@@ -19,7 +20,9 @@ const words = (value, max) => typeof value === 'string' && value.trim().length >
 // told(kind, ask): 'answered' after the user's answer is delivered (not the front chat's own, via capcom); 'changed' when an
 // Ask is withdrawn, open again after a failed delivery, or shows what its agent went with.
 // asleep(chat): why nothing may wake that chat now (a closed sprint; again: true, ask again in a minute), else null.
-export function createAsks({ chat, now = () => Date.now(), told = () => {}, asleep = () => null }) {
+// wake(chat): { error } while P9 itself may not start a turn there (agent lock, paused sprint, no worker place free), else a
+// place held for it, with release().
+export function createAsks({ chat, now = () => Date.now(), told = () => {}, asleep = () => null, wake = () => null }) {
   const { db } = chat;
   db.exec(`CREATE TABLE IF NOT EXISTS asks (id TEXT PRIMARY KEY, chat TEXT NOT NULL, folder TEXT NOT NULL, project TEXT, provider TEXT NOT NULL,
     question TEXT NOT NULL, recommended TEXT, options TEXT, why TEXT, at INTEGER NOT NULL, state TEXT NOT NULL, answer TEXT, answeredAt INTEGER,
@@ -122,15 +125,17 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   }
 
   // The timer: each Ask past its due is given its fallback as the choice, and its agent told. due goes a minute on before the
-  // send, so a crash or a refused send tries again, and is cleared once the agent has it. An answer that lands meanwhile finds
-  // the choice already on the Ask, so it says keep or change and arrives after this message. One being delivered is left alone:
-  // if that fails it opens again, and arms again.
+  // send, so a crash or a refused send tries again, and is cleared once the agent has it. It never waits in a queue: an answer
+  // steered into the turn would pass it there. So behind an approval or question, or in a turn that takes no steering, it
+  // tries again in a minute, with no choice on the Ask until the agent is told it. An answer being delivered is left alone: if
+  // that fails the Ask opens again, and arms again.
   let timer = null, firing = false;
   function arm() {
     clearTimeout(timer);
     const next = db.prepare("SELECT min(due) AS due FROM asks WHERE state = 'open'").get().due;
     if (next === null) return;
-    timer = setTimeout(() => run().catch(() => {}), Math.max(0, Math.min(next - now(), MINUTE)));
+    // P9's own timer, not the request's that armed it: a phone signed out later must not stop it.
+    timer = authority.exit(() => setTimeout(() => run().catch(() => {}), Math.max(0, Math.min(next - now(), MINUTE))));
     timer.unref?.();
   }
   async function run() {
@@ -144,22 +149,19 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
         // purpose, which a timer must not undo: it waits for the user.
         if (!at || at.archived || at.state === 'moved' || (stop && !stop.again) || chat.halted?.(r.chat)) { due(null); push(r.id); continue; }
         due(now() + MINUTE);
-        if (at.state === 'moving' || stop) continue;
+        if (at.state === 'moving' || stop || at.asks?.length) continue;
+        const place = wake(r.chat);
+        if (place?.error) continue;
         const fresh = r.chosen === null;
         if (fresh) db.prepare("UPDATE asks SET chosen = fallback, chosenAt = ?, chosenBy = 'timer' WHERE id = ?").run(now(), r.id);
-        const sent = await tell(at, `[p9] No answer yet to your Ask: ${r.question}\n\nGo on with: ${r.chosen ?? r.fallback}\n\nThis is P9's timer (your ifNoAnswer), not the user's answer or approval. The Ask stays open and the user can still change it.`).catch(() => ({ status: 500 }));
+        // P9's own message, never the user's: into the running turn, else it starts one.
+        const sent = await chat.prompt(at.id, { text: `[p9] No answer yet to your Ask: ${r.question}\n\nGo on with: ${r.chosen ?? r.fallback}\n\nThis is P9's timer (your ifNoAnswer), not the user's answer or approval. The Ask stays open and the user can still change it.`,
+          ...(at.state === 'turn' && { when: 'steer' }) }, undefined, 'p9').catch(() => ({ status: 500 })).finally(() => place?.release?.());
         if (sent.status < 300) due(null);
         else if (fresh) db.prepare("UPDATE asks SET chosen = NULL, chosenAt = NULL, chosenBy = NULL WHERE id = ? AND state = 'open' AND chosenBy = 'timer'").run(r.id);
-        if (get(r.id).state === 'open') { push(r.id); told('changed', get(r.id)); }
+        if (sent.status < 300 && get(r.id).state === 'open') { push(r.id); told('changed', get(r.id)); }
       }
     } finally { firing = false; arm(); }
-  }
-  // P9's own message, never the user's: into the running turn, else it starts one. Behind an approval or question it waits,
-  // as an answer does (deliver).
-  async function tell(at, text) {
-    const when = at.asks?.length ? 'queue' : at.state === 'turn' ? 'steer' : undefined;
-    const sent = await chat.prompt(at.id, { text, ...(when && { when }) }, undefined, 'p9');
-    return sent.status === 409 && when !== 'queue' ? chat.prompt(at.id, { text, when: 'queue' }, undefined, 'p9') : sent;
   }
 
   // What the agent reads. With a choice on the Ask, the answer says whether it stands: the same words keep it.
