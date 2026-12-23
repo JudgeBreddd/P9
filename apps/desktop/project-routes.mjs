@@ -77,6 +77,7 @@ export const projectRoutes = (uuid) => {
     githubReference: ({ id, number, diff, merge, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (diff === undefined || diff === true)
       && (merge === undefined || !diff && body(merge)) && !Object.keys(rest).length
       && [merge ? 'POST' : 'GET', `/chat/${id}/github/${number}${merge ? '/merge' : diff ? '?diff=1' : ''}`, merge],
+    githubPulls: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/github`],
     gitPr: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/git/pr`],
     gitAct: ({ id, act, ...rest }) => uuid(id) && body(act) && !Object.keys(rest).length && ['POST', `/chat/${id}/git`, act],
     moveChat: ({ id, project, ...rest }) => uuid(id) && (project === null || uuid(project)) && !Object.keys(rest).length && ['POST', `/chat/${id}/project`, { project }],

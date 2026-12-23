@@ -42,7 +42,9 @@ test('Git actions: the button follows the state, and each off step says why', ()
   assert.match(m0({ upBranch: 'feat', op: 'merge' }).pull, /merge is not finished/);
   assert.equal(q({ remote: null, upstream: null, upRemote: null }), 'off:No changes'); assert.equal(q({ head: null, upstream: null, upRemote: null }), 'off:No changes');
   assert.match(m0({ remote: null, upstream: null }).push, /no remote/); assert.match(m0({ head: null, upstream: null }).push, /no commit/);
-  assert.equal(q({ branch: null }), 'off:Commit');
+  // Detached: the button switches to the default branch (main when P9 cannot tell); the daemon refuses a dirty tree.
+  assert.equal(q({ branch: null }), 'Switch to main>switch-main'); assert.equal(q({ branch: null, defaultBranch: 'trunk' }), 'Switch to trunk>switch-main');
+  assert.equal(q({ branch: null, op: 'rebase' }), 'off:Commit');
   assert.equal(quickAction(null).disabled, true);
   assert.match(quickAction({ error: 'not-a-repo' }).why, /not a git repository/);
   const m = (o) => Object.fromEntries(menuItems(ST(o)).map(i => [i.action, i.why || 'on']));
@@ -953,6 +955,38 @@ test('Git actions: Pull fetches the upstream and only fast-forwards; diverged, t
   // A branch that tracks nothing, and a detached HEAD, refuse.
   g(repo, 'switch', '-q', '-c', 'loose'); st = await git.status(id); assert.equal((await pull(st)).error, 'no-upstream');
   g(repo, 'switch', '-q', '--detach'); st = await git.status(id); assert.equal((await pull({ ...st, branch: 'loose' })).error, 'detached');
+});
+
+test('Git actions: Switch to main leaves a detached HEAD for the default branch, and refuses changes, a branch, commits on no branch or a branch held elsewhere', async (t) => {
+  const { top, repo, id, git, g, head } = await setup(); t.after(() => rm(top, { recursive: true, force: true }));
+  const sw = (st) => git.act(id, { action: 'switch-main', root: st.root });
+  const h0 = head();
+  // On a branch already: refused, nothing moves.
+  let st = await git.status(id); assert.equal((await sw(st)).error, 'not-detached');
+  // Detached with an uncommitted change (an untracked file counts): refused, still detached, the file kept.
+  g(repo, 'switch', '-q', '--detach'); await writeFile(path.join(repo, 'new.txt'), 'new\n');
+  st = await git.status(id); let r = await sw(st);
+  assert.equal(r.error, 'dirty', JSON.stringify(r)); assert.equal((await git.status(id)).branch, null); assert.equal(await readFile(path.join(repo, 'new.txt'), 'utf8'), 'new\n');
+  await rm(path.join(repo, 'new.txt'));
+  // Another folder than the card showed: refused.
+  assert.equal((await git.act(id, { action: 'switch-main', root: top })).error, 'folder-moved');
+  // A commit made on the detached HEAD (no branch holds it): refused, still there, so it is never left on no branch.
+  g(repo, 'switch', '-q', '--detach'); await writeFile(path.join(repo, 'stray.txt'), 'stray\n'); g(repo, 'add', 'stray.txt'); g(repo, 'commit', '-qm', 'stray');
+  const stray = head(); st = await git.status(id); r = await sw(st);
+  assert.equal(r.error, 'detached-commits', JSON.stringify(r)); assert.equal((await git.status(id)).branch, null); assert.equal(head(), stray);
+  g(repo, 'switch', '-q', '--detach', 'main');
+  // The default branch checked out in another worktree: refused with that reason, not git's step failure.
+  const wt = path.join(top, 'wt'); g(repo, 'worktree', 'add', '-q', wt, 'main');
+  st = await git.status(id); r = await sw(st);
+  assert.equal(r.error, 'branch-elsewhere', JSON.stringify(r)); assert.equal((await git.status(id)).branch, null);
+  g(repo, 'worktree', 'remove', wt);
+  // Clean: switched; the answer carries the new status.
+  st = await git.status(id); r = await sw(st);
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.branch, 'main'); assert.equal(r.git.branch, 'main'); assert.equal(head(), h0);
+  // No local main any more (a clone that only ever checked out commits): made from origin/main, tracking it.
+  g(repo, 'switch', '-q', '--detach'); g(repo, 'branch', '-q', '-D', 'main');
+  st = await git.status(id); r = await sw(st);
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(repo, 'rev-parse', '--abbrev-ref', 'main@{upstream}').trim(), 'origin/main');
 });
 
 test('Git actions: the status read of a partial clone fetches nothing', async (t) => {
