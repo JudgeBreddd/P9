@@ -173,7 +173,7 @@ test('Send to server: the laptop copy is stopped and marked moved, and a lost an
   assert.equal((await call(laptop, '/chat/' + id + '/quick-note', 'POST', { text: 'ask about the port', rev: 0 })).status, 200);
   assert.equal((await move(id)).status, 200);
   assert.equal((await listed(laptop, id)).state, 'moved');
-  // O560: the quick note went with the chat, and the copy left here takes no more writing.
+  // The quick note went with the chat, and the copy left here takes no more writing.
   assert.equal((await call(server, '/chat/' + id + '/quick-note')).text, 'ask about the port');
   assert.equal((await call(laptop, '/chat/' + id + '/quick-note', 'POST', { text: 'too late', rev: 1 })).status, 409);
   assert.deepEqual((await events(laptop, id)).find((e) => e.type === 'moved').data, { host: 'test-host' });

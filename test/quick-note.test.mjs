@@ -1,4 +1,4 @@
-// O560: one quick note per chat. Saved on the daemon that runs the chat with a revision number, so two devices never
+// One quick note per chat. Saved on the daemon that runs the chat with a revision number, so two devices never
 // overwrite each other silently; not an event in the chat's history; gone with the chat. The real daemon and the fake agent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
