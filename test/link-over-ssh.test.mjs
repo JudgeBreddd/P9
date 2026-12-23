@@ -331,12 +331,19 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     assert.deepEqual(codes, ['https://studio' + TAIL]);
     await shots('o553-code');
     await code.getByRole('button', { name: 'Cancel' }).click();
+    // No ssh program on this side.
+    await button('Link studio').click();
+    await progress.waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, error: 'ssh-missing' };
+    await code.getByText('has no ssh program, so link with a code instead.').waitFor();
+    await code.getByRole('button', { name: 'Cancel' }).click();
+    const sent = codes.length;
     await button('Link studio').click();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, error: 'ssh-host-key-changed', knownHosts: { file: '~/.ssh/known_hosts', line: 3 } };
     const failed = section.locator('[data-slot="machine-link-failed"]');
     await failed.getByText('ssh-keygen -R studio' + TAIL).waitFor();
-    assert.equal(codes.length, 1, 'a changed host key never turns into a code');
+    assert.equal(codes.length, sent, 'a changed host key never turns into a code');
     assert.equal(await button('Use a code instead').count(), 0);
     await shots('o553-key-changed');
     await failed.getByRole('button', { name: 'Dismiss' }).click();
@@ -357,10 +364,10 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await progress.getByText('It waits for 2 running turns to finish.').waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'ssh-refused', ago: 10 };
     await failed.waitFor();
-    assert.equal(codes.length, 1);
+    assert.equal(codes.length, sent);
     await failed.getByRole('button', { name: 'Use a code instead' }).click();
     await code.waitFor();
-    assert.equal(codes.length, 2);
+    assert.equal(codes.length, sent + 1);
 
     // No Tailscale here, then a P9 here that lists no machines: only the name field is left.
     job = { phase: 'idle' };

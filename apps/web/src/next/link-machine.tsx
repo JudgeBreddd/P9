@@ -26,7 +26,7 @@ export const hostOf = (job: Job) => job.host.replace(/^.*@/, "")
 export const nameOf = (job: Job) => job.name ?? hostOf(job).split(".")[0]
 
 // ssh itself could not do it, so the 6-digit code still can. A changed host key is not one: that stops the link.
-const NO_SSH = /^(ssh-(refused|key-needed|failed)|server-.+|no-p9-there)$/
+const NO_SSH = /^(ssh-(refused|key-needed|failed|missing)|server-.+|no-p9-there)$/
 export const codeCan = (job: Job) => job.phase === "failed" && NO_SSH.test(job.error ?? "")
 // Why it failed, in words with no full stop where the code's own line follows (codeCan).
 export const linkWhy = (job: Job) => {
@@ -34,6 +34,7 @@ export const linkWhy = (job: Job) => {
   const said: Record<string, string> = {
     "ssh-host-key-changed": keyChanged(hostOf(job), job.knownHosts), // the name ssh keeps the key under
     "ssh-refused": `${name} did not let P9 log in over SSH`,
+    "ssh-missing": "The machine P9 runs on has no ssh program",
     "ssh-key-needed": `${name} takes only an ssh key, and this machine has none for it`,
     "server-unreachable": `${name} does not answer over SSH`,
     "no-p9-there": `P9 found no P9 on ${name}, and can install it over SSH only on Linux`,
