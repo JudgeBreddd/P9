@@ -48,7 +48,7 @@ import { loginPage, loginScript } from './login-page.mjs';
 import { authority, stillAuthorized } from './authority.mjs';
 import { createPhoneErrors } from './phone-errors.mjs';
 import { daemonEditor, editorProblem, editorDownload, EDITOR_DIR } from '../desktop/editor-host.mjs';
-import { AGENTS, adminCommand, wizardDependencies, found as onPath, placeAgents } from './deps.mjs';
+import { AGENTS, adminCommand, wizardDependencies, found as onPath } from './deps.mjs';
 import pkg from '../../package.json' with { type: 'json' };
 import { setupRoutes } from './setup-routes.mjs';
 import { createMachine } from './machine.mjs';

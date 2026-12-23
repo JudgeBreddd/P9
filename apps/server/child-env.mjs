@@ -42,7 +42,7 @@ export function childEnv(source = process.env, platform = process.platform, extr
   // ponytail: only ~/.local/bin; a tool elsewhere (nvm, ~/.cargo/bin) still needs the unit's PATH line (UPGRADE.md).
   const local = env.HOME + '/.local/bin';
   if (platform === 'linux' && env.HOME && env.PATH !== undefined && !env.PATH.split(':').includes(local)) env.PATH += ':' + local;
-  // Item 15: P9's own bin folder (the Claude and Codex launchers, deps.mjs), last, so a CLI the owner installed wins.
+  // Item 15: P9's own bin folder (its tmux, deps.mjs), last, so a program the user installed wins.
   const key = Object.keys(env).find((name) => name.toUpperCase() === 'PATH');
   const home = platform === 'win32' ? env.USERPROFILE : env.HOME;
   if (key && home && (platform === 'linux' || platform === 'win32')) {

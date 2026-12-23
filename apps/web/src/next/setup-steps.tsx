@@ -107,7 +107,8 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   const on = picked ?? all.filter(({ id }) => s?.[id + "Cli"] || s?.[id]).map(({ id }) => id)
   const ready = on.length > 0 && on.every((a) => s?.[a + "Cli"])
   const short = (a: string) => all.find((x) => x.id === a)?.short
-  // Continue: the CLIs P9 ships for the agents picked go where its terminals find them; a failure says so and lets you go on.
+  // Continue: the daemon checks that each picked agent's own program is installed and new enough; a missing or old one
+  // is named with the command that installs or updates it.
   const install = async () => {
     if (notes.pick?.error || ready) { note("pick", null); return go(i + 1) }
     setBusy(true)
@@ -203,7 +204,6 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
       {notes.workspace?.error && fail(notes.workspace.error, notes.workspace.detail)}
     </>
   } else if (key === "pick") {
-    const shipped = on.filter((a) => all.find((x) => x.id === a)?.signIn !== "external")
     title = all.map((x) => x.short).join(", ") + (all.length > 2 ? " or several?" : " or both?")
     body = <>
       <p className="text-sm">P9's chats run on an agent, and you need an account with the one you pick: pick the one you already have.</p>
@@ -214,7 +214,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
             onClick={() => { setPicked(on.includes(id) ? on.filter((a) => a !== id) : [...on, id]); note("pick", null) }}>{on.includes(id) ? "Remove" : "Pick"}</Button>
         </Row>
       ))}
-      {(shipped.length > 0 || !on.length) && <p className="text-xs text-muted-foreground">Continue sets up {shipped.length > 2 ? "all " + shipped.length : shipped.length === 2 ? "both" : shipped.length ? short(shipped[0]) : "the one you pick"} from the copy that comes with P9: nothing is downloaded and no admin password is needed. You can add another later in Settings → Setup.</p>}
+      <p className="text-xs text-muted-foreground">P9 runs the copy installed on this computer and comes with none. Continue checks each one you pick, and names the command that installs any that is missing. You can add another later in Settings → Setup.</p>
       {all.filter(({ id, signIn: k }) => k === "external" && on.includes(id) && !s![id + "Cli"]).map(({ id, short: n }) => <React.Fragment key={id}>{notInstalled(n)}</React.Fragment>)}
       {!agents && fail("daemon-unavailable")}
       {notes.pick?.error && fail(notes.pick.error, notes.pick.detail)}

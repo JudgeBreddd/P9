@@ -1,6 +1,6 @@
 // D7/D8 (threat model row 53): an agent's sign-in command is typed into a new P9 terminal from a fixed table and never run
-// by P9; the page names only the agent and the action. Item 15: there is no install command any more (both CLIs ship with
-// P9; the wizard's Continue writes a launcher). A chat's "not signed in" error opens the /next
+// by P9; the page names only the agent and the action. Item 15: there is no install command in that table (the
+// wizard's Continue names the official one when an agent is missing). A chat's "not signed in" error opens the /next
 // wizard's agents step. Stand-in CLIs on a private PATH and a private tmux socket: nothing here installs or signs in anything,
 // and no test presses Enter in a terminal.
 // The old screen's wizard tests are gone: the three /next tests below cover them on a real daemon, and next-live-2.test.mjs
@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
@@ -71,7 +71,7 @@ test('D8: /setup says which agent CLIs are on PATH, in ~/.local/bin or in P9\'s 
   await rm(path.join(instance.directory, '.local', 'bin', 'codex'));
   await mkdir(path.join(instance.directory, '.local', 'bin', 'codex'));
   assert.equal((await call(instance, '/setup')).codexCli, false);
-  // Item 15: the launcher the wizard's Install writes counts.
+  // Item 15: a program in P9's own bin folder counts (its tmux goes there).
   await mkdir(path.join(instance.directory, '.local', 'share', 'p9', 'bin'), { recursive: true });
   await writeFile(path.join(instance.directory, '.local', 'share', 'p9', 'bin', 'codex'), '#!/bin/sh\n', { mode: 0o755 });
   assert.equal((await call(instance, '/setup')).codexCli, true);
@@ -101,9 +101,12 @@ test('D7/D8: /setup/agent-terminal types only the table\'s command into a new te
   console.log('PASS D7/D8 route: 13 bad bodies refused, install among them; the two sign-in commands typed, not run, in the workspace');
 });
 
-// Item 15: the wizard's Install for the agents picked writes a launcher in P9's bin folder for the CLI P9 ships (no
-// download, no admin password); the page sends two booleans and nothing else.
-test('Item 15: /setup/agents writes a launcher for each agent picked, pointing at the CLI P9 ships; no other body is accepted', { skip: !linux, timeout: 60000 }, async (t) => {
+// P9 ships no agent CLI. The wizard's Continue checks that each agent picked is installed on this computer and new
+// enough, and names the official install or update command when it is not; the page sends booleans and nothing else.
+// A stand-in that answers --version only, in ~/.local/bin (where Claude's own installer puts it).
+const standIn = (instance, name, version) => mkdir(path.join(instance.directory, '.local', 'bin'), { recursive: true })
+  .then(() => writeFile(path.join(instance.directory, '.local', 'bin', name), `#!/bin/sh\necho "${version}"\n`, { mode: 0o755 }));
+test('O536: /setup/agents checks each agent picked is installed and new enough, naming the command that fixes it; no other body is accepted', { skip: !linux, timeout: 60000 }, async (t) => {
   const { instance } = await start(t, []);
   const bin = path.join(instance.directory, '.local', 'share', 'p9', 'bin');
   for (const body of [{}, { claude: true, codex: false, x: 1 }, { claude: true, agy: 'no' }, { claude: 'yes', codex: false }, { claude: false, codex: false }, [], ['claude'],
@@ -111,31 +114,32 @@ test('Item 15: /setup/agents writes a launcher for each agent picked, pointing a
     const r = await call(instance, '/setup/agents', 'POST', body);
     assert.deepEqual([r.status, r.error], [400, 'request-refused'], JSON.stringify(body));
   }
-  assert.deepEqual(await readdir(bin).catch(() => []), [], 'nothing written for a refused body');
   let s = await call(instance, '/setup');
   assert.deepEqual([s.claudeCli, s.codexCli, s.dependencies.filter((x) => x.id === 'claude' || x.id === 'codex').map((x) => [x.id, x.ok, x.admin])],
     [false, false, [['claude', false, false], ['codex', false, false]]]);
 
   // Review 670 #3: an older desktop's wizard names only claude and codex; an agent left out is false.
-  const r = await call(instance, '/setup/agents', 'POST', { claude: false, codex: true });
+  let r = await call(instance, '/setup/agents', 'POST', { claude: false, codex: true });
+  assert.deepEqual([r.status, r.error], [409, 'agents-not-installed']);
+  assert.match(r.detail, /^Codex is not installed on this computer\. P9 runs your own copy, and does not come with one\. Install it in a terminal: npm install -g @openai\/codex /);
+  await standIn(instance, 'codex', 'codex-cli 0.150.0');
+  r = await call(instance, '/setup/agents', 'POST', { claude: false, codex: true });
+  assert.deepEqual([r.status, r.error], [409, 'agents-not-installed']);
+  assert.match(r.detail, /^Codex 0\.150\.0 at \/\S+\/\.local\/bin\/codex is too old for P9, which needs 0\.177\.4 or newer\. Update it in a terminal: codex update /);
+  await standIn(instance, 'codex', 'codex-cli 0.180.0');
+  r = await call(instance, '/setup/agents', 'POST', { claude: false, codex: true });
   assert.deepEqual([r.status, r.installed], [200, ['codex']]);
-  assert.deepEqual(await readdir(bin), ['codex']);
-  assert.equal((await stat(bin)).mode & 0o077, 0, 'the bin folder is the owner\'s only');
-  const mode = (await stat(path.join(bin, 'codex'))).mode;
-  assert.ok((mode & 0o100) && !(mode & 0o022), 'the launcher runs for its owner, and only its owner can change it (the umask decides the rest): ' + mode.toString(8));
-  const text = await readFile(path.join(bin, 'codex'), 'utf8');
-  // Two absolute paths, node and the Codex CLI the adapter ships, and nothing from the request.
-  assert.match(text, /^#!\/bin\/sh\n# Written by P9 \(item 15\)[^\n]*\nexec '\/[^'\n]+' '\/[^'\n]+\/@openai\/codex\/bin\/codex\.js' "\$@"\n$/);
-  s = await call(instance, '/setup');
-  assert.deepEqual([s.claudeCli, s.codexCli], [false, true]);
-  // The launcher runs P9's own Codex, not the adapter (codex-acp answers --version with its own name).
-  const version = execFileSync(path.join(bin, 'codex'), ['--version'], { timeout: 20000, env: { ...process.env, PATH: '/usr/bin:/bin' } }).toString();
-  assert.match(version, /^codex-cli \d+\.\d+\.\d+/);
 
-  const both = await call(instance, '/setup/agents', 'POST', { claude: true, codex: true, agy: false });
-  assert.deepEqual([both.status, both.installed, await readdir(bin)], [200, ['claude', 'codex'], ['claude', 'codex']]);
-  assert.equal((await call(instance, '/setup')).claudeCli, true);
-  console.log('PASS item 15 agents: 9 bad bodies refused; Install writes owner-only launchers in an owner-only folder for the agents picked; the Codex one runs P9\'s copy: ' + version.trim());
+  // Both picked, Claude missing: only Claude is named, with its official installer.
+  r = await call(instance, '/setup/agents', 'POST', { claude: true, codex: true, agy: false });
+  assert.deepEqual([r.status, r.detail], [409, 'Claude Code is not installed on this computer. P9 runs your own copy, and does not come with one. Install it in a terminal: curl -fsSL https://claude.ai/install.sh | bash Sign in to it once, then try again.']);
+  await standIn(instance, 'claude', '2.1.357 (Claude Code)');
+  r = await call(instance, '/setup/agents', 'POST', { claude: true, codex: true, agy: false });
+  assert.deepEqual([r.status, r.installed], [200, ['claude', 'codex']]);
+  assert.deepEqual(await readdir(bin).catch(() => []), [], 'P9 writes nothing into its bin folder');
+  s = await call(instance, '/setup');
+  assert.deepEqual([s.claudeCli, s.codexCli], [true, true]);
+  console.log('PASS O536 agents: 9 bad bodies refused; a missing or old CLI is named with its install or update command; P9 writes no launcher');
 });
 
 // Item 15 (threat model row 61): a system package P9 cannot carry. The command comes from deps.mjs's table for a
@@ -276,11 +280,11 @@ test('/next: a chat\'s Sign in opens the agents step as Sign-in expired; Sign in
   assert.deepEqual(errors, []);
 });
 
-// Item 15, D16, D8: on a computer with no agent set up, the wizard opens itself on the pick. Continue sets up only the
-// agents picked, as launchers in P9's bin folder for the CLIs P9 ships; a setup that fails says why and goes on to
-// sign-in. Codex signs in with its one-time code (codex login --device-auth): the code shows, OpenAI's page opens only
+// Item 15, D16, D8: on a computer with no agent set up, the wizard opens itself on the pick. Continue checks that the
+// agents picked are installed (P9 ships none); one missing says why with its install command, and Retry checks again. Codex
+// signs in with its one-time code (codex login --device-auth): the code shows, OpenAI's page opens only
 // when asked, and a codex without code sign-in is named. The page sends two booleans and nothing else.
-test('/next wizard on a real daemon: Continue sets up only the agents picked, a failed setup says why and goes on, and Codex shows its code and opens its page on request', { skip: !linux, timeout: 120000 }, async (t) => {
+test('/next wizard on a real daemon: Continue checks the agents picked are installed, a missing one is named with its install command and Retry goes on, and Codex shows its code and opens its page on request', { skip: !linux, timeout: 120000 }, async (t) => {
   const { instance } = await start(t, [], { without: ['ssh'] });
   const bin = path.join(instance.directory, '.local', 'share', 'p9', 'bin');
   const opened = path.join(instance.directory, 'opened.txt'), browser = path.join(instance.directory, 'browser');
@@ -295,25 +299,22 @@ test('/next wizard on a real daemon: Continue sets up only the agents picked, a 
   assert.match(await wiz.innerText(), /P9's chats run on an agent, and you need an account with the one you pick: pick the one you already have\./);
   await wiz.getByRole('button', { name: 'Pick Claude' }).click();
   await wiz.getByRole('button', { name: 'Pick Codex' }).click();
-  // A bin folder P9 cannot write: the reason shows on the step, and Continue without it goes on.
-  await mkdir(bin, { recursive: true });
-  await chmod(bin, 0o500);
-  t.after(() => chmod(bin, 0o700).catch(() => {}));
+  // Neither installed: the reason and the commands show on the step, which stays to be read.
   await wiz.getByRole('button', { name: 'Continue', exact: true }).click();
-  const failed = wiz.locator('[data-slot="wiz-fail"]').filter({ hasText: 'P9 could not put the agent where its terminals find it.' });
+  const failed = wiz.locator('[data-slot="wiz-fail"]').filter({ hasText: 'An agent you picked is not installed on this computer, or is too old.' });
   await failed.waitFor({ timeout: 10000 });
-  assert.match(await failed.innerText(), /Continue without it goes on/);
+  assert.match(await failed.innerText(), /curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash[\s\S]*npm install -g @openai\/codex/);
   assert.equal(await wiz.locator('h2').innerText(), 'Claude, Codex, AGY or several?', 'a failure stays on the step to be read');
   await shot('next-d16-setup-failed');
-  // Writable again, Retry and Continue set up the two picked, and nothing else.
-  await chmod(bin, 0o700);
+  // Installed now (stand-ins that answer --version), Retry and Continue go on to the two picked, and nothing else.
+  await standIn(instance, 'claude', '2.1.357 (Claude Code)');
+  await standIn(instance, 'codex', 'codex-cli 0.180.0');
   await failed.getByRole('button', { name: 'Retry' }).click();
   await wiz.getByRole('button', { name: 'Continue', exact: true }).click();
   await wiz.and(page.locator('[data-step="agents"]')).waitFor({ timeout: 10000 });
-  assert.deepEqual((await readdir(bin)).sort(), ['claude', 'codex'], 'only the picks');
-  assert.match(await readFile(path.join(bin, 'codex'), 'utf8'), /^#!\/bin\/sh\n# Written by P9[^\n]*\nexec '\/[^'\n]+' '\/[^'\n]+\/@openai\/codex\/bin\/codex\.js' "\$@"\n$/);
+  assert.deepEqual(await readdir(bin).catch(() => []), [], 'P9 writes nothing into its bin folder');
   assert.deepEqual(await wiz.locator('[data-slot="wiz-agent"]').evaluateAll((n) => n.map((x) => x.dataset.agent)), ['claude', 'codex']);
-  // The launchers are CLIs on PATH now, so each also offers its own sign-in in a terminal.
+  // Both are CLIs on this computer now, so each also offers its own sign-in in a terminal.
   await wiz.getByRole('button', { name: "Run Claude's sign-in in a terminal" }).waitFor({ timeout: 15000 });
   const codex = wiz.locator('[data-agent="codex"]');
   await codex.getByRole('button', { name: 'Sign in to Codex' }).click();

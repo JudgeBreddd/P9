@@ -7950,7 +7950,7 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
           { id: 'claude', name: 'Claude', short: 'Claude', pick: 'Claude Code, by Anthropic.', account: 'A Claude account.', signIn: 'browser' },
           { id: 'codex', name: 'Codex', short: 'Codex', pick: 'Codex, by OpenAI.', account: 'A ChatGPT account.', signIn: 'device-code' },
           { id: 'agy', name: 'Antigravity', short: 'AGY', pick: 'Antigravity (AGY), by Google.', account: 'Sign in once in a terminal.', signIn: 'external' }] } };
-        if (action === 'installAgents') { const f = st(); f.installs.push(arguments[1]); if (f.installs.length === 1) { put(f); return { status: 500, body: { error: 'agents-not-installed', detail: 'EACCES' } }; } f.cli = true; put(f); return { status: 200, body: {} }; }
+        if (action === 'installAgents') { const f = st(); f.installs.push(arguments[1]); if (f.installs.length === 1) { put(f); return { status: 409, body: { error: 'agents-not-installed', detail: 'Codex is not installed on this computer. Install it in a terminal: npm install -g @openai/codex' } }; } f.cli = true; put(f); return { status: 200, body: {} }; }
         if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
         if (action === 'events') return new Promise(() => {});
         return new Promise(() => {});
@@ -7991,13 +7991,13 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
   await wiz.getByRole('button', { name: 'Remove AGY' }).click();
   await wiz.getByRole('button', { name: 'Pick Claude' }).click();
   await wiz.getByRole('button', { name: 'Pick Codex' }).click();
-  assert.match(await wiz.innerText(), /Continue sets up both from the copy that comes with P9: nothing is downloaded and no admin password is needed\./);
+  assert.match(await wiz.innerText(), /P9 runs the copy installed on this computer and comes with none\. Continue checks each one you pick, and names the command that installs any that is missing\./);
   assert.equal(await wiz.locator('[data-slot="wiz-not-installed"]').count(), 0);
   // Continue sets up the two picked; a failure says its cause and fix, and Retry then Continue tries again.
   await wiz.getByRole('button', { name: 'Continue' }).click();
-  const noCli = wiz.locator('[data-slot="wiz-fail"]').filter({ hasText: 'P9 could not put the agent where its terminals find it.' });
+  const noCli = wiz.locator('[data-slot="wiz-fail"]').filter({ hasText: 'An agent you picked is not installed on this computer, or is too old.' });
   await noCli.waitFor();
-  assert.match(await noCli.innerText(), /EACCES[\s\S]*Continue without it goes on: chats still work, they use the agent P9 ships\./);
+  assert.match(await noCli.innerText(), /npm install -g @openai\/codex[\s\S]*Run the command shown above in a terminal, then Retry\./);
   await wiz.getByRole('button', { name: 'Continue without it' }).waitFor();
   await noCli.getByRole('button', { name: 'Retry' }).click();
   await wiz.getByRole('button', { name: 'Continue', exact: true }).click();
