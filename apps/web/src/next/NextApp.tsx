@@ -379,10 +379,11 @@ onCodeColours(redrawReplies)
 const subscribeColours = (f: () => void) => (colourSubs.add(f), () => { colourSubs.delete(f) })
 let pathsSeen = 0
 const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
-// A sent message's words, each linked chat's name in its provider's colour.
-function SentText({ text, names, github }: { text: string; names: { title: string; agent?: string }[]; github: boolean }) {
-  return <>{nameParts(text, names).map((p, k) => typeof p !== "string" ? <b key={k} data-slot="at-name" className="font-semibold" style={{ color: agentColour(p.agent) }}>@{p.title}</b> : github ? <GitHubText key={k} text={p} /> : p)}</>
-}
+// A text with each linked chat's name in its provider's colour. In the box it is drawn over the words themselves (composer.tsx
+// marks), so there only a look that keeps the letters' widths: a stroke, no weight.
+const named = (text: string, names: { title: string; agent?: string }[], box?: boolean, github?: boolean) => nameParts(text, names).map((p, k) =>
+  typeof p !== "string" ? <span key={k} data-slot="at-name" className={box ? undefined : "font-semibold"} style={{ color: agentColour(p.agent), WebkitTextStroke: box ? "0.5px" : undefined }}>@{p.title}</span>
+    : github ? <GitHubText key={k} text={p} /> : p)
 function GitHubText({ text }: { text: string }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
   return React.useMemo(() => <span dangerouslySetInnerHTML={{ __html: pathAsk.links(esc(text), undefined, true) }} />, [text, v])
@@ -2363,14 +2364,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const names = drafts[activeId]?.names ?? NO_NAMES
   const atWord = isLive ? /(?:^|\s)@([^\s@]*)$/.exec(draft)?.[1] : undefined
   const atFor = atWord !== undefined && names.some((n) => n.title === atWord) ? undefined : atWord
-  const pickAt = (c: { id: string; title: string; agentId?: string }) => patchDraft((d) => {
-    const had = (d.names ?? []).filter((n) => n.id !== c.id)
-    return { ...d, text: d.text.replace(/@[^\s@]*$/, () => `@${c.title} `), names: [...had, { id: c.id, title: c.title, agent: c.agentId }].slice(-20) }
-  })
-  // Drawn over the box's own words (composer.tsx marks), so only a look that keeps the letters' widths: a stroke, no weight.
   const inBox = namesIn(draft, names)
-  const boxMarks = inBox.length ? nameParts(draft, inBox).map((p, k) => typeof p === "string" ? p
-    : <span key={k} data-slot="at-name" style={{ color: agentColour(p.agent), WebkitTextStroke: "0.5px currentColor" }}>@{p.title}</span>) : undefined
+  const boxMarks = inBox.length ? named(draft, inBox, true) : undefined
   const linked = (activeChat?.links ?? []).flatMap((id) => chats.find((c) => c.id === id) ?? [])
   const onSlashKey = (e: React.KeyboardEvent) => {
     const first = slashList[0]
@@ -3535,7 +3530,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                           const edit = msg.held && activeChat && (store as HeldEdits).heldEdit?.(msg.held.id)
                           return edit && msg.held && activeChat
                             ? <HeldEdit key={edit.was} store={store as HeldEdits} chat={activeChat.id} held={msg.held.id} edit={edit} />
-                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}><SentText text={msg.text ?? ""} names={activeChat?.names ?? NO_NAMES} github={!!githubRepo} /></div>
+                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}>{named(msg.text ?? "", activeChat?.names ?? NO_NAMES, false, !!githubRepo)}</div>
                         })()}
                         {pictures(msg.images, "Sent picture")}
                         {msg.attached && msg.attached.length > 0 && (
@@ -3814,7 +3809,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 <HashPicker key={activeId} chat={activeId} draft={draft} word={hashFor} setDraft={setDraft} keys={hashKey} />
               </React.Suspense>}
               {atFor !== undefined && activeChat && <React.Suspense fallback={null}>
-                <AtPicker key={activeId} chats={chats.filter((c) => !c.archived && c.id !== activeId && c.machineId === activeChat.machineId)} draft={draft} word={atFor} pick={pickAt} keys={hashKey} />
+                <AtPicker key={activeId} me={activeChat} chats={chats} draft={draft} word={atFor} patch={patchDraft} keys={hashKey} />
               </React.Suspense>}
               {slashList.length > 0 && (
                 <div className="relative">

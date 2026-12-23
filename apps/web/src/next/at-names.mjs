@@ -16,14 +16,6 @@ export function namesIn(text, names) {
   for (const p of nameParts(text, names)) if (typeof p !== 'string') left.set(p.title, (left.get(p.title) ?? 0) + 1);
   return [...names].reverse().filter((n) => { const k = left.get(n.title) ?? 0; left.set(n.title, k - 1); return k > 0; }).reverse();
 }
-// How a title answers the word after @: 2 it starts with it, 1 a later word in it does, 0 neither.
-/** @param {string} title @param {string} word */
-export function atMatch(title, word) {
-  const t = title.toLowerCase(), w = word.toLowerCase();
-  if (t.startsWith(w)) return 2;
-  for (let i = t.indexOf(w); i > 0; i = t.indexOf(w, i + 1)) if (!/[\p{L}\p{N}]/u.test(t[i - 1])) return 1;
-  return 0;
-}
 // A provider's own colour (styles/next.css); one without a colour of its own takes the accent.
 /** @param {string | undefined} agent */
 export const agentColour = (agent) => `var(--agent-${/^[\w-]+$/.test(agent ?? '') ? agent : 'none'}, var(--ring))`;

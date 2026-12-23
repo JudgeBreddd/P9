@@ -1,23 +1,28 @@
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { agentColour, atMatch } from "./at-names.mjs"
+import { atMatch } from "./at-match.mjs"
+import { agentColour } from "./at-names.mjs"
 
-export type AtChat = { id: string; title: string; agentId?: string; projectName: string; usedAt?: number }
+export type AtChat = { id: string; title: string; agentId?: string; projectName: string; usedAt?: number; archived?: boolean; machineId?: string }
+type Box = { text: string; names?: { id: string; title: string; agent?: string }[] }
 
 // The @ list above the message box (NextApp mounts it while the draft ends in @word): the chats this one can be linked to,
 // by title, from any project: the titles that start with the word, then the ones with a later word that does, each the newest
 // first. A row, Tab or Enter replaces the @word with @Title and a space, and the send links the two. Enter only takes a title
 // that starts with the word, else it sends: the word may be the user's own ("look at @src"). Esc hides the list until the draft changes. keys: as in hash-picker.tsx.
-export default function AtPicker({ chats, draft, word, pick, keys }: {
+export default function AtPicker({ me, chats, draft, word, patch, keys }: {
+  me: AtChat
   chats: AtChat[]
   draft: string
   word: string
-  pick: (chat: AtChat) => void
+  patch: (change: <D extends Box>(d: D) => D) => void
   keys: React.MutableRefObject<((e: React.KeyboardEvent) => void) | null>
 }) {
   const [hidden, setHidden] = React.useState<string | null>(null)
-  const rows = chats.filter((c) => atMatch(c.title, word)).sort((a, b) => atMatch(b.title, word) - atMatch(a.title, word) || (b.usedAt ?? 0) - (a.usedAt ?? 0)).slice(0, 30)
+  const pick = (c: AtChat) => patch((d) => ({ ...d, text: d.text.replace(/@[^\s@]*$/, () => `@${c.title} `),
+    names: [...(d.names ?? []).filter((n) => n.id !== c.id), { id: c.id, title: c.title, agent: c.agentId }].slice(-20) }))
+  const rows = chats.filter((c) => !c.archived && c.id !== me.id && c.machineId === me.machineId && atMatch(c.title, word)).sort((a, b) => atMatch(b.title, word) - atMatch(a.title, word) || (b.usedAt ?? 0) - (a.usedAt ?? 0)).slice(0, 30)
   const enter = rows.length > 0 && atMatch(rows[0].title, word) === 2
   const open = hidden !== draft && rows.length > 0
   keys.current = !open ? null : (e) => {

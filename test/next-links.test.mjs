@@ -7,7 +7,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { remoteDaemon, passkeyDevice, enrollDevice, root } from './helpers.mjs';
 import { openDist } from './next-live-shared.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
-import { atMatch, nameParts, namesIn } from '../apps/web/src/next/at-names.mjs';
+import { atMatch } from '../apps/web/src/next/at-match.mjs';
+import { nameParts, namesIn } from '../apps/web/src/next/at-names.mjs';
 
 async function setup(paths) {
   await mkdir(path.join(paths.workspace, 'hub'), { recursive: true });
