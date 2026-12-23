@@ -595,7 +595,7 @@ test('review #683 r2 #18: widening the window closes the drawer its floating twi
 });
 
 test('review #683 r2 #14: no old fixture name left in the fake data', async () => {
-  const src = await (await import('node:fs/promises')).readFile(new URL('../apps/web/src/next/fake-store.mjs', import.meta.url), 'utf8');
+  const src = await (await import('node:fs/promises')).readFile(new URL('../apps/web/src/next/demo-store.mjs', import.meta.url), 'utf8');
   assert.equal(/launchbay/i.test(src), false);
 });
 

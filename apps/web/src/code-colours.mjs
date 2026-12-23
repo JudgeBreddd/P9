@@ -12,23 +12,26 @@ const CLASSES = new Set(['cc-comment', 'cc-punct', 'cc-keyword', 'cc-fn', 'cc-ty
 // ponytail: blocks over this many characters stay plain, so a huge paste never parses on the page's thread.
 const MAX = 50000;
 
+// The class each kind of code gets, for these blocks and for the file editor (next/code-editor.tsx).
+export const colourRules = t => [
+  { tag: t.comment, class: 'cc-comment' },
+  { tag: [t.punctuation, t.operator], class: 'cc-punct' },
+  { tag: [t.keyword, t.self, t.modifier], class: 'cc-keyword' },
+  { tag: [t.function(t.variableName), t.function(t.propertyName), t.macroName], class: 'cc-fn' },
+  { tag: [t.typeName, t.className, t.namespace, t.tagName], class: 'cc-type' },
+  { tag: [t.string, t.special(t.string), t.character], class: 'cc-string' },
+  { tag: [t.number, t.unit, t.color, t.bool, t.null, t.atom], class: 'cc-const' },
+  { tag: [t.regexp, t.escape], class: 'cc-regex' },
+  { tag: [t.propertyName, t.attributeName, t.labelName], class: 'cc-prop' },
+  { tag: [t.meta, t.annotation, t.processingInstruction], class: 'cc-meta' },
+  { tag: t.invalid, class: 'cc-invalid' },
+  { tag: t.heading, class: 'cc-heading' }, { tag: t.strong, class: 'cc-strong' }, { tag: t.emphasis, class: 'cc-em' },
+  { tag: t.strikethrough, class: 'cc-strike' }, { tag: [t.link, t.url], class: 'cc-link' },
+];
+
 async function lezer(load) {
   const [{ tags: t, tagHighlighter, highlightCode }, parser] = await Promise.all([import('@lezer/highlight'), load()]);
-  const hl = tagHighlighter([
-    { tag: t.comment, class: 'cc-comment' },
-    { tag: [t.punctuation, t.operator], class: 'cc-punct' },
-    { tag: [t.keyword, t.self, t.modifier], class: 'cc-keyword' },
-    { tag: [t.function(t.variableName), t.function(t.propertyName), t.macroName], class: 'cc-fn' },
-    { tag: [t.typeName, t.className, t.namespace, t.tagName], class: 'cc-type' },
-    { tag: [t.string, t.special(t.string), t.character], class: 'cc-string' },
-    { tag: [t.number, t.unit, t.color, t.bool, t.null, t.atom], class: 'cc-const' },
-    { tag: [t.regexp, t.escape], class: 'cc-regex' },
-    { tag: [t.propertyName, t.attributeName, t.labelName], class: 'cc-prop' },
-    { tag: [t.meta, t.annotation, t.processingInstruction], class: 'cc-meta' },
-    { tag: t.invalid, class: 'cc-invalid' },
-    { tag: t.heading, class: 'cc-heading' }, { tag: t.strong, class: 'cc-strong' }, { tag: t.emphasis, class: 'cc-em' },
-    { tag: t.strikethrough, class: 'cc-strike' }, { tag: [t.link, t.url], class: 'cc-link' },
-  ]);
+  const hl = tagHighlighter(colourRules(t));
   return code => {
     const out = [];
     highlightCode(code, parser.parse(code), hl, (text, cls) => out.push([text, cls]), () => out.push(['\n', '']));

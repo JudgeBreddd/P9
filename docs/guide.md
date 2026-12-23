@@ -212,6 +212,7 @@ Settings → Security settings → Agent lock. While it's on, agents can read an
 A code editor (VSCodium's server) on your workspace folder, with its file tree, terminal, extensions from Open VSX, and debugging.
 
 - **Saving.** A file is written only when you press Ctrl+S or Save; the editor no longer writes by itself after you stop typing. A white dot on a tab marks a file you have not saved. A file you open from Chat Focus saves the same way.
+- **Files in Chat Focus and on the phone.** A text file opens in a smaller editor: colours for Python, TypeScript, JavaScript, Markdown, JSON, CSS and shell, line numbers, undo, matching brackets, and find and replace (Ctrl+F). Esc closes Find first, then the file. On a phone it fills the screen, and a Markdown file opens to read: **Edit** switches to its text.
 - **Guarded save.** If a file changed on disk after you opened it, P9 won't overwrite it. It shows the conflict and keeps your text as a recovery draft. [Where P9 keeps things](#where-p9-keeps-things) says how to get a draft back.
 - **Editor server.** Dev needs VSCodium's server. The install script, the AppImage and the Windows installer carry it. If it is missing, Dev offers an **Install the editor server** button (on a remote, **Install the editor server on the remote**).
 - **New File** creates a file. It never replaces one that exists. **Save As** onto a name that already exists asks you whether to replace it.

@@ -52,6 +52,17 @@ test('links: only the user\'s own message makes one; it reaches across projects 
   await link('again');
   assert.equal(await told(), once, 'told again for a link that was there');
 
+  // A command stays first in its message, as an agent reads one only there; what P9 has to say waits for the next.
+  await call(instance, `/chat/${A}/unlink`, 'POST', { chat: B });
+  let at = await now(instance);
+  await link('/look at @Beta');
+  const heard = async () => (await events(instance, A)).filter((e) => e.cursor > at && JSON.stringify(e.data).includes('echo:')).map((e) => JSON.stringify(e.data)).join('');
+  assert.deepEqual(await linksOf(instance, A), [B]);
+  assert.match(await heard(), /echo:\/look at @Beta/);
+  assert.doesNotMatch(await heard(), /the user linked this chat/);
+  await say(instance, A, 'go on'); await settled(instance, A);
+  assert.match(await heard(), /the user linked this chat/);
+
   const row = (await a.tool('list_chats')).chats.find((c) => c.id === B);
   assert.equal(row.linked, true); assert.equal(row.askable, true); assert.equal(row.yours, false);
   assert.equal((await b.tool('list_chats')).chats.find((c) => c.id === A).linked, true);
