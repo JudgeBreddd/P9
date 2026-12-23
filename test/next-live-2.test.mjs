@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createLiveStore, toMessages, ago, quoteContext, nearestAt } from '../apps/web/src/next/live-store.mjs';
 import { liveCard, changeName } from '../apps/web/src/next/live-card.mjs';
-import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
+import { createSeededFakeStore } from '../apps/web/src/next/demo-store.mjs';
 import { publicAgents, CATALOG } from '../apps/server/agents.mjs';
 import { lastModels, lastPickers, listsAt } from '../apps/web/src/model-lists.mjs';
 import { TAIL_MAX, canonKey } from '../packages/protocol/index.mjs';

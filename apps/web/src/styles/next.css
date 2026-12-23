@@ -12,6 +12,16 @@
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+/* The providers' own colours, one set for every look and theme: an agent's name on its messages, a linked chat's name, and
+   the Usage page. Codex's blue is lighter than --accent-starlight, which means "important". */
+:root {
+  --agent-claude: #d97757;
+  --agent-codex: #6cbcf5;
+  --agent-agy: #2fb8a6;
+}
+/* Darker on a light page, so a name can be read there. */
+:root:not(.dark) { --agent-claude: #a04526; --agent-codex: #17639a; --agent-agy: #0d6a5f; }
+
 /* P9 Full-Black Monochrome + Starlight tokens mapped onto Solid Glass CSS variables. */
 .dark {
   --bg-void: #000000;
@@ -362,9 +372,9 @@ body.kbd .next-phone-nav { display: none; }
 
 /* The Usage page's Tokens and Cost tabs (usage-history.mjs HTML), and their .dot. */
 .next-usage .dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--muted-foreground)}
-.next-usage{--agent-claude:#d97757;--agent-codex:#3b82f6}  /* the agents' own colours, as the old screen's */
 .next-usage .dot[data-agent="claude"]{background:var(--agent-claude)}
 .next-usage .dot[data-agent="codex"]{background:var(--agent-codex)}
+.next-usage .dot[data-agent="agy"]{background:var(--agent-agy)}
 .next-usage .uh-range,.next-usage .uh-by [role=group]{display:flex;gap:4px;margin:8px 0}
 .next-usage .uh-range [aria-pressed=true],.next-usage .uh-by [aria-pressed=true]{background:var(--accent);box-shadow:inset 0 -2px 0 var(--primary)}
 .next-usage .uh-head{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center;margin:4px 0 10px}
@@ -377,7 +387,7 @@ body.kbd .next-phone-nav { display: none; }
 .next-usage .uh-col{flex:1;display:flex;flex-direction:column-reverse;height:100%;min-width:0}
 .next-usage .uh-col i,.next-usage .uh-provs .dot{--agent:var(--muted-foreground)}
 .next-usage .uh-col i{display:block;background:var(--agent);border-radius:2px 2px 0 0;opacity:.85}
-.next-usage .uh-col [data-agent="claude"]{--agent:var(--agent-claude)}.next-usage .uh-col [data-agent="codex"]{--agent:var(--agent-codex)}
+.next-usage .uh-col [data-agent="claude"]{--agent:var(--agent-claude)}.next-usage .uh-col [data-agent="codex"]{--agent:var(--agent-codex)}.next-usage .uh-col [data-agent="agy"]{--agent:var(--agent-agy)}
 .next-usage .uh-part{color:var(--muted-foreground);font-size:.85em;font-weight:400}
 .next-usage .uh-h{margin:12px 0 6px;font-size:12px;font-weight:600;color:var(--muted-foreground)}
 .next-usage .uh-day{white-space:nowrap}

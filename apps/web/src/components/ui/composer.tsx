@@ -12,6 +12,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 
+// The text's own look, shared by the box and the marks drawn over it, so the two break lines at the same letters.
+const TEXT =
+  "scrollbar-thin block max-h-50 max-md:max-h-[min(12.5rem,calc(var(--vvh,100dvh)*0.25))] w-full resize-none bg-transparent px-1.5 py-1 text-sm leading-6 text-foreground outline-none"
+
 /**
  * Where a message is written: a pane of glass holding the text across its
  * whole width, and under it one line of controls: whatever is offered on the
@@ -34,6 +38,7 @@ function Composer({
   running = false,
   placeholder,
   textareaProps,
+  marks,
   leading,
   trailing,
   tags,
@@ -54,6 +59,8 @@ function Composer({
   placeholder?: string
   /** Names and describes the input; other HTML attributes belong to the wrapper. */
   textareaProps?: Pick<React.ComponentProps<"textarea">, "id" | "aria-label" | "aria-labelledby" | "aria-describedby">
+  /** The same text again with parts of it coloured, drawn over the box letter for letter: nothing that changes a width. */
+  marks?: React.ReactNode
   leading?: React.ReactNode
   /** Sits between the text and the send mark: the model chip. */
   trailing?: React.ReactNode
@@ -70,6 +77,7 @@ function Composer({
   disabled?: boolean
 }) {
   const textarea = React.useRef<HTMLTextAreaElement>(null)
+  const over = React.useRef<HTMLDivElement>(null)
   const ready = !disabled && (canSubmit ?? value.trim().length > 0)
   // While a turn runs the mark stops it — unless something has been typed,
   // which is then queued behind the turn like any other message.
@@ -83,6 +91,7 @@ function Composer({
     el.style.height = `${el.scrollHeight}px`
   }, [])
   React.useLayoutEffect(resize, [value, resize])
+  React.useLayoutEffect(() => { if (over.current && textarea.current) over.current.scrollTop = textarea.current.scrollTop })
   React.useLayoutEffect(() => {
     const el = textarea.current
     if (!el || typeof ResizeObserver === "undefined") return
@@ -115,6 +124,7 @@ function Composer({
       {above && <div className="flex flex-wrap gap-1.5 px-1 pt-0.5 pb-2">{above}</div>}
       {/* The text has the box's whole width on its own line; every control sits on the line under it, so a control
           that comes and goes (one that only shows while a turn runs) never changes the box's height. */}
+      <div className="relative">
       <textarea
         {...textareaProps}
         ref={textarea}
@@ -142,11 +152,14 @@ function Composer({
             submit()
           }
         }}
+        onScroll={(event) => { if (over.current) over.current.scrollTop = event.currentTarget.scrollTop }}
         className={cn(
           // The placeholder keeps to one line: wrapped, it makes an empty box two lines tall.
-          "scrollbar-thin block max-h-50 max-md:max-h-[min(12.5rem,calc(var(--vvh,100dvh)*0.25))] w-full resize-none bg-transparent px-1.5 py-1 text-sm leading-6 text-foreground outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-muted-foreground"
+          TEXT, "placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-muted-foreground"
         )}
       />
+      {marks && <div ref={over} aria-hidden data-slot="composer-marks" className={cn(TEXT, "pointer-events-none absolute inset-0 overflow-y-auto break-words whitespace-pre-wrap text-transparent [scrollbar-color:transparent_transparent]")}>{marks}{"\u200b"}</div>}
+      </div>
       {/* Under the text: what goes before it on the left (`leading`, `tags`); the model pick and the send mark on the
           right. When the left side is too wide for the box (a split pane mid-turn), the right side wraps to a line of its
           own. A narrow box cuts what can shrink (a long model name) before it wraps. */}

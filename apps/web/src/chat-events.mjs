@@ -248,6 +248,8 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'renamed': s.title = d.title; s.named = true; break;
     case 'archived': s.archived = !!d.archived; break;
     case 'askable': s.askable = !!d.on; break;
+    // A link with another chat, made or gone (server links.mjs). linkNames: what the user's messages called each, for its colour.
+    case 'link': s.links = [...(d.on ? [d.chat] : []), ...(s.links ?? []).filter(x => x !== d.chat)]; if (d.on && d.title) (s.linkNames ??= new Map()).set(d.title, d.chat); break;
     case 'pinned': s.pinned = !!d.on; break;
     case 'deleted': if (!into) on.deleted?.(s); break;
     // Background work still running past the turn (the daemon's count); the header Stop shows while there is any.

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createLiveStore, toMessages, ago, quoteContext, nearestAt } from '../apps/web/src/next/live-store.mjs';
 import { liveCard } from '../apps/web/src/next/live-card.mjs';
-import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
+import { createSeededFakeStore } from '../apps/web/src/next/demo-store.mjs';
 import { lastModels, lastPickers, listsAt, listState, listDef, listMark } from '../apps/web/src/model-lists.mjs';
 import { startMode, LOOSEST } from '../apps/web/src/security.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
@@ -2582,11 +2582,11 @@ test('/next: a turn starting moves nothing above the composer; Steer, Queue and 
   // Desktop: something typed while idle, then a turn starts.
   const page = await open(1440, 900), box = page.getByRole('textbox', { name: 'Message composer' });
   const group = page.getByRole('group', { name: 'Send while the agent works' });
-  // Idle: the hint names only what the box does (/ commands), the Schedule button has its own calendar icon, and the box is
+  // Idle: the hint names only what the box does (/ commands, @ chats), the Schedule button has its own calendar icon, and the box is
   // at most 8 px taller than the one-row box it was (78 px: one line of text beside the controls).
   const hint = await box.getAttribute('placeholder');
   assert.match(hint, /\//, 'the hint names / commands: ' + hint);
-  assert.doesNotMatch(hint, /[@#$]/, 'no hint for what the box does not do: ' + hint);
+  assert.doesNotMatch(hint, /[#$]/, 'no hint for what the box does not do: ' + hint);
   const sched = page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' });
   assert.match(await sched.locator('svg').getAttribute('class'), /lucide-calendar/, 'Schedule has a calendar icon, not the cache light\'s clock');
   const idleH = await page.locator('[data-slot="chat-dock"] [data-slot="composer"]').evaluate(el => el.getBoundingClientRect().height);
