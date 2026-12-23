@@ -6,6 +6,7 @@
 import { cp, lstat, mkdir, open, opendir, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { stillAuthorized } from './authority.mjs';
 import { lockedName } from '../../packages/files/index.mjs';
 
 export const NAME = /^[A-Za-z0-9-]{1,64}$/;
@@ -110,7 +111,7 @@ export async function stage(source, root) {
 export async function publish(staged, root) {
   const target = path.join(root, staged.name);
   if (await lstat(target).catch(() => null)) { await drop(staged.temp); return { error: 'skill-exists' }; }
-  try { await rename(staged.temp, target); }
+  try { stillAuthorized(); await rename(staged.temp, target); }
   catch (error) { await drop(staged.temp); if (error.code === 'ENOTEMPTY' || error.code === 'EEXIST') return { error: 'skill-exists' }; throw error; }
   return { name: staged.name };
 }

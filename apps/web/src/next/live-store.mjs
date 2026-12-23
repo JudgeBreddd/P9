@@ -1281,7 +1281,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     startedIn: folder => call('startedIn', { folder }),
     addProjectFile: (id, name, data) => call('addProjectFile', { id, name, data }),
     removeProjectFile: (id, name) => call('removeProjectFile', { id, name }),
-    // Skills: a project's (id) or the all-chats ones (null); addSkill is the desktop's alone.
+    // Skills: a project's (id) or the all-chats ones (null).
     skills: (id) => call('skills', { id }),
     addSkill: (id, folder) => call('addSkill', { id, folder }),
     skillText: (id, name) => call('skillText', { id, name }),

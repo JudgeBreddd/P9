@@ -109,7 +109,7 @@ import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import type { UserAsk } from "./ask-block"
 const AskBlock = lazy(() => import("./ask-block").then((m) => ({ default: m.AskBlock })))
 const InlineVisual = lazy(() => import("./visual"))
-import { beforeLogin, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
+import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
@@ -637,10 +637,10 @@ type CardSection = (typeof CARD_SECTIONS)[number]["id"]
 const CARD_STORAGE_KEY = "p9-next-workspace-card"
 // The switcher's own list (focus-switcher.tsx is pinned), for dropping the modes switched off in Settings.
 const FOCUS_ITEMS: FocusItem[] = [{ id: "chat", label: "Chat", shortcut: "Ctrl 1" }, { id: "dev", label: "Dev", shortcut: "Ctrl 2" }, { id: "bento", label: "Bento", shortcut: "Ctrl 3" }]
-// A phone's /next (the daemon marks the page it serves one; no desktop bridge): the daemon refuses a phone git and the
-// plan windows, so those sections leave its card and its checklist.
+// A phone's /next (the daemon marks the page it serves one; no desktop bridge): the daemon refuses a phone the
+// plan windows, so that section leaves its card and its checklist; Dev is the desktop's screen.
 const onPhone = () => !(window as { p9?: { chat?: unknown } }).p9?.chat && !!document.querySelector('meta[name="p9-remote"]')
-const PHONE_OFF: CardSection[] = ["git", "usage", "dev"]
+const PHONE_OFF: CardSection[] = ["usage", "dev"]
 // The phone's bottom nav, in order; a tab other than Chat is a footer page.
 const PHONE_TABS: { id: "chat" | "usage" | "files" | "terminal" | "bento"; label: string; Icon: React.ComponentType }[] = [
   { id: "chat", label: "Chat", Icon: MessageSquareIcon },
@@ -1115,13 +1115,13 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const updateProject = React.useCallback((id: string, body: Record<string, string>) => (store as unknown as { updateProject: (id: string, body: Record<string, string>) => Promise<{ status?: number; body?: { project?: never } }> }).updateProject(id, body), [store])
   const addProjectFile = React.useCallback((id: string, name: string, data: string) => (store as unknown as { addProjectFile: (id: string, name: string, data: string) => Promise<{ status?: number; body?: { files?: { name: string; size: number }[] } }> }).addProjectFile(id, name, data), [store])
   const removeProjectFile = React.useCallback((id: string, name: string) => (store as unknown as { removeProjectFile: (id: string, name: string) => Promise<{ status?: number; body?: { files?: { name: string; size: number }[] } }> }).removeProjectFile(id, name), [store])
-  // The Skills block (project-skills.tsx): a project's on its page, the all-chats ones in Settings. Adding is the desktop's.
+  // The Skills block (project-skills.tsx): a project's on its page, the all-chats ones in Settings.
   const skillsApi = React.useMemo(() => {
     const st = store as unknown as Record<string, (...a: unknown[]) => Promise<any>>
     if (!st.skills) return undefined
     return { list: (id: string | null) => st.skills(id), text: (id: string | null, n: string) => st.skillText(id, n), set: (id: string | null, n: string, on: boolean, digest?: string) => st.setSkill(id, n, on, digest),
-      remove: (id: string | null, n: string) => st.removeSkill(id, n), ...(!isPhone && { add: (id: string | null, f: string) => st.addSkill(id, f) }) }
-  }, [store, isPhone])
+      remove: (id: string | null, n: string) => st.removeSkill(id, n), add: (id: string | null, f: string) => st.addSkill(id, f) }
+  }, [store])
   const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
   const runners = React.useCallback(() => (store as { runners?: () => Runners }).runners?.() ?? { agents: [], profiles: [] }, [store])
   // A phone has no Sprint View: a sprint's Start or Close ask goes in the box of the project's newest chat that is no
@@ -1356,7 +1356,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // showing the whole address (an agent wrote it); "don't ask again" is the same p9-link-ok on this computer. A browser with
   // no preload follows it. A code block's Copy copies the block and says so on the button.
   const [linkAsk, setLinkAsk] = React.useState<string | null>(null)
-  const openLink = (href: string) => Promise.resolve().then(() => (window as any).p9.openLink(href)).catch(() => setAttachSay("Link not opened."))
+  const openLink = (href: string) => Promise.resolve().then(() => ((window as any).p9?.openLink ?? openTab)(href)).catch(() => setAttachSay("Link not opened."))
   const answerLink = (a: "no" | "yes" | "never") => {
     const href = linkAsk
     setLinkAsk(null)
@@ -2741,7 +2741,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         <M.Item onClick={() => setCardHidden([])} className="text-[12.5px]">
           Reset to default
         </M.Item>
-        {isLive && snap.activeChatId && !isPhone && github && (
+        {isLive && snap.activeChatId && github && (
           <>
             <M.Separator />
             <M.Item onClick={() => setProjectPage(activeChat!.projectId)} className="text-xs">
@@ -2749,7 +2749,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             </M.Item>
           </>
         )}
-        {isLive && snap.activeChatId && !isPhone && !github && (
+        {isLive && snap.activeChatId && !github && (
           <>
             <M.Separator />
             <M.Item onClick={() => pickRepo()} className="text-xs">
@@ -2868,16 +2868,15 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} /></React.Suspense>)(snap.activeChatId as string)}
                 {(macrosShown || on("artifacts") || asksShown) && (
                   <MacroCard
-                    className="border-t border-border pt-3"
+                    className="border-t border-border pt-3 pointer-coarse:[&_[data-slot=macro-edit]]:opacity-100"
                     macros={macrosShown ? snap.macros : undefined}
                     onRun={(id) => store.toggleMacro(id, "run")}
                     onStop={(id) => store.toggleMacro(id, "stop")}
-                    onEdit={live && !isPhone ? (id) => openMacro(id) : undefined}
+                    onEdit={live ? (id) => openMacro(id) : undefined}
                     onOutput={live ? (id) => void (store as any).macroOutput(id).then((r: import("./macro-form").MacroOut | null) => { if (r) setMacroOut(r) }) : undefined}
                     onPreview={(id) => { const m = snap.macros.find((x: { id: string }) => x.id === id) as { title: string; url?: string } | undefined; if (m?.url) showPreview({ url: m.url, name: m.title }) }}
-                    // A phone has no macro editor: the daemon saves macros only for the desktop. Macros belong to a
-                    // project, so a live chat outside one has no New (it would open nothing).
-                    onNew={isPhone || (live && !(activeChat as { projectId?: string } | undefined)?.projectId) ? undefined : live ? () => openMacro(null) : () =>
+                    // Macros belong to a project, so a live chat outside one has no New (it would open nothing).
+                    onNew={live && !(activeChat as { projectId?: string } | undefined)?.projectId ? undefined : live ? () => openMacro(null) : () =>
                       store.addMacro({
                         title: `Check ${snap.macros.length + 1}`,
                         shortcut: "",
@@ -3289,7 +3288,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 folderSprints={!isPhone}
                 newSprint={"live" in snap && !isPhone ? (id, title) => (store as unknown as { newSprint: (id: string, t: string) => Promise<{ status?: number; body?: { sprint?: string; error?: string } }> }).newSprint(id, title) : undefined}
                 sprintSettings={"live" in snap && !isPhone ? (id, source, setup) => (store as unknown as { sprintSettings: (id: string, s: string, u: string) => Promise<any> }).sprintSettings(id, source, setup) : undefined}
-                projectGithub={isLive && !isPhone ? (id, unlink) => (store as unknown as {
+                projectGithub={isLive ? (id, unlink) => (store as unknown as {
                   projectGithub: (id: string, unlink: boolean) => Promise<{ status?: number; body?: { project?: never; error?: string } } | null | undefined>
                 }).projectGithub(id, unlink) : undefined}
                 chats={chats}

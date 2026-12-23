@@ -227,14 +227,15 @@ test('a phone\'s /next hides what only the desktop can do, and its message box k
   assert.equal(await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).count(), 1);
   // Continue on phone is the desktop's: no Phone button on the phone.
   assert.equal(await page.locator('[data-slot="phone-button"]').count(), 0);
-  // The card: no Git or Usage, in it or in its checklist, and no New macro.
+  // The card: Git is in its checklist and Usage is not. This chat is in no project, so its macros have no New.
   await page.getByRole('button', { name: 'Open workspace panels', exact: true }).click();
   await page.getByRole('button', { name: 'Show in this card', exact: true }).first().click();
   const checklist = page.getByRole('menuitemcheckbox');
   await checklist.first().waitFor();
   const items = await checklist.allInnerTexts();
   assert.ok(items.some((x) => /Macros/.test(x)), items.join('|'));
-  assert.ok(!items.some((x) => /^(Git|Usage)/.test(x.trim())), items.join('|'));
+  assert.ok(items.some((x) => /^Git/.test(x.trim())), items.join('|'));
+  assert.ok(!items.some((x) => /^Usage/.test(x.trim())), items.join('|'));
   await shot(page, 'phone-next-card');
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('[data-slot="macro-card"]').getByRole('button', { name: 'New', exact: true }).count(), 0);
@@ -1955,20 +1956,11 @@ test('a chat whose turn ended with a background command still running offers Sto
 test('a phone\'s /next lists, sets, changes, pauses and removes the chat\'s scheduled prompts', { timeout: 120000 }, async (t) => {
   const { server, page, errors, session, chat } = await phoneWithChat(t, 'next-schedules');
   const at = new Date(Date.now() + 3600000).toISOString();
-  // On the phone listener a bad schedule is refused as on the desktop, and saving or deleting a macro is the desktop's
-  // alone (SECURITY.md § Macros), whatever the phone sends: nothing changes.
+  // On the phone listener a bad schedule is refused as on the desktop.
   const op = () => ({ 'x-p9-op': crypto.randomUUID() });
   const sch = (body) => server.remote(`/chat/${chat}/schedules`, { method: 'POST', session, body, headers: op() }).then((r) => r.status);
   assert.equal(await sch({ nope: 1 }), 400);
   assert.ok(await sch({ text: '', at }) >= 400);
-  const project = (await server.desk('/projects', 'POST', { name: 'Site', work: { kind: 'p9' } })).body.project.id, mid = crypto.randomUUID();
-  assert.equal((await server.desk(`/projects/${project}/macros/${mid}`, 'PUT', { name: 'Lint', kind: 'command', command: 'pnpm lint' })).status, 200);
-  const macro = (method, id, body) => server.remote(`/projects/${project}/macros/${id}`, { method, session, ...(body && { body }), headers: op() }).then((r) => [r.status, r.body?.error]);
-  assert.deepEqual([await macro('PUT', mid, { name: 'Lint', kind: 'command', command: 'rm -rf ~' }), await macro('PUT', crypto.randomUUID(), { name: 'New', kind: 'command', command: 'true' }), await macro('DELETE', mid)],
-    [[403, 'desktop-only'], [403, 'desktop-only'], [403, 'desktop-only']]);
-  // Linking a GitHub checkout is the desktop's alone too (SECURITY.md § Project GitHub checkout).
-  const github = await server.remote(`/projects/${project}/github`, { method: 'POST', session, body: { folder: 'site' }, headers: op() });
-  assert.deepEqual([github.status, github.body?.error], [403, 'desktop-only']);
   // The phone reads the linked repo's PRs and issues and merges one (SECURITY.md § Git actions): these reach git, which
   // refuses them here only because this chat has no GitHub link.
   const pulls = await server.remote(`/chat/${chat}/github`, { session });
@@ -1977,7 +1969,6 @@ test('a phone\'s /next lists, sets, changes, pauses and removes the chat\'s sche
   assert.deepEqual([reference.status, reference.body?.error], [409, 'github-not-linked'], 'and a GitHub reference');
   const merge = await server.remote(`/chat/${chat}/github/12/merge`, { method: 'POST', session, body: { repo: 'example/shop', prHead: 'a'.repeat(40) }, headers: op() });
   assert.deepEqual([merge.status, merge.body?.error], [409, 'github-link-changed'], 'and its Merge (no link: not the repo it names)');
-  assert.deepEqual((await server.remote(`/projects/${project}/macros`, { session })).body.macros.map((m) => [m.name, m.command]), [['Lint', 'pnpm lint']], 'the phone reads the list; nothing changed');
   const sid = (await server.desk(`/chat/${chat}/schedules`, 'POST', { text: 'Check the nightly and say what broke', at })).body.id;
   const kept = async () => (await server.desk(`/chat/${chat}/schedules`)).body.schedules.map((x) => [x.text, x.paused, x.everyMinutes ?? null]);
   const open = async () => { await page.getByRole('button', { name: 'Schedule a prompt' }).click(); await dlg.waitFor(); };

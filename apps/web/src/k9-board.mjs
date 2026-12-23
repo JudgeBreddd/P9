@@ -33,7 +33,7 @@ const PHONE_ROUTES = {
   launch: ({ kind, id, ...body }) => ['apps', 'pages'].includes(kind) && ['POST', `/${kind}/${encodeURIComponent(id)}/launch`, body],
   answer: (p) => ['POST', '/mission/answer', p], dataAllow: ({ id }) => ['POST', '/mission/data/allow', { id }],
   checklistSet: (p) => ['POST', '/mission/checklist', p], folderArchive: (p) => ['POST', '/mission/folder/archive', p],
-  noteCreate: (p) => ['POST', '/mission/notes/create', p], noteAttach: (p) => ['POST', '/mission/notes/attach', p], // attach: the daemon's desktop-only
+  noteCreate: (p) => ['POST', '/mission/notes/create', p], noteAttach: (p) => ['POST', '/mission/notes/attach', p],
   board: (p) => ['POST', '/mission/board', p],
 };
 // A phone's board, for the phone page and the phone's /next. read(method, path): a GET's { status, body } (the phone page
