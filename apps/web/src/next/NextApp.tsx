@@ -895,7 +895,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   React.useEffect(() => {
     const w = (window as any).p9
     if (pane) return // the main pane reads it
-    if (!w?.updates) { if (w || document.querySelector('meta[name="p9-remote"]')) setUpdate(false); return }
+    if (!w?.updates) { if (w || onPhone()) setUpdate(false); return }
     const read = () => w.updates().then((u: { state?: string; available?: string }) => setUpdate(u?.state === "ready" || (!!u?.available && u?.state !== "error")), () => {})
     if (!settingsOpen && !updatesOpen) read() // read again when Settings or the Updates popover closes: a check may have run there
     const t = setInterval(read, 30 * 60_000)

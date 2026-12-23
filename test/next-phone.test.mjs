@@ -512,11 +512,11 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Files', 'Terminal', 'Bento']);
   assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');
   // The bottom tabs are the phone's one way around: no top switcher (and so no Dev), and the Chats drawer's foot holds
-  // Settings and Scheduled jobs only, not Usage, Terminal or Split view again.
+  // Settings, Scheduled jobs and Updates only, not Usage, Terminal or Split view again.
   assert.equal(await page.locator('[data-slot="focus-switcher"]').count(), 0, 'no top switcher on a phone');
   await page.getByRole('button', { name: 'Open threads sidebar' }).click();
   const foot = page.getByRole('dialog', { name: 'Chats' }).locator('[data-slot="sidebar-footer"]');
-  assert.deepEqual(await foot.getByRole('button').allInnerTexts(), ['Settings', 'Scheduled jobs'], 'the drawer foot is Settings and Scheduled jobs only');
+  assert.deepEqual(await foot.getByRole('button').allInnerTexts(), ['Settings', 'Scheduled jobs', 'Updates'], 'the drawer foot is Settings, Scheduled jobs and Updates only');
   await shot(page, 'phone-next-nav-drawer');
   // Scheduled jobs opens over the drawer, inside the phone's width; with no project yet it says to add one.
   await foot.getByRole('button', { name: 'Scheduled jobs' }).click();
