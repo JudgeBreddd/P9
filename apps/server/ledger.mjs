@@ -87,8 +87,10 @@ const BLOCKS = new Set(['user', 'approval', 'answered', 'question', 'error', 'st
 const COMMANDS = '"sessionUpdate":"available_commands_update"';
 // The one rule for an open ask (events a): an approval or question asked since the chat's last end and not answered since,
 // both read up to the cursor upto when one is given. The chat list's waiting (chat.mjs) and the tail read use it.
-export const openAsk = (chat, upto) => `a.conversation = ${chat} AND a.type IN ('approval', 'question')
-  AND a.cursor > COALESCE((SELECT cursor FROM events WHERE conversation = ${chat} AND type IN ('turn-end', 'interrupted', 'exited', 'stopped', 'closed', 'error')${upto ? ` AND cursor <= ${upto}` : ''} ORDER BY cursor DESC LIMIT 1), 0)
+// ends: the events that close an ask; a restart's come-back (chat.mjs comeBack) asks of the last turn instead ('user').
+const ENDS = "'turn-end', 'interrupted', 'exited', 'stopped', 'closed', 'error'";
+export const openAsk = (chat, upto, ends = ENDS) => `a.conversation = ${chat} AND a.type IN ('approval', 'question')
+  AND a.cursor > COALESCE((SELECT cursor FROM events WHERE conversation = ${chat} AND type IN (${ends})${upto ? ` AND cursor <= ${upto}` : ''} ORDER BY cursor DESC LIMIT 1), 0)
   AND NOT EXISTS (SELECT 1 FROM events b WHERE b.conversation = ${chat} AND b.type = 'answered' AND b.cursor > a.cursor${upto ? ` AND b.cursor <= ${upto}` : ''}
     AND json_extract(b.data, '$.request') = json_extract(a.data, '$.request'))`;
 // O249: an update's image blocks in one fixed order (its content, or each content item's content), each given to fn with

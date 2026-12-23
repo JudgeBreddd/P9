@@ -2087,12 +2087,23 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // to its sprint's Start, which sends it again (a turn here would count it delivered). An idle chat whose last turn the
   // user interrupted keeps its goal stopped. A send P9 refuses (a paused sprint takes no bare /goal) counts as not started.
   // Returns what it did.
+  const waitedAtCut = db.prepare(`SELECT a.type, a.data FROM events a WHERE ${openAsk('?1', null, "'user'")} ORDER BY a.cursor DESC LIMIT 1`);
   async function comeBack(id, wasCut, goal) {
     const conversation = row(id);
     if (!conversation || conversation.archived) return 'none';
     if (!conversation.session) return 'idle'; // its agent never started: nothing to go on with, and its message's outcome is unknown
     if (goal && !wasCut && db.prepare("SELECT CASE WHEN json_valid(data) THEN data ->> '$.stopReason' END AS why FROM events WHERE conversation = ? AND type = 'turn-end' ORDER BY cursor DESC LIMIT 1").get(id)?.why === 'cancelled') goal = null;
     if (!goal && !wasCut) return 'idle';
+    // Its last turn waited on an approval or a question nobody answered (the restart's stop cancels it and writes no
+    // answer): the user decides, so it stays stopped. ponytail: an update's kept chat it could
+    // not take back (reattach) had its asks closed by detach, so it still goes on.
+    const asked = waitedAtCut.get(id);
+    if (asked) {
+      // The restart's end clears its card, and its agent is gone, so a line keeps what it asked in view.
+      const data = JSON.parse(asked.data || '{}'), what = (asked.type === 'approval' ? data.toolCall?.title : data.message) || (asked.type === 'approval' ? 'an approval' : 'a question');
+      emit(id, 'note', { text: `[p9] P9 restarted while this chat waited on you to answer: ${what}. Send a message with your answer to go on.` });
+      return 'waiting';
+    }
     if (live.has(id) || db.prepare("SELECT 1 FROM prefs, json_each(CASE WHEN json_valid(prefs.value) THEN prefs.value ELSE '[]' END) AS item WHERE prefs.key LIKE 'resuming:%' AND item.value ->> '$.chat' = ? LIMIT 1").get(id)) return 'started';
     const role = db.prepare('SELECT 1 FROM prefs WHERE key IN (?, ?)').get('sprint-start:' + id, conversation.key ? 'sprint-start:' + conversation.parent : '');
     if (role && !api.delivered(id)) return 'undelivered';
@@ -2229,7 +2240,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         session.solo?.end({ error: 'stopped' });
         if (live.get(conversation.id) !== session) return;
         live.delete(conversation.id);
-        cancelAsks(session);
+        cancelAsks(session, conversation.id);
         if (session.stopping) return;
         // The turn a death cut: its own end may run first (the agent's pipe closes before its exit is seen) and clear it.
         const last = session.lastTurn && Date.now() - session.lastTurn.at < 2000 ? session.lastTurn : null;
@@ -2488,7 +2499,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   }
 
   // The agent's open asks answered cancelled (an approval's cancelled outcome, a question's cancel), so its wait on them ends.
-  const cancelAsks = (session) => { for (const pending of session.pending.values()) pending.resolve(null); };
+  // Declines every open ask, and records it closed, so the come-back after a later restart does not read it as still waiting.
+  // During shutdown nothing is recorded: an ask the restart cut stays open in the log, and the come-back leaves that chat for the user.
+  const cancelAsks = (session, id) => {
+    for (const [request, pending] of session.pending) {
+      pending.resolve(null);
+      if (!closing) emit(id, 'answered', { request, answer: { outcome: { outcome: 'cancelled' } } });
+    }
+  };
 
   // contracts.md rule 3, timed to finish inside 5 s: close the session, close stdin, then end the whole scope.
   async function stopSession(id, session) {
@@ -2496,7 +2514,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const context = { turn: session.turn, tool: toolNow(session) }, before = session.shared || session.proc.unit || session.proc.job ? [] : descendants(session.proc.child.pid);
     session.stopping = true;
     live.delete(id);
-    cancelAsks(session);
+    cancelAsks(session, id);
     // In a shared process only this chat's session ends (its turn cancelled, then closed); the process runs on for the others.
     if (session.shared && session.sessionId && session.proc.child.exitCode === null) await Promise.race([session.agent.cancel({ sessionId: session.sessionId }).catch(() => {}), wait(200)]);
     if (session.sessionId && session.capabilities?.sessionCapabilities?.close && session.proc.child.exitCode === null) {
@@ -3501,14 +3519,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // A decline is a cancel the user chose, so it ends the same way; any other failure still shows its error.
           // Its other open asks are cancelled in the agent first, as on any failure, so none waits on an answer nobody can give.
           if (session.planDeclined === turn && /\[ede_diagnostic\][^]*stop_reason=tool_use/.test(String(error?.message))) {
-            if (session.turn === turn) cancelAsks(session);
+            if (session.turn === turn) cancelAsks(session, id);
             return done({ stopReason: 'cancelled' });
           }
           untake(id, turn); // O214: a failed turn is not a message that arrived
           if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, cutLine); // not read: the next prompt says it
           if (session.turn === turn) for (const hook of turnFailedHooks) { try { hook(id, turn, Boolean(solo)); } catch {} }
           if (tmpNoteSent && !session.tmpNote) session.tmpNote = tmpNoteSent; // #633: not read, so the next prompt carries it
-          if (rules?.started) startLost(id); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session); emit(id, 'error', { message: profileError(error, session), ends: true }); } }, // the error line ends every open ask on every screen, so the agent's waits end too
+          if (rules?.started) startLost(id); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session, id); emit(id, 'error', { message: profileError(error, session), ends: true }); } }, // the error line ends every open ask on every screen, so the agent's waits end too
       ).finally(() => {
         if (session.turn !== turn) return;
         session.lastTurn = { turn, tool: toolNow(session), at: Date.now() }; // onExit's, for a death that ends the turn first
@@ -3557,7 +3575,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const session = ID.test(id) && live.get(id);
       if (!session?.turn && !session?.quiet && !session?.ghost && !session?.unstop) return refused(409, 'no-turn');
       // A question or approval still open is declined, prompted turn or not, so the agent's wait on it ends.
-      cancelAsks(session);
+      cancelAsks(session, id);
       if (!session.turn) {
         // O253: Stop on a run nobody prompted (open quiet or ghost timer: O192, O194, CP8). The agent is told to cancel
         // and that run ends here, once, so the phone and desktop stop showing Working and the end hooks run.

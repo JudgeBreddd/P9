@@ -257,6 +257,10 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   const b1 = await startAgent(t, dB);
   assert.equal((await tA('renameChat', { id: a1.conversation, title: 'Server monitoring' })).status, 200);
   assert.equal((await tB('renameChat', { id: b1.conversation, title: 'Laptop UI polish' })).status, 200);
+  // The chat open behind the shots: the fake agent echoes it, and its first reply (the MCP env) is not in this chat.
+  const { body: { conversation: shown } } = await daemonCall(dA, '/chat', 'POST', { provider: 'claude' });
+  await daemonCall(dA, `/chat/${shown}/prompt`, 'POST', { text: 'Check last night\'s backup and report disk use.' });
+  assert.equal((await tA('renameChat', { id: shown, title: 'Nightly backup check' })).status, 200);
   const askA = await a1.tool('ask_user', { question: 'Deploy nightly to server?', options: ['Deploy', 'Hold'] });
   const askB = await b1.tool('ask_user', { question: 'Commit laptop branch?', options: ['Commit', 'Wait'] });
 
@@ -317,12 +321,20 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   assert.doesNotMatch(await serverIcon.locator('svg').getAttribute('class'), /text-(red|orange|green|teal|sky|violet|pink)-/);
 
   // Asks from both machines show in the Asks panel; answering the laptop Ask delivers to Daemon B.
+  // A harmless chat behind the panel: the other chats' transcripts hold the MCP env, which must stay out of the shots.
+  const showChat = async () => {
+    await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Nightly backup check' }).click();
+    await page.locator('[data-slot="thread-title"]', { hasText: 'Nightly backup check' }).first().waitFor();
+  };
+  await showChat();
   await page.getByRole('button', { name: 'Asks (2)' }).click({ timeout: 15000 });
   const asksPanel = page.locator('[data-slot="asks-panel"]');
   await asksPanel.waitFor();
   await asksPanel.getByText('Deploy nightly to server?').waitFor();
   await asksPanel.getByText('Commit laptop branch?').waitFor();
 
+  assert.equal(await page.getByText('P9_MCP_TOKEN').count(), 0, 'no MCP env on screen before the shots');
+  assert.equal(await page.getByText('/tmp/').count(), 0, 'no test folder path on screen before the shots');
   for (const dark of [false, true]) {
     await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
     await page.waitForTimeout(500);
@@ -352,7 +364,8 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await page.keyboard.press('Control+Tab');
   await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-thread-card"][data-active="true"]')?.textContent?.includes('Laptop UI polish'));
 
-  // Reopen Settings > Remote Connect to toggle Hold and capture screenshots.
+  // Reopen Settings > Remote Connect to toggle Hold and capture screenshots, over the harmless chat (see the Asks shots).
+  await showChat();
   await page.locator('[data-slot="sidebar-footer-settings"]').click();
   await page.getByRole('button', { name: 'Remote Connect' }).click();
   await machinesSection.waitFor({ timeout: 10000 });
@@ -361,6 +374,8 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await page.waitForFunction(() => document.querySelector('[aria-label="Hold Work Laptop"]')?.getAttribute('aria-checked') === 'true');
   assert.equal((await tB('machine', {})).body.hold, true);
 
+  assert.equal(await page.getByText('P9_MCP_TOKEN').count(), 0, 'no MCP env on screen before the shots');
+  assert.equal(await page.getByText('/tmp/').count(), 0, 'no test folder path on screen before the shots');
   for (const dark of [false, true]) {
     await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
     await page.waitForTimeout(500);
