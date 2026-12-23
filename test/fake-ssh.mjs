@@ -75,8 +75,8 @@ if (host.startsWith('password')) {
 }
 // A host named windows* is a Windows machine: its cmd can't run a Unix command, and PowerShell's lines (remote-windows.mjs,
 // base64) are played here, with FAKE_RUNTIME's daemon as the one behind the pipe. windows-git*: Git's shell is its login shell.
-// password-windows* wants a password first; *-profile's login shell prints a line before anything else. Its P9 starts by
-// FAKE_START, a sh script the test wrote; without one none is installed.
+// password-windows* wants a password first; *-profile's login shell prints a line before anything else; *-slow's PowerShell
+// takes 30 s to say what is there. Its P9 starts by FAKE_START, a sh script the test wrote; without one none is installed.
 if (/^(password-)?windows/.test(host) && !tunnel) {
   if (host.endsWith('-profile')) process.stdout.write('Welcome back\r\n');
   if (command.join(' ') === 'exit 0') process.exit(0); // the password login (ssh-login.mjs): every shell there knows it
@@ -87,6 +87,7 @@ if (/^(password-)?windows/.test(host) && !tunnel) {
   if (!script && git) process.env.FAKE_RUNTIME = '/nonexistent';
   if (!script && !git) { process.stderr.write("'r' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n"); process.exit(1); }
   if (script?.includes('P9_WINDOWS')) {
+    if (host.endsWith('-slow')) await new Promise((resolve) => setTimeout(resolve, 30_000));
     process.stdout.write('P9_WINDOWS\r\n');
     if (existsSync(path.join(there, 'desktop.json'))) process.stdout.write(JSON.stringify({ ...JSON.parse(readFileSync(path.join(there, 'desktop.json'), 'utf8')), socketPath: '\\\\.\\pipe\\' + PIPE }) + '\r\n');
     process.exit(0);

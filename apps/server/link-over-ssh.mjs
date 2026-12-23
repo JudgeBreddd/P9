@@ -105,6 +105,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     if (system === null) throw new Error('ssh-failed');
     // A Unix shell on Windows (Git's, Cygwin) answers uname, and has no P9 of its own.
     const windows = /^(MINGW|MSYS|CYGWIN)/.test(system) ? await openWindows(host) : null;
+    live(); // a cancelled read says nothing, as a machine with no P9 does
     if (windows) return windows;
     if (system !== 'Linux') throw stop('failed', 'no-p9-there');
     set({ phase: 'installing' });

@@ -261,7 +261,7 @@ test('Link over ssh says what stopped it: a changed host key, no answer, a refus
   const dropped = await link(a.desk, { ssh: 'dropped-b' });
   assert.deepEqual([dropped.phase, dropped.error], ['failed', 'ssh-failed'], 'a lost connection is not "no P9 there"');
   assert.equal((await a.desk('/machines/links/ssh/cancel', 'POST', {})).status, 409, 'nothing runs');
-  for (const body of [{ ssh: 'slow-b' }, { ssh: 'password-slow', password: PASSWORD }, { ssh: 'starting-b' }, { ssh: 'asking-b' }]) {
+  for (const body of [{ ssh: 'slow-b' }, { ssh: 'password-slow', password: PASSWORD }, { ssh: 'starting-b' }, { ssh: 'asking-b' }, { ssh: 'windows-git-slow' }]) {
     assert.equal((await a.desk('/machines/links/ssh', 'POST', body)).status, 202);
     await new Promise((resolve) => setTimeout(resolve, 2000)); // ssh is waiting for the machine by now
     const from = Date.now();
