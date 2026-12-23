@@ -6106,7 +6106,9 @@ test('/next: Settings → Git sets who writes a commit message and how, through 
           if (!Object.keys(body).length) return { status: 200, body: set };
           window.calls.push(body);
           if (window.refuse) return { status: 400, body: { error: 'request-refused' } };
-          set = { ...set, ...body }; return { status: 200, body: set };
+          const kept = set = { ...set, ...body };
+          if (window.hold) await window.hold;
+          return { status: 200, body: kept };
         }
         if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
         return new Promise(() => {});
@@ -6154,6 +6156,17 @@ test('/next: Settings → Git sets who writes a commit message and how, through 
   await page.evaluate(() => { window.refuse = false; });
   await choose('Git writer agent', 'The chat\'s own agent'); await settled('Git writer agent', '');
   assert.equal(await g.getByText('Not saved: P9 did not take it. Try again in a moment.').count(), 0);
+  // Words typed while a save's answer is out stay when it lands, and leaving the box saves them.
+  await page.evaluate(() => { window.hold = new Promise((r) => { window.letGo = r; }); });
+  await box.fill('First'); await box.blur();
+  await page.waitForFunction(() => window.calls.length === 9);
+  await box.focus(); await page.keyboard.press('End'); await page.keyboard.type(' and more');
+  await page.evaluate(() => { window.hold = null; window.letGo(); });
+  await settled('Git writer agent', ''); // the answer is in: the picks are open again
+  assert.equal(await box.inputValue(), 'First and more');
+  assert.ok(await box.evaluate((b) => b === document.activeElement), 'the box was not drawn anew');
+  await box.blur();
+  await page.waitForFunction(() => window.calls.length === 10);
   assert.deepEqual(await page.evaluate(() => window.calls), [
     { provider: 'claude', model: null, effort: null },
     { provider: 'claude', model: 'quick', effort: null },
@@ -6163,6 +6176,8 @@ test('/next: Settings → Git sets who writes a commit message and how, through 
     { style: 'Conventional commits' },
     { style: 'Something else' },
     { provider: null, model: null, effort: null },
+    { style: 'First' },
+    { style: 'First and more' },
   ], 'each save names only what it changes');
   assert.deepEqual(errors, []);
 });

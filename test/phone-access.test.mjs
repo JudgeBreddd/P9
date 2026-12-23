@@ -642,6 +642,16 @@ test('at 390 px a phone has the desktop\'s Settings pages, and adds a provider p
   await win.getByRole('button', { name: 'Workers of Claude: clear' }).click();
   await workers.waitFor({ state: 'detached' });
   assert.equal((await server.desk('/start-defaults')).body.claude.mode, undefined, 'cleared from the phone');
+  // The other way round: the phone has its own mode and the daemon has none, so workers start in the agent's own.
+  await win.getByRole('button', { name: 'Default mode for Claude' }).click();
+  await page.getByRole('menuitemradio', { name: 'Manual', exact: true }).click();
+  await until(async () => (await server.desk('/start-defaults')).body.claude.mode === 'Manual', 'the phone\'s mode');
+  assert.equal((await server.desk('/start-defaults', 'POST', { set: { claude: { mode: '' } } })).status, 200);
+  await settingsPage(page, 'Git'); await settingsPage(page, 'Chat Focus');
+  await win.getByText(/^Workers of Claude start in Auto .* no pick is kept for them/).waitFor();
+  assert.deepEqual(await sticksOut(page, '[data-slot="settings-window"]'), [], 'the workers line fits 390 px');
+  await win.getByRole('button', { name: 'Workers of Claude: use Manual' }).click();
+  await until(async () => (await server.desk('/start-defaults')).body.claude.mode === 'Manual', 'workers start in the phone\'s mode');
 
   await win.getByRole('button', { name: 'Add a profile' }).click();
   const form = win.locator('[data-slot="profile-form"]');

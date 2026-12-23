@@ -213,7 +213,7 @@ function Chats() {
 
 // New chats start in: the old screen's rows. The mode is this device's (p9-mode-default:, read by startMode, and set by
 // Unrestricted mode too) and a pick is also sent to the daemon, which a worker started under Unrestricted starts in; where
-// the daemon keeps another one, picked on another device, the row says so and can put this device's in its place;
+// the daemon keeps another one, picked on another device, or none, the row says so and can put this device's in its place;
 // the model and effort are the daemon's (newChatDefaults), which the live store reads at each New chat.
 type Opt = { value: string; name: string }
 type Starts = Record<string, { model?: string; effort?: string; mode?: string }> & { rev?: number }
@@ -227,8 +227,8 @@ function StartsIn() {
   const [note, setNote] = React.useState("")
   const [saving, setSaving] = React.useState<string | null>(null) // the agent whose mode is on its way to the daemon
   // Each agent by the catalog's name (its short name first); read here, so the startup bundle carries none of it.
-  const [agentsById, setAgentsById] = React.useState<Record<string, { name: string; effortDefaultFrom?: string }>>({})
-  React.useEffect(() => { ownCall("agents", {}).then((r: any) => { if (Array.isArray(r?.body?.agents)) setAgentsById(Object.fromEntries(r.body.agents.map((a: any) => [a.id, { name: a.short || a.name || a.id, effortDefaultFrom: a.effortDefaultFrom }]))) }, () => {}) }, [])
+  const [agentsById, setAgentsById] = React.useState<Record<string, { name: string; auto?: string; effortDefaultFrom?: string }>>({})
+  React.useEffect(() => { ownCall("agents", {}).then((r: any) => { if (Array.isArray(r?.body?.agents)) setAgentsById(Object.fromEntries(r.body.agents.map((a: any) => [a.id, { name: a.short || a.name || a.id, auto: a.auto, effortDefaultFrom: a.effortDefaultFrom }]))) }, () => {}) }, [])
   // The daemon counts up rev with each save it applies: the highest answer is what it kept, whatever order they arrive in.
   const rev = React.useRef(-1)
   // What the daemon kept goes to the open chats' menus too ("(Default)" on what a new chat starts on).
@@ -266,7 +266,9 @@ function StartsIn() {
         const defaultEffortLabel = fallback && starts?.[fallback]?.effort
           ? `Use ${agentsById[fallback]?.name ?? fallback}'s default effort`
           : "Agent's default" + own(el, def?.pickers?.[effort?.id])
-        const mine = mode[a] ?? "", workers = starts?.[a]?.mode
+        const mine = mode[a] ?? "", kept = starts?.[a]?.mode
+        // With none kept, workers start in the agent's own worker mode.
+        const workers = kept || (starts && mine ? agentsById[a]?.auto : undefined)
         return (
           <React.Fragment key={a}>
           <Row title={name} note={ml.length || el.length ? undefined : `Start one ${name} chat first: its models and efforts are listed here after that.`}>
@@ -280,7 +282,7 @@ function StartsIn() {
             </div>
           </Row>
           {workers && workers !== mine && saving !== a && (
-            <Row title="" note={`Workers of ${name} start in ${workers} while Unrestricted mode is on: it was picked on another device or earlier.`}>
+            <Row title="" note={`Workers of ${name} start in ${workers} while Unrestricted mode is on: ${kept ? "it was picked on another device or earlier" : "no pick is kept for them"}.`}>
               <Button variant="outline" size="sm" aria-label={`Workers of ${name}: ${mine ? "use " + mine : "clear"}`} onClick={() => save(a, "mode", mine)}>{mine ? "Use " + mine : "Clear"}</Button>
             </Row>
           )}
