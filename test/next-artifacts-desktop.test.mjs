@@ -506,3 +506,40 @@ test('/next desktop: a visual that streams in draws once its block closes, in on
   assert.ok(Math.abs(r3 - r0 - 90) <= 4, `three 30 px rows: ${r0} then ${r3}`);
   assert.deepEqual(errors, []);
 });
+test('/next desktop: a visual draws a d3 chart with p9:charts; one that fails tells the agent once, and a reply to that never does', { timeout: 150000 }, async (t) => {
+  const FAILED = 'A visual in your reply failed to draw. Fix it and send it again:';
+  // The window opens on a reply to a failure report that fails again: it shows its error and sends nothing (no loop).
+  const again = `${FAILED} "Old"\n${F}html artifact Again\n<script>throw new Error('again')</script>\n${F}\n`;
+  const { page, shot, turn, replies } = await open(t, [[again, 'echo:A visual']]);
+  const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+  const visuals = page.locator('[data-slot="visual"]');
+  await visuals.filter({ hasText: 'Again' }).getByRole('alert').filter({ hasText: 'again' }).waitFor({ timeout: 20000 });
+  await page.waitForTimeout(3000);
+  const reports = async () => (await replies()).filter((r) => r.startsWith('echo:' + FAILED)).length;
+  assert.equal(await reports(), 1, 'the reply to a report sends no report of its own');
+  // A new turn: a d3 bar chart and a broken visual. The chart draws with window.d3 in P9's blue; the broken one reports once.
+  const bars = `<script src="p9:charts"></script><div id="c"></div><script>
+d3.select('#c').append('svg').attr('width', 300).attr('height', 120).selectAll('rect').data([3, 7, 5]).join('rect')
+  .attr('x', (d, i) => i * 40).attr('y', (d) => 120 - d * 15).attr('width', 30).attr('height', (d) => d * 15).style('fill', 'var(--p9-blue)');
+</script>`;
+  await turn(`Here:\n\n${F}html artifact Runs chart\n${bars}\n${F}\n\n${F}html artifact Broken\n<script>throw new Error('boom')</script>\n${F}\n`, 'echo:Here');
+  const chart = visuals.filter({ hasText: 'Runs chart' }).frameLocator('iframe');
+  await chart.locator('svg rect').nth(2).waitFor({ timeout: 20000 });
+  const drawn = await chart.locator('body').evaluate((b) => ({ d3: window.d3?.version, n: b.querySelectorAll('rect').length, fill: getComputedStyle(b.querySelector('rect')).fill }));
+  assert.deepEqual(drawn, { d3: drawn.d3, n: 3, fill: 'rgb(140, 166, 236)' });
+  assert.match(drawn.d3 ?? '', /^7\./, 'window.d3 is d3 7');
+  assert.equal(await visuals.filter({ hasText: 'Runs chart' }).getByRole('alert').count(), 0, 'the refused p9:charts tag is no error');
+  await visuals.filter({ hasText: 'Broken' }).getByRole('alert').filter({ hasText: 'boom' }).waitFor({ timeout: 10000 });
+  for (const end = Date.now() + 20000; await reports() < 2; await page.waitForTimeout(200)) assert.ok(Date.now() < end, 'the failure was reported');
+  const sent = (await replies()).filter((r) => r.startsWith('echo:' + FAILED)).at(-1);
+  assert.match(sent, /"Broken": .*boom/, sent);
+  await visuals.filter({ hasText: 'Runs chart' }).scrollIntoViewIfNeeded();
+  await shot('next-visual-chart-dark');
+  await page.evaluate(() => document.documentElement.classList.remove('dark'));
+  await page.waitForTimeout(500); // the theme's colour fade
+  assert.equal(await chart.locator('rect').first().evaluate((r) => getComputedStyle(r).fill), 'rgb(58, 95, 200)', 'the bars take the light blue in place');
+  await shot('next-visual-chart-light');
+  await page.waitForTimeout(3000);
+  assert.equal(await reports(), 2, 'one report, not one per draw');
+  assert.deepEqual(errors.filter((e) => e !== 'again' && e !== 'boom'), [], 'only the two broken visuals\' own errors, which their frames report');
+});

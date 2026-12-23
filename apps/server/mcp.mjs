@@ -38,13 +38,18 @@ const object = (value) => Boolean(value) && typeof value === 'object' && !Array.
 // A title or a section name: any length, as in the file (W-O); the request body's own limit bounds it.
 const words = (value) => typeof value === 'string';
 
-const INSTRUCTIONS = 'P9 Mission Control, for this chat. Call describe_mission before building the space (it also reads as p9://schema/space; the registry\'s is p9://schema/registry), '
+export const INSTRUCTIONS = 'P9 Mission Control, for this chat. Call describe_mission before building the space (it also reads as p9://schema/space; the registry\'s is p9://schema/registry), '
   + 'and dry-run a whole file with validate_registry or validate_space. Every write tool says what changed and returns the file\'s new '
   + 'hash; pass it back as hash so a file changed meanwhile is reported instead of overwritten. Writes are refused while the agent lock '
   + 'is on, and the registry and space are read-only while File protection is on. run_script, run_macro, answer_needs_you and allow_folder ask the user in this '
-  + 'chat first, except in Unrestricted mode (agent lock and File protection both off), where they run without asking; add_skill always asks. request_restart only asks the user; nothing restarts. To show the user an artifact beside the chat, put it in a fenced '
+  + 'chat first, except in Unrestricted mode (agent lock and File protection both off), where they run without asking; add_skill always asks. request_restart only asks the user; nothing restarts. To show the user a visual (a chart, a table, a diagram, a page), put it in a fenced '
   + 'block whose info string is "<type> artifact [panel|pinned|full] [title]" (type: html, svg, mermaid, jsx, markdown, or any code '
-  + 'language); it runs sandboxed with no network, React may import only react and react-dom, and the user\'s comments come back as one message.';
+  + 'language). With no placement word, the default, it draws inline at full width where the block sits in your reply; panel, pinned and full open it beside the chat. '
+  + 'Use one for numbers, comparisons, timelines and tables of more than a few rows. It runs sandboxed with no network. P9 gives it its theme: '
+  + 'use var(--p9-text), --p9-muted, --p9-line, --p9-blue (what matters), --p9-good and --p9-bad, not your own colours; tables come styled, '
+  + 'and a td with data-num aligns right. For charts in html, add <script src="p9:charts"></script> and use window.d3 (line, bar, area, heatmap); '
+  + 'plain SVG is fine for a simple one. React may import only react and react-dom. A visual that throws shows its error, '
+  + 'and the error comes back to you as one message; the user\'s comments come back as one message too.';
 
 const hashField = { type: 'string', description: 'The file\'s hash from a resource read or the last write. A file changed since is reported as hash-conflict, not overwritten.' };
 const sectionName = 'A space section: its id, or its title while only one section has it (two with the same title are named by id).';

@@ -13,15 +13,17 @@ const CAP = 640, MAX = 8000
 // the same sandboxed frame as every artifact (artifact.mjs mountVisual: P9's theme, type and table style put in). Its height
 // follows its content up to CAP; Show all lifts the cap, the full-screen button opens it in the artifact view (Esc returns).
 // Loaded on its own, only when a reply has one, so it adds nothing to the page's startup.
-export default function InlineVisual({ a, onFull }: { a: Artifact; onFull: () => void }) {
+// onError, when given, hears its error once it has one (so a visual that broke mid-turn reports when the turn ends).
+export default function InlineVisual({ a, onFull, onError }: { a: Artifact; onFull: () => void; onError?: (error: string) => void }) {
   const box = React.useRef<HTMLDivElement>(null)
   const [height, setHeight] = React.useState(0)
   const [all, setAll] = React.useState(false)
   const [error, setError] = React.useState("")
+  const [fault, setFault] = React.useState("")
   React.useEffect(() => {
     const el = box.current
     if (!el || a.closed === false) return // a block still being written: drawn once it closes (half a graph would fail)
-    setError("")
+    setError(""), setFault("")
     const page = location.protocol === "p9:" ? "p9://frame/" : "/frame/"
     let grew = { over: 0, at: 0 } // per frame: a new one starts over
     const frame = mountVisual(el, a, { page, base: new URL("/frame/", location.href).href, onHeight: (h: number) => {
@@ -33,10 +35,15 @@ export default function InlineVisual({ a, onFull }: { a: Artifact; onFull: () =>
         grew = { over, at: now }
         setHeight(Math.min(Math.ceil(h), MAX))
       },
-      onState: (kind: string, text: string) => { if (kind === "error") setError(text || "It drew nothing.") } }) // a later "rendered" keeps it
+      // a later "rendered" keeps it. Only the page's own error is the agent's to fix: P9's own lines (a link that left the
+      // frame, a runtime or the style kit that did not load) show here but are not reported.
+      onState: (kind: string, text: string, own?: boolean) => { if (kind === "error") setError(text || "It drew nothing."), setFault(own ? text || "It drew nothing." : "") } })
     frame.className = "visual-frame block size-full"
     return () => frame.remove()
   }, [a.kind, a.lang, a.src, a.closed]) // eslint-disable-line react-hooks/exhaustive-deps -- a new object per streamed chunk, the same visual
+  const report = React.useRef(onError)
+  report.current = onError
+  React.useEffect(() => { if (fault) report.current?.(fault) }, [fault, !!onError])
   const tall = height > CAP
   return (
     <figure data-slot="visual" data-no-quote className="my-3 w-full min-w-0">
