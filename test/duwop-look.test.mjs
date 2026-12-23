@@ -87,6 +87,11 @@ test('/next edge fades are invisible over an empty chat in the default and colou
       };
     });
     if (width > 400) assert.ok(areas.side, `${name}: a floating card with its side fade is on screen`);
+    // A fade that stopped painting would also match the background, so each one still has its gradient.
+    const painted = await page.evaluate(() => [['[data-slot="thread-fade-top"]'], ['[data-slot="thread-fade-bottom"]'], ['.next-fade-edge-l', '::before']]
+      .flatMap(([selector, pseudo]) => [...document.querySelectorAll(selector)].filter((el) => el.getBoundingClientRect().width).slice(0, 1)
+        .map((el) => getComputedStyle(el, pseudo).backgroundImage.startsWith('linear-gradient('))));
+    assert.deepEqual(painted, areas.side ? [true, true, true] : [true, true], `${name}: every fade paints a gradient`);
     // The most any pixel of an area differs from the first pixel of the plain background, per channel.
     const pixels = async (clip) => page.evaluate(async (src) => {
       const img = new Image();
