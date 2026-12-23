@@ -173,7 +173,7 @@ test('prompt injection: orders in a PR\'s title, body, branch or findings reach 
 
 test('a send that fails keeps the view open with the reason; closed meanwhile, a toast says it', { timeout: 90000 }, async (t) => {
   const dist = await openDist(t);
-  const p = await openPr(t, dist);
+  const p = await openPr(t, dist, { pull: { ...PULL, body: 'Cards keep their cents (#13).' } });
   for (const [name, answer, why] of [
     ['Explain this PR', { status: 409, body: { error: 'turn-stopping' } }, 'Not sent: the agent is busy. Press the button again when it is free.'],
     ['Fix findings (2)', { status: 400, body: { error: 'too-many' } }, 'Not sent (too-many).']]) {
@@ -208,6 +208,14 @@ test('a send that fails keeps the view open with the reason; closed meanwhile, a
     await p.page.keyboard.press('Escape');
     await gone(p.dialog);
   }
+  // Its own #13 pressed in the view meanwhile opens nothing new: taken, the view still closes.
+  await p.page.evaluate(() => { window.answer = new Promise(r => { window.release = r; }); });
+  await p.show();
+  await p.button('Explain this PR').click();
+  await p.button('Sending…').waitFor();
+  await p.dialog.locator('[data-github-reference="13"]').click();
+  await p.page.evaluate(() => window.release({ status: 202, body: {} }));
+  await gone(p.dialog);
   assert.deepEqual(p.errors, []);
 });
 

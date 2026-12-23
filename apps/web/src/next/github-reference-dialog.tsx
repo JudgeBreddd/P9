@@ -286,9 +286,15 @@ function GithubReferenceDialog({ number, read, merge, work, say, ask, pane, clos
   const item = answer?.status === 200 ? answer.body as ReferenceResult : null
   const error = answer?.body?.error
   const toFix = React.useMemo(() => item?.kind === "pull" && item.state === "OPEN" ? openFindings(item.comments) : [], [item]) // null: there are some, unreadable
+  // Taken: the view closes. A refusal is said in it, or in a toast when it was closed while the send was on its way.
+  const up = React.useRef(true)
+  React.useEffect(() => { up.current = true; return () => { up.current = false } }, [])
   const send = (what: "explain" | "fix", text: string) => {
     setSaying(what); setSayError("")
-    void say(text).catch(() => "P9 did not answer.").then((why) => { setSaying(""); setSayError(why ?? "") })
+    void say(text).catch(() => "P9 did not answer.").then((why) => {
+      if (up.current) { setSaying(""); setSayError(why ?? ""); if (!why) close() }
+      else if (why) toast.add({ title: `Pull request #${number}: the message was not sent`, description: why, type: "error" })
+    })
   }
   const loadDiff = async () => {
     setLoadingDiff(true)
@@ -445,8 +451,7 @@ export const call = async (action: string, body: { id: string; [k: string]: unkn
 export default function GithubReferences({ chat, project, store, say, ask, pane, openLink, Markdown, first, took }: { chat: string; project?: string | null; store: unknown; say: (text: string) => Promise<string | null>; ask: (n: number) => void; pane?: boolean; openLink: (url: string) => void; Markdown: MarkdownView; first?: number; took?: () => void }) {
   const [number, setNumber] = React.useState<number | null>(first ?? null)
   const [fromList, setFromList] = React.useState(false)
-  const opening = React.useRef(0) // raised by each open and close, so a send knows whether its own view is still up
-  const show = (n: number | null, listed = false) => { opening.current++; setNumber(n); setFromList(listed) }
+  const show = (n: number | null, listed = false) => { setNumber(n); setFromList(listed) }
   React.useEffect(() => {
     if (first) took?.() // a sidebar row's PR number, opened as this chat's view mounts
     const click = (event: MouseEvent) => {
@@ -456,7 +461,7 @@ export default function GithubReferences({ chat, project, store, say, ask, pane,
     const asked = (event: Event) => show((event as CustomEvent<number>).detail)
     document.addEventListener("click", click)
     if (!pane) window.addEventListener("p9-github", asked)
-    return () => { document.removeEventListener("click", click); window.removeEventListener("p9-github", asked); opening.current++ }
+    return () => { document.removeEventListener("click", click); window.removeEventListener("p9-github", asked) }
   }, [])
   if (number === 0) return <PullList read={() => call("githubPulls", { id: chat })} pick={(n) => show(n, true)} close={() => show(null)} />
   return number ? <GithubReferenceDialog key={number} number={number} close={() => show(null)} back={fromList ? () => show(0) : undefined}
@@ -474,13 +479,7 @@ export default function GithubReferences({ chat, project, store, say, ask, pane,
       if (!made) return `The folder ${r.body.folder} is ready, but the chat did not start.`
       show(null); return null
     }}
-    // A refusal is said in the view; in a toast when the view was closed while the send was on its way.
-    say={async (text) => {
-      const mine = opening.current, why = await say(text), up = opening.current === mine
-      if (!why && up) show(null)
-      if (why && !up) toast.add({ title: `Pull request #${number}: the message was not sent`, description: why, type: "error" })
-      return why
-    }}
+    say={say}
     ask={() => { show(null); ask(number) }} pane={pane}
     openLink={openLink} Markdown={Markdown} /> : null
 }
