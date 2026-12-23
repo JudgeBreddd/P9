@@ -137,6 +137,12 @@ test('/next Files editor: colours each language while typing, indents by the fil
       await settled();
       await shot('desktop-editor-py-' + skin);
     }
+    if (name === 'big.py') {
+      // The classes are drawn in the shared code colours (styles/code-colours.css), each its own and none the plain text's.
+      const drawn = await ed.locator('.cm-content').evaluate((el) => [el, ...['keyword', 'string', 'const'].map((c) => el.querySelector('.cc-' + c))].map((e) => e && getComputedStyle(e).color));
+      assert.equal(new Set(drawn).size, 4, 'plain text, a keyword, a string and a number have four colours: ' + drawn);
+      assert.ok(!drawn.includes(null), 'big.py shows a keyword, a string and a number');
+    }
     await close();
   }
   await link('tabs.ts').click();
