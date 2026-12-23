@@ -191,7 +191,9 @@ test('desktop peer-chat proxy and phone silent pass redemption work across two r
 
     // A stale saved address gets no pass: only the address A has for B does, and the next sync moves B back to it.
     const realB = catalog.get(idB).address;
-    addLinkedPeers(catalog, [{ machineId: idB, origin: 'http://stale.p9.localhost:9', name: 'Beta Laptop' }]);
+    const saved = new Map();
+    const storage = { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, v) };
+    addLinkedPeers(catalog, [{ machineId: idB, origin: 'http://stale.p9.localhost:9', name: 'Beta Laptop' }], { storage });
     assert.equal(catalog.get(idB).address, 'http://stale.p9.localhost:9');
     passPosts.length = 0;
     assert.notEqual((await catalog.transportOf(idB)('machine', {})).status, 200);
@@ -205,10 +207,11 @@ test('desktop peer-chat proxy and phone silent pass redemption work across two r
     await a.desk('/machines/links/sync', 'POST');
     assert.equal((await peerTransport('machine', {})).status, 401);
 
-    // A link that ended drops its machine from the list at the next look; a machine added by hand stays.
+    // A link that ended drops its machine from the list at the next look, even one taken after a restart (the last
+    // look is kept in storage); a machine added by hand stays.
     const handId = randomUUID();
     assert.ok(catalog.addMachine({ id: handId, address: 'http://hand.p9.localhost:9', name: 'Hand Added' })?.ok);
-    addLinkedPeers(catalog, [], [idB]);
+    addLinkedPeers(catalog, [], { storage });
     assert.equal(catalog.get(idB), null);
     assert.ok(catalog.get(handId));
   } finally {

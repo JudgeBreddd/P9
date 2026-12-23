@@ -47,7 +47,6 @@ export function YourMachines() {
 
   const catRef = React.useRef<MachineCatalog | null>(null)
   catRef.current = cat
-  const lastLinkIds = React.useRef<string[]>([])
   const loadLinks = React.useCallback(() => {
     const chat = p9()?.chat
     if (!chat) return
@@ -56,8 +55,7 @@ export function YourMachines() {
       const next: LinkRecord[] = Array.isArray(r.body.links) ? r.body.links : []
       setLinks(next)
       // A link approved here, or one whose address changed, shows up without a restart; one ended on either side goes.
-      addLinkedPeers(catRef.current, next, lastLinkIds.current)
-      lastLinkIds.current = next.map((l) => l.machineId)
+      addLinkedPeers(catRef.current, next)
       setRequests(Array.isArray(r.body.requests) ? r.body.requests : [])
     }).catch(() => {})
   }, [])

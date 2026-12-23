@@ -63,14 +63,23 @@ export async function syncLinkedPeers(catalog, primaryChat, { isDesktop = false 
   return addLinkedPeers(catalog, isDesktop ? res.body.links : res.body.peers);
 }
 
+const LINKED_KEY = 'p9-linked-machine-ids';
+
 // Adds linked machines the catalog lacks, and moves one whose address changed to the address the daemon has.
-/** @param {any} catalog @param {any} raw */
-// previous: the machine ids linked at the last look. One of them missing now was unlinked (here or on the other
-// machine), so its entry goes; a machine added by hand was never in that list and stays.
-export function addLinkedPeers(catalog, raw, previous = []) {
+/** @param {any} catalog @param {any} raw @param {{ storage?: any }} [opts] */
+// The machine ids linked at the last look are kept in storage, so a link ended while this page was closed or the
+// machine was off is still seen: one of them missing now was unlinked (here or on the other machine), so its entry
+// goes. A machine added by hand was never in that list and stays; its id alone can't tell, it becomes the daemon's.
+export function addLinkedPeers(catalog, raw, opts = {}) {
   if (!catalog || !Array.isArray(raw)) return [];
-  const now = new Set(raw.map((peer) => peer?.machineId));
-  for (const id of previous) if (!now.has(id) && catalog.get(id)) catalog.removeMachine(id);
+  const now = new Set(raw.map((peer) => peer?.machineId).filter((id) => typeof id === 'string'));
+  let storage = null, previous = [];
+  try {
+    storage = 'storage' in opts ? opts.storage : globalThis.localStorage;
+    previous = JSON.parse(storage?.getItem(LINKED_KEY) || '[]');
+  } catch {}
+  for (const id of Array.isArray(previous) ? previous : []) if (!now.has(id) && catalog.get(id)) catalog.removeMachine(id);
+  try { storage?.setItem(LINKED_KEY, JSON.stringify([...now])); } catch {}
   const added = [];
   for (const peer of raw) {
     if (!peer || typeof peer.machineId !== 'string' || typeof peer.origin !== 'string') continue;
