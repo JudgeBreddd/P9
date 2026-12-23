@@ -21,7 +21,7 @@ async function open(t, { width = 1440, height = 900, touch = false, dark = true 
   const names = [...Object.keys(DISK), 'big.py:200', 'locked.py'];
   const history = [ev(1, A, 'user', { text: 'Which files?' }), chunk(2, A, 'See ' + names.map((n) => '`' + n + '`').join(', ') + '.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
   await page.addInitScript(({ list, history, disk, P }) => {
-    window.saves = [];
+    window.saves = []; window.runs = []; window.term = [];
     const found = (p) => p === 'locked.py' ? { type: 'text', rel: p, project: true } : { type: 'text', rel: p.split(':')[0], ...(p.includes(':') && { line: Number(p.split(':')[1]) }) };
     window.p9 = {
       chat: async (action, body) => {
@@ -37,9 +37,19 @@ async function open(t, { width = 1440, height = 900, touch = false, dark = true 
         if (action === 'list') return { status: 200, body: { entries: Object.keys(disk).map((name) => ({ name })) } };
         if (action === 'projectList') return { status: 200, body: { entries: [{ name: 'notes.py' }] } };
         if (action === 'projectRead') return { status: 200, body: { content: 'x = 1\n', hash: 'p' } };
-        if (action === 'save') { window.saves.push(body); return { status: 200, body: { hash: 'h2' } }; }
+        if (action === 'save') { window.saves.push(body); return window.saveAnswer ?? { status: 200, body: { hash: 'h2' } }; }
+        if (action === 'fileRun') { window.runs.push(body); return window.runAnswer ?? { status: 201, body: { terminal: 't' + window.runs.length } }; }
+        if (action === 'scratch') return window.scratchAnswer;
+        if (action === 'fileRename') { disk[body.to] = disk[body.path]; delete disk[body.path]; return { status: 200, body: { kind: 'moved' } }; }
+        if (action === 'fileMake') { disk[body.path] = ''; return { status: 201, body: { kind: 'created' } }; }
         return new Promise(() => {});
       },
+      // The desktop's terminal relay: a run's terminal opens and says which one it is. list: a plain shell, and big.py's run from before.
+      terminal: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { terminals: [{ id: 'old', state: 'stopped', file: 'small.py' }, { id: 'mine', state: 'running' }, { id: 'live', state: 'running', file: 'big.py' }] } };
+        window.term.push(action + ' ' + body?.id); return { status: 200, body: { result: 'stopped' } }; },
+      terminalOpen: async (id) => { const s = 's' + id; window.term.push('open ' + id); setTimeout(() => { window.relay(s, { open: true }); window.relay(s, { text: '{"lease":"0123456789abcdef"}' }); window.relay(s, { bytes: new TextEncoder().encode('output of ' + id + '\r\n').buffer }); }, 50); return s; },
+      terminalSend: () => {}, terminalClose: () => {}, onTerminal: (cb) => { window.relay = cb; },
     };
   }, { list: LIST.map((c) => c.id === A ? { ...c, project: P } : c), history, disk: DISK, P });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
@@ -374,6 +384,132 @@ test('/next Files editor: Ask the agent puts the selected lines in the message b
   await side.waitFor();
   await page.keyboard.press('Control+b');
   await side.waitFor({ state: 'hidden', timeout: 5000 });
+  assert.deepEqual(errors, []);
+});
+
+test('/next Files editor: Run saves first, runs nothing after a save that failed, and shows the run below the code with Run again and Stop', { timeout: 60000 }, async (t) => {
+  const { page, link, ed, text, errors, settled, shot, close } = await open(t);
+  const foot = ed.locator('[data-slot="file-foot"]'), pane = ed.locator('[data-slot="file-run"]'), run = foot.getByRole('button', { name: 'Run', exact: true });
+  const says = (words) => page.locator('[data-slot="toast"]').getByText(words).first().waitFor({ timeout: 5000 });
+  const shows = (words) => page.waitForFunction((w) => document.querySelector('[data-slot="file-run"] .xterm-rows')?.textContent.includes(w), words, { timeout: 15000 });
+  const runs = () => page.evaluate(() => window.runs), answer = (key, value) => page.evaluate(([k, v]) => { window[k] = v; }, [key, value]);
+  // Only a Python, TypeScript or JavaScript file that can be saved has it.
+  for (const name of ['note.md', 'run.sh', 'locked.py']) { await link(name).click(); await text.waitFor(); assert.equal(await run.count(), 0, name); await close(); }
+  // A run the page does not know (it was read again since) is found by its file; an ended one is not.
+  await link('big.py').click();
+  await shows('output of live');
+  await pane.getByRole('button', { name: 'Stop', exact: true }).waitFor();
+  await settled();
+  assert.equal(await pane.evaluate((e) => e.contains(document.activeElement)), false, 'keys do not go to a program the file was opened over');
+  await close();
+  await link('small.py').click();
+  await ed.locator('.cc-keyword').first().waitFor();
+  await text.press('ControlOrMeta+End');
+  await page.keyboard.type('x = 1');
+  await answer('saveAnswer', { status: 409, body: { diskContent: 'theirs', diskHash: 'd' } });
+  await run.click();
+  await ed.locator('[data-slot="file-conflict"]').waitFor();
+  await answer('saveAnswer', { status: 500, body: { error: 'EACCES' } });
+  await run.click();
+  await says(/no permission to write it/);
+  assert.equal((await page.evaluate(() => window.saves)).length, 2);
+  assert.deepEqual(await runs(), [], 'a save that failed or conflicted runs nothing');
+  await answer('saveAnswer', null);
+  await run.click();
+  await shows('output of t1');
+  await page.waitForFunction(() => document.activeElement?.closest('[data-slot="file-run"]'), null, { timeout: 5000 })
+    .catch(async () => assert.fail('the run has not the cursor: ' + await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 300))));
+  assert.deepEqual(await runs(), [{ path: 'small.py', hash: 'h2' }], 'the saved text runs, by its hash');
+  await settled();
+  await shot('desktop-editor-run');
+  // F6 leaves the terminal, which keeps Tab and Escape, for its X; hidden, it goes on and comes back.
+  await pane.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.press('F6');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Hide the terminal');
+  await page.keyboard.press('Enter');
+  await pane.waitFor({ state: 'detached' });
+  await foot.getByRole('button', { name: 'Show run' }).click();
+  await shows('output of t1');
+  await pane.getByRole('button', { name: 'Run again' }).click();
+  await shows('output of t2');
+  // Closing the file leaves it running, and opening the file shows it.
+  await foot.getByText('saved', { exact: true }).click();
+  await ed.getByRole('button', { name: 'Close', exact: true }).click();
+  await ed.waitFor({ state: 'detached' });
+  await link('small.py').click();
+  await shows('output of t2');
+  await pane.getByRole('button', { name: 'Stop', exact: true }).click();
+  await pane.locator('[data-slot="dev-terminal-state"]').getByText('Stopped', { exact: true }).waitFor();
+  assert.deepEqual((await page.evaluate(() => window.term)).filter((x) => x.startsWith('stop')), ['stop t2']);
+  // Refused by the daemon, in words.
+  await answer('runAnswer', { status: 503, body: { error: 'tmux-not-found' } });
+  await pane.getByRole('button', { name: 'Run again' }).click();
+  await says(/Could not run small\.py: terminals need tmux/);
+  await answer('runAnswer', { status: 409, body: { error: 'file-changed' } });
+  await pane.getByRole('button', { name: 'Run again' }).click();
+  await says(/small\.py changed on disk since you opened it\. It is read again/);
+  // Typed while Run was starting: that text stays, and the words say so.
+  await page.evaluate(() => { window.runAnswer = new Promise((go) => { window.answerRun = go; }); });
+  const asked = (await runs()).length;
+  await pane.getByRole('button', { name: 'Run again' }).click();
+  await page.waitForFunction((n) => window.runs.length > n, asked);
+  await text.press('ControlOrMeta+End');
+  await page.keyboard.type('y = 2');
+  await page.evaluate(() => window.answerRun({ status: 409, body: { error: 'file-changed' } }));
+  await says(/small\.py changed on disk since you opened it\. What you typed is kept/);
+  assert.match(await text.innerText(), /y = 2/);
+  // Terminal opens on the shell that was in use, not on the newer run.
+  await ed.getByRole('button', { name: 'Close', exact: true }).click();
+  await ed.waitFor({ state: 'detached' });
+  await page.keyboard.press('Control+Backquote');
+  await page.waitForFunction(() => window.term.includes('open mine'), null, { timeout: 15000 });
+  assert.deepEqual(errors, []);
+});
+
+test('/next Files: a renamed file takes its run with it, and a new file under the old name has none', { timeout: 60000 }, async (t) => {
+  const { page, ed, errors, close } = await open(t);
+  await filesPane(page);
+  const files = page.locator('[data-slot="files-panel"]'), file = (p) => files.locator(`[data-file="${p}"]`), ask = page.locator('[data-slot="file-name-ask"]');
+  const pane = ed.locator('[data-slot="file-run"]'), run = ed.getByRole('button', { name: 'Run', exact: true });
+  const shows = () => page.waitForFunction(() => document.querySelector('[data-slot="file-run"] .xterm-rows')?.textContent.includes('output of t1'), null, { timeout: 15000 });
+  if (!await file('small.py').isVisible()) await files.getByRole('button', { name: 'Workspace' }).click();
+  await file('small.py').click();
+  await run.click();
+  await shows();
+  await ed.getByRole('button', { name: 'Close', exact: true }).click();
+  await ed.waitFor({ state: 'detached' });
+  await file('small.py').hover();
+  await files.getByRole('button', { name: 'More for small.py' }).click();
+  await page.getByRole('menuitem', { name: 'Rename…' }).click();
+  await ask.getByRole('textbox').fill('moved.py');
+  await ask.getByRole('button', { name: 'Rename' }).click();
+  await file('moved.py').waitFor();
+  await files.getByRole('button', { name: 'New file' }).click();
+  await ask.getByRole('textbox').fill('small.py');
+  await ask.getByRole('button', { name: 'Create' }).click();
+  await file('small.py').click();
+  await run.waitFor();
+  assert.equal(await pane.count(), 0, 'the new file shows no run');
+  await close();
+  await file('moved.py').click();
+  await shows();
+  assert.deepEqual(errors, []);
+});
+
+test('/next Files: a scratch folder that cannot be read says why, and its box stays shut', { timeout: 60000 }, async (t) => {
+  const { page, errors } = await open(t);
+  await filesPane(page);
+  const files = page.locator('[data-slot="files-panel"]'), pick = async () => { await files.getByRole('button', { name: 'New scratch file' }).click(); await page.getByRole('menuitem', { name: 'Scratch folder…' }).click(); };
+  if (!await files.getByText('small.py').isVisible()) await files.getByRole('button', { name: 'Workspace' }).click();
+  await page.evaluate(() => { window.scratchAnswer = { status: 503, body: { error: 'daemon-unavailable' } }; });
+  await pick();
+  await page.locator('[data-slot="toast"]').getByText(/The scratch folder could not be read: daemon-unavailable/).first().waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('[data-slot="file-name-ask"]').count(), 0);
+  await page.evaluate(() => { window.scratchAnswer = { status: 200, body: { folder: 'tries' } }; });
+  await pick();
+  const folder = page.locator('[data-slot="file-name-ask"]').getByRole('textbox', { name: 'Folder' });
+  await folder.waitFor();
+  assert.equal(await folder.inputValue(), 'tries');
   assert.deepEqual(errors, []);
 });
 
