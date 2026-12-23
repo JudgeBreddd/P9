@@ -152,10 +152,18 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
     return db.prepare('SELECT machine_id AS machineId, name, origin, state, created, updated FROM machine_links WHERE machine_id = ?').get(machineId);
   }
 
+  // Ends a link on this side and its desktop sessions here at once.
+  function dropLink(machineId) {
+    db.prepare("UPDATE machine_links SET state = 'unlinked', outbound_token = NULL, inbound_hash = NULL, updated = ? WHERE machine_id = ?").run(now(), machineId);
+    auth?.revokeLink(machineId);
+  }
+
   async function syncPeer(row) {
     if (!row?.origin || !row?.outbound_token) return { ok: false, status: 400 };
     const devices = auth ? auth.exportDevices() : [];
     const res = await peerPost(row.origin, '/machines/sync', { devices }, row.outbound_token);
+    // The peer no longer knows our token: it unlinked us while this machine was off or unreachable.
+    if (res.status === 401) { dropLink(row.machine_id); return { ok: false, status: 401 }; }
     if (res.status !== 200) return { ok: false, status: res.status };
     const applied = auth && Array.isArray(res.body?.devices) ? auth.mergeDevices(res.body.devices, res.body.name || row.name) : 0;
     if (typeof res.body?.name === 'string' && NAME.test(res.body.name) && res.body.name !== row.name) {
@@ -275,8 +283,7 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
 
     // Authenticated daemon-to-daemon: peer unlinked us, so drop link and revoke its desktop sessions immediately.
     receiveUnlink(peer) {
-      db.prepare("UPDATE machine_links SET state = 'unlinked', outbound_token = NULL, inbound_hash = NULL, updated = ? WHERE machine_id = ?").run(now(), peer.machine_id);
-      auth?.revokeLink(peer.machine_id);
+      dropLink(peer.machine_id);
       return { status: 200, ok: true };
     },
 
@@ -341,6 +348,8 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
         return { status: 502, error: 'invalid-peer-response' };
       }
       outboundPending.delete(String(requestId));
+      // An answer naming a machine that is already linked must not replace that link's address and token.
+      if (isLinkActive(res.body.machineId)) return { status: 409, error: 'already-linked' };
       const link = upsertLink({
         machineId: res.body.machineId,
         name: typeof res.body.name === 'string' && NAME.test(res.body.name) ? res.body.name : pending.peerName,
@@ -372,8 +381,7 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
     async removeLink(machineId) {
       const row = db.prepare("SELECT * FROM machine_links WHERE machine_id = ? AND state = 'active'").get(String(machineId));
       if (!row) return { status: 404, error: 'unknown-link' };
-      db.prepare("UPDATE machine_links SET state = 'unlinked', outbound_token = NULL, inbound_hash = NULL, updated = ? WHERE machine_id = ?").run(now(), row.machine_id);
-      auth?.revokeLink(row.machine_id);
+      dropLink(row.machine_id);
       let peerNotified = true;
       if (row.origin && row.outbound_token) {
         const res = await peerPost(row.origin, '/machines/unlink', {}, row.outbound_token);

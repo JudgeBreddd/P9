@@ -522,3 +522,36 @@ test('waiting for approval never trips the rate limit, a refusal ends the wait, 
   links.refuseRequest(c.requestId);
   assert.equal(links.completeRequest(c.requestId, { claimSecret: secret }).status, 404);
 });
+
+test('a peer that no longer knows the link ends it here, and a finished link cannot take over another live link', async () => {
+  const db = new DatabaseSync(':memory:');
+  const self = { id: randomUUID(), name: 'Home Server' };
+  const laptop = randomUUID();
+  let answer = () => ({ status: 500, body: {} });
+  const fetch = async (url, init) => {
+    const r = answer(new URL(url), JSON.parse(init.body));
+    return new Response(JSON.stringify(r.body), { status: r.status });
+  };
+  const links = createMachineLinks({ db, machine: { read: () => self }, remote: null, fetch });
+  const link = async (origin, reportedId) => {
+    const requestId = randomUUID();
+    answer = (u) => (u.pathname === '/machines/link'
+      ? { status: 201, body: { requestId, code: '123456', name: 'Laptop' } }
+      : { status: 200, body: { machineId: reportedId, name: 'Laptop', tokenForPeer: 't'.repeat(43) } });
+    assert.equal((await links.startRequest(origin)).status, 201);
+    return links.finishRequest(requestId);
+  };
+  const active = () => links.list().links.filter((l) => l.state === 'active');
+
+  assert.equal((await link('https://laptop.tail1.ts.net', laptop)).status, 200);
+  // A second machine whose answer names the laptop's id cannot replace the laptop's address and token.
+  const other = await link('https://other.tail1.ts.net', laptop);
+  assert.equal(other.status, 409);
+  assert.equal(other.error, 'already-linked');
+  assert.deepEqual(active().map((l) => [l.machineId, l.origin]), [[laptop, 'https://laptop.tail1.ts.net']]);
+
+  // The laptop unlinked while this machine was off: its next sync answers 401, and the link ends here too.
+  answer = () => ({ status: 401, body: { error: 'unauthorized' } });
+  await links.broadcastSync();
+  assert.deepEqual(active(), []);
+});
