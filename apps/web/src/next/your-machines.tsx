@@ -11,6 +11,7 @@ import { Row } from "./settings"
 import { MachineIcon } from "./machine-icon"
 import { subscribeCatalog, normalizeAddress, expandAddress, bareName, type MachineEntry, type MachineCatalog } from "./machines.mjs"
 import { addLinkedPeers } from "./peer-auth.mjs"
+import { PrivateAddress } from "./private-address"
 
 type LinkRecord = { machineId: string; name: string; origin: string | null; state: string; created: number }
 type LinkRequest = { id: string; machineId: string; name: string; origin: string | null; code: string; state: string; expires: number }
@@ -21,7 +22,7 @@ const GUIDE = "https://github.com/JudgeBreddd/P9/blob/main/docs/guide.md#your-ma
 const HELP = "How to link a machine"
 const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 
-export function YourMachines() {
+export function YourMachines({ turned }: { turned?: () => void } = {}) {
   const [cat, setCat] = React.useState<MachineCatalog | null>(null)
   const [list, setList] = React.useState<MachineEntry[]>([])
   const [busy, setBusy] = React.useState<Record<string, boolean>>({})
@@ -171,7 +172,7 @@ export function YourMachines() {
         "rate-limited": `${clean} has had too many link requests. Try again in 5 minutes.`,
         "invalid-origin": "Enter the other machine's https address (for example https://machine.tailnet.ts.net).",
       }
-      setNote(refused[r?.body?.error] ?? `Could not reach ${clean} (${r?.body?.error || "no answer"}). Make sure P9 remote access is on there.`)
+      setNote(refused[r?.body?.error] ?? `Could not reach ${clean} (${r?.body?.error || "no answer"}). Make sure Private https address is on there.`)
     }
   }
 
@@ -202,6 +203,7 @@ export function YourMachines() {
           <TooltipContent>{HELP}</TooltipContent>
         </Tooltip>
       </div>
+      {isDesktop && <PrivateAddress turned={turned} />}
       {list.map((m) => {
         const statusText = m.status === "connected" ? (m.version ? `Connected · v${m.version}` : "Connected")
           : m.status === "outdated" ? (m.error || "too old: update first, then connect")

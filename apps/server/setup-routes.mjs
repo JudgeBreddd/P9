@@ -122,7 +122,7 @@ export function setupRoutes(outer) {
   // ponytail: read-change-write with no lock; the one caller saves one row at a time.
   outer.api.get('/setup/settings', async (c) => {
     const disk = await outer.settingsOnDisk();
-    // remoteOrigin: this daemon's own phone address (--remote-origin), for "Continue on phone"; absent with remote logins off.
+    // remoteOrigin: this daemon's own phone address (address.mjs, or --remote-origin), for "Continue on phone"; absent with remote logins off.
     return c.json({ settings: disk.parsed ?? null, error: disk.error ?? null, ...(outer.remote && !c.get('device') ? { remoteOrigin: outer.remote.origin } : {}) });
   });
   outer.api.post('/setup/settings', async (c) => {

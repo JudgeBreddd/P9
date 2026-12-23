@@ -273,10 +273,23 @@ belong to their later gates. Static build files are trusted installed applicatio
 
 ## Phase 10 remote access
 
-The remote listener exists only when the daemon starts with `--remote-port` and
-`--remote-origin` (https, or `http://localhost` / `*.localhost` for tests). It binds
-127.0.0.1 only; `tailscale serve` is the one thing that puts it on the tailnet over HTTPS.
-Without both flags the only TCP listener is the MCP one on 127.0.0.1 (see the top of this file and P9 MCP server above): it serves only `POST /mcp` with a chat's token, and if its bind fails there is none and chats use the relay.
+The remote listener exists only when you turn on **Private https address** in Settings, or when the
+daemon starts with `--remote-port` and `--remote-origin` (https, or `http://localhost` / `*.localhost`
+for tests). It binds 127.0.0.1 only; `tailscale serve` is the one thing that puts it on the tailnet over HTTPS.
+The switch is a route on the owner-only desktop socket: a phone, a linked machine and the P9 tools an
+agent gets have no such route. It opens and closes the listener in the running daemon, and the choice is
+kept for the next start.
+
+- **What P9 runs.** Turning it on reads `tailscale status` and `tailscale serve status`, then runs
+  `tailscale serve --bg --https=<port> http://127.0.0.1:<port>`: fixed arguments, no shell, a time cap, never sudo. An
+  https port that already serves something, or that a program on this machine answers on, is left alone and another is used.
+- **Never the public internet.** P9 never picks a port that `tailscale funnel` has opened. Opening P9's own port
+  with funnel by hand later is your choice, and it puts the login page on the internet.
+- **Turning it off** closes the listener first and ends every connection on it, then takes out the one entry P9 added, and
+  only if it still leads to P9's port. Device approvals stay, as over a restart. An address set up by hand, with the
+  flags or with your own `tailscale serve`, is used and never changed.
+
+With it off, the only TCP listener is the MCP one on 127.0.0.1 (see the top of this file and P9 MCP server above): it serves only `POST /mcp` with a chat's token, and if its bind fails there is none and chats use the relay.
 
 Identity on that port is a per-device passkey (WebAuthn, user verification required,
 RP ID = the origin's host). Tailscale identity headers and `X-Forwarded-For` are never

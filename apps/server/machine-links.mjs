@@ -21,7 +21,7 @@ function equal(a, b) {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-export function createMachineLinks({ db, machine, remote, auth = null, now = Date.now, fetch: customFetch = null }) {
+export function createMachineLinks({ db, machine, remote = null, auth = null, now = Date.now, fetch: customFetch = null }) {
   // Plain-http peers (http://*.localhost) only when this daemon itself serves http, which only a test daemon does, so a
   // real daemon never sends a link token or the device list to a local port.
   const peerOriginOf = (input) => {
@@ -186,6 +186,8 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
   }
 
   return {
+    // The phone listener opened (or closed) while this daemon runs: its address and device logins from here on.
+    bind(next) { remote = next.remote; auth = next.auth; },
     activeOrigins,
     isLinkActive,
     authenticatePeer,

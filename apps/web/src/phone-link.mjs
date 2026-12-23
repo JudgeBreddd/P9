@@ -2,7 +2,7 @@ import qrcode from 'qrcode-generator';
 import { esc } from './helpers.mjs';
 
 // PH1: "Continue on phone". The link opens the phone's /next on this chat (live-store.mjs reads #chat=<id>); the QR is drawn here
-// from the link, so nothing leaves the window (no QR service). `origin` is this daemon's own --remote-origin
+// from the link, so nothing leaves the window (no QR service). `origin` is this daemon's own private https address
 // (GET /setup/settings remoteOrigin), so the link names the machine the chat lives on.
 export const phoneLink = (origin, chat) => `${origin}/next/#chat=${chat}`;
 
@@ -19,4 +19,4 @@ export const phoneDialogBody = (origin, chat) => origin
     <p><input data-slot="input" readonly data-phone-link aria-label="Phone link" value="${esc(phoneLink(origin, chat))}"></p>
     <p class="muted sm">Scan it, or copy the link to your phone. The phone signs in as usual, then opens this chat.</p>`
   : `<p>Remote logins are off on this computer. They are the phone's way in to P9 over Tailscale (for Continue on phone and the phone view).</p>
-    <p class="muted sm">To turn them on, follow "Turn on phone access" in P9's guide: add <code>--remote-port 8743 --remote-origin https://&lt;machine&gt;.&lt;tailnet&gt;.ts.net</code> to the P9 service, restart it, then run <code>tailscale serve --bg 8743</code>.</p>`;
+    <p class="muted sm">To turn them on, open Settings, then Remote Connect, and turn on Private https address.</p>`;

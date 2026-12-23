@@ -8,7 +8,7 @@ import os from 'node:os';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createListener } from './server.mjs';
-import { tailnetRpId } from '../../packages/protocol/machine.mjs';
+import { remoteOptions } from './address.mjs';
 import { openLedger } from './ledger.mjs';
 import { findCgroup, startTelemetry } from './telemetry.mjs';
 import events from './events.cjs';
@@ -175,16 +175,11 @@ if (terminalPlatform !== undefined && (!process.env.P9_TEST_HOME || !['darwin', 
 // The update's stand-ins (another checkout, a loopback archive or release list, a short turn limit) are test flags too: refused the same way.
 const updateFlag = ['update-root', 'update-archive', 'update-releases', 'update-turn-ms'].find((name) => values[name] !== undefined);
 if (updateFlag && !process.env.P9_TEST_HOME) throw new Error('invalid-test-flag --' + updateFlag);
-// Remote logins (phase 10) are off unless both flags are given: the port binds 127.0.0.1 only, for tailscale serve to
-// proxy, and the origin pins the passkey RP ID and the Host header (https, or http://localhost for tests).
+// Remote logins (phase 10) by hand: both flags. The port binds 127.0.0.1 only, for tailscale serve to proxy. Without them the
+// address is Settings' Private https address (address.mjs), off until turned on there.
 let remote;
 if (values['remote-port'] !== undefined || values['remote-origin'] !== undefined) {
-  const port = Number(values['remote-port']), origin = new URL(values['remote-origin'] ?? 'invalid:');
-  if (!Number.isInteger(port) || port < 1024 || port > 65535 || origin.origin !== values['remote-origin']
-      || !(origin.protocol === 'https:' || (origin.protocol === 'http:' && (origin.hostname === 'localhost' || origin.hostname.endsWith('.localhost'))))) throw new Error('invalid-remote-options');
-  const rpID = tailnetRpId(origin.hostname);
-  const legacyRpID = rpID !== origin.hostname ? origin.hostname : null;
-  remote = { port, origin: origin.origin, rpID, legacyRpID, host: origin.host };
+  remote = remoteOptions(values['remote-port'], values['remote-origin']);
 }
 // Anymouse's GitHub token (Builder's install only, from secrets.sh): read once, then gone from the environment children see.
 const githubToken = process.env.P9_GITHUB_TOKEN || undefined;
@@ -226,6 +221,8 @@ try {
       server.remote.listen(remote.port, '127.0.0.1', resolve);
     });
   }
+  // The address turned on in Settings before the restart. Not awaited: one that cannot open never holds the daemon's start.
+  server.phoneAddress.reopen().catch(() => false).then((ok) => { if (!ok) reportFailure('phone-address', `P9 could not reopen this machine's private https address, so the phone and linked machines cannot reach it. Settings > Remote Connect > Private https address turns it on again.`, 'warn'); });
   // O316: the MCP listener for agents that take HTTP. A free port on 127.0.0.1; if it cannot bind, chats keep the relay.
   try {
     // The last start's port first: an agent an update kept running (holders.mjs) still calls the URL it was given. Kept
@@ -271,7 +268,7 @@ function stop(signal) {
   const gone = unlink(path.join(values.state, 'desktop.json')); gone.catch(() => {});
   // A stuck request or filesystem must not keep systemctl stop waiting indefinitely.
   setTimeout(() => { server.closeAllConnections(); process.exit(1); }, 10000).unref();
-  if (server.remote) { server.remote.close(); server.remote.closeAllConnections(); }
+  server.closeRemote();
   if (server.mcp.listening) server.mcp.close(); // its connections end with the others below, inside the guarded cleanup
   server.closeTerminals();
   // W2: the Claude usage poll's SDK process (claude) would outlive the daemon; Codex's app server ends with its stdin.
@@ -306,7 +303,7 @@ process.on('uncaughtException', (error) => {
   process.exit(1);
 });
 process.on('unhandledRejection', (reason) => console.error('P9_UNHANDLED_REJECTION ' + String(reason?.stack ?? reason).slice(0, 1000)));
-if (idleSeconds) watchIdle({ seconds: idleSeconds, servers: [server, server.remote].filter(Boolean), turns: () => server.chat.turning() > 0, stop });
+if (idleSeconds) watchIdle({ seconds: idleSeconds, servers: () => [server, server.remote].filter(Boolean), turns: () => server.chat.turning() > 0, stop });
 // On Windows the task's host waits on the daemon and writes gone; ending the task (restart, update, logoff) ends both.
 events.open(blackBox, { proc: 'daemon', version: pkg.version, hosted: windows });
 // The chats' scopes sit in p9.slice under the user manager. A daemon started outside it (an ssh or tty login, a CI runner)

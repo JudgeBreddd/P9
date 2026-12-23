@@ -332,12 +332,12 @@ The files panel's **Send files to remote** copies your workspace's files to the 
 
 Link two P9 machines and each one's chats and Asks show in the other's window. Link only machines you trust with each other: linked machines are one trust zone.
 
-1. On the machine you want to reach, turn on [phone access](#turn-on-phone-access). Linking uses the same https address.
+1. On the machine you want to reach, open Settings → Remote Connect → Your machines and turn on **Private https address**. The phone uses the same address ([what it needs](#turn-on-phone-access)).
 2. On the machine you are at, open Settings → Remote Connect → Your machines and enter the other machine's address. On a tailnet its name is enough (`my-server`): P9 asks the `tailscale` of the machine you are linking from for the rest and shows the address, for example `https://my-server.tail1234.ts.net`, before you link. A full https address works too.
 3. Choose **Link machine**. A 6-digit code appears. Keep this page open until the other machine approves.
 4. On the other machine, in the same place under **Waiting to link**, check the code matches and choose **Approve**. The request lasts 10 minutes.
 
-The link form is in the desktop app. To link both ways, the machine you are at needs phone access on too; without it the other machine cannot reach back. **Unlink** on either machine ends the link.
+The link form is in the desktop app. To link both ways, the machine you are at needs its Private https address on too; without it the other machine cannot reach back. **Unlink** on either machine ends the link.
 
 ## Phone
 
@@ -349,21 +349,23 @@ An optional phone view on your Tailscale network, signed in with a passkey that 
 - **Sign-in.** If the phone has to sign in again, the text in your message box comes back after it. It is never sent for you.
 - **Settings** (at the foot of the chat list's drawer) has the theme, [Security settings](#security-settings), the [Bento files](#bento-files) rows, and Rebuild + reload.
 
-A chat's **Phone** button shows a QR code and a link that open that chat on the phone, at this computer's remote login address. If sign-in comes first, the phone still opens that chat after it. With remote logins off, the button says how to turn them on.
+A chat's **Phone** button shows a QR code and a link that open that chat on the phone, at this computer's remote login address. If sign-in comes first, the phone still opens that chat after it. With remote logins off, the button says where to turn them on.
 
 ### Turn on phone access
 
-Phone access needs Tailscale on the computer and the phone. These steps are for a Linux computer or server running P9 as the `p9-foundation` service.
+Phone access needs Tailscale on the computer and the phone.
 
-1. Add the two remote flags with `systemctl --user edit p9-foundation`: an empty `ExecStart=` line, then the unit's own `ExecStart=` line (see `systemctl --user cat p9-foundation`) with `--remote-port 8743 --remote-origin https://<machine>.<tailnet>.ts.net` added. Then `systemctl --user restart p9-foundation`.
-2. `tailscale serve --bg 8743` puts that loopback port on your tailnet over HTTPS.
-3. Open `https://<machine>.<tailnet>.ts.net/` on the phone and ask to join. It shows a 6-digit code.
+1. On the computer, open Settings → Remote Connect → Your machines and turn on **Private https address**. P9 opens it at once, with no restart: chats keep running. It shows the address, for example `https://my-server.tail1234.ts.net`.
+2. If a step is missing, P9 shows it there with **Check again**. There are two it can't do for you: turning on HTTPS certificates on Tailscale's DNS page, and on Linux `sudo tailscale set --operator=$USER`, once, so P9 may change Tailscale's settings without an admin password.
+3. Open the address on the phone and ask to join. It shows a 6-digit code.
 4. On the computer, open Settings → Remote Connect → **Devices**. The request shows there with its code. If the codes match, **Approve**; if not, **Refuse**.
 5. The phone creates its passkey and opens P9.
 
 Sign-in lasts 12 hours from your last use, and at most 7 days. Devices lists the phones signed in; **Remove** signs one out at once, and it has to ask again to come back. From a terminal, `pnpm teh devices --state "$XDG_RUNTIME_DIR/p9-foundation"` in the clone does the same, plus `lock <device id>` (a sign-out; the phone's passkey still works), `revoke <device id>` (gone for good) and `reset` (every device), and shows the last 50 sign-in events.
 
-Anyone on your tailnet can open the join page and use up its rate limit, though only you can approve. To turn phone access off: `tailscale serve --https=443 off`, then `systemctl --user revert p9-foundation` (it removes every drop-in, the Anymouse token's too, so add that back if you use it) and `systemctl --user restart p9-foundation`. Every limit is in [SECURITY.md](../SECURITY.md) under "Phase 10 remote access".
+Anyone on your tailnet can open the join page and use up its rate limit, though only you can approve. To turn phone access off, turn **Private https address** off: your phone and linked machines can't reach this machine until it is on again. P9 takes out only the Tailscale entry it added. If port 443 already serves something else, P9 leaves that alone and uses another port, shown in the address. It never uses a port you opened to the internet with `tailscale funnel`.
+
+**By hand.** If the P9 service starts with `--remote-port` and `--remote-origin`, that address stays as it is and the switch only shows it. To hand it over to the switch, take the two flags out of the service, restart it, then turn the switch on. Every limit is in [SECURITY.md](../SECURITY.md) under "Phase 10 remote access".
 
 ## Notifications
 
