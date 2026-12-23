@@ -114,6 +114,21 @@ test('Git actions: Work on PR makes a worktree on the PR branch beside the check
   g(repo, 'branch', 'fix2', 'main'); await pr({ head: { ref: 'fix2', repo: { full_name: 'Example/Repo' } } });
   r = await work(12); assert.deepEqual([r.status, r.reused], [200, false], JSON.stringify(r));
   assert.equal(g(root + '-pr-12', 'rev-parse', 'HEAD').trim(), g(repo, 'rev-parse', 'main').trim());
+  // Work on PR holds the repository's one action lock, the key every worktree of it shares: while its fetch runs, a
+  // pull on the checkout is refused busy, not run beside it. A git that marks the fetch's start and holds it there.
+  g(repo, 'switch', '-q', '-c', 'fix3'); g(repo, 'push', '-q', 'origin', 'fix3'); g(repo, 'switch', '-q', 'main'); g(repo, 'branch', '-q', '-D', 'fix3');
+  g(repo, 'update-ref', '-d', 'refs/remotes/origin/fix3'); await pr({ head: { ref: 'fix3', repo: { full_name: 'example/repo' } } });
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), mark = path.join(s.top, 'fetching');
+  await writeFile(path.join(s.bin, 'git'), `#!/bin/sh\ncase " $* " in *" fetch "*) : > "${mark}"; sleep 3 ;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  // The pull runs as an unlinked chat (this test's origin is not the linked repository), through the same daemon side.
+  let unlinked = false;
+  const both = make({ githubOf: () => (unlinked ? null : { repo: 'example/repo', folder: repo }) });
+  const making = work(13, both);
+  while (!existsSync(mark)) await new Promise((res) => setTimeout(res, 20));
+  unlinked = true; r = await both.act(id, { action: 'pull', root, branch: 'main', head: s.head() }); unlinked = false;
+  assert.deepEqual([r.status, r.error], [409, 'busy'], JSON.stringify(r));
+  r = await making; await rm(path.join(s.bin, 'git'));
+  assert.deepEqual([r.status, r.branch, r.reused], [200, 'fix3', false], JSON.stringify(r));
   // Refused, and nothing made: a fork's PR, a closed one, a bad branch name, a folder already there, one the chat
   // could not start in, an unknown PR, no linked repository, a bad number.
   const none = async (n, status, error, x) => {
@@ -138,7 +153,7 @@ test('Git actions: Work on PR makes a worktree on the PR branch beside the check
   assert.equal((await git.act(id, { action: 'work-pr', number: 7, folder: at })).error, 'bad-folder');
   // Each refusal ran no git write: the worktrees are the checkout, -pr-7 and -pr-12.
   assert.deepEqual(g(repo, 'worktree', 'list', '--porcelain').split('\n').filter(l => l.startsWith('worktree ')).map(l => path.basename(l.slice(9))).sort(),
-    ['repo', 'repo-pr-12', 'repo-pr-7']);
+    ['repo', 'repo-pr-12', 'repo-pr-13', 'repo-pr-7']);
 });
 
 test('Git actions: the worktree list names each folder and its chats; a row acts only in a folder git lists', async (t) => {
