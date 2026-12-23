@@ -1253,3 +1253,53 @@ test('Git actions: a rename whose old name holds a new or ignored file, a filter
   assert.equal(r.step, 'index', JSON.stringify(r)); assert.deepEqual(r.done, ['commit']); assert.notEqual(s.head(), h1);
   assert.match(g(repo, 'diff', '--cached', '--name-only'), /staged\.txt/, 'the staged file was dropped');
 });
+
+test('Git actions: one changed file\'s diff, for a path the status lists and nothing else', async (t) => {
+  const s = await setup();
+  t.after(async () => { await rm(s.top, { recursive: true, force: true }); });
+  const { git, id, repo, g } = s, put = (f, text) => writeFile(path.join(repo, f), text);
+  const diff = async (f) => { const r = await git.fileDiff(id, f); assert.equal(r.status, 200, f + ': ' + JSON.stringify(r)); return r; };
+  // A submodule with an edit of its own: listed only when its commit moves, and its own filter never runs.
+  const sub = path.join(s.top, 'sub'), ran = path.join(s.top, 'ran'); await mkdir(sub);
+  g(sub, 'init', '-q', '-b', 'main'); g(sub, 'config', 'user.name', 'T'); g(sub, 'config', 'user.email', 't@example.invalid'); g(sub, 'config', 'commit.gpgsign', 'false');
+  await writeFile(path.join(sub, 's.txt'), 'one\n'); g(sub, 'add', '.'); g(sub, 'commit', '-qm', 'one');
+  g(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'sub');
+  await put('gone.txt', 'gone\n'); await put('old.txt', 'the same\ntext\n'); await put('[id].txt', 'a\n'); await put('i.txt', 'not picked\n'); await put('bin.dat', Buffer.from([0, 1, 2]));
+  g(repo, 'add', '.'); g(repo, 'commit', '-qm', 'more');
+  g(path.join(repo, 'sub'), 'config', 'user.name', 'T'); g(path.join(repo, 'sub'), 'config', 'user.email', 't@example.invalid');
+  g(path.join(repo, 'sub'), '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'two');
+  g(path.join(repo, 'sub'), 'config', 'filter.x.clean', `touch ${ran}; cat`);
+  await put('sub/.gitattributes', '* filter=x\n'); await put('sub/s.txt', 'edited\n');
+  // Edited, and part of it staged: the diff is everything since the last commit.
+  await put('base.txt', 'base\nstaged\n'); g(repo, 'add', 'base.txt'); await put('base.txt', 'base\nstaged\nand not\n');
+  assert.match((await diff('base.txt')).diff, /^\+staged\n\+and not$/m);
+  assert.equal((await diff('base.txt')).truncated, false);
+  await put('new.txt', 'new\n'); assert.match((await diff('new.txt')).diff, /^new file mode[^]*^\+new$/m);
+  await rm(path.join(repo, 'gone.txt')); assert.match((await diff('gone.txt')).diff, /^deleted file mode[^]*^-gone$/m);
+  g(repo, 'mv', 'old.txt', 'moved.txt'); const moved = (await diff('moved.txt')).diff;
+  assert.match(moved, /^rename from old\.txt\nrename to moved\.txt$/m); assert.doesNotMatch(moved, /^[-+]the same/m);
+  await put('bin.dat', Buffer.from([0, 3, 4])); assert.match((await diff('bin.dat')).diff, /^Binary files /m);
+  // A name is never a pattern.
+  await put('[id].txt', 'b\n'); await put('i.txt', 'changed too\n');
+  assert.deepEqual([...(await diff('[id].txt')).diff.matchAll(/^diff --git (.*)$/gm)].map((m) => m[1]), ['a/[id].txt b/[id].txt']);
+  if (process.platform !== 'win32') {
+    // A new link shows its target, never the file it points at.
+    await put('../secret', 'SECRET\n'); await symlink(path.join(s.top, 'secret'), path.join(repo, 'link'));
+    const link = (await diff('link')).diff; assert.match(link, /^new file mode 120000$/m); assert.doesNotMatch(link, /SECRET/);
+    await put('a\tb.txt', 'tab\n'); assert.match((await diff('a\tb.txt')).diff, /^\+tab$/m);
+    assert.match((await diff('sub')).diff, /^\+Subproject commit /m); assert.equal(existsSync(ran), false, 'git ran inside the submodule');
+  }
+  // Too long: the start, and it says so. Longer than git's kept output (16 MB) is the same.
+  for (const size of [400_000, 17 * 1024 * 1024]) {
+    await put('long.txt', 'x'.repeat(99).concat('\n').repeat(size / 100));
+    const long = await diff('long.txt'); assert.equal(long.truncated, true); assert.equal(long.diff.length, 250_000); assert.match(long.diff, /^\+x{99}$/m);
+  }
+  // Only what the status lists: not an unchanged file, an ignored one, a path outside, or no path.
+  g(repo, 'checkout', '-q', '--', 'i.txt'); await put('.git/info/exclude', 'hidden.txt\n'); await put('hidden.txt', 'h\n');
+  for (const f of ['i.txt', 'hidden.txt', '../secret', '.git/config', path.join(repo, 'base.txt'), '--output=x']) assert.equal((await git.fileDiff(id, f)).error, 'file-not-changed', f);
+  for (const f of ['', undefined, 'x'.repeat(5000)]) assert.equal((await git.fileDiff(id, f)).status, 400);
+  assert.equal((await git.fileDiff(randomUUID(), 'base.txt')).status, 404);
+  // Git that cannot read the last commit's copy is a failure, never "no change".
+  const blob = g(repo, 'rev-parse', 'HEAD:base.txt').trim(); await rm(path.join(repo, '.git/objects', blob.slice(0, 2), blob.slice(2)), { force: true });
+  assert.equal((await git.fileDiff(id, 'base.txt')).error, 'diff-failed');
+});

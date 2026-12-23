@@ -8,12 +8,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { access, constants, copyFile, link, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { devNull, tmpdir } from 'node:os';
 import path from 'node:path';
+import { imageType, MAX_IMAGE } from '../../packages/files/index.mjs';
 import { stillAuthorized } from './authority.mjs';
 import { childEnv } from './child-env.mjs';
 
 // actionMs: one action, every command in it together, ends inside the window's 10 minute wait (live-call.mjs).
 // prMs: the PR read, from the request's arrival, inside the desktop's 60 s wait.
-export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10_000, actionMs: 480_000, prMs: 30_000, prBody: 60_000 };
+export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10_000, actionMs: 480_000, prMs: 30_000, prBody: 60_000, artifacts: 30, artifactBody: 100_000, pictures: 6, pictureMs: 20_000 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // One process; resolves { code, out } (out: stdout+stderr, the last LIMITS.output characters), never rejects.
@@ -142,7 +143,34 @@ export function parsePorcelain(text) {
   return out;
 }
 
-export function createGit({ link, writer = null }) {
+// One picture GitHub holds for a pull request, by its asset id: read from github.com with no sign-in, following one
+// redirect and only to the hosts GitHub keeps these files on. { mimeType, data } (base64), or { error }: the type is read
+// from the bytes (PNG, JPEG, GIF or WebP; an SVG is none of them), and a picture over MAX_IMAGE is dropped as it arrives.
+const ASSET = /https:\/\/github\.com\/user-attachments\/assets\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![\w-])/g;
+const ASSET_HOSTS = new Set(['github-production-user-asset-6210df.s3.amazonaws.com', 'private-user-images.githubusercontent.com', 'objects.githubusercontent.com']);
+async function assetPicture(asset, fetch) {
+  const signal = AbortSignal.timeout(LIMITS.pictureMs), gone = { error: 'picture-unavailable' };
+  const get = (url) => fetch(url, { method: 'GET', redirect: 'manual', credentials: 'omit', signal });
+  try {
+    let r = await get('https://github.com/user-attachments/assets/' + asset);
+    if (r.status >= 300 && r.status < 400) {
+      void r.body?.cancel().catch(() => {});
+      const to = URL.parse(r.headers.get('location') ?? '');
+      if (to?.protocol !== 'https:' || to.port || to.username || to.password || !ASSET_HOSTS.has(to.hostname)) return gone;
+      r = await get(to.href);
+    }
+    if (r.status !== 200 || !r.body) { void r.body?.cancel().catch(() => {}); return gone; }
+    const chunks = []; let size = 0;
+    for await (const chunk of r.body) { // leaving the loop early cancels the rest
+      if ((size += chunk.length) > MAX_IMAGE) return { error: 'picture-too-big' };
+      chunks.push(chunk);
+    }
+    const bytes = Buffer.concat(chunks), mimeType = imageType(bytes);
+    return mimeType ? { mimeType, data: bytes.toString('base64') } : { error: 'not-an-image' };
+  } catch { return gone; }
+}
+
+export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
   // Repositories with an action running, one at a time each: keyed by git's common folder, which every worktree of a
   // repository shares with its refs and origin, so two worktrees' fetch and push never race for the same ref lock.
   const busy = new Set();
@@ -489,8 +517,49 @@ export function createGit({ link, writer = null }) {
   // filter, textconv or external diff runs); a new file's diff is git's own, so a link shows its target, never the file
   // it points at. The text only fills the card's box: nothing is committed or opened by it. One at a time per chat.
   const writing = new Set();
-  const DIFF_MAX = 60_000, TEMPLATES = ['.github/pull_request_template.md', '.github/PULL_REQUEST_TEMPLATE.md', 'docs/pull_request_template.md', 'pull_request_template.md', 'PULL_REQUEST_TEMPLATE.md'];
+  const DIFF_MAX = 60_000, DIFF_SHOWN = 250_000, TEMPLATES = ['.github/pull_request_template.md', '.github/PULL_REQUEST_TEMPLATE.md', 'docs/pull_request_template.md', 'pull_request_template.md', 'PULL_REQUEST_TEMPLATE.md'];
   const cut = (t, n) => (t.length > n ? t.slice(0, n) + `\n[... cut: ${t.length - n} more characters]` : t);
+  // A submodule's own edits are left out, as in the status: reading them would run git inside it.
+  const DIFF = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--ignore-submodules=dirty'];
+  // Literal paths, as the commit takes them: a picked "[id].txt" is that file, not a glob matching others. 'error': more
+  // than run() keeps, so what it kept is the start of it.
+  const diffReader = (st, env, failed = () => {}) => async (args) => {
+    const r = await look(st.root, args, { ...env, GIT_LITERAL_PATHSPECS: '1' });
+    if ([0, 1].includes(r.code) || (r.code === 'error' && r.stdout)) return r.stdout;
+    failed(); return '';
+  };
+  // The changes since the last commit in these files of the status st, as one git diff; no new file is read past max
+  // characters. failed: git did not answer for one of them, so what is missing is not "no change".
+  async function diffOf(st, files, env, max) {
+    let failed = false;
+    const g = diffReader(st, env, () => { failed = true; }), listed = new Map(st.files.map(x => [x.path, x]));
+    // A rename's old name goes with it, so the diff shows a move, not a delete and a new file. As in the commit, an old
+    // name not picked is only taken out: a file now on disk there is not read, its diff is HEAD's copy deleted.
+    const fresh = files.filter(p => listed.get(p)?.xy === '??'), picked = files.filter(p => listed.get(p)?.xy !== '??');
+    const olds = [...new Set(picked.map(p => listed.get(p)?.from).filter(f => f && !files.includes(f)))];
+    const there = new Set((await Promise.all(olds.map(f => lstat(path.join(st.root, f)).then(() => f, () => null)))).filter(Boolean));
+    const tracked = [...picked, ...olds.filter(f => !there.has(f))];
+    // No commit yet: against the empty tree, so it shows the working files the commit will take, not the staged copy.
+    const empty = !st.head || there.size ? (await look(st.root, ['hash-object', '-t', 'tree', '--stdin'], env, '')).stdout.trim() : null, from = st.head ? 'HEAD' : empty;
+    let diff = tracked.length ? await g([...DIFF, from, '--', ...tracked]) : '';
+    if (there.size) diff += await g([...DIFF, from, empty, '--', ...there]);
+    for (const p of fresh) { if (diff.length > max) break; diff += await g([...DIFF, '--no-index', '--', devNull, p]); }
+    return { diff, failed };
+  }
+  // One file's changes since the last commit (the Changes view): a path the chat's own status lists, nothing else.
+  async function fileDiff(id, file) {
+    if (!str(file, 4096) || !file) return refuse(400, 'no-files');
+    const f = await folderOf(id); if (!f.cwd) return f;
+    const st = await read(f.cwd, f.github);
+    if (st.error) return refuse(409, st.error);
+    if (!st.files.some(x => x.path === file)) return refuse(409, 'file-not-changed');
+    const fz = await frozen(st.root); if (!fz) return refuse(409, 'status-failed');
+    try {
+      const { diff, failed } = await diffOf(st, [file], fz.env, DIFF_SHOWN);
+      if (failed) return refuse(409, 'diff-failed');
+      return { status: 200, body: { diff: diff.slice(0, DIFF_SHOWN), truncated: diff.length > DIFF_SHOWN } };
+    } finally { await fz.done(); }
+  }
   async function write(id, b) {
     if (!['commit', 'pr'].includes(b.kind)) return refuse(400, 'bad-kind');
     if (b.kind === 'commit' && !(Array.isArray(b.files) && b.files.length && b.files.length <= LIMITS.files && b.files.every(p => str(p, 4096) && p))) return refuse(400, 'no-files');
@@ -506,22 +575,9 @@ export function createGit({ link, writer = null }) {
       const fz = await frozen(st.root); if (!fz) return refuse(409, 'status-failed');
       let facts;
       try {
-        // Literal paths, as the commit takes them: a picked "[id].txt" is that file, not a glob matching others.
-        const g = (args) => look(st.root, args, { ...fz.env, GIT_LITERAL_PATHSPECS: '1' }).then(r => (r.code === 0 || r.code === 1 ? r.stdout : ''));
-        const D = ['diff', '--no-ext-diff', '--no-textconv', '--no-color'];
+        const g = diffReader(st, fz.env);
         if (b.kind === 'commit') {
-          const listed = new Map(st.files.map(x => [x.path, x]));
-          // A rename's old name goes with it, so the diff shows a move, not a delete and a new file. As in the commit, an old
-          // name not picked is only taken out: a file now on disk there is not read, its diff is HEAD's copy deleted.
-          const fresh = b.files.filter(p => listed.get(p)?.xy === '??'), picked = b.files.filter(p => listed.get(p)?.xy !== '??');
-          const olds = [...new Set(picked.map(p => listed.get(p)?.from).filter(f => f && !b.files.includes(f)))];
-          const there = new Set((await Promise.all(olds.map(f => lstat(path.join(st.root, f)).then(() => f, () => null)))).filter(Boolean));
-          const tracked = [...picked, ...olds.filter(f => !there.has(f))];
-          // No commit yet: against the empty tree, so the writer sees the working files the commit will take, not the staged copy.
-          const empty = !st.head || there.size ? (await look(st.root, ['hash-object', '-t', 'tree', '--stdin'], fz.env, '')).stdout.trim() : null, from = st.head ? 'HEAD' : empty;
-          let diff = tracked.length ? await g([...D, from, '--', ...tracked]) : '';
-          if (there.size) diff += await g([...D, from, empty, '--', ...there]);
-          for (const p of fresh) { if (diff.length > DIFF_MAX) break; diff += await g([...D, '--no-index', '--', devNull, p]); }
+          const { diff } = await diffOf(st, b.files, fz.env, DIFF_MAX);
           if (!diff.trim()) return refuse(409, 'nothing-to-write');
           facts = `Branch: ${st.branch ?? '(detached)'}\n\nThe changes (git diff):\n${cut(diff, DIFF_MAX)}`;
         } else {
@@ -536,7 +592,7 @@ export function createGit({ link, writer = null }) {
           if (!base) return refuse(409, 'base-unfetched');
           const log = await g(['log', '--no-color', '--format=%s%n%n%b%n---', `${base}..HEAD`]);
           if (!log.trim()) return refuse(409, 'nothing-to-write');
-          const diff = await g([...D, `${base}...HEAD`]);
+          const diff = await g([...DIFF, `${base}...HEAD`]);
           let template = '';
           for (const t of TEMPLATES) { const r = await look(st.root, ['show', `HEAD:${t}`], fz.env); if (r.code === 0 && r.stdout.trim()) { template = r.stdout; break; } }
           facts = `Branch: ${st.branch}, into ${b.base} ${b.baseBranch}\n\nIts commits (newest first):\n${cut(log, 20_000)}\n\n`
@@ -869,16 +925,13 @@ export function createGit({ link, writer = null }) {
     const api = (args) => ghApi(args, { timeout: Math.max(1, end - Date.now()) });
     const issue = `repos/${repo}/issues/${number}`, pull = `repos/${repo}/pulls/${number}`;
     const response = await api(diff ? ['-H', 'Accept:application/vnd.github.diff', pull] : [issue]);
-    const current = () => {
-      const now = link.row(id);
-      return now && link.githubOf?.(now)?.repo === repo;
-    };
+    const current = () => linkedTo(id, repo);
     if (!current()) return refuse(409, 'github-link-changed');
     if (response.code !== 0) {
       if (/HTTP 404\b/.test(response.out)) return refuse(404, 'github-reference-unavailable');
       return refuse(502, 'gh-' + ghWhy(response));
     }
-    if (diff) return { status: 200, body: { diff: response.stdout.slice(0, 250_000), truncated: response.stdout.length > 250_000 } };
+    if (diff) return { status: 200, body: { diff: response.stdout.slice(0, DIFF_SHOWN), truncated: response.stdout.length > DIFF_SHOWN } };
     try {
       const value = JSON.parse(response.stdout);
       if (typeof value.title !== 'string') return refuse(502, 'gh-error');
@@ -928,6 +981,57 @@ export function createGit({ link, writer = null }) {
           additions: count(info?.additions), deletions: count(info?.deletions), files: count(info?.changed_files), commits }),
       } };
     } catch { return refuse(502, 'gh-error'); }
+  }
+
+  // A pull request's artifacts (screenshots, notes), each one's newest version whatever its commit, all GitHub's own
+  // preview API answers in one read: { repo, artifacts: [{ number, name, markdown, body, cut, commit, pictures (the asset
+  // ids in its text, in order) }] }. None, and a repository without the preview (GitHub's 404), are both an empty list.
+  // The last answers are kept, so a picture is found by its place without asking GitHub for the list again.
+  const artifactReads = new Map();
+  async function artifactsOf(id, number, kept) {
+    if (!validNumber(number)) return refuse(400, 'bad-pr');
+    const row = UUID.test(id ?? '') ? link.row(id) : null;
+    if (!row) return refuse(404, 'not-found');
+    const repo = link.githubOf?.(row)?.repo;
+    if (!repo) return refuse(409, 'github-not-linked');
+    const key = repo + '#' + number;
+    if (kept && artifactReads.has(key)) return { status: 200, body: artifactReads.get(key) };
+    const x = await ghApi([`repos/${repo}/pulls/${number}/artifacts?commit_oid=all&per_page=${LIMITS.artifacts}`], { timeout: LIMITS.prMs });
+    if (!linkedTo(id, repo)) return refuse(409, 'github-link-changed');
+    if (x.code !== 0 && !/HTTP 404\b/.test(x.out)) return refuse(502, 'gh-' + ghWhy(x));
+    try {
+      const list = x.code === 0 ? JSON.parse(x.stdout) : [];
+      const artifacts = list.filter(a => validNumber(String(a?.number))).slice(0, LIMITS.artifacts).map(a => {
+        const markdown = a.type === 'generic', text = markdown ? String(a.body ?? '') : '', body = text.slice(0, LIMITS.artifactBody);
+        return { number: a.number, name: String(a.name ?? '').slice(0, 200), markdown, body, cut: body.length < text.length,
+          commit: /^[0-9a-f]{40,64}$/.test(a.commit_oid ?? '') ? a.commit_oid : null, pictures: [...new Set([...body.matchAll(ASSET)].map(m => m[1]))] };
+      });
+      artifactReads.delete(key);
+      if (artifactReads.size >= 20) artifactReads.delete(artifactReads.keys().next().value);
+      artifactReads.set(key, { repo, artifacts });
+      return { status: 200, body: { repo, artifacts } };
+    } catch { return refuse(502, 'gh-error'); }
+  }
+  // At most LIMITS.pictures fetched at once, whoever asks: each is held whole in memory. The rest wait their turn, and a
+  // picture's time starts with it.
+  let fetching = 0;
+  const waiting = [];
+  async function inTurn(get) {
+    if (fetching < LIMITS.pictures) fetching++; else await new Promise(go => waiting.push(go));
+    try { return await get(); } finally { const next = waiting.shift(); if (next) next(); else fetching--; }
+  }
+  const linkedTo = (id, repo) => { const now = link.row(id); return !!now && link.githubOf?.(now)?.repo === repo; };
+  // One picture of an artifact, by its place in it, never by an address: { asset, mimeType, data }. asset lets the view
+  // drop a picture whose artifact changed since its text was read.
+  async function artifactPicture(id, number, artifact, index) {
+    if (!validNumber(artifact) || !/^\d{1,4}$/.test(index)) return refuse(400, 'bad-picture');
+    const r = await artifactsOf(id, number, true);
+    if (r.status !== 200) return r;
+    const asset = r.body.artifacts.find(a => a.number === Number(artifact))?.pictures[Number(index)];
+    if (!asset) return refuse(404, 'picture-unavailable');
+    const got = await inTurn(() => assetPicture(asset, fetch));
+    if (!linkedTo(id, r.body.repo)) return refuse(409, 'github-link-changed');
+    return got.error ? refuse(502, got.error) : { status: 200, body: { asset, ...got } };
   }
 
   // body: { action: 'merge' | 'ready', root, branch (what the card showed), number, prHead (the PR's head commit the row
@@ -1163,5 +1267,5 @@ export function createGit({ link, writer = null }) {
 
   // As server.mjs's reply() takes it: { status, ...body }.
   const flat = ({ status, body }) => ({ status, ...body });
-  return { mergeReference: (id, number, body) => mergeReference(id, number, body).then(flat), reference: (id, number, diff) => reference(id, number, diff).then(flat), pulls: (id) => pulls(id).then(flat), status: (id, folder) => status(id, folder).then(flat), worktrees: (id) => worktrees(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
+  return { mergeReference: (id, number, body) => mergeReference(id, number, body).then(flat), reference: (id, number, diff) => reference(id, number, diff).then(flat), fileDiff: (id, file) => fileDiff(id, file).then(flat), pulls: (id) => pulls(id).then(flat), artifacts: (id, number) => artifactsOf(id, number).then(flat), artifactPicture: (id, number, artifact, index) => artifactPicture(id, number, artifact, index).then(flat), status: (id, folder) => status(id, folder).then(flat), worktrees: (id) => worktrees(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
 }

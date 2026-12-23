@@ -78,11 +78,17 @@ export const projectRoutes = (uuid) => {
     gitStatus: ({ id, folder, ...rest }) => uuid(id) && (folder === undefined || typeof folder === 'string' && folder.length <= 4096) && !Object.keys(rest).length
       && ['GET', `/chat/${id}/git${folder === undefined ? '' : '?folder=' + encodeURIComponent(folder)}`],
     gitWorktrees: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/git/worktrees`],
+    // One changed file's diff; the server takes only a path its own status lists.
+    gitDiff: ({ id, file, ...rest }) => uuid(id) && typeof file === 'string' && file.length <= 4096 && !Object.keys(rest).length && ['GET', `/chat/${id}/git/diff?file=${encodeURIComponent(file)}`],
     // merge: { repo, prHead, confirm? } posts the merge instead, checked by the server (git-actions.mjs mergeReference),
     // as gitAct's act is.
     githubReference: ({ id, number, diff, merge, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (diff === undefined || diff === true)
       && (merge === undefined || !diff && body(merge)) && !Object.keys(rest).length
       && [merge ? 'POST' : 'GET', `/chat/${id}/github/${number}${merge ? '/merge' : diff ? '?diff=1' : ''}`, merge],
+    // artifact and picture (its place in the artifact's text): that one picture instead of the list.
+    githubArtifacts: ({ id, number, artifact, picture, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && !Object.keys(rest).length
+      && (artifact === undefined ? picture === undefined : Number.isSafeInteger(artifact) && artifact > 0 && Number.isSafeInteger(picture) && picture >= 0)
+      && ['GET', `/chat/${id}/github/${number}/artifacts${artifact === undefined ? '' : `/${artifact}/${picture}`}`],
     githubPulls: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/github`],
     gitPr: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/git/pr`],
     gitAct: ({ id, act, ...rest }) => uuid(id) && body(act) && !Object.keys(rest).length && ['POST', `/chat/${id}/git`, act],
