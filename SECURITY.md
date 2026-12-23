@@ -333,13 +333,15 @@ enrollment mutation; a missing or different Origin is 403.
   12 h session expires, and one whose client stops reading (8 MiB queued) is dropped.
 - **Devices and linked machines from a phone.** A signed-in phone lists, approves, refuses, locks, revokes and resets
   devices (`/devices*`), and links, approves, refuses and unlinks machines (`/machines/links*`), behind its session, CSRF
-  check, Origin check and operation ledger. The audit keeps which device did each device action. So anyone holding your
+  check, Origin check and operation ledger. The audit keeps which device did each device and link change. So anyone holding your
   unlocked, signed-in phone can let another device in, and that one stays after the first is revoked: after losing a
-  phone, look through Devices, or reset. A window signed in through a linked machine (`link:<id>`) reads both lists and
-  gets 403 `device-required` on every change, because what it approved would outlive its own unlinking. That stops the
+  phone, remove it and any device you don't know under Devices, or run `pnpm teh devices reset` on the computer to remove
+  every device. A window signed in through a linked machine (`link:<id>`) reads both lists, without the audit and the
+  waiting requests' ids, and gets 403 `device-required` on every change, because what it approved would outlive its own unlinking. That stops the
   window, not a hostile linked machine: linked machines are one trust zone (below), and one may add a device to the
   shared list or ask for a pass in a listed device's name, neither of which an unlink undoes. After unlinking a machine
-  you no longer trust, reset.
+  you no longer trust, reset. Another machine's 401 or 423 while linking is answered here as 502, so it never reads as
+  this machine ending the phone's session.
 - **Settings.** A signed-in phone reads and changes what the desktop's Settings pages do: who may start workers, Asks and
   the front chat, the New chat defaults, notices, the archive, delete and stop times, the Git writer, the terminal
   greeting, the Usage tabs, Bento's files and provider profiles. Each goes through the session, Origin check, CSRF

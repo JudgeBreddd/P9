@@ -38,12 +38,13 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   const [outbound, setOutbound] = React.useState<PendingOutbound | null>(null)
   const [suffix, setSuffix] = React.useState<string | null>(null)
   const asked = React.useRef<Promise<string | null> | null>(null)
-  // reads: this page is another machine's window here (LINKED_WINDOW). lost: addresses this page may not reach, as it was
+  // reads: this page is another machine's window here (LINKED_WINDOW); null until the first answer, and never in the
+  // desktop's own window. lost: addresses this page may not reach, as it was
   // opened before they were linked (a phone's page carries the addresses it may ask).
-  const [reads, setReads] = React.useState(false)
+  const [reads, setReads] = React.useState<boolean | null>(() => p9()?.chat ? false : null)
   const [lost, setLost] = React.useState<string[]>([])
   const [chat] = React.useState(ownChat)
-  const isDesktop = Boolean(p9()?.chat), canLink = Boolean(chat) && !reads
+  const isDesktop = Boolean(p9()?.chat), canLink = Boolean(chat) && reads === false
 
   // The tailnet's name, asked when the address field is first used; one that could not be read is asked again.
   const readSuffix = () => (asked.current ??= Promise.resolve(chat?.("machineLink", { tailnet: true }))
@@ -186,6 +187,8 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
         "self-link": `${clean} is this machine.`,
         "too-many-pending": "Too many link requests are waiting. Approve or refuse them, or try again in 10 minutes.",
         "rate-limited": `${clean} has had too many link requests. Try again in 5 minutes.`,
+        // What a P9 from before linking answers to every call it does not know.
+        "login-required": `${clean} runs a P9 that is too old to link. Update P9 there, then try again.`,
         "invalid-origin": "Enter the other machine's https address (for example https://machine.tailnet.ts.net).",
       }
       setNote(refused[r?.body?.error] ?? `Could not reach ${clean} (${r?.body?.error || "no answer"}). Make sure Private https address is on there.`)

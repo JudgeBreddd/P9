@@ -90,7 +90,7 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
     db.prepare('INSERT INTO sessions (hash, device, csrf, expires, created) VALUES (?, ?, ?, ?, ?)').run(hash(token), device, csrf, expires, created);
     return { token, csrf, expires, created };
   }
-  // The deadline counts from the approval once there is one, so a phone that waited 9 minutes for the desktop still
+  // The deadline counts from the approval once there is one, so a phone that waited 9 minutes for an answer still
   // gets 10 to finish; an unapproved request still lapses 10 minutes after it was made.
   function expire() {
     db.prepare("UPDATE enrollments SET state = 'expired' WHERE state IN ('pending', 'approved', 'verifying') AND COALESCE(approved, created) < ?").run(now() - APPROVAL_MS);
@@ -106,7 +106,8 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
 
   return {
     onClose: (closer) => closers.add(closer),
-    // Public, from the TCP port: ask to enroll. Nothing is granted until the desktop approves this id.
+    record: audit,
+    // Public, from the TCP port: ask to enroll. Nothing is granted until the desktop or a signed-in phone approves this id.
     request(body) {
       if (limited()) return { status: 429, error: 'rate-limited' };
       if (!body || typeof body.name !== 'string' || !NAME.test(body.name) || Object.keys(body).length !== 1) return { status: 400, error: 'request-refused' };
@@ -150,8 +151,8 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       expire();
       const row = db.prepare("SELECT * FROM enrollments WHERE id = ? AND state = 'approved' AND challenge IS NOT NULL").get(String(id));
       if (!row) { quiet('enroll-refused-unapproved', String(id).slice(0, 64)); return { status: 403, error: 'approval-required' }; }
-      // One attempt per approval: a failed or replayed registration burns it, and a new one needs the desktop again.
-      // 'verifying' while the check awaits, so a desktop refuse or reset meanwhile cancels it.
+      // One attempt per approval: a failed or replayed registration burns it, and a new one needs approving again.
+      // 'verifying' while the check awaits, so a refuse or reset meanwhile cancels it.
       db.prepare("UPDATE enrollments SET state = 'verifying' WHERE id = ?").run(id);
       const finish = () => db.prepare("UPDATE enrollments SET state = 'used' WHERE id = ? AND state = 'verifying' AND COALESCE(approved, created) >= ?").run(id, now() - APPROVAL_MS).changes;
       let verified;
@@ -244,7 +245,7 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       notifyChange();
       return { status: 200, result: 'revoked' };
     },
-    // Reset: every device revoked and every open enrollment dropped; the next device needs the desktop.
+    // Reset: every device revoked and every open enrollment dropped, so the next device is approved on the desktop.
     reset(by = 'desktop') {
       const devices = db.prepare("SELECT id FROM devices WHERE state != 'revoked'").all().map((row) => row.id);
       const sessionDevices = db.prepare('SELECT DISTINCT device FROM sessions').all().map((row) => row.device);
