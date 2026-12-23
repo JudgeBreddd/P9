@@ -3,12 +3,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createKeepWarm, KEEP_WARM_TEXT } from '../apps/server/keep-warm.mjs';
+import { createAsks } from '../apps/server/asks.mjs';
 import { idleStop } from '../apps/server/idle-stop.mjs';
 import { start, call, pause, events, rows, agent, until } from './delegate-helpers.mjs';
-import { ledgerPath } from './helpers.mjs';
+import { daemon, restart, root, ledgerPath } from './helpers.mjs';
 
 const MIN = 60_000;
 function fake(t) {
@@ -87,8 +89,8 @@ test('the idle stop spares a chat being kept warm; the memory guard does not', (
   assert.deepEqual(run({ oldest: 1 }), ['c']);
 });
 
-test('in the daemon: sent unseen, the chat unmoved, tokens counted; a tool call ends it; an answer sent meanwhile arrives; no agent can turn it on', { timeout: 180000 }, async (t) => {
-  const instance = await start(t, { P9_KEEP_WARM_MS: '200' });
+// A running daemon's chats that wait on an Ask, and what the stand-in agent was sent (files in the chats' shared folder).
+async function tools(t, instance) {
   const db = new DatabaseSync(ledgerPath(instance), { timeout: 5000 }); t.after(() => db.close());
   await call(instance, '/asks/setting', 'POST', { on: true });
   const prompt = async (id, text, reply) => { await call(instance, `/chat/${id}/prompt`, 'POST', { text }); await until(instance, (e) => e.conversation === id && e.data?.content?.text?.startsWith(reply)); };
@@ -108,6 +110,12 @@ test('in the daemon: sent unseen, the chat unmoved, tokens counted; a tool call 
   };
   const sends = (a) => { try { return fs.readFileSync(path.join(a.folder, 'warm.log'), 'utf8').split('\n').filter(Boolean).length; } catch { return 0; } };
   const off = (a) => db.prepare('SELECT warmOff FROM asks WHERE id = ?').get(a.ask).warmOff;
+  return { db, prompt, age, count, settle, waiting, sends, off };
+}
+
+test('in the daemon: sent unseen, the chat unmoved, tokens counted; a tool call ends it; an answer sent meanwhile arrives; no agent can turn it on', { timeout: 180000 }, async (t) => {
+  const instance = await start(t, { P9_KEEP_WARM_MS: '200' });
+  const { db, age, count, settle, waiting, sends, off } = await tools(t, instance);
 
   const a = await waiting();
   age(a.conversation);
@@ -119,6 +127,7 @@ test('in the daemon: sent unseen, the chat unmoved, tokens counted; a tool call 
   assert.deepEqual([now.state, now.used, now.raised, now.preview], [before.state, before.used, before.raised, before.preview], 'not use, not unread');
   assert.equal(all.find((e) => e.type === 'usage').data.usage.cachedReadTokens, 149000);
   assert.deepEqual(all.filter((e) => e.type === 'warm').map((e) => e.data.n), [1]);
+  assert.ok(all.some((e) => e.data?._meta?.['p9/ledger'] && e.data._meta['_claude/rateLimit']?.unifiedWindows), 'the plan bars still get its reading');
   assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 61 })).status, 200);
   await pause(500);
   assert.ok(['idle', 'running'].includes((await rows(instance)).find((c) => c.id === a.conversation).state), 'not stopped for sitting idle');
@@ -150,7 +159,7 @@ test('in the daemon: sent unseen, the chat unmoved, tokens counted; a tool call 
   fs.writeFileSync(path.join(tooled.folder, 'warm-tool'), '');
   age(tooled.conversation);
   assert.ok(await settle(() => off(tooled) === 'tool'));
-  assert.ok(!(await events(instance, tooled.conversation)).some((e) => e.data?.toolCallId === 'warm-1'), 'the call is not shown');
+  assert.ok((await events(instance, tooled.conversation)).some((e) => e.data?.toolCallId === 'warm-1'), 'a call it made anyway stays on record');
   assert.equal(await count(tooled.conversation, 'warm'), 0);
 
   const slow = await waiting();
@@ -167,4 +176,58 @@ test('in the daemon: sent unseen, the chat unmoved, tokens counted; a tool call 
   age(over.conversation);
   await pause(1000);
   assert.equal(sends(over), 0, 'on extra usage');
+});
+
+test('asking whether a chat may be sent to takes no worker place', (t) => {
+  const db = new DatabaseSync(':memory:'); t.after(() => db.close());
+  db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT)');
+  let taken = 0;
+  const chat = { db, info: () => ({ provider: 'claude' }), contextUsed: () => 120_000, overLimit: () => false, lastRequest: () => Date.now(), askChanged() {} };
+  const asks = createAsks({ chat, wake: () => { taken += 1; return { release: () => { taken -= 1; } }; } });
+  t.after(asks.stop);
+  db.prepare("INSERT INTO prefs VALUES ('asks', 'on')").run();
+  db.prepare("INSERT INTO asks (id, chat, folder, provider, question, at, state) VALUES ('a', 'c', '', 'claude', 'q', ?, 'open')").run(Date.now());
+  assert.equal(asks.warm.kept('c'), true);
+  assert.equal(taken, 0);
+});
+
+// Under an update's pass the daemon leaves its agents to the next one (a stand-in systemd, as in idle-stop.test.mjs).
+test('an update: a message in flight ends first, and the plan limit is still known', { skip: process.platform !== 'linux' && 'holders are Linux only', timeout: 180000 }, async (t) => {
+  const runtime = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-run-')), bin = path.join(runtime, 'bin');
+  fs.mkdirSync(path.join(runtime, 'systemd'));
+  fs.writeFileSync(path.join(runtime, 'systemd', 'private'), '');
+  fs.mkdirSync(bin);
+  for (const [name, text] of [['systemd-run', 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"\n'], ['systemctl', 'case " $* " in *" is-active "*) echo inactive; exit 3;; esac\n']]) {
+    fs.writeFileSync(path.join(bin, name), '#!/bin/sh\n' + text); fs.chmodSync(path.join(bin, name), 0o755);
+  }
+  const passes = [];
+  t.after(() => { for (const pass of passes) fs.rmSync(pass, { force: true }); }); // each holder stops once no daemon holds it
+  t.after(() => fs.rmSync(runtime, { recursive: true, force: true }));
+  const first = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test', 'fake-acp-agent.mjs')],
+    path: bin + path.delimiter + process.env.PATH, env: { INVOCATION_ID: 'test', XDG_RUNTIME_DIR: runtime, P9_KEEP_WARM_MS: '200' } }));
+  const one = await tools(t, first);
+  await call(first, '/asks/setting', 'POST', { on: true });
+  const limit = await one.waiting(), slow = await one.waiting();
+  fs.writeFileSync(path.join(slow.folder, 'warm-slow'), '');
+  one.age(slow.conversation);
+  assert.ok(await one.settle(() => one.sends(slow) === 1), 'sent, not yet answered');
+  await call(first, `/chat/${limit.conversation}/prompt`, 'POST', { text: 'long context over' });
+  assert.ok(await one.settle(async () => (await one.count(limit.conversation, 'turn-end')) === 4));
+  for (const folder of fs.readdirSync(path.join(runtime, 'p9-holders'))) {
+    const pass = path.join(runtime, 'p9-holders', folder, 'pass.json');
+    passes.push(pass);
+    fs.writeFileSync(pass, JSON.stringify({ deadline: Date.now() + 120_000 }));
+  }
+  const exited = new Promise((r) => (first.child.exitCode !== null ? r() : first.child.once('exit', r)));
+  first.child.kill('SIGTERM');
+  await pause(1500);
+  fs.writeFileSync(path.join(slow.folder, 'go'), '');
+  await exited;
+  const second = await restart(t, first, 'state-2');
+  await pause(2000);
+  for (const pass of passes) fs.rmSync(pass, { force: true }); // what the swap does when it is done
+  assert.ok(!(await events(second, slow.conversation)).some((e) => e.data?.content?.text === 'ok'), 'the reply is not taken for the agent working on its own');
+  one.age(limit.conversation);
+  await pause(1500);
+  assert.equal(one.sends(limit), 1, 'on extra usage, still');
 });

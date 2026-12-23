@@ -63,7 +63,8 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   const close = (id, set, values) => db.prepare(`UPDATE asks SET ${set}, closed = ? WHERE id = ? AND state IN ('open', 'held')`).run(...values, now(), id).changes === 1;
   const on = () => db.prepare("SELECT value FROM prefs WHERE key = 'asks'").get()?.value === 'on';
   // held is every reason P9 may not start a turn there by itself (the timer's own checks below).
-  const warm = createKeepWarm({ chat, now, asksOn: on, held: (id) => Boolean(asleep(id) || chat.halted?.(id) || wake(id)?.error) });
+  // Only asked, never started: a stopped worker's place under Workers per chat, which wake() takes, is given straight back.
+  const warm = createKeepWarm({ chat, now, asksOn: on, held: (id) => { const place = wake(id); place?.release?.(); return Boolean(asleep(id) || chat.halted?.(id) || place?.error); } });
 
   // perms (internal, hands_off): the key whose permissions list this Ask's answer becomes. held: a front chat worker's Ask,
   // kept from the user (no list, no bell) until the front chat's back lane answers it or shows it (release).

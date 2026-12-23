@@ -332,7 +332,7 @@ const connection = acp.connectAgent(stream, {
       if (has('warm-tool')) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'warm-1', title: 'Terminal', kind: 'execute', status: 'pending' } });
       while (has('warm-slow') && !has('go')) await new Promise((resolve) => setTimeout(resolve, 20));
       await say('ok');
-      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 150010, size: 200000 } });
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 150010, size: 200000, ...(!has('warm-slow') && { _meta: { '_claude/rateLimit': { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.1 } } } } }) } });
       const cold = has('warm-cold');
       return { stopReason: 'end_turn', usage: { inputTokens: 200, outputTokens: 2, cachedReadTokens: cold ? 0 : 149000, cachedWriteTokens: cold ? 149000 : 0, totalTokens: 149202 } };
     }
