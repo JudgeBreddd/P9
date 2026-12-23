@@ -3698,10 +3698,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const goal = GOAL_LINE.test(body.text), text = goal && GOAL_ASK.test(body.text) ? '/goal' : body.text;
       // O109: the restart copy and the event (windows settle a save and rebuild the queue from it) are written first, in one
       // transaction, so a failure or a crash between them changes nothing; only then the live body (deliver() reads it at send time; the object stays, so what is keyed on it stays).
+      stillAuthorized();
       flushChunks(id); // before BEGIN: a rollback of this edit must not take the chat's held text along
       db.exec('BEGIN');
       try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text, macro: undefined } } : i))); appendEvent(id, 'held-text', { id: item.id, text, ...(goal && session.held.includes(item) && { when: 'queue' }), ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
       catch (error) { db.exec('ROLLBACK'); console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation: id, type: 'held-text', error: String(error.code ?? error.message).slice(0, 200) })); ledgerFailed(error); return refused(500, 'not-saved'); }
+      // The words are now the editor's, the place in the queue still its sender's: either one signed out or revoked, it is not sent.
+      const sender = item.allowed, editor = captureAuthority(); item.allowed = () => sender() && editor();
       item.body.text = text; delete item.body.macro; // U11: edited, it is no longer its macro's text
       const steered = goal ? session.held.indexOf(item) : -1;
       if (steered >= 0) { session.held.splice(steered, 1); session.queued.unshift(item); }

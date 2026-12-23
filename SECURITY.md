@@ -389,6 +389,9 @@ enrollment mutation; a missing or different Origin is 403.
 - **Phone queue (threat model row 45).** A message you queue on the phone (typed offline, or while a question or
   approval waits) stays in that phone's browser storage until it is sent or you take it back. It is sent once: a
   retry carries the same operation ID, and it waits for the turn's end, so it declines nothing.
+- **Editing a waiting message.** Your own message that waits in P9 for a turn's end can be edited from the desktop or a
+  signed-in phone. An edited message then needs both its sender and every device that edited it: if any of them is
+  signed out, locked or revoked before it goes, it is not sent (until a P9 restart, which forgets that check).
 - **Phone first read (threat model row 47).** On opening, the phone reads only the chats that are still running; a
   stopped chat loads when you pick it. The daemon takes at most 100 chat IDs in that read and refuses any that are
   not chat IDs; the phone then falls back to its full read. It never returns more than the phone could read before.

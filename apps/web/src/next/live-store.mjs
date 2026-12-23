@@ -1531,7 +1531,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // Its message already gone (a catch-up skipped its event): settled here.
       else if (s && !s.held?.some(h => h.id === held)) editGone(e, false);
       // A newer held-text event that came first already moved base on; the answer's older words do not set it back.
-      else if (err === 'changed' && typeof r.body.text === 'string') { if (e.base === base) e.base = r.body.text; e.was = e.base; editNote(e.chat, EDIT + ' was not saved: another window changed it to "' + e.base + '". Enter saves yours over it; Esc keeps that one.'); }
+      else if (err === 'changed' && typeof r.body.text === 'string') { if (e.base === base) e.base = r.body.text; e.was = e.base; editNote(e.chat, EDIT + ' was not saved: another window changed it to "' + e.base + '". ' + (globalThis.matchMedia?.('(pointer: coarse)').matches ? 'Save puts yours over it; Cancel keeps that one.' : 'Enter saves yours over it; Esc keeps that one.')); }
       else if (err !== 'not-held') editNote(e.chat, EDIT + (unsure ? ' got no sure answer, so it may or may not be saved.' : ' was not saved (' + (err || 'HTTP ' + r.status) + ').') + ' It is still open.');
       emit();
     },
