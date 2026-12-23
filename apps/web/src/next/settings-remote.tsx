@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Row, Pick, settings, save, type SettingsAt } from "./settings"
 import { chosenName, machineName } from "./machine"
-import { YourMachines } from "./your-machines"
+import { ownChat, toLogin } from "./phone-chat.mjs"
+import { LINKED_WINDOW, YourMachines } from "./your-machines"
 
 const p9 = () => (window as any).p9
 // The Send files limits (label, unit, most).
@@ -108,54 +109,63 @@ export function Remote() {
   )
 }
 
-// Phone enrollments waiting for this window, and the devices signed in (the daemon's owner-only /devices routes; a phone
-// has no such route). Asks again every 5 s while the page is open, so a phone that asks shows without a press.
+// Phone enrollments waiting for approval, and the devices signed in (the daemon's /devices routes), in the window and on a
+// signed-in phone. self: the device asking, so the phone in your hand is named, and a linked machine's window only reads. Asks again every 5 s while the page is open, so a phone that asks shows without a press.
 // ponytail: polling, not a pushed event; one small socket request every 5 s while the page is open.
 type Device = { id: string; name: string; state: string; created: number; via?: string | null }
 type Enroll = { id: string; name: string; state: string; code: string; expires: number }
 const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 // turned: goes up when the private https address above is turned on or off, so the list never says the old state.
-function Devices({ turned }: { turned: number }) {
-  const [r, setR] = React.useState<{ status: number; body?: { devices?: Device[]; enrollments?: Enroll[] } } | null | undefined>(undefined)
+export function Devices({ turned }: { turned?: number }) {
+  const [chat] = React.useState(ownChat)
+  const [r, setR] = React.useState<{ status: number; body?: { devices?: Device[]; enrollments?: Enroll[]; self?: string } } | null | undefined>(undefined)
   const [where, setWhere] = React.useState("this P9")
   const [note, setNote] = React.useState("")
   const seq = React.useRef(0)
   const load = React.useCallback(() => {
     const mine = ++seq.current // a newer ask (Refresh, a press, the timer) owns the list
-    p9().chat("devices", {}).catch(() => null).then((x: typeof r) => { if (mine === seq.current) setR(x) })
-  }, [])
+    chat?.("devices", {}).catch(() => null).then((x: any) => { if (mine === seq.current) setR(x) })
+  }, [chat])
   React.useEffect(() => {
-    p9().server?.().then((x: Server) => { if (x?.host) setWhere("P9 on " + x.host) }, () => {})
+    p9()?.server?.().then((x: Server) => { if (x?.host) setWhere("P9 on " + x.host) }, () => {})
     load(); const t = setInterval(load, 5000)
     return () => { clearInterval(t); seq.current++ }
   }, [load, turned])
-  if (!p9()?.chat) return null
-  // Each call names its action in place, so the bridge guard test (next-live) sees it.
+  if (!chat) return null
   const act = async (d: { name: string }, ask: () => Promise<{ status: number }>) => {
     const done = await ask().catch(() => null)
     setNote(done?.status === 200 ? "" : `Not done for ${d.name}: P9 did not take it (it may have lapsed or been answered already). The list below is fresh.`)
     load()
   }
   const asks = r?.status === 200 ? r.body?.enrollments ?? [] : [], have = r?.status === 200 ? (r.body?.devices ?? []).filter(d => d.state !== "revoked") : []
+  const self = r?.body?.self, reads = !!self?.startsWith("link:")
+  const remove = async (d: Device) => {
+    if (d.id !== self) return confirm(`Remove ${d.name}? It is signed out of every linked machine at once and has to ask again to come back. Remove it from Tailscale too to cut off any offline machine.`) && act(d, () => chat("deviceRemove", { id: d.id }))
+    if (!confirm(`Remove ${d.name}? That is the device you are holding: it is signed out now, here and on every linked machine, and has to be approved again to come back.`)) return
+    await act(d, async () => { const done = await chat("deviceRemove", { id: d.id }); if (done.status === 200) void toLogin(); return done })
+  }
   return (
     <div data-slot="settings-devices" className="flex flex-col">
       <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground"
-        title="Phones that asked to use this P9 over the network, and the ones signed in. Only this window approves or removes one; a phone cannot.">Devices</span>
+        title="Phones that asked to use this P9 over the network, and the ones signed in. Approve or remove one here or on a phone already signed in.">Devices</span>
       {r === undefined ? <p className="text-xs text-muted-foreground">Loading…</p>
         : r?.status === 404 ? <p className="text-xs text-muted-foreground">Phone access is off on {where}, so no phone can ask. Private https address, above, turns it on.</p>
         : r?.status !== 200 ? <p role="alert" className="text-xs text-destructive">{where} did not answer, so the devices are not shown. Try again in a moment.</p>
         : <>
+          {reads && <p className="text-xs text-muted-foreground">{LINKED_WINDOW}</p>}
           {asks.length > 0 && <p className="pt-1 text-xs font-medium">Waiting for approval</p>}
           {asks.map(e => (
             <Row key={e.id} title={e.name} note={e.state === "approved" ? `Approved: waiting for the phone to finish, until ${at(e.expires)}` : `Code ${e.code} · asks until ${at(e.expires)}. Approve only if the phone shows this code.`}>
-              {e.state === "pending" && <Button size="sm" aria-label={"Approve " + e.name} onClick={() => act(e, () => p9().chat("deviceApprove", { id: e.id }))}>Approve</Button>}
-              <Button variant="outline" size="sm" aria-label={"Refuse " + e.name} onClick={() => act(e, () => p9().chat("deviceRefuse", { id: e.id }))}>Refuse</Button>
+              {!reads && <div className="flex gap-2">
+                {e.state === "pending" && <Button size="sm" aria-label={"Approve " + e.name} onClick={() => act(e, () => chat("deviceApprove", { id: e.id }))}>Approve</Button>}
+                <Button variant="outline" size="sm" aria-label={"Refuse " + e.name} onClick={() => act(e, () => chat("deviceRefuse", { id: e.id }))}>Refuse</Button>
+              </div>}
             </Row>
           ))}
           {have.length > 0 && <p className="pt-1 text-xs font-medium">Signed in</p>}
           {have.map(d => (
-            <Row key={d.id} title={d.name} note={(d.state === "locked" ? "Locked · " : "") + "Added " + new Date(d.created).toLocaleDateString() + (d.via ? " · via " + d.via : "")}>
-              <Button variant="ghost" size="sm" aria-label={"Remove " + d.name} onClick={() => confirm(`Remove ${d.name}? It is signed out of every linked machine at once and has to ask again to come back. Remove it from Tailscale too to cut off any offline machine.`) && act(d, () => p9().chat("deviceRemove", { id: d.id }))}>Remove</Button>
+            <Row key={d.id} title={d.name} note={(d.id === self ? "This device · " : "") + (d.state === "locked" ? "Locked · " : "") + "Added " + new Date(d.created).toLocaleDateString() + (d.via ? " · via " + d.via : "")}>
+              {!reads && <Button variant="ghost" size="sm" aria-label={"Remove " + d.name} onClick={() => void remove(d)}>Remove</Button>}
             </Row>
           ))}
           {!asks.length && !have.length && <p className="text-xs text-muted-foreground">No phones yet. Open {where}'s phone link on the phone; its request shows here.</p>}

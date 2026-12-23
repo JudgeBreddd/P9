@@ -3,6 +3,7 @@
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { parsePeerOrigin } from '../../packages/protocol/machine.mjs';
+import { stillAuthorized } from './authority.mjs';
 
 const APPROVAL_MS = 10 * 60 * 1000;
 const WINDOW_MS = 5 * 60 * 1000;
@@ -299,7 +300,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       return { status: 200, ok: true };
     },
 
-    // Desktop (Unix socket): initiate a link request to a peer machine's remote origin.
+    // The owner (desktop or a signed-in phone): initiate a link request to a peer machine's remote origin.
     async startRequest(originInput) {
       const peerOrigin = peerOriginOf(originInput);
       if (!peerOrigin) return { status: 400, error: 'invalid-origin' };
@@ -314,6 +315,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
         origin: remote?.origin ?? null,
         claimHash: hash(claimSecret),
       });
+      stillAuthorized();
       if (res.status !== 201 || typeof res.body?.requestId !== 'string' || !UUID.test(res.body.requestId)
           || outboundPending.has(res.body.requestId) || typeof res.body?.code !== 'string' || !/^\d{6}$/.test(res.body.code)) {
         return { status: res.status >= 400 ? res.status : 502, error: res.body?.error ?? 'link-request-failed' };
@@ -340,7 +342,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       };
     },
 
-    // Desktop (Unix socket): finish a link once the receiving desktop approved the 6-digit code.
+    // The owner: finish a link once the other machine's owner approved the 6-digit code.
     async finishRequest(requestId) {
       const pending = outboundPending.get(String(requestId));
       if (!pending || pending.expires < now()) {
@@ -352,6 +354,8 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
         claimSecret: pending.claimSecret,
         ...(tokenForPeer ? { tokenForPeer } : {}),
       });
+      // A phone signed out meanwhile links nothing here; the other side's half ends itself on its next sync (401).
+      stillAuthorized();
       if (res.status !== 200) return { status: res.status, error: res.body?.error ?? 'complete-failed' };
       const self = machine.read();
       if (typeof res.body?.machineId !== 'string' || !UUID.test(res.body.machineId) || res.body.machineId === self.id
@@ -376,7 +380,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       return { status: 200, link };
     },
 
-    // Desktop (Unix socket): approve or refuse an inbound link request.
+    // The owner: approve or refuse an inbound link request.
     approveRequest(id) {
       expire();
       const asked = db.prepare("SELECT machine_id FROM link_requests WHERE id = ? AND state = 'pending'").get(String(id));
@@ -389,7 +393,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       return updated ? { status: 200, result: 'refused' } : { status: 404, error: 'unknown-request' };
     },
 
-    // Desktop (Unix socket): unlink on this side, revoke local link sessions, and notify the peer if reachable.
+    // The owner: unlink on this side, revoke local link sessions, and notify the peer if reachable.
     async removeLink(machineId) {
       const row = db.prepare("SELECT * FROM machine_links WHERE machine_id = ? AND state = 'active'").get(String(machineId));
       if (!row) return { status: 404, error: 'unknown-link' };

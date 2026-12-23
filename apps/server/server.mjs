@@ -308,7 +308,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const linkLimit = bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: 'payload-too-large' }, 413) });
   const limit = (c, next) => (c.req.path === '/mission/notes/attach' ? attachLimit : messageLimit)(c, next);
 
-  // The routes both listeners serve. Device management is desktop-only and the login routes are remote-only.
+  // The routes both listeners serve. The login routes are remote-only.
   const api = new Hono();
   api.onError(onError);
   // Compress large read-only JSON API responses when the client accepts gzip (skip x-p9-op writes so operations() stores plain JSON).
@@ -977,29 +977,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Desktop pass relay sits before operations() so raw single-use passes are never written to p9.db.
   app.post('/machines/links/:id/pass', async (c) => reply(c, await links.requestPassFor(c.req.param('id'), { kind: 'desktop' })));
   app.use('*', operations(ledger, 'desktop'));
-  // The only way a device is approved, locked, revoked or reset: the desktop, over the Unix socket.
-  app.use('/devices/*', (c, next) => (auth ? next() : c.json({ error: 'remote-disabled' }, 404)));
-  app.get('/devices', (c) => c.json(auth.list()));
-  app.post('/devices/enrollments/:id/approve', (c) => reply(c, auth.approve(c.req.param('id'))));
-  app.post('/devices/enrollments/:id/refuse', (c) => reply(c, auth.refuse(c.req.param('id'))));
-  app.post('/devices/reset', (c) => reply(c, auth.reset()));
-  app.post('/devices/:id/lock', (c) => reply(c, auth.lock(c.req.param('id'), 'desktop')));
-  app.post('/devices/:id/revoke', (c) => reply(c, auth.revoke(c.req.param('id'))));
-  // Linked machines: desktop-only control routes over the local Unix socket.
-  app.get('/machines/links', (c) => c.json(links.list()));
-  // This machine's private https address (address.mjs): read it, turn it on, turn it off. The desktop socket only.
+  // This machine's private https address (address.mjs): read it, turn it on, turn it off. The desktop socket only: turning
+  // it off from a phone would cut that phone off with no way back.
   app.get('/machines/address', async (c) => c.json(await server.phoneAddress.state()));
   app.post('/machines/address', async (c) => {
     const { on } = await json(c) ?? {};
     return typeof on === 'boolean' ? reply(c, await server.phoneAddress[on ? 'on' : 'off']()) : c.json({ error: 'request-refused' }, 400);
   });
-  app.get('/machines/tailnet', async (c) => c.json({ suffix: await tailnetSuffix() }));
-  app.post('/machines/links/request', async (c) => reply(c, await links.startRequest((await json(c))?.origin)));
-  app.post('/machines/links/complete', async (c) => reply(c, await links.finishRequest((await json(c))?.requestId)));
-  app.post('/machines/links/requests/:id/approve', (c) => reply(c, links.approveRequest(c.req.param('id'))));
-  app.post('/machines/links/requests/:id/refuse', (c) => reply(c, links.refuseRequest(c.req.param('id'))));
-  app.post('/machines/links/:id/unlink', async (c) => reply(c, await links.removeLink(c.req.param('id'))));
-  app.post('/machines/links/sync', async (c) => { await links.broadcastSync(); return c.json({ ok: true }); });
   // Send to server (D14, threat model row 51, move.mjs): the desktop moves a chat; the phone never sees these routes.
   // O48 provider profiles: desktop only; the phone has /profiles/names above and nothing here. The reply never holds a key.
   app.get('/profiles', (c) => reply(c, chat.profiles.list()));
@@ -1211,6 +1195,27 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const { error, ...result } = await mcp.saveBoard(body.space, body.board, body.base, body.confirm, body.file);
     return c.json(error ? { error, ...result } : result, !error ? 200 : error === 'registry-read-only' ? 403 : ['space-changed', 'hash-conflict', 'board-changed'].includes(error) ? 409 : ['save-failed', 'file-missing'].includes(error) ? 500 : 400);
   });
+  // Devices and linked machines: the desktop, or a signed-in phone. A linked machine's window (link:<id>) reads them and
+  // changes nothing here: what it approved would outlive its own unlinking.
+  const actor = (c) => c.get('device') ?? 'desktop';
+  const ownDevice = (c, next) => (c.req.method !== 'GET' && c.get('device')?.startsWith('link:') ? c.json({ error: 'device-required' }, 403) : next());
+  api.use('/devices/*', ownDevice, (c, next) => (auth ? next() : c.json({ error: 'remote-disabled' }, 404)));
+  api.use('/machines/links/*', ownDevice);
+  // self: the caller's own device, so a phone knows which row is the one in your hand.
+  api.get('/devices', (c) => c.json({ ...auth.list(), ...(c.get('device') && { self: c.get('device') }) }));
+  api.post('/devices/enrollments/:id/approve', (c) => reply(c, auth.approve(c.req.param('id'), actor(c))));
+  api.post('/devices/enrollments/:id/refuse', (c) => reply(c, auth.refuse(c.req.param('id'), actor(c))));
+  api.post('/devices/reset', (c) => reply(c, auth.reset(actor(c))));
+  api.post('/devices/:id/lock', (c) => reply(c, auth.lock(c.req.param('id'), actor(c))));
+  api.post('/devices/:id/revoke', (c) => reply(c, auth.revoke(c.req.param('id'), actor(c))));
+  api.get('/machines/links', (c) => c.json({ ...links.list(), ...(c.get('device') && { self: c.get('device') }) }));
+  api.get('/machines/tailnet', async (c) => c.json({ suffix: await tailnetSuffix() }));
+  api.post('/machines/links/request', async (c) => reply(c, await links.startRequest((await json(c))?.origin)));
+  api.post('/machines/links/complete', async (c) => reply(c, await links.finishRequest((await json(c))?.requestId)));
+  api.post('/machines/links/requests/:id/approve', (c) => reply(c, links.approveRequest(c.req.param('id'))));
+  api.post('/machines/links/requests/:id/refuse', (c) => reply(c, links.refuseRequest(c.req.param('id'))));
+  api.post('/machines/links/:id/unlink', async (c) => reply(c, await links.removeLink(c.req.param('id'))));
+  api.post('/machines/links/sync', async (c) => { await links.broadcastSync(); return c.json({ ok: true }); });
   app.route('/', api);
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
@@ -1513,11 +1518,17 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       return c.body(await readAsset(path.join(webRoot, '_astro', file)), 200,
         { 'content-type': types[path.extname(file)] ?? 'application/octet-stream', 'cache-control': 'private, max-age=31536000, immutable' });
     });
-    // Self-lock answers on its own socket, so that one is spared; every other socket of the device closes.
-    remoteApp.post('/lock', (c) => {
+    // A phone that locks or removes itself, or resets every device, is answered on its own socket, so that one is spared;
+    // every other socket of the device closes.
+    const spare = (c) => {
       const socket = c.env.incoming.socket, device = c.get('device');
       if (busy.get(socket)?.get(device) === 1) open.get(device)?.delete(socket);  // not when another request of it runs there
-      return reply(c, auth.lock(device, 'self'));
+    };
+    remoteApp.post('/lock', (c) => { spare(c); return reply(c, auth.lock(c.get('device'), 'self')); });
+    remoteApp.post('/devices/:id/:action?', (c, next) => {
+      const { id, action } = c.req.param(), device = c.get('device');
+      if (!device.startsWith('link:') && (id === 'reset' ? !action : id === device && ['lock', 'revoke'].includes(action))) spare(c);
+      return next();
     });
     // Rebuild + reload (c18, threat model row 64): the desktop's p9:rebuild for the phone. The UI build runs in the checkout
     // this daemon serves the phone from; the phone page and its files are read from disk per request, so the next load

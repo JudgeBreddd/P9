@@ -333,15 +333,15 @@ The files panel's **Send files to remote** copies your workspace's files to the 
 Link two P9 machines and each one's chats and Asks show in the other's window. Link only machines you trust with each other: linked machines are one trust zone.
 
 1. On the machine you want to reach, open Settings → Remote Connect → Your machines and turn on **Private https address**. The phone uses the same address ([what it needs](#turn-on-phone-access)).
-2. On the machine you are at, open Settings → Remote Connect → Your machines and enter the other machine's address. On a tailnet its name is enough (`my-server`): P9 asks the `tailscale` of the machine you are linking from for the rest and shows the address, for example `https://my-server.tail1234.ts.net`, before you link. A full https address works too.
+2. On the machine you are at, open Settings → Remote Connect → Your machines (on a phone, Settings → Your machines) and enter the other machine's address. On a tailnet its name is enough (`my-server`): P9 asks the `tailscale` of the machine you are linking from for the rest and shows the address, for example `https://my-server.tail1234.ts.net`, before you link. A full https address works too.
 3. Choose **Link machine**. A 6-digit code appears. Keep this page open until the other machine approves.
 4. On the other machine, in the same place under **Waiting to link**, check the code matches and choose **Approve**. The request lasts 10 minutes.
 
-The link form is in the desktop app. To link both ways, the machine you are at needs its Private https address on too; without it the other machine cannot reach back. **Unlink** on either machine ends the link.
+A phone links the machine it is signed in to. To link both ways, that machine needs its Private https address on too; without it the other machine cannot reach back. **Unlink** on either machine ends the link.
 
 ## Phone
 
-An optional phone view on your Tailscale network, signed in with a passkey that you approve from the computer. [Turn on phone access](#turn-on-phone-access) has the setup steps. An approved phone can do what you can do in P9, so approve only your own devices; a lost phone is cut off by revoking it from the desktop.
+An optional phone view on your Tailscale network, signed in with a passkey after you approve it on the computer, or on a phone already signed in. [Turn on phone access](#turn-on-phone-access) has the setup steps. An approved phone can do what you can do in P9, so approve only your own devices; a lost phone is cut off by removing it on the computer or on another signed-in phone. It could have let another device in, so check the list too.
 
 - **Tabs.** The phone uses the new Chat screen, with bottom tabs for Chat, Usage, Files, Terminal and Bento. The chat list opens a chat at its last message.
 - **Chat** matches the desktop: the composer, Mode, Model, photos, the plan and pinned cards, queued messages, and artifacts (tap a chip to open one full screen).
@@ -358,7 +358,7 @@ Phone access needs Tailscale on the computer and the phone.
 1. On the computer, open Settings → Remote Connect → Your machines and turn on **Private https address**. P9 opens it at once, with no restart: chats keep running. It shows the address, for example `https://my-server.tail1234.ts.net`.
 2. If a step is missing, P9 shows it there with **Check again**. There are two it can't do for you: turning on HTTPS certificates on Tailscale's DNS page, and on Linux `sudo tailscale set --operator=$USER`, once, so P9 may change Tailscale's settings without an admin password.
 3. Open the address on the phone and ask to join. It shows a 6-digit code.
-4. On the computer, open Settings → Remote Connect → **Devices**. The request shows there with its code. If the codes match, **Approve**; if not, **Refuse**.
+4. On the computer, open Settings → Remote Connect → **Devices**. The request shows there with its code. If the codes match, **Approve**; if not, **Refuse**. A phone already signed in can do this too, in its Settings → **Devices**.
 5. The phone creates its passkey and opens P9.
 
 Sign-in lasts 12 hours from your last use, and at most 7 days. Devices lists the phones signed in; **Remove** signs one out at once, and it has to ask again to come back. From a terminal, `pnpm teh devices --state "$XDG_RUNTIME_DIR/p9-foundation"` in the clone does the same, plus `lock <device id>` (a sign-out; the phone's passkey still works), `revoke <device id>` (gone for good) and `reset` (every device), and shows the last 50 sign-in events.
