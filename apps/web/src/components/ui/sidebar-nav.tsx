@@ -88,12 +88,14 @@ function ThreadCard({
   onSelect,
   menu,
   drag,
+  onPr,
 }: {
   thread: SidebarThread
   active: boolean
   onSelect: (id: string) => void
   menu?: React.ReactNode // the row's ⋯ menu, beside the card (a button cannot hold a button)
   drag?: boolean
+  onPr?: (thread: SidebarThread) => void // a click on the row's PR number (keyboard: the ⋯ menu's Open PR)
 }) {
   const running = thread.state === "running"
   const row = (
@@ -145,7 +147,8 @@ function ThreadCard({
           <span className="inline-flex shrink-0 items-center gap-1">
             {thread.pr && (
               <span data-slot="thread-pr" data-draft={thread.pr.draft || undefined} data-checks={thread.pr.checks ?? undefined} title={thread.pr.title}
-                className={cn("text-[11px] tabular-nums", thread.pr.checks === "FAILURE" || thread.pr.checks === "ERROR" ? "text-destructive" : "text-muted-foreground", thread.pr.draft && "opacity-70")}>
+                onClick={onPr && ((e) => { e.stopPropagation(); onPr(thread) })}
+                className={cn("text-[11px] tabular-nums", onPr && "hover:underline", thread.pr.checks === "FAILURE" || thread.pr.checks === "ERROR" ? "text-destructive" : "text-muted-foreground", thread.pr.draft && "opacity-70")}>
                 #{thread.pr.number}
               </span>
             )}
@@ -183,6 +186,7 @@ export function SidebarNav({
   onSelect,
   menu,
   drag,
+  onPr,
   className,
 }: {
   activeId: string
@@ -191,6 +195,7 @@ export function SidebarNav({
   onSelect: (id: string) => void
   menu?: (thread: SidebarThread) => React.ReactNode
   drag?: boolean // the chats' rows can be dragged onto a chat pane (CHAT_DRAG)
+  onPr?: (thread: SidebarThread) => void
   className?: string
 }) {
   const [showAll, setShowAll] = React.useState(false)
@@ -243,6 +248,7 @@ export function SidebarNav({
             onSelect={onSelect}
             menu={menu?.(t)}
             drag={drag}
+            onPr={onPr}
           />
         ))}
         {hiddenCount > 0 && (
@@ -296,6 +302,7 @@ export function SidebarNav({
               active={t.id === activeId}
               onSelect={onSelect}
             menu={menu?.(t)}
+              onPr={onPr}
             />
           ))}
         </CollapsibleContent>

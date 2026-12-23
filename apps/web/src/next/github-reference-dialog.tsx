@@ -383,11 +383,12 @@ export const call = (action: string, body: object): Promise<GithubAnswer> =>
 // Mounted by NextApp only while a chat of a linked project is showing (keyed by chat and repository, so either
 // changing closes the view). A #N reference button in the chat, or the Git card's View PR (the "p9-github" event),
 // opens that number here, and the card's Pull requests (the event with 0) the list; kept out of NextApp so none of it is parsed before /next is usable.
-export default function GithubReferences({ chat, project, store, openLink, Markdown }: { chat: string; project?: string | null; store: unknown; openLink: (url: string) => void; Markdown: MarkdownView }) {
-  const [number, setNumber] = React.useState<number | null>(null)
+export default function GithubReferences({ chat, project, store, openLink, Markdown, first, took }: { chat: string; project?: string | null; store: unknown; openLink: (url: string) => void; Markdown: MarkdownView; first?: number; took?: () => void }) {
+  const [number, setNumber] = React.useState<number | null>(first ?? null)
   const [fromList, setFromList] = React.useState(false)
   const show = (n: number | null, listed = false) => { setNumber(n); setFromList(listed) }
   React.useEffect(() => {
+    if (first) took?.() // a sidebar row's PR number, opened as this chat's view mounts
     const click = (event: MouseEvent) => {
       const button = (event.target as Element | null)?.closest?.<HTMLElement>("[data-github-reference]")
       if (button) show(Number(button.dataset.githubReference))

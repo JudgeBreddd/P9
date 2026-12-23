@@ -559,6 +559,8 @@ const greeting = (id: string) => GREETINGS[[...id].reduce((h, c) => (h * 31 + c.
 type ChatThread = {
   id: string
   title: string
+  asks?: number // its open Asks (the live store's row)
+  pr?: { number: number; draft: boolean; checks: string | null; title: string } | null
   agent: string
   agentId?: string // live: its runner's id, for its own pet
   lastEvent?: string | null // live: its newest event's kind (a pet thinks on "thought", looks failed on "error")
@@ -1324,6 +1326,22 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const githubRepo = (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === activeChat?.projectId)?.github?.repo
   const activeIdRef = React.useRef(activeId)
   activeIdRef.current = activeId
+  // A sidebar row's PR number or Ask jump: its chat opens, then the PR view (GithubReferences takes it on mount, as that
+  // chat's repository reads it) or the chat scrolls to its oldest open Ask, else its newest open approval or question.
+  // A target not on screen within 5 s is dropped.
+  const [rowGo, setRowGo] = React.useState<{ id: string; pr?: number; at: number } | null>(null)
+  const githubOf = (t: ChatThread) => (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === t.projectId)?.github
+  const goRow = (t: ChatThread, pr?: number) => {
+    if (pr && t.id === activeId) return void window.dispatchEvent(new CustomEvent("p9-github", { detail: pr }))
+    handleSelectThread(t.id); setRowGo({ id: t.id, pr, at: Date.now() })
+  }
+  React.useEffect(() => {
+    if (!rowGo || rowGo.pr || rowGo.id !== activeId) return
+    const ask = openAsks[0]?.id, m = activeChat?.messages.findLast((x: ChatMessage) => x.ask && !x.ask.chosen && !x.ask.sending)
+    const el = ask ? document.querySelector(`[data-ask-block="${CSS.escape(ask)}"]`) : m && document.querySelector(`[data-msg="${CSS.escape(m.id)}"]`)
+    if (el) requestAnimationFrame(() => el.scrollIntoView({ block: "center" }))
+    if (el || Date.now() - rowGo.at > 5000) setRowGo(null)
+  })
   // Why a file was not attached (the old screen's words), under the box until the next send or another chat. A send clears
   // it, so one shown is newer than the chat's sendError and is said first.
   const [attachSay, setAttachSay] = React.useState<string | null>(null)
@@ -2180,11 +2198,22 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             {t.unseen === "failed" ? <XIcon className="size-2 stroke-4 text-destructive" /> : <span className="size-1.5 rounded-full bg-foreground" />}
           </span>
         )}
-        {t.canStop && (
+        {/* One action on hover or focus (Part 4): go to the Ask while it waits on you, else Stop while it works, else Archive. */}
+        {(t.state === "needs-review" || !!t.asks) ? (
+          <Button variant="ghost" size="icon-xs" data-slot="thread-go-ask" aria-label={`Go to the Ask in ${t.title}`} title="Go to the Ask" onClick={() => goRow(t)}
+            className="absolute top-1 right-8 bg-card text-ring opacity-0 focus-visible:opacity-100 group-hover/thread:opacity-100 [@media(hover:none)]:hidden">
+            <HandIcon className="size-3" />
+          </Button>
+        ) : t.canStop ? (
           <Button variant="ghost" size="icon-xs" data-slot="thread-stop" aria-label={`Stop ${t.title}`} title={`Stop ${usageNames[t.agent as keyof typeof usageNames] ?? t.agent} in this chat`}
             onClick={() => store.toggleThreadState(t.id)}
             className="absolute top-1 right-8 bg-card text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/thread:opacity-100 [@media(hover:none)]:hidden">
             <SquareIcon className="size-3" />
+          </Button>
+        ) : t.state !== "running" && !t.archived && (
+          <Button variant="ghost" size="icon-xs" data-slot="thread-archive" aria-label={`Archive ${t.title}`} title="Archive" onClick={() => archiveChat(t, true)}
+            className="absolute top-1 right-8 bg-card text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/thread:opacity-100 [@media(hover:none)]:hidden">
+            <ArchiveIcon className="size-3" />
           </Button>
         )}
         {f && (
@@ -2240,6 +2269,10 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             <DropdownMenuSeparator />
           </>
         )}
+        {/* The row's quick actions, for a phone's long press and the keyboard. */}
+        {(t.state === "needs-review" || !!t.asks) && <DropdownMenuItem data-slot="chat-go-ask" onClick={() => goRow(t)}><HandIcon />Go to the Ask</DropdownMenuItem>}
+        {t.pr && githubOf(t) && <DropdownMenuItem data-slot="chat-open-pr" onClick={() => goRow(t, t.pr!.number)}><FileTextIcon />Open PR #{t.pr.number}</DropdownMenuItem>}
+        {t.canStop && <DropdownMenuItem data-slot="chat-stop-turn" onClick={() => store.toggleThreadState(t.id)}><SquareIcon />Stop the turn</DropdownMenuItem>}
         {snap.projects.length > 0 && (
           <DropdownMenuGroup>
             <DropdownMenuLabel>Move to project</DropdownMenuLabel>
@@ -2551,6 +2584,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         archivedThreads={archivedThreads}
         onSelect={handleSelectThread}
         menu={isLive ? (t) => rowExtras(t as ChatThread) : undefined}
+        onPr={isLive ? (t) => githubOf(t as ChatThread) ? goRow(t as ChatThread, t.pr!.number) : handleSelectThread(t.id) : undefined}
         drag={!isPhone && isDesktop}
       />
       </div>
@@ -3969,7 +4003,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         })()}
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setPage(null); setProjectPage(null) }} />
         {githubRepo && activeId && <React.Suspense fallback={null}>
-          <GithubReferences key={activeId + githubRepo} chat={activeId} project={activeChat?.projectId} store={store} openLink={openLink} Markdown={Markdown} />
+          <GithubReferences key={activeId + githubRepo} first={rowGo?.id === activeId ? rowGo.pr : undefined} took={() => setRowGo(null)} chat={activeId} project={activeChat?.projectId} store={store} openLink={openLink} Markdown={Markdown} />
         </React.Suspense>}
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
