@@ -562,6 +562,8 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
     assert.notEqual(await colour(header.getByText('+42', { exact: true })), await colour(header.getByText('−7', { exact: true })), 'added green, removed red');
     assert.equal(await colour(header.getByText('fix-cards → main')), await colour(dialog.getByText('#13', { exact: true }).first()), 'branches in the PR number\'s blue');
     // Wide on a desktop, the whole screen on a phone.
+    // Measured once the opening animation, which scales it, has ended.
+    await dialog.evaluate((el) => Promise.allSettled(el.getAnimations().map((a) => a.finished)));
     const box = await dialog.boundingBox();
     if (say === 'phone') assert.ok(box.width >= 389 && box.height >= 899, 'phone: full screen ' + JSON.stringify(box));
     else assert.ok(box.width >= 1000, 'desktop: a large panel ' + JSON.stringify(box));
