@@ -1,15 +1,10 @@
-// What the window lists after an update, one short line per change. Each change that a user sees appends its line here,
-// with version left at package.json's (test/whats-new.test.mjs). A nightly build carries only the lines added since the
-// last published nightly, under its own version (scripts/nightly.mjs); the popup links to the release page for the rest.
+// Written by the nightly for this build only (scripts/nightly.mjs); the repo's copy lists what is coming.
 export const WHATS_NEW = {
-  version: '0.2.0-beta.0',
-  changes: [
+  "version": "0.2.0-beta.6",
+  "changes": [
     "Rest the pointer on a link in chat to see the page title and site.",
-    "Prime is now Capcom: a headset button, off until you turn it on in Settings > Chat Focus. One Capcom chat at a time.",
-    "Capcom: workers report in a back lane, and its goal bar ticks each one off once it is archived.",
-    "Settings > Delegation is gone: Who may start workers is in Chat Focus, and agents pick each worker's provider and model.",
-    "The usage ping is now on by default (a random ID, the version, the system). Untick it here to keep it off.",
     "An Ask you have not answered shows what the agent went with: keep it, or pick another.",
-    "Back lane turns are now one line above the newest reply, not a row each; open it to see the last 10.",
-  ],
+    "Back lane turns are now one line above the newest reply, not a row each; open it to see the last 10."
+  ]
 };
+
