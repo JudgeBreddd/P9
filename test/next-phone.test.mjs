@@ -1,5 +1,6 @@
 // A phone's /next: the daemon serves /next/ to a signed-in phone, marked so its live store talks to the daemon over HTTP
 // (apps/web/src/next/phone-chat.mjs) with the phone's cookie, CSRF token and operation IDs.
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
@@ -371,11 +372,21 @@ test('a phone shows the front chat\'s headset on its row, its header and the but
   await shot(page, 'phone-front-row');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Chat Focus', exact: true }).click();
-  const box = page.locator('[data-slot="settings-window"]').getByRole('checkbox', { name: FRONT_NAME });
+  const box = page.locator('[data-slot="settings-window"]').getByRole('checkbox', { name: FRONT_NAME, exact: true });
   await box.waitFor({ timeout: 10000 });
   await box.scrollIntoViewIfNeeded();
   assert.equal(await box.isChecked(), true);
   await shot(page, 'phone-front-switch');
+  const wake = page.locator('[data-slot="settings-window"]').getByRole('checkbox', { name: `Let ${FRONT_NAME} wake stopped chats` });
+  assert.equal(await wake.isChecked(), true, 'on from the start');
+  await wake.click();
+  for (let i = 0; i < 100 && (await server.desk('/front')).body.wake !== false; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await server.desk('/front')).body.wake, false);
+  await page.waitForFunction((el) => el.getAttribute('aria-checked') !== 'true' && !el.checked, await wake.elementHandle());
+  await wake.scrollIntoViewIfNeeded();
+  await shot(page, 'phone-front-wake');
+  await page.evaluate(() => document.documentElement.classList.toggle('dark'));
+  await shot(page, 'phone-front-wake-other');
   assert.deepEqual(errors, []);
 });
 
@@ -962,6 +973,87 @@ test('a phone\'s /next Files makes, renames and deletes files and folders throug
   assert.doesNotMatch(await note.innerText(), /locked/);
   assert.equal(await readFile(path.join(outside, 'late.txt'), 'utf8').catch(() => null), null);
   assert.deepEqual(refused, ['400 POST /files', '409 PATCH /files', '403 POST /files'], 'only the locked name, the taken name and the stale token are refused');
+  assert.deepEqual(errors, []);
+});
+
+// Files' Run and New scratch file on a phone, through the real daemon: a new scratch file opens at once, Run saves it and
+// starts it in a real terminal below the code, and what the program asks for is typed there.
+test('a phone\'s /next Files makes a scratch file, runs it, answers what it asks, and runs it again', { timeout: 120000 }, async (t) => {
+  const { server, page, errors, session } = await phoneWithChat(t, 'next-files-run');
+  await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Files', exact: true }).click();
+  const view = page.locator('[data-slot="footer-page"][data-page="files"]'), ed = page.locator('[data-slot="file-editor"]'), pane = ed.locator('[data-slot="file-run"]');
+  const code = ed.locator('[data-slot="file-text"]'), scratch = view.getByRole('button', { name: 'New scratch file' });
+  const shows = (text) => page.waitForFunction((x) => document.querySelector('[data-slot="file-run"] .xterm-rows')?.textContent.includes(x), text, { timeout: 20000 });
+  const running = async () => (await server.desk('/terminals')).body.terminals.filter((x) => x.state === 'running').length;
+  await view.locator('[data-file="note.txt"]').waitFor({ timeout: 30000 });
+  await scratch.click();
+  await shot(page, 'phone-next-files-scratch');
+  await page.getByRole('menuitem', { name: 'Python', exact: true }).click();
+  await code.waitFor();
+  const title = await ed.getByRole('heading').innerText();
+  assert.match(title, /^scratch\/scratch-\d{4}-\d\d-\d\d\.py$/);
+  await code.click();
+  await page.keyboard.insertText('name = input("Your name? ")\nprint("hello", name.upper())\n');
+  await ed.getByRole('button', { name: 'Run', exact: true }).click();
+  await shows('Your name?');
+  assert.equal(await readFile(path.join(server.workspace, title), 'utf8'), 'name = input("Your name? ")\nprint("hello", name.upper())\n', 'saved first');
+  await shot(page, 'phone-next-files-run');
+  // With the keyboard up there is room for one of the two: the terminal while it is typed in, the code while that is.
+  await pane.locator('[data-slot="dev-terminal-screen"]').click();
+  await page.setViewportSize({ width: 390, height: 480 });
+  await page.waitForFunction(() => document.body.classList.contains('kbd'), null, { timeout: 5000 });
+  await code.waitFor({ state: 'hidden' });
+  await page.keyboard.type('ada');
+  await page.keyboard.press('Enter');
+  await shows('hello ADA');
+  await shot(page, 'phone-next-files-run-typing');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await code.waitFor();
+  await code.click();
+  await page.setViewportSize({ width: 390, height: 480 });
+  await pane.waitFor({ state: 'hidden' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await pane.waitFor();
+  assert.deepEqual(await sticksOut(page, '[data-slot="file-editor"]'), [], 'it fits at 390');
+  await pane.getByRole('button', { name: 'Run again' }).click();
+  await page.waitForFunction(() => { const s = document.querySelector('[data-slot="file-run"] .xterm-rows')?.textContent ?? ''; return s.includes('Your name?') && !s.includes('ADA'); }, null, { timeout: 20000 });
+  assert.equal(await running(), 1, 'the first run ended');
+  // The page read again (a phone does it to one left in the background) knows of no run: opening the file finds it.
+  await page.reload();
+  await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Files', exact: true }).click();
+  await view.locator('[data-dir="scratch"]').click();
+  await view.locator(`[data-file="${title}"]`).click();
+  await shows('Your name?');
+  assert.equal(await running(), 1, 'the same run goes on');
+  await pane.getByRole('button', { name: 'Stop', exact: true }).click();
+  await pane.locator('[data-slot="dev-terminal-state"]').getByText('Stopped', { exact: true }).waitFor();
+  assert.equal(await running(), 0);
+  // The same request without the sign-in, without its token, or in a folder the phone has not opened starts nothing.
+  const body = { path: title, hash: createHash('sha256').update(await readFile(path.join(server.workspace, title))).digest('hex') };
+  const run = async (more, body) => (await server.remote('/files/run', { method: 'POST', body, ...more, headers: { 'x-p9-op': crypto.randomUUID(), ...more.headers } })).status;
+  assert.equal(await run({}, body), 401);
+  assert.equal(await run({ session, headers: { 'x-p9-csrf': 'wrong' } }, body), 403);
+  assert.ok(await run({ session }, { ...body, root: server.directory }) >= 400);
+  assert.equal(await running(), 0);
+  await pane.getByRole('button', { name: 'Hide the terminal' }).click();
+  await ed.getByRole('button', { name: 'Show run' }).waitFor();
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'detached' });
+  // The scratch folder is picked in the same menu; one that cannot be used is refused in words.
+  const ask = page.locator('[data-slot="file-name-ask"]'), folder = ask.getByRole('textbox', { name: 'Folder' });
+  await scratch.click();
+  await page.getByRole('menuitem', { name: 'Scratch folder…' }).click();
+  await folder.waitFor();
+  assert.equal(await folder.inputValue(), 'scratch');
+  await folder.fill('.git');
+  await ask.getByRole('button', { name: 'Use this folder' }).click();
+  await ask.getByText(/^Not changed: /).waitFor();
+  await folder.fill('tries');
+  await ask.getByRole('button', { name: 'Use this folder' }).click();
+  await ask.waitFor({ state: 'detached' });
+  await scratch.click();
+  await page.getByRole('menuitem', { name: 'Markdown', exact: true }).click();
+  await ed.getByRole('heading', { name: /^tries\/scratch-.*\.md$/ }).waitFor();
   assert.deepEqual(errors, []);
 });
 

@@ -10,7 +10,7 @@ export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]
 // closed sprint's folder copy and Folder sprints, and the Bento board (k9/, k9-board.mjs). An action not here is refused
 // (test/next-live-2.test.mjs checks the list).
 export const NEXT_MISSION = [
-  'folders', 'list', 'overview', 'answer', 'projectList', 'read', 'projectRead', 'image', 'projectImage', 'save', 'fileMake', 'fileRename', 'fileRemove',
+  'folders', 'list', 'overview', 'answer', 'projectList', 'read', 'projectRead', 'image', 'projectImage', 'save', 'fileMake', 'fileRename', 'fileRemove', 'fileRun', 'scratch',
   'sprintCopies', 'sprintPreview', 'sprintClose', 'sprintApply',
   // Bento: tiles, cards, lists, runs, Allow, notes, Archive, Fix with Claude, the saved layout and community widgets.
   'data', 'dataAllow', 'card', 'checklist', 'checklistSet', 'run', 'output', 'launch', 'folder', 'folderFile', 'folderArchive',
@@ -92,6 +92,7 @@ export const NEXT_ACTIONS = [
   'deleteMacro',
   'gitPr',
   'gitWorktrees',
+  'gitDiff',
   'githubReference',
   'githubPulls',
   'lock',
@@ -252,7 +253,9 @@ export const chatRoutes = (AGENT_IDS) => {
     // The front chat (chat.mjs): its switch, name and the open one; and the switch saved.
     front: () => ['GET', '/front'],
     // Or one of its two prompts (the front chat's settings): text, or null for the shipped one.
-    frontSetting: ({ on, prompt, text }) => (typeof on === 'boolean' ? ['POST', '/front/setting', { on }]
+    // Or whether it may wake stopped chats.
+    frontSetting: ({ on, wake, prompt, text }) => (typeof on === 'boolean' ? ['POST', '/front/setting', { on }]
+      : typeof wake === 'boolean' ? ['POST', '/front/setting', { wake }]
       : ['front', 'lane'].includes(prompt) && (text === null || typeof text === 'string') && ['POST', '/front/setting', { prompt, text }]),
     idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],
   };

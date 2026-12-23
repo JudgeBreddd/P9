@@ -192,14 +192,15 @@ export function createTerminal({ screen, state, connect, open = null }) {
   return { attach, close, fit, sendKeys, paste, show, text, focus: () => term.view?.focus(), get open() { return Boolean(term.socket); } };
 }
 
-// The newest running shell, or a new one, through a bridge's terminal(action) call (the desktop's p9.terminal):
+// The newest running shell, or a new one, through a bridge's terminal(action) call (the desktop's p9.terminal). A file's
+// run (file) is skipped: its file shows it. Answers
 // { id }; { tmux: true } with no tmux; { unavailable: reason } with no terminal backend here; else { say } for the toolbar.
 export async function pickShell(ask) {
   const list = await ask('list').catch(() => null);
   if (list?.body?.error === 'tmux-not-found') return { tmux: true };
   if (list?.body?.error === 'terminal-unavailable') return { unavailable: list.body.reason };
   if (list?.status !== 200) return { say: 'Terminals are unavailable' };
-  const id = list.body.terminals.filter((x) => x.state === 'running').at(-1)?.id;
+  const id = list.body.terminals.filter((x) => x.state === 'running' && !x.file).at(-1)?.id;
   return id ? { id } : makeShell(ask);
 }
 // A new shell, answered the way pickShell answers (the phone's New).

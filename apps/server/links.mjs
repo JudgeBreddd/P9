@@ -1,8 +1,9 @@
 // Links between two chats: the user names a chat with @ in a message, and the two chats' agents may then read, ask and
 // message each other, across projects (SECURITY.md § Delegate, "Linked chats"). Only chat.mjs's prompt(), for the user's own
 // message, makes one; it goes when the user removes it, or either chat is archived or deleted.
-// Kept in prefs under link:<a>:<b>, the two IDs sorted, as { at, n, stopped }. n: messages between the two since the user last
+// Kept in prefs under link:<a>:<b>, the two IDs sorted, as { at, n, stopped, wake }. n: messages between the two since the user last
 // wrote in either (the loop guard, delegate.mjs). stopped: the user stopped them; nothing goes until the user writes again.
+// wake: the ends whose next message may start the other when it is stopped, one each, given by the user's @ (delegate.mjs, wakeFirst).
 export const LINK_ROUNDS = 6;
 const keyOf = (a, b) => 'link:' + [a, b].sort().join(':');
 
@@ -34,6 +35,9 @@ export function createLinks({ db, chatOf, emit }) {
     state: read,
     count(a, b, by) { const it = read(a, b); if (it) write(a, b, { ...it, n: Math.max(0, it.n + by) }); },
     set(a, b, change) { const it = read(a, b); if (it) write(a, b, { ...it, ...change }); },
-    word(id) { for (const other of of(id)) { const it = read(id, other); if (it.n || it.stopped) write(id, other, { at: it.at, n: 0 }); for (const hook of wordHooks) hook(id, other); } },
+    // The user named the other with @, now or again: the next message each way may wake a stopped one. woke: that one went.
+    grant(a, b) { this.set(a, b, { wake: [a, b] }); },
+    woke(from, to) { const it = read(from, to); if (it?.wake?.includes(from)) write(from, to, { ...it, wake: it.wake.filter((x) => x !== from) }); },
+    word(id) { for (const other of of(id)) { const it = read(id, other); if (it.n || it.stopped) write(id, other, { at: it.at, n: 0, ...(it.wake && { wake: it.wake }) }); for (const hook of wordHooks) hook(id, other); } },
   };
 }

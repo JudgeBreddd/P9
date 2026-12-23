@@ -1404,6 +1404,10 @@ const sevenSetup = async (t) => {
     const k = await a.tool('open_chat', { text: 'hello', title }); await a.done(k.chat); kids.push(k.chat);
   }
   await close(kids[1]);
+  // b did not start them, so it may wake the two stopped ones only as the user named them to it (test/links.test.mjs).
+  const at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+  assert.equal((await call(instance, `/chat/${b.conversation}/prompt`, 'POST', { text: 'hello', links: [kids[0], kids[1]] })).status, 202);
+  await until(instance, (e) => e.conversation === b.conversation && e.type === 'turn-end', at);
   return { instance, a, b, kids };
 };
 // PD-1 (f): a parent's effort is its model's, so a worker on another model starts on that agent's own default.
@@ -1666,16 +1670,19 @@ test('Delegate peer help: ask_chat asks a chat the user opened to questions; its
   assert.equal(got.error, 'not-answered');
   assert.equal(got.reason, 'cancelled');
 
-  // A stopped helper is woken with no approval: the user opening it to questions was the yes.
+  // Opening a chat to questions is no yes to waking it: stopped, the user is asked first, as an Ask and not an approval.
   await call(instance, `/chat/${B}/stop`, 'POST');
-  got = await a.tool('ask_chat', { chat: B, text: 'mode' });
+  assert.equal((await a.tool('ask_chat', { chat: B, text: 'mode' })).error, 'waiting-for-user');
+  const [wake] = (await call(instance, '/asks')).body.asks;
+  assert.equal((await call(instance, `/asks/${wake.id}/answer`, 'POST', { text: 'Wake it', via: 'list' })).status, 200);
+  got = await a.tool('ask_chat', {});
   assert.equal(got.reply, 'mode:plan');
   assert.ok(!(await events(instance, a.conversation)).some((e) => e.type === 'approval'), 'the asker\'s user was never asked');
 
   // Closed again: refused.
   await open(B, false);
   assert.equal((await a.tool('ask_chat', { chat: B, text: 'mode' })).error, 'not-askable');
-  console.log('PASS Delegate peer help: opt-in per chat, beside only, alone and read-only, approval rejected, tools read-only, mode back, cancel, a stopped helper woken unasked');
+  console.log('PASS Delegate peer help: opt-in per chat, beside only, alone and read-only, approval rejected, tools read-only, mode back, cancel, a stopped helper woken once the user says so');
 });
 
 test('Delegate sprint task appears in the list and live events and becomes idle', { timeout: 120000 }, async (t) => {

@@ -189,12 +189,13 @@ function CommentCard({ c, later, jump, Markdown }: { c: Comment; later: Comment[
 
 type Row = { kind: "add" | "del" | "ctx" | "hunk"; text: string; line?: number }
 type FilePatch = { path: string; added: number; removed: number; rows: Row[] }
-// A unified diff by file: its hunks' lines, each added or kept line with its number in the new file.
-const filesOf = (diff: string) => {
+// A unified diff by file: its hunks' lines, each added or kept line with its number in the new file. git quotes a name
+// with a tab, a quote or a line break in it.
+export const filesOf = (diff: string) => {
   const files: FilePatch[] = []
   let file: FilePatch | null = null, line = 0, inHunk = false
   for (const t of diff.replace(/\n$/, "").split("\n")) {
-    const head = /^diff --git a\/.* b\/(.*)$/.exec(t), hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(t)
+    const head = /^diff --git "?a\/.* "?b\/(.*?)"?$/.exec(t), hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(t)
     if (head) { files.push(file = { path: head[1], added: 0, removed: 0, rows: [] }); inHunk = false }
     else if (!file) continue
     else if (hunk) { line = Number(hunk[1]); inHunk = true; file.rows.push({ kind: "hunk", text: t }) }
@@ -207,23 +208,24 @@ const filesOf = (diff: string) => {
 }
 const ROW = { add: "bg-success/10", del: "bg-destructive/10", ctx: "", hunk: "bg-muted/50 text-muted-foreground" }
 const SIGN = { add: "+", del: "−", ctx: " ", hunk: "" }
-function FileDiff({ file, target }: { file: FilePatch; target: number | null }) {
+/** bare: the lines alone, edge to edge, long ones wrapped (the phone's Changes view, which names the file itself). */
+export function FileDiff({ file, target = null, bare }: { file: FilePatch; target?: number | null; bare?: boolean }) {
   const hit = target != null && file.rows.some((r) => r.line === target)
   // Each file in its own language (the chat's highlighter); a hunk header is drawn as it is.
   const code = file.rows.map((r) => r.kind === "hunk" ? "" : r.text).join("\n")
   const lines = useHighlightedCode(code, codeLanguage(file.path.split(".").pop()))
   return <section aria-label={file.path} data-file={file.path} data-target={target != null && !hit ? "" : undefined}
-    className={cn("overflow-hidden rounded-lg border border-border", target != null && !hit && "border-link")}>
-    <h3 className="flex items-baseline gap-2 border-b border-border bg-muted/40 px-3 py-1.5 font-mono text-xs">
+    className={cn(!bare && "overflow-hidden rounded-lg border border-border", target != null && !hit && "border-link")}>
+    {!bare && <h3 className="flex items-baseline gap-2 border-b border-border bg-muted/40 px-3 py-1.5 font-mono text-xs">
       <span className="min-w-0 flex-1 truncate">{file.path}</span>
       <span className="text-success">+{file.added}</span><span className="text-destructive">−{file.removed}</span>
-    </h3>
+    </h3>}
     <div className="overflow-x-auto py-1 font-mono text-xs leading-relaxed">{file.rows.map((r, i) =>
       <div key={i} data-kind={r.kind} data-line={r.line} data-target={r.line != null && r.line === target ? "" : undefined}
-        className={cn("flex w-max min-w-full whitespace-pre", ROW[r.kind], r.line != null && r.line === target && "ring-1 ring-link ring-inset")}>
+        className={cn("flex", bare ? "whitespace-pre-wrap wrap-anywhere" : "w-max min-w-full whitespace-pre", ROW[r.kind], r.line != null && r.line === target && "ring-1 ring-link ring-inset")}>
         <span className="w-10 shrink-0 select-none pr-2 text-right text-muted-foreground tabular-nums">{r.line ?? ""}</span>
         <span className={cn("w-4 shrink-0 select-none", r.kind === "add" ? "text-success" : r.kind === "del" ? "text-destructive" : "")}>{SIGN[r.kind]}</span>
-        <span className="pr-3">{r.kind === "hunk" ? r.text : lines[i] ?? r.text}</span>
+        <span className="min-w-0 pr-3">{r.kind === "hunk" ? r.text : lines[i] ?? r.text}</span>
       </div>)}</div>
   </section>
 }
