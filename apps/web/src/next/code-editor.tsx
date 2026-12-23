@@ -42,13 +42,14 @@ const theme = EditorView.theme({
   ".cm-specialChar": { color: "var(--destructive)" },
   ".cm-panels": { backgroundColor: "var(--card)", color: "var(--card-foreground)", fontFamily: "var(--font-sans)" },
   ".cm-panels.cm-panels-top": { borderBottom: "1px solid var(--border)" },
-  ".cm-panel.cm-search, .cm-panel.cm-gotoLine": { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.375rem", padding: "0.5rem 2.75rem 0.5rem 0.5rem" },
+  ".cm-panels.cm-panels-bottom": { borderTop: "1px solid var(--border)" },
+  ".cm-panel.cm-search, .cm-panel.cm-goto-line": { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.375rem", padding: "0.5rem 2.75rem 0.5rem 0.5rem" },
   ".cm-panel.cm-search :is(input, button, label)": { margin: "0" },
   ".cm-panel .cm-textfield": { flex: "1 1 8rem", minWidth: "0", height: "2rem", fontSize: "0.875rem", padding: "0 0.625rem", border: "1px solid var(--input)", borderRadius: "var(--radius-md)", backgroundColor: "transparent", color: "inherit" },
   ".cm-panel .cm-textfield:focus-visible": { outline: "2px solid var(--ring)" },
   ".cm-panel .cm-button": { height: "2rem", padding: "0 0.625rem", border: "1px solid var(--border)", borderRadius: "var(--radius-md)", background: "var(--muted)", color: "inherit", fontSize: "inherit" },
-  ".cm-panel.cm-search label": { display: "inline-flex", alignItems: "center", gap: "0.25rem", fontSize: "inherit" },
-  ".cm-panel :is(button, .cm-dialog-close)[name=close]": { top: "0.375rem", right: "0.375rem", width: "2rem", height: "2rem", fontSize: "1.25rem", color: "inherit" },
+  ".cm-panel.cm-search label, .cm-panel.cm-goto-line label": { display: "inline-flex", alignItems: "center", gap: "0.25rem", fontSize: "inherit" },
+  ".cm-panel [name=close], .cm-panel .cm-dialog-close": { top: "0.375rem", right: "0.375rem", width: "2rem", height: "2rem", fontSize: "1.25rem", color: "inherit" },
   // Finding by pattern and selecting every match are left to a wider screen, where Replace gets a row of its own.
   "@media (width < 40rem)": { ".cm-panel.cm-search [name=select], .cm-panel.cm-search label:has([name=re])": { display: "none" } },
   "@media (width >= 40rem)": { ".cm-panel.cm-search .cm-textfield[name=replace]": { flexBasis: "50%" } },
@@ -73,9 +74,9 @@ const keys: KeyBinding[] = [
   ...[...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap].filter((k) => k.key !== "Escape"),
 ]
 
-/** The file's own indent: its first indented line's, else the language's usual one. */
+/** The file's own indent: its first line in by a tab or 2, 4 or 8 spaces, else the language's usual one. */
 const indentOf = (text: string, language: string) => {
-  const first = /^(\t| {2,8})(?=\S)/m.exec(text)?.[1]
+  const first = /^(\t| {2}| {4}| {8})(?=\S)/m.exec(text)?.[1]
   return first ?? (language === "python" ? "    " : "  ")
 }
 // CodeMirror keeps text with \n line ends: a file written with \r\n all through gets them back in what onChange gives.
@@ -129,6 +130,8 @@ export default function CodeEditor({ value, language, label, readOnly = false, l
         ],
       }),
     })
+    // Go to line closes on Escape but lets the key through, and the window would close with it.
+    box.current!.addEventListener("keydown", (e) => { if (e.key === "Escape" && (e.target as Element).closest(".cm-dialog")) e.stopPropagation() })
     // A language that does not load leaves the text plain.
     if (Object.hasOwn(LANGUAGES, language)) LANGUAGES[language]().then((l) => { if (editor.current === view) view.dispatch({ effects: grammar.reconfigure(l) }) }, () => {})
     return () => { editor.current = null; view.destroy() }

@@ -9,7 +9,7 @@ const LINES = 5000;
 const DISK = {
   'big.py': Array.from({ length: LINES }, (_, i) => i % 5 ? `    value_${i + 1} = compute(${i + 1}, "text")  # line ${i + 1}` : `def step_${i + 1}(count):`).join('\n') + '\n',
   'small.py': 'def step(count):\n    return count\n',
-  'crlf.txt': 'one\r\ntwo\r\nthree\r\n', 'tabs.ts': 'function a() {\n\treturn 1\n}\n', 'note.md': '# Title\n\nSome *words* here\n', 'run.sh': 'echo "hi" # say it\n', 'data.json': '{"a": 1}\n', 'look.css': 'a { color: red }\n',
+  'crlf.txt': 'one\r\ntwo\r\nthree\r\n', 'tabs.ts': 'function a() {\n\treturn 1\n}\n', 'note.md': '# Title\n\nSome *words* here\n', 'run.sh': 'echo "hi" # say it\n', 'data.json': '{"a": 1}\n', 'spaced.ts': 'function a() {\n   // odd\n    return 1\n}\n', 'look.css': 'a { color: red }\n',
 };
 const P = '44444444-4444-4444-8444-444444444444';
 
@@ -153,6 +153,13 @@ test('/next Files editor: colours each language while typing, indents by the fil
   assert.equal(await fileText(page), DISK['tabs.ts'], 'undo goes back to the text on disk');
   await ed.getByText('saved', { exact: true }).waitFor();
   await close();
+  // One line in by 3 spaces is not the file's indent.
+  await link('spaced.ts').click();
+  await fileTextIs(page, DISK['spaced.ts']);
+  await text.press('ControlOrMeta+End');
+  await page.keyboard.press('Tab');
+  assert.equal(await fileText(page), DISK['spaced.ts'] + '    ');
+  await close();
   assert.deepEqual(errors, []);
 });
 
@@ -181,6 +188,16 @@ test('/next Files editor: a read-only file takes no typing, Escape closes Find b
   await find.getByPlaceholder('Find').press('Escape');
   await find.waitFor({ state: 'detached' });
   assert.equal(await ed.count(), 1, 'the file stays open');
+  // The same for Go to line.
+  await text.press('Control+Alt+g');
+  const go = ed.locator('.cm-goto-line');
+  await go.locator('input').fill('3');
+  await settled();
+  await shot('desktop-editor-goto-dark');
+  await go.locator('input').press('Escape');
+  await go.waitFor({ state: 'detached' });
+  await settled();
+  assert.equal(await ed.count(), 1, 'the file stays open after Go to line too');
   // Written with \r\n: saved with them.
   await text.press('Control+s');
   await ed.getByText('saved', { exact: true }).waitFor();

@@ -21,7 +21,8 @@ import { beforeLogin, phoneRequest } from "./phone-chat.mjs"
 import { say } from "./say"
 import { toast } from "@/components/ui/toast"
 
-const CodeEditor = lazy(() => import("./code-editor"))
+const loadEditor = () => import("./code-editor")
+const CodeEditor = lazy(loadEditor)
 
 export type Entry = { name: string; dir: boolean }
 type Failed = { error: string }
@@ -340,7 +341,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
   const [image, setImage] = React.useState<{ src: string } | Failed | null>(null)
   // Kept with its file's name: a save's answer that lands after another file opened is not shown on that one.
   const [answer, setConflict] = React.useState<{ name: string; diskContent?: string; diskHash?: string } | null>(null)
-  const [reads, setReads] = React.useState(0)
+  const [reads, setReads] = React.useState(0), [loads, setLoads] = React.useState(0)
   const [copied, setCopied] = React.useState("")
   const jumped = React.useRef("")
   const project = name ? PROJECT.exec(name) : null, own = name ? CHAT.exec(name) : null
@@ -361,6 +362,8 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
     if (isImage) void files.image(name).then((r) => live && setImage(r))
     // Read again on every open, so a file changed elsewhere shows as it is now; only a draft is kept.
     else {
+      // Also for a file that opens to read: Edit then works if the signal is gone by the time it is pressed.
+      loadEditor().catch(() => {})
       const old = docs.get(key)
       if (old && old.text === old.saved) { docs.delete(key); redraw() }
       void files.read(name).then((r) => {
@@ -399,7 +402,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
               <>
                 <p>Changed on disk since you opened it. Your text is still here.</p>
                 <div className="flex gap-2">
-                  <Button variant="outline" size="sm" onClick={() => { if (d) Object.assign(d, { text: conflict.diskContent ?? "", saved: conflict.diskContent ?? "", hash: conflict.diskHash }); setConflict(null) }}>Load disk version</Button>
+                  <Button variant="outline" size="sm" onClick={() => { if (d) Object.assign(d, { text: conflict.diskContent ?? "", saved: conflict.diskContent ?? "", hash: conflict.diskHash }); setLoads((n) => n + 1); setConflict(null) }}>Load disk version</Button>
                   <Button size="sm" disabled={offline} title={offline ? "Offline: saves once online" : undefined} onClick={() => void save(conflict.diskHash)}>Save mine over it</Button>
                 </div>
               </>
@@ -430,7 +433,8 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
             </div>
           ) : (
             <React.Suspense fallback={<p className="m-auto text-xs text-muted-foreground">Loading…</p>}>
-              <CodeEditor key={key} value={d.text} language={lang} label={shownName} readOnly={fixed}
+              {/* The disk's version starts a new editor, so undo cannot bring the old text back over it. */}
+              <CodeEditor key={key + "\0" + loads} value={d.text} language={lang} label={shownName} readOnly={fixed}
                 line={jumped.current === spot ? undefined : line} onJumped={() => { jumped.current = spot }}
                 onChange={(text) => { d.text = text; redraw() }} />
             </React.Suspense>

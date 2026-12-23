@@ -568,9 +568,16 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   assert.equal(await view.locator('[data-file="notes/plan.txt"]').count(), 1);
   await shot(page, 'phone-next-files');
   await view.getByRole('textbox', { name: 'Search files' }).fill('');
+  // A Markdown file that opens to read fetches the editor too, so Edit works if the signal is gone by then.
+  const editor = page.locator('[data-slot="file-editor"]');
+  const fetched = page.waitForResponse((r) => /\/code-editor[-.][^/]+\.js$/.test(new URL(r.url()).pathname), { timeout: 15000 });
+  await view.locator('[data-file="readme.md"]').click();
+  await editor.locator('[data-slot="file-rendered"]').waitFor();
+  await fetched;
+  await page.keyboard.press('Escape');
+  await editor.waitFor({ state: 'detached' });
   // Edit and save: the file changes on disk.
   await view.locator('[data-file="notes/plan.txt"]').click();
-  const editor = page.locator('[data-slot="file-editor"]');
   const text = editor.locator('[data-slot="file-text"]');
   await text.fill('changed\n');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
@@ -609,6 +616,8 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await shot(page, 'phone-next-files-conflict');
   await editor.getByRole('button', { name: 'Load disk version', exact: true }).click();
   assert.equal(await fileText(page), 'theirs\n');
+  await text.press('ControlOrMeta+z');
+  assert.equal(await fileText(page), 'theirs\n', 'undo does not bring the old text back over the disk\'s');
   await page.keyboard.press('Escape');
   // Markdown opens rendered; Edit shows its text, Preview renders it again.
   await view.locator('[data-file="readme.md"]').click();
