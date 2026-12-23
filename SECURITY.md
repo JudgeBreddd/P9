@@ -389,8 +389,9 @@ enrollment mutation; a missing or different Origin is 403.
 - **The 6-digit code** is shown on the phone and by `teh devices` for you to compare by eye;
   the server does not check it. The owner's approval is the gate.
 - **Linked machines.** Two P9 machines are linked only when the owner approves the request on the receiving machine,
-  on its desktop or a phone signed in to it (6-digit code compared by eye, as for a device), or proves the machine is theirs by logging in to it over ssh
-  (next point). Each then holds a link token for the other; the receiver keeps only its SHA-256. Link routes (`/machines/link*`, `/machines/sync`, `/machines/pass`, `/machines/unlink`) accept
+  on its desktop or a phone signed in to it (6-digit code compared by eye, as for a device), or proves the machine is
+  theirs by logging in to it over ssh (next point). Each then holds a link token for the other; the receiver keeps only
+  its SHA-256. Link routes (`/machines/link*`, `/machines/sync`, `/machines/pass`, `/machines/unlink`) accept
   only `Authorization: Bearer` with a link token (after approval) and refuse any request carrying `Origin`. Linking
   makes the machines one trust zone: code running as you on one can get a session on the other. Unlink on either side
   ends the link both ways and closes that peer's desktop sessions at once.
@@ -427,7 +428,8 @@ enrollment mutation; a missing or different Origin is 403.
 - **Naming a machine to link.** The daemon runs `tailscale status --json` when Your machines opens (read only, 3 s cap, the
   same trimmed environment as its other starts) and keeps the tailnet's DNS suffix and, for your own computers on it, the
   name, address, system, and whether it is online. Machines of other people and shared ones are left out. That list is
-  for the desktop socket only: a signed-in session gets the DNS suffix and nothing else. A bare name typed in the form becomes an https address, shown before linking.
+  for the desktop socket only: a signed-in session gets the DNS suffix and nothing else. A bare name typed in
+  the form becomes an https address, shown before linking.
 - **One passkey for a tailnet.** On a `*.ts.net` origin (outside `*.c.ts.net`), a new passkey's RP ID is the tailnet
   name (a registrable domain: `ts.net` is a public suffix), so it verifies on every machine of that tailnet; logins also
   accept the old per-host RP ID for devices enrolled before the change. Other origins keep the exact host.
