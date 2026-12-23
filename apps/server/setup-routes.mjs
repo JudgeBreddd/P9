@@ -2,11 +2,11 @@
 import { parseSettings, createMission } from './mission.mjs';
 import path from 'node:path';
 import { agentDirs } from './limits.mjs';
-import { CATALOG } from './agents.mjs';
+import { CATALOG, CLI as CLI_OF, BINARY as BIN_OF, WHY as WHY_OF } from './agents.mjs';
 import os from 'node:os';
 import { readdir, access, stat, mkdir, open } from 'node:fs/promises';
 import { constants as fsConstants, existsSync } from 'node:fs';
-import { found as onPath, wizardDependencies, placeAgents, AGENTS, adminCommand } from './deps.mjs';
+import { found as onPath, wizardDependencies, agentCli, AGENTS, adminCommand } from './deps.mjs';
 import { createDirectory, createFile } from '../../packages/files/index.mjs';
 import { SETTINGS } from './mission-fields.mjs';
 import { ARCHIVE_HOURS } from './auto-archive.mjs';
@@ -56,7 +56,7 @@ export function setupRoutes(outer) {
       // null off Linux: only the tmux backend has a socket, and only it needs a binary installed.
       tmux: outer.terminals.socket ? await outer.terminals.list().then(() => true, (error) => error.message !== 'tmux-not-found') : null,
       ...await signedIn(),
-      // D8: each agent's own CLI, for a terminal and Hand off (chats use the CLI the adapter ships, so they work without it).
+      // D8, each agent's own CLI, which its chats, a terminal and Hand off all run.
       claudeCli: await onPath('claude'), codexCli: await onPath('codex'), agyCli: await onPath('agy'),
       // Item 15: every dependency, its reason and, for a system package, the admin command (deps.mjs).
       dependencies: await wizardDependencies() });
@@ -168,13 +168,17 @@ export function setupRoutes(outer) {
   // false, so a desktop or wizard that knows fewer agents (an older one) still installs.
   const picked = (body) => !!body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).every((agent) => AGENTS.includes(agent))
     && Object.values(body).every((on) => typeof on === 'boolean') && AGENTS.some((agent) => body[agent] === true);
-  // Item 15: the wizard's Install for the agents the owner picked, one boolean per catalog agent: a launcher in P9's bin folder
-  // for each true one, pointing at the CLI P9 ships. Nothing is downloaded and nothing needs the admin password.
+  // The wizard's Continue for the agents the user picked, one boolean per catalog agent: each picked agent's own
+  // program must be installed (and, for Claude and Codex, new enough). P9 installs none; a missing or old one is named with
+  // its official install or update command (deps.mjs agentCli), which the user runs.
   outer.app.post('/setup/agents', async (c) => {
     const body = await outer.json(c);
     if (!picked(body)) return outer.reply(c, { status: 400, error: 'request-refused' });
-    try { return outer.reply(c, { status: 200, installed: await placeAgents(AGENTS.filter((agent) => body[agent])) }); }
-    catch (error) { return outer.reply(c, { status: 500, error: 'agents-not-installed', detail: error.code ?? error.message }); }
+    const checks = await Promise.all(AGENTS.filter((agent) => body[agent]).map(async (agent) => [agent,
+      CLI_OF[agent] ? await agentCli(agent) : await onPath(BIN_OF[agent]) ? {} : { error: 'not-installed', message: WHY_OF[agent] }]));
+    const missing = checks.filter(([, check]) => check.error);
+    if (missing.length) return outer.reply(c, { status: 409, error: 'agents-not-installed', detail: missing.map(([, check]) => check.message).join(' ') });
+    return outer.reply(c, { status: 200, installed: checks.map(([agent]) => agent) });
   });
   // The slim Temporary P9 installs without the agents' binary packages (about 600 MB); the desktop asks for
   // the ones the owner picked once it is connected, and this fetches them (scripts/agents.mjs: pinned versions, checked against

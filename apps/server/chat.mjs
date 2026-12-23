@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
-import { found } from './deps.mjs';
+import { found, agentCli } from './deps.mjs';
 import { appendPiece, linkOrCopy, validPiece } from './pieces.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -42,7 +42,7 @@ import { git } from './folder-copy.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE } from './agents.mjs';
-import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
+import { AGENT_IDS, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -1825,6 +1825,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const option = request.options?.find((o) => o.kind === 'reject_once') ?? request.options?.find((o) => o.kind === 'reject_always');
     return option ? { outcome: { outcome: 'selected', optionId: option.optionId } } : { outcome: { outcome: 'cancelled' } };
   };
+  // The environment that points an agent's adapter at the user's own program (CLAUDE_CODE_EXECUTABLE, CODEX_PATH);
+  // P9 ships none. A missing or too-old program throws, its message naming the command that fixes it (deps.mjs agentCli).
+  const cliEnv = async (provider) => {
+    if (adapterOverride || !CLI[provider]) return {};
+    const cli = await agentCli(provider);
+    if (cli.error) throw Object.assign(new Error('agent-cli-' + cli.error), { cli: cli.message });
+    return { [CLI[provider].env]: cli.path };
+  };
   const command = (provider) => adapterOverride ? [process.execPath, adapterOverride, provider]
     : ADAPTER[provider] ? [process.execPath, adapterEntry(provider)]
     : [BINARY[provider], ...ACP_ARGS[provider]];
@@ -1835,7 +1843,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const reading = new Map(), readState = {};
   async function readLists(provider) {
     if (!adapterOverride && !ADAPTER[provider] && !(await found(BINARY[provider]))) return false; // r3 4: not installed, nothing to start
-    const proc = launchTree(command(provider), workspace, { instance, scope: true });
+    const env = await cliEnv(provider).catch(() => null);
+    if (!env) return false; // its program is missing or too old; a chat start says so
+    const proc = launchTree(command(provider), workspace, { instance, scope: true, env });
     let timer;
     try {
       proc.child.stderr.resume();
@@ -1865,11 +1875,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!Object.hasOwn(MODES, provider ?? '') || (pid && !profiles.get(pid))) return { error: 'writer-unavailable' };
     if (locked) return { error: 'agent-lock-on' };
     if (!adapterOverride && !ADAPTER[provider] && !(await found(BINARY[provider]))) return { error: 'writer-unavailable' };
+    const cli = await cliEnv(provider).catch(() => null);
+    if (!cli) return { error: 'writer-unavailable' };
     // Stop All waits only for the launch; after it the writer is in the set chat.stopAll() ends, so it never holds Stop All.
     const release = lifecycle.begin();
     if (!release) return { error: 'stopping' };
     const model = pid ? profiles.get(pid).models.find((m) => m === who.model) ?? profiles.get(pid).models[0] : who.model;
-    const env = { ...ENV[provider], ...(pid && { ANTHROPIC_MODEL: model, ANTHROPIC_CUSTOM_MODEL_OPTION: model }) };
+    const env = { ...ENV[provider], ...cli, ...(pid && { ANTHROPIC_MODEL: model, ANTHROPIC_CUSTOM_MODEL_OPTION: model }) };
     let proc;
     try { proc = launchTree(command(provider), workspace, { instance, scope: true, env }); } finally { release(); }
     writers.add(proc);
@@ -1952,8 +1964,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (SIGN_IN_KIND[agent] === 'external') return refused(400, 'external-sign-in');
       if (closing) return refused(503, 'shutting-down');
       if (logins.has(agent) && logins.get(agent).exit === undefined) return refused(409, 'login-running');
+      // The adapter's own sign-in pass-through runs the user's program (cliEnv).
+      let cli;
+      try { cli = await cliEnv(agent); } catch (error) { return { ...refused(409, 'agent-not-installed'), detail: error.cli }; }
+      if (logins.has(agent) && logins.get(agent).exit === undefined) return refused(409, 'login-running'); // a second start while this one looked
       const [program, ...entry] = adapterOverride ? [process.execPath, adapterOverride, agent] : [process.execPath, adapterEntry(agent)];
-      const tree = launchTree([program, ...entry, ...LOGIN[agent]], workspace);
+      const tree = launchTree([program, ...entry, ...LOGIN[agent]], workspace, { env: cli });
       const login = { tree, url: null, code: null, unsupported: false, exit: undefined, timer: setTimeout(() => endLogin(agent), 10 * 60 * 1000) };
       logins.set(agent, login);
       let seen = '';
@@ -2194,13 +2210,22 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // unless its environment names one. Naming the chat's own model there keeps the resume on it: no switch away and back.
     // 'default' is left out: as an environment value it would not mean the list's Default row.
     const kept = !profile && conversation.provider === 'claude' && conversation.session ? lastPicks(conversation.id).config?.model?.current : undefined;
+    // The user's own Claude Code or Codex; a missing or too-old one ends the start here, saying how to fix it.
+    let cli = {};
+    if (!held) try { cli = await cliEnv(conversation.provider); } catch (error) {
+      emit(conversation.id, 'error', { message: error.cli }); emit(conversation.id, 'stopped', { result: 'stopped' });
+      throw Object.assign(new Error(error.message), { status: 409, reason: error.message });
+    }
+    // The check above is the one wait before this start registers itself: a start or Stop that came meanwhile wins.
+    if (live.has(conversation.id)) return live.get(conversation.id);
+    if (stops.has(conversation.id)) throw Object.assign(new Error('stopping'), { status: 409 });
     // O311: ENV, the catalog's start environment per agent. An SDK run of Claude Code gets its checklist tools (TaskCreate,
     // TaskUpdate, TaskList, TaskGet) only when CLAUDE_CODE_ENABLE_TODO_TOOLS is set, so a P9 chat had no plan to show;
     // claude-agent-acp turns that checklist into the plan update the strip above the composer draws (pinned.mjs).
     let tmp = null; try { tmp = tmpRoot ? tmpOf(conversation.id) : null; } catch {} // #633: no folder (a link, a full disk): the agent starts on the system's own temp
     // A shared process has no one chat's temp folder in its environment; each chat is told its own (tmpText below).
     const shared = !profile && share[conversation.provider] === true;
-    const env = { ...ENV[conversation.provider], ...(tmp && !shared && { TMPDIR: tmp, TMP: tmp, TEMP: tmp }),
+    const env = { ...ENV[conversation.provider], ...cli, ...(tmp && !shared && { TMPDIR: tmp, TMP: tmp, TEMP: tmp }),
       ...(profile ? { ANTHROPIC_MODEL: profile.model, ANTHROPIC_CUSTOM_MODEL_OPTION: profile.model }
         : typeof kept === 'string' && kept !== 'default' && /^[\w.:\[\]@/-]{1,128}$/.test(kept) ? { ANTHROPIC_MODEL: kept } : {}) };
     if (held && !!held.pool !== shared) throw new Error('changed');
@@ -2967,7 +2992,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // up by the later of it and said, so a chat that needs a look comes up once while its output never moves it.
     // lists (O47): { agent: { model, pickers, def, at, state } | null }; state 'loading' while this run's one fresh read is on.
     writeOnce, ownWriter,
-    installed: async (provider) => Boolean(adapterOverride || ADAPTER[provider] || await found(BINARY[provider]).catch(() => false)),
+    installed: async (provider) => Boolean(adapterOverride || await found(BINARY[provider]).catch(() => false)), // Claude and Codex too: P9 ships none
     lists: (fresh) => { if (fresh) freshLists(); return Object.fromEntries(Object.keys(MODES).map((agent) => [agent, lists[agent] || readState[agent] ? { ...lists[agent], mark: markOf(agent, lists[agent]), state: readState[agent] ?? 'kept' } : null])); },
     offeredModes: () => offered, // review 670 #6
     search, // O200

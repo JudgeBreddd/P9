@@ -13,6 +13,13 @@ import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
+// The fake adapter, and a stand-in claude on PATH that answers --version only: the wizard's Continue checks it is installed and new enough.
+async function wizardDaemon(t) {
+  const bin = await mkdtemp(path.join(os.tmpdir(), 'p9-bin-'));
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  await writeFile(path.join(bin, 'claude'), '#!/bin/sh\n[ "$1" = --version ] && { echo 99.0.0; exit 0; }\nexit 9\n', { mode: 0o755 });
+  return daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake, '--terminal-platform', 'darwin'], path: bin + path.delimiter + process.env.PATH }));
+}
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const call = (instance, route) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method: 'GET', headers: authenticated(instance.credentials) })
   .then((result) => JSON.parse(result.text));
@@ -40,7 +47,7 @@ async function launchNext(t, instance, { first = false, env = {} } = {}) {
 // own sign-in runs on the daemon: the page learns only that a sign-in page exists, a refresh keeps the code being typed, an
 // end without a login says so with Retry, and the credentials file showing up is seen within a refresh and never read.
 test('/next wizard on a real daemon: Claude signs in through its own CLI, the 10 s refresh keeps what is typed, and the refresh stops once setup is done', { skip: process.platform === 'win32', timeout: 180000 }, async (t) => {
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake, '--terminal-platform', 'darwin'] }));
+  const instance = await wizardDaemon(t);
   const opened = path.join(instance.directory, 'opened.txt'), browser = path.join(instance.directory, 'browser');
   await writeFile(browser, '#!/bin/sh\nprintf "%s\\n" "$1" >> ' + opened + '\n', { mode: 0o755 });
   const { app, page, errors, shot, wiz } = await launchNext(t, instance, { first: true, env: { P9_OPEN_URL: browser } });
@@ -113,7 +120,7 @@ test('/next wizard on a real daemon: Claude signs in through its own CLI, the 10
 // the pick empty, and the refresh reads them again, also on a computer whose setup is done, so the rows come without
 // reopening the wizard; an older daemon's answer, with no short names, shows the full names.
 test('/next wizard on a real daemon: a done setup reads the agents again after failed reads, and an older answer shows full names', { skip: process.platform === 'win32', timeout: 120000 }, async (t) => {
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake, '--terminal-platform', 'darwin'] }));
+  const instance = await wizardDaemon(t);
   await signedIn(instance);
   const { app, page, errors, shot, wiz } = await launchNext(t, instance);
   await app.evaluate(({ ipcMain }) => {

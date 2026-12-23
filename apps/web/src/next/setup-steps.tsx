@@ -105,11 +105,11 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   }
   const all = agents || []
   const on = picked ?? all.filter(({ id }) => s?.[id + "Cli"] || s?.[id]).map(({ id }) => id)
-  const ready = on.length > 0 && on.every((a) => s?.[a + "Cli"])
   const short = (a: string) => all.find((x) => x.id === a)?.short
-  // Continue: the CLIs P9 ships for the agents picked go where its terminals find them; a failure says so and lets you go on.
+  // Continue: the daemon checks that each picked agent's own program is installed and new enough; a missing or old one
+  // is named with the command that installs or updates it.
   const install = async () => {
-    if (notes.pick?.error || ready) { note("pick", null); return go(i + 1) }
+    if (notes.pick?.error) { note("pick", null); return go(i + 1) }
     setBusy(true)
     const r = await p9().chat("installAgents", Object.fromEntries(all.map(({ id }) => [id, on.includes(id)]))).catch(() => refused)
     setBusy(false); setPicked(on)
@@ -123,7 +123,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     const r = await (act === "code" ? p9().agentLogin("code", a, code.trim()) : p9().agentLogin(act, a)).catch(() => refused)
     setBusy(false)
     // The window says a page opened only when main opened it.
-    note(a, r.status >= 400 ? { error: r.body?.error || String(r.status) } : act === "open" && r.body?.opened ? { info: "Opened the sign-in page in your browser. Sign in there, then enter the code." } : null)
+    note(a, r.status >= 400 ? { error: r.body?.error || String(r.status), detail: r.body?.detail } : act === "open" && r.body?.opened ? { info: "Opened the sign-in page in your browser. Sign in there, then enter the code." } : null)
     if (act === "code" && r.status < 400) setCode("")
     if (act === "start" && r.status < 400) started.current[a] = true
     if (act === "start" && r.status < 400) for (const ms of [1500, 4000]) setTimeout(refresh, ms) // the page and code come a moment after
@@ -203,7 +203,6 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
       {notes.workspace?.error && fail(notes.workspace.error, notes.workspace.detail)}
     </>
   } else if (key === "pick") {
-    const shipped = on.filter((a) => all.find((x) => x.id === a)?.signIn !== "external")
     title = all.map((x) => x.short).join(", ") + (all.length > 2 ? " or several?" : " or both?")
     body = <>
       <p className="text-sm">P9's chats run on an agent, and you need an account with the one you pick: pick the one you already have.</p>
@@ -214,7 +213,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
             onClick={() => { setPicked(on.includes(id) ? on.filter((a) => a !== id) : [...on, id]); note("pick", null) }}>{on.includes(id) ? "Remove" : "Pick"}</Button>
         </Row>
       ))}
-      {(shipped.length > 0 || !on.length) && <p className="text-xs text-muted-foreground">Continue sets up {shipped.length > 2 ? "all " + shipped.length : shipped.length === 2 ? "both" : shipped.length ? short(shipped[0]) : "the one you pick"} from the copy that comes with P9: nothing is downloaded and no admin password is needed. You can add another later in Settings → Setup.</p>}
+      <p className="text-xs text-muted-foreground">P9 runs the copy installed on this computer and comes with none. Continue checks each one you pick, and names the command that installs any that is missing. You can add another later in Settings → Setup.</p>
       {all.filter(({ id, signIn: k }) => k === "external" && on.includes(id) && !s![id + "Cli"]).map(({ id, short: n }) => <React.Fragment key={id}>{notInstalled(n)}</React.Fragment>)}
       {!agents && fail("daemon-unavailable")}
       {notes.pick?.error && fail(notes.pick.error, notes.pick.detail)}

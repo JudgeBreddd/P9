@@ -1,10 +1,10 @@
-// A stand-in for the bundled Codex's app server, for the live Codex usage read (main.mjs --codex-usage): started as
-// `node <this file> cli app-server`. It answers the handshake and the one account call: 12% of the 5 h window and 88%
+// A stand-in for the installed Codex's app server, for the live Codex usage read (main.mjs --codex-usage): started as
+// `node <this file> app-server`: P9 runs the installed codex itself. It answers the handshake and the one account call: 12% of the 5 h window and 88%
 // of the week (=full: 100% of the week). FAKE_CODEX_USAGE=signed-out answers the call with an error; =hang never answers it.
 import { createInterface } from 'node:readline';
 const mode = process.env.FAKE_CODEX_USAGE || '', now = Math.round(Date.now() / 1000);
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\n');
-if (process.argv.slice(2).join(' ') !== 'cli app-server') process.exit(2);
+if (process.argv.slice(2).join(' ') !== 'app-server') process.exit(2);
 createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line);
   if (message.method === 'initialize') send({ id: message.id, result: { userAgent: 'fake' } });

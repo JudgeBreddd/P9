@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { childEnv } from './child-env.mjs';
+import { agentCli } from './deps.mjs';
 
 // The name says it can go in any SDK release: test/claude-usage.test.mjs fails when the bundled SDK lacks it.
 export const USAGE_CALL = 'usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET';
@@ -18,11 +19,14 @@ export const POLL_MS = 60000, LOOKING_MS = 120000, IDLE_MS = 600000, TIMEOUT_MS 
 // a loop that leaves the bundled daemon's start waiting forever.
 export const sdkPath = async () => createRequire(realpathSync((await import('./chat.mjs')).adapterEntry('claude'))).resolve('@anthropic-ai/claude-agent-sdk');
 
+// The SDK runs the user's own Claude Code (deps.mjs agentCli); P9 ships none. sdk: the tests' stand-in, which runs no CLI.
 export async function openQuery(sdk) {
+  const cli = sdk ? null : await agentCli('claude');
+  if (cli?.error) throw new Error('Claude Code ' + cli.error); // one log line per kind (createPoll), never a path
   const { query } = await import(pathToFileURL(sdk ?? await sdkPath()).href);
   // Streaming input that never yields: the process starts and answers control calls, but no turn ever runs.
   return query({ prompt: (async function* () { await new Promise(() => {}); })(), options: {
-    settingSources: [], hooks: {}, mcpServers: {}, strictMcpConfig: true, plugins: [], persistSession: false, cwd: os.tmpdir(), env: childEnv() } });
+    settingSources: [], hooks: {}, mcpServers: {}, strictMcpConfig: true, plugins: [], persistSession: false, cwd: os.tmpdir(), env: childEnv(), ...(cli && { pathToClaudeCodeExecutable: cli.path }) } });
 }
 
 // The poll both agents' reads share: every minute while someone looks at usage, stopped after 10 minutes with no look.

@@ -196,7 +196,7 @@ export const chatRoutes = (AGENT_IDS) => {
     // D7/D8: an agent's sign-in command typed into a new terminal; the daemon holds the commands, the page only names one.
     agentTerminal: ({ agent, action, ...rest }) => AGENT_IDS.includes(agent) && action === 'login' && !Object.keys(rest).length
       && ['POST', '/setup/agent-terminal', { agent, action }],
-    // Item 15: the wizard's Install of the agents picked (launchers for the CLIs P9 ships), and a system package's admin
+    // The wizard's check of the agents picked (each one's own program installed), and a system package's admin
     // command typed into a terminal (row 61); the daemon holds the commands, the page only names a dependency.
     // Review 670 #3: the agents the connected daemon names (an older remote names two), each a boolean; the daemon checks the rest.
     installAgents: body => body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length > 0

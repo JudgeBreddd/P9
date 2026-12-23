@@ -67,7 +67,7 @@ function useSignIns() {
   const [entries, setEntries] = React.useState<Entry[] | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [code, setCode] = React.useState("")
-  const [notes, setNotes] = React.useState<Record<string, { error?: string; info?: string } | null>>({})
+  const [notes, setNotes] = React.useState<Record<string, { error?: string; detail?: string; info?: string } | null>>({})
   const seq = React.useRef(0)
   // The newest read wins; a failed one keeps the cards as last read.
   const read = React.useCallback(async () => {
@@ -87,7 +87,7 @@ function useSignIns() {
     setBusy(true)
     const r = await api.act(what, agent, code.trim()).catch(() => ({ status: 503, body: { error: "daemon-unavailable" } }))
     setBusy(false)
-    setNotes((n) => ({ ...n, [agent]: r.status >= 400 ? { error: r.body?.error || String(r.status) }
+    setNotes((n) => ({ ...n, [agent]: r.status >= 400 ? { error: r.body?.error || String(r.status), detail: r.body?.detail }
       : what === "open" && r.body?.opened ? { info: "Opened the sign-in page in your browser. Sign in there, then enter the code." } : null }))
     if (what === "code" && r.status < 400) setCode("")
     void read()
@@ -97,7 +97,7 @@ function useSignIns() {
     return (
       <AgentSignIn key={e.id} slot="usage-sign-in" agent={e} signedIn={e.signedIn} login={e.login} busy={busy} code={code} setCode={setCode}
         onSignIn={(what) => void act(what, e.id)} info={notes[e.id]?.info}>
-        {error && <p role="alert" className="text-xs text-status-interrupted">{cause} {fix}</p>}
+        {error && <p role="alert" className="text-xs text-status-interrupted">{cause} {notes[e.id]?.detail && <span className="font-mono">{notes[e.id]?.detail} </span>}{fix}</p>}
       </AgentSignIn>
     )
   }

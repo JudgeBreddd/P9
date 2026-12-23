@@ -22,7 +22,7 @@ import { createHash } from 'node:crypto';
 import { parseSettings } from './mission.mjs';
 import { drainSaves, guardFolders, desktopFolders } from '../../packages/files/index.mjs';
 import { childEnv } from './child-env.mjs';
-import { AGENTS, placeAgents } from './deps.mjs';
+import { removeLaunchers } from './deps.mjs';
 import { internalEndpoint, lockFolders, lockPipe, trimLog, windowsLockEndpoint, windowsStateRoot } from './windows.mjs';
 import { keepOldPhotos } from './chat.mjs';
 import { createClaudeUsage, openQuery } from './claude-usage.mjs';
@@ -258,8 +258,8 @@ try {
 // (install-windows.ps1), and on Linux background mode's (background.sh up, which trims it only before a start). The unit's
 // state folder has no daemon.log beside it (the journal), so there it finds nothing.
 setInterval(() => trimLog(path.join(values.state, '..', 'daemon.log')).catch(() => {}), 600000).unref();
-// Item 15: an update moved the CLIs P9 ships; the launchers the owner installed are rewritten to point at this version's.
-placeAgents(AGENTS, { refresh: true }).catch((error) => console.error('P9_AGENT_LAUNCHERS_NOT_UPDATED ' + (error.code ?? error.message)));
+// P9 ships no agent CLI now, so the launchers an older P9 wrote into its bin folder go (deps.mjs removeLaunchers).
+removeLaunchers().catch((error) => console.error('P9_AGENT_LAUNCHERS_NOT_REMOVED ' + (error.code ?? error.message)));
 let stopping = false;
 function stop(signal) {
   if (stopping) return;

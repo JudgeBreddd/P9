@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { remoteDaemon } from './helpers.mjs';
+import { remoteDaemon, root } from './helpers.mjs';
 import { phoneNext } from './phone-c16-helpers.mjs';
 
 // Bento on a phone's /next: the Bento tab shows the desktop's widget board, and it does what the desktop's does (a button
@@ -28,7 +28,8 @@ async function setup(paths) {
     { id: 'waits', title: 'Waiting', widget: 'waiting' }] }));
   await writeFile(path.join(paths.directory, 'settings.json'),
     JSON.stringify({ registry: 'hub/registry.json', primary: 'projects/AGENTS.md', waiting: '_waiting', space: 'hub/space.json', notes_roots: { vault: path.join(paths.directory, 'vault') } }));
-  return { args: ['--settings', path.join(paths.directory, 'settings.json')] };
+  // The fake adapter: Save and start a chat starts a Claude chat, and this machine need not have claude installed.
+  return { args: ['--settings', path.join(paths.directory, 'settings.json'), '--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] };
 }
 test('Bento on a phone\'s /next: the widget board draws after Try again and writes (Allow, run, a link, an answer, a quick note, a picked layout)', { timeout: 150000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });

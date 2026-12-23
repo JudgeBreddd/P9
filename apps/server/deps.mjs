@@ -1,66 +1,35 @@
 // Item 15 (v0.1.6 c13; threat model rows 60, 61): what P9 needs on this machine, at install and at every update.
-// Bundle first: the Claude and Codex CLIs ship inside P9 already (the adapters' own packages), so "installing" one is a
-// launcher in P9's own bin folder, which every terminal P9 opens has on its PATH. No download and no admin password.
+// The agents' own programs (Claude Code, Codex, agy) are the user's to install; P9 names each missing one.
 // What P9 cannot carry is a system package; dependencies() names each missing one, why P9 needs it, and the one command
 // that installs it, which needs the admin password. install.sh prints that list before it asks; the wizard shows it.
-import { readFile, readdir, rename, stat, writeFile, mkdir, access } from 'node:fs/promises';
+import { readFile, readdir, rename, stat, writeFile, mkdir, access, unlink } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
 import { constants, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { windowsStateRoot } from './windows.mjs';
-import { AGENT_IDS, ADAPTER, PASS, WHY } from './agents.mjs';
+import { AGENT_IDS, BINARY, CLI, NAME, WHY } from './agents.mjs';
 
 export const AGENTS = AGENT_IDS; // CAT-1: the catalog's agents
-// What each launcher runs with node. Claude: the adapter, whose --cli hands everything else to the CLI it ships. Codex:
-// the CLI the adapter ships, directly, resolved the way the adapter resolves it (from its real path, as node runs it:
-// pnpm keeps @openai/codex beside the real folder, not under the node_modules link): codex-acp 2.1.1 answers --version
-// anywhere in its arguments with its own name before it reads "cli", so through it "codex --version" (or a prompt
-// holding those words) never reached Codex.
-// (PASS, the catalog's cliPass.)
-const cliEntry = (agent, adapter) => agent === 'codex' ? createRequire(realpathSync(adapter)).resolve('@openai/codex/bin/codex.js') : adapter;
-
 // P9's bin folder: the user's own, never on a system path.
 export const binFolder = (platform = process.platform, env = process.env, home = os.homedir()) =>
   platform === 'win32' ? path.join(windowsStateRoot(env, home), 'bin') : path.join(home, '.local', 'share', 'p9', 'bin');
 
 const executable = (file) => stat(file).then((info) => info.isFile(), () => false);
-const launcherName = (agent, platform) => platform === 'win32' ? agent + '.cmd' : agent;
 
-// A launcher holds two absolute paths and nothing from a request: node and the CLI's entry (above).
-function launcher(agent, node, entry, platform) {
-  if (platform === 'win32') {
-    // cmd.exe reads % and " in a .cmd line; a path holding one is refused rather than escaped.
-    if (/["%\r\n]/.test(node + entry)) throw new Error('launcher-path-refused');
-    return `@"${node}" "${entry}"${PASS[agent]} %*\r\n`;
-  }
-  if (/[\r\n\x00]/.test(node + entry)) throw new Error('launcher-path-refused');
-  const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
-  return `#!/bin/sh\n# Written by P9 (item 15): the ${agent} CLI that ships with P9. Rewritten at each start; delete it to remove.\nexec ${quote(node)} ${quote(entry)}${PASS[agent]} "$@"\n`;
-}
-
-// Writes the launcher of each named agent (a temp file, then rename). refresh: only those already there, so a daemon start
-// after an update points them at the new version and never adds one the owner did not pick. Returns the agents written.
-export async function placeAgents(agents, { platform = process.platform, bin = binFolder(platform), node = process.execPath, entry, refresh = false } = {}) {
-  // chat.mjs only when needed: scripts/deps.mjs (install.sh's check) runs before the daemon's modules are built.
-  entry ??= (await import('./chat.mjs')).adapterEntry;
-  if (!Array.isArray(agents) || !agents.every((agent) => AGENTS.includes(agent))) throw new Error('agents-refused');
-  await mkdir(bin, { recursive: true, mode: 0o700 });
-  const written = [];
-  for (const agent of agents) {
-    if (!ADAPTER[agent]) continue;
-    const file = path.join(bin, launcherName(agent, platform));
-    const text = launcher(agent, node, cliEntry(agent, entry(agent)), platform);
-    if (refresh && !await executable(file)) continue;
-    if (await readFile(file, 'utf8').catch(() => null) !== text) {
-      await writeFile(file + '.tmp', text, { mode: 0o755 });
-      await rename(file + '.tmp', file);
+// Before 0.2.0 P9 wrote a launcher per agent into its bin folder, pointing at the CLI it shipped. It ships none now,
+// so each launcher P9 wrote (its own first lines, nothing the user put there) is removed at every start.
+export async function removeLaunchers({ platform = process.platform, bin = binFolder(platform) } = {}) {
+  const removed = [];
+  for (const agent of AGENTS) for (const name of [agent, agent + '.cmd']) {
+    const file = path.join(bin, name), text = await readFile(file, 'utf8').catch(() => '');
+    if (text.startsWith('#!/bin/sh\n# Written by P9 (item 15)') || (name.endsWith('.cmd') && /^@".*node(\.exe)?" ".*(claude-agent-acp|codex)[^"]*"/i.test(text))) {
+      await unlink(file).catch(() => {}); removed.push(name);
     }
-    written.push(agent);
   }
-  return written;
+  return removed;
 }
 
 // Bundle first for tmux (threat model row 60): a static tmux 3.8, built in CI from tmux's pinned tarball
@@ -87,12 +56,51 @@ export async function placeTmux({ arch = process.arch, bin = binFolder('linux'),
   return 'placed';
 }
 
-// A program on PATH, in ~/.local/bin (where Claude's own installer puts it) or in P9's bin folder.
-export async function found(name, { platform = process.platform, env = process.env, home = os.homedir() } = {}) {
-  const folders = [...(env.PATH ?? env.Path ?? '').split(path.delimiter), path.join(home, '.local', 'bin'), binFolder(platform, env, home)].filter(Boolean);
-  const exts = platform === 'win32' ? ['.exe', '.cmd', '.ps1'] : [''];
-  for (const folder of folders) for (const ext of exts) if (await executable(path.join(folder, name + ext))) return true;
+// A program on PATH, in ~/.local/bin (where Claude's own installer puts it) or in P9's bin folder: its full path, or null.
+export async function locate(name, { platform = process.platform, env = process.env, home = os.homedir(), exts: only } = {}) {
+  const folders = [...(env.PATH ?? env.Path ?? '').split(platform === 'win32' ? ';' : ':'), path.join(home, '.local', 'bin'), binFolder(platform, env, home)].filter(Boolean);
+  const exts = platform === 'win32' ? only ?? ['.exe', '.cmd', '.ps1'] : [''];
+  for (const folder of folders) for (const ext of exts) if (await executable(path.join(folder, name + ext))) return path.join(folder, name + ext);
+  return null;
+}
+export const found = async (name, options) => Boolean(await locate(name, options));
+
+// A version's numbers, so 0.177.10 sorts after 0.177.4.
+const numbers = (version) => version.split('.').map(Number);
+export const older = (version, min) => {
+  const [a, b] = [numbers(version), numbers(min)];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0);
   return false;
+};
+// What `<program> --version` says, as its first x.y.z: "2.1.357 (Claude Code)", "codex-cli 0.180.0". Kept per path and
+// change time, so a chat start runs it only after the program changed (an update replaces the file).
+const versions = new Map();
+export async function versionOf(file, { platform = process.platform, run = execFile } = {}) {
+  const at = await stat(file).then((info) => info.mtimeMs + ':' + info.size + ':' + info.ino, () => null);
+  if (versions.get(file)?.at === at && at) return versions.get(file).version;
+  // A .cmd (npm's shim on Windows) runs only through cmd.exe.
+  const shell = platform === 'win32' && /\.cmd$/i.test(file);
+  const out = await new Promise((resolve) => run(shell ? `"${file}"` : file, ['--version'], { timeout: 15000, windowsHide: true, shell, env: childEnvLite() },
+    (error, stdout) => resolve(error ? '' : String(stdout))));
+  const version = out.match(/\d+\.\d+\.\d+/)?.[0] ?? null;
+  if (at && version) versions.set(file, { at, version });
+  return version;
+}
+// HOME and PATH only: a version check needs no more (deps.mjs cannot import child-env.mjs, which imports this file).
+const childEnvLite = () => Object.fromEntries(['HOME', 'PATH', 'Path', 'USERPROFILE', 'SystemRoot', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP'].filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
+
+// The program a Claude or Codex chat runs: the user's own, at the catalog's oldest working version or newer.
+// { path, version } when it can run; else { error, message }, the message naming the official install or update command.
+export async function agentCli(agent, options = {}) {
+  const cli = CLI[agent], platform = options.platform ?? process.platform;
+  if (!cli) return { error: 'no-cli' };
+  const file = await locate(BINARY[agent], { ...options, ...(cli.exeOnly && { exts: ['.exe'] }) });
+  if (!file) return { error: 'not-installed', message: `${NAME[agent]} is not installed on this computer${cli.exeOnly && platform === 'win32' ? ' (P9 needs its native claude.exe, not an npm install)' : ''}. P9 runs your own copy, and does not come with one. Install it in a terminal: ${platform === 'win32' ? cli.installWindows : cli.install} Sign in to it once, then try again.` };
+  const version = await versionOf(file, { platform, run: options.run });
+  if (!version) return { error: 'no-version', message: `${NAME[agent]} at ${file} did not say its version. Check that it runs (${BINARY[agent]} --version in a terminal), or reinstall it: ${platform === 'win32' ? cli.installWindows : cli.install}` };
+  // Not kept when too old: npm extracts with a fixed mtime, so an update can keep the file's mtime and size.
+  if (older(version, cli.min)) { versions.delete(file); return { error: 'too-old', version, path: file, message: `${NAME[agent]} ${version} at ${file} is too old for P9, which needs ${cli.min} or newer. Update it in a terminal: ${cli.update} Then try again.` }; }
+  return { path: file, version };
 }
 
 // The system packages P9 uses, by what each package manager calls them. ssh: Server mode and Send to server only.
@@ -169,9 +177,7 @@ export async function dependencies({ platform = process.platform, env = process.
 
 // What a server update runs after its build (c15's update.mjs): P9's own tmux placed if there is none, and the system
 // packages still missing, with their reasons and commands. It never runs sudo itself; the caller shows the reason first
-// and asks. options.electron: the checkout's Electron, since the update builds in a folder the swap renames. The agents'
-// launchers are left alone: the daemon points them at its own tree at every start (main.mjs), after the swap, and a
-// launcher pointed at the build folder would break when a failed update removes that folder.
+// and asks. options.electron: the checkout's Electron, since the update builds in a folder the swap renames.
 export async function ensureDependencies(options = {}) {
   const placed = [];
   if ((options.platform ?? process.platform) === 'linux' && !await found('tmux', options) && await placeTmux() === 'placed') placed.push('tmux');

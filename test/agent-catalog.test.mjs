@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { CATALOG, MODES, TIER, NARROW, START, AUTO, LOGIN, COMMANDS, PASS, SIGNED_OUT, WHY, SIGN_IN } from '../apps/server/agents.mjs';
+import { CATALOG, MODES, TIER, NARROW, START, AUTO, LOGIN, COMMANDS, SIGNED_OUT, WHY, SIGN_IN } from '../apps/server/agents.mjs';
 import { AGENTS, dependencies } from '../apps/server/deps.mjs';
 import { adapterEntry } from '../apps/server/chat.mjs';
 import { ROUTES } from '../packages/protocol/index.mjs';
@@ -12,7 +12,6 @@ import { daemon, http, authenticated } from './helpers.mjs';
 // The literal tables on main before CAT-1, plus agy (external CLI over ACP v2 with v1 fallback).
 const BEFORE = {
   AGENTS: ['claude', 'codex', 'agy'],
-  PASS: { claude: ' --cli', codex: '', agy: '' },
   MODES: { claude: { Auto: 'auto', Manual: 'default', Plan: 'plan', 'Accept edits': 'acceptEdits', 'Bypass permissions': 'bypassPermissions' },
     codex: { 'Read-only': 'read-only', 'Workspace access': 'workspace-write', 'Auto review': 'agent', 'Full access': 'agent-full-access' },
     agy: { Plan: 'plan', Default: 'default', 'Accept edits': 'accept-edits', Auto: 'auto' } },
@@ -37,7 +36,7 @@ const BEFORE = {
 test('CAT-1: every server table read from the catalog holds the value its literal held, for claude, codex and agy', async () => {
   assert.deepEqual(AGENTS, BEFORE.AGENTS);
   assert.deepEqual(CATALOG.map((a) => a.id), BEFORE.AGENTS);
-  for (const [name, table] of Object.entries({ PASS, MODES, NARROW, START, AUTO, LOGIN, COMMANDS, SIGNED_OUT, WHY })) assert.deepEqual(table, BEFORE[name], name);
+  for (const [name, table] of Object.entries({ MODES, NARROW, START, AUTO, LOGIN, COMMANDS, SIGNED_OUT, WHY })) assert.deepEqual(table, BEFORE[name], name);
   // Key order too: delegate.mjs lists the modes in TIER's order in a refusal, chat.mjs in MODES's order.
   for (const id of AGENTS) {
     assert.deepEqual(Object.entries(TIER[id]), Object.entries(BEFORE.TIER[id]), 'TIER ' + id);

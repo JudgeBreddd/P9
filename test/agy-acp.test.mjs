@@ -2,12 +2,12 @@
 // permission modes, usage & cache tokens, external sign-in guard, telemetry, and memory.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { daemon, http, authenticated, root } from './helpers.mjs';
 import { acpAsk } from '../apps/server/chat.mjs';
-import { placeAgents } from '../apps/server/deps.mjs';
+import { removeLaunchers, older } from '../apps/server/deps.mjs';
 import { startTelemetry, project } from '../apps/server/telemetry.mjs';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -30,7 +30,7 @@ async function until(instance, match, after = 0) {
 
 const says = (seen) => seen.filter((e) => e.type === 'update' && e.data.sessionUpdate === 'agent_message_chunk').map((e) => e.data.content?.text ?? '');
 
-test('agy: external sign-in is refused cleanly, setup detects agy sign-in file, and placeAgents skips external binaries', async (t) => {
+test('agy: external sign-in is refused cleanly, setup detects agy sign-in file, and only the launchers an older P9 wrote are removed (O536)', async (t) => {
   const instance = await start(t);
   const login = await call(instance, '/setup/login', 'POST', { agent: 'agy' });
   assert.equal(login.status, 400);
@@ -53,10 +53,16 @@ test('agy: external sign-in is refused cleanly, setup detects agy sign-in file, 
   const installed = await call(instance, '/setup');
   assert.deepEqual([installed.body.agy, installed.body.agyCli], [true, true]);
 
-  // placeAgents must skip external-binary agents without throwing or writing a launcher.
+  // P9 ships no CLI, so the launchers an older P9 wrote go; a program of the owner's by the same name stays.
   const bin = path.join(instance.directory, 'bin');
-  const placed = await placeAgents(['agy'], { bin, daemon: root });
-  assert.deepEqual(placed, []);
+  await mkdir(bin, { recursive: true });
+  await writeFile(path.join(bin, 'claude'), "#!/bin/sh\n# Written by P9 (item 15): the claude CLI that ships with P9. Rewritten at each start; delete it to remove.\nexec '/n/node' '/a/index.js' --cli \"$@\"\n", { mode: 0o755 });
+  await writeFile(path.join(bin, 'codex.cmd'), '@"C:\\p\\node.exe" "C:\\p\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n');
+  await writeFile(path.join(bin, 'codex'), '#!/bin/sh\nexec /opt/my/codex "$@"\n', { mode: 0o755 });
+  await writeFile(path.join(bin, 'agy'), '#!/bin/sh\n# Written by P9 (item 15)\n', { mode: 0o755 });
+  assert.deepEqual((await removeLaunchers({ bin })).sort(), ['agy', 'claude', 'codex.cmd']);
+  assert.deepEqual((await readdir(bin)).sort(), ['codex']);
+  assert.deepEqual([older('0.165.0', '0.177.4'), older('0.177.10', '0.177.4'), older('2.1.327', '2.1.327'), older('2.1.99', '2.1.327')], [true, false, false, true]);
 });
 
 test('agy: a chat with no agy installed says so plainly, on the failed start\'s own path (review 670 #2, r3 2)', async (t) => {
