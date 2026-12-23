@@ -724,6 +724,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     return await chat.approve(conversation, request, signal) && !signal?.aborted;
   };
   async function runScript(conversation, { id, args }, signal) {
+    const calledAt = Date.now(); // the ask and the run share one wait, under the agent's 60 s call limit
     if (chat.lock().on) return { error: 'agent-lock-on' };
     if (!string(id, 64) || (args !== undefined && !Array.isArray(args))) return { error: 'request-refused' };
     const settings = need(), item = await lookup(id);
@@ -743,7 +744,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if (!again || JSON.stringify(argv(again)) !== JSON.stringify(argv(item))) return { error: 'changed-since-allowed', detail: 'The button changed after the user allowed it; nothing ran.' };
     const { status: code, ...started } = await currentMission().run(id, { ...(args ? { args } : {}), confirm: true });
     if (!started.run) return started;
-    const until = Date.now() + WAIT_MS;
+    const until = calledAt + WAIT_MS;
     let output;
     while (!(output = currentMission().output(started.run, 0)).done && Date.now() < until && !signal.aborted) await wait(250);
     const { status: ignored, ...result } = output;

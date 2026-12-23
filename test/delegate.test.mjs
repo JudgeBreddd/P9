@@ -1194,7 +1194,7 @@ test('Delegate: an open_chat ask nobody answers ends as user-not-answered before
   const asked = await until(instance, (event) => event.conversation === a.conversation && event.type === 'approval', a.cursor);
   const result = await pending;
   assert.equal(result.error, 'user-not-answered');
-  assert.match(result.detail, /did not answer within 45 seconds/);
+  assert.match(result.detail, /did not answer within 2 seconds/, 'the wait it had');
   await until(instance, (event) => event.type === 'answered' && event.data.request === asked.hit.data.request && event.data.answer.outcome.outcome === 'cancelled', asked.cursor);
   assert.equal((await rows(instance)).length, 1, 'no worker started');
 });

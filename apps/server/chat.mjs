@@ -2947,7 +2947,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (!session?.approve || session.stopping) return false;
       const waited = AbortSignal.timeout(ASK_MS);
       const answer = await session.approve({ toolCall, options: MCP_OPTIONS, userOnly: true }, signal ? AbortSignal.any([signal, waited]) : waited);
-      if (waited.aborted && !signal?.aborted) throw Object.assign(new Error('user-not-answered'), { code: 'user-not-answered', detail: 'The user was asked and did not answer within 45 seconds, so the question was taken down. Tell the user what you need, or try again later.' });
+      if (waited.aborted && !signal?.aborted) throw Object.assign(new Error('user-not-answered'), { code: 'user-not-answered', detail: `The user was asked and did not answer within ${Math.round(ASK_MS / 1000)} seconds, so the question was taken down. Tell the user what you need, or try again later.` });
       return answer?.outcome?.outcome === 'selected' && answer.outcome.optionId === 'allow';
     },
     // request_restart: shown in the chat; the user restarts P9 (or not) themselves.
