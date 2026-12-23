@@ -19,8 +19,8 @@ const refsOf = (chat: string) => {
 }
 
 // The # list above the message box (NextApp mounts it while the draft ends in #word and the chat's project is linked):
-// digits match a number's start, a word the title. A row, Tab or Enter replaces the #word with #N and a space; Esc hides
-// the list until the draft changes. keys: NextApp's box key handler calls it first, so Enter here never sends.
+// digits match a number's start (the exact number first), a word the title. A row, Tab or Enter replaces the #word with
+// #N and a space (Enter on an exact #N sends instead); Esc hides the list until the draft changes. keys: NextApp's box key handler calls it first, so Enter here never sends.
 export default function HashPicker({ chat, draft, word, setDraft, keys }: {
   chat: string
   draft: string
@@ -32,13 +32,17 @@ export default function HashPicker({ chat, draft, word, setDraft, keys }: {
   const [hidden, setHidden] = React.useState<string | null>(null)
   React.useEffect(() => { let on = true; refsOf(chat).then((r) => { if (on) setRefs(r) }); return () => { on = false } }, [chat])
   const w = word.toLowerCase()
-  const rows = refs && "refs" in refs ? refs.refs.filter((r) => /^\d+$/.test(w) ? String(r.number).startsWith(w) : r.title.toLowerCase().includes(w)).slice(0, 30) : []
+  const digits = /^\d+$/.test(w)
+  const found = refs && "refs" in refs ? refs.refs.filter((r) => digits ? String(r.number).startsWith(w) : r.title.toLowerCase().includes(w)) : []
+  // The exact number first, so a typed #2 stays #2 when #21 is open too.
+  const rows = [...found.filter((r) => String(r.number) === w), ...found.filter((r) => String(r.number) !== w)].slice(0, 30)
   const open = hidden !== draft && (rows.length > 0 || (!!refs && "error" in refs))
   const pick = (n: number) => setDraft(draft.slice(0, draft.length - word.length - 1) + `#${n} `)
   keys.current = !open ? null : (e) => {
     if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return
     if (e.key === "Escape") setHidden(draft)
-    else if ((e.key === "Tab" || e.key === "Enter") && rows[0]) pick(rows[0].number)
+    // Enter on a complete #N leaves the key to the box, which sends; Tab still adds the space.
+    else if (e.key === "Tab" || (e.key === "Enter" && !(digits && String(rows[0]?.number) === w))) { if (!rows[0]) return; pick(rows[0].number) }
     else return
     e.preventDefault(); e.stopPropagation()
   }

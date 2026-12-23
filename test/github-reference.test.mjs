@@ -212,7 +212,7 @@ test('# in the message box lists the linked repo\'s open PRs and issues; picking
     { number: 21, title: 'Card prices keep their cents', draft: false, branch: 'prices', author: 'ann', checks: 'SUCCESS' },
     { number: 20, title: 'Checkout totals', draft: false, branch: 'totals', author: 'bo', checks: 'FAILURE' },
     { number: 19, title: 'A draft idea', draft: true, branch: 'idea', author: 'ann', checks: 'PENDING' },
-  ], issues: [{ number: 7, title: 'Broken total' }] };
+  ], issues: [{ number: 7, title: 'Broken total' }, { number: 2, title: 'Second total' }] };
   const pull21 = { repo: 'example/shop', number: 21, kind: 'pull', url: 'https://github.com/example/shop/pull/21', title: 'Card prices keep their cents',
     state: 'OPEN', body: 'Prices.', checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [] };
   const projects = [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }];
@@ -264,17 +264,22 @@ test('# in the message box lists the linked repo\'s open PRs and issues; picking
     // # alone: every open PR, then every open issue, each #N in P9's blue.
     await box.fill('#');
     await list.waitFor();
-    assert.deepEqual(await shown(), ['#21 Card prices keep their cents PR', '#20 Checkout totals PR', '#19 A draft idea PR', '#7 Broken total issue'], say);
-    // Digits match the number's start; a word matches the title.
+    assert.deepEqual(await shown(), ['#21 Card prices keep their cents PR', '#20 Checkout totals PR', '#19 A draft idea PR', '#7 Broken total issue', '#2 Second total issue'], say);
+    // Digits match the number's start, the exact number first (so a typed #2 stays #2); a word matches the title.
     await box.fill('Fix #2');
-    assert.deepEqual(await shown(), ['#21 Card prices keep their cents PR', '#20 Checkout totals PR'], say);
+    assert.deepEqual(await shown(), ['#2 Second total issue', '#21 Card prices keep their cents PR', '#20 Checkout totals PR'], say);
     await shot(`hash-picker-${say}-dark`);
-    if (phone) await rows.first().click(); else await box.press('Enter');
+    if (!phone) {
+      await box.press('Tab');
+      assert.equal(await box.inputValue(), 'Fix #2 ', 'Tab on a complete #N keeps it');
+      await box.fill('Fix #2');
+    }
+    await rows.nth(1).click();
     assert.equal(await box.inputValue(), 'Fix #21 ', 'the pick writes #N and a space: ' + say);
     await list.waitFor({ state: 'hidden' });
     await box.fill('Fix #21 #broken');
     assert.deepEqual(await shown(), ['#7 Broken total issue'], say);
-    if (phone) await rows.first().click(); else await box.press('Tab');
+    if (phone) await rows.first().click(); else await box.press('Enter');
     assert.equal(await box.inputValue(), 'Fix #21 #7 ', say);
     if (!phone) {
       // Esc hides the list and leaves the text.
@@ -285,14 +290,22 @@ test('# in the message box lists the linked repo\'s open PRs and issues; picking
       assert.equal(await box.inputValue(), '#');
     }
     await page.evaluate(() => document.documentElement.classList.remove('dark'));
+    await box.fill('');
     await box.fill('#c');
     await list.waitFor();
     await page.waitForTimeout(500); // the theme's colour fade
-    assert.deepEqual(await shown(), ['#21 Card prices keep their cents PR', '#20 Checkout totals PR'], 'title match: ' + say);
+    assert.deepEqual(await shown(), ['#21 Card prices keep their cents PR', '#20 Checkout totals PR', '#2 Second total issue'], 'title match: ' + say);
     await shot(`hash-picker-${say}-light`);
     const acts = await page.evaluate(() => window.acts);
     assert.equal(acts.filter(a => a === 'pulls').length, 1, 'read once for the chat: ' + acts);
     assert.deepEqual(acts.filter(a => /prompt|send/i.test(a)), [], 'picking sends nothing');
+    if (!phone) {
+      // Enter on a draft ending in a complete #N sends it, as with no list showing.
+      await box.fill('Look at #20');
+      await list.waitFor();
+      await box.press('Enter');
+      for (const end = Date.now() + 5000; !(await page.evaluate(() => window.acts.includes('prompt')));) { assert.ok(Date.now() < end, 'Enter sent the message'); await page.waitForTimeout(100); }
+    }
     if (phone) {
       // The phone's header opens the linked repo's PR list, and a row its view.
       await box.fill('');
