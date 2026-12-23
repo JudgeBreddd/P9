@@ -139,14 +139,10 @@ export function authorizeRemote(headers, method, route, auth, remote, linkedOrig
   return session;
 }
 
-// D7/D8: the agents' sign-in commands. Item 15: no install command; both CLIs ship with P9 (deps.mjs puts them on the
-// terminals' PATH), so the wizard's Install writes a launcher instead of downloading anything.
+// D7/D8: the agents' sign-in commands. P9 ships no agent program; a missing one is named with its official install
+// command (agents.mjs cli), never installed by P9.
 const AGENT_COMMANDS = COMMANDS;
 
-// Review 3 L4: one agents fetch at a time per daemon; a second (another window, a retry) is 409 until the first ends, so two
-// agents.mjs never write the same node_modules folders. Its limit outlasts both downloads (agents.mjs: 600 s each) plus slack.
-let agentsFetching = false;
-export const AGENTS_FETCH_MS = 1_300_000;
 // The rebuild's test stand-ins count only under the test home (P9_TEST_HOME, the daemon's test switch): P9_PACKAGED=1
 // answers as a packaged app would, P9_BUILD runs instead of pnpm build. Outside it both are ignored.
 export const rebuildStandIns = (env) => ({ packaged: !!env.P9_TEST_HOME && env.P9_PACKAGED === '1', build: (env.P9_TEST_HOME && env.P9_BUILD) || null });
@@ -170,10 +166,10 @@ export async function pruneDeleted(recovery, now = Date.now()) {
 
 export function createListener({ workspace, savedWorkspace, recovery, state, ownership, credentials, transport, settings, settingsInvalid = false, settingsFile, ledger = openLedger(':memory:'), adapterOverride, share, instance = 'test', tmuxSocket = 'p9-' + instance, terminalPlatform, remote, anymouse = createAnymouse(), community = createCommunity(), updateRoot = fileURLToPath(new URL('../../', import.meta.url)).replace(/[\\/]$/, ''), updateArchive, updateReleases, updateTurnMs, polls = {}, accountApi = {} }) {
   // outer: createListener's names that the modules split out of it (F9) read and set; getters and setters keep them live.
-  const outer = { get AGENTS_FETCH_MS() { return AGENTS_FETCH_MS; }, get AGENT_COMMANDS() { return AGENT_COMMANDS; },
+  const outer = { get AGENT_COMMANDS() { return AGENT_COMMANDS; },
     get STARTER_AGENTS() { return STARTER_AGENTS; }, get STARTER_SETTINGS() { return STARTER_SETTINGS; },
     get STARTER_WAITING() { return STARTER_WAITING; }, get WIZARD_KEYS() { return WIZARD_KEYS; },
-    get agentsFetching() { return agentsFetching; }, set agentsFetching(v) { agentsFetching = v; }, get allowed() { return allowed; }, get lastRuns() { return lastRuns; },
+    get allowed() { return allowed; }, get lastRuns() { return lastRuns; },
     get api() { return api; }, get app() { return app; }, get autoArchive() { return autoArchive; }, get deleteArchived() { return deleteArchived; }, get idleStop() { return idleStop; }, get chat() { return chat; }, get drafts() { return drafts; },
     get existing() { return existing; }, get greeting() { return greeting; }, get telemetryTab() { return telemetryTab; }, get instance() { return instance; }, get json() { return json; },
     get ledger() { return ledger; }, get lifecycle() { return lifecycle; }, get loose() { return loose; },

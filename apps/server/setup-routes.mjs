@@ -5,16 +5,13 @@ import { agentDirs } from './limits.mjs';
 import { CATALOG, CLI as CLI_OF, BINARY as BIN_OF, WHY as WHY_OF } from './agents.mjs';
 import os from 'node:os';
 import { readdir, access, stat, mkdir, open } from 'node:fs/promises';
-import { constants as fsConstants, existsSync } from 'node:fs';
+import { constants as fsConstants } from 'node:fs';
 import { found as onPath, wizardDependencies, agentCli, AGENTS, adminCommand } from './deps.mjs';
 import { createDirectory, createFile } from '../../packages/files/index.mjs';
 import { SETTINGS } from './mission-fields.mjs';
 import { ARCHIVE_HOURS } from './auto-archive.mjs';
 import { DELETE_DAYS } from './retention.mjs';
 import { STOP_MINUTES } from './idle-stop.mjs';
-import { fileURLToPath } from 'node:url';
-import { execFile } from 'node:child_process';
-import { childEnv, FETCH_NAMES } from './child-env.mjs';
 
 export function setupRoutes(outer) {
   // The wizard's own paths, checked as settings.json would be: only the four keys, each workspace-relative.
@@ -179,24 +176,6 @@ export function setupRoutes(outer) {
     const missing = checks.filter(([, check]) => check.error);
     if (missing.length) return outer.reply(c, { status: 409, error: 'agents-not-installed', detail: missing.map(([, check]) => check.message).join(' ') });
     return outer.reply(c, { status: 200, installed: checks.map(([agent]) => agent) });
-  });
-  // The slim Temporary P9 installs without the agents' binary packages (about 600 MB); the desktop asks for
-  // the ones the owner picked once it is connected, and this fetches them (scripts/agents.mjs: pinned versions, checked against
-  // their sha512, an agent already there skipped). Only a folder with agents.json (a daemon bundle) fetches; a checkout says so.
-  outer.app.post('/setup/agents-fetch', async (c) => {
-    const body = await outer.json(c);
-    if (!picked(body)) return outer.reply(c, { status: 400, error: 'request-refused' });
-    const script = fileURLToPath(new URL('../../scripts/agents.mjs', import.meta.url));
-    if (!existsSync(fileURLToPath(new URL('../../agents.json', import.meta.url)))) return outer.reply(c, { status: 409, error: 'not-a-bundle' });
-    const names = AGENTS.filter((agent) => body[agent]);
-    if (outer.agentsFetching) return outer.reply(c, { status: 409, error: 'fetch-running' });
-    outer.agentsFetching = true;
-    let done;
-    try {
-      done = await new Promise((resolve) => execFile(process.execPath, [script, ...names], { timeout: outer.AGENTS_FETCH_MS, maxBuffer: 1024 * 1024, windowsHide: true, env: childEnv(process.env, process.platform, FETCH_NAMES) },
-        (error, stdout, stderr) => resolve(error ? (String(stderr).trim().split('\n').pop() || error.message) : null)));
-    } finally { outer.agentsFetching = false; }
-    return outer.reply(c, done ? { status: 500, error: 'agents-not-fetched', detail: done.slice(0, 300) } : { status: 200, fetched: names });
   });
   // Item 15 (threat model row 61): a system package P9 cannot carry, installed with the admin password. The command comes
   // from deps.mjs's table for a dependency that is missing now, typed into a new P9 terminal and never run: the owner reads

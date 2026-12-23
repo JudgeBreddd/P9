@@ -10,12 +10,18 @@ import { Readable, Writable } from 'node:stream';
 import * as acp from '../apps/server/acp.mjs';
 import { acpAsk, adapterEntry, clientCapabilities } from '../apps/server/chat.mjs';
 import { launchTree, endTree } from '../apps/server/process-tree.mjs';
+import { agentCli } from '../apps/server/deps.mjs';
+import { CLI } from '../apps/server/agents.mjs';
 
+// P9 ships no Codex program (the adapter only runs CODEX_PATH, as chat.mjs cliEnv sets it): codex runs the installed one,
+// and is skipped on a machine with none. Claude's adapter starts without its program.
 for (const provider of ['claude', 'codex']) {
   test('real ' + provider + ' adapter: P9\'s initialize gets _meta.steering, and _session/steering is routed', { timeout: 60000 }, async (t) => {
+    const cli = await agentCli(provider);
+    if (provider === 'codex' && cli.error) return t.skip('no installed codex (' + cli.error + ')');
     const home = await mkdtemp(path.join(os.tmpdir(), 'p9-steer-'));
     process.env.HOME = home; // launchTree passes childEnv(), which reads HOME from here
-    const tree = launchTree([process.execPath, adapterEntry(provider)], home);
+    const tree = launchTree([process.execPath, adapterEntry(provider)], home, cli.error ? {} : { env: { [CLI[provider].env]: cli.path } });
     t.after(() => endTree(tree));
     let stderr = '';
     tree.child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-4000); });

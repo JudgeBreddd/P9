@@ -112,7 +112,7 @@ export function script(version, keep = false, admin = false, { stdin = version =
 
 // U8 (threat model row 50 U8 and U9): the small Temporary P9. stdin is slimArchive's tar.gz (after the admin password line
 // with admin). It goes into ~/.local/share/p9/remote, a hidden folder: no ~/p9, no source. Unpacked into a new folder beside
-// the old one, install.sh --slim there (Node, the agents for this machine, tmux, the editor server, start), and only then
+// the old one, install.sh --slim there (Node, tmux, the editor server, start), and only then
 // swapped in whole, so nothing an earlier version had stays; then the old daemon stops and the next connect starts the new one.
 // A remote with the full P9 (our ~/p9, or a start that is not slim) says P9_INSTALL full-there (exit 9): main runs the full
 // install. An installed version newer than this one: P9_INSTALL newer-there (exit 8), unless force.
@@ -137,23 +137,23 @@ export function slimScript(version, admin = false, force = false) {
 }
 
 // U8: the files of a daemon folder (bundle-daemon.mjs bundleDaemon's out, or a packaged app's resources/daemon) that make the
-// slim Temporary P9, as tar.gz with no top folder. Named one by one: never the folder's own node binary, the agents' native
-// packages of this computer's platform (the remote fetches its own, agents.mjs), or anything else in it.
+// slim Temporary P9, as tar.gz with no top folder. Named one by one: never the folder's own node binary or anything else in
+// it. It carries no agent program: P9 there runs the claude and codex installed there.
 export const SLIM = ['apps/server', 'apps/desktop/tools.sh', 'apps/desktop/editor-host.mjs', 'scripts/install.sh', 'scripts/background.sh',
-  'scripts/deps.mjs', 'scripts/install-editor.mjs', 'scripts/agents.mjs', 'node_modules/@agentclientprotocol', 'node_modules/@openai/codex',
-  'node_modules/@anthropic-ai/claude-agent-sdk', 'packages', 'package.json', 'agents.json', 'LICENSE', 'NOTICES.md'];
+  'scripts/deps.mjs', 'scripts/install-editor.mjs', 'node_modules/@agentclientprotocol',
+  'node_modules/@anthropic-ai/claude-agent-sdk', 'packages', 'package.json', 'LICENSE', 'NOTICES.md'];
 // Inside them, only what runs: no package's README, changelog or other notes, type declarations or source maps (the slim
 // P9 carries only what chat and the ssh editor need). Licence and notice files stay.
 const NOT_RUN = /(^|\/)(readme|changelog|history|contributing)[^/]*$|\.(d\.[cm]?ts|map)$/i;
 const DOC = /\.(md|markdown)$/i, LEGAL = /(^|\/)(licen[cs]e|notice|copying)[^/]*$/i;
-// U8: the folder the slim archive is made from. A packaged app has it (resources/daemon, bundleDaemon's out, with agents.json);
+// U8: the folder the slim archive is made from. A packaged app has it (resources/daemon, bundleDaemon's out, with NOTICES.md);
 // an unpackaged one builds it from this checkout (bundle-daemon.mjs slimBundle; rolldown is a dev dependency) into temp, and
 // main.mjs removes it after (built). null: neither, so the full install runs, as before U8. main.mjs passes its app's facts:
 // packaged (app.isPackaged or P9_PACKAGED=1), resources (process.resourcesPath) and temp, a function giving
 // app.getPath('temp'), read inside the try as before (a throw there means the full install).
 export async function slimSource({ packaged, resources, temp }) {
   const folder = path.join(resources ?? '', 'daemon');
-  if (packaged) return await stat(path.join(folder, 'agents.json')).then(() => ({ folder }), () => null);
+  if (packaged) return await stat(path.join(folder, 'NOTICES.md')).then(() => ({ folder }), () => null);
   try {
     const { slimBundle } = await import('../../scripts/bundle-daemon.mjs');
     return { folder: await slimBundle(fileURLToPath(new URL('../../', import.meta.url)), temp()), built: true };
@@ -161,7 +161,7 @@ export async function slimSource({ packaged, resources, temp }) {
 }
 export function slimArchive(folder) {
   const present = SLIM.filter((name) => existsSync(path.join(folder, name)));
-  if (!present.includes('agents.json') || !present.includes('apps/server')) throw new Error('slim-bundle-incomplete');
+  if (!present.includes('NOTICES.md') || !present.includes('apps/server')) throw new Error('slim-bundle-incomplete');
   // Named file by file, so the platform's tar (GNU, or bsdtar on Windows and macOS) never matches a pattern of its own. The names
   // go on tar's stdin, NUL-separated (review item 28): on the command line about 3000 of them passed Windows' 32 K limit.
   const files = present.flatMap((name) => statSync(path.join(folder, name)).isDirectory()

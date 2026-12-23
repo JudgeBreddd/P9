@@ -14,10 +14,9 @@ export const ALLOWED = new Set([
 ]);
 // A package whose package.json states no SPDX licence: the licence its own file states, checked by hand. Keyed by name, not
 // version, so a version bump keeps the decision; the check below still fails when that file goes missing or the package
-// starts stating a licence itself (then the override is not needed and comes out). Anthropic's agent SDK (and its
-// per-platform binaries) is under Anthropic's own terms, run locally with the user's login and not redistributed.
+// starts stating a licence itself (then the override is not needed and comes out). Anthropic's agent SDK is under Anthropic's own terms, run locally with the user's login and not redistributed.
 const overrides = { khroma: { license: 'MIT', file: 'license' } };
-const custom = name => name === '@anthropic-ai/claude-agent-sdk' || name.startsWith('@anthropic-ai/claude-agent-sdk-');
+const custom = name => name === '@anthropic-ai/claude-agent-sdk';
 
 // An SPDX expression, AND binding tighter than OR, brackets first: "(MIT OR GPL-3.0) AND Apache-2.0" passes, "MIT AND
 // GPL-3.0" does not. A bracket group is worked out and replaced by its answer until none is left.

@@ -278,7 +278,7 @@ test('attribution: two chats at once, each with its own fake scope, get only the
 test('bundled daemon: telemetry.db and telemetry-samples.db are created with rows from a fixture turn', { timeout: 180000 }, async (t) => {
   const out = await mkdtemp(path.join(os.tmpdir(), 'p9-resources-bundle-'));
   t.after(() => rm(out, { recursive: true, force: true }));
-  await bundleDaemon(root, out, null);
+  await bundleDaemon(root, out);
   assert.ok(existsSync(path.join(out, 'apps', 'server', 'telemetry.mjs')), 'telemetry.mjs beside the bundled main.mjs');
   const fake = path.join(root, 'test/fake-acp-agent.mjs');
   const instance = await daemon(t, path.join(out, 'apps', 'server', 'main.mjs'), false, async () => ({ args: ['--acp-override', fake] }));

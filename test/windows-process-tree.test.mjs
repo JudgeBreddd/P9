@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { daemon, http, authenticated, root } from './helpers.mjs';
 import * as windowsModule from '../apps/server/windows.mjs';
-import { internalEndpoint, missingWindowsBinaries, trimLog, windowsLockEndpoint } from '../apps/server/windows.mjs';
+import { internalEndpoint, trimLog, windowsLockEndpoint } from '../apps/server/windows.mjs';
 import { resolveWindowsExecutable, windowsArgv, windowsJobCommand } from '../apps/server/process-tree.mjs';
 import { allowed, childEnv } from '../apps/server/child-env.mjs';
 
@@ -51,14 +51,6 @@ test('Windows endpoint, payload, executable and job host contracts are owner-sco
   assert.deepEqual(childEnv({ Path: 'safe', ComSpec: 'safe', PSModulePath: 'leak' }, 'win32'), { Path: 'safe', ComSpec: 'safe' });
   assert.equal(allowed('pAtH', 'win32'), true);
   assert.notEqual(windowsLockEndpoint('C:\\Users\\one\\AppData\\Local\\P9'), windowsLockEndpoint('C:\\Users\\two\\AppData\\Local\\P9'));
-  assert.deepEqual(missingWindowsBinaries(['@openai+codex-win32-x64@1', '@anthropic-ai+claude-agent-sdk-win32-x64@1']), []);
-  assert.deepEqual(missingWindowsBinaries(['@openai+codex-win32-x64@1']), ['@anthropic-ai+claude-agent-sdk-win32-x64@']);
-  assert.deepEqual(missingWindowsBinaries(['@openai+codex@0.159.3-win32-x64', '@anthropic-ai+claude-agent-sdk-win32-x64@1']), []);
-  assert.deepEqual(missingWindowsBinaries(['@openai+codex@0.159.3', '@anthropic-ai+claude-agent-sdk-win32-x64@1']), ['@openai+codex-win32-x64@']);
-  // B9: an ARM64 build needs the ARM64 binaries; x64 ones do not count.
-  assert.deepEqual(missingWindowsBinaries(['@openai+codex@0.159.3-win32-arm64', '@anthropic-ai+claude-agent-sdk-win32-arm64@0.3.293'], 'arm64'), []);
-  assert.deepEqual(missingWindowsBinaries(['@openai+codex@0.159.3-win32-x64', '@anthropic-ai+claude-agent-sdk-win32-x64@1'], 'arm64'),
-    ['@openai+codex-win32-arm64@', '@anthropic-ai+claude-agent-sdk-win32-arm64@']);
 
   const [host, main, pack, extract] = await Promise.all(['scripts/windows-host.ps1', 'apps/server/main.mjs', 'scripts/package-windows.mjs',
     'scripts/extract-node-windows.ps1'].map((file) => readFile(path.join(root, file), 'utf8')));

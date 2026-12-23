@@ -8,8 +8,7 @@
 // remote's admin screen, and Sign in on a not-signed-in error).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile, execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -410,14 +409,13 @@ test('/next wizard on a real daemon: the admin screen runs the shown command wit
   assert.deepEqual(errors, []);
 });
 
-// D8: the flag is hidden in codex's help, so the codex P9 ships is pinned: the lockfile's version, and its login takes it.
-test('D8: the codex P9 ships is 0.177.4 and its login takes --device-auth', { timeout: 30000 }, async () => {
-  const lock = await readFile(path.join(root, 'pnpm-lock.yaml'), 'utf8');
-  assert.deepEqual([...new Set([...lock.matchAll(/^ {2}'@openai\/codex@([0-9.]+)':/gm)].map((m) => m[1]))], ['0.177.4'], 'a new codex: check its login still has --device-auth, then move this pin');
-  const pkg = createRequire(await realpath(path.join(root, 'node_modules/@agentclientprotocol/codex-acp/package.json'))).resolve('@openai/codex/package.json'); // pnpm: from the adapter's real folder
-  assert.equal(JSON.parse(await readFile(pkg, 'utf8')).version, '0.177.4');
-  const help = await new Promise((resolve) => execFile(process.execPath, [path.join(path.dirname(pkg), 'bin/codex.js'), 'login', '--help'], { timeout: 20000 }, (error, stdout, stderr) => resolve(stdout + stderr)));
-  assert.match(help, /--device-auth/);
+// D8: the flag is hidden in codex's help, so the oldest codex P9 runs is pinned: 0.177.4's login takes it (this test ran its help
+// while P9 shipped that version). A new floor: check its login still has --device-auth, then move this pin.
+test('D8: the oldest codex P9 runs is 0.177.4 and P9 signs in with --device-auth', async () => {
+  const { CATALOG } = await import('../apps/server/agents.mjs');
+  const codex = CATALOG.find((agent) => agent.id === 'codex');
+  assert.equal(codex.cli.min, '0.177.4');
+  assert.ok(codex.login.args.includes('--device-auth'));
 });
 
 // D16: a daemon older than the app answers a route it lacks with a plain-text 404; the desktop names that as out of date

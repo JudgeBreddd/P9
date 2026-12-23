@@ -2801,7 +2801,7 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
       window.p9 = {
         // A fresh object each answer, as over IPC; window.__hold keeps every answer out until the test lets them go.
         getStatus: () => window.__hold ? new Promise(r => window.__held.push(() => r({ ...window.__status }))) : Promise.resolve({ ...window.__status }),
-        server: call('server'), sshAnswer: call('sshAnswer'), remoteAdmin: call('remoteAdmin'), remoteKeep: call('remoteKeep'), sshKey: call('sshKey'), remoteAgents: call('remoteAgents'),
+        server: call('server'), sshAnswer: call('sshAnswer'), remoteAdmin: call('remoteAdmin'), remoteKeep: call('remoteKeep'), sshKey: call('sshKey'),
         chat: async (action, body) => {
           if (action === 'list' && window.__down) return { status: 503, body: { error: 'daemon-unavailable' } };
           if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
@@ -2900,18 +2900,14 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   await layer.locator('[data-slot="conn-log"]').getByText('npm ERR! boom', { exact: true }).waitFor();
   assert.equal(await layer.getByRole('button', { name: 'Try again' }).count(), 1);
 
-  // Connected after a password login, first time on a slim Temporary P9: one window asks all three.
+  // Connected after a password login, first time on a slim Temporary P9: one window asks both.
   await page.evaluate(() => { window.__key = { error: 'key-not-accepted' }; });
-  await set(page, { status: 'ok', ...box, background: true, slim: true, ask: true, keyOffer: { id: 1 }, agentsAsk: ['claude'],
-    agentsCan: [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }, { id: 'later', name: 'Later' }] });
+  await set(page, { status: 'ok', ...box, background: true, slim: true, ask: true, keyOffer: { id: 1 } });
   await layer.waitFor({ state: 'detached' });
   const keep = page.locator('[data-slot="keep-ask"]');
   await keep.getByText('How should P9 run on box?', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.__up), 1, 'p9:remote-up once, on the first answer');
-  assert.equal(await keep.getByRole('checkbox', { name: 'Claude' }).isChecked(), true);
-  assert.equal(await keep.getByRole('checkbox', { name: 'Codex' }).isChecked(), false);
-  // Every downloadable agent main names gets a box, a third catalog agent included.
-  assert.equal(await keep.getByRole('checkbox', { name: 'Later' }).isChecked(), false);
+  assert.equal(await keep.getByText(/AI agents/).count(), 0, 'no agents download question: the remote runs its own installed programs');
   assert.equal(await keep.getByRole('checkbox', { name: 'Log in without a password next time' }).isChecked(), false, 'unticked by default');
   await keep.getByRole('checkbox', { name: 'Log in without a password next time' }).click();
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT remote-keep ' + (await page.screenshot()).toString('base64')); }
@@ -2921,8 +2917,8 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   const note = page.locator('[data-slot="keep-note"]');
   await note.getByText("box did not accept P9's key, so P9 asks for your password there next time", { exact: true }).waitFor();
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT remote-note ' + (await page.screenshot()).toString('base64')); }
-  const after = (await calls(page)).filter(c => ['remoteAgents', 'remoteKeep', 'sshKey'].includes(c[0])).map(c => JSON.stringify(c)).sort();
-  assert.deepEqual(after, [['remoteAgents', ['claude']], ['remoteKeep', true, false], ['sshKey', true, false]].map(c => JSON.stringify(c)).sort());
+  const after = (await calls(page)).filter(c => ['remoteKeep', 'sshKey'].includes(c[0])).map(c => JSON.stringify(c)).sort();
+  assert.deepEqual(after, [['remoteKeep', true, false], ['sshKey', true, false]].map(c => JSON.stringify(c)).sort());
   await page.waitForTimeout(5500);
   assert.equal(await keep.count(), 0, 'asked once');
   // After connecting, a remote that stops answering (slow or gone) brings no layer back over the work: the chat store retries.
@@ -2930,11 +2926,10 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   await page.waitForTimeout(3000);
   assert.equal(await layer.count(), 0, 'no layer after connecting');
   await page.close();
-  // Each question on its own (a full P9 asks no agents): the key offer alone, then Temporary or Always on alone.
+  // Each question on its own: the key offer alone, then Temporary or Always on alone.
   ({ page } = await open({ status: 'ok', ...box, background: true, keyOffer: { id: 2 } }));
   const keyOnly = page.locator('[data-slot="keep-ask"]');
   await keyOnly.getByText('Connected to box', { exact: true }).waitFor();
-  assert.equal(await keyOnly.getByText('AI agents to download there:').count(), 0);
   await keyOnly.getByRole('button', { name: 'Done' }).click();
   await keyOnly.waitFor({ state: 'detached' });
   assert.deepEqual((await calls(page)).filter(c => c[0] === 'sshKey'), [['sshKey', false, true]], 'left unticked, Done writes no key');
@@ -2943,7 +2938,6 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   const keepOnly = page.locator('[data-slot="keep-ask"]');
   await keepOnly.getByText('How should P9 run on box?', { exact: true }).waitFor();
   assert.equal(await keepOnly.getByRole('checkbox', { name: 'Log in without a password next time' }).count(), 0);
-  assert.equal(await keepOnly.getByText('AI agents to download there:').count(), 0);
   await keepOnly.getByRole('button', { name: 'Temporary' }).click();
   await keepOnly.waitFor({ state: 'detached' });
   await page.close();
@@ -6269,7 +6263,6 @@ test('/next: the Workspace card names the machine from its hostname, a name set 
         // A saved remote is asked whether P9 runs there; the one in use, whether this window reaches it (a slim Temporary P9).
         remoteState: h => new Promise(r => setTimeout(r, 400, h === 'box' ? 'no-p9' : 'unreachable')),
         ...(host && { getStatus: async () => ({ status: 'ok', mode: 'server', host, slim: true }) }),
-        remoteAgents: keep('remoteAgents', () => ({ ok: true })),
         remotes: keep('remotes', (action, h, v) => {
           if (action !== 'name') return { remotes: ['box'] };
           const n = names(); if (v) n[h] = v; else delete n[h];
@@ -6341,15 +6334,11 @@ test('/next: the Workspace card names the machine from its hostname, a name set 
   await page.getByRole('menu').getByRole('menuitem', { name: /^Garage server\s*Connected$/ }).waitFor();
   await shot(page, 'server-menu-remote');
   assert.deepEqual(await page.getByRole('menu').getByRole('menuitem').allInnerTexts(),
-    ['This computer (Desk)', 'Garage server\nConnected', 'devbox', 'constructor', 'AI agents on Garage server…', 'Disconnect and turn off P9 on Garage server', 'Add a machine…']);
-  // Which agents to download there, asked again (the after-connect window opens on main's next status).
-  await page.getByRole('menu').getByRole('menuitem', { name: 'AI agents on Garage server…' }).click();
-  await page.waitForFunction(() => window.calls.some(c => c[0] === 'remoteAgents' && c[1] === null));
-  await line(page).click();
+    ['This computer (Desk)', 'Garage server\nConnected', 'devbox', 'constructor', 'Disconnect and turn off P9 on Garage server', 'Add a machine…']);
   await page.getByRole('menu').getByRole('menuitem', { name: 'This computer (Desk)' }).click();
   await line(page).click();
   await page.getByRole('menu').getByRole('menuitem', { name: 'Disconnect and turn off P9 on Garage server' }).click();
-  assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c.length > 1 || c[0] === 'serverOff')), [['remoteAgents', null], ['server', null], ['serverOff']]);
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c.length > 1 || c[0] === 'serverOff')), [['server', null], ['serverOff']]);
   assert.deepEqual(errors, []);
 });
 

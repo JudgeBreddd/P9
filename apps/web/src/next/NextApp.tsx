@@ -2711,7 +2711,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 serverOnline={!live ? snap.servers.find((s: { id: string; status: string }) => s.id === snap.serverId)?.status !== "offline" : !machine?.host || machine.connected !== false}
                 server={live && machine && (
                   <React.Suspense fallback={<span className="truncate font-medium">{machineLine(machine)}</span>}>
-                    <ServerMenu line={machineLine(machine)} machine={machine} reread={readMachine} slim={slim} askNow={() => askNow.current()}
+                    <ServerMenu line={machineLine(machine)} machine={machine} reread={readMachine}
                       addMachine={() => { setSettingsAt({ page: "Remote Connect", id: "remote-add" }); setSettingsOpen(true) }} />
                   </React.Suspense>
                 )}

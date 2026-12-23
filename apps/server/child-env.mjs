@@ -16,11 +16,9 @@ const ALLOW = new Set(['HOME', 'USER', 'LOGNAME', 'SHELL', 'PATH', 'LANG', 'LANG
 // need on top: the owner's proxy and extra CA certificates, and where pnpm and corepack keep themselves. By name, never
 // npm_config_*: that would pass npm_config__authToken. Registry logins stay in the home folder's .npmrc.
 export const TOOL_NAMES = ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'NODE_EXTRA_CA_CERTS', 'PNPM_HOME', 'COREPACK_HOME'];
-// The P9_* names a child reads, one by one, never a prefix (the daemon's own P9_GITHUB_TOKEN, P9_MCP_TOKEN stay behind):
-// P9_AGENTS_FROM: scripts/agents.mjs, the agents fetch (setup-routes.mjs); a folder to take the packages from instead of
-// the registry (the tests; the same checksums apply). The build's and the update's children read none (pnpm build's
-// astro, scripts/frame-runtimes.mjs and vite; the update's tar, pnpm, scripts/deps.mjs, and update-swap.mjs via systemd-run).
-export const FETCH_NAMES = [...TOOL_NAMES, 'P9_AGENTS_FROM'];
+// No P9_* name passes, never by prefix (the daemon's own P9_GITHUB_TOKEN, P9_MCP_TOKEN stay behind): the build's and the
+// update's children read none (pnpm build's astro, scripts/frame-runtimes.mjs and vite; the update's tar, pnpm,
+// scripts/deps.mjs, and update-swap.mjs via systemd-run).
 // The update's pnpm install (update.mjs) runs Electron's install script on a desktop checkout, which downloads Electron
 // through @electron/get. The settings those two read from the environment alone, by name (an .npmrc's electron_* lines
 // still reach it: pnpm itself turns them into npm_config_electron_* for the script): ELECTRON_GET_USE_PROXY (without it

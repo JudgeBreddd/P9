@@ -3,7 +3,6 @@ import { access, copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { missingWindowsBinaries } from '../apps/server/windows.mjs';
 import { REPO } from '../apps/server/anymouse.mjs';
 import { bundleDaemon } from './bundle-daemon.mjs';
 import { pingAddress } from '../apps/desktop/ping.mjs';
@@ -11,7 +10,7 @@ import { pingAddress } from '../apps/desktop/ping.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const version = '26.14.0';
 // B9: one installer per architecture, each built on a runner of that architecture (windows-installer.yaml), so pnpm has
-// installed that architecture's codex, claude and build binaries. ponytail: cross-building needs pnpm supportedArchitectures.
+// installed that architecture's build binaries. ponytail: cross-building needs pnpm supportedArchitectures.
 const arch = process.env.P9_ARCH || process.arch;
 const archiveHash = {
   x64: '3a86e25cddbf8d669289f91130c59ba6b0d4a0f4726a5a1d85f26ea50806920c',
@@ -71,8 +70,6 @@ await copyFile(nodeLicense, path.join(licenses, 'node-LICENSE'));
 const fonts = Object.keys(JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).devDependencies).filter((name) => name.startsWith('@fontsource'));
 for (const font of fonts) await copyFile(path.join(root, 'node_modules', font, 'LICENSE'), path.join(licenses, 'fonts', font.slice(1).replace('/', '-') + '-LICENSE'));
 if (process.env.P9_PREPARE_ONLY === '1') process.exit(0);
-const missing = missingWindowsBinaries(await readdir(path.join(root, 'node_modules', '.pnpm')), arch);
-if (missing.length) throw new Error(`windows-platform-binaries-not-installed:${missing.join(',')};build-on-windows`);
 // The daemon's copies of teh.mjs (doctor) and package.json come from .build: electron-builder leaves any file an
 // extraResources entry names out of app.asar, and the app needs both (CI 2026-10-22: "package.json" not found in app.asar).
 const daemonExtra = path.join(build, 'daemon-extra');
@@ -80,7 +77,7 @@ await mkdir(path.join(daemonExtra, 'scripts', 'launcher'), { recursive: true });
 // The launcher the task runs (AU4): install-windows.ps1 copies it out of here to %LOCALAPPDATA%\P9\launcher.
 for (const file of ['package.json', 'scripts/teh.mjs', 'scripts/launcher/p9-launch.ps1', 'scripts/p9.mjs', 'scripts/doctor.mjs']) await copyFile(path.join(root, file), path.join(daemonExtra, file));
 // B10: the daemon and its agents ship as bundles plus their native packages (bundle-daemon.mjs), not a node_modules install.
-await writeFile(path.join(licenses, 'daemon-NOTICES.md'), await bundleDaemon(root, daemonExtra, 'win32-' + arch));
+await writeFile(path.join(licenses, 'daemon-NOTICES.md'), await bundleDaemon(root, daemonExtra));
 // E4: the host's C# compiled once here, so an installed host loads it instead of compiling (1-3 s) on every start.
 run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'scripts', 'windows-host.ps1'),
   '-Mode', 'Compile', '-Out', path.join(daemonExtra, 'scripts', 'P9WindowsHost.dll')]);

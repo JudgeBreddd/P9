@@ -11,7 +11,6 @@
 // acp: the ACP version P9 asks the agent for (chat.mjs ACP_ASK says why each is what it is). tellStart: the start mode P9
 // sets on a new or resumed session is shown at once; false, it is set quietly and the window's mode comes with the first
 // prompt (Claude's, as its adapter's own start was).
-// native: the agent's binary package name before its platform (linux-x64, win32-arm64, ...), as agents.json names it.
 // resultCopy (optional): its adapter may send a streamed reply again under the result's uuid (claude-agent-acp's result
 // fallback), so chat.mjs also drops a short copy under a uuid (DUP-1); without it only the same-id and 200-character rules apply.
 // handOff (optional): its session can be handed to its own remote control (Claude Code Remote Control; chat.mjs handoff).
@@ -31,7 +30,7 @@ const entry = (agent) => Object.freeze({ ...agent, ...(agent.cli && { cli: Objec
 export const CATALOG = Object.freeze([
   entry({ id: 'claude', name: 'Claude Code', adapter: 'claude-agent-acp', binary: 'claude',
     // min: claude-agent-acp sends a session's MCP servers and settings over stdin, which needs 2.1.327 (its claude-cli.js).
-    cli: { env: 'CLAUDE_CODE_EXECUTABLE', min: '2.1.327', exeOnly: true, install: 'curl -fsSL https://claude.ai/install.sh | bash', installWindows: 'irm https://claude.ai/install.ps1 | iex', update: 'claude update' }, native: '@anthropic-ai/claude-agent-sdk-',
+    cli: { env: 'CLAUDE_CODE_EXECUTABLE', min: '2.1.327', exeOnly: true, install: 'curl -fsSL https://claude.ai/install.sh | bash', installWindows: 'irm https://claude.ai/install.ps1 | iex', update: 'claude update' },
     login: { args: ['--cli', 'auth', 'login', '--claudeai'], command: 'claude auth login' },
     signIn: { kind: 'browser', dir: 'claudeDir', file: '.credentials.json' },
     modes: { Auto: { value: 'auto', tier: 3 }, Manual: { value: 'default', tier: 1 }, Plan: { value: 'plan', tier: 0 },
@@ -43,7 +42,7 @@ export const CATALOG = Object.freeze([
     short: 'Claude', pick: 'Claude Code, by Anthropic. Needs a Claude account (Pro, Max or Team) or an API key.', account: 'A Claude account. After you sign in the browser shows a code: paste it here.' }),
   entry({ id: 'codex', name: 'Codex', adapter: 'codex-acp', binary: 'codex',
     // min: the @openai/codex range codex-acp declares (^0.177.4).
-    cli: { env: 'CODEX_PATH', min: '0.177.4', install: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh', installWindows: 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"', update: 'codex update' }, native: '@openai/codex-',
+    cli: { env: 'CODEX_PATH', min: '0.177.4', install: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh', installWindows: 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"', update: 'codex update' },
     login: { args: ['cli', 'login', '--device-auth'], command: 'codex login' },
     signIn: { kind: 'device-code', flag: '--device-auth', dir: 'codexHome', file: 'auth.json' },
     modes: { 'Read-only': { value: 'read-only', tier: 0 }, 'Workspace access': { value: 'workspace-write', tier: 2 },
@@ -53,7 +52,7 @@ export const CATALOG = Object.freeze([
     signedOut: 'Codex is not signed in on this computer. Sign in from Settings → Setup in the desktop app, or open a terminal and run codex login. Then start a new chat.',
     why: "Codex is OpenAI's agent program, not part of P9. P9 runs it for Codex chats and a terminal; without it, Codex chats cannot start.",
     short: 'Codex', pick: 'Codex, by OpenAI. Needs a ChatGPT account (Plus, Pro or Business) or an API key.', account: 'A ChatGPT account. P9 shows a one-time code to enter on OpenAI\'s sign-in page.' }),
-  entry({ id: 'agy', name: 'Antigravity', effortDefaultFrom: 'claude', adapter: null, binary: 'agy', acpArgs: ['acp'], native: null,
+  entry({ id: 'agy', name: 'Antigravity', effortDefaultFrom: 'claude', adapter: null, binary: 'agy', acpArgs: ['acp'],
     login: { args: [], command: 'agy' },
     signIn: { kind: 'external', dir: 'agyDir', file: 'antigravity-oauth-token' },
     modes: { Plan: { value: 'plan', tier: 0 }, Default: { value: 'default', tier: 1 },
@@ -115,8 +114,6 @@ export const SUBAGENT_FILES = each((a) => a.subagentFiles === true);
 export const ENV = each((a) => a.env);
 // One adapter process holds every chat of this agent (chat.mjs pools): its sessions are told apart by sessionId.
 export const SHARED = each((a) => a.shared === true);
-// CAT-1i: the agent a binary package belongs to (scripts/agents.mjs fetches only the picked agents'), or null.
-export const agentOfPackage = (folder) => CATALOG.find((a) => a.native && folder.startsWith(a.native))?.id ?? null;
 // Whether an agent offers a mode value on this computer. offered: { agent: [mode value] } from the agent's last session
 // (chat.mjs offeredModes). An agent whose modes come from its session (modesFrom) offers only those; null until one listed them.
 export const offersMode = (agent, value, offered = {}) => {

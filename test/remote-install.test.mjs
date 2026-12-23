@@ -121,10 +121,10 @@ test('D15a source: a copy without .git sends its files under one folder, without
 async function slimFolder(dir, name, extra = {}) {
   const folder = path.join(dir, name);
   const files = {
-    'apps/server/main.mjs': 'main\n', 'agents.json': '{}\n', 'package.json': '{}\n',
+    'apps/server/main.mjs': 'main\n', 'NOTICES.md': 'n\n', 'package.json': '{}\n',
     'scripts/install.sh': 'echo "ARGS $*" > "$HOME/slim-args.txt"; s="$HOME/.local/share/p9"; mkdir -p "$s/run"\n'
       + 'printf "%s\\n" "checkout=$4" "slim=1" "echo stop >> $HOME/stops.txt" > "$s/run/start"\n',
-    // Never sent: this computer's own agents' binaries and anything not named in SLIM.
+    // Never sent: anything not named in SLIM.
     'node_modules/@openai/codex-linux-x64/codex': 'bin\n', 'AGENTS.md': 'private\n', 'node': 'bin\n', ...extra,
   };
   for (const [f, text] of Object.entries(files)) { await mkdir(path.dirname(path.join(folder, f)), { recursive: true }); await writeFile(path.join(folder, f), text); }
@@ -139,7 +139,7 @@ test('U8: a Temporary remote gets the slim P9 in ~/.local/share/p9/remote, no ~/
   assert.equal(result.phase, 'done', JSON.stringify(result));
   assert.equal(await exists(path.join(s.home, 'p9')), false, 'no ~/p9');
   assert.equal(await readFile(path.join(s.home, 'slim-args.txt'), 'utf8'), 'ARGS --headless --background --slim ' + remote + '\n');
-  assert.deepEqual(await tree(remote), ['.p9-version', 'agents.json', 'apps/server/main.mjs', 'apps/server/old-only.mjs', 'package.json', 'scripts/install.sh']);
+  assert.deepEqual(await tree(remote), ['.p9-version', 'NOTICES.md', 'apps/server/main.mjs', 'apps/server/old-only.mjs', 'package.json', 'scripts/install.sh']);
   assert.equal(await readFile(path.join(remote, '.p9-version'), 'utf8'), '0.1.6\n');
   // A newer app: the whole folder is swapped, so a file only the old one had is gone; the old daemon is told to stop.
   await writeFile(path.join(s.home, 'stops.txt'), '');
@@ -202,19 +202,18 @@ test('U8: slimArchive sends only the named files, never the bundled node, this c
   slimArchive(folder).pipe(list.stdin);
   let out = ''; list.stdout.setEncoding('utf8').on('data', (c) => { out += c; });
   await new Promise((resolve) => list.once('close', resolve));
-  assert.deepEqual(out.split('\n').filter((f) => f && !f.endsWith('/')).sort(), ['agents.json', 'apps/server/main.mjs', 'package.json', 'scripts/install.sh']);
+  assert.deepEqual(out.split('\n').filter((f) => f && !f.endsWith('/')).sort(), ['NOTICES.md', 'apps/server/main.mjs', 'package.json', 'scripts/install.sh']);
   assert.throws(() => slimArchive(dir), /slim-bundle-incomplete/);
-  // Inside a named folder only what runs: a package's README, changelog, notes, types and maps stay
-  // here; its licence and notice files go.
+  // No agent package goes (P9 there runs the codex installed there), and a named folder sends only what runs: notes stay here.
   const docs = await slimFolder(dir, 'docs', { 'node_modules/@openai/codex/README.md': 'r\n', 'node_modules/@openai/codex/CHANGELOG': 'c\n',
     'node_modules/@openai/codex/bin/codex.js': 'js\n', 'node_modules/@openai/codex/LICENSE.md': 'l\n', 'node_modules/@openai/codex/index.d.ts': 't\n',
-    'node_modules/@openai/codex/bin/codex.js.map': 'm\n', 'apps/server/notes.md': 'n\n', 'packages/files/index.mjs': 'f\n', 'NOTICES.md': 'n\n' });
+    'node_modules/@openai/codex/bin/codex.js.map': 'm\n', 'apps/server/notes.md': 'n\n', 'packages/files/index.mjs': 'f\n' });
   const second = spawn('tar', ['-tzf', '-'], { stdio: ['pipe', 'pipe', 'ignore'] });
   slimArchive(docs).pipe(second.stdin);
   let sent = ''; second.stdout.setEncoding('utf8').on('data', (c) => { sent += c; });
   await new Promise((resolve) => second.once('close', resolve));
-  assert.deepEqual(sent.split('\n').filter((f) => f && !f.endsWith('/')).sort(), ['NOTICES.md', 'agents.json', 'apps/server/main.mjs',
-    'node_modules/@openai/codex/LICENSE.md', 'node_modules/@openai/codex/bin/codex.js', 'package.json', 'packages/files/index.mjs', 'scripts/install.sh']);
+  assert.deepEqual(sent.split('\n').filter((f) => f && !f.endsWith('/')).sort(), ['NOTICES.md', 'apps/server/main.mjs',
+    'package.json', 'packages/files/index.mjs', 'scripts/install.sh']);
 });
 
 test('U8: a remote with the full P9 says full-there and gets no slim copy beside it', { skip, timeout: 30000 }, async () => {

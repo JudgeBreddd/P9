@@ -18,7 +18,7 @@ import { connectServer, forwardPath, restartServer, startServer, stopServer, ssh
 import { updateServer, updateAsker, slimOnce } from './server-update.mjs';
 import { installRemote, sourceArchive, slimArchive, slimSource, adminLocal, adminArgs } from './remote-install.mjs';
 import { adminCommand } from '../server/deps.mjs';
-import { AGENT_IDS, ADAPTER, SHORT, SIGN_IN_KIND, publicAgents } from '../server/agents.mjs';
+import { AGENT_IDS, SIGN_IN_KIND, publicAgents } from '../server/agents.mjs';
 import { trimLog, unitOf, windowsTaskName } from '../server/windows.mjs';
 import { createKeeper } from './keep.mjs';
 import { sendToServer } from './move.mjs';
@@ -283,13 +283,6 @@ export async function createDesktop({ state, open } = {}) {
     devPorts[key] = [port, ...kept.filter(p => p !== port)];
     keepServer().catch(error => console.error('p9: the editor port was not saved, the next start may open the editor empty:', error.message));
   };
-  // The agents each remote's slim Temporary P9 gets (claude, codex, both or none), asked once in the window
-  // after connecting; the install there sends none, and fetchAgents below asks that daemon for these once connected.
-  // agentsAgain: the machine menu's AI agents item asks again on this remote (this launch only).
-  const pickable = list => Array.isArray(list) && list.length <= AGENT_IDS.length && new Set(list).size === list.length && list.every(a => AGENT_IDS.includes(a));
-  const agentsFor = Object.fromEntries(Object.entries(saved?.agents && typeof saved.agents === 'object' ? saved.agents : {}).filter(([h, list]) => named(h) && pickable(list)));
-  const agentsAgain = new Set(), agentsTried = new WeakSet();
-  let agentsJob = null; // { host, names, phase: running | done | failed, error, at }
   const slimFirst = slimOnce(); // review 2 L2 (server-update.mjs): one reinstall per host and old slim version, each launch
   // Row I1: Keep P9 running there? per host (keep.mjs), applied at each connect.
   // U8: Keep on the slim Temporary P9 there (P9_KEEP full) is the full install, with keep and this password if any.
@@ -300,18 +293,9 @@ export async function createDesktop({ state, open } = {}) {
   let serverSaving = Promise.resolve();
   const keepServer = () => serverSaving = serverSaving.catch(() => {}).then(() => {
     const wrote = openOn;
-    return writeFile(serverFile + '.tmp', JSON.stringify({ host: serverHost, last: serverLast, remotes, keep: keeper.keep, noKey, agents: agentsFor, devPorts, ...(openOn !== null && { openOn }), ...(Object.keys(names).length && { names }) }), { mode: 0o600 })
+    return writeFile(serverFile + '.tmp', JSON.stringify({ host: serverHost, last: serverLast, remotes, keep: keeper.keep, noKey, devPorts, ...(openOn !== null && { openOn }), ...(Object.keys(names).length && { names }) }), { mode: 0o600 })
       .then(() => rename(serverFile + '.tmp', serverFile)).then(() => { openOnKept = wrote; });
   });
-  // The download runs on the remote (POST /setup/agents-fetch); the page shows its phase from p9:get-status.
-  const fetchAgents = (host, names) => {
-    if (!names.length || !server?.slim || (agentsJob?.host === host && agentsJob.phase === 'running')) return;
-    const job = agentsJob = { host, names, phase: 'running' };
-    daemonRequest(state, 'POST', '/setup/agents-fetch', Object.fromEntries(AGENT_IDS.filter(a => ADAPTER[a]).map(a => [a, names.includes(a)])), undefined, 1320000) // review 3 L4: past the daemon's 1,300 s
-      .then(r => r.status === 200 ? { phase: 'done' } : { phase: 'failed', error: r.status === 404 || r.body?.error === 'request-refused' ? 'daemon-outdated' : r.body?.detail ?? r.body?.error ?? 'daemon-unavailable' },
-        () => ({ phase: 'failed', error: 'daemon-unavailable' }))
-      .then(end => { if (agentsJob === job) agentsJob = { ...job, ...end, at: Date.now() }; });
-  };
   // The server update's last event, kept for a window that loads after it (a switch reloads the window); tellUpdate is
   // pointed at the window once it exists.
   let serverUpdate = null, serverUpdating = false, tellUpdate = () => {}, updateWindow = null;
@@ -635,15 +619,6 @@ export async function createDesktop({ state, open } = {}) {
       const was = server, h = await server?.check().then(r => was === server && r, () => null);
       // background: P9 there stops when nobody uses it (row I1); ask: the Keep P9 running question is due.
       const there = { ...keeper.status(serverHost, !!server?.background), ...(server?.slim && { slim: true }), ...(keyOffer?.host === serverHost && { keyOffer: { id: keyOffer.id } }) };
-      // The agents: asked when this remote has no choice yet (or the machine menu asked again); a stored choice is fetched once per
-      // connection (an update there may have brought new versions; ones already there are skipped); a finished job shows 30 s.
-      if (h?.status === 'ok' && server?.slim) {
-        // agentsCan: the catalog's agents that have a package to download there (an adapter), each with its short name.
-        if (!Object.hasOwn(agentsFor, serverHost) || agentsAgain.has(serverHost)) Object.assign(there, { agentsAsk: agentsFor[serverHost] ?? [], agentsCan: AGENT_IDS.filter(a => ADAPTER[a]).map(id => ({ id, name: SHORT[id] })) });
-        else if (!agentsTried.has(server)) { agentsTried.add(server); fetchAgents(serverHost, agentsFor[serverHost]); }
-      }
-      const job = agentsJob?.host === serverHost && (agentsJob.phase !== 'done' || Date.now() - agentsJob.at < 30000) ? agentsJob : null;
-      if (job) there.agents = { phase: job.phase, names: job.names, said: job.names.map(id => SHORT[id] ?? id), ...(job.error && { error: job.error }) };
       return h?.status === 'ok' ? { status: 'ok', mode: 'server', host: serverHost, ...there } : { status: 'unavailable', mode: 'server', host: serverHost, error: serverError ?? (server ? 'server-not-answering' : 'server-connecting'), ...(serverError === 'ssh-host-key-changed' && knownHosts && { knownHosts }), ...(remoteInstall && { install: remoteInstall }), ...(sshAsk && { sshAsk: { id: sshAsk.id, prompt: sshAsk.prompt, again: sshAsk.again, dropped: sshAsk.dropped } }) };
     }
     try {
@@ -1009,18 +984,6 @@ export async function createDesktop({ state, open } = {}) {
     const state = probeServer(host, sshCommand);
     probes.set(host, { at: Date.now(), state });
     return state;
-  });
-  // The agents for this window's remote (a list of claude and codex, maybe empty), stored and fetched now;
-  // null asks again (the machine menu's AI agents). Picking fewer removes nothing already there.
-  ipcMain.handle('p9:remote-agents', async (event, ...args) => {
-    const [names] = args;
-    if (!fromPage(event) || args.length !== 1 || !(names === null || pickable(names))) throw new Error('ipc-sender-refused');
-    if (!serverHost || !server) return { error: 'not-connected' };
-    if (names === null) { agentsAgain.add(serverHost); return { ok: true }; }
-    agentsAgain.delete(serverHost); agentsFor[serverHost] = names;
-    await keepServer().catch(() => {});
-    fetchAgents(serverHost, names);
-    return { ok: true };
   });
   // Row I1: the answer to Keep P9 running on this window's remote (yes: boolean), stored when remember is true, applied now.
   ipcMain.handle('p9:remote-keep', async (event, ...args) => {
