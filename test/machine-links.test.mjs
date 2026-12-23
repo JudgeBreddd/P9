@@ -140,6 +140,20 @@ test('tailnet RP ID registers under tailnet, accepts legacy host passkey, and en
     const forcedLegacy = await authA.loginOptions({ legacy: true });
     assert.equal(forcedLegacy.options.rpId, 'a.tail1234.ts.net');
 
+    // A machine whose own phones all predate the tailnet sign-in keeps asking for their passkeys first after linking:
+    // a phone synced in under another machine's own name cannot sign in here, so it does not count.
+    const ledgerOld = openLedger(path.join(workspace, 'old.db'));
+    try {
+      const authOld = createAuth({ ledger: ledgerOld, rpID: 'tail1234.ts.net', legacyRpID: 'c.tail1234.ts.net', origin: 'https://c.tail1234.ts.net', now: () => clock, verify: fakeVerify });
+      ledgerOld.db.prepare("INSERT INTO devices VALUES (?, 'C Phone', 'cred-c', ?, 0, 'active', ?)").run(randomUUID(), Buffer.from([7, 7, 7]), clock);
+      authOld.mergeDevices(authA.exportDevices().filter((d) => d.id === legacyId), 'Machine A');
+      const cOpts = await authOld.loginOptions();
+      assert.equal(cOpts.options.rpId, 'c.tail1234.ts.net');
+      assert.equal(cOpts.legacyAvailable, undefined);
+    } finally {
+      ledgerOld.db.close();
+    }
+
     // Sync A's devices to B -> New Phone can log in directly on B using the same tailnet passkey even when A is offline.
     authB.mergeDevices(authA.exportDevices(), 'Machine A');
     assert.equal(authB.list().devices.find((d) => d.id === enrolled.device)?.via, 'Machine A');
@@ -521,4 +535,39 @@ test('waiting for approval never trips the rate limit, a refusal ends the wait, 
   const c = ask(randomUUID());
   links.refuseRequest(c.requestId);
   assert.equal(links.completeRequest(c.requestId, { claimSecret: secret }).status, 404);
+});
+
+test('a peer that no longer knows the link ends it here, and a finished link cannot take over another live link', async () => {
+  const db = new DatabaseSync(':memory:');
+  const self = { id: randomUUID(), name: 'Home Server' };
+  const laptop = randomUUID();
+  let answer = () => ({ status: 500, body: {} });
+  const fetch = async (url, init) => {
+    const r = answer(new URL(url), JSON.parse(init.body));
+    return new Response(JSON.stringify(r.body), { status: r.status });
+  };
+  const links = createMachineLinks({ db, machine: { read: () => self }, remote: null, fetch });
+  const link = async (origin, reportedId) => {
+    const requestId = randomUUID();
+    answer = (u) => (u.pathname === '/machines/link'
+      ? { status: 201, body: { requestId, code: '123456', name: 'Laptop' } }
+      : { status: 200, body: { machineId: reportedId, name: 'Laptop', tokenForPeer: 't'.repeat(43) } });
+    assert.equal((await links.startRequest(origin)).status, 201);
+    return links.finishRequest(requestId);
+  };
+  const active = () => links.list().links.filter((l) => l.state === 'active');
+
+  // A real daemon (https or no remote origin) never links to a plain-http local address.
+  assert.equal((await links.startRequest('http://evil.localhost:8080')).error, 'invalid-origin');
+  assert.equal((await link('https://laptop.tail1.ts.net', laptop)).status, 200);
+  // A second machine whose answer names the laptop's id cannot replace the laptop's address and token.
+  const other = await link('https://other.tail1.ts.net', laptop);
+  assert.equal(other.status, 409);
+  assert.equal(other.error, 'already-linked');
+  assert.deepEqual(active().map((l) => [l.machineId, l.origin]), [[laptop, 'https://laptop.tail1.ts.net']]);
+
+  // The laptop unlinked while this machine was off: its next sync answers 401, and the link ends here too.
+  answer = () => ({ status: 401, body: { error: 'unauthorized' } });
+  await links.broadcastSync();
+  assert.deepEqual(active(), []);
 });

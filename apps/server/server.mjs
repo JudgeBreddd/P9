@@ -1383,6 +1383,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     remoteApp.use('*', hardening, limit);
     remoteApp.use('*', async (c, next) => {
       await next();
+      // img-src data: an agent's own images and attachment chips; a data: image makes no request.
+      // font-src 'self': the theme picker's fonts, the same bundled files the desktop loads.
+      // frame-src 'self': the artifact frame, /frame/, which gets its own sandboxed CSP and may sit only in this origin's pages.
+      // connect-src: this origin and each active linked machine's exact origin.
       const connectSrc = ["'self'", ...links.activeOrigins()].join(' ');
       c.header('Content-Security-Policy', c.req.path === '/frame/' ? FRAME_CSP + "; frame-ancestors 'self'"
         : `default-src 'none'; script-src 'self'; connect-src ${connectSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
