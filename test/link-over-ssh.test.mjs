@@ -7,7 +7,7 @@ import os from 'node:os';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { createMachineLinks } from '../apps/server/machine-links.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
@@ -138,20 +138,33 @@ test('Link over ssh installs P9 where there is none, and says what an admin has 
   assert.equal((await linked(b.desk)).links.length, 1);
 });
 
-test('Link over ssh to a P9 from before private addresses says too old, and links nothing', { timeout: 60000, skip }, async (t) => {
-  const state = await mkdtemp(path.join(os.tmpdir(), 'p9-old-')), socketPath = path.join(state, 'daemon.sock'), asked = [];
-  const old = createServer((req, res) => {
+test('Link over ssh to a P9 from before private addresses says too old and changes nothing; Update and link updates it, then links', { timeout: 120000, skip }, async (t) => {
+  const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')), b = await remoteDaemon(t);
+  const state = await mkdtemp(path.join(os.tmpdir(), 'p9-old-')), socketPath = path.join(state, 'daemon.sock'), asked = [], id = randomUUID();
+  let ssh, updated = false;
+  const old = createServer(async (req, res) => {
     asked.push(req.method + ' ' + req.url);
-    const body = { '/health': { status: 'ok' }, '/machine': { id: randomUUID(), name: 'Old Box', version: '0.1.9' } }[req.url];
-    res.writeHead(body ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify(body ?? { error: 'not-found' }));
+    const body = { 'GET /health': { status: 'ok', version: updated ? version : '0.1.9' }, 'GET /machine': { id: randomUUID(), name: 'Old Box', version: '0.1.9' },
+      'GET /update/status': { supported: true, ...(updated ? { result: { id, ok: true } } : {}) }, 'POST /update/fetch': { id, phase: 'downloading' } }[req.method + ' ' + req.url];
+    // The update's restart: the new P9 is at the same place from now on.
+    if (req.url === '/update/fetch') { updated = true; const at = path.join(ssh.runtime, 'p9-foundation'); await unlink(at); await symlink(b.state, at); }
+    res.writeHead(!body ? 404 : req.method === 'POST' ? 202 : 200, { 'content-type': 'application/json' }).end(JSON.stringify(body ?? { error: 'not-found' }));
   });
   await new Promise((resolve) => old.listen(socketPath, resolve));
   t.after(() => new Promise((resolve) => { old.close(resolve); old.closeAllConnections(); }));
   await writeFile(path.join(state, 'desktop.json'), JSON.stringify({ socketPath, cookie: 'a'.repeat(64), csrf: 'b'.repeat(64) }));
-  const ssh = await sshTo(state), a = await remoteDaemon(t, { setup: () => ({ env: ssh.env }) });
+  ssh = await sshTo(state);
+  // An installed P9's own folder: no git there, so the other machine downloads the release instead of being sent a commit.
+  const a = await remoteDaemon(t, { setup: () => ({ env: ssh.env, args: ['--update-root', state] }) });
   const end = await link(a.desk, { ssh: 'machine-b' });
   assert.deepEqual([end.phase, end.error, end.version, end.name], ['old', 'too-old', '0.1.9', 'Old Box'], JSON.stringify(end));
   assert.deepEqual(asked.filter((line) => !line.startsWith('GET')), [], 'nothing was changed there');
+
+  const done = await link(a.desk, { ssh: 'machine-b', update: true });
+  assert.equal(done.phase, 'done', JSON.stringify({ ...done, seen: undefined }));
+  assert.ok(done.seen.some((now) => now.phase === 'updating'));
+  assert.deepEqual(asked.filter((line) => !line.startsWith('GET')), ['POST /update/fetch']);
+  assert.deepEqual((await linked(b.desk)).links.map((l) => l.origin), [a.origin]);
 });
 
 test('Link over ssh names the machine a missing Tailscale step is on, and turns nothing else on', { timeout: 60000, skip }, async (t) => {
@@ -249,6 +262,8 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     for (const dark of [false, true]) {
       await tab.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
       await tab.waitForTimeout(500);
+      // On a busy machine the colours are still fading then.
+      await tab.evaluate(() => Promise.all(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished.catch(() => {}))));
       if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${dark ? 'dark' : 'light'} ` + (await tab.screenshot({ type: 'png' })).toString('base64'));
     }
   };

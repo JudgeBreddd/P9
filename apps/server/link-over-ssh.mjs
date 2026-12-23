@@ -26,6 +26,8 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
   useEnv(() => ({ ...childEnv(), ...(process.env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } : {}) }));
   // A packaged P9 (bundle-daemon.mjs writes NOTICES.md) has no source to send: the other machine downloads the same release.
   const packaged = existsSync(path.join(root, 'NOTICES.md'));
+  // An update is sent from a git checkout only: an installed P9's own folder has the source but no git to pack a commit from.
+  const checkout = existsSync(path.join(root, '.git')) ? root : null;
   let state = { phase: 'idle' }, running = null, ended = 0;
   const ending = new AbortController();
   const set = (next) => { state = { id: state.id, host: state.host, name: state.name, ...next }; };
@@ -82,7 +84,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
   // The other machine's P9 from before private addresses. update: the person pressed Update there.
   const updated = async (tunnel, host) => {
     set({ phase: 'updating' });
-    const done = await updateServer({ state: tunnel.state, check: tunnel.check, version, checkout: packaged ? null : root, host, live: () => !ending.signal.aborted,
+    const done = await updateServer({ state: tunnel.state, check: tunnel.check, version, checkout, host, live: () => !ending.signal.aborted,
       reinstall: tunnel.slim ? () => true : null,
       tell: (event) => set({ phase: 'updating', turns: event.turns }) });
     if (done?.phase === 'reinstall') { await tunnel.close(); return install(host); }
