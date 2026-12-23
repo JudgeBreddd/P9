@@ -344,6 +344,11 @@ jobs:
       - name: Windows Dev folder test
         if: ${{ !cancelled() && !inputs.files }}
         run: node scripts/retry-once.mjs node --test test/dev-root.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
+      - name: Windows link over ssh test
+        if: ${{ !cancelled() && !inputs.files }}
+        run: |
+          $env:PSModulePath = (($env:PSModulePath -split ';') | Where-Object { $_ -notmatch '\\PowerShell\\' }) -join ';'
+          node scripts/retry-once.mjs node --test test/remote-windows.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       # files (dispatch): just these test files on each architecture.
       - name: The chosen Windows tests
         if: ${{ inputs.files }}
