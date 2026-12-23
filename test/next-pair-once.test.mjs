@@ -1,0 +1,294 @@
+// Pair-once client flow (desktop peer proxy, phone silent cross-origin pass redemption, and Settings > Your machines
+// 6-digit link approval + Devices "via <machine>" UI) tested against two real P9 daemons.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import net from 'node:net';
+import { randomUUID } from 'node:crypto';
+import { chromium } from '@playwright/test';
+import { createPeerChat, isPeerActionAllowed } from '../apps/desktop/peer-chat.mjs';
+import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
+import { createMachineCatalog } from '../apps/web/src/next/machines.mjs';
+import { createPhonePeerTransport, syncLinkedPeers } from '../apps/web/src/next/peer-auth.mjs';
+import { daemon, http, authenticated, passkeyDevice, enrollDevice } from './helpers.mjs';
+import { openDist } from './next-live-shared.mjs';
+
+const freePort = () => new Promise((resolve, reject) => {
+  const s = net.createServer();
+  s.once('error', reject);
+  s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
+});
+
+async function startPeer(t, label) {
+  let port, origin, host, instance;
+  for (let attempt = 0; ; attempt++) {
+    port = await freePort();
+    origin = `http://${label}.p9.localhost:${port}`;
+    host = `${label}.p9.localhost:${port}`;
+    const tmux = 'p9t-' + randomUUID().slice(0, 8);
+    try {
+      instance = await daemon(t, undefined, false, async () => ({
+        args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux],
+      }));
+      break;
+    } catch (error) {
+      const lostPort = /^Error: daemon-exit-/.test(String(error)) && String(error).includes('P9_START_FAILED_CODE EADDRINUSE');
+      if (attempt >= 2 || !lostPort) throw error;
+    }
+  }
+  const desk = async (route, method = 'GET', body) => {
+    const result = await http({
+      socketPath: instance.credentials.socketPath,
+      route,
+      method,
+      headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    let parsed;
+    try { parsed = JSON.parse(result.text); } catch {}
+    return { ...result, body: parsed };
+  };
+  instance.beforeStop(() => desk('/stop-all', 'POST').catch(() => {}));
+  const remote = async (route, { method = 'GET', session, body, headers = {} } = {}) => {
+    const result = await http({
+      port,
+      route,
+      method,
+      headers: {
+        host,
+        origin,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(session ? { cookie: 'p9s=' + session.token, 'x-p9-csrf': session.csrf } : {}),
+        ...headers,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    let parsed;
+    try { parsed = JSON.parse(result.text); } catch {}
+    return { ...result, body: parsed };
+  };
+  return { ...instance, port, origin, host, desk, remote };
+}
+
+function socketBridge(peer) {
+  const routes = chatRoutes(['claude', 'codex']);
+  let closed = false;
+  const fn = async (action, payload = {}) => {
+    if (closed) return { status: 400, body: { error: 'closed' } };
+    const { op, ...rest } = payload;
+    const route = routes[action]?.(rest);
+    if (!route) return { status: 400, body: { error: 'request-refused' } };
+    const [method, urlPath, body] = route;
+    try {
+      const res = await http({
+        socketPath: peer.credentials.socketPath,
+        route: urlPath,
+        method,
+        headers: {
+          ...authenticated(peer.credentials),
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+          ...(method !== 'GET' ? { 'x-p9-op': op ?? randomUUID() } : {}),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      let parsed;
+      try { parsed = JSON.parse(res.text); } catch {}
+      return { status: res.status, body: parsed ?? {} };
+    } catch {
+      return { status: 503, body: { error: 'daemon-unavailable' } };
+    }
+  };
+  fn.close = () => { closed = true; };
+  return fn;
+}
+
+test('desktop peer-chat proxy and phone silent pass redemption work across two real linked daemons', { timeout: 120000 }, async (t) => {
+  assert.equal(isPeerActionAllowed('machine'), true);
+  assert.equal(isPeerActionAllowed('devices'), false);
+  assert.equal(isPeerActionAllowed('machineLink'), false);
+  assert.equal(isPeerActionAllowed('machinePeer'), false);
+
+  const a = await startPeer(t, 'desk-a');
+  const b = await startPeer(t, 'desk-b');
+  await a.desk('/machine', 'POST', { name: 'Alpha Server', kind: 'server' });
+  await b.desk('/machine', 'POST', { name: 'Beta Laptop', kind: 'laptop' });
+  const idB = (await b.desk('/machine')).body.id;
+
+  // Link A <-> B.
+  const req = await a.desk('/machines/links/request', 'POST', { origin: b.origin });
+  assert.equal(req.status, 201);
+  assert.equal((await b.desk('/machines/links/requests/' + req.body.requestId + '/approve', 'POST')).status, 200);
+  assert.equal((await a.desk('/machines/links/complete', 'POST', { requestId: req.body.requestId })).status, 200);
+
+  // 1. Desktop peer-chat proxy obtains a desktop pass from A, redeems at B, reads & writes B, and clears on unlink.
+  const peerChat = createPeerChat({
+    daemonRequest: (_state, method, route, body) => a.desk(route, method, body),
+  });
+  const readB = await peerChat.request({}, idB, 'GET', '/machine');
+  assert.equal(readB.status, 200, JSON.stringify(readB.body));
+  assert.equal(readB.body.name, 'Beta Laptop');
+  const writeB = await peerChat.request({}, idB, 'POST', '/machine', { hold: true }, randomUUID());
+  assert.equal(writeB.status, 200, JSON.stringify(writeB.body));
+  assert.equal(writeB.body.hold, true);
+
+  // 2. Phone pairs once on A, auto-discovers B via syncLinkedPeers, and silently redeems a cross-origin pass for B.
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const phone = await passkeyDevice(browser, a, 'field-phone');
+  const phoneSessA = await enrollDevice(a, phone);
+  await a.desk('/machines/links/sync', 'POST');
+
+  // Simulated browser fetch with an in-memory cookie jar scoped to B's origin so we exercise createPhonePeerTransport directly.
+  let cookieB = '';
+  const jarFetch = async (url, init = {}) => {
+    const u = new URL(url);
+    const res = await http({
+      port: Number(u.port),
+      route: u.pathname + u.search,
+      method: init.method ?? 'GET',
+      headers: {
+        host: u.host,
+        origin: a.origin,
+        ...(cookieB ? { cookie: 'p9s=' + cookieB } : {}),
+        ...(init.headers ?? {}),
+      },
+      body: init.body,
+    });
+    const m = /p9s=([^;]+)/.exec(res.headers['set-cookie']?.[0] ?? '');
+    if (m) cookieB = m[1];
+    return { status: res.status, json: async () => JSON.parse(res.text || '{}') };
+  };
+
+  const routes = chatRoutes([]);
+  const primaryPhoneChat = async (action, payload = {}) => {
+    const { op, ...rest } = payload;
+    const [method, urlPath, body] = routes[action](rest);
+    return a.remote(urlPath, { method, session: phoneSessA, body, headers: op ? { 'x-p9-op': op } : {} });
+  };
+
+  const catalog = createMachineCatalog({
+    primaryChat: primaryPhoneChat,
+    storage: null,
+    transportFor: (entry) => createPhonePeerTransport({
+      primaryChat: primaryPhoneChat,
+      machineId: entry.id,
+      baseUrl: entry.address,
+      fetch: jarFetch,
+    }),
+  }).start();
+  try {
+    const added = await syncLinkedPeers(catalog, primaryPhoneChat, { isDesktop: false });
+    assert.equal(added.length, 1);
+    assert.equal(added[0].id, idB);
+    const peerTransport = catalog.transportOf(idB);
+    const phoneReadB = await peerTransport('machine', {});
+    assert.equal(phoneReadB.status, 200, JSON.stringify(phoneReadB.body));
+    assert.equal(phoneReadB.body.name, 'Beta Laptop');
+    const phoneWriteB = await peerTransport('machine', { hold: false });
+    assert.equal(phoneWriteB.status, 200, JSON.stringify(phoneWriteB.body));
+    assert.equal(phoneWriteB.body.hold, false);
+
+    // Revoking phone on A cuts off B too; retry fails with 401.
+    assert.equal((await a.desk('/devices/' + phoneSessA.device + '/revoke', 'POST')).status, 200);
+    await a.desk('/machines/links/sync', 'POST');
+    assert.equal((await peerTransport('machine', {})).status, 401);
+  } finally {
+    catalog.stop();
+  }
+
+  // Unlinking ends desktop peerChat's access to B.
+  assert.equal((await a.desk('/machines/links/' + idB + '/unlink', 'POST')).status, 200);
+  peerChat.clear(idB);
+  assert.equal((await peerChat.request({}, idB, 'GET', '/machine')).status, 401);
+});
+
+test('/next Settings > Your machines: 6-digit link code, desktop approval, and Devices via <machine> in light and dark mode', { timeout: 120000 }, async (t) => {
+  const a = await startPeer(t, 'ui-a');
+  const b = await startPeer(t, 'ui-b');
+  await a.desk('/machine', 'POST', { name: 'Home Server', kind: 'server' });
+  await b.desk('/machine', 'POST', { name: 'Studio Rig', kind: 'desktop' });
+  const idB = (await b.desk('/machine')).body.id;
+
+  const bridgeA = socketBridge(a);
+  const peerChatA = createPeerChat({ daemonRequest: (_s, method, route, body) => a.desk(route, method, body) });
+  const routes = chatRoutes(['claude', 'codex']);
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.exposeFunction('__p9Chat', async (action, payload) => {
+      if (action === 'setup') return { status: 200, body: { writable: true, claude: true, tmux: true } };
+      const { op, peer, ...rest } = payload ?? {};
+      if (peer) {
+        const r = routes[action]?.(rest);
+        if (!r) return { status: 400, body: { error: 'request-refused' } };
+        return peerChatA.request({}, peer, r[0], r[1], r[2], op);
+      }
+      return bridgeA(action, payload);
+    });
+    await page.addInitScript(() => {
+      window.p9 = {
+        version: '0.2.0',
+        getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, bento: true }, pet: {}, name: '' }),
+        setSettings: async (s) => s,
+        server: async () => ({ host: null, connected: false, hosts: [], remotes: [], keep: {}, noKey: [], self: 'home-server', names: {} }),
+        remotes: async () => ({ remotes: [], names: {} }),
+        mission: async () => ({ status: 200, body: { queue: [] } }),
+        chat: (action, payload) => window.__p9Chat(action, payload ?? {}),
+      };
+    });
+
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByRole('button', { name: 'Settings' }).waitFor({ timeout: 20000 });
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: 'Remote Connect' }).click();
+
+    // Link Studio Rig from Home Server's Settings > Your machines.
+    const urlInput = page.getByLabel('Machine address to link');
+    await urlInput.waitFor();
+    await urlInput.fill(b.origin);
+    await page.getByRole('button', { name: 'Link machine' }).click();
+
+    const codeBanner = page.locator('[data-slot="machine-link-code"]');
+    await codeBanner.waitFor();
+    const bannerText = await codeBanner.textContent();
+    const code = /\b(\d{6})\b/.exec(bannerText ?? '')?.[1];
+    assert.ok(code, 'shows 6-digit link code: ' + bannerText);
+
+    // Screenshot showing the active 6-digit link code prompt (light & dark).
+    for (const dark of [false, true]) {
+      await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+      await page.waitForTimeout(300);
+      if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT o524-link-code-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
+    }
+
+    // Approve the matching 6-digit request on Studio Rig; Home Server auto-completes and shows Studio Rig Connected.
+    const pendingB = (await b.desk('/machines/links')).body.requests;
+    assert.equal(pendingB.length, 1);
+    assert.equal(pendingB[0].code, code);
+    assert.equal((await b.desk('/machines/links/requests/' + pendingB[0].id + '/approve', 'POST')).status, 200);
+
+    await page.locator(`[data-slot="machine-row"][data-machine="${idB}"][data-status="connected"]`).waitFor({ timeout: 15000 });
+    assert.ok(await page.getByRole('button', { name: 'Unlink machine Studio Rig' }).isVisible());
+
+    // Pair a phone on Studio Rig, sync, and verify Home Server's Devices list shows it "via Studio Rig".
+    const phoneBrowser = await chromium.launch();
+    t.after(() => phoneBrowser.close());
+    const phone = await passkeyDevice(phoneBrowser, b, 'Sync Phone');
+    await enrollDevice(b, phone);
+    await b.desk('/machines/links/sync', 'POST');
+    await page.getByRole('button', { name: 'Refresh' }).click();
+    await page.locator('[data-slot="settings-devices"]').getByText('via Studio Rig').waitFor({ timeout: 10000 });
+
+    for (const dark of [false, true]) {
+      await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+      await page.waitForTimeout(300);
+      if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT o524-linked-devices-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
+    }
+
+    assert.deepEqual(errors, []);
+  } finally {
+    bridgeA.close();
+    await page.close();
+  }
+});
