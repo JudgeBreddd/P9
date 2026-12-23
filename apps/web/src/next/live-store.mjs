@@ -199,7 +199,7 @@ const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a proje
 const sprintOf = c => c.parent ? { task: c.task ?? null, ready: c.ready ?? null, verdict: c.verdict ?? null, idleSince: c.idleSince ?? null, work: c.queue ?? null, paused: !!c.paused } : null;
 // quiet: stopped or moved before anything was sent (the daemon's sent: false; a row without it is shown), so the list leaves it out until it is opened (the old panel's rule).
 const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, quiet: c.sent === false && ['stopped', 'moved'].includes(c.state), agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
-  created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, repo: c.repo ?? null, archived: !!c.archived, askable: !!c.askable, front: !!c.front, parent: c.parent ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
+  created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, repo: c.repo ?? null, archived: !!c.archived, askable: !!c.askable, links: c.links ?? [], front: !!c.front, parent: c.parent ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, tasks: c.tasks ?? 0, taskList: c.taskList ?? [], turnAt: c.state === 'turn' || c.unprompted ? c.turnAt ?? null : null, events: [], loaded: false });
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
 const PAGE = 500;
@@ -445,10 +445,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The chats with a worker still running (busy or holding background tasks): their side bar menu offers Stop session.
   const workersRunning = () => new Set([...chats.values()].filter(c => c.parent && (busy(c) || c.tasks) && c.state !== 'stopped').map(c => c.parent));
   const rows = () => { const held = workersRunning(); return order().map(s => thread(s, held)); };
+  // The linked chats' names its messages may hold: as they are called now, and as they were when a link in what is loaded was made.
+  const namesOf = s => [...new Map([...(s.linkNames ?? []), ...(s.links ?? []).flatMap(id => chats.get(id)?.title ? [[chats.get(id).title, id]] : [])])].map(([title, id]) => ({ title, agent: chats.get(id)?.agent }));
   const thread = (s, held) => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.findLast(e => e.t !== 'lane')?.t ?? null, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
-    updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, asks: openAsks(s.id).filter(a => a.state === 'open').length, state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, ...(s.front && { front: true }), worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
+    updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, asks: openAsks(s.id).filter(a => a.state === 'open').length, state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
     ...(s.sprintClosed && { sprintClosed: true }), // a closed sprint's lead: its Workers keep Clear this chat
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
@@ -650,7 +652,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         if (!q.at) try { op = (await import('./old-phone.mjs')).oldOp(id, q); } catch { qGoing.delete(q.qid); break; }
         // In 0.1.8's key order: the daemon matches a replayed operation by its exact body.
         const { model, mode, config } = q;
-        const { r } = await liveCall(chat, 'prompt', { id, text: q.text, ...(mode && { mode }), ...(model && { model }), ...(config && Object.keys(config).length && { config }), when: 'queue', op }, sendCap).catch(() => ({ r: {} }));
+        const { r } = await liveCall(chat, 'prompt', { id, text: q.text, ...(mode && { mode }), ...(model && { model }), ...(config && Object.keys(config).length && { config }), ...(q.links && { links: q.links }), when: 'queue', op }, sendCap).catch(() => ({ r: {} }));
         qGoing.delete(q.qid);
         const e = r.body?.error;
         if (!r.status || r.status === 503 || r.status === 409 && (e === 'turn-running' || e === 'outcome-unknown')) {
@@ -819,6 +821,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // never reach its approval here, which would come back as Needs your decision.
     old.events = old.events.filter(e => e.t !== 'approval' && e.t !== 'question');
     prependPage(s, old);
+    if (old.linkNames) s.linkNames = new Map([...old.linkNames, ...(s.linkNames ?? [])]);
     // A turn already ended below this page, so every turn on it is over: a tool still open here (stopped, its
     // closing update never written) stops running too, after its updates drawn below were put on it.
     if (s.endSeen) endTools(old);
@@ -1076,7 +1079,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       config = plan ? { ...pick, [planP.id]: planOn ? plan.value : pick[planP.id] ?? (s.pickers ? planP.current : planP.options.find(o => o !== plan).value) } : pick;
     return { model, mode, config };
   };
-  const send = (id, text, files = [], keep, macro, how) => {
+  const send = (id, text, files = [], keep, macro, how, links) => {
     // A send still on its way counts as a run (it starts one): the next goes 'queue' too, never bare into a busy refusal.
     // An open question or approval: sent bare, the daemon steers it in and declines the ask, as the old screen's send does
     // (queued, it would wait behind an ask nobody answers); with messages already waiting, the daemon holds it behind them
@@ -1110,7 +1113,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // attach.mjs inside the catch: a failed load is a send not made (back in the box), never a broken line of sends.
       // A big file goes up first (sendBigFiles); one that fails is this send's refusal.
       const body = async () => { const m = files.length && await import('../attach.mjs'), failed = m && await m.sendBigFiles(files, p => liveCall(chat, 'upload', { id, ...p }).then(x => x.r), n => { shares.set(id, n); emit(); });
-        return failed ? { failed } : { id, text, ...(macro && { macro: macro.id, rev: macro.rev }), ...(taking.has(id) && { takeBack: true }), ...(when && { when }), ...(model && { model }), ...(mode && { mode }), ...(Object.keys(config).length && { config }), ...(m && m.attachBody(files)) }; };
+        return failed ? { failed } : { id, text, ...(macro && { macro: macro.id, rev: macro.rev }), ...(taking.has(id) && { takeBack: true }), ...(when && { when }), ...(model && { model }), ...(mode && { mode }), ...(Object.keys(config).length && { config }), ...(links?.length && { links }), ...(m && m.attachBody(files)) }; };
       const { r, start } = await body().then(b => b.failed ? { r: b.failed, start: Date.now() } : liveCall(chat, 'prompt', b, sendCap)).catch(() => ({ r: {}, start: Date.now() }));
       code = r.body?.error;
       if (code === 'handed-off') handed.add(id); else if (r.status === 200 || r.status === 202) { handed.delete(id); taking.delete(id); }
@@ -1320,9 +1323,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // a full store sends it as ever. One with files is refused there, and stays in the box, as the old phone page.
       if ((opts.phone && offline() || localQ(chatId).length) && opts.when !== 'idle') {
         if (files.length) { refused.set(chatId, `Not sent: attachments go only with a message sent now. Send again when ${offline() ? 'this phone is online' : 'the agent is free'}.`); emit(); return null; }
-        settle(c); if (keepQ(chatId, [...localQ(chatId), { qid: crypto.randomUUID(), text, at: Date.now(), ...picksOf(c) }])) { c.earlierError = null; refused.delete(chatId); emit(); void drainQ(chatId); return Promise.resolve(null); }
+        settle(c); if (keepQ(chatId, [...localQ(chatId), { qid: crypto.randomUUID(), text, at: Date.now(), ...picksOf(c), ...(opts.links?.length && { links: opts.links }) }])) { c.earlierError = null; refused.delete(chatId); emit(); void drainQ(chatId); return Promise.resolve(null); }
       }
-      return send(chatId, text, files, opts.keep, undefined, opts.when); },
+      return send(chatId, text, files, opts.keep, undefined, opts.when, opts.links); },
     // A sent picture from the daemon's copy, as a data URL (the old screen's loadImg): asked once a hash, '' while it reads or
     // if it is gone. A failed read is asked again while the picture is drawn: the page redraws after a wait that doubles to a
     // minute, and a picture no longer drawn asks nothing.
@@ -1361,12 +1364,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const id = chatId, r = await ({
         move: () => call('moveChat', { id, project: v ?? null }), rename: () => call('renameChat', { id, title: v }),
         pin: () => call('pinChat', { id, on: v }), archive: () => call('archiveChat', { id, archived: v }),
-        askable: () => call('askableChat', { id, on: v }), delete: () => call('deleteChat', { id }),
+        askable: () => call('askableChat', { id, on: v }), unlink: () => call('unlinkChat', { id, chat: v }), delete: () => call('deleteChat', { id }),
         repo: () => call('repoChat', { id, folder: v ?? null }),
       })[what]();
-      if (r?.status !== 200) return r?.body?.error ?? String(r?.status ?? 'no-answer');
+      if (r?.status !== 200 && r?.body?.error !== 'not-linked') return r?.body?.error ?? String(r?.status ?? 'no-answer'); // not-linked: gone already
       const b = r.body ?? {};
-      if (what === 'move') s.project = v ?? null; else if (what === 'rename') { s.title = b.title ?? v; s.named = true; }
+      if (what === 'unlink') { for (const [a, z] of [[s, v], [chats.get(v), id]]) if (a) a.links = (a.links ?? []).filter(x => x !== z); }
+      else if (what === 'move') s.project = v ?? null; else if (what === 'rename') { s.title = b.title ?? v; s.named = true; }
       else if (what === 'pin') s.pinned = !!b.on; else if (what === 'archive') s.archived = v; else if (what === 'askable') s.askable = !!b.on;
       else if (what === 'repo') s.repo = b.folder ?? null;
       else if (chats.has(id)) on.deleted(s);

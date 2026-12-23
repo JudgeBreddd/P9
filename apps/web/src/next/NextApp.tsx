@@ -143,6 +143,7 @@ let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false, focusWired =
 // A project's page loads the first time one opens (never on screen at startup; pays for the hover card's bytes).
 const ProjectPage = lazy(() => import("./project-page").then((m) => ({ default: m.ProjectPage })))
 const MachineIcon = lazy(() => import("./machine-icon").then((m) => ({ default: m.MachineIcon })))
+import { agentColour, nameParts, namesIn } from "./at-names.mjs"
 import type { PreviewStore } from "./link-preview"
 const LinkPreview = lazy(() => import("./link-preview"))
 const ThreadPeek = lazy(() => import("./thread-peek").then((m) => ({ default: m.ThreadPeek })))
@@ -152,6 +153,8 @@ const ServerMenu = lazy(() => import("./server-menu"))
 const NewProject = lazy(() => import("./new-project"))
 const GithubReferences = lazy(() => import("./github-reference-dialog"))
 const HashPicker = lazy(() => import("./hash-picker"))
+const AtPicker = lazy(() => import("./at-picker"))
+const LinkRow = lazy(() => import("./link-row"))
 const GitActions = lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
@@ -376,6 +379,10 @@ onCodeColours(redrawReplies)
 const subscribeColours = (f: () => void) => (colourSubs.add(f), () => { colourSubs.delete(f) })
 let pathsSeen = 0
 const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
+// A sent message's words, each linked chat's name in its provider's colour.
+function SentText({ text, names, github }: { text: string; names: { title: string; agent?: string }[]; github: boolean }) {
+  return <>{nameParts(text, names).map((p, k) => typeof p !== "string" ? <b key={k} data-slot="at-name" className="font-semibold" style={{ color: agentColour(p.agent) }}>@{p.title}</b> : github ? <GitHubText key={k} text={p} /> : p)}</>
+}
 function GitHubText({ text }: { text: string }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
   return React.useMemo(() => <span dangerouslySetInnerHTML={{ __html: pathAsk.links(esc(text), undefined, true) }} />, [text, v])
@@ -426,7 +433,10 @@ const FOLDER_SAY: Record<string, string> = {
 type Saved = { id?: string; text: string; at?: number; quotes?: { text: string; comment: string; file?: string }[] }
 const DRAFTS = "p9-drafts"
 const asSaved = (d: Draft): Saved => ({ id: Date.now().toString(36) + Math.random().toString(36).slice(2), text: d.text, at: Date.now(), ...(d.quotes?.length ? { quotes: d.quotes.map(({ text, comment, file }) => ({ text, comment, ...(file ? { file } : {}) })) } : {}) })
-type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quotes?: Quote[]; waiting?: Back[] }
+// names: the chats picked from the @ list in this box. A send links the ones its text still names; they stay after it, so a
+// send that comes back still has them.
+type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quotes?: Quote[]; waiting?: Back[]; names?: AtName[] }
+type AtName = { id: string; title: string; agent?: string }
 
 // A hand-back put in a box: its words at the top, after the ones handed back before; files and quote chips likewise.
 // kept: the typed words and quotes of a refused send (handleSend gives them with it): the words come back as typed and
@@ -567,6 +577,7 @@ function CacheClock({ from }: { from: number | null }) {
 const GREETINGS = ["What are we working on today?", "What are we building today?", "Where should we start?", "What's on the list today?", "What should we tackle first?"]
 const greeting = (id: string) => GREETINGS[[...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % GREETINGS.length]
 
+const NO_NAMES: AtName[] = []
 type ChatThread = {
   id: string
   title: string
@@ -587,6 +598,10 @@ type ChatThread = {
   pinned: boolean
   archived: boolean
   askable?: boolean // live: other chats in its project may ask it a question
+  links?: string[] // live: the chats it is linked to, the newest first
+  names?: { title: string; agent?: string }[] // live, the open chat: linked chats' names its messages may hold
+  usedAt?: number
+  machineId?: string // live, several machines: the one it is on
   front?: boolean // live: the front chat, marked at its start
   repo?: string | null // live: the git repository folder the user set for it, when not its own folder
   worker?: boolean // live: a sprint worker (it has a parent chat), so it has a notes file
@@ -2343,6 +2358,19 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // ponytail: the # list reads the draft's end, not the caret; a #word typed mid-text gets no list.
   const hashFor = githubRepo ? /(?:^|\s)#(\w*)$/.exec(draft)?.[1] : undefined
   const hashKey = React.useRef<((e: React.KeyboardEvent) => void) | null>(null)
+  // The @ list, read from the draft's end as the # list is; a name just picked gets none.
+  const names = drafts[activeId]?.names ?? NO_NAMES
+  const atWord = isLive ? /(?:^|\s)@([^\s@]*)$/.exec(draft)?.[1] : undefined
+  const atFor = atWord !== undefined && names.some((n) => n.title === atWord) ? undefined : atWord
+  const pickAt = (c: { id: string; title: string; agentId?: string }) => patchDraft((d) => {
+    const had = (d.names ?? []).filter((n) => n.id !== c.id && (n.title !== c.title || namesIn(d.text, [n]).length)) // one title, two chats: the one still in the text stays
+    return { ...d, text: d.text.replace(/@[^\s@]*$/, () => `@${c.title} `), names: [...had, { id: c.id, title: c.title, agent: c.agentId }].slice(-20) }
+  })
+  // Drawn over the box's own words (composer.tsx marks), so only a look that keeps the letters' widths: a stroke, no weight.
+  const inBox = namesIn(draft, names)
+  const boxMarks = inBox.length ? nameParts(draft, inBox).map((p, k) => typeof p === "string" ? p
+    : <span key={k} data-slot="at-name" style={{ color: agentColour(p.agent), WebkitTextStroke: "0.5px currentColor" }}>@{p.title}</span>) : undefined
+  const linked = (activeChat?.links ?? []).flatMap((id) => chats.find((c) => c.id === id) ?? [])
   const onSlashKey = (e: React.KeyboardEvent) => {
     const first = slashList[0]
     if (!first || e.shiftKey || e.nativeEvent.isComposing || (e.target as HTMLElement).getAttribute("aria-label") !== "Message composer") return
@@ -2421,14 +2449,14 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     const body = quoted(going, trimmed)
     if (isLive && addingRef.current.has(activeChat.id)) return setAttachSay("Still adding a file or folder. Send again in a moment.")
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
-    const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && going.length && { keep: { typed: trimmed, quotes: going } }), ...(how && { when: how }), ...(isPhone && { phone: true }) })
+    const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && going.length && { keep: { typed: trimmed, quotes: going } }), ...(how && { when: how }), ...(!bare && { links: namesIn(trimmed, names).map((n) => n.id) }), ...(isPhone && { phone: true }) })
     if (!sent) return
     followRef.current = true // the reader's own message: the thread follows it down, as on the old screen
     sentAt.current = Date.now()
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
     setAttachSay(null)
     // The hand-backs waiting come in now, as many as fit together; the rest wait for the next send.
-    patchDraft((d) => promote({ text: "", chips: [], files: [], quotes: bare ? d.quotes : [], waiting: d.waiting }))
+    patchDraft((d) => promote({ text: "", chips: [], files: [], quotes: bare ? d.quotes : [], waiting: d.waiting, names: d.names }))
     if (isLive) return // a refusal comes back through onPutBack
 
     store.sendMessage(
@@ -3505,8 +3533,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                           const edit = msg.held && activeChat && (store as HeldEdits).heldEdit?.(msg.held.id)
                           return edit && msg.held && activeChat
                             ? <HeldEdit key={edit.was} store={store as HeldEdits} chat={activeChat.id} held={msg.held.id} edit={edit} />
-                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}>{githubRepo
-                              ? <GitHubText text={msg.text ?? ""} /> : msg.text}</div>
+                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}><SentText text={msg.text ?? ""} names={activeChat?.names ?? NO_NAMES} github={!!githubRepo} /></div>
                         })()}
                         {pictures(msg.images, "Sent picture")}
                         {msg.attached && msg.attached.length > 0 && (
@@ -3526,7 +3553,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 return (
                   <div key={msg.id} data-msg={msg.id} className="flex flex-col gap-2">
                     <div className="flex items-baseline gap-2 text-[12px]">
-                      <span className="font-medium text-ring">
+                      <span className="font-medium text-ring" style={activeChat?.agentId && msg.author === activeChat.agent ? { color: agentColour(activeChat.agentId) } : undefined}>
                         {msg.author ?? "Primary Agent · Model Large"}
                       </span>
                       {msg.time && <span className="text-muted-foreground" title={msg.timeFull}>· {msg.time}</span>}
@@ -3784,6 +3811,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
               {hashFor !== undefined && activeId && <React.Suspense fallback={null}>
                 <HashPicker key={activeId} chat={activeId} draft={draft} word={hashFor} setDraft={setDraft} keys={hashKey} />
               </React.Suspense>}
+              {atFor !== undefined && activeChat && <React.Suspense fallback={null}>
+                <AtPicker key={activeId} chats={chats.filter((c) => !c.archived && c.id !== activeId && c.machineId === activeChat.machineId)} draft={draft} word={atFor} pick={pickAt} keys={hashKey} />
+              </React.Suspense>}
               {slashList.length > 0 && (
                 <div className="relative">
                   <div data-slot="slash-list" role="group" aria-label="Commands" className="absolute inset-x-0 bottom-0 z-10 flex max-h-[260px] flex-col overflow-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md">
@@ -3824,10 +3854,11 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   away?.state === "moved" ? "This chat carries on at " + (away.movedTo || "the remote") + ": open it there (the title-bar badge switches to it)"
                   : awayLine ? "Moving to the remote…"
                   : isDesktop
-                    ? "Message agent… (/ for commands)"
+                    ? isLive ? "Message agent… (/ for commands, @ for chats)" : "Message agent… (/ for commands)"
                     : "Message agent…"
                 }
                 textareaProps={{ "aria-label": "Message composer" }}
+                marks={boxMarks}
                 className="border border-transparent focus-within:border-ring/50"
                 trailing={
                   <>
@@ -3944,7 +3975,12 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   </>
                 }
               />
-
+              {linked.length > 0 && activeChat && <React.Suspense fallback={null}>
+                <LinkRow links={linked} compact={isPhone} open={handleSelectThread} unlink={(c) => {
+                  patchDraft((d) => ({ ...d, names: d.names?.filter((n) => n.id !== c.id) })) // still in the box: words now, no link
+                  void chatAct(activeChat, "unlink", c.id)
+                }} />
+              </React.Suspense>}
             </div>
           </div>
         )}
