@@ -1,4 +1,4 @@
-// The PR view's Explain this PR, Ask a question and Fix findings (O558), on the built /next with a bridge answering as the
+// The PR view's Explain this PR, Ask a question and Fix findings, on the built /next with a bridge answering as the
 // daemon does. What GitHub's users wrote reaches the agent only as quoted material: the injection tests are here.
 import test from 'node:test';
 import assert from 'node:assert/strict';
