@@ -240,9 +240,10 @@ test('Capcom lanes: on a phone the line\'s label is a full-size touch target and
   const { page } = device, errors = [], shot = shotOf(page);
   page.on('pageerror', (e) => errors.push(e.message));
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(server.origin + '/next/#chat=' + p.conversation);
+  // The token goes in on the sign-in page, so the link opens once and is not reloaded: /next takes a #chat= link out of the
+  // address as it opens the chat, and a reload after that opens the chat last spoken to (a worker here).
   await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
-  await page.reload();
+  await page.goto(server.origin + '/next/#chat=' + p.conversation);
   const line = laneLine(page, 'Back lane · 2 events');
   await line.waitFor({ timeout: 30000 });
   const { height } = await line.boundingBox();
