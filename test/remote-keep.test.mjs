@@ -230,7 +230,7 @@ test('Restart P9 there: a slim remote\'s hung daemon is replaced by start\'s res
   assert.ok(await until(async () => (await sh(s, ['-c', 'flock -n "$HOME/.local/state/p9-foundation/daemon.lock" true'])).code === 0), 'stopped');
   await writeFile(path.join(s.bin, 'node'), HUNG_NODE(s.log));
   const start = await readFile(s.start, 'utf8');
-  await writeFile(s.start, start.replace(/^.*\n/, '$&slim=1\n'));
+  await writeFile(s.start, start.split('\n').toSpliced(1, 0, 'slim=1').join('\n'));
   assert.equal((await sh(s, [s.start, 'up'])).code, 0);
   const hung = Number(await read(path.join(s.runDir, 'daemon.pid')));
   process.kill(hung, 'SIGSTOP');
@@ -270,7 +270,7 @@ test('U8: install.sh --slim: the slim start (slim=1, its folder), the old agents
 test('U8: on the slim P9, Keep says full (main installs the full P9), READ says slim, and stop stops only its daemon', { skip, timeout: 60000 }, async (t) => {
   const s = await background(t, 'allowed');
   const start = await read(s.start);
-  await writeFile(s.start, start.replace(/^.*\n/, '$&slim=1\n'));
+  await writeFile(s.start, start.split('\n').toSpliced(1, 0, 'slim=1').join('\n'));
   const r = await remoteMode('test-host', 'keep', path.join(s.bin, 'ssh'));
   assert.equal(r.phase, 'full');
   assert.equal(await read(s.lingerLog), '', 'no linger, no service: the full install does that');
