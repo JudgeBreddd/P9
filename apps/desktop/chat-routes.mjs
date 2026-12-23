@@ -22,6 +22,7 @@ export const NEXT_MISSION = [
 // One action per line: add a new one beside related actions, not at the end, so two PRs that each add one do not conflict.
 export const NEXT_ACTIONS = [
   'list',
+  'machine',
   'handoff',
   'asks',
   'answerAsk',
@@ -142,6 +143,8 @@ export const chatRoutes = (AGENT_IDS) => {
     || (key === 'notes_roots' && typeof value === 'object' && Object.keys(value).length <= 16 && Object.entries(value).every(([name, folder]) => name.length <= 64 && short(folder)))));
   return {
     list: () => ['GET', '/chat?lists=fresh'], // with each agent's model lists
+    // Machine identity and hold switch: {} reads it, anything else updates it (the daemon checks the shape).
+    machine: body => !Object.keys(body).length ? ['GET', '/machine'] : ['POST', '/machine', body],
     // only/until (E2): one chat's history, or the chats still running at launch; the daemon checks them again.
     // tail (P20, with only): the newest tail blocks of each of those chats. shots: images as places.
     events: ({ after = 0, wait = 0, only, until, tail }) => Number.isSafeInteger(after) && after >= 0 && Number.isSafeInteger(wait) && wait >= 0 && wait <= 8000

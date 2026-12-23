@@ -50,6 +50,7 @@ import { daemonEditor, editorProblem, editorDownload, EDITOR_DIR } from '../desk
 import { AGENTS, adminCommand, wizardDependencies, found as onPath, placeAgents } from './deps.mjs';
 import pkg from '../../package.json' with { type: 'json' };
 import { setupRoutes } from './setup-routes.mjs';
+import { createMachine } from './machine.mjs';
 
 // RS1: a restart is done when /health names a different boot, not when the old process is gone.
 const boot = { pid: process.pid, started: Date.now() };
@@ -240,6 +241,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   chat.macroHooks(macros.hooks); // U11 hooks: settle
   const git = createGit({ link: chat.macroLink, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
   const auth = remote ? createAuth({ ledger, rpID: remote.rpID, origin: remote.origin }) : null;
+  const machine = createMachine({ db: ledger.db, version: VERSION });
   // Server mode's Dev Focus (threat model row 50): Linux daemons only, the editor's socket beside the daemon's own.
   const editor = transport === 'unix' && state ? daemonEditor({ socket: path.join(state, 'editor.sock'), unit: 'p9-editor-server-' + instance }) : null;
   // U11 macro preview on a remote P9 (SECURITY.md § Macros S9): pv.sock (0600) beside it, the tunnel's third forward.
@@ -307,6 +309,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // from (O135): the folder this daemon runs from, so a window whose version differs can say where the old one is.
   api.get('/health', async (c) => c.json({ status: 'ok', phase: 11, writes: 'guarded', ...(c.get('device') ? {} : { workspace, boot, version: VERSION, from: checkout.replace(/[\\/]$/, ''), ...(savedWorkspace ? { savedWorkspace } : {}) }),
     recoveryRecordCount: await recoveryCount() }));
+  api.get('/machine', (c) => c.json(machine.read()));
+  api.post('/machine', async (c) => {
+    const result = machine.update(await json(c).catch(() => null));
+    return c.json(result.status === 200 ? result.machine : { error: result.error }, result.status);
+  });
   // The recovery folder is read again only when its mtime moved (an entry added or removed), not on every poll (finding 18).
   // ponytail: on a file system with whole-second mtimes, a record written in the same second as the last read shows at the next change.
   let recoveryCounted = { mtime: null, count: 0 };
