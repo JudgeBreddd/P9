@@ -55,7 +55,7 @@ console.log(JSON.stringify(responses[args[0]]));`;
   assert.equal((await git.reference(id, '13')).status, 409);
 });
 
-test('the PR list reads the linked repository\'s open PRs from GitHub, whatever the folder has checked out', async (t) => {
+test('the PR list reads the linked repository\'s open PRs and issues from GitHub, whatever the folder has checked out', async (t) => {
   const bin = await mkdtemp(path.join(tmpdir(), 'p9-github-'));
   const before = process.env.PATH;
   process.env.PATH = bin + path.delimiter + before;
@@ -63,14 +63,14 @@ test('the PR list reads the linked repository\'s open PRs from GitHub, whatever 
   const answer = { data: { repository: { pullRequests: { nodes: [
     { number: 21, title: 'Card prices', isDraft: false, headRefName: 'prices', author: { login: 'ann' }, commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE' } } }] } },
     { number: 20, title: 'Draft idea', isDraft: true, headRefName: 'idea', author: null, commits: { nodes: [{ commit: { statusCheckRollup: null } }] } },
-  ] } } } };
+  ] }, issues: { nodes: [{ number: 7, title: 'Broken total' }, { number: 'x', title: 'not a number' }] } } } };
   // Answers only a query naming the linked repository by variables (never in the query text); anything else fails.
   const gh = `#!/usr/bin/env node
 const [command, flag, host, ...args] = process.argv.slice(2);
 if (command !== 'api' || flag !== '--hostname' || host !== 'github.com' || args[0] !== 'graphql') process.exit(1);
 if (require('node:fs').existsSync(__dirname + '/signed-out')) { console.error('To get started with GitHub CLI, please run:  gh auth login'); process.exit(4); }
 const q = args.find(a => a.startsWith('query=')) ?? '';
-if (!args.includes('o=example') || !args.includes('n=shop') || /example|shop/.test(q) || !/pullRequests\\(states:OPEN/.test(q)) process.exit(1);
+if (!args.includes('o=example') || !args.includes('n=shop') || /example|shop/.test(q) || !/pullRequests\\(states:OPEN/.test(q) || !/issues\\(states:OPEN/.test(q)) process.exit(1);
 console.log(JSON.stringify(${JSON.stringify(answer)}));`;
   await writeFile(path.join(bin, 'gh'), gh, { mode: 0o755 });
   const id = randomUUID();
@@ -81,7 +81,7 @@ console.log(JSON.stringify(${JSON.stringify(answer)}));`;
   assert.deepEqual(list, { status: 200, repo: 'example/shop', pulls: [
     { number: 21, title: 'Card prices', draft: false, branch: 'prices', author: 'ann', checks: 'FAILURE' },
     { number: 20, title: 'Draft idea', draft: true, branch: 'idea', author: '', checks: null },
-  ] });
+  ], issues: [{ number: 7, title: 'Broken total' }] });
   await writeFile(path.join(bin, 'signed-out'), '');
   assert.deepEqual([(await git.pulls(id)).status, (await git.pulls(id)).error], [502, 'gh-signed-out']);
   await rm(path.join(bin, 'signed-out'));
@@ -203,4 +203,107 @@ test('a detached folder switches to main from the Git card, and Pull requests li
   await page.keyboard.press('Escape');
   await list.waitFor({ state: 'hidden' });
   assert.deepEqual(errors, []);
+});
+
+test('# in the message box lists the linked repo\'s open PRs and issues; picking one writes #N, and the phone opens the PR list', { timeout: 90000 }, async (t) => {
+  const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
+  const { server, browser } = await openDist(t);
+  const refs = { repo: 'example/shop', pulls: [
+    { number: 21, title: 'Card prices keep their cents', draft: false, branch: 'prices', author: 'ann', checks: 'SUCCESS' },
+    { number: 20, title: 'Checkout totals', draft: false, branch: 'totals', author: 'bo', checks: 'FAILURE' },
+    { number: 19, title: 'A draft idea', draft: true, branch: 'idea', author: 'ann', checks: 'PENDING' },
+  ], issues: [{ number: 7, title: 'Broken total' }] };
+  const pull21 = { repo: 'example/shop', number: 21, kind: 'pull', url: 'https://github.com/example/shop/pull/21', title: 'Card prices keep their cents',
+    state: 'OPEN', body: 'Prices.', checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [] };
+  const projects = [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }];
+  for (const phone of [false, true]) {
+    const page = await browser.newPage({ viewport: { width: phone ? 390 : 1440, height: 900 }, hasTouch: phone });
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    if (phone) {
+      // A phone's /next: the daemon marks the page, and the live store calls this origin's HTTP (phoneChat).
+      await page.route('**/next/', async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, body: (await response.text()).replace('</head>', '<meta name="p9-remote"></head>') });
+      });
+      await page.addInitScript(({ LIST, HISTORY, projects, refs, pull21 }) => {
+        window.acts = [];
+        const fetchReal = window.fetch.bind(window);
+        window.fetch = (url, init) => {
+          const { pathname, searchParams } = new URL(url, location.href);
+          if (pathname.startsWith('/_astro/')) return fetchReal(url, init);
+          if (/^\/chat\/[^/]+\/github$/.test(pathname)) { window.acts.push('pulls'); return Promise.resolve(Response.json(refs)); }
+          if (/^\/chat\/[^/]+\/github\/21$/.test(pathname)) return Promise.resolve(Response.json(pull21));
+          if ((init?.method ?? 'GET') !== 'GET') window.acts.push(init.method + ' ' + pathname);
+          if (pathname === '/chat') return Promise.resolve(Response.json({ conversations: LIST, lists: {} }));
+          if (pathname === '/projects') return Promise.resolve(Response.json({ projects }));
+          if (pathname === '/chat/events') {
+            const only = searchParams.get('only')?.split(',') ?? [];
+            return only.length ? Promise.resolve(Response.json({ events: HISTORY.filter(e => only.includes(e.conversation)), cursor: 8 })) : new Promise(() => {});
+          }
+          return Promise.resolve(Response.json({}));
+        };
+      }, { LIST, HISTORY, projects, refs, pull21 });
+    } else await page.addInitScript(({ LIST, HISTORY, projects, refs }) => {
+      window.acts = [];
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        if (action === 'githubPulls') { window.acts.push('pulls'); return { status: 200, body: refs }; }
+        window.acts.push(action);
+        return new Promise(() => {});
+      } };
+    }, { LIST, HISTORY, projects, refs });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
+    const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
+    await box.waitFor({ timeout: 15000 });
+    const list = page.locator('[data-slot="hash-list"]'), rows = list.locator('[data-ref]');
+    const shown = () => rows.evaluateAll(r => r.map(b => b.innerText.replace(/\s+/g, ' ').trim()));
+    const say = phone ? 'phone' : 'desktop';
+    // # alone: every open PR, then every open issue, each #N in P9's blue.
+    await box.fill('#');
+    await list.waitFor();
+    assert.deepEqual(await shown(), ['#21 Card prices keep their cents PR', '#20 Checkout totals PR', '#19 A draft idea PR', '#7 Broken total issue'], say);
+    // Digits match the number's start; a word matches the title.
+    await box.fill('Fix #2');
+    assert.deepEqual(await shown(), ['#21 Card prices keep their cents PR', '#20 Checkout totals PR'], say);
+    await shot(`hash-picker-${say}-dark`);
+    if (phone) await rows.first().click(); else await box.press('Enter');
+    assert.equal(await box.inputValue(), 'Fix #21 ', 'the pick writes #N and a space: ' + say);
+    await list.waitFor({ state: 'hidden' });
+    await box.fill('Fix #21 #broken');
+    assert.deepEqual(await shown(), ['#7 Broken total issue'], say);
+    if (phone) await rows.first().click(); else await box.press('Tab');
+    assert.equal(await box.inputValue(), 'Fix #21 #7 ', say);
+    if (!phone) {
+      // Esc hides the list and leaves the text.
+      await box.fill('#');
+      await list.waitFor();
+      await box.press('Escape');
+      await list.waitFor({ state: 'hidden' });
+      assert.equal(await box.inputValue(), '#');
+    }
+    await page.evaluate(() => document.documentElement.classList.remove('dark'));
+    await box.fill('#c');
+    await list.waitFor();
+    await page.waitForTimeout(500); // the theme's colour fade
+    assert.deepEqual(await shown(), ['#21 Card prices keep their cents PR', '#20 Checkout totals PR'], 'title match: ' + say);
+    await shot(`hash-picker-${say}-light`);
+    const acts = await page.evaluate(() => window.acts);
+    assert.equal(acts.filter(a => a === 'pulls').length, 1, 'read once for the chat: ' + acts);
+    assert.deepEqual(acts.filter(a => /prompt|send/i.test(a)), [], 'picking sends nothing');
+    if (phone) {
+      // The phone's header opens the linked repo's PR list, and a row its view.
+      await box.fill('');
+      await page.getByRole('button', { name: 'PRs', exact: true }).click();
+      const prs = page.getByRole('dialog', { name: 'Pull requests' });
+      await prs.getByText('example/shop · 3 open').waitFor();
+      await prs.locator('[data-pull]').first().click();
+      await page.getByRole('dialog', { name: '#21 Card prices keep their cents' }).getByText('Build · success').waitFor();
+      await shot('github-pulls-phone-light');
+    }
+    assert.deepEqual(errors, [], say);
+    await page.close();
+  }
 });

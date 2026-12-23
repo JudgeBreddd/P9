@@ -685,9 +685,10 @@ export function createGit({ link, writer = null }) {
     } catch { return null; }
   }
 
-  // The linked repository's open PRs, newest change first (at most 50), from GitHub by name, whatever the folder has
-  // checked out: { repo, pulls: [{ number, title, draft, branch, author, checks (the head's rollup or null) }] }.
-  const PULLS = 'query($o:String!,$n:String!){repository(owner:$o,name:$n){pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title isDraft headRefName author{login} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}';
+  // The linked repository's open PRs and issues, newest change first (at most 50 each), from GitHub by name, whatever the
+  // folder has checked out: { repo, pulls: [{ number, title, draft, branch, author, checks (the head's rollup or null) }],
+  // issues: [{ number, title }] }. The # picker in the message box reads the same answer.
+  const PULLS = 'query($o:String!,$n:String!){repository(owner:$o,name:$n){pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title isDraft headRefName author{login} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}issues(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title}}}}';
   async function pulls(id) {
     const row = UUID.test(id ?? '') ? link.row(id) : null;
     if (!row) return refuse(404, 'not-found');
@@ -698,10 +699,12 @@ export function createGit({ link, writer = null }) {
     if (x.code !== 0) return refuse(502, 'gh-' + ghWhy(x));
     try {
       const word = (v) => typeof v === 'string' && /^[A-Z_]+$/.test(v) ? v : null;
-      const list = JSON.parse(x.stdout).data.repository.pullRequests.nodes.filter(p => validNumber(String(p?.number))).map(p => ({
+      const { pullRequests, issues } = JSON.parse(x.stdout).data.repository;
+      const list = pullRequests.nodes.filter(p => validNumber(String(p?.number))).map(p => ({
         number: p.number, title: String(p.title ?? '').slice(0, 300), draft: !!p.isDraft, branch: String(p.headRefName ?? '').slice(0, 255),
         author: String(p.author?.login ?? '').slice(0, 100), checks: word(p.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state) }));
-      return { status: 200, body: { repo, pulls: list } };
+      const open = (issues?.nodes ?? []).filter(i => validNumber(String(i?.number))).map(i => ({ number: i.number, title: String(i.title ?? '').slice(0, 300) }));
+      return { status: 200, body: { repo, pulls: list, issues: open } };
     } catch { return refuse(502, 'gh-error'); }
   }
 

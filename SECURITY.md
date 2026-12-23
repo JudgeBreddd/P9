@@ -2112,23 +2112,26 @@ answers whichever screen the window loaded (https or http only).
   config, or move chats. While linked, the Git card checks the folder and origin on each use. A failed check stops
   the action until the user repairs the checkout or unlinks it. Push, pull and branch PR actions refuse destinations
   outside that repository. GitHub API calls reuse the daemon machine's existing `gh` login.
-- **GitHub references.** The desktop's `GET /chat/:id/github/:number` reads issues, pull requests, check results,
+- **GitHub references.** `GET /chat/:id/github/:number` (desktop and phone) reads issues, pull requests, check results,
   comments and, on demand, the patch from the chat's linked repository. The request supplies a number only. P9
   uses fixed GitHub endpoints and method, checks the link again before answering and returns bounded fields.
-  P9 displays reply and comment text without executing it. The route refuses phones and has no agent tool.
-- **PR list.** The desktop's `GET /chat/:id/github` reads the linked repository's open pull requests (at most 50:
-  number, title, draft, head branch name, author login, head check state) with one fixed GraphQL query, the
-  repository passed as variables. The request supplies the chat id only. The route refuses phones and has no agent tool.
+  P9 displays reply and comment text without executing it. The route has no agent tool.
+- **PR list.** `GET /chat/:id/github` (desktop and phone) reads the linked repository's open pull requests (at most 50:
+  number, title, draft, head branch name, author login, head check state) and open issues (at most 50: number and
+  title) with one fixed GraphQL query, the repository passed as variables. The request supplies the chat id only. The
+  PR list and the message box's `#` picker read it. The route has no agent tool.
+- **Phone.** These three GitHub routes are open on the phone listener, behind its session, CSRF token and operation ID:
+  they reach GitHub through the daemon's `gh` login and never the chat folder, so the folder's git stays desktop-only.
 - **Switch to main.** The card's button on a detached HEAD sends `switch-main` with the folder it showed. P9 runs
   `git switch` to the default branch (`main` when it cannot tell) only while HEAD is detached, no operation is
   unfinished and the tree has no change (untracked files included), so nothing is carried over or overwritten. It
   also refuses when HEAD has commits no branch, remote branch or tag holds (git would leave them in the reflog only),
   and when the default branch is checked out in another worktree. A missing local branch is made from the remote's by git's usual guess. The switch runs the repository's
   post-checkout hook, as a switch in a terminal would.
-- **Merge from a numbered reference.** The desktop's `POST /chat/:id/github/:number/merge` checks the project link,
+- **Merge from a numbered reference.** `POST /chat/:id/github/:number/merge` (desktop and phone) checks the project link,
   refreshes the PR in that repository and requires confirmation bound to its number, repository, base, head and
   merge method. The confirm request rechecks those values and sends the allowed method and expected head to
-  GitHub. GitHub enforces permissions, checks and branch rules. The route refuses phones and has no agent tool.
+  GitHub. GitHub enforces permissions, checks and branch rules. The route has no agent tool.
 - **Reads run no repository code.** Every read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,
   `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, `protocol.allow=never` and an empty `GIT_ALLOW_PROTOCOL` (no transport,
   whatever per-protocol setting the repository has; a partial clone missing a blob fails the read instead of fetching),
