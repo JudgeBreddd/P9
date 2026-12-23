@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readPhoneCache, writePhoneCache, clearPhoneCache } from '../apps/web/src/next/phone-cache.mjs';
 import { apply, createLiveStore } from '../apps/web/src/next/live-store.mjs';
-import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
+import { createSeededFakeStore } from '../apps/web/src/next/demo-store.mjs';
 import { phoneRequest, toLogin } from '../apps/web/src/next/phone-chat.mjs';
 import { loginScript } from '../apps/server/login-page.mjs';
 import { gunzipSync } from 'node:zlib';

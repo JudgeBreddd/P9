@@ -3552,8 +3552,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       compacted.end(session, id, false);
       let ended;
       // Notes that waited for this chat go in first, each one block under its own sender line. Not into a turn that
-      // answers another chat: they wait for the chat's own next message.
-      let told = solo || bare ? [] : waitingFor(id).splice(0);
+      // answers another chat, nor in front of a slash command (an adapter reads one only from the first text): they wait for the
+      // chat's own next message.
+      let told = solo || bare || (!fromFor(body, id) && /^\/[\w-]+(\s|$)/.test(body.text.trimStart())) ? [] : waitingFor(id).splice(0);
       if (told.length) keepWaiting(id);
       const cutLine = bare ? null : takeCut(id);
       // Built in dispatch, after its last await, so a script's note to a chat archived meanwhile is left out (archivedFor).

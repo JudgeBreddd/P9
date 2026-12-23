@@ -1,25 +1,25 @@
-/* Colours for fenced code in replies and Markdown previews (classes from code-colours.mjs, threat model row 18), from
+/* Colours for fenced code in replies and Markdown previews, and for the file editor (classes from code-colours.mjs), from
    the look's --code-* tokens (next.css). Azure also colours a few classes the other looks leave plain. */
-pre code .cc-keyword, pre code .cc-heading { --cc: var(--code-keyword); }
-pre code :is(.cc-fn, .cc-type, .cc-meta, .cc-link) { --cc: var(--code-function); }
-pre code .cc-string { --cc: var(--code-string); }
-pre code :is(.cc-const, .cc-regex) { --cc: var(--code-number); }
-pre code .cc-comment { --cc: var(--code-comment); font-style: italic; }
-pre code .cc-punct { --cc: var(--code-punct); }
-pre code [class^="cc-"] { color: var(--cc, inherit); }
+:is(pre code, .cm-content) .cc-keyword, :is(pre code, .cm-content) .cc-heading { --cc: var(--code-keyword); }
+:is(pre code, .cm-content) :is(.cc-fn, .cc-type, .cc-meta, .cc-link) { --cc: var(--code-function); }
+:is(pre code, .cm-content) .cc-string { --cc: var(--code-string); }
+:is(pre code, .cm-content) :is(.cc-const, .cc-regex) { --cc: var(--code-number); }
+:is(pre code, .cm-content) .cc-comment { --cc: var(--code-comment); font-style: italic; }
+:is(pre code, .cm-content) .cc-punct { --cc: var(--code-punct); }
+:is(pre code, .cm-content) [class^="cc-"] { color: var(--cc, inherit); }
 /* Light looks: the hues above are light, and a reply's code block on a light look is the page background mixed with 30%
    black, a mid grey. Capping lightness at L .30 keeps every token at about 4.9:1 on daylight's
    block. A browser without relative colours keeps the plain mix. */
-:root:not(.dark) pre code [class^="cc-"] { color: oklch(from var(--cc, currentColor) min(l, .30) c h / alpha); }
-pre code .cc-invalid { --cc: var(--code-removed); }
-pre code :is(.cc-heading, .cc-strong) { font-weight: 700; }
-pre code .cc-em { font-style: italic; }
-pre code .cc-strike { text-decoration: line-through; }
-pre code .cc-link { text-decoration: underline; }
+:root:not(.dark) :is(pre code, .cm-content) [class^="cc-"] { color: oklch(from var(--cc, currentColor) min(l, .30) c h / alpha); }
+:is(pre code, .cm-content) .cc-invalid { --cc: var(--code-removed); }
+:is(pre code, .cm-content) :is(.cc-heading, .cc-strong) { font-weight: 700; }
+:is(pre code, .cm-content) .cc-em { font-style: italic; }
+:is(pre code, .cm-content) .cc-strike { text-decoration: line-through; }
+:is(pre code, .cm-content) .cc-link { text-decoration: underline; }
 
-[data-theme="p9-event-horizon-azure"] pre code :is(.cc-type, .cc-meta) { color: var(--p9-syntax-blue); }
-[data-theme="p9-event-horizon-azure"] pre code .cc-regex { color: var(--p9-syntax-gold-muted); }
-[data-theme="p9-event-horizon-azure"] pre code .cc-link { color: var(--p9-syntax-azure); }
-[data-theme="p9-event-horizon-azure"] pre :is(.language-md, .language-markdown) .cc-meta { color: var(--p9-syntax-violet-dim); }
-[data-theme="p9-event-horizon-azure"] pre :is(.language-json, .language-css) .cc-prop { color: var(--p9-syntax-azure); }
-[data-theme="p9-event-horizon-azure"] pre .language-css .cc-type { color: var(--p9-syntax-violet); }
+[data-theme="p9-event-horizon-azure"] :is(pre code, .cm-content) :is(.cc-type, .cc-meta) { color: var(--p9-syntax-blue); }
+[data-theme="p9-event-horizon-azure"] :is(pre code, .cm-content) .cc-regex { color: var(--p9-syntax-gold-muted); }
+[data-theme="p9-event-horizon-azure"] :is(pre code, .cm-content) .cc-link { color: var(--p9-syntax-azure); }
+[data-theme="p9-event-horizon-azure"] :is(pre :is(.language-md, .language-markdown), .cm-content[data-language=markdown]) .cc-meta { color: var(--p9-syntax-violet-dim); }
+[data-theme="p9-event-horizon-azure"] :is(pre :is(.language-json, .language-css), .cm-content:is([data-language=json], [data-language=css])) .cc-prop { color: var(--p9-syntax-azure); }
+[data-theme="p9-event-horizon-azure"] :is(pre .language-css, .cm-content[data-language=css]) .cc-type { color: var(--p9-syntax-violet); }

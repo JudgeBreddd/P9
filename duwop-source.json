@@ -92,7 +92,7 @@
       "source": "_engine/registry/ui/composer.tsx",
       "target": "src/components/ui/composer.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "cbbfba49e1b5ab625bfe24bdfb061d4e466250b47e3b3481f503c9223531656e",
+      "sha256": "75a602357f3801172433979dfca88bcd0b1a1e638d347e12470563a3fd655ba1",
       "origin": "p9/composed/composer"
     },
     {
@@ -244,7 +244,7 @@
       "source": "_engine/registry/ui/sidebar-nav.tsx",
       "target": "src/components/ui/sidebar-nav.tsx",
       "commit": "aadae429d884d898f27d9549e704ba14a0ea55d9",
-      "sha256": "903e6b6830c4d8c71595f8618ed6beaf9df9757a55f06702100243a3a3d8a18c",
+      "sha256": "dc47d327a35467e3bd9cf1006a2c32142ea4a936d3061338e57345636feb7cd2",
       "origin": "p9/composed/sidebar-nav"
     },
     {

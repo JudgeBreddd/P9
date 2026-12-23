@@ -3,6 +3,8 @@
 // 5 MB. A box's words and quotes are one record and its files another, written only when the files list itself changed,
 // so typing beside a photo never copies the photo again. A box with nothing in it is removed. Never throws: a browser
 // without storage keeps the box in memory only.
+import { namesIn } from './at-names.mjs';
+
 const DB = 'p9-next-drafts', FILES = 'files';
 export const STORE = 'chats';
 
@@ -30,8 +32,8 @@ const strip = (xs) => (xs ?? []).map(({ back: _, ...x }) => x);
 // What a box is, to tell a change: its words and quotes as text (both small), its files by the list itself (a box's
 // files list is replaced, never changed in place, so the same list is the same files).
 export const sigOf = (d) => {
-  const text = d?.text ?? '', quotes = strip(d?.quotes), files = d?.files?.length ? d.files : null;
-  return text.trim() || quotes.length || files ? { words: JSON.stringify([text, quotes]), files, text, quotes } : null;
+  const text = d?.text ?? '', names = namesIn(text, d?.names ?? []), quotes = strip(d?.quotes), files = d?.files?.length ? d.files : null;
+  return text.trim() || quotes.length || files ? { words: JSON.stringify([text, quotes, ...(names.length ? [names] : [])]), files, text, quotes, names } : null;
 };
 
 // last: what storage holds, by chat (files: the list written, or null for none).
@@ -95,7 +97,7 @@ export function writeKept(drafts) {
     const words = was?.words !== sig.words, files = (was?.files ?? null) !== sig.files;
     if (!words && !files) continue;
     last.set(id, { words: sig.words, files: sig.files });
-    if (words) writes.push(store(STORE, 'readwrite', (s) => s.put({ text: sig.text, chips: [], ...(sig.quotes.length && { quotes: sig.quotes }) }, id))
+    if (words) writes.push(store(STORE, 'readwrite', (s) => s.put({ text: sig.text, chips: [], ...(sig.quotes.length && { quotes: sig.quotes }), ...(sig.names.length && { names: sig.names }) }, id))
       .then((ok) => { const now = last.get(id); if (!ok && now?.words === sig.words) now.words = null; }));
     if (files) writes.push(store(FILES, 'readwrite', (f) => (sig.files ? f.put(strip(sig.files), id) : f.delete(id))));
   }
