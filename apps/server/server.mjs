@@ -910,6 +910,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Git actions (SECURITY.md § Git actions): the chat folder's status, the card's commit, push and the
   // rest, and the linked repo's PRs and issues; the desktop and a signed-in phone, no MCP tool.
   api.get('/chat/:id/git', async (c) => reply(c, await git.status(c.req.param('id'), c.req.query('folder'))));
+  api.get('/chat/:id/git/diff', async (c) => reply(c, await git.fileDiff(c.req.param('id'), c.req.query('file'))));
   api.get('/chat/:id/git/worktrees', async (c) => reply(c, await git.worktrees(c.req.param('id'))));
   api.post('/chat/:id/github/:number/merge', async (c) => reply(c,
     await git.mergeReference(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));

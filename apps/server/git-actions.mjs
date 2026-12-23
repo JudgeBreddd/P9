@@ -489,8 +489,49 @@ export function createGit({ link, writer = null }) {
   // filter, textconv or external diff runs); a new file's diff is git's own, so a link shows its target, never the file
   // it points at. The text only fills the card's box: nothing is committed or opened by it. One at a time per chat.
   const writing = new Set();
-  const DIFF_MAX = 60_000, TEMPLATES = ['.github/pull_request_template.md', '.github/PULL_REQUEST_TEMPLATE.md', 'docs/pull_request_template.md', 'pull_request_template.md', 'PULL_REQUEST_TEMPLATE.md'];
+  const DIFF_MAX = 60_000, DIFF_SHOWN = 250_000, TEMPLATES = ['.github/pull_request_template.md', '.github/PULL_REQUEST_TEMPLATE.md', 'docs/pull_request_template.md', 'pull_request_template.md', 'PULL_REQUEST_TEMPLATE.md'];
   const cut = (t, n) => (t.length > n ? t.slice(0, n) + `\n[... cut: ${t.length - n} more characters]` : t);
+  // A submodule's own edits are left out, as in the status: reading them would run git inside it.
+  const DIFF = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--ignore-submodules=dirty'];
+  // Literal paths, as the commit takes them: a picked "[id].txt" is that file, not a glob matching others. 'error': more
+  // than run() keeps, so what it kept is the start of it.
+  const diffReader = (st, env, failed = () => {}) => async (args) => {
+    const r = await look(st.root, args, { ...env, GIT_LITERAL_PATHSPECS: '1' });
+    if ([0, 1].includes(r.code) || (r.code === 'error' && r.stdout)) return r.stdout;
+    failed(); return '';
+  };
+  // The changes since the last commit in these files of the status st, as one git diff; no new file is read past max
+  // characters. failed: git did not answer for one of them, so what is missing is not "no change".
+  async function diffOf(st, files, env, max) {
+    let failed = false;
+    const g = diffReader(st, env, () => { failed = true; }), listed = new Map(st.files.map(x => [x.path, x]));
+    // A rename's old name goes with it, so the diff shows a move, not a delete and a new file. As in the commit, an old
+    // name not picked is only taken out: a file now on disk there is not read, its diff is HEAD's copy deleted.
+    const fresh = files.filter(p => listed.get(p)?.xy === '??'), picked = files.filter(p => listed.get(p)?.xy !== '??');
+    const olds = [...new Set(picked.map(p => listed.get(p)?.from).filter(f => f && !files.includes(f)))];
+    const there = new Set((await Promise.all(olds.map(f => lstat(path.join(st.root, f)).then(() => f, () => null)))).filter(Boolean));
+    const tracked = [...picked, ...olds.filter(f => !there.has(f))];
+    // No commit yet: against the empty tree, so it shows the working files the commit will take, not the staged copy.
+    const empty = !st.head || there.size ? (await look(st.root, ['hash-object', '-t', 'tree', '--stdin'], env, '')).stdout.trim() : null, from = st.head ? 'HEAD' : empty;
+    let diff = tracked.length ? await g([...DIFF, from, '--', ...tracked]) : '';
+    if (there.size) diff += await g([...DIFF, from, empty, '--', ...there]);
+    for (const p of fresh) { if (diff.length > max) break; diff += await g([...DIFF, '--no-index', '--', devNull, p]); }
+    return { diff, failed };
+  }
+  // One file's changes since the last commit (the Changes view): a path the chat's own status lists, nothing else.
+  async function fileDiff(id, file) {
+    if (!str(file, 4096) || !file) return refuse(400, 'no-files');
+    const f = await folderOf(id); if (!f.cwd) return f;
+    const st = await read(f.cwd, f.github);
+    if (st.error) return refuse(409, st.error);
+    if (!st.files.some(x => x.path === file)) return refuse(409, 'file-not-changed');
+    const fz = await frozen(st.root); if (!fz) return refuse(409, 'status-failed');
+    try {
+      const { diff, failed } = await diffOf(st, [file], fz.env, DIFF_SHOWN);
+      if (failed) return refuse(409, 'diff-failed');
+      return { status: 200, body: { diff: diff.slice(0, DIFF_SHOWN), truncated: diff.length > DIFF_SHOWN } };
+    } finally { await fz.done(); }
+  }
   async function write(id, b) {
     if (!['commit', 'pr'].includes(b.kind)) return refuse(400, 'bad-kind');
     if (b.kind === 'commit' && !(Array.isArray(b.files) && b.files.length && b.files.length <= LIMITS.files && b.files.every(p => str(p, 4096) && p))) return refuse(400, 'no-files');
@@ -506,22 +547,9 @@ export function createGit({ link, writer = null }) {
       const fz = await frozen(st.root); if (!fz) return refuse(409, 'status-failed');
       let facts;
       try {
-        // Literal paths, as the commit takes them: a picked "[id].txt" is that file, not a glob matching others.
-        const g = (args) => look(st.root, args, { ...fz.env, GIT_LITERAL_PATHSPECS: '1' }).then(r => (r.code === 0 || r.code === 1 ? r.stdout : ''));
-        const D = ['diff', '--no-ext-diff', '--no-textconv', '--no-color'];
+        const g = diffReader(st, fz.env);
         if (b.kind === 'commit') {
-          const listed = new Map(st.files.map(x => [x.path, x]));
-          // A rename's old name goes with it, so the diff shows a move, not a delete and a new file. As in the commit, an old
-          // name not picked is only taken out: a file now on disk there is not read, its diff is HEAD's copy deleted.
-          const fresh = b.files.filter(p => listed.get(p)?.xy === '??'), picked = b.files.filter(p => listed.get(p)?.xy !== '??');
-          const olds = [...new Set(picked.map(p => listed.get(p)?.from).filter(f => f && !b.files.includes(f)))];
-          const there = new Set((await Promise.all(olds.map(f => lstat(path.join(st.root, f)).then(() => f, () => null)))).filter(Boolean));
-          const tracked = [...picked, ...olds.filter(f => !there.has(f))];
-          // No commit yet: against the empty tree, so the writer sees the working files the commit will take, not the staged copy.
-          const empty = !st.head || there.size ? (await look(st.root, ['hash-object', '-t', 'tree', '--stdin'], fz.env, '')).stdout.trim() : null, from = st.head ? 'HEAD' : empty;
-          let diff = tracked.length ? await g([...D, from, '--', ...tracked]) : '';
-          if (there.size) diff += await g([...D, from, empty, '--', ...there]);
-          for (const p of fresh) { if (diff.length > DIFF_MAX) break; diff += await g([...D, '--no-index', '--', devNull, p]); }
+          const { diff } = await diffOf(st, b.files, fz.env, DIFF_MAX);
           if (!diff.trim()) return refuse(409, 'nothing-to-write');
           facts = `Branch: ${st.branch ?? '(detached)'}\n\nThe changes (git diff):\n${cut(diff, DIFF_MAX)}`;
         } else {
@@ -536,7 +564,7 @@ export function createGit({ link, writer = null }) {
           if (!base) return refuse(409, 'base-unfetched');
           const log = await g(['log', '--no-color', '--format=%s%n%n%b%n---', `${base}..HEAD`]);
           if (!log.trim()) return refuse(409, 'nothing-to-write');
-          const diff = await g([...D, `${base}...HEAD`]);
+          const diff = await g([...DIFF, `${base}...HEAD`]);
           let template = '';
           for (const t of TEMPLATES) { const r = await look(st.root, ['show', `HEAD:${t}`], fz.env); if (r.code === 0 && r.stdout.trim()) { template = r.stdout; break; } }
           facts = `Branch: ${st.branch}, into ${b.base} ${b.baseBranch}\n\nIts commits (newest first):\n${cut(log, 20_000)}\n\n`
@@ -927,7 +955,7 @@ export function createGit({ link, writer = null }) {
       if (/HTTP 404\b/.test(response.out)) return refuse(404, 'github-reference-unavailable');
       return refuse(502, 'gh-' + ghWhy(response));
     }
-    if (diff) return { status: 200, body: { diff: response.stdout.slice(0, 250_000), truncated: response.stdout.length > 250_000 } };
+    if (diff) return { status: 200, body: { diff: response.stdout.slice(0, DIFF_SHOWN), truncated: response.stdout.length > DIFF_SHOWN } };
     try {
       const value = JSON.parse(response.stdout);
       if (typeof value.title !== 'string') return refuse(502, 'gh-error');
@@ -1211,5 +1239,5 @@ export function createGit({ link, writer = null }) {
 
   // As server.mjs's reply() takes it: { status, ...body }.
   const flat = ({ status, body }) => ({ status, ...body });
-  return { mergeReference: (id, number, body) => mergeReference(id, number, body).then(flat), reference: (id, number, diff) => reference(id, number, diff).then(flat), pulls: (id, wide) => pulls(id, wide).then(flat), status: (id, folder) => status(id, folder).then(flat), worktrees: (id) => worktrees(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
+  return { mergeReference: (id, number, body) => mergeReference(id, number, body).then(flat), reference: (id, number, diff) => reference(id, number, diff).then(flat), fileDiff: (id, file) => fileDiff(id, file).then(flat), pulls: (id, wide) => pulls(id, wide).then(flat), status: (id, folder) => status(id, folder).then(flat), worktrees: (id) => worktrees(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
 }

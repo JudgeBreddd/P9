@@ -92,6 +92,7 @@ export const NEXT_ACTIONS = [
   'deleteMacro',
   'gitPr',
   'gitWorktrees',
+  'gitDiff',
   'githubReference',
   'githubPulls',
   'lock',

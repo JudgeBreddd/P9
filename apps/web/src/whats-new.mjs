@@ -15,5 +15,6 @@ export const WHATS_NEW = {
     "New GitHub page: every linked project's open pull requests and issues, the ones that need you first, and main's checks.",
     "In a file on the phone, a key row has Tab, brackets, arrows, undo and find. Select lines to Ask the agent about them.",
     "Run a Python, TypeScript or JavaScript file from Files, on the phone too. Scratch makes a new file to try things in.",
+    "On the phone, Files shows what the open chat changed: read each file's changes, then Commit and Push from there.",
   ],
 };

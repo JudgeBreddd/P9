@@ -26,8 +26,10 @@ export const gitCall = async (action: string, body: { id: string; [k: string]: u
   return r?.status ? r : null
 }
 
-type GitFile = { path: string; from?: string; xy: string; filtered?: boolean }
-export type GitStatus = { root: string; branch: string | null; head?: string | null; stamp?: unknown; isDefault?: boolean; files: GitFile[]; more?: boolean }
+export type GitFile = { path: string; from?: string; xy: string; filtered?: boolean }
+export type GitStatus = { root: string; branch: string | null; head?: string | null; stamp?: unknown; isDefault?: boolean; files: GitFile[]; more?: number }
+// A changed file's state in a word, as the commit dialog and the phone's Changes list say it.
+export const fileState = (f: GitFile) => f.xy === "??" ? "new" : f.from ? "renamed" : f.xy.includes("D") ? "deleted" : f.filtered ? "maybe changed" : "changed"
 export type GitAnswer = { status: number; body?: any } | null
 type Act = { action: string; [k: string]: unknown }
 type PushAsk = { act: Act; c: { ref: string; remote: string; label: string; isDefault: boolean | null; token: string } }
@@ -47,7 +49,9 @@ const draftKey = (chatId: string, x: { source?: unknown; branch?: unknown }) => 
 const drafts = new Map<string, { message: string; nb: string; off: string[] }>()
 
 // NextApp keys it by chat; an answer's notice shows wherever the person is, as the old card's toasts do.
-export default function GitActions({ chatId, st, run, pr, act, write, wantPr, viewPr, github, toComposer, ask, asked, only, trees }: {
+export default function GitActions({ chatId, st, run, pr, act, write, wantPr, viewPr, github, toComposer, ask, asked, only, trees, className }: {
+  /** Where it is not under the card's branch row. */
+  className?: string
   chatId: string; st: GitStatus; run: string | null; pr: GitPr
   /** A worktree row: only these actions; the rest show off, with the reason. */
   only?: string[]
@@ -137,7 +141,7 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
   // A linked project: its open PRs from GitHub, whatever is checked out (github-reference-dialog.tsx).
   if (github) items.push({ action: "pulls", label: "Pull requests", disabled: false, why: "" })
   return (
-    <div data-slot="git-actions" className="mt-1.5 flex flex-col gap-1 pl-5">
+    <div data-slot="git-actions" className={cn("mt-1.5 flex flex-col gap-1 pl-5", className)}>
       {row && (
         <div data-slot="git-pr" className="flex min-w-0 items-center gap-1.5 text-xs">
           <GitPullRequestIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -267,7 +271,7 @@ function CommitDialog({ chatId, st: live, close, send, write }: { chatId: string
                 <Checkbox checked={!off.includes(f.path)} onCheckedChange={(v) => setOff((o) => (v ? o.filter((p) => p !== f.path) : [...o, f.path]))} />
                 <code className="min-w-0 flex-1 truncate" title={f.from ? f.from + " → " + f.path : f.path}>{f.path}</code>
                 <span className="text-xs text-muted-foreground" title={f.filtered ? "This file goes through a content filter, which P9 does not run when it reads; git may find it unchanged." : undefined}>
-                  {f.xy === "??" ? "new" : f.from ? "renamed" : f.xy.includes("D") ? "deleted" : f.filtered ? "maybe changed" : "changed"}
+                  {fileState(f)}
                 </span>
               </label>
             ))}
