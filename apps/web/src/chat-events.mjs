@@ -192,7 +192,7 @@ export function applyEvent(s, ev, into, on = {}) {
       // already going when the list came by the list's turnAt; only a real end clears it (settle, this costed usage, a no-turn Stop).
       // A prompt sent into a running unprompted run starts the count again from the prompt (case 'user').
       // The list's server turnAt (chat.mjs, list) follows this same rule. Change both together.
-      if (s.state === 'running' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(d.sessionUpdate)) { s.turnAt ??= ev.at; s.working = true; }
+      if (s.state === 'running' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(d.sessionUpdate) && !d._meta?.['p9/ledger']) { s.turnAt ??= ev.at; s.working = true; }
       else if (d.sessionUpdate === 'usage_update' && d.cost && !s.prompted) s.working = false, s.turnAt = null;
       // Every agent request reads and re-warms the prompt cache, so the cache clock starts again from any agent output: a
       // turn nobody prompted (a background task's wake-up left the clock at 57 min) and a long prompted

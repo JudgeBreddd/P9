@@ -24,7 +24,9 @@ export function createKeepWarm({ chat, now, asksOn, held }) {
   async function send(id) {
     const sent = chat.ping(id, KEEP_WARM_TEXT);
     if (!sent) return;
-    const { tool, error, usage: u } = await sent;
+    const reply = await sent;
+    if (!reply) return;
+    const { tool, error, usage: u } = reply;
     const cached = u?.cachedReadTokens ?? 0, input = (u?.inputTokens ?? 0) + cached + (u?.cachedWriteTokens ?? 0);
     const why = tool ? 'tool' : error ? 'failed' : !input || cached < input / 2 ? 'cold' : null;
     if (!why) return chat.warmed(id);

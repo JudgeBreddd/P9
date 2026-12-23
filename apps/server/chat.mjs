@@ -489,7 +489,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const turnAtStmt = db.prepare(`SELECT COALESCE(
       (SELECT at FROM events WHERE conversation = ?1 AND type = 'user' AND cursor > e.n ORDER BY cursor LIMIT 1),
       (SELECT at FROM events WHERE conversation = ?1 AND type = 'update' AND json_valid(data)
-          AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'agent_thought_chunk', 'tool_call')
+          AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'agent_thought_chunk', 'tool_call') AND data NOT LIKE '%"p9/ledger"%'
           AND cursor > COALESCE((SELECT cursor FROM events WHERE conversation = ?1 AND type = 'update' AND cursor > e.n AND json_valid(data)
             AND data ->> '$.sessionUpdate' = 'usage_update' AND data ->> '$.cost' IS NOT NULL ORDER BY cursor DESC LIMIT 1), e.n)
         ORDER BY cursor LIMIT 1)) AS turnAt
@@ -2386,9 +2386,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // the reply to P9's keep-warm message (ping) is not part of the chat, and it may use no tool.
         if (session.warm && WARM_SAID.has(raw?.sessionUpdate)) {
           if (raw.sessionUpdate === 'tool_call') { session.warm.tool = true; session.agent.cancel({ sessionId: session.sessionId }).catch(() => {}); }
-          // A call it made anyway stays on record, and a usage reading's plan windows still reach the plan bars.
-          if (raw.sessionUpdate === 'tool_call' || raw.sessionUpdate === 'tool_call_update') emit(conversation.id, 'update', trim(agentImages(raw)));
-          else if (!session.profile && raw._meta?.['_claude/rateLimit']) emit(conversation.id, 'update', trim({ ...raw, _meta: { ...raw._meta, 'p9/ledger': true } }));
+          // A call it made anyway stays on record, and a usage reading's plan windows still reach the plan bars. Both as
+          // P9's own (p9/ledger): neither counts as use, and no turn-end follows, so neither shows the chat running.
+          const ours = { ...raw, _meta: { ...raw._meta, 'p9/ledger': true } };
+          if (raw.sessionUpdate === 'tool_call' || raw.sessionUpdate === 'tool_call_update') emit(conversation.id, 'update', trim(agentImages(ours)));
+          else if (!session.profile && raw._meta?.['_claude/rateLimit']) emit(conversation.id, 'update', trim(ours));
           return;
         }
         // max(): a reading past the window still shows full, and stays a valid context for the ledger (used <= size).
@@ -4215,7 +4217,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           return { tool: warm.tool, error: String(error?.message).slice(0, 200) };
         } finally { clearTimeout(timer); session.warm = null; }
       })();
-      return warm.done;
+      return warm.done.then((r) => (closing ? null : r)); // one a shutdown cut says nothing about the cache
     },
     // A P9 tool called during that message is refused (mcp.mjs), and ends it for the chat's Asks.
     warmTool: (id) => { const warm = live.get(id)?.warm; if (warm) warm.tool = true; return Boolean(warm); },
@@ -4331,10 +4333,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       await Promise.all(reading.values());
       // A startup sweep still stopping a crashed daemon's scopes finishes before exit.
       await recovered;
-      // A keep-warm message in flight ends first, so no next daemon takes its reply for the agent's own run. One still
-      // unanswered after 10 s is stopped with the rest (keepable).
-      const pings = [...live.values()].flatMap((s) => (s.warm ? [s.warm.done] : []));
-      if (pings.length) await Promise.race([Promise.all(pings), wait(10_000)]);
+      // A keep-warm message in flight is cancelled and ends first, so no next daemon takes its reply for the agent's own
+      // run. One still unanswered after 2 s is stopped with the rest (keepable): main.mjs forces the exit at 10 s.
+      const pings = [...live.values()].flatMap((s) => { if (!s.warm) return []; s.agent.cancel({ sessionId: s.sessionId }).catch(() => {}); return [s.warm.done]; });
+      if (pings.length) await Promise.race([Promise.all(pings), wait(2000)]);
       const keep = holders.passing() ? detach() : new Set();
       // A7: read at the next start. A prompt still reading its project note holds its claim and gives up on its own
       // (shutting-down), so no turn of it ran: it is not one a restart cut.

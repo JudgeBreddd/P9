@@ -8,6 +8,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createKeepWarm, KEEP_WARM_TEXT } from '../apps/server/keep-warm.mjs';
 import { createAsks } from '../apps/server/asks.mjs';
+import { applyEvent } from '../apps/web/src/chat-events.mjs';
 import { idleStop } from '../apps/server/idle-stop.mjs';
 import { start, call, pause, events, rows, agent, until } from './delegate-helpers.mjs';
 import { daemon, restart, root, ledgerPath } from './helpers.mjs';
@@ -159,7 +160,7 @@ test('in the daemon: sent unseen, the chat unmoved, tokens counted; a tool call 
   fs.writeFileSync(path.join(tooled.folder, 'warm-tool'), '');
   age(tooled.conversation);
   assert.ok(await settle(() => off(tooled) === 'tool'));
-  assert.ok((await events(instance, tooled.conversation)).some((e) => e.data?.toolCallId === 'warm-1'), 'a call it made anyway stays on record');
+  assert.ok((await events(instance, tooled.conversation)).some((e) => e.data?.toolCallId === 'warm-1' && e.data._meta?.['p9/ledger']), 'a call it made anyway stays on record, as P9\'s own');
   assert.equal(await count(tooled.conversation, 'warm'), 0);
 
   const slow = await waiting();
@@ -220,7 +221,7 @@ test('an update: a message in flight ends first, and the plan limit is still kno
   }
   const exited = new Promise((r) => (first.child.exitCode !== null ? r() : first.child.once('exit', r)));
   first.child.kill('SIGTERM');
-  await pause(1500);
+  await pause(500);
   fs.writeFileSync(path.join(slow.folder, 'go'), '');
   await exited;
   const second = await restart(t, first, 'state-2');
@@ -230,4 +231,24 @@ test('an update: a message in flight ends first, and the plan limit is still kno
   one.age(limit.conversation);
   await pause(1500);
   assert.equal(one.sends(limit), 1, 'on extra usage, still');
+});
+
+test('a call recorded from a keep-warm message does not show the chat running', () => {
+  const s = { id: 'c1', agent: 'claude', state: 'running', events: [], held: [] };
+  applyEvent(s, { conversation: 'c1', type: 'update', at: 5, data: { sessionUpdate: 'tool_call', toolCallId: 'w', title: 'Terminal', kind: 'execute', status: 'pending', _meta: { 'p9/ledger': true } } });
+  assert.ok(!s.working);
+});
+
+test('a keep-warm message never answered does not get a shutdown forced', { timeout: 120000 }, async (t) => {
+  const instance = await start(t, { P9_KEEP_WARM_MS: '200' });
+  const one = await tools(t, instance);
+  const slow = await one.waiting();
+  fs.writeFileSync(path.join(slow.folder, 'warm-slow'), '');
+  one.age(slow.conversation);
+  assert.ok(await one.settle(() => one.sends(slow) === 1), 'sent, not yet answered');
+  const exited = new Promise((r) => instance.child.once('exit', r));
+  instance.child.kill('SIGTERM');
+  assert.equal(await exited, 0);
+  assert.ok(one.db.prepare("SELECT 1 FROM prefs WHERE key = 'live-at-shutdown'").get(), 'what was running is written down');
+  assert.equal(one.off(slow), null, 'a message a shutdown cut says nothing about the cache');
 });
