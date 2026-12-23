@@ -12,14 +12,16 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { deletedWords, explorerName, explorerWords } from "../../../desktop/dev-folder.mjs"
 import { Input } from "@/components/ui/input"
 import { Panel, PanelRow } from "@/components/ui/panel"
-import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { FILE_IMAGE, fileImageError, fileImageSrc, md, mdParts, saveWords, wrapRows } from "../helpers.mjs"
+import { FILE_IMAGE, fileImageError, fileImageSrc, md, mdParts, saveWords } from "../helpers.mjs"
 import { codeLanguage } from "@/lib/code-languages"
 import { CodeView } from "@/components/ui/code-view"
+import { lazy } from "./lazy"
 import { beforeLogin, phoneRequest } from "./phone-chat.mjs"
 import { say } from "./say"
 import { toast } from "@/components/ui/toast"
+
+const CodeEditor = lazy(() => import("./code-editor"))
 
 export type Entry = { name: string; dir: boolean }
 type Failed = { error: string }
@@ -340,7 +342,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
   const [answer, setConflict] = React.useState<{ name: string; diskContent?: string; diskHash?: string } | null>(null)
   const [reads, setReads] = React.useState(0)
   const [copied, setCopied] = React.useState("")
-  const gutter = React.useRef<HTMLPreElement>(null), area = React.useRef<HTMLTextAreaElement>(null), jumped = React.useRef("")
+  const jumped = React.useRef("")
   const project = name ? PROJECT.exec(name) : null, own = name ? CHAT.exec(name) : null
   const shownName = project ? project[2] ?? "" : own ? own[2] : name ?? ""
   const isImage = !!name && FILE_IMAGE.test(name)
@@ -350,7 +352,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
   const canRead = mdFile || lang !== "text"
   const [reading, setReading] = React.useState(isMd)
   const key = name && (files.place ?? "") + "\0" + name
-  React.useEffect(() => { shown = key || null }, [key])
+  React.useEffect(() => { shown = key || null; if (!key) jumped.current = "" }, [key])
   React.useEffect(() => setReading(isMd), [name, isMd])
   React.useEffect(() => {
     setError(null); setImage(null); setConflict(null); setCopied("")
@@ -384,32 +386,11 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
     else say({ kind: "not saved", txt: "Could not save " + name + ": " + r.error + ". Your text is still here.", level: "bad" }, true)
     redraw()
   }
-  const lines = d ? d.text.split("\n").length : 0
-  // Long lines wrap, as on the old screen: the gutter keeps each line's number on its first row (null: not measured yet).
-  // The textarea is kept in state too: the dialog can put it on the page a render after its text is known (a reopened draft).
-  const [rows, setRows] = React.useState<string | null>(null), [ta, setTa] = React.useState<HTMLTextAreaElement | null>(null)
-  const areaRef = React.useCallback((t: HTMLTextAreaElement | null) => { area.current = t; setTa(t) }, [])
-  const wrapText = d && !reading ? d.text : null
-  React.useLayoutEffect(() => { if (wrapText !== null && ta) setRows(wrapRows(ta)) }, [wrapText, ta])
-  React.useEffect(() => {
-    if (!ta) return
-    const seen = new ResizeObserver(() => setRows(wrapRows(ta)))
-    seen.observe(ta)
-    return () => seen.disconnect()
-  }, [ta])
-  React.useEffect(() => {
-    const t = area.current, at = key + ":" + line
-    if (!line || !t || !d || jumped.current === at) return
-    jumped.current = at
-    const i = d.text.split("\n", line - 1).join("\n").length + (line > 1 ? 1 : 0)
-    t.focus(); t.setSelectionRange(i, i)
-    const row = wrapRows(t)?.split("\n").indexOf(String(line)) ?? -1
-    t.scrollTop = Math.max(0, (row < 0 ? line - 3 : row - 2) * parseFloat(getComputedStyle(t).lineHeight))
-  })
+  const spot = line ? key + ":" + line : ""
   return (
     <Dialog open={!!name} onOpenChange={(o) => { if (!o) onClose() }}>
-      {/* Ctrl S saves from anywhere in the editor, its title and buttons too (the old modal's own keys). */}
-      <DialogContent data-slot="file-editor" onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className="max-sm:z-[60] flex h-[min(85vh,48rem)] flex-col gap-3 max-sm:top-4 max-sm:h-[70dvh] max-sm:translate-y-0 sm:max-w-4xl">
+      {/* On a phone it is the whole visible screen, above the keyboard. Ctrl S saves from anywhere in the editor, its title and buttons too (the old modal's own keys). */}
+      <DialogContent data-slot="file-editor" onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className="max-sm:z-[60] flex h-[min(85vh,48rem)] flex-col gap-3 max-sm:top-[var(--vvtop,0px)] max-sm:h-[var(--vvh,100dvh)] max-sm:max-w-none max-sm:translate-y-0 max-sm:gap-2 max-sm:rounded-none max-sm:p-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:max-w-4xl">
         <DialogTitle className="truncate pr-8 font-mono text-sm">{shownName}</DialogTitle>
         <DialogDescription className="sr-only">{fixed || isImage ? "Read-only" : "Edit, then Ctrl S to save."}</DialogDescription>
         {conflict && (
@@ -448,26 +429,15 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
                 : <CodeView code={d.text} language={lang} fold={false} className="border-0" />}
             </div>
           ) : (
-            <>
-              <pre ref={gutter} aria-hidden className="m-0 overflow-hidden border-r border-border bg-muted/30 px-2 py-2 text-right font-mono text-xs leading-5 text-muted-foreground select-none">
-                {rows ?? Array.from({ length: lines }, (_, i) => i + 1).join("\n")}
-              </pre>
-              <Textarea
-                ref={areaRef}
-                data-slot="file-text"
-                aria-label={shownName}
-                value={d.text}
-                readOnly={fixed}
-                spellCheck={false}
-                onChange={(e) => { d.text = e.target.value; redraw() }}
-                onScroll={(e) => { if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop }}
-                className="field-sizing-fixed min-h-0 min-w-0 flex-1 resize-none overflow-auto whitespace-pre-wrap wrap-anywhere rounded-none border-0 bg-transparent px-2 py-2 font-mono text-xs leading-5 text-foreground focus-visible:ring-0 md:text-xs dark:bg-transparent"
-              />
-            </>
+            <React.Suspense fallback={<p className="m-auto text-xs text-muted-foreground">Loading…</p>}>
+              <CodeEditor key={key} value={d.text} language={lang} label={shownName} readOnly={fixed}
+                line={jumped.current === spot ? undefined : line} onJumped={() => { jumped.current = spot }}
+                onChange={(text) => { d.text = text; redraw() }} />
+            </React.Suspense>
           )}
         </div>
         <div data-slot="file-foot" className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="min-w-0 truncate font-mono">{shownName}</span>
+          <span className="min-w-0 truncate font-mono max-sm:hidden">{shownName}</span>
           <span className="flex-1" />
           {canRead && d && (fixed || isImage) && <Button variant="outline" size="sm" onClick={() => setReading((r) => !r)}>{reading ? "Text" : "Preview"}</Button>}
           {fixed || isImage ? <span>Read-only</span> : d && (

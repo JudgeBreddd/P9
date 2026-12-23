@@ -66,20 +66,6 @@ export const svg = {
 };
 export const bytes = n => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 export const esc = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-// A wrapping editor's line numbers (/next's file editor): each line's number on its first
-// row, then one blank row per extra row it wraps onto, measured in a hidden copy with the textarea's font and width. The
-// textarea wraps as the copy does (white-space pre-wrap, overflow-wrap anywhere). Null while the textarea is hidden.
-// ponytail: re-measures the whole file on every change; fine for the files these editors open
-export function wrapRows(ta) {
-  if (!ta.clientWidth) return null;
-  const cs = getComputedStyle(ta), lh = parseFloat(cs.lineHeight), copy = document.createElement('div');
-  copy.style.cssText = `position:absolute;visibility:hidden;white-space:pre-wrap;overflow-wrap:anywhere;font:${cs.font};letter-spacing:${cs.letterSpacing};tab-size:${cs.tabSize};width:${ta.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)}px`;
-  copy.innerHTML = ta.value.split('\n').map(l => `<div>${esc(l) || ' '}</div>`).join('');
-  document.body.append(copy);
-  const rows = [...copy.children].map((r, i) => (i + 1) + '\n'.repeat(Math.max(1, Math.round(r.offsetHeight / lh)) - 1)).join('\n');
-  copy.remove();
-  return rows;
-}
 // The Sprint tracker's times, readable: an ISO time is the device's local time without seconds ("6:53 PM"), with
 // "tomorrow" / "yesterday" or a short date when the day is not today; anything else (such as "07:00") is shown as written.
 const ISO = /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/;

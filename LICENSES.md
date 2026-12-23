@@ -12,6 +12,7 @@ the handlers and security boundary here are new code.
 | hono | MIT |
 | marked | MIT |
 | @lezer/highlight, @lezer/javascript, @lezer/python, @lezer/json, @lezer/css, @lezer/markdown (build time, bundled into the pages as code colour chunks) | MIT |
+| @codemirror/autocomplete, commands, language, search, state, view and the css, javascript, json, markdown and python language packages (build time, bundled as the file editor) | MIT |
 | @codemirror/legacy-modes (build time, only its shell mode is bundled) | MIT |
 | qrcode-generator (build time, bundled into the phone page) | MIT |
 | gridstack (build time, bundled into the Mission board) | MIT |
