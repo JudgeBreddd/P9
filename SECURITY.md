@@ -2374,7 +2374,7 @@ in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28,
   runs; never at startup or on a timer. GitHub learns the server's IP address and when.
 - **Agent program versions.** The Updates popover (desktop or phone) and `p9 doctor` have the daemon ask
   `https://registry.npmjs.org` for the newest `@anthropic-ai/claude-code` and `@openai/codex` version (no token, kept
-  30 minutes). Only when the popover opens or `p9 doctor` runs. npm learns the server's IP address and when.
+  30 minutes). Only when the popover opens or `p9 doctor` runs; the sidebar arrow's read asks with `?latest=0`, which skips npm. npm learns the server's IP address and when.
 - **Bento's community widgets.** Opening Bento's Add panel (or its Try again) has the daemon read
   `community/widgets` on P9's GitHub main branch: main's commit and the folder list from `https://api.github.com` (no
   token, 2 calls, kept 5 minutes unless a widget failed to load), then each widget's `widget.json` and `card.html` at that commit from

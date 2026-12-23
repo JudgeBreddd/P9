@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
-import { agentCli, dependencies, placeTmux, profileText, sandboxDependency, PROFILE, TMUX_SHA256 } from '../apps/server/deps.mjs';
+import { agentCli, pathless, dependencies, placeTmux, profileText, sandboxDependency, PROFILE, TMUX_SHA256 } from '../apps/server/deps.mjs';
 import { root } from './helpers.mjs';
 
 const linux = process.platform === 'linux';
@@ -173,7 +173,7 @@ test('K7: placeTmux from the AppImage copy places it with no download; a changed
 
 // Review of #1463: an update that keeps the file's mtime and size (npm extracts with a fixed mtime) is still seen; on
 // Windows Claude needs its native claude.exe (claude-agent-acp refuses npm's claude.cmd); Codex's install command needs no npm.
-test('agentCli: a too-old answer is asked again, Windows Claude takes only claude.exe, and Codex installs with no npm', { skip: !linux, timeout: 30000 }, async (t) => {
+test('agentCli: a too-old answer is asked again, a message for the phone has no path, Windows Claude takes only claude.exe, and Codex installs with no npm', { skip: !linux, timeout: 30000 }, async (t) => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-cli-')), bin = path.join(home, 'bin');
   t.after(() => rm(home, { recursive: true, force: true }));
   await mkdir(bin);
@@ -181,9 +181,18 @@ test('agentCli: a too-old answer is asked again, Windows Claude takes only claud
   const options = { env: { PATH: bin }, home, platform: 'linux' };
   await says('0.150.0');
   const { mtime } = await stat(codex);
-  assert.equal((await agentCli('codex', options)).error, 'too-old');
+  const old = await agentCli('codex', options);
+  assert.equal(old.error, 'too-old');
+  // What reaches a phone (a chat's error, the phone's sign-in) drops the path; the desktop's message keeps it.
+  assert.ok(old.message.includes(' at ' + codex), old.message);
+  assert.equal(pathless(old), old.message.replace(' at ' + codex, ''));
+  assert.ok(!pathless(old).includes(bin), pathless(old));
   await says('0.180.0'); await utimes(codex, mtime, mtime);
   assert.deepEqual(await agentCli('codex', options), { path: codex, version: '0.180.0' }, 'the same mtime and size, a new version');
+  await writeFile(codex, '#!/bin/sh\nexit 0\n', { mode: 0o755 }); // runs, says no version
+  const mute = await agentCli('codex', options);
+  assert.deepEqual([mute.error, mute.path], ['no-version', codex]);
+  assert.ok(mute.message.includes(codex) && !pathless(mute).includes(bin), pathless(mute));
   await rm(codex);
   const missing = await agentCli('codex', options);
   assert.equal(missing.error, 'not-installed');

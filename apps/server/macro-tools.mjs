@@ -115,6 +115,7 @@ export function createMacroTools({ chat, macros, allowed, protection }) {
   }
 
   async function run(conversation, { id, inputs }, signal) {
+    const calledAt = Date.now(); // the ask and the run share one wait, under the agent's 60 s call limit
     if (chat.lock(conversation).on) return { error: 'agent-lock-on' };
     if (typeof id !== 'string') return { error: 'request-refused' };
     const found = await projectOf(conversation);
@@ -139,7 +140,7 @@ export function createMacroTools({ chat, macros, allowed, protection }) {
     const started = await macros.run(conversation, id, 'agent', macro.rev, undefined, still(conversation, found.row.project, false, unasked, place), inputs);
     if (['macro-changed', 'unknown-macro', 'chat-changed', 'changed-since-allowed'].includes(started.error)) return CHANGED;
     if (!started.run) return failed(started);
-    const until = Date.now() + WAIT_MS;
+    const until = calledAt + WAIT_MS;
     let now = started.run;
     while (LIVE.includes(now.state) && Date.now() < until && !signal?.aborted) {
       await wait(250);

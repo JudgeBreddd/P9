@@ -106,6 +106,7 @@ export async function agentCli(agent, options = {}) {
 // The newest release of an agent's program on npm (Claude Code and Codex both publish there), kept 30 minutes; null when
 // the registry does not answer. P9_NPM_REGISTRY: the tests' stand-in registry.
 // ponytail: npm's latest, not Claude Code's own release channel; a "stable" install can sit a few versions behind it.
+// Only the Updates popover shows this comparison; the sidebar arrow colors only for a too-old program.
 const latestSeen = new Map();
 export async function latestCli(agent) {
   const pkg = CLI[agent]?.npm, kept = latestSeen.get(pkg);
@@ -132,6 +133,9 @@ export async function updateCli(agent, { run = execFile, platform = process.plat
   const after = await agentCli(agent, { platform, run });
   return { before: before.version, after: after.version ?? null, failed: output.failed, output: output.text, error: after.error, path: after.path, message: after.message };
 }
+// agentCli's message without the program's path, for what can reach a phone (a chat's error, the phone's sign-in):
+// the phone gets no file paths. The desktop's p9 doctor and Settings show the path.
+export const pathless = (cli) => (cli.path && cli.message ? cli.message.replaceAll(` at ${cli.path}`, '') : cli.message ?? null);
 
 // The system packages P9 uses, by what each package manager calls them. ssh: Server mode and Send to server only.
 const LINUX = [

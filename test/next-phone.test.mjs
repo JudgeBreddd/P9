@@ -427,7 +427,7 @@ test('a phone\'s /next Updates popover updates P9: a failed build, a failed chec
     ? (posted.push(r.request().postData()), r.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ id: 'u1', phase: 'downloading' }) }))
     : r.fulfill({ status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body) }));
   // The agents' programs, stood in for: this test is P9's row.
-  await page.route('**/setup/programs', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ programs: [] }) }));
+  await page.route('**/setup/programs*', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ programs: [] }) }));
   // The drawer's foot has Updates, which opens the popover with P9's row.
   const settings = async () => {
     await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();

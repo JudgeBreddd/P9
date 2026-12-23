@@ -6,7 +6,7 @@ import { CATALOG, CLI as CLI_OF, BINARY as BIN_OF, WHY as WHY_OF } from './agent
 import os from 'node:os';
 import { readdir, access, stat, mkdir, open } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
-import { found as onPath, wizardDependencies, agentCli, latestCli, updateCli, AGENTS, adminCommand } from './deps.mjs';
+import { found as onPath, wizardDependencies, agentCli, latestCli, updateCli, pathless, AGENTS, adminCommand } from './deps.mjs';
 import { createDirectory, createFile } from '../../packages/files/index.mjs';
 import { SETTINGS } from './mission-fields.mjs';
 import { ARCHIVE_HOURS } from './auto-archive.mjs';
@@ -165,6 +165,9 @@ export function setupRoutes(outer) {
   // false, so a desktop or wizard that knows fewer agents (an older one) still installs.
   const picked = (body) => !!body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).every((agent) => AGENTS.includes(agent))
     && Object.values(body).every((on) => typeof on === 'boolean') && AGENTS.some((agent) => body[agent] === true);
+  // An older desktop asks a slim remote to download its agents here; P9 downloads none now (each chat runs the computer's
+  // own Claude Code or Codex), so the answer is that nothing needed fetching, not a 404 it would show as a failed download.
+  outer.app.post('/setup/agents-fetch', (c) => outer.reply(c, { status: 200, fetched: [] }));
   // The wizard's Continue for the agents the user picked, one boolean per catalog agent: each picked agent's own
   // program must be installed (and, for Claude and Codex, new enough). P9 installs none; a missing or old one is named with
   // its official install or update command (deps.mjs agentCli), which the user runs.
@@ -181,13 +184,13 @@ export function setupRoutes(outer) {
   // and its official install and update commands. Update runs the program's own update command (one at a time per agent)
   // and answers the version it reads afterwards. On api, so the phone has them too (unlike the rest of /setup; SECURITY.md).
   // The phone gets no file paths (as /setup/settings): its messages drop " at <path>" and an update's output is left out.
-  const unpathed = (message, file, phone) => (phone && message && file ? message.replaceAll(` at ${file}`, '') : message ?? null);
-  const program = async (agent, phone) => {
-    const [cli, latest] = await Promise.all([agentCli(agent), latestCli(agent)]);
-    return { id: agent, name: CATALOG.find((a) => a.id === agent).name, version: cli.version ?? null, latest, error: cli.error ?? null, message: unpathed(cli.message, cli.path, phone),
+  // ?latest=0 (the sidebar arrow, read on every page load): npm is not asked and latest is null.
+  const program = async (agent, phone, ask) => {
+    const [cli, latest] = await Promise.all([agentCli(agent), ask ? latestCli(agent) : null]);
+    return { id: agent, name: CATALOG.find((a) => a.id === agent).name, version: cli.version ?? null, latest, error: cli.error ?? null, message: phone ? pathless(cli) : cli.message ?? null,
       install: process.platform === 'win32' ? CLI_OF[agent].installWindows : CLI_OF[agent].install, update: CLI_OF[agent].update };
   };
-  outer.api.get('/setup/programs', async (c) => outer.reply(c, { status: 200, programs: await Promise.all(AGENTS.filter((agent) => CLI_OF[agent]).map((agent) => program(agent, !!c.get('device')))) }));
+  outer.api.get('/setup/programs', async (c) => outer.reply(c, { status: 200, programs: await Promise.all(AGENTS.filter((agent) => CLI_OF[agent]).map((agent) => program(agent, !!c.get('device'), c.req.query('latest') !== '0'))) }));
   const updating = new Set();
   outer.api.post('/setup/programs/update', async (c) => {
     const body = await outer.json(c);
@@ -196,10 +199,10 @@ export function setupRoutes(outer) {
     updating.add(body.agent);
     try {
       const done = await updateCli(body.agent);
-      const phone = !!c.get('device'), program_ = await program(body.agent, phone);
-      if (done.error === 'not-installed' || done.error === 'no-version') return outer.reply(c, { status: 409, error: 'agent-not-installed', detail: unpathed(done.message, done.path, phone) });
-      const { path: file, ...answer } = done;
-      return outer.reply(c, { status: 200, ...answer, message: unpathed(done.message, file, phone), ...(phone ? { output: undefined } : {}), program: program_ });
+      const phone = !!c.get('device'), program_ = await program(body.agent, phone, true);
+      if (done.error === 'not-installed' || done.error === 'no-version') return outer.reply(c, { status: 409, error: 'agent-not-installed', detail: phone ? pathless(done) : done.message });
+      const { path: _, ...answer } = done;
+      return outer.reply(c, { status: 200, ...answer, message: phone ? pathless(done) : done.message ?? null, ...(phone ? { output: undefined } : {}), program: program_ });
     } finally { updating.delete(body.agent); }
   });
   // Item 15 (threat model row 61): a system package P9 cannot carry, installed with the admin password. The command comes

@@ -118,6 +118,9 @@ test('O536: /setup/agents checks each agent picked is installed and new enough, 
   assert.deepEqual([s.claudeCli, s.codexCli, s.dependencies.filter((x) => x.id === 'claude' || x.id === 'codex').map((x) => [x.id, x.ok, x.admin])],
     [false, false, [['claude', false, false], ['codex', false, false]]]);
 
+  // An older desktop asks a slim remote to fetch its agents: nothing to fetch now, and not a 404 it would show as a failure.
+  const fetched = await call(instance, '/setup/agents-fetch', 'POST', { claude: true, codex: false });
+  assert.deepEqual([fetched.status, fetched.fetched], [200, []]);
   // Review 670 #3: an older desktop's wizard names only claude and codex; an agent left out is false.
   let r = await call(instance, '/setup/agents', 'POST', { claude: false, codex: true });
   assert.deepEqual([r.status, r.error], [409, 'agents-not-installed']);
@@ -288,7 +291,9 @@ test('/next: a chat\'s Sign in opens the agents step as Sign-in expired; Sign in
 // the program's own update command, then reads the version again rather than trusting its exit code.
 test('/setup/programs names each agent program with its version, the newest and its commands; Update runs its own update and reads the version again', { skip: !linux, timeout: 60000 }, async (t) => {
   const { createServer } = await import('node:http');
+  let asked = 0;
   const registry = createServer((q, s) => {
+    asked++;
     const version = { '/@openai/codex/latest': '0.180.0', '/@anthropic-ai/claude-code/latest': '2.1.400' }[q.url];
     s.writeHead(version ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify(version ? { version } : {}));
   });
@@ -299,7 +304,10 @@ test('/setup/programs names each agent program with its version, the newest and 
     const r = await call(instance, '/setup/programs/update', 'POST', body);
     assert.deepEqual([r.status, r.error], [400, 'request-refused'], JSON.stringify(body));
   }
-  let r = await call(instance, '/setup/programs');
+  // The sidebar arrow's read (?latest=0) does not ask npm.
+  let r = await call(instance, '/setup/programs?latest=0');
+  assert.deepEqual([r.programs.map((p) => p.latest), asked], [[null, null], 0], 'npm is not asked');
+  r = await call(instance, '/setup/programs');
   assert.deepEqual(r.programs.map((p) => [p.id, p.name, p.version, p.latest, p.error, p.install, p.update]), [
     ['claude', 'Claude Code', null, '2.1.400', 'not-installed', 'curl -fsSL https://claude.ai/install.sh | bash', 'claude update'],
     ['codex', 'Codex', null, '0.180.0', 'not-installed', 'curl -fsSL https://chatgpt.com/codex/install.sh | sh', 'codex update']]);
@@ -456,6 +464,16 @@ test('D8: the oldest codex P9 runs is 0.177.4 and P9 signs in with --device-auth
   const codex = CATALOG.find((agent) => agent.id === 'codex');
   assert.equal(codex.cli.min, '0.177.4');
   assert.ok(codex.login.args.includes('--device-auth'));
+});
+
+// The codex floor is the oldest @openai/codex the installed codex-acp accepts (its ^range). CI has no old codex to run, so
+// this pins the floor to that range: an adapter update that raises it fails here until agents.mjs's min moves with it.
+test('D8: the codex floor is the lowest @openai/codex the installed codex-acp accepts', async () => {
+  const { CLI } = await import('../apps/server/agents.mjs');
+  const adapter = JSON.parse(await readFile(new URL('../node_modules/@agentclientprotocol/codex-acp/package.json', import.meta.url), 'utf8'));
+  const range = adapter.dependencies?.['@openai/codex'] ?? adapter.peerDependencies?.['@openai/codex'];
+  assert.match(range ?? '', /^\^\d+\.\d+\.\d+$/, `codex-acp ${adapter.version} names @openai/codex as ${range}; read its new range and move the floor`);
+  assert.equal(CLI.codex.min, range.slice(1), `codex-acp ${adapter.version} needs @openai/codex ${range}`);
 });
 
 // D16: a daemon older than the app answers a route it lacks with a plain-text 404; the desktop names that as out of date

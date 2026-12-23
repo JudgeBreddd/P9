@@ -1084,14 +1084,16 @@ test('L168: the Updates arrow opens a popover with P9 and the agent programs, ea
   const program = (id, name, version, latest, error) => ({ id, name, version, latest, error, install: `install ${id}`, update: `${id} update`,
     message: error === 'not-installed' ? `${name} is not installed on this computer.` : error === 'too-old' ? `${name} ${version} is too old for P9.` : null });
   // A failed download keeps its version but is not waiting; a window that can only open the updates page shows the arrow muted.
-  // The last: P9 is current but Codex is too old, so the arrow is colored for the program alone.
+  // Then: P9 is current but Codex is too old, so the arrow is colored for the program alone. Last: Claude Code is behind
+  // npm's newest but not too old (a stable channel runs behind it), so the arrow stays plain; its read does not ask npm.
   for (const [state, waits, programOnly] of [[{ state: 'idle', available: '0.2.0' }, true], [{ state: 'idle' }, false], [{ state: 'error', available: '0.2.0' }, false], [{ only: true }, false],
-    [{ state: 'idle' }, true, true]]) {
-    const programs = waits ? [program('claude', 'Claude Code', '2.1.400', '2.1.400', null), program('codex', 'Codex', '0.170.0', '0.180.0', 'too-old')]
+    [{ state: 'idle' }, true, true], [{ state: 'idle' }, false, 'npm']]) {
+    const programs = programOnly === 'npm' ? [program('claude', 'Claude Code', '2.1.399', null, null), program('codex', 'Codex', '0.180.0', null, null)]
+      : waits ? [program('claude', 'Claude Code', '2.1.400', '2.1.400', null), program('codex', 'Codex', '0.170.0', '0.180.0', 'too-old')]
       : [program('claude', 'Claude Code', null, '2.1.400', 'not-installed'), program('codex', 'Codex', '0.180.0', '0.180.0', null)];
     const { page } = await openNext(t, { width: 1440, height: 900 }, ([u, programs]) => {
       const chat = async (action, body) => {
-        if (action === 'programs') return { status: 200, body: { programs } };
+        if (action === 'programs') { (window.asked ??= []).push(body); return { status: 200, body: { programs: programs.map((p) => ({ ...p, latest: body?.latest === false ? null : p.latest ?? '2.1.400' })) } }; }
         if (action === 'updateProgram') { window.updated = body; const p = { ...programs.find((q) => q.id === body.agent), version: '0.180.0', error: null, message: null }; return { status: 200, body: { before: '0.170.0', after: '0.180.0', output: '', program: p } }; }
         throw new Error('not in this test');
       };
@@ -1099,6 +1101,11 @@ test('L168: the Updates arrow opens a popover with P9 and the agent programs, ea
     }, [state, programs]);
     const arrow = page.locator('[data-slot="sidebar-footer-updates"]');
     await arrow.waitFor();
+    if (programOnly === 'npm') {
+      await page.waitForFunction(() => window.asked?.length);
+      await page.waitForTimeout(300);
+      assert.deepEqual(await page.evaluate(() => window.asked), [{ latest: false }], 'the arrow reads the programs without npm');
+    }
     assert.equal(await arrow.getAttribute('aria-label'), waits ? 'Update available' : 'Updates');
     const [c, muted] = await arrow.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el.nextElementSibling || el.previousElementSibling).color]);
     assert.equal(c !== muted, waits, `the arrow is ${waits ? '' : 'not '}colored (${c} vs ${muted})`);
