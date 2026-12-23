@@ -114,6 +114,7 @@
   "local-service.test.mjs": 1,
   "log-part.test.mjs": 1,
   "login-enroll.test.mjs": 2,
+  "machine-links.test.mjs": 20,
   "macro-card-state.test.mjs": 1,
   "macro-card.test.mjs": 5,
   "macro-hooks.test.mjs": 19,

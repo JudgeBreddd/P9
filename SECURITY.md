@@ -352,6 +352,22 @@ enrollment mutation; a missing or different Origin is 403.
   `/devices` route at all. Lock, reset and the audit list are `pnpm teh devices` on the computer (README).
 - **The 6-digit code** is shown on the phone and by `teh devices` for you to compare by eye;
   the server does not check it. Approval on the desktop is the gate.
+- **Linked machines.** Two P9 machines are linked only when the owner approves the request on the receiving machine's
+  desktop (6-digit code compared by eye, as for a device). Each then holds a link token for the other; the receiver
+  keeps only its SHA-256. Link routes (`/machines/link*`, `/machines/sync`, `/machines/pass`, `/machines/unlink`) accept
+  only `Authorization: Bearer` with a link token (after approval) and refuse any request carrying `Origin`. Linking
+  makes the machines one trust zone: code running as you on one can get a session on the other. Unlink on either side
+  ends the link both ways and closes that peer's desktop sessions at once.
+- **One passkey for a tailnet.** On a `*.ts.net` origin (outside `*.c.ts.net`), a new passkey's RP ID is the tailnet
+  name (a registrable domain: `ts.net` is a public suffix), so it verifies on every machine of that tailnet; logins also
+  accept the old per-host RP ID for devices enrolled before the change. Other origins keep the exact host.
+- **Passes.** A machine with a live session for a device (or its own owner-only desktop socket) may ask a linked machine
+  for a pass: single use, 2 minutes, bound to that device or link, refused when the receiving machine has the device
+  locked or revoked. Redeeming `POST /auth/pass` gives the receiving machine's own 12 h session, capped at the first
+  session's login + 7 days, and raw passes are never written to the operations ledger. CORS with credentials and CSP
+  `connect-src` are allowed only for active linked machines' exact origins.
+- **Revoke reaches every linked machine** at once; a machine that was off takes it at its next link contact, and
+  revoked always wins. Remove the device from Tailscale too: that cuts it off from every machine at once.
 - **Terminal socket.** `/terminals/:id/socket` attaches a tmux control-mode client; input
   goes back only as `send-keys -H` hex, so no byte is parsed as a tmux command.
 - **Phone link (threat model row 46).** The Phone button in a desktop chat shows a QR code and a link,

@@ -28,6 +28,7 @@ import { idleStop as stopUnused } from './idle-stop.mjs';
 import { startMemoryGuard } from './memory-guard.mjs';
 import { findCgroup } from './telemetry.mjs';
 const P9_IDLE_CHECK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_IDLE_CHECK_MS) > 0 ? Number(process.env.P9_IDLE_CHECK_MS) : 300_000; // tests: check sooner
+const P9_LINK_SYNC_MS = process.env.P9_TEST_HOME && Number(process.env.P9_LINK_SYNC_MS) > 0 ? Number(process.env.P9_LINK_SYNC_MS) : 300_000; // tests: sync sooner
 import { createMcp } from './mcp.mjs';
 import { createLifecycle } from './lifecycle.mjs';
 import { createTerminals } from './terminals.mjs';
@@ -51,6 +52,7 @@ import { AGENTS, adminCommand, wizardDependencies, found as onPath, placeAgents 
 import pkg from '../../package.json' with { type: 'json' };
 import { setupRoutes } from './setup-routes.mjs';
 import { createMachine } from './machine.mjs';
+import { createMachineLinks } from './machine-links.mjs';
 
 // RS1: a restart is done when /health names a different boot, not when the old process is gone.
 const boot = { pid: process.pid, started: Date.now() };
@@ -113,20 +115,26 @@ export function authorize(headers, method, transport, credentials) {
   return 0;
 }
 
-// The remote check (phase 10): this device's passkey session, the pinned Serve origin and host, and the session's
-// CSRF token on anything that is not a read. Tailscale-User-* headers and the source address are never consulted.
-export function authorizeRemote(headers, method, route, auth, remote) {
+// The remote check: this device's passkey session, the pinned Serve origin (or an active linked machine's exact
+// origin for HTTP requests and /auth/pass) and host, and the session's CSRF token on writes. Tailscale identity headers
+// and source IP are never consulted.
+export function authorizeRemote(headers, method, route, auth, remote, linkedOrigins = null) {
   if (headers.host !== remote.host) return { status: 403 };
   const sameOrigin = headers.origin === remote.origin;
+  const linkedOrigin = Boolean(headers.origin && linkedOrigins?.has(headers.origin));
   const upgrade = Boolean(headers.upgrade);
   const mutating = !READS.includes(method) || upgrade;
-  if (isPublic(route)) return { status: mutating && !sameOrigin ? 403 : 0 };
+  if (isPublic(route)) {
+    const originOk = route === '/auth/pass' ? (sameOrigin || linkedOrigin) : sameOrigin;
+    return { status: mutating && !originOk ? 403 : 0 };
+  }
   const session = auth.session(cookieValue(headers.cookie, 'p9s'));
   if (session.status) return session;
-  // A browser sends Origin on every mutation and upgrade, so a missing one is refused like a foreign one.
-  if ((headers.origin !== undefined || mutating) && !sameOrigin) return { status: 403 };
-  // A browser WebSocket cannot send x-p9-csrf, but always sends Origin: an upgrade needs the exact origin instead.
+  // A browser WebSocket cannot send x-p9-csrf, so upgrades stay pinned to this machine's exact origin.
   if (upgrade) return sameOrigin ? session : { status: 403 };
+  const originOk = sameOrigin || linkedOrigin;
+  // A browser sends Origin on every mutation, so a missing one is refused like a foreign one.
+  if ((headers.origin !== undefined || mutating) && !originOk) return { status: 403 };
   if (mutating && !equal(headers['x-p9-csrf'], session.csrf)) return { status: 403 };
   return session;
 }
@@ -240,8 +248,17 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     link: chat.macroLink, lifecycle, tmux: terminals.tmux, proc: process.platform !== 'linux' ? createProcessRunner() : null, ensureServer: terminals.ensureServer, serverState: terminals.serverState });
   chat.macroHooks(macros.hooks); // U11 hooks: settle
   const git = createGit({ link: chat.macroLink, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
-  const auth = remote ? createAuth({ ledger, rpID: remote.rpID, origin: remote.origin }) : null;
   const machine = createMachine({ db: ledger.db, version: VERSION });
+  let links = null;
+  const auth = remote ? createAuth({
+    ledger,
+    rpID: remote.rpID,
+    legacyRpID: remote.legacyRpID ?? null,
+    origin: remote.origin,
+    isLinkActive: (id) => Boolean(links?.isLinkActive(id)),
+    onDeviceChange: () => { void links?.broadcastSync(); },
+  }) : null;
+  links = createMachineLinks({ db: ledger.db, machine, remote, auth });
   // Server mode's Dev Focus (threat model row 50): Linux daemons only, the editor's socket beside the daemon's own.
   const editor = transport === 'unix' && state ? daemonEditor({ socket: path.join(state, 'editor.sock'), unit: 'p9-editor-server-' + instance }) : null;
   // U11 macro preview on a remote P9 (SECURITY.md § Macros S9): pv.sock (0600) beside it, the tunnel's third forward.
@@ -283,6 +300,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Review #659 5: the attach route's own cap (the 8 MiB file as base64 plus its JSON), picked here so the read stops at
   // it before the operation ledger reads the body, not after the 12 MiB every other route has.
   const attachLimit = bodyLimit({ maxSize: Math.ceil(ATTACH_LIMIT / 3) * 4 + 4096, onError: (c) => c.json({ error: 'too-large' }, 413) });
+  const linkLimit = bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: 'payload-too-large' }, 413) });
   const limit = (c, next) => (c.req.path === '/mission/notes/attach' ? attachLimit : messageLimit)(c, next);
 
   // The routes both listeners serve. Device management is desktop-only and the login routes are remote-only.
@@ -944,7 +962,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (status) return c.json({ error: status === 401 ? 'login-required' : 'request-refused' }, status);
     await next();
   });
-  app.use('*', hardening, limit, operations(ledger, 'desktop'));
+  app.use('*', hardening, limit);
+  // Desktop pass relay sits before operations() so raw single-use passes are never written to p9.db.
+  app.post('/machines/links/:id/pass', async (c) => reply(c, await links.requestPassFor(c.req.param('id'), { kind: 'desktop' })));
+  app.use('*', operations(ledger, 'desktop'));
   if (auth) {
     // The only way a device is approved, locked, revoked or reset: the desktop, over the Unix socket.
     app.get('/devices', (c) => c.json(auth.list()));
@@ -954,6 +975,14 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     app.post('/devices/:id/lock', (c) => reply(c, auth.lock(c.req.param('id'), 'desktop')));
     app.post('/devices/:id/revoke', (c) => reply(c, auth.revoke(c.req.param('id'))));
   }
+  // Linked machines: desktop-only control routes over the local Unix socket.
+  app.get('/machines/links', (c) => c.json(links.list()));
+  app.post('/machines/links/request', async (c) => reply(c, await links.startRequest((await json(c))?.origin)));
+  app.post('/machines/links/complete', async (c) => reply(c, await links.finishRequest((await json(c))?.requestId)));
+  app.post('/machines/links/requests/:id/approve', (c) => reply(c, links.approveRequest(c.req.param('id'))));
+  app.post('/machines/links/requests/:id/refuse', (c) => reply(c, links.refuseRequest(c.req.param('id'))));
+  app.post('/machines/links/:id/unlink', async (c) => reply(c, await links.removeLink(c.req.param('id'))));
+  app.post('/machines/links/sync', async (c) => { await links.broadcastSync(); return c.json({ ok: true }); });
   // Send to server (D14, threat model row 51, move.mjs): the desktop moves a chat; the phone never sees these routes.
   // O48 provider profiles: desktop only; the phone has /profiles/names above and nothing here. The reply never holds a key.
   app.get('/profiles', (c) => reply(c, chat.profiles.list()));
@@ -1206,6 +1235,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   archiveTimers.push(setInterval(() => { try { idleStop(); } catch { /* the next check tries again */ } }, P9_IDLE_CHECK_MS));
   // Deleted items past their keep time: at start, then every 15 minutes.
   if (recovery) { void pruneDeleted(recovery); archiveTimers.push(setInterval(() => void pruneDeleted(recovery), 15 * 60_000)); }
+  // Linked machines: the device lists both ways shortly after the start, then every 5 minutes, so a revoke made while
+  // a machine was off or unreachable still arrives (a change here also pushes at once, through onDeviceChange).
+  const linkSync = () => { void links?.broadcastSync().catch(() => { /* the next round tries again */ }); };
+  archiveTimers.push(setTimeout(linkSync, Math.min(10_000, P9_LINK_SYNC_MS)), setInterval(linkSync, P9_LINK_SYNC_MS));
   archiveTimers.forEach((timer) => timer.unref());
   server.on('close', () => { archiveTimers.forEach(clearTimeout); memory.close(); });
   if (auth) server.remote = remoteListener();
@@ -1271,13 +1304,57 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       headers.append('vary', 'Accept-Encoding');
       c.res = new Response(gz, { status: res.status, headers });
     });
+    const LINK_COMPLETE_RE = /^\/machines\/link\/([^/]+)\/complete$/;
+    const LINK_DAEMON_PATHS = new Set(['/machines/link', '/machines/sync', '/machines/pass', '/machines/unlink']);
+    const isLinkDaemonPath = (p) => LINK_DAEMON_PATHS.has(p) || LINK_COMPLETE_RE.test(p);
+    const setCors = (c, origin) => {
+      c.header('Access-Control-Allow-Origin', origin);
+      c.header('Access-Control-Allow-Credentials', 'true');
+      c.header('Vary', 'Origin', { append: true });
+    };
+    // Dedicated sub-app for daemon-to-daemon link routes: refuses any Origin header, authenticates peer bearer
+    // tokens before reading/parsing JSON, and applies standard hardening + 256 KiB linkLimit middleware.
+    const linkDaemonApp = new Hono();
+    linkDaemonApp.onError(onError);
+    linkDaemonApp.use('*', hardening, async (c, next) => {
+      if (c.req.header('host') !== remote.host || c.req.header('origin') !== undefined) return c.json({ error: 'request-refused' }, 403);
+      if (c.req.method !== 'POST') return c.json({ error: 'request-refused' }, 405);
+      await next();
+    });
+    const requirePeer = async (c, next) => {
+      const peer = links.authenticatePeer(c.req.header('authorization'));
+      if (!peer) return c.json({ error: 'unauthorized' }, 401);
+      c.set('peer', peer);
+      await next();
+    };
+    linkDaemonApp.post('/machines/link', linkLimit, async (c) => reply(c, links.receiveRequest(await json(c))));
+    linkDaemonApp.post('/machines/link/:id/complete', linkLimit, async (c) => {
+      let id;
+      try { id = decodeURIComponent(c.req.param('id')); } catch { return c.json({ error: 'request-refused' }, 400); }
+      return reply(c, links.completeRequest(id, await json(c)));
+    });
+    linkDaemonApp.post('/machines/sync', requirePeer, linkLimit, async (c) => reply(c, links.receiveSync(c.get('peer'), await json(c))));
+    linkDaemonApp.post('/machines/pass', requirePeer, linkLimit, async (c) => reply(c, links.receivePass(c.get('peer'), await json(c))));
+    linkDaemonApp.post('/machines/unlink', requirePeer, linkLimit, async (c) => reply(c, links.receiveUnlink(c.get('peer'))));
+    remoteApp.use('*', async (c, next) => (isLinkDaemonPath(c.req.path) ? linkDaemonApp.fetch(c.req.raw) : next()));
     remoteApp.use('*', async (c, next) => {
       const headers = Object.fromEntries(c.req.raw.headers);
-      const result = authorizeRemote(headers, c.req.method, c.req.path, auth, remote);
+      const linkedOrigins = links.activeOrigins();
+      const linkedOrigin = Boolean(headers.host === remote.host && headers.origin && linkedOrigins.has(headers.origin));
+      if (c.req.method === 'OPTIONS' && linkedOrigin) {
+        setCors(c, headers.origin);
+        c.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+        c.header('Access-Control-Allow-Headers', 'content-type, x-p9-csrf, x-p9-op');
+        return c.body(null, 204);
+      }
+      const result = authorizeRemote(headers, c.req.method, c.req.path, auth, remote, linkedOrigins);
       // A browser opening a page with no session (the installed phone app starting on /phone/) goes to the login page;
       // fetches and sockets keep the JSON 401. ponytail: keyed on Sec-Fetch-Mode (Safari 16.4+, every current Chromium).
       if (result.status === 401 && c.req.method === 'GET' && headers['sec-fetch-mode'] === 'navigate') return c.redirect('/login');
-      if (result.status) return c.json({ error: { 401: 'login-required', 423: 'locked' }[result.status] ?? 'request-refused' }, result.status);
+      if (result.status) {
+        if (linkedOrigin) setCors(c, headers.origin);
+        return c.json({ error: { 401: 'login-required', 423: 'locked' }[result.status] ?? 'request-refused' }, result.status);
+      }
       // A keep-alive socket belongs to the devices with a request still running on it plus this request's device: a
       // public login on it must not be cut by that login's own rotation, one device's revoke must not cut another
       // device's request, and a request pipelined behind a long poll must not untrack the poll.
@@ -1285,30 +1362,38 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       const running = busy.get(socket) ?? new Map();
       busy.set(socket, running);
       for (const [device, sockets] of open) if (!running.get(device)) sockets.delete(socket);
-      if (!result.device) return next();
+      if (!result.device) {
+        await next();
+        if (linkedOrigin) setCors(c, headers.origin);
+        return;
+      }
       const device = result.device, token = cookieValue(headers.cookie, 'p9s');
       c.set('device', device);
+      c.set('sessionCreated', result.created);
       track(device, socket);
       running.set(device, (running.get(device) ?? 0) + 1);
       // Handlers call stillAuthorized() before a side effect that follows an await; this is the check they run.
       // Counted until the response has gone out, not just until the handler returns: queued bytes stay cuttable.
       c.env.outgoing.once('close', () => running.set(device, running.get(device) - 1));
       await authority.run(() => auth.session(token).status === 0, next);
-      // P2: a renewed session gets its cookie again with the new end, so the browser keeps it as long as the daemon does.
+      if (linkedOrigin) setCors(c, headers.origin);
+      // A renewed session gets its cookie again with the new end, so the browser keeps it as long as the daemon does.
       if (result.renewed) c.header('Set-Cookie', cookie(token, result.expires - Date.now()), { append: true });
     });
     remoteApp.use('*', hardening, limit);
     remoteApp.use('*', async (c, next) => {
       await next();
-      // img-src data: (threat model row 26, v0.1.6 P9): an agent's own images and attachment chips; a data: image makes no request.
-      // font-src 'self' (c18): the theme picker's fonts, the same bundled files the desktop loads.
-      // frame-src 'self' (item 19, row 65): the artifact frame, /frame/, which gets its own sandboxed CSP and may sit only in this origin's pages.
+      // img-src data: an agent's own images and attachment chips; a data: image makes no request.
+      // font-src 'self': the theme picker's fonts, the same bundled files the desktop loads.
+      // frame-src 'self': the artifact frame, /frame/, which gets its own sandboxed CSP and may sit only in this origin's pages.
+      // connect-src: this origin and each active linked machine's exact origin.
+      const connectSrc = ["'self'", ...links.activeOrigins()].join(' ');
       c.header('Content-Security-Policy', c.req.path === '/frame/' ? FRAME_CSP + "; frame-ancestors 'self'"
-        : "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+        : `default-src 'none'; script-src 'self'; connect-src ${connectSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
       c.header('Referrer-Policy', 'no-referrer');
     });
-    const login = (c, { status, token, csrf, ...result }) => {
-      if (token) c.header('Set-Cookie', cookie(token, SESSION_MS));
+    const login = (c, { status, token, csrf, expires, created, ...result }) => {
+      if (token) c.header('Set-Cookie', cookie(token, expires ? Math.max(0, expires - Date.now()) : SESSION_MS));
       return c.json(csrf ? { ...result, csrf } : result, status);
     };
     remoteApp.get('/login', (c) => c.html(loginPage));
@@ -1316,12 +1401,30 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     remoteApp.post('/auth/enroll', async (c) => reply(c, auth.request(await json(c))));
     remoteApp.post('/auth/enroll/:id/options', async (c) => reply(c, await auth.enrollOptions(c.req.param('id'))));
     remoteApp.post('/auth/enroll/:id/verify', async (c) => login(c, await auth.enrollVerify(c.req.param('id'), await json(c))));
-    remoteApp.post('/auth/login/options', async (c) => reply(c, await auth.loginOptions()));
+    remoteApp.post('/auth/login/options', async (c) => reply(c, await auth.loginOptions(c.req.header('content-type') === 'application/json' ? await json(c) : {})));
     remoteApp.post('/auth/login/verify', async (c) => login(c, await auth.loginVerify(await json(c))));
+    remoteApp.post('/auth/pass', async (c) => login(c, auth.redeemPass((await json(c))?.pass)));
     // The body can take a while to arrive: re-check the session once it has, before any handler acts on it.
     remoteApp.use('*', async (c, next) => {
       if (!['GET', 'HEAD'].includes(c.req.method)) { await c.req.text(); stillAuthorized(); }
       await next();
+    });
+    // Linked peers and one-time pass relay: authenticated phone routes before the operations ledger so raw passes are never stored.
+    const passHits = new Map();
+    const PASS_FOR_WINDOW = 5 * 60 * 1000, PASS_FOR_MAX = 20;
+    remoteApp.get('/machines/peers', (c) => c.json({ peers: links.listPeers() }));
+    remoteApp.post('/machines/pass-for', async (c) => {
+      const device = c.get('device');
+      if (typeof device !== 'string' || device.startsWith('link:')) return c.json({ error: 'device-required' }, 403);
+      const nowMs = Date.now();
+      const list = (passHits.get(device) ?? []).filter((t) => t >= nowMs - PASS_FOR_WINDOW);
+      if (list.length >= PASS_FOR_MAX) { passHits.set(device, list); return c.json({ error: 'rate-limited' }, 429); }
+      list.push(nowMs);
+      passHits.set(device, list);
+      const body = await json(c);
+      const result = await links.requestPassFor(body?.machineId, { kind: 'device', deviceId: device, sessionCreated: c.get('sessionCreated') });
+      stillAuthorized();
+      return reply(c, result);
     });
     // O128 (threat model row O128): the phone's own errors, one journal line each. Before the operations ledger: a report
     // is not an operation, so it takes no ledger row and spends none of the device's quota (it has its own, 10 a minute).

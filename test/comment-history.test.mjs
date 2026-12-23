@@ -27,7 +27,6 @@ const ALLOW = {
   'apps/server/acp.mjs': 3,
   'apps/server/agents.mjs': 3,
   'apps/server/agy-usage.mjs': 1,
-  'apps/server/auth.mjs': 1,
   'apps/server/auto-archive.mjs': 6,
   'apps/server/carry.mjs': 3,
   'apps/server/chat.mjs': 191,
