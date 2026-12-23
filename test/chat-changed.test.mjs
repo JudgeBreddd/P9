@@ -54,11 +54,14 @@ test('chatsAt names each open chat with its newest folder; an archived chat and 
 test('chatFolder maps a path inside the workspace to a relative folder and refuses one outside', async (t) => {
   const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'p9-chat-folder-')));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  await mkdir(path.join(dir, 'ws', 'repo-pr-7'), { recursive: true }); await mkdir(path.join(dir, 'out'));
+  await mkdir(path.join(dir, 'ws', 'repo-pr-7'), { recursive: true }); await mkdir(path.join(dir, 'ws', '..x')); await mkdir(path.join(dir, 'out'));
   const ledger = openLedger(path.join(dir, 'ledger.db'));
   const chat = createChat({ ledger, workspace: path.join(dir, 'ws'), adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'),
     instance: 'cf-' + process.pid, lifecycle: createLifecycle() });
   t.after(() => chat.shutdown());
   assert.equal(await chat.macroLink.chatFolder(path.join(dir, 'ws', 'repo-pr-7')), 'repo-pr-7');
+  // The workspace itself (a checkout directly in it puts its worktree beside it there), and a name that only starts with '..'.
+  assert.equal(await chat.macroLink.chatFolder(path.join(dir, 'ws')), '');
+  assert.equal(await chat.macroLink.chatFolder(path.join(dir, 'ws', '..x')), '..x');
   await assert.rejects(chat.macroLink.chatFolder(path.join(dir, 'out')), /unsafe-path/);
 });

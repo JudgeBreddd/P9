@@ -336,7 +336,7 @@ test('Work on PR in the PR view makes the folder, starts a chat there in the sam
       } };
       if (action === 'gitAct' && body.act?.action === 'work-pr') return ++tries === 1 ? { status: 409, body: { error: 'folder-refused' } }
         : tries === 2 ? { status: 409, body: { error: 'step-failed', step: 'fetch', output: "fatal: couldn't find remote ref refs/heads/fix" } }
-        : { status: 200, body: { folder: '/w-pr-13', branch: 'fix', reused: false } };
+        : { status: 200, body: { folder: '/w-pr-13', branch: 'fix', reused: false, notPrHead: true } };
       if (action === 'create') return { status: 201, body: { conversation: '00000000-0000-4000-8000-0000000000d1' } };
       return new Promise(() => {});
     } };
@@ -361,8 +361,15 @@ test('Work on PR in the PR view makes the folder, starts a chat there in the sam
   await work.click();
   await said.filter({ hasText: "Fetching the upstream failed: fatal: couldn't find remote ref refs/heads/fix" }).waitFor();
   assert.ok(!(await page.evaluate(() => window.calls)).some(([a]) => a === 'create'));
-  // Made: a chat in that folder, in this chat's project; the view closes and the new chat opens.
+  // Made: a chat in that folder, in this chat's project, and the new chat opens. Its branch was kept off the PR's head,
+  // so the view stays to say so (in the info colour, not the refusal's red), then closes.
   await work.click();
+  const note = dialog.locator('[data-slot="pr-work-note"]');
+  await note.filter({ hasText: 'The chat started in /w-pr-13. Its branch fix was kept as it was: it is not at the pull request’s head.' }).waitFor();
+  assert.equal(await said.count(), 0, 'the earlier refusal is cleared');
+  assert.notEqual(await note.evaluate((e) => getComputedStyle(e).color), red[0], 'the note is not the refusal\'s red');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT pr-work-off-head-dark ' + (await dialog.screenshot()).toString('base64'));
+  await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   const calls = await page.evaluate(() => window.calls);
   assert.deepEqual(calls.filter(([a]) => a === 'gitAct').map(([, { op, ...b }]) => b), Array(3).fill({ id: LIST[0].id, act: { action: 'work-pr', number: 13 } }));
