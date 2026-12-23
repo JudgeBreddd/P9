@@ -698,6 +698,8 @@ type Store = ReturnType<typeof createSeededFakeStore>
 type Drafts = [Record<string, Draft>, React.Dispatch<React.SetStateAction<Record<string, Draft>>>]
 export default function NextApp({ pane }: { pane?: { store: Store; clear: boolean; drafts: Drafts } } = {}) {
   const [store, setStore] = React.useState<Store>(() => pane?.store ?? makeStore())
+  const storeRef = React.useRef(store)
+  storeRef.current = store
   const [isPhone] = React.useState(onPhone)
   // The window's first draw is on screen and its buttons answer: test/next-bundle.test.mjs counts the JS parsed before it.
   React.useEffect(() => { if (!pane) performance.mark("p9-next-usable") }, [])
@@ -848,7 +850,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // until it is docked (Dev docks it only). A browser has no terminal, so its footer Terminal stays the page that says so.
   const termHere = !isPhone && !pane && !!(window as { p9?: { terminalOpen?: unknown } }).p9?.terminalOpen
   const [term, setTerm] = React.useState<Record<string, boolean>>({}), [termDocked, setTermDocked] = React.useState<Record<string, boolean>>({})
-  const toggleTerm = () => { const f = termFocus(store.getState().focus); setTerm((t) => ({ ...t, [f]: !t[f] })) }
+  const toggleTerm = () => { const f = termFocus(storeRef.current.getState().focus); setTerm((t) => ({ ...t, [f]: !t[f] })) }
   const usageNames = React.useMemo(() => ({ claude: "Claude", codex: "Codex", ...Object.fromEntries((snap.agents as ModelAgent[]).map((a) => [a.id, a.name])) }), [snap.agents])
   // A project's page (its id), opened from the chat's breadcrumb; it stands where the chat's messages are.
   const [projectPage, setProjectPage] = React.useState<string | null>(null)
@@ -930,11 +932,11 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       // Ctrl or Alt 1-3 switch focus from anywhere (Alt for a browser, where Chrome keeps Ctrl 1-8 for its tabs), each while
       // its mode is on. Ctrl Tab goes back to the chat shown before this one, in Chat. Ctrl =, - and 0 zoom: the window has
       // no menu, so nothing else answers them, and a browser keeps its own.
-      ...([["chat", "Chat Focus"], ["dev", "Dev Focus"], ["bento", "Bento"]] as const).map(([f, label], i) => [label, () => { setPage(null); store.setFocus(f) },
+      ...([["chat", "Chat Focus"], ["dev", "Dev Focus"], ["bento", "Bento"]] as const).map(([f, label], i) => [label, () => { setPage(null); storeRef.current.setFocus(f) },
         { hint: `Ctrl ${i + 1}`, key: (e: KeyboardEvent) => e.code === `Digit${i + 1}` && e.ctrlKey !== e.altKey && !e.shiftKey, when: () => focusHere(settings.get(), f) && !(isPhone && f === "dev") }] as const),
-      ["Previous chat", () => { const id = chatsSeen.current[1]; store.selectChat(id); setPage(null); setProjectPage(null) },
+      ["Previous chat", () => { const id = chatsSeen.current[1]; storeRef.current.selectChat(id); setPage(null); setProjectPage(null) },
         { hint: "Ctrl Tab", key: (e: KeyboardEvent) => e.ctrlKey && e.key === "Tab",
-          when: (e?: KeyboardEvent) => store.getState().focus === "chat" && store.getState().chats.some((c: ChatThread) => c.id === chatsSeen.current[1] && !c.archived) && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"]') }],
+          when: (e?: KeyboardEvent) => storeRef.current.getState().focus === "chat" && storeRef.current.getState().chats.some((c: ChatThread) => c.id === chatsSeen.current[1] && !c.archived) && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"]') }],
       ...([["Zoom in", "Equal", 0.1, "="], ["Zoom out", "Minus", -0.1, "-"], ["Reset zoom", "Digit0", 0, "0"]] as const).map(([label, code, step, k]) => [label, () => zoomTo(step ? zoomNow() + step : 1),
         { hint: `Ctrl ${k}`, key: (e: KeyboardEvent) => e.code === code && e.ctrlKey && !e.altKey, when: () => !!(window as any).p9?.setSettings && !!settings.get() }] as const),
       ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []),
@@ -952,7 +954,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         if (!matchMedia("(min-width: 48rem)").matches) setPage("files"); else { setShowFiles(true); setCardsPref(true) }
         setFindFiles(true)
       }],
-      ["Toggle chat split", () => splitRef.current(), { when: () => store.getState().focus === "chat" && matchMedia("(min-width: 48rem)").matches }])
+      ["Toggle chat split", () => splitRef.current(), { when: () => storeRef.current.getState().focus === "chat" && matchMedia("(min-width: 48rem)").matches }])
     return c
   }, [])
   React.useEffect(() => {
@@ -968,16 +970,16 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   coverRef.current = !!page || !!projectPage
   const macroKeys = ((snap.macros ?? []) as { id: string; title: string; key?: string }[]).filter((m) => m.key).map((m) => m.id + "=" + m.key).join("\n")
   React.useEffect(() => {
-    const keyed = ((store.getState().macros ?? []) as { id: string; title: string; key?: string }[]).filter((m) => m.key)
-    cmds.set("macros", keyed.map((m) => [m.title, () => (store as unknown as { toggleMacro: (id: string, w: string, how: string) => void }).toggleMacro(m.id, "run", "key"), {
+    const keyed = ((storeRef.current.getState().macros ?? []) as { id: string; title: string; key?: string }[]).filter((m) => m.key)
+    cmds.set("macros", keyed.map((m) => [m.title, () => (storeRef.current as unknown as { toggleMacro: (id: string, w: string, how: string) => void }).toggleMacro(m.id, "run", "key"), {
       palette: false, key: (e: KeyboardEvent) => canonKey(e) === canonKey(m.key), when: (e?: KeyboardEvent) => {
         // As the old chatAt: pressed in the open chat (its pane, or nothing focused), never in a dialog, another box, an archived
         // chat or with a page (Usage, a project's) over the chat.
-        const st = store.getState(), c = st.chats.find((x: ChatThread) => x.id === st.activeChatId) as (ChatThread & { archived?: boolean }) | undefined
+        const st = storeRef.current.getState(), c = st.chats.find((x: ChatThread) => x.id === st.activeChatId) as (ChatThread & { archived?: boolean }) | undefined
         const at = e?.target as Element | null
         return st.focus === "chat" && !!c && !c.archived && !coverRef.current && !document.querySelector(MODAL) && (!at || at === document.body || !!at.closest?.('[data-slot="chat-main"]') && !at.closest('[data-slot="split-pane"]'))
       } }]))
-  }, [macroKeys, cmds]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [macroKeys, cmds, store]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Right-side floating overlay panels: Macros anchored in top slot; Workspace, Files, Artifacts, Tasks stack below it.
   const [showFiles, setShowFiles] = React.useState(false)

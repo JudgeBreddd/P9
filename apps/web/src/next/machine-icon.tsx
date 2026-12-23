@@ -10,9 +10,14 @@ export const MACHINE_ICON_MAP = {
   laptop: LaptopIcon,
 } as const
 
+export function resolveMachineIcon(icon?: string, kind?: string): keyof typeof MACHINE_ICON_MAP {
+  const candidate = icon || (kind && Object.hasOwn(MACHINE_KIND_ICON, kind) ? MACHINE_KIND_ICON[kind as keyof typeof MACHINE_KIND_ICON] : "server")
+  return Object.hasOwn(MACHINE_ICON_MAP, candidate) ? (candidate as keyof typeof MACHINE_ICON_MAP) : "server"
+}
+
 export function MachineIcon({ icon, kind, label, className }: { icon?: string; kind?: string; label?: string; className?: string }) {
-  const key = icon || (kind && Object.hasOwn(MACHINE_KIND_ICON, kind) ? MACHINE_KIND_ICON[kind as keyof typeof MACHINE_KIND_ICON] : "server")
-  const Icon = MACHINE_ICON_MAP[key as keyof typeof MACHINE_ICON_MAP] ?? MACHINE_ICON_MAP.server
+  const key = resolveMachineIcon(icon, kind)
+  const Icon = MACHINE_ICON_MAP[key]
   return (
     <span data-slot="machine-icon" data-icon={key} title={label} aria-label={label} role={label ? "img" : undefined} className="inline-flex shrink-0 items-center">
       <Icon aria-hidden="true" className={cn("shrink-0 text-muted-foreground", className)} />

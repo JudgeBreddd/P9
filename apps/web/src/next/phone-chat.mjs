@@ -27,10 +27,11 @@ export function toLogin() {
 }
 
 // One request from a phone's /next to this origin (or a peer machine's baseUrl): a write carries the CSRF token and an
-// operation ID (op, else a new one), a 401 signs in again on the primary origin. Answers { status, body }; no answer at all is 503.
+// operation ID (op, else a new one), a 401 signs in again on the primary origin. Cross-origin writes never fall back to
+// the primary origin's CSRF token and require a peer-scoped csrf getter. Answers { status, body }; no answer at all is 503.
 /** @param {string} method @param {string} path @param {unknown} [body] @param {{ fetch?: typeof globalThis.fetch, csrf?: typeof csrfToken, toLogin?: typeof toLogin, op?: string, baseUrl?: string }} [o] */
-export async function phoneRequest(method, path, body, { fetch = globalThis.fetch, csrf = csrfToken, toLogin: leave = toLogin, op, baseUrl = '' } = {}) {
-  const write = method !== 'GET', token = write ? csrf() : '';
+export async function phoneRequest(method, path, body, { fetch = globalThis.fetch, csrf, toLogin: leave = toLogin, op, baseUrl = '' } = {}) {
+  const write = method !== 'GET', token = write ? (csrf ? csrf() : baseUrl ? '' : csrfToken()) : '';
   // A reopened phone with no token left signs in again for a fresh one, as the phone page does.
   if (write && !token) { if (!baseUrl) leave(); return { status: 401, body: { error: 'login-required' } }; }
   let response, answer;

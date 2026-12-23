@@ -1,8 +1,8 @@
 // Combines one createLiveStore per connected machine into the single store shape NextApp consumes.
-// Keeps single-machine behavior untouched until 2+ machines are present, and routes per-chat/Ask calls to their owner.
+// Keeps single-machine behavior untouched until 2+ machines are present, and routes per-chat/project/Ask calls to their owner.
 import { createLiveStore } from './live-store.mjs';
 import { createFakeStore } from './fake-store.mjs';
-import { createMachineCatalog, setActiveCatalog } from './machines.mjs';
+import { createMachineCatalog, setActiveCatalog, clearActiveCatalog } from './machines.mjs';
 
 export function attachMultiMachine(primaryStore, primaryChat, transportFor) {
   const catalog = createMachineCatalog({ primaryChat, transportFor }).start();
@@ -12,12 +12,15 @@ export function attachMultiMachine(primaryStore, primaryChat, transportFor) {
 
 const STORE_HOOKS = ['onPutBack', 'onReplaced', 'onAskInputs', 'onOpenPreview', 'onPickRemote'];
 
+const makeHookMap = () => new Map(STORE_HOOKS.map((k) => [k, new Map()]));
+
 export function createMultiStore(primaryStore, catalog, { sendCap, preload, usage, pickFolder, createStore = createLiveStore } = {}) {
   const listeners = new Set();
   const secondaries = new Map(); // machineId -> { store, unsub, hookUnsubs }
   const hookFns = Object.fromEntries(STORE_HOOKS.map((k) => [k, new Set()]));
-  const primaryHookUnsubs = new Map(); // `${name}:${fn}` -> unsub
+  const primaryHookUnsubs = makeHookMap(); // hookName -> Map<fn, unsub>
   const chatOwner = new Map(); // chatId -> machineId
+  const projectOwner = new Map(); // projectId -> machineId
   const askOwner = new Map(); // askId -> machineId
   let activeOwner = catalog.primary().id;
   let stopped = false;
@@ -41,6 +44,15 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     return out;
   };
 
+  const ownerStore = () => storeFor(activeOwner) ?? primaryStore;
+
+  const clearEntryHooks = (hookUnsubs) => {
+    for (const byFn of hookUnsubs.values()) {
+      for (const off of byFn.values()) off();
+      byFn.clear();
+    }
+  };
+
   // Start a live store for each newly connected peer machine; stop stores for removed or outdated peers.
   const syncMachines = () => {
     const machines = catalog.list();
@@ -54,11 +66,11 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
           if (transport) {
             const st = createStore(createFakeStore(), transport, sendCap, preload, usage, pickFolder).start();
             const unsub = st.subscribe(() => emit());
-            const hookUnsubs = new Map();
+            const hookUnsubs = makeHookMap();
             for (const name of STORE_HOOKS) {
               for (const fn of hookFns[name]) {
                 const off = st[name]?.(fn);
-                if (off) hookUnsubs.set(name + ':' + fn, off);
+                if (off) hookUnsubs.get(name).set(fn, off);
               }
             }
             secondaries.set(m.id, { store: st, unsub, hookUnsubs });
@@ -69,7 +81,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     for (const [id, entry] of secondaries) {
       if (!activeIds.has(id)) {
         entry.unsub();
-        for (const off of entry.hookUnsubs.values()) off();
+        clearEntryHooks(entry.hookUnsubs);
         entry.store.stop?.();
         secondaries.delete(id);
         if (activeOwner === id) activeOwner = primaryId();
@@ -77,8 +89,6 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     }
     emit();
   };
-
-  const ownerStore = () => storeFor(activeOwner) ?? primaryStore;
 
   const unsubPrimary = primaryStore.subscribe(() => emit());
   const unsubCatalog = catalog.subscribe(() => {
@@ -93,7 +103,10 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     if (!secondaries.size) {
       const base = primaryStore.getState(cardToo);
       chatOwner.clear();
+      projectOwner.clear();
       for (const c of base.chats ?? []) chatOwner.set(c.id, pId);
+      for (const p of base.projects ?? []) projectOwner.set(p.id, pId);
+      for (const p of base.archivedProjects ?? []) projectOwner.set(p.id, pId);
       askOwner.clear();
       for (const a of primaryStore.allOpenAsks?.() ?? base.openAsks ?? []) askOwner.set(a.id, pId);
       return { ...base, machines };
@@ -101,10 +114,12 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
 
     const activeSt = ownerStore();
     const activeState = activeSt.getState(cardToo);
+    const primaryState = activeSt === primaryStore ? activeState : primaryStore.getState(false);
     const activeM = catalog.get(activeOwner) ?? catalog.primary();
     const multi = machines.length >= 2;
 
     chatOwner.clear();
+    projectOwner.clear();
     askOwner.clear();
 
     const mergedChats = [];
@@ -115,7 +130,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
 
     for (const [mId, st] of allStores()) {
       const m = catalog.get(mId);
-      const s = st === activeSt ? activeState : st.getState(false);
+      const s = st === activeSt ? activeState : st === primaryStore ? primaryState : st.getState(false);
       for (const c of s.chats ?? []) {
         chatOwner.set(c.id, mId);
         mergedChats.push({
@@ -127,6 +142,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         });
       }
       for (const p of s.projects ?? []) {
+        projectOwner.set(p.id, mId);
         const key = `${mId}:${p.id}`;
         if (!seenProjects.has(key)) {
           seenProjects.add(key);
@@ -134,6 +150,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         }
       }
       for (const p of s.archivedProjects ?? []) {
+        projectOwner.set(p.id, mId);
         const key = `${mId}:${p.id}`;
         if (!seenArchived.has(key)) {
           seenArchived.add(key);
@@ -166,6 +183,8 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
 
     return {
       ...activeState,
+      focus: primaryState.focus,
+      selectedProjectId: primaryState.selectedProjectId,
       chats: mergedChats,
       openAsks: mergedAsks,
       projects: mergedProjects,
@@ -174,12 +193,30 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     };
   }
 
-  const resolveChatStore = (chatId) => {
+  const findChatOwner = (chatId) => {
     const owner = chatOwner.get(chatId);
-    if (owner) return storeFor(owner) ?? primaryStore;
+    if (owner && storeFor(owner)) return owner;
     for (const [mId, st] of allStores()) {
       if (st.getState(false).chats?.some((c) => c.id === chatId)) {
         chatOwner.set(chatId, mId);
+        return mId;
+      }
+    }
+    return null;
+  };
+
+  const resolveChatStore = (chatId) => {
+    const owner = findChatOwner(chatId);
+    return owner ? (storeFor(owner) ?? primaryStore) : ownerStore();
+  };
+
+  const resolveProjectStore = (projectId) => {
+    const owner = projectOwner.get(projectId);
+    if (owner && storeFor(owner)) return storeFor(owner);
+    for (const [mId, st] of allStores()) {
+      const s = st.getState(false);
+      if (s.projects?.some((p) => p.id === projectId) || s.archivedProjects?.some((p) => p.id === projectId)) {
+        projectOwner.set(projectId, mId);
         return st;
       }
     }
@@ -188,7 +225,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
 
   const resolveAskStore = (askId) => {
     const owner = askOwner.get(askId);
-    if (owner) return storeFor(owner) ?? primaryStore;
+    if (owner && storeFor(owner)) return storeFor(owner);
     for (const [mId, st] of allStores()) {
       if ((st.allOpenAsks?.() ?? []).some((a) => a.id === askId)) {
         askOwner.set(askId, mId);
@@ -201,23 +238,20 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
   const registerHook = (name) => (fn) => {
     hookFns[name].add(fn);
     const pOff = primaryStore[name]?.(fn);
-    const sOffs = [];
+    if (pOff) primaryHookUnsubs.get(name).set(fn, pOff);
     for (const entry of secondaries.values()) {
       const off = entry.store[name]?.(fn);
-      if (off) {
-        const key = name + ':' + fn;
-        entry.hookUnsubs.set(key, off);
-        sOffs.push([entry, key, off]);
-      }
+      if (off) entry.hookUnsubs.get(name).set(fn, off);
     }
-    if (pOff) primaryHookUnsubs.set(fn, pOff);
     return () => {
       hookFns[name].delete(fn);
-      pOff?.();
-      primaryHookUnsubs.delete(fn);
-      for (const [entry, key, off] of sOffs) {
-        off();
-        entry.hookUnsubs.delete(key);
+      const pMap = primaryHookUnsubs.get(name);
+      pMap.get(fn)?.();
+      pMap.delete(fn);
+      for (const entry of secondaries.values()) {
+        const sMap = entry.hookUnsubs.get(name);
+        sMap.get(fn)?.();
+        sMap.delete(fn);
       }
     };
   };
@@ -230,17 +264,18 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       listeners.add(fn);
       return () => { listeners.delete(fn); };
     },
+    setFocus(focus) {
+      const res = primaryStore.setFocus?.(focus);
+      emit();
+      return res;
+    },
+    setSelectedProject(projectId) {
+      const res = primaryStore.setSelectedProject?.(projectId);
+      emit();
+      return res;
+    },
     selectChat(chatId) {
-      let owner = chatOwner.get(chatId);
-      if (!owner) {
-        for (const [mId, st] of allStores()) {
-          if (st.getState(false).chats?.some((c) => c.id === chatId)) {
-            owner = mId;
-            chatOwner.set(chatId, mId);
-            break;
-          }
-        }
-      }
+      const owner = findChatOwner(chatId);
       if (!owner) return false;
       const st = storeFor(owner);
       if (!st) return false;
@@ -249,23 +284,37 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       emit();
       return ok;
     },
+    async reveal(chatId, cursor) {
+      const owner = findChatOwner(chatId);
+      if (!owner) return false;
+      const st = storeFor(owner);
+      if (!st) return false;
+      activeOwner = owner;
+      emit();
+      return st.reveal(chatId, cursor);
+    },
     answerAsk(askId, text, via) {
       return resolveAskStore(askId).answerAsk(askId, text, via);
     },
     async searchChats(q, o) {
+      if (!secondaries.size) return primaryStore.searchChats?.(q, o);
       const results = await Promise.all(allStores().map(async ([mId, st]) => {
         const r = await st.searchChats?.(q, o).catch(() => null);
         return { mId, r };
       }));
       const hits = [];
-      let ok = false;
+      let ok = false, more = false, partial = false;
       for (const { mId, r } of results) {
-        if (r?.status === 200 && Array.isArray(r.body?.matches)) {
+        if (r?.status === 200 && Array.isArray(r.body?.hits)) {
           ok = true;
-          for (const h of r.body.matches) hits.push({ ...h, machineId: mId });
+          if (r.body.more) more = true;
+          if (r.body.partial) partial = true;
+          for (const h of r.body.hits) hits.push({ ...h, machineId: mId });
         }
       }
-      return ok ? { status: 200, body: { matches: hits } } : (results[0]?.r ?? { status: 503, body: { error: 'daemon-unavailable' } });
+      return ok
+        ? { status: 200, body: { hits, ...(more && { more }), ...(partial && { partial }) } }
+        : (results[0]?.r ?? { status: 503, body: { error: 'daemon-unavailable' } });
     },
     async reload() {
       await Promise.all(allStores().map(([, st]) => st.reload?.().catch(() => null)));
@@ -279,14 +328,14 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       unsubCatalog();
       for (const [, entry] of secondaries) {
         entry.unsub();
-        for (const off of entry.hookUnsubs.values()) off();
+        clearEntryHooks(entry.hookUnsubs);
         entry.store.stop?.();
       }
-      for (const off of primaryHookUnsubs.values()) off();
-      primaryHookUnsubs.clear();
+      clearEntryHooks(primaryHookUnsubs);
       secondaries.clear();
       primaryStore.stop?.();
       catalog.stop?.();
+      clearActiveCatalog(catalog);
     },
   };
 
@@ -297,7 +346,10 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       const val = st[prop];
       if (typeof val !== 'function') return val;
       return (...args) => {
-        const targetStore = typeof args[0] === 'string' && chatOwner.has(args[0]) ? resolveChatStore(args[0]) : ownerStore();
+        const id = typeof args[0] === 'string' ? args[0] : null;
+        const targetStore = id && chatOwner.has(id) ? resolveChatStore(id)
+          : id && projectOwner.has(id) ? resolveProjectStore(id)
+          : ownerStore();
         return targetStore[prop](...args);
       };
     },

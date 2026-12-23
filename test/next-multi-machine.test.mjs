@@ -8,8 +8,9 @@ import { openDist } from './next-live-shared.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { createLiveStore } from '../apps/web/src/next/live-store.mjs';
 import { createFakeStore } from '../apps/web/src/next/fake-store.mjs';
-import { createMachineCatalog, MACHINES_STORAGE_KEY, normalizeAddress } from '../apps/web/src/next/machines.mjs';
+import { createMachineCatalog, MACHINES_STORAGE_KEY, normalizeAddress, setActiveCatalog, subscribeCatalog } from '../apps/web/src/next/machines.mjs';
 import { createMultiStore } from '../apps/web/src/next/multi-store.mjs';
+import { phoneRequest } from '../apps/web/src/next/phone-chat.mjs';
 import { start as startAgentDaemon, agent as startAgent, call as daemonCall } from './delegate-helpers.mjs';
 
 const memStorage = () => {
@@ -74,6 +75,26 @@ test('two real daemons: machine list persistence, version gate, hold switch, mer
   assert.equal(normalizeAddress('http://evil.example'), null);
   assert.equal(normalizeAddress('https://user:pass@alpha.tailnet.ts.net'), null);
 
+  // Cross-origin phoneRequest never falls back to the primary origin's CSRF token.
+  let fetchCalled = false;
+  const crossRefused = await phoneRequest('POST', '/machine', { hold: true }, {
+    baseUrl: 'https://peer.tailnet.ts.net',
+    fetch: async () => { fetchCalled = true; return new Response('{}', { status: 200 }); },
+  });
+  assert.equal(crossRefused.status, 401);
+  assert.equal(crossRefused.body.error, 'login-required');
+  assert.equal(fetchCalled, false, 'cross-origin write without a peer csrf getter never fires fetch');
+
+  // With an explicit peer-scoped csrf getter, cross-origin writes send only that peer's token.
+  let seenCsrf = null;
+  const crossOk = await phoneRequest('POST', '/machine', { hold: true }, {
+    baseUrl: 'https://peer.tailnet.ts.net',
+    csrf: () => 'peer-csrf-token',
+    fetch: async (_url, init) => { seenCsrf = init.headers['x-p9-csrf']; return new Response('{"hold":true}', { status: 200 }); },
+  });
+  assert.equal(crossOk.status, 200);
+  assert.equal(seenCsrf, 'peer-csrf-token');
+
   const dA = await startAgentDaemon(t);
   const dB = await startAgentDaemon(t);
   const tA = socketTransport(dA);
@@ -128,7 +149,12 @@ test('two real daemons: machine list persistence, version gate, hold switch, mer
 
     // Wire multi-store over both real daemons.
     const primary = createLiveStore(createFakeStore(), tA, 5000).start();
+    setActiveCatalog(catalog);
     multi = createMultiStore(primary, catalog, { sendCap: 5000 });
+
+    // Hooks registered before a peer connects must still unsubscribe cleanly once that peer connects.
+    const putBacks = [];
+    const offPutBack = multi.onPutBack((id, text) => putBacks.push([id, text]));
 
     const merged = await until(multi, (s) =>
       s.chats.some((c) => c.id === a1.conversation && c.machineName === 'Alpha Server')
@@ -140,6 +166,40 @@ test('two real daemons: machine list persistence, version gate, hold switch, mer
     const rowB = merged.chats.find((c) => c.id === b1.conversation);
     assert.equal(rowA.machineIcon, 'server');
     assert.equal(rowB.machineIcon, 'monitor');
+
+    // Window-level focus and selectedProjectId stay anchored on primaryStore across machine switches.
+    multi.selectChat(a1.conversation);
+    multi.setSelectedProject('proj-filter');
+    multi.setFocus('dev');
+    multi.selectChat(b1.conversation);
+    assert.equal(multi.getState().activeChatId, b1.conversation);
+    assert.equal(multi.getState().selectedProjectId, 'proj-filter');
+    assert.equal(multi.getState().focus, 'dev');
+    multi.setFocus('chat');
+    multi.setSelectedProject('all');
+
+    // Searching merges body.hits across daemons and reveal() switches activeOwner.
+    multi.selectChat(a1.conversation);
+    const searchRes = await multi.searchChats('mcp');
+    assert.equal(searchRes.status, 200);
+    assert.ok(Array.isArray(searchRes.body.hits) && searchRes.body.hits.length >= 2, 'searchChats returns merged body.hits');
+    const revealed = await multi.reveal(b1.conversation, 1);
+    assert.equal(revealed, true);
+    assert.equal(multi.getState().activeChatId, b1.conversation);
+
+    // Project operations on a peer machine's project route to that machine even while another machine's chat is active.
+    const projB = await tB('createProject', { name: 'Rig Project', work: { kind: 'p9', folder: null } });
+    assert.equal(projB.status, 201, JSON.stringify(projB.body));
+    const projBId = projB.body.project.id;
+    await multi.reload();
+    await until(multi, (s) => s.projects.some((p) => p.id === projBId));
+    multi.selectChat(a1.conversation);
+    const readB = await multi.readProject(projBId);
+    assert.equal(readB.status, 200, JSON.stringify(readB.body));
+    assert.equal(readB.body.project.name, 'Rig Project');
+
+    // Unsubscribing hook removes it from all connected peers cleanly.
+    offPutBack();
 
     // Answering Machine B's Ask routes to Machine B's real daemon.
     assert.equal(multi.answerAsk(askB.askId, 'Export', 'list'), true);
@@ -165,6 +225,14 @@ test('two real daemons: machine list persistence, version gate, hold switch, mer
     // Removing Machine B stops its store and drops its chats from the sidebar.
     assert.equal(catalog.removeMachine(machineB.id), true);
     await until(multi, (s) => !s.chats.some((c) => c.id === b1.conversation));
+
+    // Stopping multi-store clears activeCatalog.
+    let currentCat = catalog;
+    const unsubActive = subscribeCatalog((c) => { currentCat = c; });
+    multi.stop();
+    multi = null;
+    assert.equal(currentCat, null, 'stop() clears activeCatalog');
+    unsubActive();
   } finally {
     tA.close();
     tB.close();
@@ -224,11 +292,11 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Server monitoring' }).waitFor({ timeout: 20000 });
   assert.equal(await page.locator('[data-slot="thread-machine"]').count(), 0, 'single machine draws no machine icons');
 
-  // 2. Multi-machine load: save Work Laptop and Old Box in client storage and reload.
+  // 2. Multi-machine load: save Work Laptop and Old Box (plus a constructor icon slug to test prototype fallback) in client storage and reload.
   await page.evaluate((key) => {
     localStorage.setItem(key, JSON.stringify([
       { id: 'laptop', address: 'https://laptop.tailnet.ts.net', name: 'Work Laptop', kind: 'laptop', icon: 'laptop' },
-      { id: 'old', address: 'https://old.tailnet.ts.net', name: 'Old Box', kind: 'desktop', icon: 'monitor' },
+      { id: 'old', address: 'https://old.tailnet.ts.net', name: 'Old Box', kind: 'desktop', icon: 'constructor' },
     ]));
   }, MACHINES_STORAGE_KEY);
   await page.reload();
@@ -273,6 +341,21 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await machinesSection.getByText('Home Server').waitFor();
   await machinesSection.getByText('Work Laptop').waitFor();
   await machinesSection.getByText('too old: update first, then connect').waitFor();
+  // An inherited Object.prototype icon slug ("constructor") falls back to the default server icon cleanly.
+  assert.equal(await machinesSection.locator('[data-machine="old"] [data-slot="machine-icon"]').getAttribute('data-icon'), 'server');
+
+  // Close Settings and verify Ctrl+Tab switches between Machine A and Machine B chats.
+  await page.keyboard.press('Escape');
+  await rowLaptop.click();
+  await page.locator('[data-slot="thread-title"]', { hasText: 'Laptop UI polish' }).first().waitFor();
+  await rowServer.click();
+  await page.keyboard.press('Control+Tab');
+  await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-thread-card"][data-active="true"]')?.textContent?.includes('Laptop UI polish'));
+
+  // Reopen Settings > Remote Connect to toggle Hold and capture screenshots.
+  await page.locator('[data-slot="sidebar-footer-settings"]').click();
+  await page.getByRole('button', { name: 'Remote Connect' }).click();
+  await machinesSection.waitFor({ timeout: 10000 });
 
   await machinesSection.getByRole('checkbox', { name: 'Hold Work Laptop' }).click();
   await page.waitForFunction(() => document.querySelector('[aria-label="Hold Work Laptop"]')?.getAttribute('aria-checked') === 'true');

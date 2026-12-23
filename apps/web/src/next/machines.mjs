@@ -15,6 +15,10 @@ export function setActiveCatalog(cat) {
   for (const fn of catalogWatchers) fn(activeCatalog);
 }
 
+export function clearActiveCatalog(cat) {
+  if (activeCatalog === cat) setActiveCatalog(null);
+}
+
 export function subscribeCatalog(fn) {
   catalogWatchers.add(fn);
   fn(activeCatalog);
