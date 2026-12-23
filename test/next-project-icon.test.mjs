@@ -66,7 +66,8 @@ test('/next: a project\'s page picks its icon and colour, saves each at once, an
   }
   for (const dark of [false, true]) {
     await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
-    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT project-icon-row-title-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ clip: { x: 0, y: 0, width: 900, height: 300 } })).toString('base64'));
+    await page.waitForTimeout(500); // the theme's colour fade
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT project-icon-row-title-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ clip: { x: 0, y: 0, width: 900, height: 900 } })).toString('base64'));
   }
   assert.deepEqual(errors, []);
 });

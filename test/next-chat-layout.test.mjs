@@ -480,6 +480,7 @@ test('the sidebar footer fits at the narrowest sidebar, and the P9 mark is a rou
   const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot({ clip: { x: 0, y: 0, width: 520, height: 900 } })).toString('base64')); };
   for (const dark of [false, true]) {
     await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+    await page.waitForTimeout(500); // the theme's colour fade
     const fit = await footer.evaluate((f) => {
       const s = f.closest('[data-slot="next-sidebar-surface"]').getBoundingClientRect();
       return { width: Math.round(s.width), out: [...f.querySelectorAll('button')].map((b) => [b.getAttribute('aria-label'), b.getBoundingClientRect()])
