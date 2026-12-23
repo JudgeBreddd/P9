@@ -278,11 +278,12 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     const mine = below(family, caller).includes(target);
     return mine || (!own && me.project && me.project === it.project) ? { mine, family } : null;
   };
-  // For reading, asking and messaging only: also a chat the user linked to the caller's (links.mjs), in any project. Everything
+  // For reading, asking and messaging only: also a chat the user linked to the caller's (links.mjs), in any project, unless one
+  // started the other (a worker never reaches its lead by a link). Everything
   // else (stop, archive, answer, schedules, verdicts) keeps reach.
   const near = (caller, target) => {
     const found = reach(caller, target);
-    if (found || !ID.test(target ?? '') || !chat.links?.linked(caller, target) || chat.laneOf?.(target)) return found;
+    if (found || !ID.test(target ?? '') || !chat.links?.peer(caller, target) || chat.laneOf?.(target)) return found;
     const family = chat.family();
     return family.some((c) => c.id === target) ? { mine: false, family } : null;
   };
@@ -292,6 +293,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   const pairOf = (a, b) => (act) => act.kind === 'loop' && [act.from, act.to].includes(a) && [act.from, act.to].includes(b);
   function pairCount(from, to, text) {
     const at = chat.links.state(from, to);
+    if (!at) return { error: 'chat-not-found', detail: 'The user removed the link just now.' };
     if (at.stopped) return { error: 'stopped-by-user', detail: 'The user stopped you two from writing to each other. It opens again when the user next writes in either chat. Go on without it.' };
     if (at.n < LINK_ROUNDS) { chat.links.count(from, to, 1); return null; }
     if (!userAsks) return { error: 'waiting-for-user', detail: 'You two went back and forth ' + LINK_ROUNDS + ' times. It opens again when the user next writes in either chat.' };
@@ -324,6 +326,14 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   }
   // A link that goes takes its question with it; a message that waited on it was never sent, and its sender is told.
   chat.links?.gone((a, b) => { for (const act of userAsks?.lower(pairOf(a, b)) ?? []) if (act.text !== null && chat.info(act.from)) chat.note(act.from, 'Your last message to chat ' + act.to + ' was not sent: that chat and yours are no longer linked.', 'p9').catch(() => {}); });
+  // The user wrote in one of the two instead of answering: that is their word, so the question goes, and the sender sends again
+  // what still fits. In the chat they wrote in, that is said with their message; a stopped sender reads it when it next runs.
+  chat.links?.onWord((id, other) => { for (const act of userAsks?.lower(pairOf(id, other)) ?? []) {
+    const line = `The user wrote in ${act.from === id ? 'this chat' : 'chat ' + id}, so you and chat ${act.to} may go on. Your last ${act.text === null ? 'question' : 'message'} to it was not sent: send it again if it still fits what the user wants.`;
+    if (act.from === id) chat.links.aside(id, `[P9: ${line}]`);
+    else if (['stopped', 'stopping'].includes(chat.info(act.from)?.state)) chat.note(act.from, line, 'p9').catch(() => {});
+    else chat.prompt(act.from, { text: '[p9] ' + line, when: 'queue' }, undefined, 'p9').catch(() => {});
+  } });
   const lastLine = (reply) => reply.split('\n').map((line) => line.trim()).filter(Boolean).at(-1) ?? '';
   // The mode a message from caller may run target in: the target's own, brought down to the caller's tier.
   const modeFor = (caller, target, asked) => {
@@ -1389,13 +1399,15 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     // F8: a stopped worker gave up its place, so starting it again needs a free one, like open_chat. A worker that is
     // idle or waiting on an answer still holds its place and is never refused here.
     const place = target.parent && await stoppedNow(args.chat, target) ? take(target.parent) : null;
-    const no = peer && !continued && !place?.error ? pairCount(caller, args.chat, args.text) : null;
+    // A correction that takes its own waiting message's place is not one more.
+    const counts = peer && !continued && !place?.error && !(args.replaces !== undefined && chat.waits(args.chat, args.replaces, caller));
+    const no = counts ? pairCount(caller, args.chat, args.text) : null;
     if (no) { place?.release(); return no; }
     if (place?.error) { if (told) chat.rekey(args.chat, target.key ?? null); return place; }
     const sent = await chat.prompt(args.chat, { text: args.text, ...(told && { notice: told }), mode: picked.mode, ...re, ...(when && when !== 'auto' && { when }), ...(args.replaces !== undefined && { replaces: args.replaces }) }, undefined, caller).finally(() => place?.release());
     // A message not taken puts the old key back, so a retry re-keys and the notice still goes out with it.
     if (sent.status !== 202 && told) chat.rekey(args.chat, target.key ?? null);
-    if (sent.status !== 202 && peer && !continued) chat.links.count(caller, args.chat, -1);
+    if (sent.status !== 202 && counts) chat.links.count(caller, args.chat, -1);
     if (sent.status !== 202) return { error: 'chat-not-sendable', reason: sent.error, state: stateOf(chat.info(args.chat)), ...(sent.error === 'turn-running' && { detail: 'It cannot take a message now: a run it started itself, or a Stop ending its turn. Send it again once that ends.' }) };
     return { chat: args.chat, sent: sent.held ? (sent.when === 'pause' ? 'kept until its sprint resumes or its lead releases it' : 'waiting for ' + (sent.when === 'queue' ? 'the turn to end' : 'its next step')) : sent.steered ? 'into its running turn' : 'started a turn', ...(sent.held && { held: sent.held }), ...(args.replaces !== undefined && { replaced: sent.replaced ?? null }) };
   }
@@ -1634,7 +1646,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // pool; local, keyless, or untracked-key profiles return null (SECURITY.md § Provider profiles).
   const planOf = (c) => (chat.profileOf?.(c.id) ? chat.profileAccount?.(c.id) ?? null : CATALOG.find((a) => a.id === c.provider)?.usage.pool ?? null);
   function listChats(caller) {
-    const family = chat.family(), me = family.find((c) => c.id === caller), mine = below(family, caller), all = chat.list(), linked = new Set(all.find((c) => c.id === caller)?.links ?? []);
+    const family = chat.family(), me = family.find((c) => c.id === caller), mine = below(family, caller), all = chat.list(), linked = new Set((all.find((c) => c.id === caller)?.links ?? []).filter((id) => chat.links.peer(caller, id)));
     const rows = all.filter((c) => c.id !== caller && !c.archived && !chat.laneOf?.(c.id) && (mine.includes(c.id) || linked.has(c.id) || (me?.project && c.project === me.project)));
     // O267b: a worker the caller holds is given past the first 200 too, so its usage watch can release it. An archived one
     // is not: it starts no turn, so release waits until it is brought back (then it is listed held, and the watch sees it).

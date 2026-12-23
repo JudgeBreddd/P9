@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { once } from 'node:events';
 import { restart } from './helpers.mjs';
-import { start, call, pause, until, events, agent, rows } from './delegate-helpers.mjs';
+import { start, call, pause, until, events, agent, connect, rows } from './delegate-helpers.mjs';
 
 const say = (instance, id, text, more = {}) => call(instance, `/chat/${id}/prompt`, 'POST', { text, ...more });
 const linksOf = async (instance, id) => (await rows(instance)).find((c) => c.id === id)?.links ?? [];
@@ -201,4 +201,72 @@ test('links: the user\'s scheduled prompt is not a word from the user; a lead an
   const { hit } = await until(instance, (e) => e.conversation === kid && e.type === 'user' && e.data.text?.includes('change of plan'), at);
   assert.ok(hit.data.steered, 'its lead could no longer steer it');
   assert.equal((await a.tool('stop_chat', { chat: kid })).error, undefined);
+});
+
+test('links: the user writing instead of answering the loop question takes it back, and the sender may send again', { timeout: 240000 }, async (t) => {
+  const { instance, a, A, B, link } = await two(t);
+  await link();
+  const full = async () => { for (let i = 0; i < 6; i++) { assert.equal((await a.tool('send_chat', { chat: B, text: 'n ' + i })).error, undefined); await settled(instance, B); } assert.match((await a.tool('send_chat', { chat: B, text: 'held' })).sent, /^not yet/); assert.equal((await asks(instance)).length, 1); };
+  await full();
+  // In the other chat: the sender gets a turn that says so.
+  await say(instance, B, 'yes, keep going');
+  await until(instance, (e) => e.conversation === A && e.type === 'user' && e.data.text?.includes(`The user wrote in chat ${B}`) && e.data.text.includes('was not sent'));
+  assert.deepEqual(await asks(instance), []);
+  await settled(instance, A); await settled(instance, B);
+  // In the sender's own chat: told with the user's message, in the one turn.
+  await full();
+  const at = await now(instance);
+  await say(instance, A, 'carry on'); await settled(instance, A);
+  assert.deepEqual(await asks(instance), []);
+  const got = (await events(instance, A)).filter((e) => e.cursor > at);
+  assert.ok(JSON.stringify(got).includes('The user wrote in this chat, so you and chat ' + B), JSON.stringify(got));
+  assert.equal(got.filter((e) => e.type === 'user').length, 1);
+  assert.equal((await a.tool('send_chat', { chat: B, text: 'again' })).sent, 'started a turn');
+  assert.ok(!(await users(instance, B)).some((e) => e.data.text === 'held'));
+});
+
+test('links: a worker reaches its lead no more than before when the user links the two', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const lead = await agent(t, instance, { title: 'Lead' });
+  await settled(instance, lead.conversation);
+  const made = await lead.tool('open_chat', { text: 'mcp', title: 'Kid' }); assert.ok(made.chat, JSON.stringify(made));
+  const kid = await connect(t, instance, made.chat);
+  await settled(instance, kid.conversation);
+  const tries = async () => [(await kid.tool('read_chat', { chat: lead.conversation })).error, (await kid.tool('wait_chat', { chat: lead.conversation })).error, (await kid.tool('send_chat', { chat: lead.conversation, text: 'x', when: 'steer' })).error, (await kid.tool('list_chats')).chats.some((c) => c.id === lead.conversation)];
+  const before = await tries();
+  assert.deepEqual(before, ['chat-not-found', 'chat-not-found', 'chat-not-found', false]);
+  assert.equal((await say(instance, lead.conversation, 'use @it', { links: [kid.conversation] })).status, 202);
+  await settled(instance, lead.conversation);
+  assert.deepEqual(await linksOf(instance, lead.conversation), [kid.conversation]);
+  assert.deepEqual(await tries(), before);
+  assert.ok(!JSON.stringify(await events(instance, lead.conversation)).includes('the user linked this chat'), 'told of a right it does not have');
+});
+
+test('links: a refused message links nothing; a correction of a waiting message is not one more; a restart keeps the user first', { timeout: 240000 }, async (t) => {
+  let { instance, a, A, B, link } = await two(t);
+  let at = await now(instance);
+  await say(instance, A, 'late');
+  await until(instance, (e) => e.conversation === A && e.type === 'user' && e.data.text === 'late', at);
+  assert.equal((await say(instance, A, 'x', { links: [B], when: 'idle' })).status, 409);
+  assert.deepEqual(await linksOf(instance, A), []);
+  await settled(instance, A);
+  await link();
+  for (let i = 0; i < 5; i++) { await a.tool('send_chat', { chat: B, text: 'n ' + i }); await settled(instance, B); }
+  at = await now(instance);
+  await say(instance, B, 'slow');
+  await until(instance, (e) => e.conversation === B && e.data?.content?.text === 'working', at);
+  // The user's word above set the count to 0: six wait, the last corrected.
+  let last;
+  for (let i = 0; i < 6; i++) last = await a.tool('send_chat', { chat: B, text: 'wait ' + i });
+  const fixed = await a.tool('send_chat', { chat: B, text: 'corrected', replaces: last.held });
+  assert.equal(fixed.replaced, last.held, JSON.stringify(fixed));
+  await say(instance, B, 'mine first', { when: 'queue' });
+  instance.child.kill('SIGTERM');
+  await once(instance.child, 'exit');
+  instance = await restart(t, instance, 'state-2');
+  await until(instance, (e) => e.conversation === B && e.type === 'user' && e.data.text?.includes('corrected'));
+  const texts = (await users(instance, B)).filter((e) => e.cursor > at).map((e) => e.data.text);
+  assert.ok(texts.findIndex((x) => x.includes('mine first')) < texts.findIndex((x) => x.includes('wait 0')), JSON.stringify(texts));
+  assert.ok(!texts.some((x) => x.includes('wait 5')), 'the old wording went too');
 });

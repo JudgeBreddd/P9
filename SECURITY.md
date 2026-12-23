@@ -1174,12 +1174,16 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     unlinked chats is refused. A question is answered read-only, as above; the link stands in for "Open to questions".
   - **The loop guard.** P9 counts messages and questions between the two (notes start nothing and are not counted). After 6
     with no message of yours in either chat, the next is held and P9 asks you: Continue, or Stop here. Until you answer, and
-    after Stop here until you next write in either chat, nothing goes between them but notes. A scheduled prompt, a macro
+    after Stop here until you next write in either chat, nothing goes between them but notes. Dismissing the question, or None
+    of these, is Stop here. An answer in your own words goes to the sender, which then may send again; the held message is
+    dropped. Writing in either chat before you answer is your word too: the question goes, the held message is dropped, and
+    its sender is told it may send it again. A scheduled prompt, a macro
     and an answer your front chat gives are not your word for this. No agent can answer, withdraw or choose for that question.
   - **When it ends.** When you remove it, or either chat is archived or deleted; bringing a chat back does not bring
     its links back. A message still waiting on the loop guard is then dropped and its sender told; one already
     waiting in the other chat still runs, and a question waiting there does not.
-  - A chat and one it started, at any depth, can be linked, but keep the rules they have: the link adds nothing to them.
+  - A chat and one it started, at any depth, can be linked, but keep the rules they have: the link adds nothing to them,
+    so a worker outside its lead's project still cannot read or message it through one.
 - **Provider profiles.** A worker started by a chat on a provider profile runs on that profile
   (the parent's model, or another the profile lists), so it and every command it runs can read
   that profile's key, as its parent can (see Provider profiles above). A worker row set to a
