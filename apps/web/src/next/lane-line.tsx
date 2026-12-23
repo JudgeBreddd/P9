@@ -27,7 +27,7 @@ export function LaneLine({ events, dropped, phone, onToggle }: { events: Step[];
   )
 }
 
-type Place = { at?: Element; top: number; focus: HTMLElement | null }
+type Place = { at?: Element; top: number; focus: HTMLElement | null; follows?: boolean }
 
 /**
  * Holds the reader's place when the back lane's line moves or changes above what they read (a phone's browser may not
@@ -41,18 +41,24 @@ export class KeepPlace extends React.Component<{ line: unknown; next?: string; s
     if (!el || !rows) return null
     const line = rows.querySelector(':scope > [data-slot="lane-line"]')
     const focus = line?.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null
-    if (this.props.follows()) return { top: 0, focus }
-    // The first thing in view that stays itself: a row of the thread, or one inside the open line.
-    const view = el.getBoundingClientRect().top
-    const at = [...rows.children]
-      .flatMap((row) => (row === line ? [...row.querySelectorAll('[data-slot="step-list"] > div')] : [row]))
-      .find((row) => row.getBoundingClientRect().bottom > view)
+    if (this.props.follows()) return { top: 0, focus, follows: true }
+    // The first thing in view that stays itself: a row of the thread, or one inside the open line. An open line that
+    // shows more than what is above it in view is what is being read, so its own row is held, not the one above it.
+    const view = el.getBoundingClientRect()
+    const steps = [...(line?.querySelectorAll('[data-slot="step-list"] > div') ?? [])]
+    const box = line?.getBoundingClientRect()
+    const reading = !!box && steps.length > 0 && Math.min(box.bottom, view.bottom) - Math.max(box.top, view.top) > Math.max(0, box.top - view.top)
+    const at = (reading ? steps : [...rows.children].flatMap((row) => (row === line ? steps : [row])))
+      .find((row) => row.getBoundingClientRect().bottom > view.top)
     return { at, top: at?.getBoundingClientRect().top ?? 0, focus }
   }
   componentDidUpdate(_: unknown, __: unknown, place?: Place | null) {
     const el = this.props.scroller()
     if (!place || !el) return
     if (place.focus?.isConnected && document.activeElement !== place.focus) place.focus.focus({ preventScroll: true })
+    // A follower: the line moving above the view makes the browser's scroll anchoring lower the view, which is not the
+    // reader scrolling up. Recorded before the thread's follow looks.
+    if (place.follows) return this.props.kept(el)
     if (!place.at?.isConnected) return
     const moved = place.at.getBoundingClientRect().top - place.top
     if (Math.abs(moved) < 1) return

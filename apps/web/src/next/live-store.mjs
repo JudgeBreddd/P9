@@ -428,7 +428,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const workersRunning = () => new Set([...chats.values()].filter(c => c.parent && (busy(c) || c.tasks) && c.state !== 'stopped').map(c => c.parent));
   const rows = () => { const held = workersRunning(); return order().map(s => thread(s, held)); };
   const thread = (s, held) => ({
-    id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.at(-1)?.t ?? null, model: s.model ?? '', projectId: s.project,
+    id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.findLast(e => e.t !== 'lane')?.t ?? null, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
     updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, asks: openAsks(s.id).filter(a => a.state === 'open').length, state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, ...(s.front && { front: true }), worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).

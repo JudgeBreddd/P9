@@ -194,6 +194,29 @@ test('Capcom lanes: the back lane\'s turns are one line above the newest reply; 
     assert.ok(Math.abs(await top(read) - held) < 2, `a reply moved the text read (anchoring ${anchor}): ${held} to ${await top(read)}`);
   }
 
+  const lines = (word) => Array.from({ length: 60 }, (_, i) => `${word} line ${i}`).join('\n\n');
+  const last = (word) => page.locator('[data-msg] p').filter({ hasText: new RegExp(`^${word} line 59$`) }).last();
+  // Following at the end: the line moving above the view does not stop the follow.
+  await turn(instance, p.conversation, lines('older'));
+  await last('older').waitFor({ state: 'attached', timeout: 20000 });
+  const short = () => scroller.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await frames(page);
+  await turn(instance, p.conversation, lines('newer'));
+  await last('newer').waitFor({ state: 'attached', timeout: 20000 });
+  await frames(page);
+  assert.ok(await short() <= 2, `the follow stopped ${await short()} px short of the end`);
+
+  // Reading the open line, a little of the reply above it in view: a new reply does not take the events away.
+  const event = page.locator('[data-slot="lane-line"] [data-slot="step-list"] > div').first();
+  await scroller.evaluate((el) => { const l = el.querySelector('[data-slot="lane-line"]'); el.scrollTop += l.getBoundingClientRect().top - el.getBoundingClientRect().top - 40; });
+  await frames(page);
+  const at = await top(event);
+  await turn(instance, p.conversation, lines('newest'));
+  await last('newest').waitFor({ state: 'attached', timeout: 20000 });
+  await frames(page);
+  assert.ok(Math.abs(await top(event) - at) < 2, `the events read moved: ${at} to ${await top(event)}`);
+
   await page.getByRole('button', { name: 'Hide steps' }).click();
   await page.locator('[data-slot="lane-line"]').waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
@@ -222,7 +245,8 @@ test('Capcom lanes: on a phone the line\'s label is a full-size touch target and
   await page.reload();
   const line = laneLine(page, 'Back lane · 2 events');
   await line.waitFor({ timeout: 30000 });
-  assert.ok((await line.boundingBox()).height >= 44, 'a full-size touch target');
+  const { height } = await line.boundingBox();
+  assert.ok(height >= 44, 'a full-size touch target');
   await shot('lanes-phone-closed');
   await line.click();
   await page.getByText(/^W2 ended its turn/).waitFor();
@@ -232,8 +256,24 @@ test('Capcom lanes: on a phone the line\'s label is a full-size touch target and
   await shot('lanes-phone-opened-olympus');
   await line.click();
   await shot('lanes-phone-closed-olympus');
+
+  // Show earlier brings older events into the line, below the reader: what is in view stays put.
+  await turn(server, p.conversation, 'tool flood 40');
+  await worker(server, p, 'W3');
+  // Long enough to scroll: a chat that fits its view is at its end already.
+  await turn(server, p.conversation, Array.from({ length: 30 }, (_, i) => `last words ${i}`).join('\n\n'));
+  await page.reload();
+  await laneLine(page, 'Back lane · 1 event').click({ timeout: 30000 });
+  const done = page.locator('[data-msg] p').filter({ hasText: /tools done$/ }).first();
+  await page.locator('[data-slot="thread-scroll"]').evaluate((el) => { el.scrollTop = 0; });
+  await frames(page);
+  const held = await top(done);
+  await page.getByRole('button', { name: 'Show earlier' }).click();
+  await laneLine(page, 'Back lane · 3 events').waitFor({ state: 'attached', timeout: 20000 });
+  await frames(page);
+  assert.ok(Math.abs(await top(done) - held) < 2, `Show earlier moved the text read: ${held} to ${await top(done)}`);
   assert.deepEqual(errors, []);
-  console.log('PASS Capcom lane line on a phone: a ' + Math.round((await line.boundingBox()).height) + ' px target, events inside the width');
+  console.log('PASS Capcom lane line on a phone: a ' + Math.round(height) + ' px target, events inside the width');
 });
 
 test('Capcom lanes: Capcom stopped, its lane still sends workers their next step; no late second lane turn; a worker cannot ask_chat its Capcom; Capcom\'s delete takes its lane', { timeout: 180000 }, async (t) => {

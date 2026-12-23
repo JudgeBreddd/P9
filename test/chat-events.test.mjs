@@ -388,3 +388,11 @@ test('lane line: a back-lane turn that lands mid-turn cuts neither the reply nor
   }
   assert.deepEqual(drawnLane(s), ['steps 2', 'half numbered, whole', 'steps 1', 'lane', 'half unnumbered, whole', 'steps 1']);
 });
+
+test('lane line: a later reply of its own message is not glued onto the one before a back-lane turn', () => {
+  const s = chat();
+  reply(s, 'one', 'm1');
+  applyEvent(s, turn(1));
+  reply(s, 'two', 'm2');
+  assert.deepEqual(drawnLane(s), ['one', 'lane', 'two']);
+});

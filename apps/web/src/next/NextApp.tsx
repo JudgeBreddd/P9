@@ -1833,8 +1833,13 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     readTopRef.current = restTop(el)
     if (isPhone) setFarUp(gap(el) > 400)
   })
+  // The back lane's line with its gap: an older page's events join it below the button that asked for them.
+  const laneHeight = (el: HTMLElement) => {
+    const line = el.querySelector<HTMLElement>('[data-slot="lane-line"]'), column = el.querySelector('[data-slot="thread-column"]')
+    return line && column ? line.offsetHeight + (parseFloat(getComputedStyle(column).rowGap) || 0) : 0
+  }
   // Show earlier pressed: how far the view was from the bottom, kept until the older page is drawn.
-  const earlierRef = React.useRef<{ below: number; pages?: number } | null>(null)
+  const earlierRef = React.useRef<{ below: number; line: number; pages?: number } | null>(null)
   // Where the scroller was last seen at rest: set by the reader's scroll (onScroll) and by each scroll made here, so a scroll
   // made here is never read later as the reader's own. movedUp: the reader scrolled up since then, and its scroll event has
   // not come yet (a new line drawn in the same frame as the wheel); a view at the bottom (a shorter page clamped it) did not.
@@ -1854,7 +1859,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     // Show earlier's page went in above (the store counted one more page): the reader stays where they were (the old screen's
     // rule), not at the top. A live event or a failed read meanwhile leaves it waiting for the page.
     const pressed = earlierRef.current
-    if (el && pressed && activeChat?.pages !== pressed.pages) { el.scrollTop = el.scrollHeight - pressed.below; earlierRef.current = null; readTopRef.current = el.scrollTop }
+    if (el && pressed && activeChat?.pages !== pressed.pages) { el.scrollTop = el.scrollHeight - pressed.below - (laneHeight(el) - pressed.line); earlierRef.current = null; readTopRef.current = el.scrollTop }
     else if (el && followRef.current && !page && !projectPage && chatShown) { // a page drawn in this scroller keeps its own place
       if (movedUp(el)) followRef.current = false
       else readTopRef.current = follow(el)
@@ -3368,7 +3373,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   data-slot="show-earlier"
                   onClick={() => {
                     const el = threadScrollRef.current
-                    if (el) earlierRef.current = { below: el.scrollHeight - el.scrollTop, pages: activeChat.pages }
+                    if (el) earlierRef.current = { below: el.scrollHeight - el.scrollTop, line: laneHeight(el), pages: activeChat.pages }
                     ;(store as { showEarlier?: (id: string) => void }).showEarlier?.(activeChat.id)
                   }}
                   className="self-center text-muted-foreground"
@@ -3588,7 +3593,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
               }))}
               {(() => {
                 const ms = activeChat?.messages ?? [], at = ms.findIndex((m) => m.role === "lane")
-                return <KeepPlace key={activeChat?.id} line={ms[at]} next={at < 0 ? undefined : ms[at + 1]?.id} scroller={() => threadScrollRef.current} follows={() => followRef.current} kept={(el) => { readTopRef.current = restTop(el) }} />
+                return <KeepPlace key={activeChat?.id} line={ms[at]} next={at < 0 ? undefined : ms[at + 1]?.id} scroller={() => threadScrollRef.current} follows={() => followRef.current && !!threadScrollRef.current && !movedUp(threadScrollRef.current)} kept={(el) => { readTopRef.current = restTop(el) }} />
               })()}
             </div>
             )}
