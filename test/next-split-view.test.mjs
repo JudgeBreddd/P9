@@ -57,6 +57,7 @@ async function open(t, swap = false, { running = false, width = 1600 } = {}) {
       if (swap && action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }, { id: 'codex', name: 'Codex', modes: [] }] } };
       if (swap && action === 'create') return { status: 201, body: { conversation: N } };
       if (swap && action === 'deleteChat') return { status: 200, body: {} };
+      if (swap && action === 'quickNote') return { status: 200, body: { text: '', rev: 0 } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 6 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 6 } };
