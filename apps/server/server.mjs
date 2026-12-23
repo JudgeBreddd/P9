@@ -37,6 +37,7 @@ import { createProcessRunner } from './macro-process.mjs';
 import { createGit, githubCheckout } from './git-actions.mjs';
 import { previewSock } from './preview-sock.mjs';
 import { createAuth, SESSION_MS } from './auth.mjs';
+import { createAddress } from './address.mjs';
 import { agentDirs, claudeWindow, planLimits, usageReport } from './limits.mjs';
 import { ACCOUNTS, createAccountUsage, createOpenRouterPrices, unreadKeyReason } from './provider-usage.mjs';
 import { readTurns } from './usage-turns.mjs';
@@ -249,15 +250,20 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const git = createGit({ link: chat.macroLink, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
   const machine = createMachine({ db: ledger.db, version: VERSION });
   let links = null;
-  const auth = remote ? createAuth({
-    ledger,
-    rpID: remote.rpID,
-    legacyRpID: remote.legacyRpID ?? null,
-    origin: remote.origin,
-    isLinkActive: (id) => Boolean(links?.isLinkActive(id)),
-    onDeviceChange: () => { void links?.broadcastSync(); },
-  }) : null;
-  links = createMachineLinks({ db: ledger.db, machine, remote, auth });
+  const makeAuth = () => {
+    const made = createAuth({
+      ledger,
+      rpID: remote.rpID,
+      legacyRpID: remote.legacyRpID ?? null,
+      origin: remote.origin,
+      isLinkActive: (id) => Boolean(links?.isLinkActive(id)),
+      onDeviceChange: () => { void links?.broadcastSync(); },
+    });
+    made.onClose((device) => phoneRoots.delete(device));
+    return made;
+  };
+  let auth = null; // made with the phone listener: at the start with the remote flags, or later by openRemote below
+  links = createMachineLinks({ db: ledger.db, machine });
   // Server mode's Dev Focus (threat model row 50): Linux daemons only, the editor's socket beside the daemon's own.
   const editor = transport === 'unix' && state ? daemonEditor({ socket: path.join(state, 'editor.sock'), unit: 'p9-editor-server-' + instance }) : null;
   // U11 macro preview on a remote P9 (SECURITY.md § Macros S9): pv.sock (0600) beside it, the tunnel's third forward.
@@ -396,7 +402,6 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // path the daemon returned; another path is dev-root-changed, as on the desktop. One folder per signed-in device, so a
   // phone never acts in another phone's folder; a lock, revoke or reset of the device drops its folder with its sessions.
   const phoneRoots = new Map();
-  auth?.onClose((device) => phoneRoots.delete(device));
   const phoneTarget = (c, root) => {
     const own = phoneRoots.get(c.get('device'));
     return root === undefined ? { root: workspace } : !own ? { status: 409, error: 'dev-root-unset' } : root === own ? devCheck(own) : { status: 409, error: 'dev-root-changed' };
@@ -684,8 +689,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/mission/folder/file', async (c) => reply(c, await mission.folderRead(c.req.query('id'), c.req.query('path'))));
   api.get('/mission/notes', async (c) => reply(c, await mission.notesList(c.req.query('root'))));
   api.post('/mission/notes/create', async (c) => reply(c, await mission.notesCreate(await json(c))));
-  // Desktop only: attach writes any bytes under any allowed name (an .exe, an .html), and the phone has no form that calls it.
-  api.post('/mission/notes/attach', async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, await mission.notesAttach(await json(c)))));
+  api.post('/mission/notes/attach', async (c) => reply(c, await mission.notesAttach(await json(c))));
   api.post('/scripts/:id/run', async (c) => reply(c, await mission.run(c.req.param('id'), await json(c))));
   api.get('/runs/:id', (c) => reply(c, mission.output(c.req.param('id'), Number(c.req.query('from') ?? 0))));
   api.post('/apps/:id/launch', async (c) => reply(c, await mission.launch('apps', c.req.param('id'), await json(c))));
@@ -840,12 +844,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/projects/:id/files/remove', async (c) => { const body = await json(c);
     return reply(c, body && typeof body === 'object' && Object.keys(body).join() === 'name' ? await chat.projects.removeFile(c.req.param('id'), body.name) : { status: 400, error: 'request-refused' }); });
   // Skills (SECURITY.md § Skills): a project's (:id) and the all-chats ones (/skills). Adding names a path on this
-  // computer, so only the desktop adds; reading SKILL.md, switching and removing are on both listeners like Files.
+  // computer. All of them are on both listeners like Files.
   const skillScope = (c) => (c.req.param('id') === undefined ? null : c.req.param('id'));
-  const desktopAdd = async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, await chat.projects.addSkill(skillScope(c), await json(c))));
   for (const base of ['/projects/:id/skills', '/skills']) {
     api.get(base, async (c) => reply(c, await chat.projects.skills(skillScope(c))));
-    api.post(base, desktopAdd);
+    api.post(base, async (c) => reply(c, await chat.projects.addSkill(skillScope(c), await json(c))));
     api.get(base + '/:name', async (c) => reply(c, await chat.projects.skillText(skillScope(c), c.req.param('name'))));
     api.post(base + '/:name', async (c) => reply(c, await chat.projects.setSkill(skillScope(c), c.req.param('name'), await json(c))));
     api.post(base + '/:name/remove', async (c) => reply(c, await chat.projects.removeSkill(skillScope(c), c.req.param('name'))));
@@ -859,20 +862,19 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Peer help: the user opens a chat to questions from other chats in its project.
   api.post('/chat/:id/askable', async (c) => reply(c, chat.setAskable(c.req.param('id'), await json(c))));
   api.post('/chat/:id/pin', async (c) => reply(c, chat.setPinned(c.req.param('id'), await json(c))));
-  api.post('/chat/:id/repo', async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, await chat.setRepo(c.req.param('id'), await json(c))))); // the chat's git repository folder
+  api.post('/chat/:id/repo', async (c) => reply(c, await chat.setRepo(c.req.param('id'), await json(c)))); // the chat's git repository folder
   api.post('/chat/:id/delete', async (c) => reply(c, await chat.projects.chats.delete(c.req.param('id'), await json(c))));
   api.get('/chat/:id/images/:hash', async (c) => reply(c, await chat.image(c.req.param('id'), c.req.param('hash'))));
   api.get('/chat/:id/shots/:cursor/:n', (c) => reply(c, chat.shot(c.req.param('id'), c.req.param('cursor'), c.req.param('n'))));
-  // U11 Macros: the list on both listeners (the phone runs them); editing a project's macros is the desktop's.
-  const desktop = (c, fn) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : fn());
-  api.post('/projects/:id/github', async (c) => desktop(c, async () => reply(c,
-    await chat.projects.setGithub(c.req.param('id'), await json(c), async (folder) => githubCheckout(folder, await chat.checkedFolder(folder))))));
+  api.post('/projects/:id/github', async (c) => reply(c,
+    await chat.projects.setGithub(c.req.param('id'), await json(c), async (folder) => githubCheckout(folder, await chat.checkedFolder(folder)))));
+  // U11 Macros: listed, saved, removed and run on both listeners.
   api.get('/projects/:id/macros', async (c) => reply(c, await macros.list(c.req.param('id'))));
   // rev: an edit's, the entry as the form opened it; the rest is the macro.
-  api.put('/projects/:id/macros/:mid', async (c) => desktop(c, async () => { const { rev, ...body } = Object(await json(c));
-    return reply(c, await macros.save(c.req.param('id'), c.req.param('mid'), body, rev)); }));
-  api.delete('/projects/:id/macros/:mid', async (c) => desktop(c, async () =>
-    reply(c, await macros.remove(c.req.param('id'), c.req.param('mid'), c.req.query('rev'))))); // rev in the query: a DELETE goes without a body
+  api.put('/projects/:id/macros/:mid', async (c) => { const { rev, ...body } = Object(await json(c));
+    return reply(c, await macros.save(c.req.param('id'), c.req.param('mid'), body, rev)); });
+  api.delete('/projects/:id/macros/:mid', async (c) =>
+    reply(c, await macros.remove(c.req.param('id'), c.req.param('mid'), c.req.query('rev')))); // rev in the query: a DELETE goes without a body
   // trigger: the phone's runs are 'phone' whatever the body says; the desktop sends click or key.
   api.post('/chat/:id/macros/:mid/run', async (c) => {
     const body = await json(c).catch(() => ({}));
@@ -898,18 +900,17 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/asks/setting', async (c) => asked(c, mcp.ownerAsks?.setOn((await json(c).catch(() => null))?.on)));
   api.post('/asks/:id/answer', async (c) => asked(c, await mcp.ownerAsks?.answer(c.req.param('id'), await json(c).catch(() => null))));
   api.post('/asks/:id/withdraw', (c) => asked(c, mcp.ownerAsks?.withdraw(c.req.param('id'), 'user')));
-  // Git actions (SECURITY.md § Git actions): the chat folder's status and the card's commit; desktop-only (no MCP
-  // tool or phone reaches it). The linked repo's PRs, issues and a PR's Merge are GitHub's, not the folder's: the phone
-  // reads and merges them too.
-  api.get('/chat/:id/git', async (c) => desktop(c, async () => reply(c, await git.status(c.req.param('id'), c.req.query('folder')))));
-  api.get('/chat/:id/git/worktrees', async (c) => desktop(c, async () => reply(c, await git.worktrees(c.req.param('id')))));
+  // Git actions (SECURITY.md § Git actions): the chat folder's status, the card's commit, push and the
+  // rest, and the linked repo's PRs and issues; the desktop and a signed-in phone, no MCP tool.
+  api.get('/chat/:id/git', async (c) => reply(c, await git.status(c.req.param('id'), c.req.query('folder'))));
+  api.get('/chat/:id/git/worktrees', async (c) => reply(c, await git.worktrees(c.req.param('id'))));
   api.post('/chat/:id/github/:number/merge', async (c) => reply(c,
     await git.mergeReference(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
   api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'))));
   api.get('/chat/:id/github/:number', async (c) => reply(c,
     await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1')));
-  api.get('/chat/:id/git/pr', async (c) => desktop(c, async () => reply(c, await git.pr(c.req.param('id')))));
-  api.post('/chat/:id/git', async (c) => desktop(c, async () => reply(c, await git.act(c.req.param('id'), await json(c).catch(() => null)))));
+  api.get('/chat/:id/git/pr', async (c) => reply(c, await git.pr(c.req.param('id'))));
+  api.post('/chat/:id/git', async (c) => reply(c, await git.act(c.req.param('id'), await json(c).catch(() => null))));
   // Output (the card): a P9 terminal attached to the running run's own session (SECURITY.md § Macros). exec: the terminal
   // ends when the run's session does or the person detaches, so one per press does not pile up.
   api.post('/chat/:id/macros/:mid/output', async (c) => { const r = macros.output(c.req.param('id'), c.req.param('mid'), (await json(c).catch(() => null))?.run);
@@ -976,17 +977,22 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Desktop pass relay sits before operations() so raw single-use passes are never written to p9.db.
   app.post('/machines/links/:id/pass', async (c) => reply(c, await links.requestPassFor(c.req.param('id'), { kind: 'desktop' })));
   app.use('*', operations(ledger, 'desktop'));
-  if (auth) {
-    // The only way a device is approved, locked, revoked or reset: the desktop, over the Unix socket.
-    app.get('/devices', (c) => c.json(auth.list()));
-    app.post('/devices/enrollments/:id/approve', (c) => reply(c, auth.approve(c.req.param('id'))));
-    app.post('/devices/enrollments/:id/refuse', (c) => reply(c, auth.refuse(c.req.param('id'))));
-    app.post('/devices/reset', (c) => reply(c, auth.reset()));
-    app.post('/devices/:id/lock', (c) => reply(c, auth.lock(c.req.param('id'), 'desktop')));
-    app.post('/devices/:id/revoke', (c) => reply(c, auth.revoke(c.req.param('id'))));
-  }
+  // The only way a device is approved, locked, revoked or reset: the desktop, over the Unix socket.
+  app.use('/devices/*', (c, next) => (auth ? next() : c.json({ error: 'remote-disabled' }, 404)));
+  app.get('/devices', (c) => c.json(auth.list()));
+  app.post('/devices/enrollments/:id/approve', (c) => reply(c, auth.approve(c.req.param('id'))));
+  app.post('/devices/enrollments/:id/refuse', (c) => reply(c, auth.refuse(c.req.param('id'))));
+  app.post('/devices/reset', (c) => reply(c, auth.reset()));
+  app.post('/devices/:id/lock', (c) => reply(c, auth.lock(c.req.param('id'), 'desktop')));
+  app.post('/devices/:id/revoke', (c) => reply(c, auth.revoke(c.req.param('id'))));
   // Linked machines: desktop-only control routes over the local Unix socket.
   app.get('/machines/links', (c) => c.json(links.list()));
+  // This machine's private https address (address.mjs): read it, turn it on, turn it off. The desktop socket only.
+  app.get('/machines/address', async (c) => c.json(await server.phoneAddress.state()));
+  app.post('/machines/address', async (c) => {
+    const { on } = await json(c) ?? {};
+    return typeof on === 'boolean' ? reply(c, await server.phoneAddress[on ? 'on' : 'off']()) : c.json({ error: 'request-refused' }, 400);
+  });
   app.get('/machines/tailnet', async (c) => c.json({ suffix: await tailnetSuffix() }));
   app.post('/machines/links/request', async (c) => reply(c, await links.startRequest((await json(c))?.origin)));
   app.post('/machines/links/complete', async (c) => reply(c, await links.finishRequest((await json(c))?.requestId)));
@@ -1230,7 +1236,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   server.maxConnections = 32;
   // A connection over the cap is closed with no answer; the log says so, as the client sees only a dropped request.
   server.on('drop', () => console.error(JSON.stringify({ event: 'P9_CONNECTION_DROPPED', server: 'local', max: server.maxConnections })));
-  Object.assign(server, { chat, mission, terminals, lifecycle, auth, macros });
+  Object.assign(server, { chat, mission, terminals, lifecycle, macros });
   // Daemon stop: an upgraded socket is outside closeAllConnections, so an open terminal window would hold server.close until
   // the forced exit. Its tmux session keeps running; the window reattaches to the next daemon.
   server.closeTerminals = () => { for (const ws of wss.clients) ws.terminate(); };
@@ -1252,7 +1258,26 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   archiveTimers.push(setTimeout(linkSync, Math.min(10_000, P9_LINK_SYNC_MS)), setInterval(linkSync, P9_LINK_SYNC_MS));
   archiveTimers.forEach((timer) => timer.unref());
   server.on('close', () => { archiveTimers.forEach(clearTimeout); memory.close(); });
-  if (auth) server.remote = remoteListener();
+  // The phone listener: made here, bound on 127.0.0.1 by main.mjs (the start-up flags) or address.mjs. It opens and closes
+  // while the daemon runs: the routes above read remote and auth when a request comes in, so nothing restarts.
+  const openRemote = (options) => {
+    if (server.remote) throw new Error('remote-already-open');
+    remote = options;
+    auth = makeAuth();
+    links.bind({ remote, auth });
+    return (server.remote = remoteListener(remote, auth));
+  };
+  // Every connection on it ends at once, a terminal's upgraded socket too. The devices and their sessions stay in the ledger,
+  // as over a restart.
+  server.closeRemote = () => {
+    const closing = server.remote;
+    if (!closing) return;
+    remote = auth = server.remote = null;
+    links.bind({ remote, auth });
+    closing.cut();
+  };
+  server.phoneAddress = createAddress({ db: ledger.db, flags: remote ?? null, open: openRemote, close: server.closeRemote, changed: linkSync, idles: () => server.stopsUnused === true });
+  if (remote) openRemote(remote);
   // O316: the MCP listener on 127.0.0.1 (main.mjs binds a free port and hands the URL to chat.mcpUrl). /mcp only, a chat's
   // token only. A request with an Origin is a web page, never an agent: refused, so a browser cannot probe it. Answers
   // are plain JSON (MCP streamable HTTP allows it); P9 never opens a stream to the agent, so GET is 405.
@@ -1269,7 +1294,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   if (preview) server.on('close', () => preview.close());
   return server;
 
-  function remoteListener() {
+  // Its own remote and auth: a request still being answered when the address closes keeps the ones it came in on.
+  function remoteListener(remote, auth) {
     const phoneErrors = createPhoneErrors();
     // Every open socket of each device (requests in flight, long polls, terminal sockets): revoke, lock, reset and a
     // new login of that device destroy them at once, so nothing keeps working on an old session.
@@ -1544,6 +1570,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       attachTerminal(request, socket, head, route);
     });
     remoteServer.maxConnections = 32;
+    const sockets = new Set();
+    remoteServer.on('connection', (socket) => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); });
+    remoteServer.cut = () => { remoteServer.close(); for (const socket of sockets) socket.destroy(); };
     remoteServer.on('drop', () => console.error(JSON.stringify({ event: 'P9_CONNECTION_DROPPED', server: 'remote', max: remoteServer.maxConnections })));
     return remoteServer;
   }

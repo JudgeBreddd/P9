@@ -1,7 +1,6 @@
 import * as React from "react"
 import { GIT_WHY, METHOD, failText } from "../git-state.mjs"
-import { liveCall } from "../live-call.mjs"
-import { phoneChat } from "./phone-chat.mjs"
+import { shownChat } from "./phone-chat.mjs"
 import { CircleCheck, CircleMinus, CircleX, ExternalLink, LoaderCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -210,8 +209,8 @@ function GithubReferenceDialog({ number, read, merge, work, close, back, openLin
   back?: () => void
   read: (diff?: true) => Promise<GithubAnswer>
   merge: (action: GithubMerge) => Promise<GithubAnswer>
-  /** Work on PR (desktop): makes or finds the worktree and opens a chat there; what went wrong, or null. */
-  work?: (anyway: boolean) => Promise<string | { note: string } | null>
+  /** Work on PR: makes or finds the worktree and opens a chat there; what went wrong, or null. */
+  work: (anyway: boolean) => Promise<string | { note: string } | null>
   close: () => void
   openLink: (url: string) => void
   /** The chat's own Markdown (NextApp), so a body and its comments look as a reply does. */
@@ -315,7 +314,7 @@ function GithubReferenceDialog({ number, read, merge, work, close, back, openLin
           <div className="flex flex-wrap gap-2">
             {back && <Button type="button" variant="ghost" size="sm" onClick={back}>All pull requests</Button>}
             <Button type="button" variant="outline" size="sm" onClick={() => openLink(item.url)}>Open on GitHub</Button>
-            {pull && work && item.state === "OPEN" && <Button type="button" variant="outline" size="sm" data-slot="pr-work" disabled={working}
+            {pull && item.state === "OPEN" && <Button type="button" variant="outline" size="sm" data-slot="pr-work" disabled={working}
               onClick={() => { setWorking(true); setWorkError(""); void work(workNote !== "").catch(() => "P9 did not answer.").then((why) => {
                 setWorking(false); setWorkError(typeof why === "string" ? why : ""); setWorkNote(typeof why === "object" && why ? why.note : "") }) }}>
               {working ? "Making the folder…" : workNote ? "Start the chat there" : "Work on PR"}</Button>}
@@ -374,11 +373,10 @@ function GithubReferenceDialog({ number, read, merge, work, close, back, openLin
   )
 }
 
-// The view's calls go from here, not from the store, so /next parses none of them at start (sprint-page.tsx's way): the
-// desktop's bridge, or on a phone this origin's HTTP (the daemon opens these GitHub routes to phones).
-let phone: ReturnType<typeof phoneChat> | undefined
-export const call = (action: string, body: object): Promise<GithubAnswer> =>
-  liveCall((a: string, b: object) => ((window as any).p9?.chat ?? (phone ??= phoneChat()))(a, b), action, body).then((x: { r: GithubAnswer }) => x.r, () => ({}))
+// The view's calls are named here, not in the store, so /next parses none of them at start: each goes to the machine the
+// chat body.id names is on.
+export const call = async (action: string, body: { id: string; [k: string]: unknown }): Promise<GithubAnswer> =>
+  (await shownChat.call?.(body.id, action, body)) ?? {}
 
 // Mounted by NextApp only while a chat of a linked project is showing (keyed by chat and repository, so either
 // changing closes the view). A #N reference button in the chat, or the Git card's View PR (the "p9-github" event),
@@ -402,9 +400,9 @@ export default function GithubReferences({ chat, project, store, openLink, Markd
   return number ? <GithubReferenceDialog key={number} number={number} close={() => show(null)} back={fromList ? () => show(0) : undefined}
     read={(diff) => call("githubReference", { id: chat, number, ...(diff && { diff: true }) })}
     merge={(merge) => call("githubReference", { id: chat, number, merge }).then(r => { if (r.status === 200) (store as { gitPr: () => void }).gitPr(); return r })}
-    // Work on PR (desktop only: the daemon makes the folder): a worktree on the PR's branch, then a new chat there in
-    // this chat's project. Answers what went wrong, or null once the chat opened.
-    work={(window as any).p9?.chat ? async (anyway) => {
+    // Work on PR: the daemon makes a worktree on the PR's branch, then a new chat there in this chat's project.
+    // Answers what went wrong, or null once the chat opened.
+    work={async (anyway) => {
       const r = await call("gitAct", { id: chat, act: { action: "work-pr", number } }) as { status?: number; body?: { folder?: string; branch?: string; error?: string; notPrHead?: boolean } }
       if (r.status !== 200 || typeof r.body?.folder !== "string") return WORK_WHY[r.body?.error ?? ""] ?? failText(r)
       // A local branch kept as it was (commits of its own, or the PR rebased since): said first, and the chat starts on
@@ -413,6 +411,6 @@ export default function GithubReferences({ chat, project, store, openLink, Markd
       const made = await (store as { addChat: (o: object) => Promise<string | null> }).addChat({ projectId: project ?? null, folder: r.body.folder })
       if (!made) return `The folder ${r.body.folder} is ready, but the chat did not start.`
       show(null); return null
-    } : undefined}
+    }}
     openLink={openLink} Markdown={Markdown} /> : null
 }

@@ -19,8 +19,8 @@ export const colourRules = t => [
   { tag: [t.keyword, t.self, t.modifier], class: 'cc-keyword' },
   { tag: [t.function(t.variableName), t.function(t.propertyName), t.macroName], class: 'cc-fn' },
   { tag: [t.typeName, t.className, t.namespace, t.tagName], class: 'cc-type' },
-  { tag: [t.string, t.special(t.string), t.number, t.character, t.unit, t.color], class: 'cc-string' },
-  { tag: [t.bool, t.null, t.atom], class: 'cc-const' },
+  { tag: [t.string, t.special(t.string), t.character], class: 'cc-string' },
+  { tag: [t.number, t.unit, t.color, t.bool, t.null, t.atom], class: 'cc-const' },
   { tag: [t.regexp, t.escape], class: 'cc-regex' },
   { tag: [t.propertyName, t.attributeName, t.labelName], class: 'cc-prop' },
   { tag: [t.meta, t.annotation, t.processingInstruction], class: 'cc-meta' },
@@ -67,7 +67,7 @@ class StringStream {
 async function stream(load) {
   const mode = await load();
   const STYLE = { keyword: 'cc-keyword', atom: 'cc-const', builtin: 'cc-fn', def: 'cc-type', attribute: 'cc-type',
-    string: 'cc-string', quote: 'cc-string', number: 'cc-string', comment: 'cc-comment', operator: 'cc-punct', meta: 'cc-meta' };
+    string: 'cc-string', quote: 'cc-string', number: 'cc-const', comment: 'cc-comment', operator: 'cc-punct', meta: 'cc-meta' };
   return code => {
     const out = []; const state = mode.startState();
     code.split('\n').forEach((line, i) => {

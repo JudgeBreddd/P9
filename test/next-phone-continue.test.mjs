@@ -290,8 +290,8 @@ function seedBusy(server) {
 
 test('a phone\'s /next keeps the box on screen in a busy chat with 30 queued, says how long the oldest waited, and the daemon refuses a phone\'s held-text edit', { timeout: 120000 }, async (t) => {
   const { server, page, errors, box } = await phone(t, 'next-busy', seedBusy);
+  await page.goto('about:blank'); // a cold load, not a reload: the link is used once, so a reload after it can open another chat
   await page.goto(server.origin + '/next/#chat=' + BUSY);
-  await page.reload();
   await page.waitForFunction((id) => document.querySelector('[data-slot="thread-scroll"]')?.dataset.threadChat === id, BUSY, { timeout: 15000 });
   const line = page.locator('[data-slot="queued-status"]');
   await line.waitFor({ timeout: 15000 });

@@ -154,7 +154,7 @@ test('O6: uninstalling a dev unit stops its own daemon first and never asks p9-f
     env: { ...process.env, HOME: home, XDG_RUNTIME_DIR: run, XDG_DATA_HOME: path.join(home, 'd'), P9_CALLS: calls, PATH: bin + path.delimiter + process.env.PATH } },
   (error, stdout, stderr) => (error ? reject(new Error(stdout + stderr)) : resolve(stdout))));
   assert.match(out, /P9_STOP_ALL_DONE/, 'the dev daemon was asked to stop all: ' + out);
-  assert.deepEqual(seen, ['p9-dev POST /stop-all'], 'only the dev daemon was asked, once');
+  assert.deepEqual(seen, ['p9-dev POST /machines/address', 'p9-dev POST /stop-all'], 'only the dev daemon was asked: its address off, then stop all');
   assert.match(readFileSync(calls, 'utf8'), /--user disable --now p9-dev\.service/);
   assert.doesNotMatch(readFileSync(calls, 'utf8'), /p9-foundation/);
   assert.ok(!existsSync(path.join(units, 'p9-dev.service')), 'the dev unit file is gone');

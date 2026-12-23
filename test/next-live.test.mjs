@@ -2702,7 +2702,7 @@ test('/next: GitHub checkout links and unlinks from a project page', { timeout: 
     await panel.getByText('Git and pull requests stay inside this repository, not a fork’s parent.').waitFor();
     await page.getByText('projects/card-shop', { exact: true }).waitFor();
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT github-checkout-${phone ? 'phone' : 'desktop'} ` + (await page.screenshot()).toString('base64'));
-    if (phone) assert.equal(await panel.getByRole('button').count(), 0);
+    if (phone) await panel.getByRole('button', { name: 'Unlink' }).waitFor(); // pressed against the daemon in phone-access.test.mjs
     else {
       await panel.getByRole('button', { name: 'Unlink' }).click();
       await repo.waitFor({ state: 'hidden' });
