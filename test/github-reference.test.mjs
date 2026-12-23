@@ -336,8 +336,9 @@ test('Work on PR in the PR view makes the folder, starts a chat there in the sam
       } };
       if (action === 'gitAct' && body.act?.action === 'work-pr') return ++tries === 1 ? { status: 409, body: { error: 'folder-refused' } }
         : tries === 2 ? { status: 409, body: { error: 'step-failed', step: 'fetch', output: "fatal: couldn't find remote ref refs/heads/fix" } }
-        : { status: 200, body: { folder: '/w-pr-13', branch: 'fix', reused: tries > 3, notPrHead: true } };
-      if (action === 'create') return { status: 201, body: { conversation: '00000000-0000-4000-8000-0000000000d1' } };
+        : tries < 5 ? { status: 200, body: { folder: '/w-pr-13', branch: 'fix', reused: tries > 3, notPrHead: true } }
+        : { status: 200, body: { folder: '/w-pr-13', branch: 'fix', reused: true } };
+      if (action === 'create') return { status: 201, body: { conversation: '00000000-0000-4000-8000-0000000000d' + window.calls.filter(([a]) => a === 'create').length } };
       return new Promise(() => {});
     } };
   }, { LIST, history });
@@ -383,6 +384,14 @@ test('Work on PR in the PR view makes the folder, starts a chat there in the sam
   // It names its folder before the daemon's 'created' arrives (this fake sends none).
   await page.getByText('/w-pr-13').first().waitFor();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT pr-work-opened-dark ' + (await page.screenshot()).toString('base64'));
+  // Back in the first chat, the folder now at the PR's head: one press makes the chat and closes the view.
+  await page.locator('[data-slot="sidebar-thread-card"]').filter({ hasText: 'Deploy check' }).click();
+  await page.getByRole('button', { name: '#13', exact: true }).click({ timeout: 15000 });
+  await dialog.getByText('Cards should keep their prices.').waitFor();
+  assert.equal(await work.textContent(), 'Work on PR');
+  await work.click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal((await page.evaluate(() => window.calls)).filter(([a]) => a === 'create').length, 2);
   await page.close();
 });
 
