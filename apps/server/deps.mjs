@@ -118,13 +118,16 @@ export async function latestCli(agent) {
   return version;
 }
 
+// The updaters download, so they get the proxy settings --version never needs. 9 minutes: under the desktop's 10 for this route.
+const updateEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(https?_proxy|no_proxy|all_proxy)$/i.test(k)));
+
 // The program's own update command (claude update, codex update), run here with its output kept; then its version is read
 // again, since an update that exits 0 may have changed nothing. A missing program is not installed by P9.
 export async function updateCli(agent, { run = execFile, platform = process.platform } = {}) {
   const before = await agentCli(agent, { platform, run });
   if (before.error === 'not-installed' || before.error === 'no-version') return before;
   const shell = platform === 'win32' && /\.cmd$/i.test(before.path);
-  const output = await new Promise((resolve) => run(shell ? `"${before.path}"` : before.path, ['update'], { timeout: 10 * 60_000, windowsHide: true, shell, env: childEnvLite(), maxBuffer: 4 * 1024 * 1024 },
+  const output = await new Promise((resolve) => run(shell ? `"${before.path}"` : before.path, ['update'], { timeout: 9 * 60_000, windowsHide: true, shell, env: { ...childEnvLite(), ...updateEnv() }, maxBuffer: 4 * 1024 * 1024 },
     (error, stdout, stderr) => resolve({ failed: !!error, text: (String(stdout) + String(stderr)).trim().slice(-2000) })));
   const after = await agentCli(agent, { platform, run });
   return { before: before.version, after: after.version ?? null, failed: output.failed, output: output.text, error: after.error, path: after.path, message: after.message };

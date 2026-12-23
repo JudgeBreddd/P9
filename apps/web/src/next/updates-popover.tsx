@@ -36,6 +36,7 @@ function ProgramRow({ p, reload }: { p: Program; reload: (p: Program) => void })
     setBusy(true); setSaid(null)
     const r = await chat("updateProgram", { agent: p.id })
     setBusy(false)
+    if (r.body?.error === "update-running") return setSaid({ text: `${p.name} is already updating. Reopen this in a minute to see its version.`, bad: false })
     if (r.status !== 200) return setSaid({ text: `${p.name} did not update (${r.body?.detail ?? r.body?.error ?? "HTTP " + r.status}). In a terminal: ${p.update}`, bad: true })
     reload(r.body.program)
     // The version read again decides: an update command can exit 0 and change nothing.

@@ -871,6 +871,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // Any chat opened (the bell, New chat, a row) closes it; the bell also when it opens the chat already shown.
   React.useEffect(() => setProjectPage(null), [snap.activeChatId])
   const [settingsOpen, setSettingsOpen] = React.useState(false)
+  const [updatesOpen, setUpdatesOpen] = React.useState(false)
   // The chat beside the editor in Dev Focus: off by default, kept where the old screen kept it.
   const [devChat, setDevChatNow] = React.useState(() => { try { return localStorage.getItem("eh-dan-chat:dev") === "on" } catch { return false } })
   const setDevChat = (on: boolean) => { setDevChatNow(on); try { localStorage.setItem("eh-dan-chat:dev", on ? "on" : "off") } catch {} }
@@ -896,10 +897,10 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     if (pane) return // the main pane reads it
     if (!w?.updates) { if (w || document.querySelector('meta[name="p9-remote"]')) setUpdate(false); return }
     const read = () => w.updates().then((u: { state?: string; available?: string }) => setUpdate(u?.state === "ready" || (!!u?.available && u?.state !== "error")), () => {})
-    if (!settingsOpen) read()
+    if (!settingsOpen && !updatesOpen) read() // read again when Settings or the Updates popover closes: a check may have run there
     const t = setInterval(read, 30 * 60_000)
     return () => clearInterval(t)
-  }, [settingsOpen])
+  }, [settingsOpen, updatesOpen])
   // The Workspace card's machine line: main's p9:server on the desktop, read again when its menu opens, a name changes in
   // Settings > Remote Connect, or the remote comes up (remote-connect.tsx); a phone or browser on the daemon has its hostname in the page.
   const [machine, setMachine] = React.useState<Machine | null>(null)
@@ -1148,7 +1149,6 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // The schedule dialog for a live chat, started from the box's text (the old card's Schedule a prompt…).
   const [sched, setSched] = React.useState<{ id: string; start: string; editing?: string } | null>(null)
   const [jobsOpen, setJobsOpen] = React.useState(false)
-  const [updatesOpen, setUpdatesOpen] = React.useState(false)
   const [schedStamp, setSchedStamp] = React.useState(0) // the card's Scheduled list reads again when the dialog closes
   const openMacro = (id: string | null) => {
     const project = (store as any).macroProject?.()

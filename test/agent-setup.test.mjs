@@ -294,8 +294,8 @@ test('/setup/programs names each agent program with its version, the newest and 
   });
   await new Promise((r) => registry.listen(0, '127.0.0.1', r));
   t.after(() => registry.close());
-  const { instance } = await start(t, [], { env: { P9_NPM_REGISTRY: `http://127.0.0.1:${registry.address().port}` } });
-  for (const body of [{}, { agent: 'agy' }, { agent: 'codex', x: 1 }, { agent: 1 }, []]) {
+  const { instance } = await start(t, [], { env: { P9_NPM_REGISTRY: `http://127.0.0.1:${registry.address().port}`, https_proxy: 'http://proxy.test:3128', NO_PROXY: '127.0.0.1' } });
+  for (const body of [{}, { agent: 'agy' }, { agent: 'constructor' }, { agent: 'codex', x: 1 }, { agent: 1 }, []]) {
     const r = await call(instance, '/setup/programs/update', 'POST', body);
     assert.deepEqual([r.status, r.error], [400, 'request-refused'], JSON.stringify(body));
   }
@@ -309,15 +309,19 @@ test('/setup/programs names each agent program with its version, the newest and 
   // Codex's update replaces it with a newer one; Claude's says it updated and changes nothing.
   const dir = path.join(instance.directory, '.local', 'bin');
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, 'codex'), `#!/bin/sh\nif [ "$1" = update ]; then printf '#!/bin/sh\\necho "codex-cli 0.180.0"\\n' > "$0"; echo updated; exit 0; fi\necho "codex-cli 0.170.0"\n`, { mode: 0o755 });
-  await writeFile(path.join(dir, 'claude'), '#!/bin/sh\nif [ "$1" = update ]; then echo "Successfully updated"; exit 0; fi\necho "2.1.357 (Claude Code)"\n', { mode: 0o755 });
+  await writeFile(path.join(dir, 'codex'), `#!/bin/sh\nif [ "$1" = update ]; then printf '#!/bin/sh\\necho "codex-cli 0.180.0"\\n' > "$0"; echo "updated via $https_proxy"; exit 0; fi\necho "codex-cli 0.170.0"\n`, { mode: 0o755 });
+  await writeFile(path.join(dir, 'claude'), '#!/bin/sh\nif [ "$1" = update ]; then sleep 2; echo "Successfully updated"; exit 0; fi\necho "2.1.357 (Claude Code)"\n', { mode: 0o755 });
   r = await call(instance, '/setup/programs');
   assert.deepEqual(r.programs.map((p) => [p.id, p.version, p.error]), [['claude', '2.1.357', null], ['codex', '0.170.0', 'too-old']]);
   r = await call(instance, '/setup/programs/update', 'POST', { agent: 'codex' });
-  assert.deepEqual([r.status, r.before, r.after, r.failed, r.output, r.program.version, r.program.error], [200, '0.170.0', '0.180.0', false, 'updated', '0.180.0', null]);
-  r = await call(instance, '/setup/programs/update', 'POST', { agent: 'claude' });
+  assert.deepEqual([r.status, r.before, r.after, r.failed, r.output, r.program.version, r.program.error], [200, '0.170.0', '0.180.0', false, 'updated via http://proxy.test:3128', '0.180.0', null], 'the updater gets the proxy settings');
+  // One update per agent at a time: a second press while the first runs is told so.
+  const both = await Promise.all([1, 2].map(() => call(instance, '/setup/programs/update', 'POST', { agent: 'claude' })));
+  assert.deepEqual(both.map((x) => x.status).sort(), [200, 409]);
+  assert.equal(both.find((x) => x.status === 409).error, 'update-running');
+  r = both.find((x) => x.status === 200);
   assert.deepEqual([r.status, r.before, r.after, r.output, r.program.latest], [200, '2.1.357', '2.1.357', 'Successfully updated', '2.1.400'], 'an update that changed nothing says so');
-  console.log('PASS programs: 5 bad bodies refused; versions, newest and commands named; an update is judged by the version read after it');
+  console.log('PASS programs: 6 bad bodies refused; versions, newest and commands named; an update is judged by the version read after it');
 });
 
 test('/next wizard on a real daemon: Continue checks the agents picked are installed, a missing one is named with its install command and Retry goes on, and Codex shows its code and opens its page on request', { skip: !linux, timeout: 120000 }, async (t) => {

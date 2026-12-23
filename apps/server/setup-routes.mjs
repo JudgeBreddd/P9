@@ -191,7 +191,7 @@ export function setupRoutes(outer) {
   const updating = new Set();
   outer.api.post('/setup/programs/update', async (c) => {
     const body = await outer.json(c);
-    if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'agent' || !CLI_OF[body.agent]) return outer.reply(c, { status: 400, error: 'request-refused' });
+    if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'agent' || !Object.hasOwn(CLI_OF, body.agent) || !CLI_OF[body.agent]) return outer.reply(c, { status: 400, error: 'request-refused' });
     if (updating.has(body.agent)) return outer.reply(c, { status: 409, error: 'update-running' });
     updating.add(body.agent);
     try {
