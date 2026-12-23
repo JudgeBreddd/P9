@@ -38,7 +38,14 @@ async function openPr(t, { server, browser }, { pull = PULL, running = false, ph
   }, { list, history, pull, T0 });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const dialog = page.locator('[data-slot="github-reference"]');
-  const show = async () => { await page.getByRole('button', { name: '#13', exact: true }).first().click({ timeout: 15000 }); await dialog.getByRole('button', { name: 'Open on GitHub' }).waitFor(); };
+  // The view's code loads just after the page, and a click before that opens nothing: pressed again until it is there.
+  const show = async () => {
+    const link = page.getByRole('button', { name: '#13', exact: true }).first(), up = dialog.getByRole('button', { name: 'Open on GitHub' });
+    for (let left = 6; ; left--) {
+      if (!await dialog.count()) await link.click({ timeout: 15000 });
+      try { return await up.waitFor({ timeout: 3000 }); } catch (e) { if (!left) throw e; }
+    }
+  };
   if (open) await show();
   const shot = async (name) => { await page.waitForTimeout(400); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
   const button = (name) => dialog.getByRole('button', { name, exact: true });
