@@ -89,6 +89,8 @@ test('Git actions: Work on PR makes a worktree on the PR branch beside the check
   g(repo, 'switch', '-q', '-c', 'fix'); await writeFile(path.join(repo, 'f.txt'), 'f\n'); g(repo, 'add', '.'); g(repo, 'commit', '-qm', 'fix');
   g(repo, 'push', '-q', 'origin', 'fix'); g(repo, 'switch', '-q', 'main'); g(repo, 'branch', '-q', '-D', 'fix'); g(repo, 'update-ref', '-d', 'refs/remotes/origin/fix');
   const tip = g(s.bare, 'rev-parse', 'refs/heads/fix').trim();
+  // A single-branch clone's origin maps only main: a new branch's upstream is set without --track, which it would refuse.
+  g(repo, 'config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main');
   // gh answers the PR read from pull.json, or 404 without one.
   const pull = path.join(s.top, 'pull.json'), log = path.join(s.top, 'gh.log');
   await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\necho "$*" >> "${log}"\n[ -f "${pull}" ] || { echo "HTTP 404" >&2; exit 1; }\ncat "${pull}"\n`);
@@ -103,15 +105,30 @@ test('Git actions: Work on PR makes a worktree on the PR branch beside the check
   let r = await work(7);
   const at = root + '-pr-7';
   assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual([r.folder, r.branch, r.reused], [at, 'fix', false]);
-  assert.deepEqual([g(at, 'branch', '--show-current').trim(), g(at, 'rev-parse', 'HEAD').trim(), g(at, 'rev-parse', '--abbrev-ref', '@{u}').trim()], ['fix', tip, 'origin/fix']);
+  // Its upstream is set (a single-branch clone cannot resolve @{u} as a remote-tracking name, so the config is read).
+  const up = () => [g(at, 'config', 'branch.fix.remote').trim(), g(at, 'config', 'branch.fix.merge').trim()];
+  assert.deepEqual([g(at, 'branch', '--show-current').trim(), g(at, 'rev-parse', 'HEAD').trim(), ...up()], ['fix', tip, 'origin', 'refs/heads/fix']);
   assert.equal(g(repo, 'branch', '--show-current').trim(), 'main', 'the checkout stays where it was');
   assert.match(await readFile(log, 'utf8'), /^api --hostname github\.com repos\/example\/repo\/pulls\/7$/m);
   // Again, or another PR on the same branch: the worktree already on it, nothing made.
   r = await work(7); assert.deepEqual([r.status, r.folder, r.reused], [200, at, true], JSON.stringify(r));
   r = await work(11); assert.deepEqual([r.status, r.folder, r.reused], [200, at, true], JSON.stringify(r));
   assert.equal(existsSync(root + '-pr-11'), false);
+  // The folder deleted by hand (git keeps it registered, prunable): Work on PR makes it again.
+  await rm(at, { recursive: true, force: true });
+  r = await work(7); assert.deepEqual([r.status, r.folder, r.reused], [200, at, false], JSON.stringify(r));
+  // The PR moved on after the worktree was removed: the branch an earlier Work on PR left is moved up to its tip.
+  g(repo, 'worktree', 'remove', at);
+  const id3 = ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid'];
+  const tip2 = g(s.bare, ...id3, 'commit-tree', '-p', tip, '-m', 'more', tip + '^{tree}').trim(); g(s.bare, 'update-ref', 'refs/heads/fix', tip2);
+  r = await work(7); assert.deepEqual([r.status, r.reused], [200, false], JSON.stringify(r));
+  assert.deepEqual([g(at, 'rev-parse', 'HEAD').trim(), ...up()], [tip2, 'origin', 'refs/heads/fix']);
+  // A local branch with commits of its own is checked out as it is, not moved.
+  g(repo, 'worktree', 'remove', at);
+  const mine = g(repo, ...id3, 'commit-tree', '-p', tip2, '-m', 'mine', tip2 + '^{tree}').trim(); g(repo, 'update-ref', 'refs/heads/fix', mine);
+  r = await work(7); assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(at, 'rev-parse', 'HEAD').trim(), mine);
   // A local branch of that name is checked out as it is.
-  g(repo, 'branch', 'fix2', 'main'); await pr({ head: { ref: 'fix2', repo: { full_name: 'Example/Repo' } } });
+  g(repo, 'branch', 'fix2', 'main'); g(repo, 'push', '-q', 'origin', 'fix2'); await pr({ head: { ref: 'fix2', repo: { full_name: 'Example/Repo' } } });
   r = await work(12); assert.deepEqual([r.status, r.reused], [200, false], JSON.stringify(r));
   assert.equal(g(root + '-pr-12', 'rev-parse', 'HEAD').trim(), g(repo, 'rev-parse', 'main').trim());
   // Work on PR holds the repository's one action lock, the key every worktree of it shares: while its fetch runs, a
@@ -147,13 +164,17 @@ test('Git actions: Work on PR makes a worktree on the PR branch beside the check
   await mkdir(root + '-pr-22'); await none(22, 409, 'folder-exists');
   refused.add(path.dirname(root)); await none(23, 409, 'folder-refused'); refused.clear();
   refused.add(at); await pr(); await none(7, 409, 'folder-refused'); refused.clear();
+  // The parent passes but the made folder does not: the refusal still names the folder git made.
+  g(repo, 'branch', 'fix4', 'main'); g(repo, 'push', '-q', 'origin', 'fix4'); await pr({ head: { ref: 'fix4', repo: { full_name: 'example/repo' } } });
+  refused.add(root + '-pr-26'); r = await work(26); refused.clear();
+  assert.deepEqual([r.status, r.error, r.folder], [409, 'folder-refused', root + '-pr-26'], JSON.stringify(r));
   await rm(pull); await none(24, 404, 'github-reference-unavailable');
   await pr(); await none(25, 409, 'github-not-linked', make({ githubOf: () => null }));
   for (const n of [0, -1, 1.5, '7', 'x', null]) assert.deepEqual([(await work(n)).status, (await work(n)).error], [400, 'bad-pr'], String(n));
   assert.equal((await git.act(id, { action: 'work-pr', number: 7, folder: at })).error, 'bad-folder');
-  // Each refusal ran no git write: the worktrees are the checkout, -pr-7 and -pr-12.
+  // Each other refusal ran no git write: the worktrees are the checkout, -pr-7, -pr-12, -pr-13 and the refused -pr-26.
   assert.deepEqual(g(repo, 'worktree', 'list', '--porcelain').split('\n').filter(l => l.startsWith('worktree ')).map(l => path.basename(l.slice(9))).sort(),
-    ['repo', 'repo-pr-12', 'repo-pr-13', 'repo-pr-7']);
+    ['repo', 'repo-pr-12', 'repo-pr-13', 'repo-pr-26', 'repo-pr-7']);
 });
 
 test('Git actions: the worktree list names each folder and its chats; a row acts only in a folder git lists', async (t) => {

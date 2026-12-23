@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { createChat } from '../apps/server/chat.mjs';
 import { createLifecycle } from '../apps/server/lifecycle.mjs';
@@ -47,4 +47,18 @@ test('chatsAt names each open chat with its newest folder; an archived chat and 
   ledger.db.prepare("INSERT INTO events (conversation, type, data, at) VALUES (?, 'user', ?, ?)").run(d, JSON.stringify({ text: 'hi' }), Date.now());
   const got = chat.macroLink.chatsAt().sort((x, y) => x.id.localeCompare(y.id));
   assert.deepEqual(got, [{ id: a, folder: '/w/repo-side' }, { id: b, folder: '/w/repo' }]);
+});
+
+// Work on PR's folder as a new chat would take it (macroLink.chatFolder): workspace-relative inside the workspace, and a
+// folder outside it refused (not Unrestricted).
+test('chatFolder maps a path inside the workspace to a relative folder and refuses one outside', async (t) => {
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'p9-chat-folder-')));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(path.join(dir, 'ws', 'repo-pr-7'), { recursive: true }); await mkdir(path.join(dir, 'out'));
+  const ledger = openLedger(path.join(dir, 'ledger.db'));
+  const chat = createChat({ ledger, workspace: path.join(dir, 'ws'), adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'),
+    instance: 'cf-' + process.pid, lifecycle: createLifecycle() });
+  t.after(() => chat.shutdown());
+  assert.equal(await chat.macroLink.chatFolder(path.join(dir, 'ws', 'repo-pr-7')), 'repo-pr-7');
+  await assert.rejects(chat.macroLink.chatFolder(path.join(dir, 'out')), /unsafe-path/);
 });
