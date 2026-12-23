@@ -1,4 +1,5 @@
 import { Marked } from 'marked';
+import { webLink } from '../../../packages/protocol/web-link.mjs';
 import { artifactInfo, artifactChip } from './artifact.mjs';
 import { codePieces, codeColoursBump } from './code-colours.mjs';
 import { paceOf, shellLine } from '../../../packages/protocol/index.mjs';
@@ -176,10 +177,7 @@ export function paceRow(label, w, mins, now = Date.now()) {
 // (agent replies, P9): a link opens outside P9 only when it is one plain http(s) address (webLink); then the host shows
 // after text that is not the address, so a reply cannot dress one site as another; anything else stays as in md.
 // Desktop and phone both use them; the desktop's click goes to main (p9:open-link), which checks the URL again.
-export const webLink = href => {
-  if (typeof href !== 'string' || href.length > 2048 || /[\s\p{Cc}\p{Cf}]/u.test(href)) return null;
-  try { const u = new URL(href); return (u.protocol === 'https:' || u.protocol === 'http:') && !u.username && !u.password ? u : null; } catch { return null; }
-};
+export { webLink };
 const textLink = function (t) { return `<span class="link" title="${esc(t.href)}">${this.parser.parseInline(t.tokens)}</span>`; };
 // O37 (row 18): a fenced block in a listed language is coloured once its closing fence has arrived, so a block still
 // streaming in is drawn plain and is parsed once, not on every update. Every piece of text goes through esc(); the classes

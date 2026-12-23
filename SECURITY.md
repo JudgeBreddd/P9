@@ -2331,6 +2331,14 @@ workflow has `contents: read` and writes nothing back but its own run summary.
 Things P9 does that reach the network or a host outside your machine, each covered
 in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28, 39, 40, 44):
 
+- **Chat link previews.** Resting the mouse on a link in a chat message requests the
+  preview before opening the link. The authenticated daemon sends a plain HTTP(S) GET
+  to the full address, including its path and query, from the daemon's network. The
+  site sees the daemon's IP address. Local, LAN and Tailscale addresses are allowed.
+  The request carries no cookies or credentials. A site can still act on a GET, so a
+  preview can use a one-time link. The daemon follows up to three redirects, reads
+  up to 64 KiB of HTML, and uses a three-second total deadline. It caches the page
+  title and site in memory. Rendering the message by itself sends no request.
 - **Pets (petdex).** Settings > Pets fetches petdex.dev's manifest (https only, capped) and,
   for a pet found there, its `pet.json` and spritesheet from `https://assets.petdex.dev` only;
   nothing downloaded is ever run.

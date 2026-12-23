@@ -11,7 +11,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { getRequestListener } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
-import { ORIGIN, MAX_BYTES, PUBLIC_ROUTES, FRAME_CSP, parseSave, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl } from '../../packages/protocol/index.mjs';
+import { ORIGIN, MAX_BYTES, PUBLIC_ROUTES, FRAME_CSP, parseSave, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
 import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, openTrash, intoTrash, setProtection, protection, guardFolders, isGuarded, holdsWorkspace, lockedName, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
@@ -51,6 +51,8 @@ import { daemonEditor, editorProblem, editorDownload, EDITOR_DIR } from '../desk
 import { AGENTS, adminCommand, wizardDependencies, found as onPath } from './deps.mjs';
 import pkg from '../../package.json' with { type: 'json' };
 import { setupRoutes } from './setup-routes.mjs';
+import { linkPreviews } from './link-preview.mjs';
+import { webLink } from '../../packages/protocol/web-link.mjs';
 import { createMachine } from './machine.mjs';
 import { createMachineLinks } from './machine-links.mjs';
 
@@ -783,6 +785,14 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const sizes = ownership && planSizes({ limitsFile: path.join(ownership, 'usage-limits.db'), turnsFile: path.join(ownership, 'telemetry.db') });
   api.get('/usage/plan', async (c) => c.json(usageReport((await usageNow()).limits, Date.now(), sizes?.()))); // USE-1: plan_usage's answer
   api.post('/anymouse', async (c) => reply(c, await anymouse(await json(c))));
+  const previewLink = linkPreviews();
+  api.post(LINK_PREVIEW_ROUTE, async (c) => {
+    const url = webLink((await json(c).catch(() => null))?.url);
+    if (!url) return c.json({ error: 'invalid-url' }, 400);
+    stillAuthorized();
+    const preview = await previewLink(url);
+    return preview ? c.json(preview) : c.body(null, 204);
+  });
   api.get('/chat/:id/notes', (c) => reply(c, chat.workerNotes(c.req.param('id'))));
   api.get('/chat/:id/folder', async (c) => reply(c, await chat.folder(c.req.param('id'))));
   api.post('/chat/:id/paths', async (c) => { const body = await c.req.json().catch(() => null); return reply(c, await chat.paths(c.req.param('id'), body?.paths)); });

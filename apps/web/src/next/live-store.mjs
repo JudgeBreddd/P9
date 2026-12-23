@@ -1243,6 +1243,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // Desktop only (the daemon serves these to the desktop alone): a new sprint to prepare, and every sprint's settings.
     newSprint: (id, title) => call('newSprint', { id, title }),
     sprintSettings: (id, source, setup) => call('sprintSettings', { id, source, setup }),
+    linkPreview: (_id, url) => chat('linkPreview', { url }).then(r => r.status === 200 ? r.body : null, () => null),
     // The paths the daemon finds in a chat's reply (chat-paths.mjs pathAsk.ask): its found list, or null with no answer.
     paths: (id, list) => call('chatPaths', { id, paths: list }).then(r => r?.status === 200 && Array.isArray(r.body?.found) ? r.body.found : null),
     // The daemon sends no event for a rename or a delete, so the list (the rows' and breadcrumb's names) is read again.

@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { RAISE } from '../../packages/protocol/index.mjs';
+import { RAISE, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
 import { checkpoint } from './checkpoint.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -478,8 +478,8 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
 export function operations(ledger, login) {
   return async (c, next) => {
     // A file's pieces are a read sent as a POST (its offset in the body): nothing to replay, and up to 4 MiB of base64 each
-    // that would otherwise sit in the ledger for a week.
-    if (['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) || READ_POST.test(c.req.path)) return next();
+    // that would otherwise sit in the ledger for a week. Link previews are also reads and stay out of the ledger.
+    if (['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) || READ_POST.test(c.req.path) || c.req.path === LINK_PREVIEW_ROUTE) return next();
     const id = c.req.header('x-p9-op') ?? '';
     if (!UUID.test(id)) return c.json({ error: 'operation-id-required' }, 428);
     const fingerprint = createHash('sha256').update(c.req.method + ' ' + c.req.path + '\n' + await c.req.text()).digest('hex');

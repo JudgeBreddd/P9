@@ -37,6 +37,7 @@ export const PARTS = Object.freeze(['text', 'quick_note', 'notes', 'folders', 'r
 // The most events one history read returns (events with only and tail): the daemon refuses more, the desktop's bridge
 // too, and every screen loads a chat and each Show earlier page in reads of this size.
 export const TAIL_MAX = 200;
+export const LINK_PREVIEW_ROUTE = '/chat/link-preview';
 
 // A chat's last used time (History, the panel, the phone) is its newest event but these: the stops a close, an exit or a
 // restart write, its created event, and the bookkeeping the user does to it (move to a project, rename, archive; Builder,

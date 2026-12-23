@@ -1,7 +1,8 @@
 // The window's chat actions (main.mjs p9:chat): each names a daemon route and passes the body on; the daemon checks every
 // field again. Its own module so a phone's /next can name the same routes over HTTP. agentIds: the agent catalog's ids.
 // NEXT_MISSION is the other channel's list (p9:mission), kept here so a test can import it without Electron.
-import { TAIL_MAX } from '../../packages/protocol/index.mjs';
+import { webLink } from '../../packages/protocol/web-link.mjs';
+import { TAIL_MAX, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
 import { projectRoutes } from './project-routes.mjs';
 
 export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
@@ -101,6 +102,7 @@ export const NEXT_ACTIONS = [
   'deviceRefuse',
   'deviceRemove',
   'chatPaths',
+  'linkPreview',
   'schedules',
   'saveSchedule',
   'removeSchedule',
@@ -169,6 +171,7 @@ export const chatRoutes = (AGENT_IDS) => {
       && ['GET', `/chat/events?shots=1&after=${after}&wait=${wait}${only ? '&only=' + only.join(',') : ''}${until === undefined ? '' : '&until=' + until}${tail === undefined ? '' : '&tail=' + tail}`],
     create: body => ['POST', '/chat', body],
     chatFolder: ({ id: item }) => uuid(item) && ['GET', `/chat/${item}/folder`],
+    linkPreview: ({ url }) => webLink(url) && ['POST', LINK_PREVIEW_ROUTE, { url }],
     // F10 b: which written paths this chat could read (the daemon checks each again; at most 100, as it allows).
     chatPaths: ({ id: item, paths }) => uuid(item) && Array.isArray(paths) && paths.length >= 1 && paths.length <= 100 && paths.every(p => typeof p === 'string' && p.length <= 1024) && ['POST', `/chat/${item}/paths`, { paths }],
     prompt: ({ id: chat, ...body }) => uuid(chat) && ['POST', `/chat/${chat}/prompt`, body],
