@@ -161,17 +161,20 @@ function ThreadCard({
     {menu}
     </div>
   )
-  if (!thread.peek) return row
-  // A hover card on Base UI's Tooltip (already loaded; it adds no role or tab stop to the row): a mouse resting on the
-  // row opens it beside the sidebar. A press anywhere on the row (select, the More menu, the start of a drag) cancels a
-  // pending open and closes an open card, so it never pins open, never pops up beside a menu, and never covers a drop.
+  return thread.peek ? <PeekCard peek={thread.peek} row={row} /> : row
+}
+
+// A chat's hover card on Base UI's Tooltip (already loaded; it adds no role or tab stop to the row): a mouse resting on the
+// row opens it beside the sidebar. A press anywhere on the row (select, the More menu, the start of a drag) cancels a
+// pending open and closes an open card, so it never pins open, never pops up beside a menu, and never covers a drop.
+export function PeekCard({ peek, row, side = "right" }: { peek: () => React.ReactNode; row: React.ReactElement; side?: "right" | "top" }) {
   return (
     <TooltipPrimitive.Root>
       <TooltipPrimitive.Trigger delay={500} closeDelay={100} render={row} />
       <TooltipPrimitive.Portal>
-        <TooltipPrimitive.Positioner side="right" align="start" sideOffset={8} className="isolate z-50">
+        <TooltipPrimitive.Positioner side={side} align="start" sideOffset={8} className="isolate z-50">
           <TooltipPrimitive.Popup data-slot="thread-peek" className="z-50 flex w-72 flex-col rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden">
-            {thread.peek()}
+            {peek()}
           </TooltipPrimitive.Popup>
         </TooltipPrimitive.Positioner>
       </TooltipPrimitive.Portal>
