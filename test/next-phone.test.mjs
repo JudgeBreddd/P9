@@ -239,7 +239,8 @@ test('a phone\'s /next hides what only the desktop can do, and its message box k
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('[data-slot="macro-card"]').getByRole('button', { name: 'New', exact: true }).count(), 0);
   await page.keyboard.press('Escape'); // the card's drawer, after its checklist
-  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+  const sidebar = page.getByRole('button', { name: 'Open threads sidebar', exact: true });
+  await sidebar.click();
   const more = page.getByRole('button', { name: /^More for / }).first();
   const item = (name) => page.getByRole('menuitem', { name, exact: true });
   const openMenu = async () => {
@@ -256,17 +257,22 @@ test('a phone\'s /next hides what only the desktop can do, and its message box k
 
   const id = created.body.conversation;
   const conversation = async () => (await server.desk('/chat')).body.conversations.find((chat) => chat.id === id);
-  const toggle = async (name, route, field, on) => {
+  const toggle = async (name, route, field, on, confirmation) => {
     const result = page.waitForResponse((r) => r.url() === server.origin + '/chat/' + id + '/' + route && r.request().method() === 'POST');
     await item(name).click();
     assert.equal((await result).status(), 200);
     assert.equal(Boolean((await conversation())[field]), on);
+    await item(name).waitFor({ state: 'hidden' });
+    if (confirmation) {
+      await page.locator('[data-slot="row-note"]').getByText(confirmation).waitFor();
+      await sidebar.click();
+    }
     await openMenu();
   };
   await toggle('Pin', 'pin', 'pinned', true);
   await toggle('Unpin', 'pin', 'pinned', false);
-  await toggle('Open to questions', 'askable', 'askable', true);
-  await toggle('Close to questions', 'askable', 'askable', false);
+  await toggle('Open to questions', 'askable', 'askable', true, /is open to questions/);
+  await toggle('Close to questions', 'askable', 'askable', false, /no longer takes questions/);
   await item('Open to questions').waitFor();
 });
 
