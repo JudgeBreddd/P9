@@ -10,6 +10,7 @@ import { frameCard, frameWithData } from '../apps/web/src/k9/widgets/card.mjs';
 import { parseWidget, loadFolders } from '../apps/web/src/k9/folder.mjs';
 import { withSettings } from '../apps/web/src/k9/settings.mjs';
 import { omakasePrompt } from '../apps/web/src/k9/omakase.mjs';
+import { kitCss } from '../apps/web/src/k9/kit.mjs';
 import { cardNotes, needsOf, ASKS_LINE, shareDraft } from '../apps/web/src/k9/ekiben.mjs';
 import { mountCard } from '../apps/web/src/artifact.mjs';
 
@@ -315,4 +316,13 @@ test('the live push and the Settings switch both tell Asks widgets to read again
   const src = (f) => readFileSync(path.join(root, 'apps/web/src', f), 'utf8');
   assert.match(src('next/live-store.mjs'), /if \(ev\.type === 'ask' [^\n]*\n\s*globalThis\.dispatchEvent\?\.\(new Event\('p9:asks'\)\)/);
   assert.match(src('next/settings-chat.tsx'), /setAsks\(r\.body\.on\);[^\n]*dispatchEvent\(new Event\("p9:asks"\)\)/);
+});
+
+test('a visual\'s blue is the theme\'s --ring, or P9\'s starlight blue where --ring is a grey', () => {
+  const blue = (dark, ring) => kitCss(dark, (v) => (v === '--ring' ? ring : '')).match(/--p9-blue:([^;]*)/)[1];
+  assert.equal(blue(true, '#8ca6ec'), '#8ca6ec', 'the default dark theme: its own --ring');
+  assert.equal(blue(true, 'oklch(0.719 0.132 264)'), 'oklch(0.719 0.132 264)', 'a theme whose --ring has a colour keeps it');
+  assert.equal(blue(false, 'oklch(0.7 0 0)'), '#3a5fc8', 'the default light theme\'s grey --ring: the darker blue');
+  assert.equal(blue(true, 'oklch(0.52 0 0)'), '#8ca6ec', 'a grey --ring in dark: starlight');
+  assert.equal(blue(false, ''), '#3a5fc8', 'no --ring at all');
 });

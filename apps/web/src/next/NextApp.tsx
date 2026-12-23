@@ -108,6 +108,7 @@ import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import type { UserAsk } from "./ask-block"
 const AskBlock = lazy(() => import("./ask-block").then((m) => ({ default: m.AskBlock })))
+const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
@@ -123,7 +124,7 @@ import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 const CodeView = lazy(() => import("@/components/ui/code-view").then((m) => ({ default: m.CodeView })))
-import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
+import { mountVisual, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
 import { WHATS_NEW } from "../whats-new.mjs"
 import { commands } from "../commands.mjs"
@@ -216,7 +217,7 @@ type Artifact = { kind: string; lang: string; mode: string; title: string; src: 
 // A file this chat changed (live-card.mjs changesOf): one row per file, at its newest write.
 type Change = { id: string; path: string; name: string; kind: string; add: number; del: number; line: number; deleted: boolean; from?: string; diffs: unknown[] }
 
-// An artifact in the old screen's sandboxed frame (artifact.mjs mountFrame: scripts only, no same-origin, its own page:
+// An artifact in the old screen's sandboxed frame, with P9's theme put in (artifact.mjs mountVisual: scripts only, no same-origin, its own page:
 // p9://frame/ in the window, the server's /frame/ in a browser). It runs nothing in this page; an error it reports shows below it.
 function ArtifactFrame({ artifact, onSelection }: { artifact: Artifact; onSelection: (text: string) => void }) {
   const box = React.useRef<HTMLDivElement>(null)
@@ -228,7 +229,7 @@ function ArtifactFrame({ artifact, onSelection }: { artifact: Artifact; onSelect
     if (!el) return
     setError("")
     const page = location.protocol === "p9:" ? "p9://frame/" : "/frame/"
-    const frame = mountFrame(el, artifact, { page, base: new URL("/frame/", location.href).href, onSelection: (text: string) => pick.current(text), onHeight: undefined, onOpen: undefined, onState: (kind: string, text: string) => setError(kind === "error" ? text || "The artifact could not be drawn." : "") })
+    const frame = mountVisual(el, artifact, { page, base: new URL("/frame/", location.href).href, onSelection: (text: string) => pick.current(text), onHeight: undefined, onOpen: undefined, onState: (kind: string, text: string) => setError(kind === "error" ? text || "The artifact could not be drawn." : "") })
     frame.className = "h-full w-full rounded-md border border-border bg-background"
     return () => frame.remove()
   }, [artifact])
@@ -2010,7 +2011,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     turnSeen.current = { ...now, open: ended }
     if (!isLive || !c || c.loading) return // seen is filled from the chat's history once it is read
     const from = msgs.findLastIndex((m) => m.role === "user") + 1
-    const arts = (list: typeof msgs) => list.flatMap((m) => (m.role === "assistant" && m.parts ? m.parts.flatMap((p) => ("artifact" in p ? [p.artifact] : [])) : []))
+    const arts = (list: typeof msgs) => list.flatMap((m) => (m.role === "assistant" && m.parts ? m.parts.flatMap((p) => ("artifact" in p && p.artifact.mode !== "inline" ? [p.artifact] : [])) : []))
     const seen = artSeen.current.get(c.id) ?? new Set<string>()
     artSeen.current.set(c.id, seen)
     if (!ended) return void arts(going ? msgs.slice(0, from) : msgs).forEach((a) => seen.add(artSig(a)))
@@ -2029,6 +2030,12 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   }
   // Focus starts on its title, not in the frame: a key pressed in the frame goes to the frame's page, so Esc would not close it.
   const artifactTitle = React.useRef<HTMLHeadingElement>(null)
+  // A visual reply (no placement word): inline at full width; its full-screen button opens the artifact view full screen.
+  const visual = (a: Artifact, key: React.Key) => (
+    <React.Suspense key={key} fallback={null}>
+      <InlineVisual a={a} onFull={() => openArtifact({ ...a, mode: "full" })} />
+    </React.Suspense>
+  )
   const chip = (a: Artifact, key: React.Key) => (
     <Button key={key} type="button" variant="outline" size="sm" onClick={() => openArtifact(a)} aria-label={`Open the artifact ${a.title}`} data-no-quote className="my-1 h-auto max-w-full shrink justify-start gap-2 py-1.5">
       <FileTextIcon className="size-3.5 shrink-0 text-ring" />
@@ -3426,7 +3433,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                       )}
                     </div>
                     <div data-reply={msg.ask ? undefined : msg.id} data-cur={msg.cur} className={cn("text-sm leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
-                      {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? chip(p.artifact, k)
+                      {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? p.artifact.mode === "inline" ? visual(p.artifact, k) : chip(p.artifact, k)
                         : <Markdown key={k} text={p.text} chat={activeChat?.id} github={!!githubRepo} />))
                         : <Markdown text={msg.text ?? ""} chat={activeChat?.id} github={!!githubRepo} />}
                     </div>

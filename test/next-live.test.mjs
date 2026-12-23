@@ -4626,7 +4626,7 @@ test('live store: an artifact block in a reply is cut out as an artifact, and th
     ev(56, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Windows lines:\r\n```svg artifact full\r\n<svg/>\r\n```\r\n' }, messageId: 'mc' }));
   await b.polled(56);
   const said = store.getState().chats.find(c => c.id === A).messages.filter(m => m.role === 'assistant');
-  const demo = { kind: 'html', lang: 'html', mode: 'panel', title: 'Demo page', src: '<b>hi</b>' };
+  const demo = { kind: 'html', lang: 'html', mode: 'inline', title: 'Demo page', src: '<b>hi</b>' }; // no mode word: inline
   assert.deepEqual(said.find(m => m.text.startsWith('Here')).parts, [{ text: 'Here it is:' }, { artifact: demo }, { text: 'Done.' }], 'the words around it stay, in order');
   assert.equal(said.find(m => m.text.startsWith('Plain')).parts, undefined, 'a reply with no block is drawn as its text');
   assert.deepEqual(said.find(m => m.text.startsWith('Windows')).parts, [{ text: 'Windows lines:' }, { artifact: { kind: 'svg', lang: 'svg', mode: 'full', title: 'SVG', src: '<svg/>' } }], 'a block with Windows line ends is still found');

@@ -1,11 +1,12 @@
 import { esc, md } from './helpers.mjs';
 // Artifacts (item 19, threat model row 65). An agent marks one with a fenced block whose info string reads
 //   ```<type> artifact [panel|pinned|full] [title words]
-// type: html, svg, mermaid, jsx/tsx/react, md/markdown; any other language is a code artifact. No mode word = panel.
-// The chat shows a chip in its place (mdReply, helpers.mjs); the block itself never runs in the chat. A viewer without
+// type: html, svg, mermaid, jsx/tsx/react, md/markdown; any other language is a code artifact. No mode word = inline: the
+// chat draws it where the block sits, full width, in its frame (next/visual.tsx); a block inside a list or quote is a chip
+// (mdReply, helpers.mjs). The block itself never runs in the chat page. A viewer without
 // this (an older P9, a terminal) shows it as ordinary code. /next on the desktop and the phone shares this file.
 const KINDS = { html: 'html', svg: 'svg', mermaid: 'mermaid', jsx: 'react', tsx: 'react', react: 'react', md: 'markdown', markdown: 'markdown' };
-export const ART_MODES = ['panel', 'pinned', 'full'];
+export const ART_MODES = ['inline', 'panel', 'pinned', 'full'];
 export const noteKind = k => k === 'plan' ? 'markdown' : k; // #614: the Plan and a Markdown copy of it share one comment state (the reuse checks)
 // One artifact version's identity: two sends of the same title differ by it.
 export const artSig = a => JSON.stringify([a.kind, a.lang, a.title, a.src]);
@@ -14,7 +15,7 @@ export function artifactInfo(info) {
   const w = String(info ?? '').trim().split(/\s+/);
   if (w[1]?.toLowerCase() !== 'artifact' || !/^[\w+#.-]{1,32}$/.test(w[0])) return null;
   const mode = ART_MODES.includes(w[2]?.toLowerCase()) ? w[2].toLowerCase() : null, kind = KINDS[w[0].toLowerCase()] ?? 'code';
-  return { kind, lang: w[0], mode: mode ?? 'panel', title: w.slice(mode ? 3 : 2).join(' ').slice(0, 120) || KIND_NAMES[kind] + (kind === 'code' ? ' · ' + w[0] : '') };
+  return { kind, lang: w[0], mode: mode ?? 'inline', title: w.slice(mode ? 3 : 2).join(' ').slice(0, 120) || KIND_NAMES[kind] + (kind === 'code' ? ' · ' + w[0] : '') };
 }
 // The chip that stands in for the block: everything in it is escaped text, src included (a click reads it back from the dataset).
 export const artifactChip = (a, src) => `<button type="button" class="artifact-chip" data-artifact data-kind="${esc(a.kind)}" data-lang="${esc(a.lang)}" data-mode="${esc(a.mode)}" data-title="${esc(a.title)}" data-src="${esc(src)}" title="Open the artifact"><span class="art-kind">${esc(KIND_NAMES[a.kind])}</span><span class="art-title">${esc(a.title)}</span></button>`;
@@ -28,7 +29,7 @@ export const artifactsIn = text => {
 
 // What goes into the frame: one HTML document, and the names of the runtimes it needs (dist/frame/<name>.js, fetched by
 // this page and handed over as text). Markdown goes through md (row 18: raw HTML shows as text, links are not links).
-const STYLE = '<style>:root{color-scheme:light dark}body{font:14px/1.55 system-ui,sans-serif;margin:16px}pre{white-space:pre-wrap;word-break:break-word;font:12.5px/1.5 ui-monospace,monospace}pre.mermaid{white-space:pre;text-align:center}svg{max-width:100%;height:auto}</style>';
+const STYLE = '<style>:root{color-scheme:light dark}body{font:14px/1.55 var(--p9-font,system-ui,sans-serif);margin:16px}pre{white-space:pre-wrap;word-break:break-word;font:12.5px/1.5 var(--p9-mono,ui-monospace,monospace)}pre.mermaid{white-space:pre;text-align:center}svg{max-width:100%;height:auto}</style>';
 const page = (body, more = '') => `<!doctype html><html><head><meta charset="utf-8">${STYLE}</head><body>${body}${more}</body></html>`;
 const inline = value => JSON.stringify(value).replace(/</g, '\\u003c'); // a string literal that cannot close its <script>
 const fail = "e => parent.postMessage({ p9: 'frame', kind: 'error', text: String(e && e.message || e).slice(0, 500) }, '*')";
@@ -116,6 +117,12 @@ export const mountCard = (box, title, html, opts) => { const kit = opts?.kit ?? 
   const frame = mountFrame(box, { kind: 'html', title, src: html }, { ...opts, what: 'card', after: k.then(m => m.kitTag),
     onHeight: h => { frame.style.height = Math.min(720, Math.max(60, h)) + 'px'; } });
   k.then(m => m.kitFollow(frame), () => {}); return frame; };
+
+// A visual reply or an open artifact (next/visual.tsx, NextApp's ArtifactFrame): this frame with the style kit and VISUAL
+// after the artifact's HTML, as Mission cards get the kit (P9's theme, type and table style), re-themed in place on a switch.
+export const mountVisual = (box, a, opts) => { const kit = import('./k9/kit.mjs');
+  const frame = mountFrame(box, a, { ...opts, after: kit.then(m => () => m.kitTag() + m.VISUAL, () => { throw new Error('The style kit did not load'); }) });
+  kit.then(m => m.kitFollow(frame), () => {}); return frame; };
 
 // modes (desktop): [{ label, on, go }], the panel's Pin and Full screen toggles.
 // Highlight and comment: select text in the frame, write a comment, Add; collect several; Send comments sends them as

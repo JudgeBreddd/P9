@@ -1008,7 +1008,7 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   // The last reply before the page opened holds an artifact.
   // An approval reads exactly as sent: two spaces inside a quoted argument stay two, and each line is its own.
   const SPACED = 'Run a command in this chat\'s folder.\nCommand: ' + JSON.stringify('cp "two  spaces.txt" "/tmp/out  dir/"') + '\nFolder: "/tmp"';
-  const history = [...HISTORY.slice(0, -1), ev(7, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n\n```html artifact Old page\n<p>old</p>\n```\n' }, messageId: 'm2' }), HISTORY.at(-1), ev(9, W, 'approval', { request: 'r7', toolCall: { title: SPACED }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] })];
+  const history = [...HISTORY.slice(0, -1), ev(7, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n\n```html artifact panel Old page\n<p>old</p>\n```\n' }, messageId: 'm2' }), HISTORY.at(-1), ev(9, W, 'approval', { request: 'r7', toolCall: { title: SPACED }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] })];
   await page.addInitScript(({ LIST, HISTORY }) => {
     let queue = [], wake = null;
     window.push = (...e) => { queue.push(...e); HISTORY.push(...e); wake?.(); }; // a chat read again has what was sent
@@ -1061,7 +1061,7 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   const view = page.locator('[data-slot="artifact-view"]'), frame = page.frameLocator('[data-slot="artifact-view"] iframe');
   const turn = async (n, src) => {
     await page.evaluate(([n, src]) => window.push({ cursor: n, conversation: '11111111-1111-4111-8111-111111111111', type: 'update', at: Date.now(),
-      data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>' + src + '</p>\n```\n' }, messageId: 'v' + n } }), [n, src]);
+      data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact panel Demo page\n<p>' + src + '</p>\n```\n' }, messageId: 'v' + n } }), [n, src]);
     // The box's Stop: this chat's own turn runs (the header's Stop all shows for the running worker already).
     await page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await view.count(), 0, 'nothing opens while the turn runs');
@@ -1119,7 +1119,7 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   await pinned.waitFor({ state: 'detached' });
   await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
   // A turn ending with the view open on the same title, nothing typed: the new version takes the view.
-  await ends(40, 'Here:\n\n```html artifact Demo page\n<p>three</p>\n```\n');
+  await ends(40, 'Here:\n\n```html artifact panel Demo page\n<p>three</p>\n```\n');
   await view.getByRole('heading', { name: 'Demo page · version 3 of 3' }).waitFor({ timeout: 10000 });
   await frame.getByText('three', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
@@ -1132,7 +1132,7 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   // does not open it later.
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Old chat' }).click();
   await page.evaluate(() => window.push({ cursor: 60, conversation: '11111111-1111-4111-8111-111111111111', type: 'update', at: Date.now(),
-    data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Away:\n\n```html artifact Away page\n<p>away</p>\n```\n' }, messageId: 'v60' } }));
+    data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Away:\n\n```html artifact panel Away page\n<p>away</p>\n```\n' }, messageId: 'v60' } }));
   await page.evaluate(() => window.push({ cursor: 61, conversation: '11111111-1111-4111-8111-111111111111', type: 'turn-end', at: Date.now(), data: { stopReason: 'end_turn' } }));
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Deploy check' }).getByText(/^Working/).waitFor({ state: 'detached', timeout: 10000 });
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Deploy check' }).click();
@@ -1158,8 +1158,12 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   await page.keyboard.press('Escape');
   await view.waitFor({ state: 'detached' });
   await ends(100, 'Plain:\n\n```html artifact Plain one\n<p>plain</p>\n```\n');
+  // No mode word: a visual reply, drawn in the reply itself; nothing opens over the chat or beside it.
+  await page.locator('[data-slot="visual"]').frameLocator('iframe').getByText('plain', { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await view.count(), 0, 'no mode word: no dialog');
+  assert.equal(await pinned.count(), 0, 'no mode word: not pinned');
+  await ends(110, 'Panel:\n\n```html artifact panel Panel one\n<p>panel</p>\n```\n');
   await page.locator('[data-slot="artifact-view"]:not([data-full])').waitFor({ timeout: 10000 });
-  assert.equal(await pinned.count(), 0, 'no mode word: the panel, not pinned');
   await page.keyboard.press('Escape');
   await view.waitFor({ state: 'detached' });
   // Its chip opens it again in its own mode.
@@ -1222,8 +1226,8 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-  const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n' }, messageId: 'm3' });
-  const react = ev(10, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n```jsx artifact Counter\nexport default function Counter() { return <p>drawn by react</p> }\n```\nThat is all.' }, messageId: 'm3' });
+  const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact panel Demo page\n<p>x</p>\n```\n' }, messageId: 'm3' });
+  const react = ev(10, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n```jsx artifact panel Counter\nexport default function Counter() { return <p>drawn by react</p> }\n```\nThat is all.' }, messageId: 'm3' });
   // The chat's edit calls, for the Changes tab: a.ts written twice, gone.ts once, a relative name once, one outside the workspace.
   const edit = (n, id, p, oldText, newText) => ev(n, A, 'update', { sessionUpdate: 'tool_call', toolCallId: id, title: 'Edit ' + p, kind: 'edit', status: 'completed', content: [{ type: 'diff', path: p, oldText, newText }] });
   const edits = [edit(11, 'c1', '/w/src/a.ts', 'one\ntwo', 'one\nTWO'), edit(12, 'c2', '/w/src/gone.ts', 'x', 'y'), edit(13, 'c3', '/w/src/a.ts', 'one\nTWO', 'ONE\nTWO\nthree'), edit(14, 'c4', 'rel.md', 'a', 'b'), edit(15, 'c5', '/else/x.ts', 'p', 'q')];
@@ -2429,7 +2433,7 @@ test('/next live: comments on an artifact: picked text, several comments, sent a
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-  const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>the big title</p>\n```\n\n```html artifact Other\n<p>y</p>\n```\n' }, messageId: 'm3' });
+  const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact panel Demo page\n<p>the big title</p>\n```\n\n```html artifact panel Other\n<p>y</p>\n```\n' }, messageId: 'm3' });
   await page.addInitScript(({ LIST, HISTORY }) => {
     window.p9 = { chat: async (action, body) => {
       (window.__calls ||= []).push([action, body]);
