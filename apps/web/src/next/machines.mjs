@@ -38,6 +38,23 @@ export function normalizeAddress(raw) {
   return url.origin;
 }
 
+// What the link form takes beyond a full address: a bare MagicDNS name (with the tailnet suffix this machine's tailscale
+// reports) or a *.ts.net name with no scheme. Both become https, and everything still goes through normalizeAddress.
+const LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+const BARE = new RegExp(`^${LABEL}$`, 'i');
+const SUFFIX = new RegExp(`^(?:${LABEL}\\.)+${LABEL}$`, 'i');
+const TS_NAME = new RegExp(`^((?:${LABEL}\\.)+ts\\.net)\\.?/?$`, 'i');
+export const bareName = (raw) => BARE.test(raw.trim());
+
+export function expandAddress(raw, suffix) {
+  if (typeof raw !== 'string') return null;
+  const typed = raw.trim();
+  const named = TS_NAME.exec(typed);
+  if (named) return normalizeAddress('https://' + named[1]);
+  if (!bareName(typed)) return normalizeAddress(typed);
+  return suffix && SUFFIX.test(suffix) ? normalizeAddress(`https://${typed}.${suffix}`) : null;
+}
+
 const safeRead = (storage) => {
   if (!storage) return [];
   try {

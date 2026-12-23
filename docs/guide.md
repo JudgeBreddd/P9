@@ -328,6 +328,17 @@ The files panel's **Send files to remote** copies your workspace's files to the 
 - Any file the send replaces goes to P9's recovery folder first, so it can be put back.
 - Settings → Remote Connect → Send files sets three limits: the largest file, the most files in one send, and the most data in one send. A send over a limit is refused before anything is copied, and the message names the limit.
 
+### Your machines
+
+Link two P9 machines and each one's chats and Asks show in the other's window. Link only machines you trust with each other: linked machines are one trust zone.
+
+1. On the machine you want to reach, turn on [phone access](#turn-on-phone-access). Linking uses the same https address.
+2. On the machine you are at, open Settings → Remote Connect → Your machines and enter the other machine's address. On a tailnet its name is enough (`my-server`): P9 asks this computer's `tailscale` for the rest and shows the address, for example `https://my-server.tail1234.ts.net`, before you link. A full https address works too.
+3. Choose **Link machine**. A 6-digit code appears.
+4. On the other machine, in the same place under **Waiting to link**, check the code matches and choose **Approve**. The request lasts 10 minutes.
+
+The link form is in the desktop app. To link both ways, the machine you are at needs phone access on too; without it the other machine cannot reach back. **Unlink** on either machine ends the link.
+
 ## Phone
 
 An optional phone view on your Tailscale network, signed in with a passkey that you approve from the computer. [Turn on phone access](#turn-on-phone-access) has the setup steps. An approved phone can do what you can do in P9, so approve only your own devices; a lost phone is cut off by revoking it from the desktop.

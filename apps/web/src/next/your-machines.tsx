@@ -2,19 +2,23 @@
 // Hold switch, and (on desktop) linking/unlinking machines via 6-digit approval.
 // Lazy-loaded inside Settings so startup JS carries none of it.
 import * as React from "react"
-import { Button } from "@/components/ui/button"
+import { CircleHelpIcon } from "lucide-react"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { Row } from "./settings"
 import { MachineIcon } from "./machine-icon"
-import { subscribeCatalog, normalizeAddress, type MachineEntry, type MachineCatalog } from "./machines.mjs"
+import { subscribeCatalog, normalizeAddress, expandAddress, bareName, type MachineEntry, type MachineCatalog } from "./machines.mjs"
 import { addLinkedPeers } from "./peer-auth.mjs"
 
 type LinkRecord = { machineId: string; name: string; origin: string | null; state: string; created: number }
 type LinkRequest = { id: string; machineId: string; name: string; origin: string | null; code: string; state: string; expires: number }
 type PendingOutbound = { requestId: string; code: string; peerName: string; peerOrigin: string }
 
-const p9 = () => (window as { p9?: { chat?: (action: string, body?: unknown) => Promise<{ status: number; body?: any }> } }).p9
+const p9 = () => (window as { p9?: { chat?: (action: string, body?: unknown) => Promise<{ status: number; body?: any }>; openDocs?: (section: string) => Promise<unknown> } }).p9
+const GUIDE = "https://github.com/JudgeBreddd/P9/blob/main/docs/guide.md#your-machines"
+const HELP = "How to link a machine"
 const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 
 export function YourMachines() {
@@ -27,7 +31,19 @@ export function YourMachines() {
   const [peerUrl, setPeerUrl] = React.useState("")
   const [linking, setLinking] = React.useState(false)
   const [outbound, setOutbound] = React.useState<PendingOutbound | null>(null)
+  const [suffix, setSuffix] = React.useState<string | null>(null)
+  const asked = React.useRef<Promise<string | null> | null>(null)
   const isDesktop = Boolean(p9()?.chat)
+
+  // The tailnet's name, asked when the address field is first used; one that could not be read is asked again.
+  const readSuffix = () => (asked.current ??= Promise.resolve(p9()?.chat?.("machineLink", { tailnet: true }))
+    .catch(() => null)
+    .then((r) => {
+      const found: string | null = r?.status === 200 && typeof r.body?.suffix === "string" ? r.body.suffix : null
+      if (found) setSuffix(found)
+      else asked.current = null
+      return found
+    }))
 
   React.useEffect(() => {
     let unsubList: (() => void) | null = null
@@ -130,10 +146,16 @@ export function YourMachines() {
 
   const startLink = async (e: React.SyntheticEvent) => {
     e.preventDefault()
-    const clean = normalizeAddress(peerUrl)
-    if (!clean) { setNote("Enter the other machine's https address (for example https://machine.tailnet.ts.net)."); return }
     setLinking(true)
     setNote("")
+    const clean = normalizeAddress(peerUrl) ?? expandAddress(peerUrl, suffix ?? await readSuffix())
+    if (!clean) {
+      setLinking(false)
+      setNote(bareName(peerUrl)
+        ? "P9 could not read this tailnet's name. Enter the full https address, for example https://my-server.tail1234.ts.net."
+        : "Enter the other machine's https address (for example https://machine.tailnet.ts.net).")
+      return
+    }
     const r = await p9()?.chat?.("machineLink", { origin: clean }).catch(() => null)
     setLinking(false)
     if (r?.status === 201 && r.body?.requestId && r.body?.code) {
@@ -161,9 +183,22 @@ export function YourMachines() {
     loadLinks()
   }
 
+  // Shown before linking, when what was typed is not already the address.
+  const expanded = normalizeAddress(peerUrl) ? null : expandAddress(peerUrl, suffix)
+
   return (
     <div data-slot="settings-machines" className="flex flex-col divide-y divide-border">
-      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Your machines</span>
+      <div className="flex items-center gap-1 pt-3 pb-1">
+        <span className="text-xs font-medium text-muted-foreground">Your machines</span>
+        <Tooltip>
+          <TooltipTrigger aria-label={HELP} render={p9()?.openDocs
+            ? <Button variant="ghost" size="icon-xs" onClick={() => void p9()?.openDocs?.("your-machines").catch(() => setNote("The docs did not open."))} />
+            : <a className={buttonVariants({ variant: "ghost", size: "icon-xs" })} href={GUIDE} target="_blank" rel="noreferrer" />}>
+            <CircleHelpIcon />
+          </TooltipTrigger>
+          <TooltipContent>{HELP}</TooltipContent>
+        </Tooltip>
+      </div>
       {list.map((m) => {
         const statusText = m.status === "connected" ? (m.version ? `Connected · v${m.version}` : "Connected")
           : m.status === "outdated" ? (m.error || "too old: update first, then connect")
@@ -220,10 +255,11 @@ export function YourMachines() {
       )}
       {isDesktop && (
         <form className="flex items-center gap-2 py-2" onSubmit={(e) => void startLink(e)}>
-          <Input value={peerUrl} onChange={(e) => setPeerUrl(e.currentTarget.value)} placeholder="https://machine.tailnet.ts.net" aria-label="Machine address to link" maxLength={256} autoComplete="off" spellCheck={false} className="flex-1" />
+          <Input value={peerUrl} onChange={(e) => setPeerUrl(e.currentTarget.value)} onFocus={() => void readSuffix()} placeholder="Machine name or https address" aria-label="Machine address to link" maxLength={256} autoComplete="off" spellCheck={false} className="flex-1" />
           <Button type="submit" disabled={linking}>{linking ? "Linking…" : "Link machine"}</Button>
         </form>
       )}
+      {isDesktop && expanded && <p data-slot="machine-link-preview" className="py-1.5 text-xs text-muted-foreground">Will link to <span className="font-mono break-all">{expanded}</span></p>}
       {note && <p role="alert" className="py-1.5 text-xs text-destructive">{note}</p>}
     </div>
   )
