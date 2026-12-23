@@ -1,0 +1,423 @@
+// Linked P9 machines: 6-digit approval handshake, per-direction bearer tokens (stored hashed on the receiver),
+// device state sync (revoked always wins), one-time pass relay, and unlink across both sides.
+import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
+import { parsePeerOrigin } from '../../packages/protocol/machine.mjs';
+
+const APPROVAL_MS = 10 * 60 * 1000;
+const WINDOW_MS = 5 * 60 * 1000;
+const MAX_FAILURES = 10;
+const MAX_PENDING = 3;
+const MAX_OUTBOUND = 8;
+const MAX_PEER_RESPONSE = 256 * 1024;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const HEX64 = /^[0-9a-f]{64}$/;
+const NAME = /^[\p{L}\p{N} ._'-]{1,64}$/u;
+
+const hash = (token) => createHash('sha256').update(token).digest('hex');
+function equal(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const left = Buffer.from(a), right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+export function createMachineLinks({ db, machine, remote, auth = null, now = Date.now, fetch: customFetch = null }) {
+  // Plain-http peers (http://*.localhost) only when this daemon itself serves http, which only a test daemon does, so a
+  // real daemon never sends a link token or the device list to a local port.
+  const peerOriginOf = (input) => {
+    const origin = parsePeerOrigin(input);
+    return origin && (origin.startsWith('https:') || remote?.origin?.startsWith('http:')) ? origin : null;
+  };
+  db.exec(`CREATE TABLE IF NOT EXISTS machine_links (
+      machine_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      origin TEXT,
+      outbound_token TEXT,
+      inbound_hash TEXT,
+      state TEXT NOT NULL,
+      created INTEGER NOT NULL,
+      updated INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS link_requests (
+      id TEXT PRIMARY KEY,
+      machine_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      origin TEXT,
+      code TEXT NOT NULL,
+      claim_hash TEXT NOT NULL,
+      state TEXT NOT NULL,
+      created INTEGER NOT NULL,
+      approved INTEGER);`);
+
+  const outboundPending = new Map();
+  const failures = [];
+  const limited = () => {
+    while (failures.length && failures[0] < now() - WINDOW_MS) failures.shift();
+    return failures.length >= MAX_FAILURES;
+  };
+  const fail = () => { failures.push(now()); };
+  const expire = () => {
+    db.prepare("UPDATE link_requests SET state = 'expired' WHERE state IN ('pending', 'approved') AND COALESCE(approved, created) < ?").run(now() - APPROVAL_MS);
+  };
+
+  const activeOrigins = () => {
+    const rows = db.prepare("SELECT origin FROM machine_links WHERE state = 'active' AND origin IS NOT NULL").all();
+    return new Set(rows.map((r) => r.origin));
+  };
+  const isLinkActive = (machineId) => Boolean(
+    typeof machineId === 'string' && db.prepare("SELECT 1 FROM machine_links WHERE machine_id = ? AND state = 'active'").get(machineId),
+  );
+  const authenticatePeer = (authHeader) => {
+    if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) return null;
+    const token = authHeader.slice(7).trim();
+    if (!token || token.length > 256) return null;
+    const candidate = hash(token);
+    const rows = db.prepare("SELECT * FROM machine_links WHERE state = 'active' AND inbound_hash IS NOT NULL").all();
+    for (const row of rows) if (equal(row.inbound_hash, candidate)) return row;
+    return null;
+  };
+
+  async function peerPost(origin, route, body, bearer) {
+    const payload = JSON.stringify(body ?? {});
+    const headers = {
+      'content-type': 'application/json',
+      ...(bearer ? { authorization: 'Bearer ' + bearer } : {}),
+    };
+    const url = new URL(origin + route);
+    // Test peers use http://*.localhost on 127.0.0.1; dial loopback directly so isolated environments need no DNS.
+    if (!customFetch && url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname.endsWith('.localhost'))) {
+      return new Promise((resolve) => {
+        const req = httpRequest({
+          host: '127.0.0.1',
+          port: Number(url.port) || 80,
+          path: url.pathname + url.search,
+          method: 'POST',
+          headers: { ...headers, host: url.host, 'content-length': Buffer.byteLength(payload) },
+          timeout: 10000,
+        }, (res) => {
+          const chunks = [];
+          let bytes = 0;
+          res.on('data', (chunk) => {
+            bytes += chunk.length;
+            if (bytes > MAX_PEER_RESPONSE) { req.destroy(); resolve({ status: 502, body: { error: 'response-too-large' } }); return; }
+            chunks.push(chunk);
+          });
+          res.on('end', () => {
+            let parsed = {};
+            try { parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {}
+            resolve({ status: res.statusCode ?? 503, body: parsed });
+          });
+        });
+        req.on('timeout', () => { req.destroy(); resolve({ status: 503, body: { error: 'peer-unreachable' } }); });
+        req.on('error', () => resolve({ status: 503, body: { error: 'peer-unreachable' } }));
+        req.end(payload);
+      });
+    }
+    try {
+      const response = await (customFetch ?? globalThis.fetch)(origin + route, {
+        method: 'POST',
+        redirect: 'error',
+        headers,
+        body: payload,
+        signal: AbortSignal.timeout(10000),
+      });
+      const reader = response.body?.getReader?.();
+      let text = '';
+      if (reader) {
+        const chunks = [];
+        let bytes = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          bytes += value.byteLength;
+          if (bytes > MAX_PEER_RESPONSE) { await reader.cancel().catch(() => {}); return { status: 502, body: { error: 'response-too-large' } }; }
+          chunks.push(Buffer.from(value));
+        }
+        text = Buffer.concat(chunks).toString('utf8');
+      } else {
+        text = await response.text().catch(() => '');
+        if (Buffer.byteLength(text) > MAX_PEER_RESPONSE) return { status: 502, body: { error: 'response-too-large' } };
+      }
+      let parsed = {};
+      try { parsed = JSON.parse(text); } catch {}
+      return { status: response.status, body: parsed };
+    } catch {
+      return { status: 503, body: { error: 'peer-unreachable' } };
+    }
+  }
+
+  function upsertLink({ machineId, name, origin, outboundToken, inboundHash }) {
+    const t = now();
+    const existing = db.prepare('SELECT * FROM machine_links WHERE machine_id = ?').get(machineId);
+    if (existing) {
+      db.prepare(`UPDATE machine_links SET name = ?, origin = ?, outbound_token = ?, inbound_hash = ?, state = 'active', updated = ? WHERE machine_id = ?`).run(
+        name, origin ?? null, outboundToken ?? null, inboundHash ?? null, t, machineId);
+    } else {
+      db.prepare(`INSERT INTO machine_links (machine_id, name, origin, outbound_token, inbound_hash, state, created, updated) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`).run(
+        machineId, name, origin ?? null, outboundToken ?? null, inboundHash ?? null, t, t);
+    }
+    return db.prepare('SELECT machine_id AS machineId, name, origin, state, created, updated FROM machine_links WHERE machine_id = ?').get(machineId);
+  }
+
+  // Ends a link on this side and its desktop sessions here at once.
+  function dropLink(machineId) {
+    db.prepare("UPDATE machine_links SET state = 'unlinked', outbound_token = NULL, inbound_hash = NULL, updated = ? WHERE machine_id = ?").run(now(), machineId);
+    auth?.revokeLink(machineId);
+  }
+
+  async function syncPeer(row) {
+    if (!row?.origin || !row?.outbound_token) return { ok: false, status: 400 };
+    const devices = auth ? auth.exportDevices() : [];
+    const res = await peerPost(row.origin, '/machines/sync', { devices }, row.outbound_token);
+    // The peer no longer knows our token: it unlinked us while this machine was off or unreachable.
+    if (res.status === 401) { dropLink(row.machine_id); return { ok: false, status: 401 }; }
+    if (res.status !== 200) return { ok: false, status: res.status };
+    const applied = auth && Array.isArray(res.body?.devices) ? auth.mergeDevices(res.body.devices, res.body.name || row.name) : 0;
+    if (typeof res.body?.name === 'string' && NAME.test(res.body.name) && res.body.name !== row.name) {
+      db.prepare('UPDATE machine_links SET name = ?, updated = ? WHERE machine_id = ?').run(res.body.name, now(), row.machine_id);
+    }
+    if (applied > 0) void broadcastSync(row.machine_id);
+    return { ok: true, status: 200 };
+  }
+
+  async function broadcastSync(excludeMachineId = null) {
+    const rows = db.prepare("SELECT * FROM machine_links WHERE state = 'active' AND origin IS NOT NULL AND outbound_token IS NOT NULL").all()
+      .filter((row) => row.machine_id !== excludeMachineId);
+    await Promise.allSettled(rows.map((row) => syncPeer(row)));
+  }
+
+  return {
+    activeOrigins,
+    isLinkActive,
+    authenticatePeer,
+    broadcastSync,
+
+    // Public daemon-to-daemon (Origin header refused by server.mjs): peer asks to link.
+    receiveRequest(body) {
+      if (limited()) return { status: 429, error: 'rate-limited' };
+      // Every request counts, not just failures: refusing each one frees its slot, so this is what stops a flood.
+      fail();
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return { status: 400, error: 'request-refused' };
+      const { machineId, name, origin, claimHash, ...extra } = body;
+      if (Object.keys(extra).length) return { status: 400, error: 'request-refused' };
+      if (typeof machineId !== 'string' || !UUID.test(machineId)) return { status: 400, error: 'request-refused' };
+      if (typeof name !== 'string' || !NAME.test(name.trim())) return { status: 400, error: 'request-refused' };
+      if (typeof claimHash !== 'string' || !HEX64.test(claimHash)) return { status: 400, error: 'request-refused' };
+      let cleanOrigin = null;
+      if (origin !== null && origin !== undefined) {
+        cleanOrigin = peerOriginOf(origin);
+        if (!cleanOrigin) return { status: 400, error: 'invalid-origin' };
+        if (remote?.origin && cleanOrigin === remote.origin) return { status: 400, error: 'self-link' };
+      }
+      const self = machine.read();
+      if (machineId === self.id) return { status: 400, error: 'self-link' };
+      // Approving it would replace the live link's origin and tokens; unlink first to link that machine again.
+      if (isLinkActive(machineId)) return { status: 409, error: 'already-linked' };
+      expire();
+      if (db.prepare("SELECT COUNT(*) AS n FROM link_requests WHERE state = 'pending'").get().n >= MAX_PENDING) {
+        return { status: 429, error: 'too-many-pending' };
+      }
+      const id = randomUUID(), code = String(randomInt(0, 1e6)).padStart(6, '0');
+      db.prepare("INSERT INTO link_requests (id, machine_id, name, origin, code, claim_hash, state, created, approved) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, NULL)").run(
+        id, machineId, name.trim(), cleanOrigin, code, claimHash, now());
+      return { status: 201, requestId: id, code, name: self.name, machineId: self.id };
+    },
+
+    // Public daemon-to-daemon (Origin header refused): requester claims an approved link using its claimSecret.
+    completeRequest(id, body) {
+      expire();
+      const row = db.prepare('SELECT * FROM link_requests WHERE id = ?').get(String(id));
+      const claimSecret = body?.claimSecret;
+      // Only a wrong or missing claim counts toward the limit: the asker checks every 2 s while it waits for approval,
+      // and a flood of guesses must not lock the real claim out.
+      if (!row || typeof claimSecret !== 'string' || !claimSecret || !equal(hash(claimSecret), row.claim_hash)) {
+        if (limited()) return { status: 429, error: 'rate-limited' };
+        fail();
+        return { status: 403, error: row ? 'invalid-claim' : 'approval-required' };
+      }
+      if (row.state === 'pending') return { status: 403, error: 'approval-required' };
+      // Refused, expired or used: tell the asker to stop waiting.
+      if (row.state !== 'approved') return { status: 404, error: 'unknown-request' };
+      // A request that was waiting before this machine's link went active must not replace the link's tokens and origin.
+      if (isLinkActive(row.machine_id)) return { status: 409, error: 'already-linked' };
+      let outboundToken = null;
+      if (row.origin) {
+        if (typeof body?.tokenForPeer !== 'string' || body.tokenForPeer.length < 32 || body.tokenForPeer.length > 256) {
+          return { status: 400, error: 'request-refused' };
+        }
+        outboundToken = body.tokenForPeer;
+      }
+      if (!db.prepare("UPDATE link_requests SET state = 'used' WHERE id = ? AND state = 'approved'").run(id).changes) {
+        return { status: 403, error: 'approval-required' };
+      }
+      const tokenForRequester = randomBytes(32).toString('base64url');
+      upsertLink({
+        machineId: row.machine_id,
+        name: row.name,
+        origin: row.origin,
+        outboundToken,
+        inboundHash: hash(tokenForRequester),
+      });
+      const self = machine.read();
+      return {
+        status: 200,
+        machineId: self.id,
+        name: self.name,
+        origin: remote?.origin ?? null,
+        tokenForPeer: tokenForRequester,
+        devices: auth ? auth.exportDevices() : [],
+      };
+    },
+
+    // Authenticated daemon-to-daemon: swap device states; revoked always wins and forwards changes to other peers.
+    receiveSync(peer, body) {
+      const applied = auth && Array.isArray(body?.devices) ? auth.mergeDevices(body.devices, peer.name) : 0;
+      if (applied > 0) void broadcastSync(peer.machine_id);
+      const self = machine.read();
+      return { status: 200, machineId: self.id, name: self.name, devices: auth ? auth.exportDevices() : [] };
+    },
+
+    // Authenticated daemon-to-daemon: mint a single-use pass for a synced phone device or this peer's desktop window.
+    receivePass(peer, body) {
+      if (!auth) return { status: 404, error: 'remote-disabled' };
+      return auth.mintPass({
+        kind: body?.kind,
+        deviceId: body?.deviceId,
+        linkId: peer.machine_id,
+        sessionCreated: body?.sessionCreated,
+      });
+    },
+
+    // Authenticated daemon-to-daemon: peer unlinked us, so drop link and revoke its desktop sessions immediately.
+    receiveUnlink(peer) {
+      dropLink(peer.machine_id);
+      return { status: 200, ok: true };
+    },
+
+    // Desktop (Unix socket): initiate a link request to a peer machine's remote origin.
+    async startRequest(originInput) {
+      const peerOrigin = peerOriginOf(originInput);
+      if (!peerOrigin) return { status: 400, error: 'invalid-origin' };
+      if (remote?.origin && peerOrigin === remote.origin) return { status: 400, error: 'self-link' };
+      for (const [k, v] of outboundPending) if (v.expires < now()) outboundPending.delete(k);
+      if (outboundPending.size >= MAX_OUTBOUND) return { status: 429, error: 'too-many-pending' };
+      const claimSecret = randomBytes(32).toString('base64url');
+      const self = machine.read();
+      const res = await peerPost(peerOrigin, '/machines/link', {
+        machineId: self.id,
+        name: self.name,
+        origin: remote?.origin ?? null,
+        claimHash: hash(claimSecret),
+      });
+      if (res.status !== 201 || typeof res.body?.requestId !== 'string' || !UUID.test(res.body.requestId)
+          || outboundPending.has(res.body.requestId) || typeof res.body?.code !== 'string' || !/^\d{6}$/.test(res.body.code)) {
+        return { status: res.status >= 400 ? res.status : 502, error: res.body?.error ?? 'link-request-failed' };
+      }
+      if (res.body.machineId !== undefined && res.body.machineId !== null) {
+        if (typeof res.body.machineId !== 'string' || !UUID.test(res.body.machineId) || res.body.machineId === self.id) {
+          return { status: 502, error: 'invalid-peer-response' };
+        }
+      }
+      outboundPending.set(res.body.requestId, {
+        peerOrigin,
+        peerMachineId: res.body.machineId ?? null,
+        peerName: res.body.name ?? peerOrigin,
+        claimSecret,
+        expires: now() + APPROVAL_MS,
+      });
+      return {
+        status: 201,
+        requestId: res.body.requestId,
+        code: res.body.code,
+        peerName: res.body.name ?? peerOrigin,
+        peerMachineId: res.body.machineId ?? null,
+        peerOrigin,
+      };
+    },
+
+    // Desktop (Unix socket): finish a link once the receiving desktop approved the 6-digit code.
+    async finishRequest(requestId) {
+      const pending = outboundPending.get(String(requestId));
+      if (!pending || pending.expires < now()) {
+        outboundPending.delete(String(requestId));
+        return { status: 404, error: 'unknown-request' };
+      }
+      const tokenForPeer = remote?.origin ? randomBytes(32).toString('base64url') : null;
+      const res = await peerPost(pending.peerOrigin, '/machines/link/' + encodeURIComponent(requestId) + '/complete', {
+        claimSecret: pending.claimSecret,
+        ...(tokenForPeer ? { tokenForPeer } : {}),
+      });
+      if (res.status !== 200) return { status: res.status, error: res.body?.error ?? 'complete-failed' };
+      const self = machine.read();
+      if (typeof res.body?.machineId !== 'string' || !UUID.test(res.body.machineId) || res.body.machineId === self.id
+          || (pending.peerMachineId && res.body.machineId !== pending.peerMachineId)
+          || typeof res.body?.tokenForPeer !== 'string' || res.body.tokenForPeer.length < 32 || res.body.tokenForPeer.length > 256) {
+        return { status: 502, error: 'invalid-peer-response' };
+      }
+      outboundPending.delete(String(requestId));
+      // An answer naming a machine that is already linked must not replace that link's address and token.
+      if (isLinkActive(res.body.machineId)) return { status: 409, error: 'already-linked' };
+      const link = upsertLink({
+        machineId: res.body.machineId,
+        name: typeof res.body.name === 'string' && NAME.test(res.body.name) ? res.body.name : pending.peerName,
+        origin: pending.peerOrigin,
+        outboundToken: res.body.tokenForPeer,
+        inboundHash: tokenForPeer ? hash(tokenForPeer) : null,
+      });
+      if (auth && Array.isArray(res.body.devices)) auth.mergeDevices(res.body.devices, link.name);
+      // Push our own devices back to the peer right away so both sides start in sync.
+      const row = db.prepare('SELECT * FROM machine_links WHERE machine_id = ?').get(link.machineId);
+      if (row) await syncPeer(row);
+      return { status: 200, link };
+    },
+
+    // Desktop (Unix socket): approve or refuse an inbound link request.
+    approveRequest(id) {
+      expire();
+      const asked = db.prepare("SELECT machine_id FROM link_requests WHERE id = ? AND state = 'pending'").get(String(id));
+      if (asked && isLinkActive(asked.machine_id)) return { status: 409, error: 'already-linked' };
+      const updated = db.prepare("UPDATE link_requests SET state = 'approved', approved = ? WHERE id = ? AND state = 'pending'").run(now(), id).changes;
+      return updated ? { status: 200, result: 'approved' } : { status: 404, error: 'unknown-request' };
+    },
+    refuseRequest(id) {
+      const updated = db.prepare("UPDATE link_requests SET state = 'refused' WHERE id = ? AND state IN ('pending', 'approved')").run(id).changes;
+      return updated ? { status: 200, result: 'refused' } : { status: 404, error: 'unknown-request' };
+    },
+
+    // Desktop (Unix socket): unlink on this side, revoke local link sessions, and notify the peer if reachable.
+    async removeLink(machineId) {
+      const row = db.prepare("SELECT * FROM machine_links WHERE machine_id = ? AND state = 'active'").get(String(machineId));
+      if (!row) return { status: 404, error: 'unknown-link' };
+      dropLink(row.machine_id);
+      let peerNotified = true;
+      if (row.origin && row.outbound_token) {
+        const res = await peerPost(row.origin, '/machines/unlink', {}, row.outbound_token);
+        peerNotified = res.status === 200;
+      }
+      return { status: 200, result: 'unlinked', peerNotified };
+    },
+
+    // Ask a linked peer for a one-time pass (used by phone POST /machines/pass-for and desktop POST /machines/links/:id/pass).
+    async requestPassFor(machineId, { kind, deviceId, sessionCreated }) {
+      const row = db.prepare("SELECT * FROM machine_links WHERE machine_id = ? AND state = 'active'").get(String(machineId));
+      if (!row || !row.origin || !row.outbound_token) return { status: 404, error: 'unknown-link' };
+      // Ensure the peer has our latest device state (e.g. a new device or revoke) before asking for a pass.
+      if (kind === 'device') await syncPeer(row);
+      const res = await peerPost(row.origin, '/machines/pass', { kind, deviceId, sessionCreated }, row.outbound_token);
+      if (res.status !== 200 || typeof res.body?.pass !== 'string') {
+        return { status: res.status >= 400 ? res.status : 502, error: res.body?.error ?? 'pass-refused' };
+      }
+      return { status: 200, pass: res.body.pass, origin: row.origin, expires: res.body.expires };
+    },
+
+    list() {
+      expire();
+      return {
+        links: db.prepare("SELECT machine_id AS machineId, name, origin, state, created, updated FROM machine_links WHERE state = 'active' ORDER BY created").all(),
+        requests: db.prepare("SELECT id, machine_id AS machineId, name, origin, code, state, created, COALESCE(approved, created) + ? AS expires FROM link_requests WHERE state IN ('pending', 'approved') ORDER BY created").all(APPROVAL_MS),
+      };
+    },
+    listPeers() {
+      return db.prepare("SELECT machine_id AS machineId, name, origin FROM machine_links WHERE state = 'active' AND origin IS NOT NULL ORDER BY created").all();
+    },
+  };
+}

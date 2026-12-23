@@ -8,6 +8,7 @@ import os from 'node:os';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createListener } from './server.mjs';
+import { tailnetRpId } from '../../packages/protocol/machine.mjs';
 import { openLedger } from './ledger.mjs';
 import { findCgroup, startTelemetry } from './telemetry.mjs';
 import events from './events.cjs';
@@ -181,7 +182,9 @@ if (values['remote-port'] !== undefined || values['remote-origin'] !== undefined
   const port = Number(values['remote-port']), origin = new URL(values['remote-origin'] ?? 'invalid:');
   if (!Number.isInteger(port) || port < 1024 || port > 65535 || origin.origin !== values['remote-origin']
       || !(origin.protocol === 'https:' || (origin.protocol === 'http:' && (origin.hostname === 'localhost' || origin.hostname.endsWith('.localhost'))))) throw new Error('invalid-remote-options');
-  remote = { port, origin: origin.origin, rpID: origin.hostname, host: origin.host };
+  const rpID = tailnetRpId(origin.hostname);
+  const legacyRpID = rpID !== origin.hostname ? origin.hostname : null;
+  remote = { port, origin: origin.origin, rpID, legacyRpID, host: origin.host };
 }
 // Anymouse's GitHub token (Builder's install only, from secrets.sh): read once, then gone from the environment children see.
 const githubToken = process.env.P9_GITHUB_TOKEN || undefined;

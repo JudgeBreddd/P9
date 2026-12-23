@@ -43,13 +43,32 @@ try { localStorage.removeItem('p9-phone-cache-v1'); } catch {}
 // P2: the phone app sent us here because its session ended; say so, and that nothing typed was lost.
 if (sessionStorage.getItem('p9-ended')) status('Your sign-in ended. Log in again: what you typed is kept.');
 document.getElementById('login').onclick = async () => {
-  const start = await post('/auth/login/options');
-  if (start.status !== 200) return status('Refused (' + (start.body.error ?? start.status) + ')');
-  const options = start.body.options;
-  const credential = await navigator.credentials.get({ publicKey: { ...options, challenge: bytes(options.challenge),
-    allowCredentials: [] } }).catch(() => null);
-  if (!credential) return status('Cancelled.');
-  done(await post('/auth/login/verify', encode(credential)));
+  const attempt = async (body) => {
+    const start = await post('/auth/login/options', body);
+    if (start.status !== 200) return { error: 'Refused (' + (start.body.error ?? start.status) + ')' };
+    const options = start.body.options;
+    const credential = await navigator.credentials.get({ publicKey: { ...options, challenge: bytes(options.challenge),
+      allowCredentials: [] } }).catch(() => null);
+    return { credential, legacyAvailable: !!start.body.legacyAvailable };
+  };
+  // A phone set up before the tailnet sign-in has its passkey under this machine's own name. The page asks for the
+  // passkey that worked last, and for the other one only on a fresh tap: iOS may refuse a second sheet without one.
+  const legacy = localStorage.getItem('p9-passkey-legacy') === '1';
+  const run = await attempt(legacy ? { legacy: true } : {});
+  if (run.error) return status(run.error);
+  if (!run.credential) {
+    if (!legacy && !run.legacyAvailable) return status('Cancelled.');
+    localStorage.setItem('p9-passkey-legacy', legacy ? '0' : '1');
+    return status(legacy ? 'Cancelled. Tap Log in again to use the newer passkey.'
+      : 'Cancelled. If this phone was set up before the update, tap Log in again to use its older passkey.');
+  }
+  const result = await post('/auth/login/verify', encode(run.credential));
+  // The older passkey was refused (this phone was enrolled again since): the next tap goes back to the newer one.
+  if (legacy && result.status >= 300) {
+    localStorage.setItem('p9-passkey-legacy', '0');
+    return status('Refused (' + (result.body.error ?? result.status) + '). Tap Log in again to use the newer passkey.');
+  }
+  done(result);
 };
 document.getElementById('enroll').onclick = async () => {
   // One request at a time: a second tap used to ask the desktop for a second approval (S1).
@@ -70,7 +89,10 @@ async function enroll() {
       const credential = await navigator.credentials.create({ publicKey: { ...options, challenge: bytes(options.challenge),
         user: { ...options.user, id: bytes(options.user.id) }, excludeCredentials: [] } }).catch(() => null);
       if (!credential) return status('Cancelled. Ask the desktop again.');
-      return done(await post('/auth/enroll/' + asked.body.enrollment + '/verify', encode(credential)));
+      const result = await post('/auth/enroll/' + asked.body.enrollment + '/verify', encode(credential));
+      // A passkey made now is under the current name, so a login asks for it first again.
+      if (result.status < 300) localStorage.removeItem('p9-passkey-legacy');
+      return done(result);
     }
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
