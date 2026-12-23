@@ -149,8 +149,7 @@ The folder must be listed by name in `notes_roots` in settings.json, which P9 ne
 the page and the phone send only that name and a path inside the folder. P9 lists and creates only `.md` files, refuses `..`,
 absolute paths, names starting with a dot (`.obsidian`, `.git`) and links that lead out of the folder, and applies
 File protection there as in the workspace. A folder that holds the workspace, the home folder or P9's recovery folder
-is refused. Create never replaces a note that exists. A paired phone has the same access to the folder as the desktop,
-except for the two writes below.
+is refused. Create never replaces a note that exists. A paired phone has the same access to the folder as the desktop.
 
 A section's Quick note folder can also take one file of any type (`POST /mission/notes/attach`): a photo, a PDF, a
 document, an archive, a script or a page, kept as its bytes, at most 8 MiB. P9 checks the name, not the content: one
@@ -170,7 +169,7 @@ lost; P9 cannot close that instant without a rename-by-handle call, which Linux 
 list marks those `archive: true`), and a file comes back only if it passes the same pattern and `match` line. A Quick
 note file or an archive move into a named root needs the root as `allow_folder` saved it, still its own real path, with
 no part of it a name File protection keeps; and neither touches the space or registry while File protection is on. The
-attach route has its own body limit, the 8 MiB file as base64 plus 4 KiB. Both are desktop only: a paired phone gets 403.
+attach route has its own body limit, the 8 MiB file as base64 plus 4 KiB. A signed-in phone does both, behind its session, CSRF token and operation ID.
 Chat Focus has a separate read-only exception for a validated In P9 project's files (threat model row MC-18).
 
 ## Mission pages with other schemes
@@ -325,7 +324,8 @@ enrollment mutation; a missing or different Origin is 403.
   already admitted is disconnected, and it re-checks its session after its body arrives and
   right before these side effects: creating a terminal, a chat prompt, running a script,
   opening an app or page (including a URL opened later, after the app prints it or after its
-  delay), and answering a waiting item. Not re-checked: a file write already under way, and a
+  delay), answering a waiting item, each git and GitHub write (below, "Phone"), adding a skill, linking a project's
+  GitHub checkout and setting a chat's git folder. Not re-checked: a file write already under way, and a
   Stop All already admitted, which finishes stopping everything (it only stops work). A request
   refused because its session ended keeps that 401 as its operation's outcome, because a side
   effect may already have happened; a retry after logging in again needs a new operation ID. An open terminal socket also closes when its
@@ -1898,7 +1898,8 @@ P9 keeps copies of them in its own folders: a project's in `projects/<id>/skills
 beside `projects/` (0700). It never runs anything in a skill and fetches nothing from the network.
 
 - **Adding.** The user adds one on the project page (or Settings, for all chats) by naming a folder, or one `.md` file
-  taken as `SKILL.md`, on this computer. Only the desktop adds: a phone cannot name a path. P9 copies it into a
+  taken as `SKILL.md`, on the computer P9 runs on,
+  from the desktop or a signed-in phone. P9 copies it into a
   `.p9-new-*` folder in its own skills folder and checks the copy, not the source: no links or special files, no
   locked name (File protection's list, `.p9-*`) anywhere in it, at most 500 entries and 20 MB, a `SKILL.md` of at most
   256 KB with a description, and a name of 1 to 64 letters, digits and dashes. A name already there is refused, never
@@ -1942,13 +1943,13 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   cannot plant one. A route's project id must be a project's UUID; an entry the form would refuse (a hand edit) is left
   out of the list, which then says `damaged`, and P9 refuses to save or delete over that file (409
   `macros-file-invalid`) rather than drop what it could not read. Fields are type-checked, never coerced.
-- **Who changes them (S10).** The list is on both listeners; saving and deleting one are desktop-only (403 on the phone
-  listener). A macro's id comes from the route and its `by` is set by the daemon, never taken from the body.
+- **Who changes them (S10).** The list, saving and deleting are on both listeners, a phone's behind its session, CSRF
+  token and operation ID. A macro's id comes from the route and its `by` is set by the daemon, never taken from the body.
   `/next`'s macro form saves and deletes through the same desktop bridge calls (`saveMacro`, `deleteMacro` in
   `apps/desktop/main.mjs` `NEXT_ACTIONS`), so the same routes and checks apply.
 - **The phone (S10, PR6c).** Every project chat on the phone has a Macros chip; its sheet lists the project's command
   macros with their whole command and runs or stops them through the same run and stop routes (the rev and the run it
-  showed). Saving and deleting stay desktop-only; prompt macros are not offered there. The sheet's reads and presses end
+  showed). Prompt macros are not offered there. The sheet's reads and presses end
   at the phone's 30 s send deadline. A live run whose macro was deleted keeps a row with Stop; a chat moved to another
   project closes the old project's sheet; a press whose answer is lost says P9 may have acted and reads the list again.
 - **Inputs (O334).** A command macro may ask for up to 4 inputs (`args`: a label, or `{label, choices}`), asked for on a
@@ -2119,16 +2120,16 @@ Ready and Merge, and reads the same branch PR, through the same desktop bridge (
 actions, `apps/desktop/main.mjs` `NEXT_ACTIONS`). View PR opens the link through the same `p9:open-link` check, which
 answers whichever screen the window loaded (https or http only).
 
-- **Desktop only.** `GET` and `POST /chat/:id/git` are refused 403 on the phone listener. No MCP tool, agent, macro or
-  hook starts one: only a click on the card or the command list, which go through the desktop window's own bridge.
+- **The owner's press.** `GET` and `POST /chat/:id/git` serve the desktop window's bridge and a signed-in phone. No MCP
+  tool, agent, macro or hook starts one: only a click on the card or the command list.
 - **Which folder.** The chat's id must be a UUID of a chat P9 knows; the folder is that chat's own (`link.cwd`, the one
   a macro run uses), never a path from the request, or the git repository folder the user set for the chat
-  (`link.gitCwd`). That one is set only from the desktop (`POST /chat/:id/repo`, 403 on the phone listener) and checked
+  (`link.gitCwd`). That one is set by the owner, from the desktop or a phone (`POST /chat/:id/repo`), and checked
   like a chat folder when set and at every use (workspace-relative, or absolute only in Unrestricted mode); a gone or
   refused one answers 409 `folder-unavailable`, never the chat folder's repository in its place. Git runs from that folder's repository top folder
   (`git rev-parse --show-toplevel`), so a chat linked to a package inside a bigger repository lists and commits the same
   repository paths. A chat with no folder answers 409 `folder-unavailable` and the card hides its git rows.
-- **Worktree folders.** `GET /chat/:id/git/worktrees` (desktop only; 403 on the phone listener) lists the chat
+- **Worktree folders.** `GET /chat/:id/git/worktrees` lists the chat
   repository's worktrees as `git worktree list --porcelain -z` gives them, each with the open (not archived) chats whose
   newest `folder` event lies in it (the deepest worktree wins). It runs no write. A worktree row's status read
   (`GET /chat/:id/git?folder=`) and its `commit`, `push`, `pull` and `write` take a `folder` only when it is one of that
@@ -2138,8 +2139,7 @@ answers whichever screen the window loaded (https or http only).
   act only on the chat's own folder. Each step in that folder keeps the card's checks (seen root, branch, head, stamp,
   the push question's token), and all of a repository's worktrees share its one-action-at-a-time lock (keyed by git's
   common folder), so two rows never fetch or push at once. The list offers no delete.
-- **Work on PR.** `POST /chat/:id/git` with `{ action: 'work-pr', number }` (desktop only through `gitAct`; 403 on the
-  phone listener; the phone's PR view shows no button) takes a PR number of 1 to 2147483647 (else 400 `bad-pr`) and
+- **Work on PR.** `POST /chat/:id/git` with `{ action: 'work-pr', number }` takes a PR number of 1 to 2147483647 (else 400 `bad-pr`) and
   needs the project's linked GitHub checkout (else 409 `github-not-linked`). It reads that PR from the linked repo and refuses one that is not open (`pr-closed`),
   whose head is in another repository (`pr-from-fork`), or whose branch fails `git check-ref-format --branch` or starts
   with `-` (`bad-branch`). A worktree already on that branch is reused and nothing is written. Otherwise the new folder
@@ -2147,8 +2147,8 @@ answers whichever screen the window loaded (https or http only).
   before git runs, and an existing path answers `folder-exists`. Git then adds the worktree on the local branch of that
   name, or fetches only `refs/heads/<branch>` from the linked checkout's `origin` and adds it tracking that. The chat
   that starts there is made by the normal create call, so the folder is checked again. Nothing is deleted or reset.
-- **Project GitHub checkout.** The desktop project page sets or clears the checkout through
-  `POST /projects/:id/github` (403 on the phone listener, no MCP tool). P9 checks the folder under the same rules as
+- **Project GitHub checkout.** The project page sets or clears the checkout through
+  `POST /projects/:id/github` (no MCP tool). P9 checks the folder under the same rules as
   chat folders, requires the checkout root and reads one effective GitHub `origin` URL using the read-only Git
   runner. It stores the folder and repository name in daemon preferences. The link does not clone, fetch, edit
   config, or move chats. While linked, the Git card checks the folder and origin on each use. A failed check stops
@@ -2162,8 +2162,15 @@ answers whichever screen the window loaded (https or http only).
   number, title, draft, head branch name, author login, head check state) and open issues (at most 50: number and
   title) with one fixed GraphQL query, the repository passed as variables. The request supplies the chat id only. The
   PR list and the message box's `#` picker read it. The route has no agent tool.
-- **Phone.** These three GitHub routes are open on the phone listener, behind its session, CSRF token and operation ID:
-  they reach GitHub through the daemon's `gh` login and never the chat folder, so the folder's git stays desktop-only.
+- **Phone.** Every git and GitHub route here is open on the phone listener, behind its session, Origin check, CSRF token
+  and operation ID, with the same checks as the desktop's. A link token and an MCP token reach none of them;
+  a linked machine, or a phone signed in to one, first signs in here with a pass (§ Phase 10 remote access, Passes) and then can use
+  them as a signed-in phone does, until the link ends or the phone is revoked. So someone
+  holding your unlocked, signed-in phone can commit, push, merge and open pull requests as you, with this computer's git
+  and `gh` logins, and can add a skill or change a macro; the terminal on that phone already let them run any command.
+  Revoking or locking the phone stops it: a request already admitted checks its session again right before each step
+  that writes (a commit's hooks, the branch moving, a push, a fetch, a merge, a worktree, a call that changes GitHub).
+  A step already running finishes, and once a commit has moved its branch the rest of that commit finishes too.
 - **Switch to main.** The card's button on a detached HEAD sends `switch-main` with the folder it showed. P9 runs
   `git switch` to the default branch (`main` when it cannot tell) only while HEAD is detached, no operation is
   unfinished and the tree has no change (untracked files included), so nothing is carried over or overwritten. It
@@ -2294,7 +2301,7 @@ answers whichever screen the window loaded (https or http only).
   `diverged` and keeps them; uncommitted changes the new commits would overwrite make git refuse (409 `pull-dirty`, the
   changes stay), other uncommitted changes are carried, as git does. Hooks the repository has for a merge run as they
   would in a terminal.
-- **View PR reads GitHub through the person's own `gh`.** `GET /chat/:id/git/pr` (desktop only, like the rest) reads
+- **View PR reads GitHub through the person's own `gh`.** `GET /chat/:id/git/pr` reads
   the folder's status again. The PR's source is the remote git pushes the branch to, and the branch's name there by
   git's own rule (a push refspec's remote ref; else push.default upstream to the upstream's own remote, the upstream's
   branch; else the same name: simple refuses an upstream of another name), never read off a tracking ref. P9 asks GitHub

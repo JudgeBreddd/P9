@@ -105,7 +105,7 @@ export const FOLDER = {
     example: 'This is a doctor incident. Find the cause and fix it, then run doctor.sh --fix to confirm it passes.' },
   // Not a name File protection keeps (_private, secrets): the move would always be refused.
   archive: { type: 'string', check: (value) => portableName(value) && value.length <= 64 && !/^(_private|secrets)$/i.test(value),
-    doc: 'A subfolder name. With it, the overview carries archive and POST /mission/folder/archive (desktop only) moves one file listed directly in the folder '
+    doc: 'A subfolder name. With it, the overview carries archive and POST /mission/folder/archive moves one file listed directly in the folder '
     + 'into this subfolder (made when missing), or back with back: true; a name already there is never replaced. A Mission page may show this as Archive and Undo.', example: '_archive' },
 };
 // A checklist (threat model row M4-a): rows like "- [x] text" and a "review: word" line in .md files, each changed one mark or
@@ -219,7 +219,7 @@ export const SECTION = {
   // Threat model row 76: a create-only form for one folder; no example, so the build guide's item list leaves it out.
   quick_note: { type: 'object', check: (value) => object(value)
     && Object.keys(value).every((key) => key === 'root' || key === 'path') && typeof value.root === 'string' && ID.test(value.root) && relativePath(value.path),
-    doc: 'A Quick note form: {root, path}. Save writes one new .md (title as file name, at most 64 KiB) into that folder of the settings.notes_roots key; an existing name is refused, never replaced. POST /mission/notes/attach (desktop only) adds one file of any type, as its bytes, at most 8 MiB, to the same folder the same way: no type or byte check, the name must be one every system can open (not hidden, no device names such as CON), and the file is never made executable.' },
+    doc: 'A Quick note form: {root, path}. Save writes one new .md (title as file name, at most 64 KiB) into that folder of the settings.notes_roots key; an existing name is refused, never replaced. POST /mission/notes/attach adds one file of any type, as its bytes, at most 8 MiB, to the same folder the same way: no type or byte check, the name must be one every system can open (not hidden, no device names such as CON), and the file is never made executable.' },
   folders: { type: 'array', check: Array.isArray, fields: FOLDER, doc: 'Folder lists: files in a folder, newest first, with a count. Each opens read-only; with archive, a file can be moved into a subfolder and back. A folder outside the workspace needs a notes_roots key (allow_folder asks the user).',
     example: [{ id: 'open-handoffs', title: 'Open handoffs', path: 'projects', pattern: 'HANDOFF.md', recursive: true, match: 'Status: open' }] },
   refs: { type: 'array', items: 'string', check: (value) => Array.isArray(value) && value.length <= 64 && value.every((item) => typeof item === 'string' && ID.test(item)),

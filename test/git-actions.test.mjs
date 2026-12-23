@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
 import { quickAction, menuItems, onDefault, GIT_WHY, viewPr, prFor, prMark, openPr, pushWhy, newBranchText, prRow, prTask } from '../apps/web/src/git-state.mjs';
+import { authority } from '../apps/server/authority.mjs';
 import { createGit, parsePorcelain, githubRepo, LIMITS, prHover } from '../apps/server/git-actions.mjs';
 
 const ST = (o = {}) => ({ branch: 'feat', op: null, isDefault: false, defaultBranch: 'main', files: [], upstream: 'origin/feat', upRemote: 'origin', head: 'a'.repeat(40), ahead: 0, behind: 0, aheadOfDefault: 1, remote: 'origin', ...o });
@@ -103,8 +104,14 @@ test('Git actions: Work on PR makes a worktree on the PR branch beside the check
   const git = make();
   const work = (n, x = git) => x.act(id, { action: 'work-pr', number: n });
   await pr();
+  const at = root + '-pr-7', fetched = () => g(repo, 'for-each-ref', 'refs/remotes/origin/fix').trim() !== '';
+  // A phone revoked before the fetch, then one revoked during it: the steps after the revoke do not run.
+  for (const [passes, came] of [[1, false], [2, true]]) {
+    let n = 0;
+    await assert.rejects(authority.run(() => ++n <= passes, () => work(7)), /session-ended/);
+    assert.deepEqual([fetched(), existsSync(at)], [came, false], `revoked after ${passes} checks`);
+  }
   let r = await work(7);
-  const at = root + '-pr-7';
   assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual([r.folder, r.branch, r.reused, r.notPrHead], [at, 'fix', false, undefined]);
   // Its upstream is set (a single-branch clone cannot resolve @{u} as a remote-tracking name, so the config is read).
   const up = () => [g(at, 'config', 'branch.fix.remote').trim(), g(at, 'config', 'branch.fix.merge').trim()];
