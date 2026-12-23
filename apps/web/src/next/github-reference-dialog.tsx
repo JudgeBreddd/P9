@@ -110,12 +110,15 @@ const findingsOf = (body: string): Finding[] | null => {
   const m = /```json\s*\n([\s\S]*?)\n```/.exec(body)
   try { const f = m && JSON.parse(m[1]).findings; return Array.isArray(f) && f.every((x) => Number.isInteger(x?.n)) ? f : null } catch { return null }
 }
-// Fixed or not: a later comment's "N fixed" / "N No change: ..." line, or a later findings block that carries an outcome.
+// A finding's outcome as shown: fixed, no change or skipped.
+const outcomeWord = (o: string) => o === "fixed" ? "fixed" : o === "skipped" ? "skipped" : "no change"
+// Fixed or not: a later comment's builder line ("N fixed", "N No change: ...", "N skipped"; a numbered list's "N." is
+// not one), or a later findings block that carries an outcome.
 const outcomes = (later: Comment[]) => {
   const said = new Map<number, string>()
   for (const c of later) {
-    for (const m of c.body.matchAll(/^\s*(\d+)\.?\s+(fixed|no change)/gim)) said.set(Number(m[1]), m[2].toLowerCase())
-    for (const f of findingsOf(c.body) ?? []) if (f.outcome) said.set(f.n, f.outcome === "fixed" ? "fixed" : "no change")
+    for (const m of c.body.matchAll(/^[ \t]*(\d+)[ \t]+(fixed|no change|skipped)\b/gim)) said.set(Number(m[1]), outcomeWord(m[2].toLowerCase()))
+    for (const f of findingsOf(c.body) ?? []) if (f.outcome) said.set(f.n, outcomeWord(f.outcome))
   }
   return said
 }
@@ -134,7 +137,7 @@ function CommentCard({ c, later, jump, Markdown }: { c: Comment; later: Comment[
     {raw || !findings ? (raw ? <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs">{c.body}</pre> : <Markdown text={c.body} github />) : <>
       <Markdown text={c.body.split(/\n\s*\n/)[0]} github />
       <ul aria-label="Review findings" className="flex flex-col">{findings.map((f) => {
-        const done = f.outcome ? (f.outcome === "fixed" ? "fixed" : "no change") : said?.get(f.n) ?? "open"
+        const done = f.outcome ? outcomeWord(f.outcome) : said?.get(f.n) ?? "open"
         return <li key={f.n} className="flex items-baseline gap-2 border-t border-border/60 py-1.5">
           <span className="w-5 shrink-0 text-right font-mono text-xs text-muted-foreground tabular-nums">{f.n}</span>
           {f.file && (jump ? <Button type="button" variant="ghost" size="xs" className="h-auto shrink-0 p-0 font-mono text-link" onClick={() => jump(f.file!)}>{f.file}</Button>
@@ -168,10 +171,12 @@ const filesOf = (diff: string) => {
 const ROW = { add: "bg-success/10", del: "bg-destructive/10", ctx: "", hunk: "bg-muted/50 text-muted-foreground" }
 const SIGN = { add: "+", del: "−", ctx: " ", hunk: "" }
 function FileDiff({ file, target }: { file: FilePatch; target: number | null }) {
+  const hit = target != null && file.rows.some((r) => r.line === target)
   // Each file in its own language (the chat's highlighter); a hunk header is drawn as it is.
   const code = file.rows.map((r) => r.kind === "hunk" ? "" : r.text).join("\n")
   const lines = useHighlightedCode(code, codeLanguage(file.path.split(".").pop()))
-  return <section aria-label={file.path} data-file={file.path} className="overflow-hidden rounded-lg border border-border">
+  return <section aria-label={file.path} data-file={file.path} data-target={target != null && !hit ? "" : undefined}
+    className={cn("overflow-hidden rounded-lg border border-border", target != null && !hit && "border-link")}>
     <h3 className="flex items-baseline gap-2 border-b border-border bg-muted/40 px-3 py-1.5 font-mono text-xs">
       <span className="min-w-0 flex-1 truncate">{file.path}</span>
       <span className="text-success">+{file.added}</span><span className="text-destructive">−{file.removed}</span>
@@ -228,8 +233,11 @@ function GithubReferenceDialog({ number, read, merge, close, back, openLink, Mar
   React.useEffect(() => { if (tab === "diff" && !patch && !loadingDiff) void loadDiff() }, [tab]) // eslint-disable-line react-hooks/exhaustive-deps
   const files = React.useMemo(() => patch?.status === 200 ? filesOf(patch.body?.diff ?? "") : null, [patch])
   // A finding's file:line: the Diff tab, scrolled to that line once it is drawn.
+  // A file-only finding, or a line outside the hunks, scrolls to the file instead.
   React.useEffect(() => {
-    if (tab === "diff" && target && files) panel.current?.querySelector(`[data-file="${CSS.escape(target.file)}"] [data-line="${target.line}"]`)?.scrollIntoView({ block: "center" })
+    if (tab !== "diff" || !target || !files) return
+    const file = panel.current?.querySelector(`[data-file="${CSS.escape(target.file)}"]`)
+    ;(file?.querySelector(`[data-line="${target.line}"]`) ?? file)?.scrollIntoView({ block: "center" })
   }, [tab, target, files])
   const jump = (at: string) => {
     const m = /^(.*?):(\d+)/.exec(at)
@@ -333,7 +341,7 @@ function GithubReferenceDialog({ number, read, merge, close, back, openLink, Mar
               <Button type="button" variant="outline" size="sm" disabled={loadingDiff} onClick={() => void loadDiff()}>Retry</Button>
             </div> : <p role="status">Loading diff…</p>)}
             {tab === "commits" && (!item.commits ? <p className="text-muted-foreground">Commits unavailable.</p>
-              : <ul className="flex flex-col">{item.commits.map((c) => <li key={c.sha} className="flex items-baseline gap-2 border-b border-border/60 py-1.5">
+              : <ul className="flex flex-col">{item.commits.length === 100 && <li className="py-1.5 text-xs text-muted-foreground">Showing the first 100 commits.</li>}{item.commits.map((c) => <li key={c.sha} className="flex items-baseline gap-2 border-b border-border/60 py-1.5">
                 <code className="shrink-0 font-mono text-xs text-link">{c.sha.slice(0, 7)}</code>
                 <span className="min-w-0 flex-1 truncate">{c.title}</span>
                 <span className="shrink-0 text-xs text-muted-foreground">{[c.author, day(c.at)].filter(Boolean).join(" · ")}</span>

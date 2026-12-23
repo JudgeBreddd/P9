@@ -351,7 +351,9 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
   const { server, browser } = await openDist(t);
   const review = '**Review, round 1, head abc1234: changes (1 of 2 findings block)**\n\nOne blocks.\n\n```json\n' + JSON.stringify({ simplest_fix: 'Round once.', findings: [
     { n: 1, file: 'src/cart.js:3', label: 'important', summary: 'Rounds each price before the sum.' },
-    { n: 2, file: 'src/price.js:1', label: 'nit', summary: 'Name the 100.' }] }) + '\n```';
+    { n: 2, file: 'src/price.js:1', label: 'nit', summary: 'Name the 100.' }, { n: 3, file: 'src/price.js', label: 'nit', summary: 'Say why.' }] }) + '\n```';
+  // A later findings block's outcome counts (skipped is its own word); a numbered list item does not.
+  const round2 = '**Round 2**\n\n```json\n' + JSON.stringify({ findings: [{ n: 3, file: 'src/price.js', summary: 'Say why.', outcome: 'skipped' }] }) + '\n```';
   const diff = ['diff --git a/src/cart.js b/src/cart.js', 'index 1111111..2222222 100644', '--- a/src/cart.js', '+++ b/src/cart.js', '@@ -1,4 +1,5 @@',
     ' export function total(items) {', '-  return items.reduce((s, i) => s + i.price, 0)', '+  const cents = items.reduce((s, i) => s + Math.round(i.price * 100), 0)', '+  return cents / 100', ' }',
     'diff --git a/src/price.js b/src/price.js', 'new file mode 100644', '--- /dev/null', '+++ b/src/price.js', '@@ -0,0 +1,2 @@', '+export const CENTS = 100', '+export const cents = (p) => Math.round(p * CENTS)', ''].join('\n');
@@ -361,12 +363,15 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
     checks: [{ name: 'Build', state: 'SUCCESS', url: 'https://github.com/example/shop/actions/runs/1', seconds: 95 },
       { name: 'Tests (linux)', state: 'FAILURE', url: 'https://github.com/example/shop/actions/runs/2', seconds: 312 },
       { name: 'Lint', state: 'IN_PROGRESS', url: null, seconds: null }, { name: 'Deploy', state: 'SKIPPED', url: null, seconds: null }],
-    comments: [{ id: 1, author: 'reviewer', at: '2026-12-02T08:00:00Z', body: review }, { id: 2, author: 'ann', at: '2026-12-02T09:00:00Z', body: '1 fixed' },
+    comments: [{ id: 1, author: 'reviewer', at: '2026-12-02T08:00:00Z', body: review }, { id: 2, author: 'ann', at: '2026-12-02T09:00:00Z', body: '1 fixed' }, { id: 4, author: 'bob', at: '2026-12-02T09:10:00Z', body: '2. Fixed the typo' },
+      { id: 5, author: 'reviewer', at: '2026-12-02T09:20:00Z', body: round2 },
       { id: 3, author: 'reviewer', at: '2026-12-02T10:00:00Z', body: 'Looks **good**.' }],
     commentsIncomplete: false, canMerge: true, head: 'a'.repeat(40),
     commits: [{ sha: 'b'.repeat(40), title: 'Keep the cents', author: 'ann', at: '2026-12-01T09:00:00Z' }, { sha: 'c'.repeat(40), title: 'Name the 100', author: 'ann', at: '2026-12-01T09:30:00Z' }] };
   const history = HISTORY.map(e => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: 'Review #13.' } } } : e);
   for (const [say, width] of [['desktop', 1440], ['phone', 390]]) {
+    // The phone's PR has 100 commits, as many as one read returns: the tab says only the first are shown.
+    const many = say === 'phone' ? { ...pull, commits: Array.from({ length: 100 }, (_, i) => ({ sha: (i + 10).toString(16).padStart(40, 'd'), title: `Step ${i}`, author: 'ann', at: null })) } : pull;
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     await page.addInitScript(({ LIST, history, pull, diff }) => {
       window.opened = [];
@@ -377,7 +382,7 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
         if (action === 'githubReference' && body.number === 13) return { status: 200, body: body.diff ? { diff } : pull };
         return new Promise(() => {});
       } };
-    }, { LIST, history, pull, diff });
+    }, { LIST, history, pull: many, diff });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     await page.getByRole('button', { name: '#13', exact: true }).click({ timeout: 15000 });
     const dialog = page.getByRole('dialog', { name: '#13 Fix card checkout' });
@@ -394,7 +399,7 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
     if (say === 'phone') assert.ok(box.width >= 389 && box.height >= 899, 'phone: full screen ' + JSON.stringify(box));
     else assert.ok(box.width >= 1000, 'desktop: a large panel ' + JSON.stringify(box));
     // Tabs, Overview first: the body as the chat's Markdown, its code coloured.
-    assert.deepEqual(await dialog.getByRole('tab').allTextContents(), ['Overview', 'Diff', 'Checks4', 'Comments3', 'Commits2']);
+    assert.deepEqual(await dialog.getByRole('tab').allTextContents(), ['Overview', 'Diff', 'Checks4', 'Comments5', `Commits${many.commits.length}`]);
     assert.equal(await dialog.getByRole('tab', { name: 'Overview' }).getAttribute('aria-selected'), 'true');
     const body = dialog.getByRole('tabpanel');
     await body.getByRole('heading', { name: 'What changed' }).waitFor();
@@ -417,12 +422,12 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
     await shot('checks-dark');
     // Comments: the review's JSON as findings, fixed from the later "1 fixed"; raw behind Show raw; others as Markdown.
     await dialog.getByRole('tab', { name: /^Comments/ }).click();
-    const findings = dialog.getByRole('list', { name: 'Review findings' });
+    const findings = dialog.getByRole('list', { name: 'Review findings' }).first();
     await findings.waitFor();
     assert.deepEqual((await findings.getByRole('listitem').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ').trim()),
-      ['1 src/cart.js:3 Rounds each price before the sum. fixed', '2 src/price.js:1 Name the 100. open']);
+      ['1 src/cart.js:3 Rounds each price before the sum. fixed', '2 src/price.js:1 Name the 100. open', '3 src/price.js Say why. skipped']);
     assert.equal(await dialog.getByText('"simplest_fix"').count(), 0, 'the raw JSON is hidden');
-    await dialog.getByRole('button', { name: 'Show raw' }).click();
+    await dialog.getByRole('button', { name: 'Show raw' }).first().click();
     await dialog.getByText(/"simplest_fix"/).waitFor();
     await dialog.getByRole('button', { name: 'Hide raw' }).click();
     assert.equal(await dialog.locator('strong', { hasText: 'good' }).count(), 1, 'a plain comment is Markdown');
@@ -446,11 +451,19 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
     const hues = await cart.locator('[data-kind="add"] span[style]').evaluateAll((els) => new Set(els.map((el) => getComputedStyle(el).color)).size);
     assert.ok(hues > 1, 'the diff\'s code is coloured, not one plain colour: ' + hues);
     await dialog.getByRole('region', { name: 'src/price.js' }).getByText('+2').waitFor();
+    // A finding naming only a file opens Diff at that file.
+    await dialog.getByRole('tab', { name: /^Comments/ }).click();
+    await findings.getByRole('button', { name: 'src/price.js', exact: true }).click();
+    await dialog.getByRole('region', { name: 'src/price.js' }).and(dialog.locator('[data-target]')).waitFor();
     await shot('diff-dark');
     // Commits.
     await dialog.getByRole('tab', { name: /^Commits/ }).click();
-    await dialog.getByText('bbbbbbb').waitFor();
-    await dialog.getByText('Name the 100').waitFor();
+    if (say === 'phone') await dialog.getByText('Showing the first 100 commits.').waitFor();
+    else {
+      await dialog.getByText('bbbbbbb').waitFor();
+      await dialog.getByText('Name the 100').waitFor();
+      assert.equal(await dialog.getByText('Showing the first 100 commits.').count(), 0);
+    }
     // Light theme.
     await page.evaluate(() => document.documentElement.classList.remove('dark'));
     await shot('commits-light');
