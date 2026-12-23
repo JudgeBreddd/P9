@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -56,7 +56,8 @@ function AskLine({ ask }: { ask: UserAsk }) {
 // for an answer in the user's own words; its age while it waits. Once its agent went on with a choice: that choice and why,
 // with Keep it as the main button instead (sent as the choice itself, which asks.mjs reads as kept).
 // pick some: the options are tick boxes and one Send. Answered, being delivered or withdrawn: one line.
-export function AskBlock({ ask, onAnswer, onJump }: { ask: UserAsk; onAnswer: (text: string) => void; onJump?: () => void }) {
+// prose: draws the question and why with their #N as links to the PR view (NextApp.tsx's askProse).
+export function AskBlock({ ask, onAnswer, onJump, prose = (s) => s }: { ask: UserAsk; onAnswer: (text: string) => void; onJump?: () => void; prose?: (text: string) => ReactNode }) {
   const [text, setText] = useState("")
   const [picked, setPicked] = useState<string[]>(ask.ticked ?? [])
   const [, tick] = useState(0)
@@ -91,8 +92,8 @@ export function AskBlock({ ask, onAnswer, onJump }: { ask: UserAsk; onAnswer: (t
       }
     >
       <div className="flex min-w-0 flex-col gap-2 px-2.5 pb-2.5">
-        <p className="text-sm whitespace-pre-wrap break-words">{ask.question}</p>
-        {ask.why && <p className="text-xs whitespace-pre-wrap break-words text-muted-foreground">{ask.why}</p>}
+        <p className="text-sm whitespace-pre-wrap break-words">{prose(ask.question)}</p>
+        {ask.why && <p className="text-xs whitespace-pre-wrap break-words text-muted-foreground">{prose(ask.why)}</p>}
         {chose && (
           <div data-ask-chose="" className="flex min-w-0 flex-col items-start gap-1.5 rounded-md bg-muted px-2.5 py-2">
             <p className="max-w-full text-sm font-medium whitespace-pre-wrap break-words">

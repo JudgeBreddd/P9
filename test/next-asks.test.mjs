@@ -437,3 +437,93 @@ test('Asks inbox widget: a choice made while its row is drawn replaces the row, 
     await page.close();
   }
 });
+
+// An Ask's #N opens P9's PR view, read from the asking chat's repository: in place when the open chat links the same one,
+// by opening the asking chat when it does not (a worker's Ask in a front chat), and no link where it has no repository.
+test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat and the Asks list, desktop and phone', { timeout: 120000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const now = Date.now();
+  const [W, X, N] = ['66666666-6666-4666-8666-666666666666', '77777777-7777-4777-8777-777777777777', '88888888-8888-4888-8888-888888888888'];
+  const ask = (id, chat, n, more) => ({ id, chat, folder: '/w', question: `Merge PR #${n} (head f3e588e00)?`, recommended: 'Merge it', options: ['Merge it', "Don't merge yet"], at: new Date(now - (100 - n) * 1000).toISOString(), state: 'open', ...more });
+  const own = ask(Q1, A, 13, { why: 'Settings reach the phone. It replaces #12.' });
+  const OPEN = [own, ask(Q2, W, 15), ask(Q3, X, 16), ask(Q4, N, 17)];
+  const chat = (id, title, project, more) => ({ id, provider: 'claude', title, folder: '/w', project, created: now - 9e5, used: now - 60000, state: 'idle', ...more });
+  const LIST = [chat(A, 'Deploy check', 'p1', { front: true }), chat(W, 'Same repo worker', 'p1', { parent: A }),
+    chat(X, 'Other repo worker', 'p2', { parent: A }), chat(N, 'Plain folder worker', 'p3', { parent: A })];
+  const HISTORY = [
+    { cursor: 1, conversation: A, type: 'user', at: now - 9e5, data: { text: 'Get the settings merged' } },
+    { cursor: 2, conversation: A, type: 'ask', at: now - 8e5, data: own },
+    { cursor: 3, conversation: X, type: 'user', at: now - 8e5, data: { text: 'Build the other app' } },
+  ];
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const phone = width < 500;
+    const page = await browser.newPage({ viewport: { width, height }, ...(phone && { hasTouch: true, isMobile: true }) });
+    const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+    const shot = async name => { await page.waitForTimeout(400); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${width} ` + (await page.screenshot()).toString('base64')); };
+    await page.addInitScript(({ LIST, HISTORY, OPEN }) => {
+      window.__calls = [];
+      window.p9 = { chat: async (action, body) => {
+        window.__calls.push([action, body]);
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [
+          { id: 'p1', name: 'Card shop', folder: '/w', github: { repo: 'example/shop', folder: 'checkout' } },
+          { id: 'p2', name: 'Other app', folder: '/o', github: { repo: 'example/other', folder: 'other' } },
+          { id: 'p3', name: 'Notes', folder: '/n' }] } };
+        if (action === 'asks') return { status: 200, body: { on: true, asks: OPEN } };
+        if (action === 'githubReference') return { status: 200, body: { repo: 'example/shop', number: body.number, kind: 'pull', url: `https://github.com/example/shop/pull/${body.number}`, title: 'Phone settings', state: 'OPEN', body: 'The settings pages.', checks: [], comments: [] } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 3 } };
+        return new Promise(() => {});
+      } };
+    }, { LIST, HISTORY, OPEN });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    const reads = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'githubReference').map(c => ({ id: c[1].id, number: c[1].number })));
+    const view = n => page.getByRole('dialog', { name: `#${n} Phone settings` });
+    const shut = async n => { await page.keyboard.press('Escape'); await view(n).waitFor({ state: 'hidden' }); };
+
+    // In the chat: the question's and the why's numbers are links; the answer buttons are as they were.
+    const block = page.locator(`[data-ask-block="${Q1}"]`);
+    await block.getByRole('button', { name: '#13', exact: true }).waitFor({ timeout: 15000 });
+    await block.getByRole('button', { name: '#12', exact: true }).waitFor();
+    for (const name of ['Merge it', "Don't merge yet", 'None of these']) assert.equal(await block.getByRole('button', { name, exact: true }).count(), 1, name);
+    await shot('ask-chat-dark');
+    await page.evaluate(() => document.documentElement.classList.remove('dark'));
+    await shot('ask-chat-light');
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    await block.getByRole('button', { name: '#13', exact: true }).click();
+    await view(13).getByText('The settings pages.').waitFor();
+    await shot('ask-pr-view-dark');
+    await shut(13);
+    assert.deepEqual(await reads(), [{ id: A, number: 13 }]);
+
+    // In the Asks list: a worker on the same repository opens here; a chat with no repository has no link.
+    const openList = async () => {
+      if (phone) await page.getByRole('button', { name: 'Open workspace panels' }).click();
+      await page.getByRole('button', { name: 'Asks (4)' }).click();
+    };
+    await openList();
+    const list = page.locator('[data-slot="asks-panel"]');
+    await list.getByRole('button', { name: '#15', exact: true }).waitFor({ timeout: 5000 });
+    assert.equal(await list.getByText('Merge PR #17 (head f3e588e00)?', { exact: true }).count(), 1);
+    assert.equal(await list.getByRole('button', { name: '#17', exact: true }).count(), 0, 'no repository, no link');
+    await list.getByRole('button', { name: '#15', exact: true }).scrollIntoViewIfNeeded();
+    await shot('ask-list-dark');
+    await page.evaluate(() => document.documentElement.classList.remove('dark'));
+    await shot('ask-list-light');
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    await list.getByRole('button', { name: '#15', exact: true }).click();
+    await view(15).waitFor();
+    await shut(15);
+    assert.deepEqual((await reads()).slice(1), [{ id: A, number: 15 }]);
+    assert.ok(await list.isVisible(), 'the list is still there to answer from');
+
+    // A worker on another repository: its chat opens with the view, read by that chat alone.
+    await list.getByRole('button', { name: '#16', exact: true }).click();
+    await view(16).waitFor();
+    await shut(16);
+    assert.deepEqual((await reads()).slice(2), [{ id: X, number: 16 }]);
+    await page.getByText('Build the other app', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.__calls.filter(c => c[0] === 'answerAsk').length), 0, 'a link answers nothing');
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+});
