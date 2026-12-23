@@ -123,6 +123,7 @@
   "macro-process.test.mjs": 2,
   "macro-prompt.test.mjs": 23,
   "macro-runs.test.mjs": 23,
+  "machine.test.mjs": 8,
   "macros.test.mjs": 2,
   "maintenance.test.mjs": 24,
   "mcp-port.test.mjs": 3,

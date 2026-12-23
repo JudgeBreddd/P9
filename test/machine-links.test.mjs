@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import net from 'node:net';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { chromium } from '@playwright/test';
 import { tailnetRpId, parsePeerOrigin } from '../packages/protocol/machine.mjs';
@@ -439,4 +439,36 @@ test('two real daemons: link approval, pair once with real passkey, silent cross
   const offlineUnlink = await b.desk('/machines/links/' + idC + '/unlink', 'POST');
   assert.equal(offlineUnlink.status, 200);
   assert.equal(offlineUnlink.body.peerNotified, false);
+});
+
+test('link requests count toward the rate limit, and a machine already linked cannot be linked again over its link', () => {
+  let clock = 1_700_000_000_000;
+  const db = new DatabaseSync(':memory:');
+  const self = { id: randomUUID(), name: 'Home Server' };
+  const links = createMachineLinks({ db, machine: { read: () => self }, remote: null, now: () => clock });
+  const ask = (machineId = randomUUID()) => links.receiveRequest({ machineId, name: 'Laptop', origin: null, claimHash: 'a'.repeat(64) });
+  // Refusing each request frees its pending slot, so only the rate limit stops a flood of them.
+  const statuses = [];
+  for (let i = 0; i < 12; i++) {
+    const r = ask();
+    statuses.push(r.status);
+    if (r.requestId) links.refuseRequest(r.requestId);
+  }
+  assert.deepEqual(statuses.slice(0, 10), Array(10).fill(201));
+  assert.equal(statuses[10], 429, 'the 11th request in 5 minutes is refused');
+  clock += 5 * 60 * 1000 + 1;
+
+  // A linked machine's id asking again would replace the link's tokens and origin on approval: refused until unlinked.
+  const peer = randomUUID();
+  const first = ask(peer);
+  assert.equal(first.status, 201);
+  links.approveRequest(first.requestId);
+  assert.equal(links.completeRequest(first.requestId, { claimSecret: 'x' }).status, 403);
+  const db2 = db.prepare("UPDATE link_requests SET claim_hash = ? WHERE id = ?");
+  db2.run(createHash('sha256').update('secret').digest('hex'), first.requestId);
+  assert.equal(links.completeRequest(first.requestId, { claimSecret: 'secret' }).status, 200);
+  assert.ok(links.isLinkActive(peer));
+  const again = ask(peer);
+  assert.equal(again.status, 409);
+  assert.equal(again.error, 'already-linked');
 });
