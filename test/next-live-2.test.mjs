@@ -6424,7 +6424,7 @@ test('/next: Settings → Remote Connect lists the phones asking and signed in, 
   await g.getByRole('button', { name: 'Refuse iPad' }).waitFor({ state: 'detached' });
   assert.equal(await g.getByRole('alert').count(), 0);
   // Remove asks first: No sends nothing, Yes signs it out.
-  page.once('dialog', d => { assert.match(d.message(), /^Remove Fold\? It is signed out at once/); d.dismiss(); });
+  page.once('dialog', d => { assert.match(d.message(), /^Remove Fold\? It is signed out of every linked machine at once/); d.dismiss(); });
   await g.getByRole('button', { name: 'Remove Fold' }).click();
   await page.waitForTimeout(300);
   page.once('dialog', d => d.accept());

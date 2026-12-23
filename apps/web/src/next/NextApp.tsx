@@ -713,10 +713,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     let multi: { stop?: () => void } | null = null
     import("./multi-store.mjs").then(({ attachMultiMachine }) => {
       if (dead) return
-      const transportFor = (entry: { address: string }) => (p9?.machineChat
-        ? (a: string, b?: unknown) => p9.machineChat!(entry.address, a, b)
-        : phoneChat({ baseUrl: entry.address }))
-      multi = attachMultiMachine(store, primaryChat, transportFor)
+      multi = attachMultiMachine(store, primaryChat, { isDesktop: !!p9?.chat, machineChat: p9?.machineChat })
       setStore(multi as unknown as Store)
     }).catch(() => {})
     return () => { dead = true; multi?.stop?.() }

@@ -23,6 +23,8 @@ export const NEXT_MISSION = [
 export const NEXT_ACTIONS = [
   'list',
   'machine',
+  'machineLink',
+  'machinePeer',
   'handoff',
   'asks',
   'answerAsk',
@@ -145,6 +147,20 @@ export const chatRoutes = (AGENT_IDS) => {
     list: () => ['GET', '/chat?lists=fresh'], // with each agent's model lists
     // Machine identity and hold switch: {} reads it, anything else updates it (the daemon checks the shape).
     machine: body => !Object.keys(body).length ? ['GET', '/machine'] : ['POST', '/machine', body],
+    // Linked machines (desktop-only): list, request, complete, approve, refuse, unlink, or sync.
+    machineLink: b => {
+      const k = Object.keys(b);
+      if (!k.length) return ['GET', '/machines/links'];
+      if (k.length !== 1) return false;
+      if (typeof b.origin === 'string') return ['POST', '/machines/links/request', { origin: b.origin }];
+      if (uuid(b.complete)) return ['POST', '/machines/links/complete', { requestId: b.complete }];
+      if (uuid(b.approve)) return ['POST', `/machines/links/requests/${b.approve}/approve`, {}];
+      if (uuid(b.refuse)) return ['POST', `/machines/links/requests/${b.refuse}/refuse`, {}];
+      if (uuid(b.unlink)) return ['POST', `/machines/links/${b.unlink}/unlink`, {}];
+      return b.sync === true && ['POST', '/machines/links/sync', {}];
+    },
+    // Linked peer discovery and one-time pass relay for phone sessions.
+    machinePeer: b => !Object.keys(b).length ? ['GET', '/machines/peers'] : Object.keys(b).join() === 'machineId' && uuid(b.machineId) && ['POST', '/machines/pass-for', { machineId: b.machineId }],
     // only/until (E2): one chat's history, or the chats still running at launch; the daemon checks them again.
     // tail (P20, with only): the newest tail blocks of each of those chats. shots: images as places.
     events: ({ after = 0, wait = 0, only, until, tail }) => Number.isSafeInteger(after) && after >= 0 && Number.isSafeInteger(wait) && wait >= 0 && wait <= 8000

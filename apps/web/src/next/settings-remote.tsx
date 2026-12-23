@@ -111,7 +111,7 @@ export function Remote() {
 // Phone enrollments waiting for this window, and the devices signed in (the daemon's owner-only /devices routes; a phone
 // has no such route). Asks again every 5 s while the page is open, so a phone that asks shows without a press.
 // ponytail: polling, not a pushed event; one small socket request every 5 s while the page is open.
-type Device = { id: string; name: string; state: string; created: number }
+type Device = { id: string; name: string; state: string; created: number; via?: string | null }
 type Enroll = { id: string; name: string; state: string; code: string; expires: number }
 const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 function Devices() {
@@ -153,8 +153,8 @@ function Devices() {
           ))}
           {have.length > 0 && <p className="pt-1 text-xs font-medium">Signed in</p>}
           {have.map(d => (
-            <Row key={d.id} title={d.name} note={(d.state === "locked" ? "Locked · " : "") + "Added " + new Date(d.created).toLocaleDateString()}>
-              <Button variant="ghost" size="sm" aria-label={"Remove " + d.name} onClick={() => confirm(`Remove ${d.name}? It is signed out at once and has to ask again to come back.`) && act(d, () => p9().chat("deviceRemove", { id: d.id }))}>Remove</Button>
+            <Row key={d.id} title={d.name} note={(d.state === "locked" ? "Locked · " : "") + "Added " + new Date(d.created).toLocaleDateString() + (d.via ? " · via " + d.via : "")}>
+              <Button variant="ghost" size="sm" aria-label={"Remove " + d.name} onClick={() => confirm(`Remove ${d.name}? It is signed out of every linked machine at once and has to ask again to come back. Remove it from Tailscale too to cut off any offline machine.`) && act(d, () => p9().chat("deviceRemove", { id: d.id }))}>Remove</Button>
             </Row>
           ))}
           {!asks.length && !have.length && <p className="text-xs text-muted-foreground">No phones yet. Open {where}'s phone link on the phone; its request shows here.</p>}

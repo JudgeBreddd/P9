@@ -3,10 +3,20 @@
 import { createLiveStore } from './live-store.mjs';
 import { createFakeStore } from './fake-store.mjs';
 import { createMachineCatalog, setActiveCatalog, clearActiveCatalog } from './machines.mjs';
+import { createPhonePeerTransport, syncLinkedPeers } from './peer-auth.mjs';
 
-export function attachMultiMachine(primaryStore, primaryChat, transportFor) {
+export function attachMultiMachine(primaryStore, primaryChat, transportOrOpts) {
+  const opts = typeof transportOrOpts === 'function' ? { transportFor: transportOrOpts } : (transportOrOpts ?? {});
+  const transportFor = opts.transportFor ?? ((entry) => (
+    opts.machineChat
+      ? (a, b) => opts.machineChat(entry.address, a, b)
+      : opts.isDesktop
+        ? (a, b) => primaryChat(a, { ...(b && typeof b === 'object' ? b : {}), peer: entry.id })
+        : createPhonePeerTransport({ primaryChat, machineId: entry.id, baseUrl: entry.address })
+  ));
   const catalog = createMachineCatalog({ primaryChat, transportFor }).start();
   setActiveCatalog(catalog);
+  void syncLinkedPeers(catalog, primaryChat, { isDesktop: !!opts.isDesktop });
   return createMultiStore(primaryStore, catalog);
 }
 
