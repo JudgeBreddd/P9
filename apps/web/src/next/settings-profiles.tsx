@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Row } from "./settings"
+import { ownCall, ownChat } from "./phone-chat.mjs"
 
 type Profile = { id: string; name: string; baseUrl: string; models: string[]; secret?: "key" | "command" | "none" }
 const p9 = () => (window as any).p9
@@ -42,12 +43,12 @@ function Form({ was, done }: { was: Profile | null; done: (saved: boolean) => vo
     // A saved key belongs to the address it was typed for: the daemon drops it when the address changes, so ask here.
     if (was && was.secret !== "none" && !key && !cmd && !same(body.baseUrl, was.baseUrl)) return setNote(NEW_URL)
     setBusy(true)
-    const r = await p9().chat("profileSave", body).catch(() => null)
+    const r = await ownCall("profileSave", body).catch(() => null)
     setBusy(false)
     if (r?.status !== 200) return setNote(NOT_SAVED)
     done(true)
   }
-  const open = (e: React.MouseEvent<HTMLAnchorElement>) => { e.preventDefault(); p9().openLink?.(e.currentTarget.href) }
+  const open = (e: React.MouseEvent<HTMLAnchorElement>) => { if (!p9()?.openLink) return; e.preventDefault(); p9().openLink(e.currentTarget.href) } // a phone has no bridge: the link itself
   return (
     <div data-slot="profile-form" className="flex flex-col rounded-lg border p-3">
       <Field label="Name" hint="What the New chat menu calls it.">
@@ -55,7 +56,7 @@ function Form({ was, done }: { was: Profile | null; done: (saved: boolean) => vo
       </Field>
       <Field label="Base URL" hint={<>
         The service's address for Claude's API. This service sees everything the chat sends.{" "}
-        {PROVIDERS.map(([n, u, ok], i) => <React.Fragment key={n}>{i > 0 && ", "}<a href={u} onClick={open} className="underline">{n}</a>{ok ? "" : " (not checked with P9)"}</React.Fragment>)}
+        {PROVIDERS.map(([n, u, ok], i) => <React.Fragment key={n}>{i > 0 && ", "}<a href={u} target="_blank" rel="noreferrer" onClick={open} className="underline">{n}</a>{ok ? "" : " (not checked with P9)"}</React.Fragment>)}
       </>}>
         <Input aria-label="Base URL" maxLength={300} placeholder="https://" value={url} onChange={(e) => setUrl(e.target.value)} />
         {http(url) && <span role="alert" className="text-xs text-destructive">Not encrypted: anyone on the network path can read the chat and the key.</span>}
@@ -82,10 +83,10 @@ export default function Profiles({ profiles, reload }: { profiles: Profile[]; re
   // null: no form; "new"; or the id being edited.
   const [form, setForm] = React.useState<string | null>(null)
   const [note, setNote] = React.useState("")
-  if (!p9()?.chat) return null
+  if (!ownChat()) return null
   const was = form && form !== "new" ? profiles.find((p) => p.id === form) ?? null : null
   const remove = async (id: string) => {
-    const r = await p9().chat("profileRemove", { id }).catch(() => null)
+    const r = await ownCall("profileRemove", { id }).catch(() => null)
     if (r?.status !== 200) return setNote("Not removed. P9 did not answer; try again in a moment.")
     setNote("")
     if (form === id) setForm(null)

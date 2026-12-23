@@ -4722,8 +4722,8 @@ test('live store: the model and effort menus mark the start default', async (t) 
   assert.deepEqual([n.models.map(m => m.name), n.modelMenu.efforts.map(e => e.label)], [['Deep (Default)', 'Quick', 'Auto (default)'], ['Low', 'High (Default)', 'Gone']], 'Settings\' save is shown at once');
 });
 
-// A phone cannot read the New chats defaults (phone-chat.mjs refuses newChatDefaults with no set): its marks come from
-// the daemon's lists (mark, chat.mjs markOf), which carry the saved default.
+// With no answer to the New chats defaults (a linked machine on an older P9 refuses a phone), the marks come from the
+// daemon's lists (mark, chat.mjs markOf), which carry the saved default.
 test('live store: with no New chats defaults to read, the menus mark what the daemon\'s lists say a new chat starts on', async (t) => {
   const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
   const lists = () => ({ claude: { state: 'ok', at: 1001, def: { model: 'quick', pickers: { effort: 'high' } }, mark: { model: 'deep', pickers: { effort: 'low' } },

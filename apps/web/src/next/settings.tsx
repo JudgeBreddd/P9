@@ -22,11 +22,6 @@ import { Box, PAGES, cleanName, focusOn, onPhone, save, settings, zoomNow, zoomT
 export { Box, PAGES, cleanName, focusOn, onPhone, save, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt }
 
 const ChatFocusPage = lazy(() => import("./settings-chat"))
-const PhoneAsks = lazy(() => import("./settings-chat").then((m) => ({ default: m.Asks })))
-const PhoneFront = lazy(() => import("./settings-chat").then((m) => ({ default: m.Front })))
-const PhoneWorkers = lazy(() => import("./settings-chat").then((m) => ({ default: m.Workers })))
-const PhoneMachines = lazy(() => import("./your-machines").then((m) => ({ default: m.YourMachines })))
-const PhoneDevices = lazy(() => import("./settings-remote").then((m) => ({ default: m.Devices })))
 const GitPage = lazy(() => import("./settings-git"))
 const RemotePage = lazy(() => import("./settings-remote"))
 const Skills = lazy(() => import("./project-skills"))
@@ -63,6 +58,9 @@ export function FocusBox({ f }: { f: Focus }) {
   )
 }
 
+// The two daemon settings General shows: the window's bridge, else a phone's own request; nothing in a page with neither.
+const greetingCall = (body?: { show: boolean }): any => p9() ? p9().terminal?.("greeting", body ?? {}) : onPhone() ? phoneRequest(body ? "POST" : "GET", "/terminal-greeting", body) : undefined
+const usageCall = (): any => p9() ? p9().usage?.() : onPhone() ? phoneRequest("GET", "/usage") : undefined
 function General({ follow, runners, close, stop, show }: { follow: (on: boolean) => void; runners: () => Runners; close: () => void; stop?: () => void; show?: boolean }) {
   const s = React.useSyncExternalStore(settings.subscribe, settings.get)
   // null: P9 did not answer, so the row is off until Settings opens again (the old screen's rule).
@@ -73,19 +71,19 @@ function General({ follow, runners, close, stop, show }: { follow: (on: boolean)
   const [themes, setThemes] = React.useState<[string, string][]>()
   React.useEffect(() => { import("./theme-choices").then((m) => setThemes(m.themeChoices)) }, [])
   React.useEffect(() => {
-    p9()?.terminal?.("greeting", {}).then((r: any) => setGreet(r?.status === 200 ? r.body.show : null), () => setGreet(null))
-    p9()?.usage?.().then((r: any) => setTab({ on: r?.status !== 200 || r.body?.telemetryTab !== false, busy: false, failed: r?.status !== 200 }),
+    greetingCall()?.then((r: any) => setGreet(r?.status === 200 ? r.body.show : null), () => setGreet(null))
+    usageCall()?.then((r: any) => setTab({ on: r?.status !== 200 || r.body?.telemetryTab !== false, busy: false, failed: r?.status !== 200 }),
       () => setTab({ on: true, busy: false, failed: true }))
   }, [])
   const greeting = async (show: boolean) => {
     setGreet(undefined); setWant(show)
-    const r = await p9().terminal("greeting", { show }).catch(() => null)
+    const r = await greetingCall({ show }).catch(() => null)
     setGreet(r?.status === 200 ? r.body.show : null); setWant(undefined)
   }
   // One change at a time: the box is off until the daemon answers, so two quick changes cannot land out of order.
   const usageTabs = async (show: boolean) => {
     setTab({ on: show, busy: true, failed: false })
-    const r = await p9().telemetryTab(show).catch(() => null)
+    const r = await (p9() ? p9().telemetryTab(show) : phoneRequest("POST", "/telemetry-tab", { show })).catch(() => null)
     setTab((t) => (r?.status === 200 ? { on: r.body.show, busy: false, failed: false } : { on: !t.on, busy: false, failed: true }))
   }
   const docs = () => Promise.resolve().then(() => p9().openDocs())
@@ -121,21 +119,19 @@ function General({ follow, runners, close, stop, show }: { follow: (on: boolean)
             onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur() }} />
         </Row>
       )}
-      {p9()?.terminal && (
+      {(p9()?.terminal || onPhone()) && (
         <Box title="Show the shell's welcome message in terminals" on={want ?? greet !== false} busy={greet == null}
           note={greet === null ? "P9 did not answer; try again in a moment." : "Off: new terminals skip the greeting and get P9_NO_GREETING=1 for your shell config. Terminals already open keep theirs."}
           change={greeting} />
       )}
-      {p9()?.telemetryTab && (
+      {(p9()?.telemetryTab || onPhone()) && (
         <Box title="Show Tokens and Cost in Usage" on={tab.on} busy={tab.busy} change={usageTabs}
-          note={tab.failed ? "P9 did not answer; try again in a moment." : "Off: Usage shows Limits alone, here and on the phone. P9 still records every turn."} />
+          note={tab.failed ? "P9 did not answer; try again in a moment." : "Off: Usage shows Limits alone, on every screen. P9 still records every turn."} />
       )}
       <React.Suspense fallback={null}><Sprints /></React.Suspense>
       {/* Only a window that keeps pets (a phone has none, as on the old phone page). */}
       {s && p9()?.listPets && <React.Suspense fallback={null}><Pets runners={runners} /></React.Suspense>}
       <Security follow={follow} />
-      {/* A phone shows General alone, so Your machines, Devices, Asks, Who may start workers and the front-chat switch show here too. */}
-      {onPhone() && <React.Suspense fallback={null}><PhoneMachines /><PhoneDevices /><PhoneAsks /><PhoneWorkers /><PhoneFront /></React.Suspense>}
       <Privacy />
       <React.Suspense fallback={null}><Sessions stop={stop} show={show} /></React.Suspense>
       <Maintenance />
@@ -388,23 +384,24 @@ function Maintenance() {
 export function SettingsWindow({ open, close, follow, runners, at, reloadProfiles, stop, skills }: { open: boolean; close: () => void; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi }) {
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
   React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
+  // A phone has every page but Dev Focus, which holds only this computer's own switches; a page with no daemon has General alone.
+  const pages = p9()?.chat ? PAGES : onPhone() ? PAGES.filter((n) => n !== "Dev Focus") : []
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) close() }}>
       {open && (
         <DialogContent data-slot="settings-window" className="h-[min(75vh,45rem)] grid-rows-[auto_minmax(0,1fr)] sm:max-w-4xl">
           <DialogTitle>Settings</DialogTitle>
-          <div className="flex min-h-0 gap-4">
-            {/* No window bridge (a phone): every page but General has nothing to set, so it shows alone. */}
-            {p9()?.chat && <nav aria-label="Settings pages" className="flex w-36 shrink-0 flex-col gap-0.5">
-              {PAGES.map((n) => (
+          <div className="flex min-h-0 flex-col gap-4 sm:flex-row">
+            {pages.length > 0 && <nav aria-label="Settings pages" className="flex shrink-0 flex-wrap gap-0.5 sm:w-36 sm:flex-col">
+              {pages.map((n) => (
                 <Button key={n} variant={n === page ? "secondary" : "ghost"} size="sm" className="justify-start" aria-pressed={n === page} onClick={() => setPage(n)}>
                   {n}
                 </Button>
               ))}
             </nav>}
-            <section aria-label={page} className="next-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
+            <section aria-label={page} className="next-scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
               {page === "General" ? <General follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} />
-                : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage />{!onPhone() && <Profiles profiles={runners().profiles} reload={reloadProfiles} />}{skills && <div className="mt-6"><Skills id={null} api={skills} scope="every chat" /></div>}</React.Suspense>
+                : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles profiles={runners().profiles} reload={reloadProfiles} />{skills && <div className="mt-6"><Skills id={null} api={skills} scope="every chat" /></div>}</React.Suspense>
                 : page === "Dev Focus" ? <FocusBox f="dev" />
                 : page === "Git" ? <React.Suspense fallback={null}><GitPage runners={runners} /></React.Suspense>
                 : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>

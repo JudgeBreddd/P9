@@ -340,6 +340,15 @@ enrollment mutation; a missing or different Origin is 403.
   window, not a hostile linked machine: linked machines are one trust zone (below), and one may add a device to the
   shared list or ask for a pass in a listed device's name, neither of which an unlink undoes. After unlinking a machine
   you no longer trust, reset.
+- **Settings.** A signed-in phone reads and changes what the desktop's Settings pages do: who may start workers, Asks and
+  the front chat, the New chat defaults, notices, the archive, delete and stop times, the Git writer, the terminal
+  greeting, the Usage tabs, Bento's files and provider profiles. Each goes through the session, Origin check, CSRF
+  check and operation ledger, and through the same value checks as the desktop's. So anyone holding your unlocked,
+  signed-in phone can set the mode workers start in under Unrestricted, shorten the time after which archived chats are deleted,
+  or save a profile whose key command P9 runs as you at the next chat start. None of that is more than the terminal the
+  same phone can already open, but it stays after the phone is revoked: after losing a phone, look through Settings
+  too. A window signed in through a linked machine can change these as well (one trust zone, below). Dev Focus shows no
+  page on a phone: it holds that computer's own switches.
 - **Desktop only.** `/setup` (it names the workspace and settings file) and `/machines/address` (the Private https
   address switch: turned off from a phone it would cut that phone off with no way back) exist only on the Unix socket;
   on TCP they are 404. Three routes are also on the phone's listener since 0.1.6, behind its session, CSRF check,
@@ -771,7 +780,7 @@ protocol ever carries them, that becomes the source and these reads go.
 
 A provider profile lets a Claude chat talk to another service that speaks the same API: a
 name, a base URL, a key, and the model names that service uses. You type all of it in
-Settings on the desktop. P9 ships no preset and no key. Codex chats have no profiles.
+Settings, on the desktop or a signed-in phone. P9 ships no preset and no key. Codex chats have no profiles.
 
 - **Where the key lives.** In `profiles.json` beside the chat ledger, in the daemon's own
   owner-only folder (never the workspace), as plain text: it is not encrypted. On Linux the
@@ -781,18 +790,18 @@ Settings on the desktop. P9 ships no preset and no key. Codex chats have no prof
   start with no shell, the short allow-list environment and a 10 s limit, reads the first
   line, and keeps the key in memory only for that start. The command is split on spaces
   into a program and its arguments; nothing in it is read by a shell.
-- **Who can set one.** The desktop window only. The phone, the P9 MCP server and agents have
-  no route to add, change or remove a profile, or to read its base URL, its key or its
-  command. The command is run as you, by the
-  daemon; the desktop window can already open a real terminal, so it gains nothing by it.
-- **On the phone (threat model row O48p).** A signed-in phone reads each profile's id, name
-  and model names (`GET /profiles/names`), so its New chat can offer them, and starts a chat
-  on one with the same request the desktop sends. That read never holds the base URL, the
-  key, the key command or whether one is set, and the desktop's `/profiles` routes answer a
-  phone 404. A chat started from the phone runs on the computer P9 runs on, with that
-  profile's key, exactly as one started at the desktop: everything under "Where the key
-  goes" and "What the service sees" holds for it. The phone has no notice beside the row;
-  the choice of service was made when the profile was typed on the desktop.
+- **Who can set one.** The desktop window and a signed-in phone. The P9 MCP server and agents
+  have no route to add, change or remove a profile, or to read its base URL, its key or its
+  command. The command is run as you, by the daemon; both can already open a real terminal,
+  so they gain nothing by it.
+- **On the phone (threat model row O48p).** A signed-in phone reads and writes profiles as the
+  desktop does (`/profiles`): each one's id, name, base URL, model names and whether a key or
+  a command is set. No answer ever holds the key or the command, on either screen: a key
+  typed on the phone goes to the daemon over the phone's own https address and does not come
+  back. `GET /profiles/names` stays for a window whose linked machine runs an older P9. A chat
+  started from the phone runs on the computer P9 runs on, with that profile's key, exactly as
+  one started at the desktop: everything under "Where the key goes" and "What the service
+  sees" holds for it.
 - **What an agent can read.** `list_providers` (§ Delegate) gives a chat's agent each
   profile's id, name and model names, and nothing else of it: what it needs to name a profile
   in `open_chat` or in a sprint's roles.json, the same choice the desktop's pickers give you.
@@ -2374,7 +2383,7 @@ answers whichever screen the window loaded (https or http only).
   push over ssh signs in as it would in their terminal; reads and Commit talk to no remote and get no agent.
 - **Written text.** Write it, in the Commit and Open PR dialogs, has an agent write the message, or the PR's title and
   body (`action: 'write'`, `kind` `commit` or `pr`). Who writes it is one P9-wide choice in Settings > Git (prefs
-  `git-writer`, `GET`/`POST /git-writer`, desktop only): an agent or provider profile P9 offers, with a model and effort
+  `git-writer`, `GET`/`POST /git-writer`, on the desktop and a signed-in phone): an agent or provider profile P9 offers, with a model and effort
   from its own lists, or none, the chat's own agent, model and effort; and the person's own words on how to write it, at
   most 2,000 characters. The daemon reads, on the frozen config as the status does (no filter, textconv or external diff
   runs): for a commit, the picked files' `git diff` against `HEAD` (a new file against the null device, a rename with its

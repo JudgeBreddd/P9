@@ -99,9 +99,9 @@ test('A3 (2): /usage/turns gives the Tokens and Cost tabs\' figures from telemet
   for (const bad of [{ show: 'no' }, { show: false, more: 1 }, []]) assert.equal((await call('/telemetry-tab', 'POST', bad)).status, 400, JSON.stringify(bad));
 });
 
-// A3 (3): the switch is the desktop's; a paired phone reads the same /usage/turns but has no route to change it, and turning
-// it off hides the view only: the watcher keeps writing telemetry.db.
-test('A3 (3): a phone reads /usage/turns but cannot turn the tabs off; off, turns are still recorded', { timeout: 120000 }, async (t) => {
+// A3 (3): a paired phone reads the same /usage/turns and has the same switch, and turning it off hides the view only: the
+// watcher keeps writing telemetry.db.
+test('A3 (3): a phone reads /usage/turns and can turn the tabs off; off, turns are still recorded', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup: seeded() });
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -112,9 +112,8 @@ test('A3 (3): a phone reads /usage/turns but cannot turn the tabs off; off, turn
   };
   assert.equal(turnsOf((await fromPhone('/usage/turns?days=7')).body), 3, 'the phone reads the same figures');
   const tried = await server.remote('/telemetry-tab', { method: 'POST', session, body: { show: false }, headers: { 'x-p9-op': randomUUID() } });
-  assert.equal(tried.status, 404, 'the phone cannot turn the tabs off');
-  assert.equal((await server.desk('/usage')).body.telemetryTab, true, 'the switch is unchanged');
-  assert.deepEqual((await server.desk('/telemetry-tab', 'POST', { show: false })).body, { show: false });
+  assert.deepEqual([tried.status, tried.body], [200, { show: false }]);
+  assert.equal((await server.desk('/usage')).body.telemetryTab, false, 'one switch for every screen');
   const made = await server.desk('/chat', 'POST', { provider: 'claude' });
   assert.equal((await server.desk('/chat/' + made.body.conversation + '/prompt', 'POST', { text: 'hello' })).status, 202);
   const count = async () => turnsOf((await server.desk('/usage/turns?days=1')).body);

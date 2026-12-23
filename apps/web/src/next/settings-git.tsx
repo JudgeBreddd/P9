@@ -4,19 +4,19 @@
 import * as React from "react"
 import { Textarea } from "@/components/ui/textarea"
 import { Pick, Row, type Runners } from "./settings"
+import { ownCall, ownChat } from "./phone-chat.mjs"
 import { GIT_WRITER } from "../git-write.mjs"
 import { lastModels, lastPickers, pickerKind } from "../model-lists.mjs"
 import { runnerChoices, profileModel } from "../helpers.mjs"
 
 type Writer = { provider: string | null; model: string | null; effort: string | null; style: string }
-const p9 = () => (window as any).p9
 
 export default function GitPage({ runners }: { runners: () => Runners }) {
   const [g, setG] = React.useState<Writer | null>(null)
   const [note, setNote] = React.useState("")
   const [busy, setBusy] = React.useState(false)
-  React.useEffect(() => { p9()?.chat?.("gitWriter", {}).then((r: any) => { if (r?.status === 200) setG(r.body) }, () => {}) }, [])
-  if (!p9()?.chat) return <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>
+  React.useEffect(() => { ownCall("gitWriter").then((r: any) => { if (r?.status === 200) setG(r.body) }, () => {}) }, [])
+  if (!ownChat()) return <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>
   const { agents, profiles } = runners()
   const nameOf = (a: string) => agents.find((x) => x.id === a)?.name ?? profiles.find((p) => "profile:" + p.id === a)?.name ?? a
   const send = async (patch: Partial<Writer>) => {
@@ -24,7 +24,7 @@ export default function GitPage({ runners }: { runners: () => Runners }) {
     // No provider: the chat's own agent, so no model or effort either (the daemon clears them too).
     const want = next.provider ? next : { ...next, model: null, effort: null }
     setBusy(true)
-    const r = await p9().chat("gitWriter", want).catch(() => null)
+    const r = await ownCall("gitWriter", want).catch(() => null)
     setBusy(false)
     if (r?.status === 200) { setG(r.body); setNote("") } else setNote(GIT_WRITER.notSaved)
   }

@@ -333,7 +333,7 @@ The files panel's **Send files to remote** copies your workspace's files to the 
 Link two P9 machines and each one's chats and Asks show in the other's window. Link only machines you trust with each other: linked machines are one trust zone.
 
 1. On the machine you want to reach, open Settings → Remote Connect → Your machines and turn on **Private https address**. The phone uses the same address ([what it needs](#turn-on-phone-access)).
-2. On the machine you are at, open Settings → Remote Connect → Your machines (on a phone, Settings → Your machines) and enter the other machine's address. On a tailnet its name is enough (`my-server`): P9 asks the `tailscale` of the machine you are linking from for the rest and shows the address, for example `https://my-server.tail1234.ts.net`, before you link. A full https address works too.
+2. On the machine you are at, open Settings → Remote Connect → Your machines and enter the other machine's address. On a tailnet its name is enough (`my-server`): P9 asks the `tailscale` of the machine you are linking from for the rest and shows the address, for example `https://my-server.tail1234.ts.net`, before you link. A full https address works too.
 3. Choose **Link machine**. A 6-digit code appears. Keep this page open until the other machine approves.
 4. On the other machine, in the same place under **Waiting to link**, check the code matches and choose **Approve**. The request lasts 10 minutes.
 
@@ -347,7 +347,7 @@ An optional phone view on your Tailscale network, signed in with a passkey after
 - **Chat** matches the desktop: the composer, Mode, Model, photos, the plan and pinned cards, queued messages, and artifacts (tap a chip to open one full screen).
 - **Terminal** has a Paste key.
 - **Sign-in.** If the phone has to sign in again, the text in your message box comes back after it. It is never sent for you.
-- **Settings** (at the foot of the chat list's drawer) has the theme, [Security settings](#security-settings), the [Bento files](#bento-files) rows, and Rebuild + reload.
+- **Settings** (at the foot of the chat list's drawer) has the same pages as the desktop's, except Dev Focus, which holds only that computer's own switches. Turning the **Private https address** on or off and picking folders with the computer's own file window stay on the desktop.
 
 A chat's **Phone** button shows a QR code and a link that open that chat on the phone, at this computer's remote login address. If sign-in comes first, the phone still opens that chat after it. With remote logins off, the button says where to turn them on.
 
@@ -358,7 +358,7 @@ Phone access needs Tailscale on the computer and the phone.
 1. On the computer, open Settings → Remote Connect → Your machines and turn on **Private https address**. P9 opens it at once, with no restart: chats keep running. It shows the address, for example `https://my-server.tail1234.ts.net`.
 2. If a step is missing, P9 shows it there with **Check again**. There are two it can't do for you: turning on HTTPS certificates on Tailscale's DNS page, and on Linux `sudo tailscale set --operator=$USER`, once, so P9 may change Tailscale's settings without an admin password.
 3. Open the address on the phone and ask to join. It shows a 6-digit code.
-4. On the computer, open Settings → Remote Connect → **Devices**. The request shows there with its code. If the codes match, **Approve**; if not, **Refuse**. A phone already signed in can do this too, in its Settings → **Devices**.
+4. On the computer, open Settings → Remote Connect → **Devices**. The request shows there with its code. If the codes match, **Approve**; if not, **Refuse**. A phone already signed in can do this too, on the same page of its own Settings.
 5. The phone creates its passkey and opens P9.
 
 Sign-in lasts 12 hours from your last use, and at most 7 days. Devices lists the phones signed in; **Remove** signs one out at once, and it has to ask again to come back. From a terminal, `pnpm teh devices --state "$XDG_RUNTIME_DIR/p9-foundation"` in the clone does the same, plus `lock <device id>` (a sign-out; the phone's passkey still works), `revoke <device id>` (gone for good) and `reset` (every device), and shows the last 50 sign-in events.
