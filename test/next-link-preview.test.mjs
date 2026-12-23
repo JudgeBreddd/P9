@@ -88,6 +88,15 @@ test('chat link previews fetch on hover and show escaped metadata', { timeout: 1
     await page.mouse.move(1, 1);
     await card.waitFor({ state: 'hidden' });
   }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await link.hover({ timeout: 8000 });
+  await card.waitFor({ timeout: 8000 });
+  const narrow = await card.boundingBox();
+  assert.ok(narrow.x >= 0 && narrow.x + narrow.width <= 390, 'the card fits a narrow chat');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT link-preview-narrow ' + (await card.screenshot()).toString('base64'));
+  await page.mouse.move(1, 1);
+  await card.waitFor({ state: 'hidden' });
+
   assert.deepEqual(requests, [{ path: '/guide', method: 'GET', cookie: undefined, authorization: undefined }]);
   assert.deepEqual((await server.desk(route, 'POST', { url: url + '#details' })).body, { title: 'Garden & Field <strong>', site: '127.0.0.1' });
   assert.equal(requests.length, 1, 'the daemon caches the normalized URL');
