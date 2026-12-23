@@ -680,8 +680,9 @@ export function createGit({ link, writer = null }) {
     }
     const main = list[0] && !list[0].bare ? list[0].folder : root, folder = `${main}-pr-${number}`;
     if (await chatFolder(path.dirname(folder)) === null) return refuse(409, 'folder-refused');
-    if (busy.has(root)) return refuse(409, 'busy');
-    busy.add(root);
+    const slot = await repoOf(root);
+    if (busy.has(slot)) return refuse(409, 'busy');
+    busy.add(slot);
     try {
       if (await lstat(folder).then(() => true, () => false)) return refuse(409, 'folder-exists');
       // A local branch of that name is checked out as it is; else the remote's, fetched by its full name, with its upstream.
@@ -695,7 +696,7 @@ export function createGit({ link, writer = null }) {
       if (add.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'worktree', output: add.out, done: local ? [] : ['fetch'] } };
       const at = await chatFolder(folder);
       return at === null ? refuse(409, 'folder-refused') : { status: 200, body: { folder: at, branch, reused: false } };
-    } finally { busy.delete(root); }
+    } finally { busy.delete(slot); }
   }
 
   async function pull(id, b) {
