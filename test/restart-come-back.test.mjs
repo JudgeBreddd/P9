@@ -158,3 +158,42 @@ test('a lead outside a sprint whose first turn never ended is still told of a wo
   assert.ok(await told(), 'a lead outside a sprint was not told its worker was not started again');
   console.log('PASS restart come-back: a lead outside a sprint whose first turn never ended was told of its capped worker');
 });
+
+test('after a restart a chat cut while it waited on an approval or a question is not asked to go on (Claude and Codex): it stays stopped, with a line naming the request', { timeout: 240000 }, async (t) => {
+  const { box, now, chat, send, again, usersAfter } = await setup(t);
+  // A secret comes as a question form: P9 has no third kind of ask.
+  const waits = [['claude', 'permission', 'approval'], ['claude', 'ask', 'question'], ['claude', 'ask-text', 'question'], ['codex', 'permission', 'approval']];
+  const ids = [];
+  const from = await now();
+  for (const [provider, text, kind] of waits) {
+    const id = await chat(provider);
+    ids.push(id);
+    await send(id, text);
+    await until(box.instance, (e) => e.conversation === id && e.type === kind, from).catch((err) => { throw new Error(`${provider} ${text}: no ${kind} (${err.message})`); });
+  }
+  const mark = await now();
+  await again('state-2');
+  await pause(3000);
+  for (const [n, id] of ids.entries()) {
+    assert.deepEqual(await usersAfter(id, mark), [], `${waits[n].join(' ')}: asked to go on`);
+    assert.equal((await rows(box.instance)).find((c) => c.id === id).state, 'stopped', `${waits[n].join(' ')}: started again`);
+    // The request stays in view: the restart's end clears its card, so one line names what it asked.
+    const notes = (await events(box.instance, id)).filter((e) => e.cursor > mark && e.type === 'note');
+    assert.equal(notes.length, 1, `${waits[n].join(' ')}: ${JSON.stringify(notes)}`);
+    assert.match(notes[0].data.text, /^\[p9\] P9 restarted while this chat waited on you to answer: .+\. Send a message/, notes[0].data.text);
+  }
+  console.log('PASS restart come-back: chats cut while waiting on an approval or a question stayed stopped, with no go-on line');
+});
+
+test('an ask the user stops is recorded closed, so a later restart does not read it as still waiting', { timeout: 240000 }, async (t) => {
+  const { box, now, chat, send } = await setup(t);
+  const id = await chat();
+  const from = await now();
+  await send(id, 'permission');
+  const { hit: asked } = await until(box.instance, (e) => e.conversation === id && e.type === 'approval', from);
+  assert.equal((await call(box.instance, '/chat/' + id + '/cancel', 'POST')).status < 300, true, 'Stop refused');
+  const { hit: closed } = await until(box.instance, (e) => e.conversation === id && e.type === 'answered' && e.data?.request === asked.data.request, from)
+    .catch((err) => { throw new Error(`the stopped approval was not recorded closed (${err.message})`); });
+  assert.equal(closed.data.answer.outcome.outcome, 'cancelled');
+  console.log('PASS restart come-back: an approval the user stopped is recorded closed');
+});
