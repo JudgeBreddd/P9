@@ -2121,8 +2121,9 @@ answers whichever screen the window loaded (https or http only).
   repository passed as variables. The request supplies the chat id only. The route refuses phones and has no agent tool.
 - **Switch to main.** The card's button on a detached HEAD sends `switch-main` with the folder it showed. P9 runs
   `git switch` to the default branch (`main` when it cannot tell) only while HEAD is detached, no operation is
-  unfinished and the tree has no change (untracked files included), so nothing is carried over or overwritten. A
-  missing local branch is made from the remote's by git's usual guess. The switch runs the repository's
+  unfinished and the tree has no change (untracked files included), so nothing is carried over or overwritten. It
+  also refuses when HEAD has commits no branch, remote branch or tag holds (git would leave them in the reflog only),
+  and when the default branch is checked out in another worktree. A missing local branch is made from the remote's by git's usual guess. The switch runs the repository's
   post-checkout hook, as a switch in a terminal would.
 - **Merge from a numbered reference.** The desktop's `POST /chat/:id/github/:number/merge` checks the project link,
   refreshes the PR in that repository and requires confirmation bound to its number, repository, base, head and

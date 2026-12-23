@@ -581,6 +581,12 @@ export function createGit({ link, writer = null }) {
       if (st.op) return refuse(409, 'in-progress', { op: st.op });
       if (st.unmerged || st.files.length) return refuse(409, 'dirty');
       if (to.startsWith('-')) return refuse(409, 'bad-branch');
+      // git switch would leave commits only this HEAD holds in the reflog, with a stderr warning the answer drops.
+      const own = await look(cwd, ['rev-list', '-n1', 'HEAD', '--not', '--branches', '--remotes', '--tags']);
+      if (own.code !== 0 || own.stdout.trim()) return refuse(409, 'detached-commits');
+      // A branch checked out in another worktree cannot be switched to here; say so instead of git's step failure.
+      const wt = await look(cwd, ['worktree', 'list', '--porcelain']);
+      if (wt.code === 0 && wt.stdout.split('\n').includes('branch refs/heads/' + to)) return refuse(409, 'branch-elsewhere');
       const r = await run('git', ['switch', '--no-recurse-submodules', to], { cwd, timeout: LIMITS.actionMs });
       if (r.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'switch', output: r.out, done: [] } };
       const now = await read(cwd, f.github);
