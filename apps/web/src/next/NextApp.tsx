@@ -1035,7 +1035,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const composerBox = () => composerIn(chatMainRef.current)
   const threadScrollRef = React.useRef<HTMLDivElement>(null)
   const [scrollEl, setScrollEl] = React.useState<HTMLDivElement | null>(null)
-  const [preview, setPreview] = React.useState<{ Part: typeof import("./link-preview").LinkPreview; target: Element } | null>(null)
+  const [linkPreview, setLinkPreview] = React.useState<{ Part: typeof import("./link-preview").LinkPreview; target: Element } | null>(null)
   const scrollMount = React.useCallback((el: HTMLDivElement | null) => { threadScrollRef.current = el; setScrollEl(el) }, [])
   // Reading column geometry is written straight to the DOM (no React state) so a sidebar drag never lags a frame and snaps back.
   const threadColRef = React.useRef<HTMLDivElement>(null)
@@ -3135,9 +3135,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             ref={scrollMount}
             data-slot="thread-scroll"
             data-thread-chat={activeChat?.id}
-            onPointerOver={preview ? undefined : ({ pointerType, buttons, target }) => {
+            onPointerOver={linkPreview ? undefined : ({ pointerType, buttons, target }) => {
               if (pointerType === "mouse" && !buttons && target instanceof Element && target.closest("[data-msg] a.link")) {
-                void import("./link-preview").then(({ LinkPreview: Part }) => setPreview(current => current ?? { Part, target }), () => {})
+                void import("./link-preview").then(({ LinkPreview: Part }) => setLinkPreview(current => current ?? { Part, target }), () => {})
               }
             }}
             onPointerDown={(e) => { touchRef.current = e.pointerType === "touch" }}
@@ -3159,8 +3159,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             }}
             className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-6 md:px-8 md:pt-8 md:pb-8"
           >
-          {preview && scrollEl && activeChat &&
-            <preview.Part target={preview.target} container={scrollEl} chat={activeChat.id} store={store as PreviewStore} />}
+          {linkPreview && scrollEl && activeChat &&
+            <linkPreview.Part target={linkPreview.target} container={scrollEl} chat={activeChat.id} store={store as PreviewStore} />}
           <div
             ref={threadColMount}
             data-slot="thread-column"
