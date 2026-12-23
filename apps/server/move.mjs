@@ -68,7 +68,7 @@ const AGENT = { claude: 'Claude Code', codex: 'Codex' };
 const relative = (value) => typeof value === 'string' && value.length > 0 && value.length <= 1024 && !value.includes('\0') && !path.isAbsolute(value)
   && value.split(/[\\/]/).every((part) => part && part !== '.' && part !== '..');
 
-export function createMove({ db, workspace, ownership, row, emit, stopConversation, recovered, loose = () => false, idleDone = () => undefined }) {
+export function createMove({ db, ledger, workspace, ownership, row, emit, stopConversation, recovered, loose = () => false, idleDone = () => undefined }) {
   const moves = ownership && path.join(ownership, 'moves');
   const staged = (name) => path.join(moves, name);
   // An Unrestricted-mode chat's folder is absolute (v0.1.6 U4); resolve keeps it as is.
@@ -134,8 +134,6 @@ export function createMove({ db, workspace, ownership, row, emit, stopConversati
     return { files: await Promise.all([...paths].sort().map(async (rel) => ({ path: rel, sha256: await fileHash(path.join(base, rel)) }))), outside };
   }
 
-  const noteOf = (id) => JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('quick-note:' + id)?.value ?? 'null')?.text;
-
   return {
     async sendAway(id) {
       await recovered;
@@ -173,7 +171,7 @@ export function createMove({ db, workspace, ownership, row, emit, stopConversati
         // Codex: where the rollout goes on the server, the same day folder and name (no path of this computer's).
         const rollout = conversation.provider === 'codex' ? path.relative(codexSessions(), transcript).split(path.sep).join('/') : undefined;
         // The quick note is not an event, so it travels beside them.
-        const note = noteOf(id);
+        const note = ledger.quickNote(id).text;
         return { status: 200, provider: conversation.provider, ...(note && { note }), ...(rollout && { rollout }), session: conversation.session, title: conversation.title, folder: conversation.folder, created: conversation.created, from: cwdOf(conversation),
           parts: { transcript: await part(transcript), events: await part(staged(id + '.events')) }, ...files };
       } catch (error) { console.error(JSON.stringify({ event: 'P9_MOVE_STAGE_FAILED', code: error.code })); return refused(500, 'move-stage-failed'); }
@@ -307,7 +305,7 @@ export function createMove({ db, workspace, ownership, row, emit, stopConversati
         db.prepare("INSERT INTO conversations (id, provider, title, session, state, created, folder) VALUES (?, ?, ?, ?, 'stopped', ?, ?)")
           .run(id, provider, body.title, body.session, body.created, folder);
         for (const event of events) insert.run(id, event.type, JSON.stringify(event.data), event.at);
-        if (body.note) db.prepare('INSERT OR REPLACE INTO prefs (key, value) VALUES (?, ?)').run('quick-note:' + id, JSON.stringify({ text: body.note, rev: 1 }));
+        if (body.note) ledger.setQuickNote(id, body.note);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
       emit(id, 'moved-in', { from: body.from, to: cwd });

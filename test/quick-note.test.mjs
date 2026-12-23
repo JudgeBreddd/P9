@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { daemon, http, authenticated, root } from './helpers.mjs';
+import { daemon, http, authenticated, ledgerPath, root } from './helpers.mjs';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
 const call = (instance, route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
@@ -43,7 +43,7 @@ test('a chat keeps one quick note: saved by revision, never overwritten by a sta
   assert.ok(!(await call(instance, `/chat/events?after=0&only=${A}`)).events.some((e) => JSON.stringify(e.data).includes('xxxx')), 'not in the history');
 
   const kept = () => {
-    const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { readOnly: true });
+    const db = new DatabaseSync(ledgerPath(instance), { readOnly: true });
     db.exec('PRAGMA busy_timeout = 5000');
     try { return db.prepare("SELECT key FROM prefs WHERE key LIKE 'quick-note:%'").all().map((r) => r.key); } finally { db.close(); }
   };

@@ -5395,6 +5395,25 @@ test('live store: an agent change the daemon refuses to finish (a message got th
   assert.equal(store.getState().chats.find(c => c.id === E).pickNote, null, 'a send ends the note');
 });
 
+test('live store: an agent change takes the empty chat\'s quick note along, and keeps the chat when the note cannot be copied', async (t) => {
+  const E = 'chat-s3';
+  const change = async (saved) => {
+    const b = swapBridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: '/w', created: T0, used: T0, state: 'idle' }],
+      note: body => body.text === undefined ? { status: 200, body: { text: 'milk', rev: 3 } } : saved });
+    const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+    t.after(() => { store.stop(); b.push(); });
+    await until(store, s => s.activeChatId === E && s.chats.find(c => c.id === E).loading === false && s.agents.length === 2);
+    store.setModelConfig({ modelId: 'x', agentId: 'other' });
+    await until(store, s => s.activeChatId === N0 || /could not be replaced/.test(s.chats.find(c => c.id === E)?.pickNote ?? ''));
+    return { store, calls: b.calls.filter(([a, x]) => a === 'deleteChat' || a === 'quickNote' && x.text !== undefined).map(([a, x]) => [a, x.id, x.text, x.rev]) };
+  };
+  const moved = await change({ status: 200, body: { rev: 1 } });
+  assert.deepEqual(moved.calls, [['quickNote', N0, 'milk', 0], ['deleteChat', E, undefined, undefined]], 'copied to the new chat before the old one goes');
+  const kept = await change({ status: 503, body: { error: 'daemon-unavailable' } });
+  assert.deepEqual(kept.calls, [['quickNote', N0, 'milk', 0], ['deleteChat', N0, undefined, undefined]], 'only the new chat is deleted');
+  assert.equal(kept.store.getState().activeChatId, E);
+});
+
 test('live store: an empty chat offers each provider profile and its models; picking one starts a Claude chat on it', async (t) => {
   const E = 'chat-s6';
   const b = swapBridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: '/w', created: T0, used: T0, state: 'idle' }], profiles: [{ id: 'pr1', name: 'Router', models: ['m1', 'm2'] }] });

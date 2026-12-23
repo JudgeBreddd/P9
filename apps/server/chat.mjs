@@ -473,7 +473,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const listBaseCols = 'id, provider, title, state, created, folder, project, archived, parent, key, COALESCE((SELECT MAX(cursor) FROM events WHERE conversation = c.id), 0) AS maxCur, COALESCE((SELECT at FROM events WHERE cursor = (SELECT MAX(cursor) FROM events WHERE conversation = c.id)), 0) AS maxAt';
   const listBaseAll = db.prepare(`SELECT ${listBaseCols} FROM conversations c`);
   const listBaseOnly = db.prepare(`SELECT ${listBaseCols} FROM conversations c WHERE c.id IN (SELECT value FROM json_each(?))`);
-  const allPrefsStmt = db.prepare('SELECT key, value FROM prefs');
+  const allPrefsStmt = db.prepare("SELECT key, value FROM prefs WHERE key NOT LIKE 'quick-note:%'"); // a note is long and the list never reads it
   const listMetaStmt = db.prepare(`SELECT
     COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) AND NOT (type = 'update' AND data LIKE '%"p9/ledger"%') ORDER BY cursor DESC LIMIT 1), ?2) AS used,
     EXISTS (SELECT 1 FROM events WHERE conversation = ?1 AND type = 'user') AS sent,
@@ -4148,7 +4148,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     stopAll,
     projects,
     ...(() => {
-      const move = createMove({ db, workspace, ownership, row, emit, stopConversation: (id) => stopConversation(id, { quiet: true }), recovered, loose,
+      const move = createMove({ db, ledger, workspace, ownership, row, emit, stopConversation: (id) => stopConversation(id, { quiet: true }), recovered, loose,
         idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined) });
       // O48: the key does not travel, so a profile chat stays on this computer.
       return { ...move, sendAway: (id) => (ID.test(id) && profileOf(id) ? { status: 409, error: 'move-unavailable', message: 'A chat on a provider profile cannot be sent to a remote: its key stays on this computer.' } : move.sendAway(id)) };
