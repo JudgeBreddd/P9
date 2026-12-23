@@ -74,6 +74,9 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
   }
   const close = (device) => { for (const closer of closers) closer(device); };
   function issue(device, unlock = false, { createdAt } = {}) {
+    // A login, enrollment or pass adds a session for this browser: the device's other browsers stay signed in. Only the
+    // oldest beyond MAX_SESSIONS goes. An unlock starts clean: no session from before the lock comes back with it.
+    // A pass carries its first login's time (createdAt), so a session got through a link never outlasts that login + 7 days.
     const t = now();
     const created = createdAt !== undefined ? Math.min(t, Math.max(0, Number(createdAt))) : t;
     const expires = Math.min(t + SESSION_MS, created + SESSION_MAX_MS);
@@ -85,6 +88,8 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
     db.prepare('INSERT INTO sessions (hash, device, csrf, expires, created) VALUES (?, ?, ?, ?, ?)').run(hash(token), device, csrf, expires, created);
     return { token, csrf, expires, created };
   }
+  // The deadline counts from the approval once there is one, so a phone that waited 9 minutes for the desktop still
+  // gets 10 to finish; an unapproved request still lapses 10 minutes after it was made.
   function expire() {
     db.prepare("UPDATE enrollments SET state = 'expired' WHERE state IN ('pending', 'approved', 'verifying') AND COALESCE(approved, created) < ?").run(now() - APPROVAL_MS);
   }
@@ -132,6 +137,7 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       const options = await generateRegistrationOptions({ rpName: 'P9', rpID, userName: row.name,
         userID: Buffer.from(row.user), attestationType: 'none',
         authenticatorSelection: { residentKey: 'required', userVerification: 'required' } });
+      // Two concurrent calls both saw no challenge; only the first write wins, so the second gets no usable options.
       if (!db.prepare("UPDATE enrollments SET challenge = ? WHERE id = ? AND state = 'approved' AND challenge IS NULL").run(options.challenge, id).changes) return { status: 403, error: 'approval-required' };
       return { status: 200, options };
     },
@@ -140,6 +146,8 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       expire();
       const row = db.prepare("SELECT * FROM enrollments WHERE id = ? AND state = 'approved' AND challenge IS NOT NULL").get(String(id));
       if (!row) { quiet('enroll-refused-unapproved', String(id).slice(0, 64)); return { status: 403, error: 'approval-required' }; }
+      // One attempt per approval: a failed or replayed registration burns it, and a new one needs the desktop again.
+      // 'verifying' while the check awaits, so a desktop refuse or reset meanwhile cancels it.
       db.prepare("UPDATE enrollments SET state = 'verifying' WHERE id = ?").run(id);
       const finish = () => db.prepare("UPDATE enrollments SET state = 'used' WHERE id = ? AND state = 'verifying' AND COALESCE(approved, created) >= ?").run(id, now() - APPROVAL_MS).changes;
       let verified;
@@ -179,10 +187,12 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       try {
         verified = device && await verify.authentication({ response, expectedOrigin: origin, expectedRPID,
           requireUserVerification: true,
+          // Single use: the challenge is spent the moment it is checked, pass or fail, so a concurrent replay finds it gone.
           expectedChallenge: (challenge) => { const entry = challenges.get(challenge); challenges.delete(challenge); issued = entry?.issued; return (entry?.expires ?? 0) >= now() && entry?.rpID === expectedRPID; },
           credential: { id: device.credential, publicKey: new Uint8Array(device.public_key), counter: device.counter } });
       } catch { verified = null; }
       if (!verified?.verified) { fail('login-failed', device?.id ?? null); return { status: 401, error: 'login-refused' }; }
+      // A lock, revoke, login or reset after the challenge was issued wins, and so does any change during the await.
       const stale = issued === undefined || (changed.get(device.id) ?? 0) > issued || resetSeq > issued;
       if (stale || !db.prepare("UPDATE devices SET counter = ?, state = 'active' WHERE id = ? AND state = ?").run(verified.authenticationInfo.newCounter, device.id, device.state).changes) {
         audit('login-cancelled', device.id);
@@ -206,6 +216,7 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
         if (row.state === 'locked') return { status: 423, device: row.device };
       }
       const created = row.created ?? (row.expires - SESSION_MS);
+      // Sliding: use in the second half of the 12 h moves the end to 12 h from now, capped at 7 days from the login.
       const end = Math.min(now() + SESSION_MS, created + SESSION_MAX_MS);
       if (end - row.expires > SESSION_MS / 2) {
         db.prepare('UPDATE sessions SET expires = ? WHERE hash = ?').run(end, hash(token));
@@ -229,6 +240,7 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       notifyChange();
       return { status: 200, result: 'revoked' };
     },
+    // Reset: every device revoked and every open enrollment dropped; the next device needs the desktop again.
     reset() {
       const devices = db.prepare("SELECT id FROM devices WHERE state != 'revoked'").all().map((row) => row.id);
       const sessionDevices = db.prepare('SELECT DISTINCT device FROM sessions').all().map((row) => row.device);

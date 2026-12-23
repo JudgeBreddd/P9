@@ -180,6 +180,8 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
     // Public daemon-to-daemon (Origin header refused by server.mjs): peer asks to link.
     receiveRequest(body) {
       if (limited()) return { status: 429, error: 'rate-limited' };
+      // Every request counts, not just failures: refusing each one frees its slot, so this is what stops a flood.
+      fail();
       if (!body || typeof body !== 'object' || Array.isArray(body)) return { status: 400, error: 'request-refused' };
       const { machineId, name, origin, claimHash, ...extra } = body;
       if (Object.keys(extra).length) return { status: 400, error: 'request-refused' };
@@ -194,6 +196,8 @@ export function createMachineLinks({ db, machine, remote, auth = null, now = Dat
       }
       const self = machine.read();
       if (machineId === self.id) return { status: 400, error: 'self-link' };
+      // Approving it would replace the live link's origin and tokens; unlink first to link that machine again.
+      if (isLinkActive(machineId)) return { status: 409, error: 'already-linked' };
       expire();
       if (db.prepare("SELECT COUNT(*) AS n FROM link_requests WHERE state = 'pending'").get().n >= MAX_PENDING) {
         return { status: 429, error: 'too-many-pending' };
