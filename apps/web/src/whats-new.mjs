@@ -15,5 +15,6 @@ export const WHATS_NEW = {
     "In a file on the phone, a key row has Tab, brackets, arrows, undo and find. Select lines to Ask the agent about them.",
     "Run a Python, TypeScript or JavaScript file from Files, on the phone too. Scratch makes a new file to try things in.",
     "On the phone, Files shows what the open chat changed: read each file's changes, then Commit and Push from there.",
+    "Move to… in a file's menu puts it in another folder. Open scratch folder, in the Scratch menu, shows your scratch files.",
   ],
 };

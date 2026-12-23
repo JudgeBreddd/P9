@@ -4,7 +4,7 @@
 // over this origin's /files routes) uses them too. Loaded on first open.
 import * as React from "react"
 import { oldFileDraft } from "./kept-drafts.mjs"
-import { ChevronDownIcon, ChevronRightIcon, FileDiffIcon, FilePlusIcon, FileTextIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, MoreHorizontalIcon, NotebookPenIcon, PencilIcon, PlayIcon, Trash2Icon, XIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon, CornerLeftUpIcon, FileDiffIcon, FilePlusIcon, FileTextIcon, FolderIcon, FolderInputIcon, FolderOpenIcon, FolderPlusIcon, MoreHorizontalIcon, NotebookPenIcon, PencilIcon, PlayIcon, Trash2Icon, XIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
@@ -42,7 +42,7 @@ export type Files = {
   place?: string
   // A name that opens read-only (P9's own records, a closed sprint's files).
   readOnly?: (name: string) => boolean
-  // New file or folder, rename and delete of one file, through the daemon's guarded routes (error: the refusal in words); move gives a file a new name in its folder.
+  // New file or folder, rename and delete of one file, through the daemon's guarded routes (error: the refusal in words); move gives a file a new name, in its folder or another.
   // Absent where the place cannot change files.
   edit?: {
     make: (path: string, folder: boolean) => Promise<Done>
@@ -131,8 +131,8 @@ const Note = ({ depth, children }: { depth: number; children: React.ReactNode })
 
 // The tree under root: folders first, each read when opened. query keeps the files whose name has it (folders stay).
 // opened: a folder under root shown open, with every folder down to it (a folder linked in a reply). A new reread reads
-// the shown folders again, the open ones kept open.
-export function FileTree({ files, root, query, current, onOpen, opened, reread }: { files: Files; root: string; query: string; current?: string | null; onOpen: (name: string) => void; opened?: string; reread?: number }) {
+// the shown folders again, the open ones kept open. show: shows a workspace folder open in the tree (the scratch folder).
+export function FileTree({ files, root, query, current, onOpen, opened, reread, show }: { files: Files; root: string; query: string; current?: string | null; onOpen: (name: string) => void; opened?: string; reread?: number; show?: (dir: string) => void }) {
   const [dirs, setDirs] = React.useState<Record<string, { entries: Entry[] } | Failed | "loading">>({})
   const down = opened ? opened.split("/").filter(Boolean).map((_, i, a) => a.slice(0, i + 1).join("/")) : []
   const [open, setOpen] = React.useState<Set<string>>(() => new Set(down))
@@ -153,7 +153,7 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
   const q = query.trim().toLowerCase()
   // New file or folder, rename and delete: only where files can change them, never on a project's own files.
   const edit = !PROJECT.test(root) ? files.edit : undefined
-  const [asking, setAsking] = React.useState<{ kind: "make"; dir: string; folder: boolean } | { kind: "rename" | "remove"; path: string; dir?: boolean } | { kind: "scratch" } | null>(null)
+  const [asking, setAsking] = React.useState<{ kind: "make"; dir: string; folder: boolean } | { kind: "rename" | "remove"; path: string; dir?: boolean } | { kind: "scratch" } | { kind: "move"; path: string; to: string } | null>(null)
   const [typed, setTyped] = React.useState(""), [note, setNote] = React.useState(""), [busy, setBusy] = React.useState(false)
   const going = React.useRef(false) // one request per click, a double click included
   const ask = (a: NonNullable<typeof asking>) => { setAsking(a); setNote(""); setTyped(a.kind === "rename" ? a.path.split("/").pop()! : "") }
@@ -179,7 +179,7 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
   const submitName = (e: React.FormEvent) => {
     e.preventDefault()
     if (asking?.kind === "scratch") return void run(() => files.scratch!.set(typed.trim()), "Not changed: ", () => {})
-    if (!edit || !asking || asking.kind === "remove") return
+    if (!edit || !asking || asking.kind === "remove" || asking.kind === "move") return
     const bad = explorerName(typed)
     if (bad) return setNote(bad)
     if (asking.kind === "make") {
@@ -189,10 +189,23 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
     const from = asking.path, dir = parentOf(from), to = dir ? dir + "/" + typed : typed
     if (to === from) return setAsking(null)
     if (asking.dir && edit.folder) return void run(() => edit.folder!.move(from, to), "Not renamed: ", () => { under(from, to); relist(dir) })
-    void run(() => edit.move(from, to), "Not renamed: ", () => {
-      for (const m of kept) { const d = m.get(keyOf(from)); m.delete(keyOf(from)); if (d) m.set(keyOf(to), d) }
-      relist(dir)
-    })
+    void run(() => edit.move(from, to), "Not renamed: ", () => { renamed(from, to); relist(dir) })
+  }
+  const renamed = (from: string, to: string) => { for (const m of kept) { const d = m.get(keyOf(from)); m.delete(keyOf(from)); if (d) m.set(keyOf(to), d) } }
+  // Move to: the folder shown in its picker, one press a level, each read again: a folder made since the tree was drawn is there too. The list keeps the focus the pressed row had.
+  const moving = asking?.kind === "move" ? asking : null, picker = React.useRef<HTMLDivElement>(null)
+  const browse = (path: string, to: string) => { relist(to); setNote(""); setAsking({ kind: "move", path, to }); picker.current?.focus() }
+  const move = () => {
+    if (!edit || !moving) return
+    const from = moving.path, dir = moving.to, to = (dir && dir + "/") + from.split("/").pop()
+    void run(() => edit.move(from, to), "Not moved: ", () => { renamed(from, to); relist(parentOf(from)); relist(dir); toast.add({ title: "Moved", description: to, type: "success" }) })
+  }
+  // The scratch folder open in the tree; before the first scratch file there may be none.
+  const showScratch = async () => {
+    const r = await files.scratch!.folder(), got = "error" in r ? r : await files.list(r.folder)
+    if ("error" in r) return say({ kind: "files", txt: "The scratch folder could not be read: " + r.error + ".", level: "bad" }, true)
+    if ("error" in got) return say({ kind: "files", txt: got.error === "not-found" ? "There is no " + r.folder + " folder yet. A new scratch file makes it." : r.folder + " could not be opened: " + got.error + ".", level: "warn" }, true)
+    show!(r.folder)
   }
   // A new scratch file opens at once; the shown folders on its way are read again, so it is in the tree too.
   const scratch = async (type: string) => {
@@ -253,12 +266,22 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
         ) : (
           <>
             <DropdownMenuItem onClick={() => ask({ kind: "rename", path: p })}><PencilIcon />Rename…</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => browse(p, parentOf(p))}><FolderInputIcon />Move to…</DropdownMenuItem>
             <DropdownMenuItem variant="destructive" onClick={() => ask({ kind: "remove", path: p })}><Trash2Icon />Delete…</DropdownMenuItem>
           </>
         )}
       </DropdownMenuContent>
     </DropdownMenu>
   )
+  // The folders in one folder, for Move to.
+  const inside = (dir: string) => {
+    const got = dirs[dir]
+    if (!got || got === "loading") return <Note depth={0}>Loading…</Note>
+    if ("error" in got) return <Note depth={0}>Not readable: {got.error}</Note>
+    const all = got.entries.filter((e) => e.dir)
+    if (!all.length) return <Note depth={0}>No folders in it</Note>
+    return all.map((e) => <PanelRow key={e.name} data-into={e.name} onClick={() => browse(moving!.path, (dir && dir + "/") + e.name)} className="gap-2 py-2 text-xs max-sm:py-3"><FolderIcon className="size-3.5 shrink-0 text-ring/80" /><span className="truncate">{e.name}</span></PanelRow>)
+  }
   const level = (dir: string, depth: number): React.ReactNode => {
     const got = dirs[dir]
     if (!got || got === "loading") return <Note depth={depth}>Loading…</Note>
@@ -299,19 +322,20 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
           {files.scratch && (
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="ghost" size="xs" aria-label="New scratch file" title="New scratch file" />}><NotebookPenIcon />Scratch</DropdownMenuTrigger>
-              <DropdownMenuContent data-slot="scratch-menu" align="start" className="w-44">
+              <DropdownMenuContent data-slot="scratch-menu" align="start" className="w-52">
                 <DropdownMenuItem onClick={() => void scratch("py")}>Python</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => void scratch("ts")}>TypeScript</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => void scratch("md")}>Markdown</DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => void files.scratch!.folder().then((r) => { if ("error" in r) return say({ kind: "files", txt: "The scratch folder could not be read: " + r.error + ".", level: "bad" }, true); ask({ kind: "scratch" }); setTyped(r.folder) })}><FolderIcon />Scratch folder…</DropdownMenuItem>
+                {show && <DropdownMenuItem onClick={() => void showScratch()}><FolderOpenIcon />Open scratch folder</DropdownMenuItem>}
+                <DropdownMenuItem onClick={() => void files.scratch!.folder().then((r) => { if ("error" in r) return say({ kind: "files", txt: "The scratch folder could not be read: " + r.error + ".", level: "bad" }, true); ask({ kind: "scratch" }); setTyped(r.folder) })}><FolderIcon />Change scratch folder…</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           )}
         </div>
       )}
       {level(root, 0)}
-      <Dialog open={!!asking && asking.kind !== "remove"} onOpenChange={(o) => { if (!o && !busy) setAsking(null) }}>
+      <Dialog open={!!asking && asking.kind !== "remove" && asking.kind !== "move"} onOpenChange={(o) => { if (!o && !busy) setAsking(null) }}>
         <DialogContent data-slot="file-name-ask" className="max-sm:z-[60] sm:max-w-md">
           <DialogTitle>{asking?.kind === "scratch" ? "Scratch folder" : asking?.kind === "rename" ? "Rename " + asking.path.split("/").pop() : asking?.kind === "make" && asking.folder ? "New folder" : "New file"}</DialogTitle>
           <form className="flex flex-col gap-3" onSubmit={submitName}>
@@ -324,6 +348,24 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
               <Button type="submit" disabled={busy}>{asking?.kind === "scratch" ? "Use this folder" : asking?.kind === "rename" ? "Rename" : "Create"}</Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!moving} onOpenChange={(o) => { if (!o && !busy) setAsking(null) }}>
+        <DialogContent data-slot="file-move" className="max-sm:z-[60] sm:max-w-md">
+          {moving && (
+            <>
+              <DialogTitle className="truncate pr-8">Move {moving.path.split("/").pop()}</DialogTitle>
+              <DialogDescription role="status" className="break-words">{note || "To " + (moving.to || "the top folder") + "."}</DialogDescription>
+              <div ref={picker} tabIndex={-1} aria-label="Folders" role="group" className="next-scroll flex h-64 flex-col overflow-y-auto rounded-lg border border-border bg-card p-1 outline-none">
+                {moving.to && <PanelRow data-up onClick={() => browse(moving.path, parentOf(moving.to))} className="gap-2 py-2 text-xs max-sm:py-3"><CornerLeftUpIcon className="size-3.5 shrink-0 text-muted-foreground" />Up to {parentOf(moving.to).split("/").pop() || "the top folder"}</PanelRow>}
+                {inside(moving.to)}
+              </div>
+              <DialogFooter>
+                <Button variant="outline" disabled={busy} onClick={() => setAsking(null)}>Cancel</Button>
+                <Button disabled={busy || moving.to === parentOf(moving.path)} onClick={move}>Move here</Button>
+              </DialogFooter>
+            </>
+          )}
         </DialogContent>
       </Dialog>
       <Dialog open={!!removing} onOpenChange={(o) => { if (!o && !busy) setAsking(null) }}>
@@ -693,6 +735,13 @@ function useFind(find?: boolean, found?: () => void) {
   return ref
 }
 
+// The folder shown open in the tree: one linked in a reply, or one the tree asked to show. n below 0 is never a link's.
+function useShown(openAt?: OpenAt | null) {
+  const [shown, setShown] = React.useState(openAt)
+  React.useEffect(() => { if (openAt) setShown(openAt) }, [openAt])
+  return [shown, (dir: string) => setShown((s) => ({ dir, n: Math.min(s?.n ?? 0, 0) - 1 }))] as const
+}
+
 export function LiveFiles({ at, host, send, last, onClose, className, openAt, find, found, ask }: {
   at: { root: string; label: string }; host?: string; send?: (folder: string) => Promise<boolean | null>; last?: string; onClose: () => void; className?: string; openAt?: OpenAt | null; find?: boolean; found?: () => void; ask?: Ask
 }) {
@@ -700,7 +749,8 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt, fi
   const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
   const files = React.useMemo(() => mission && desktopFiles(mission, host), [mission, host])
   const [scope, setScope] = React.useState<Scope>(() => openAt ? "workspace" : readScope())
-  React.useEffect(() => { if (openAt) setScope("workspace") }, [openAt])
+  const [shown, show] = useShown(openAt)
+  React.useEffect(() => { if (shown) setScope("workspace") }, [shown])
   const [query, setQuery] = React.useState("")
   const [openName, setOpenName] = React.useState<string | null>(null)
   const [sending, setSending] = React.useState(false), [reads, setReads] = React.useState(0)
@@ -729,7 +779,7 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt, fi
         <Input value={query} onChange={(e) => setQuery(e.target.value)} ref={findRef} placeholder="Search files..." aria-label="Search files" className="h-7 rounded-lg border-border bg-card px-2 text-xs" />
         <p data-slot="files-where" className="truncate font-mono text-xs text-muted-foreground" title={label}>{label}</p>
         <div className="next-scroll next-fade-b flex max-h-64 flex-col overflow-y-auto pb-5">
-          {files ? <FileTree key={root + "\0" + (openAt?.n ?? "")} reread={reads} files={files} root={root} query={query} current={openName} onOpen={setOpenName} opened={scope === "workspace" ? openAt?.dir : undefined} />
+          {files ? <FileTree key={root + "\0" + (shown?.n ?? "")} reread={reads} files={files} root={root} query={query} current={openName} onOpen={setOpenName} opened={scope === "workspace" ? shown?.dir : undefined} show={show} />
             : <p className="text-xs text-muted-foreground">Files open in the P9 desktop app.</p>}
         </div>
       </div>
@@ -819,6 +869,7 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
   React.useEffect(() => { recount.current?.() }, [changes?.chatId])
   const findRef = useFind(find, found)
   const [place, setPlace] = React.useState<string | null | undefined>(undefined)
+  const [shown, show] = useShown(openAt)
   const [query, setQuery] = React.useState("")
   const [openName, setOpenName] = React.useState<string | null>(null)
   const [asking, setAsking] = React.useState(false)
@@ -857,7 +908,7 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
       )}
       {changes && reviewing === changes.chatId && <React.Suspense fallback={null}><Changes key={changes.chatId} {...changes} onClose={() => setReviewing(null)} /></React.Suspense>}
       <Input value={query} onChange={(e) => setQuery(e.target.value)} ref={findRef} placeholder="Search files..." aria-label="Search files" className="h-8 rounded-lg border-border bg-card px-2 text-sm" />
-      {files ? <FileTree key={(place ?? "") + "\0" + (openAt?.n ?? "")} files={files} root="" query={query} current={openName} onOpen={setOpenName} opened={place ? undefined : openAt?.dir} />
+      {files ? <FileTree key={(place ?? "") + "\0" + (shown?.n ?? "")} files={files} root="" query={query} current={openName} onOpen={setOpenName} opened={place ? undefined : shown?.dir} show={show} />
         : <p className="text-xs text-muted-foreground">Loading…</p>}
       {files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} readMd ask={ask} />}
       <Dialog open={asking} onOpenChange={setAsking}>
