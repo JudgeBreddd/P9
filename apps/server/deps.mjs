@@ -57,9 +57,9 @@ export async function placeTmux({ arch = process.arch, bin = binFolder('linux'),
 }
 
 // A program on PATH, in ~/.local/bin (where Claude's own installer puts it) or in P9's bin folder: its full path, or null.
-export async function locate(name, { platform = process.platform, env = process.env, home = os.homedir() } = {}) {
+export async function locate(name, { platform = process.platform, env = process.env, home = os.homedir(), exts: only } = {}) {
   const folders = [...(env.PATH ?? env.Path ?? '').split(platform === 'win32' ? ';' : ':'), path.join(home, '.local', 'bin'), binFolder(platform, env, home)].filter(Boolean);
-  const exts = platform === 'win32' ? ['.exe', '.cmd', '.ps1'] : [''];
+  const exts = platform === 'win32' ? only ?? ['.exe', '.cmd', '.ps1'] : [''];
   for (const folder of folders) for (const ext of exts) if (await executable(path.join(folder, name + ext))) return path.join(folder, name + ext);
   return null;
 }
@@ -76,7 +76,7 @@ export const older = (version, min) => {
 // change time, so a chat start runs it only after the program changed (an update replaces the file).
 const versions = new Map();
 export async function versionOf(file, { platform = process.platform, run = execFile } = {}) {
-  const at = await stat(file).then((info) => info.mtimeMs + ':' + info.size, () => null);
+  const at = await stat(file).then((info) => info.mtimeMs + ':' + info.size + ':' + info.ino, () => null);
   if (versions.get(file)?.at === at && at) return versions.get(file).version;
   // A .cmd (npm's shim on Windows) runs only through cmd.exe.
   const shell = platform === 'win32' && /\.cmd$/i.test(file);
@@ -94,11 +94,12 @@ const childEnvLite = () => Object.fromEntries(['HOME', 'PATH', 'Path', 'USERPROF
 export async function agentCli(agent, options = {}) {
   const cli = CLI[agent], platform = options.platform ?? process.platform;
   if (!cli) return { error: 'no-cli' };
-  const file = await locate(BINARY[agent], options);
-  if (!file) return { error: 'not-installed', message: `${NAME[agent]} is not installed on this computer. P9 runs your own copy, and does not come with one. Install it in a terminal: ${platform === 'win32' ? cli.installWindows : cli.install} Sign in to it once, then try again.` };
+  const file = await locate(BINARY[agent], { ...options, ...(cli.exeOnly && { exts: ['.exe'] }) });
+  if (!file) return { error: 'not-installed', message: `${NAME[agent]} is not installed on this computer${cli.exeOnly && platform === 'win32' ? ' (P9 needs its native claude.exe, not an npm install)' : ''}. P9 runs your own copy, and does not come with one. Install it in a terminal: ${platform === 'win32' ? cli.installWindows : cli.install} Sign in to it once, then try again.` };
   const version = await versionOf(file, { platform, run: options.run });
   if (!version) return { error: 'no-version', message: `${NAME[agent]} at ${file} did not say its version. Check that it runs (${BINARY[agent]} --version in a terminal), or reinstall it: ${platform === 'win32' ? cli.installWindows : cli.install}` };
-  if (older(version, cli.min)) return { error: 'too-old', version, path: file, message: `${NAME[agent]} ${version} at ${file} is too old for P9, which needs ${cli.min} or newer. Update it in a terminal: ${cli.update} Then try again.` };
+  // Not kept when too old: npm extracts with a fixed mtime, so an update can keep the file's mtime and size.
+  if (older(version, cli.min)) { versions.delete(file); return { error: 'too-old', version, path: file, message: `${NAME[agent]} ${version} at ${file} is too old for P9, which needs ${cli.min} or newer. Update it in a terminal: ${cli.update} Then try again.` }; }
   return { path: file, version };
 }
 

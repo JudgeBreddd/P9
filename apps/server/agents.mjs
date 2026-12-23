@@ -25,13 +25,14 @@
 // binary: the agent's own program, found on this computer (deps.mjs locate); P9 ships none. cli (an agent with an
 // adapter): env, the adapter's environment name that points it at that program; min, the oldest version the adapter
 // works with; install and installWindows, the official install command a missing program is named with; update, the
-// program's own update command.
+// program's own update command; exeOnly, on Windows only a native .exe will do (claude-agent-acp refuses npm's claude.cmd).
 const STALE = 15 * 60 * 1000;
 const entry = (agent) => Object.freeze({ ...agent, ...(agent.cli && { cli: Object.freeze(agent.cli) }), modes: Object.freeze(agent.modes), usage: Object.freeze(agent.usage), env: Object.freeze({ ...agent.env }), ...(agent.ladder && { ladder: Object.freeze(agent.ladder) }) });
 export const CATALOG = Object.freeze([
   entry({ id: 'claude', name: 'Claude Code', adapter: 'claude-agent-acp', binary: 'claude',
     // min: claude-agent-acp sends a session's MCP servers and settings over stdin, which needs 2.1.327 (its claude-cli.js).
-    cli: { env: 'CLAUDE_CODE_EXECUTABLE', min: '2.1.327', install: 'curl -fsSL https://claude.ai/install.sh | bash', installWindows: 'irm https://claude.ai/install.ps1 | iex', update: 'claude update' }, native: '@anthropic-ai/claude-agent-sdk-',     login: { args: ['--cli', 'auth', 'login', '--claudeai'], command: 'claude auth login' },
+    cli: { env: 'CLAUDE_CODE_EXECUTABLE', min: '2.1.327', exeOnly: true, install: 'curl -fsSL https://claude.ai/install.sh | bash', installWindows: 'irm https://claude.ai/install.ps1 | iex', update: 'claude update' }, native: '@anthropic-ai/claude-agent-sdk-',
+    login: { args: ['--cli', 'auth', 'login', '--claudeai'], command: 'claude auth login' },
     signIn: { kind: 'browser', dir: 'claudeDir', file: '.credentials.json' },
     modes: { Auto: { value: 'auto', tier: 3 }, Manual: { value: 'default', tier: 1 }, Plan: { value: 'plan', tier: 0 },
       'Accept edits': { value: 'acceptEdits', tier: 2 }, 'Bypass permissions': { value: 'bypassPermissions', tier: 4 } },
@@ -42,7 +43,8 @@ export const CATALOG = Object.freeze([
     short: 'Claude', pick: 'Claude Code, by Anthropic. Needs a Claude account (Pro, Max or Team) or an API key.', account: 'A Claude account. After you sign in the browser shows a code: paste it here.' }),
   entry({ id: 'codex', name: 'Codex', adapter: 'codex-acp', binary: 'codex',
     // min: the @openai/codex range codex-acp declares (^0.177.4).
-    cli: { env: 'CODEX_PATH', min: '0.177.4', install: 'npm install -g @openai/codex', installWindows: 'npm install -g @openai/codex', update: 'codex update' }, native: '@openai/codex-',     login: { args: ['cli', 'login', '--device-auth'], command: 'codex login' },
+    cli: { env: 'CODEX_PATH', min: '0.177.4', install: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh', installWindows: 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"', update: 'codex update' }, native: '@openai/codex-',
+    login: { args: ['cli', 'login', '--device-auth'], command: 'codex login' },
     signIn: { kind: 'device-code', flag: '--device-auth', dir: 'codexHome', file: 'auth.json' },
     modes: { 'Read-only': { value: 'read-only', tier: 0 }, 'Workspace access': { value: 'workspace-write', tier: 2 },
       'Auto review': { value: 'agent', tier: 3 }, 'Full access': { value: 'agent-full-access', tier: 4 } },
@@ -51,7 +53,8 @@ export const CATALOG = Object.freeze([
     signedOut: 'Codex is not signed in on this computer. Sign in from Settings → Setup in the desktop app, or open a terminal and run codex login. Then start a new chat.',
     why: "Codex is OpenAI's agent program, not part of P9. P9 runs it for Codex chats and a terminal; without it, Codex chats cannot start.",
     short: 'Codex', pick: 'Codex, by OpenAI. Needs a ChatGPT account (Plus, Pro or Business) or an API key.', account: 'A ChatGPT account. P9 shows a one-time code to enter on OpenAI\'s sign-in page.' }),
-  entry({ id: 'agy', name: 'Antigravity', effortDefaultFrom: 'claude', adapter: null, binary: 'agy', acpArgs: ['acp'], native: null,     login: { args: [], command: 'agy' },
+  entry({ id: 'agy', name: 'Antigravity', effortDefaultFrom: 'claude', adapter: null, binary: 'agy', acpArgs: ['acp'], native: null,
+    login: { args: [], command: 'agy' },
     signIn: { kind: 'external', dir: 'agyDir', file: 'antigravity-oauth-token' },
     modes: { Plan: { value: 'plan', tier: 0 }, Default: { value: 'default', tier: 1 },
       'Accept edits': { value: 'accept-edits', tier: 2 }, Auto: { value: 'auto', tier: 3 } },

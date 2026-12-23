@@ -3,7 +3,8 @@
 import { registerHooks } from 'node:module';
 
 const KESTREL = `
-  entry({ id: 'kestrel', name: 'Kestrel Agent', adapter: 'kestrel-acp', native: '@kestrel/kestrel-',     login: { args: ['login'], command: 'kestrel login' }, signIn: { kind: 'device-code', flag: '--device-auth', dir: 'codexHome', file: 'kestrel.json' },
+  entry({ id: 'kestrel', name: 'Kestrel Agent', adapter: 'kestrel-acp', native: '@kestrel/kestrel-',
+    login: { args: ['login'], command: 'kestrel login' }, signIn: { kind: 'device-code', flag: '--device-auth', dir: 'codexHome', file: 'kestrel.json' },
     modes: { 'Look only': { value: 'look', tier: 0 }, 'Ask first': { value: 'ask', tier: 1 }, 'Free run': { value: 'free', tier: 4 } },
     acp: 2, tellStart: true, start: 'ask', auto: 'Ask first', narrow: 'look', models: 'session',
     usage: { reader: 'kestrel-plan', staleMs: STALE, pool: 'kestrel', hideSignedOut: false },

@@ -105,12 +105,11 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   }
   const all = agents || []
   const on = picked ?? all.filter(({ id }) => s?.[id + "Cli"] || s?.[id]).map(({ id }) => id)
-  const ready = on.length > 0 && on.every((a) => s?.[a + "Cli"])
   const short = (a: string) => all.find((x) => x.id === a)?.short
   // Continue: the daemon checks that each picked agent's own program is installed and new enough; a missing or old one
   // is named with the command that installs or updates it.
   const install = async () => {
-    if (notes.pick?.error || ready) { note("pick", null); return go(i + 1) }
+    if (notes.pick?.error) { note("pick", null); return go(i + 1) }
     setBusy(true)
     const r = await p9().chat("installAgents", Object.fromEntries(all.map(({ id }) => [id, on.includes(id)]))).catch(() => refused)
     setBusy(false); setPicked(on)
@@ -124,7 +123,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     const r = await (act === "code" ? p9().agentLogin("code", a, code.trim()) : p9().agentLogin(act, a)).catch(() => refused)
     setBusy(false)
     // The window says a page opened only when main opened it.
-    note(a, r.status >= 400 ? { error: r.body?.error || String(r.status) } : act === "open" && r.body?.opened ? { info: "Opened the sign-in page in your browser. Sign in there, then enter the code." } : null)
+    note(a, r.status >= 400 ? { error: r.body?.error || String(r.status), detail: r.body?.detail } : act === "open" && r.body?.opened ? { info: "Opened the sign-in page in your browser. Sign in there, then enter the code." } : null)
     if (act === "code" && r.status < 400) setCode("")
     if (act === "start" && r.status < 400) started.current[a] = true
     if (act === "start" && r.status < 400) for (const ms of [1500, 4000]) setTimeout(refresh, ms) // the page and code come a moment after

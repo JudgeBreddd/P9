@@ -4,12 +4,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
-import { dependencies, placeTmux, profileText, sandboxDependency, PROFILE, TMUX_SHA256 } from '../apps/server/deps.mjs';
+import { agentCli, dependencies, placeTmux, profileText, sandboxDependency, PROFILE, TMUX_SHA256 } from '../apps/server/deps.mjs';
 import { root } from './helpers.mjs';
 
 const linux = process.platform === 'linux';
@@ -169,4 +169,31 @@ test('K7: placeTmux from the AppImage copy places it with no download; a changed
   // The AppImage build ships it under that name (package-linux.mjs fetches it into .build/tmux, pinned).
   const linuxBuild = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).build.linux.extraResources;
   assert.ok(linuxBuild.some((each) => each.from === '.build/tmux/tmux' && each.to === 'tmux/tmux'));
+});
+
+// Review of #1463: an update that keeps the file's mtime and size (npm extracts with a fixed mtime) is still seen; on
+// Windows Claude needs its native claude.exe (claude-agent-acp refuses npm's claude.cmd); Codex's install command needs no npm.
+test('agentCli: a too-old answer is asked again, Windows Claude takes only claude.exe, and Codex installs with no npm', { skip: !linux, timeout: 30000 }, async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-cli-')), bin = path.join(home, 'bin');
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(bin);
+  const codex = path.join(bin, 'codex'), says = (version) => writeFile(codex, '#!/bin/sh\necho "codex-cli ' + version + '"\n', { mode: 0o755 });
+  const options = { env: { PATH: bin }, home, platform: 'linux' };
+  await says('0.150.0');
+  const { mtime } = await stat(codex);
+  assert.equal((await agentCli('codex', options)).error, 'too-old');
+  await says('0.180.0'); await utimes(codex, mtime, mtime);
+  assert.deepEqual(await agentCli('codex', options), { path: codex, version: '0.180.0' }, 'the same mtime and size, a new version');
+  await rm(codex);
+  const missing = await agentCli('codex', options);
+  assert.equal(missing.error, 'not-installed');
+  assert.match(missing.message, /curl -fsSL https:\/\/chatgpt\.com\/codex\/install\.sh \| sh/);
+  assert.doesNotMatch(missing.message, /npm/);
+  // Windows: only npm's claude.cmd is there, so Claude counts as not installed and the native installer is named.
+  const win = path.join(home, 'win'); await mkdir(win);
+  await writeFile(path.join(win, 'claude.cmd'), '@echo 2.1.400\r\n'); await chmod(path.join(win, 'claude.cmd'), 0o755);
+  const cmdOnly = await agentCli('claude', { env: { PATH: win }, home, platform: 'win32' });
+  assert.equal(cmdOnly.error, 'not-installed', JSON.stringify(cmdOnly));
+  assert.match(cmdOnly.message, /claude\.exe/);
+  assert.match(cmdOnly.message, /irm https:\/\/claude\.ai\/install\.ps1 \| iex/);
 });

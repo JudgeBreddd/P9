@@ -15,6 +15,7 @@ export const WIZ_ERR = {
   'stop-all-running': ['Stop all is still running.', 'Retry when it is done.'],
   updating: ['P9 is updating and restarts in a moment.', 'Send again in a minute.'],
   'tmux-not-found': ['tmux is not installed.', 'P9 does not know this system\'s package manager, so someone who administers it must install tmux, then Retry. The rest of P9 works without it.'],
+  'agent-not-installed': ["This agent's own program is not installed on this computer, or is too old. P9 runs your own copy.", 'Run the command shown above in a terminal, then Retry.'],
   'agents-not-installed': ['An agent you picked is not installed on this computer, or is too old. P9 runs your own copy.', 'Run the command shown above in a terminal, then Retry.'],
   'nothing-to-install': ['That is installed now.', 'Retry checks again.'],
   'wrong-password': ['That password did not work.', 'Check it and press Install again.'],
