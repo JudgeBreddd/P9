@@ -479,7 +479,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
 export function operations(ledger, login) {
   return async (c, next) => {
     // A file's pieces are a read sent as a POST (its offset in the body): nothing to replay, and up to 4 MiB of base64 each
-    // that would otherwise sit in the ledger for a week.
+    // that would otherwise sit in the ledger for a week. Link previews are also reads and stay out of the ledger.
     if (['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) || READ_POST.test(c.req.path) || c.req.path === LINK_PREVIEW_ROUTE) return next();
     const id = c.req.header('x-p9-op') ?? '';
     if (!UUID.test(id)) return c.json({ error: 'operation-id-required' }, 428);

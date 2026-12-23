@@ -27,6 +27,12 @@ test('chat link previews fetch on hover and show escaped metadata', { timeout: 1
       res.writeHead(302, { Location: '/guide' }).end();
       return;
     }
+    if (req.url === '/legacy' || req.url === '/legacy-meta') {
+      const header = req.url === '/legacy';
+      res.setHeader('Content-Type', header ? 'text/html; charset="windows-1252"' : 'text/html');
+      res.end(Buffer.from((header ? '' : '<meta charset="windows-1252">') + '<title>Café au lait</title>', 'latin1'));
+      return;
+    }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     if (req.url === '/large') {
       res.end(' '.repeat(64 * 1024) + '<title>Beyond the cap</title>');
@@ -107,6 +113,9 @@ test('chat link previews fetch on hover and show escaped metadata', { timeout: 1
   assert.deepEqual(requests.filter(req => req.path.startsWith('/loop/')).map(req => req.path),
     ['/loop/0', '/loop/1', '/loop/2', '/loop/3']);
   assert.equal((await preview('/large')).status, 204);
+  for (const pathname of ['/legacy', '/legacy-meta']) {
+    assert.deepEqual((await preview(pathname)).body, { title: 'Café au lait', site: '127.0.0.1' });
+  }
   const start = Date.now();
   assert.equal((await preview('/slow')).status, 204);
   assert.ok(Date.now() - start < 5000, 'a stalled origin cannot hold the preview request open');
