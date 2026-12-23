@@ -105,7 +105,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { createSeededFakeStore } from "./fake-store.mjs"
+import { createFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import type { UserAsk } from "./ask-block"
 const AskBlock = lazy(() => import("./ask-block").then((m) => ({ default: m.AskBlock })))
@@ -725,22 +725,22 @@ const PAGE_COPY: Record<Exclude<FooterPage, "usage" | "files" | "bento">, { titl
 }
 
 // In the app (the window's bridge is there) the chats are live, and on a phone (the daemon marks the page it serves one) they
-// are live over HTTP; in a plain browser and the layout tests, the fake store.
-function makeStore(): ReturnType<typeof createSeededFakeStore> {
-  const fake = createSeededFakeStore()
+// are live over HTTP; in a plain browser and the layout tests, the sample chats the page loaded (demo).
+function makeStore(demo?: Store): Store {
+  const fake = demo ?? createFakeStore()
   if ((window as { p9?: { chat?: unknown } }).p9?.chat) return createLiveStore(fake).start()
   return document.querySelector('meta[name="p9-remote"]') ? createLiveStore(fake, phoneChat()).start() : fake
 }
 
-type Store = ReturnType<typeof createSeededFakeStore>
+type Store = ReturnType<typeof createFakeStore>
 // pane: split view's right pane, a whole chat (its steps, artifacts, queue, Stop and box) drawn by this same component on
 // the store as that chat sees it (store.view). It draws only the chat stage; the window's sidebar, top bar, cards, keys and
 // page-wide listeners stay the main pane's. clear: the main pane's cards float over it, so its column keeps clear of them.
 // pane: split view's right pane, a chat on its own store view. drafts: the window's boxes, one per chat, kept by the main
 // pane, so a chat's unsent words stay with it in either pane and a handed-back message goes in its box once.
 type Drafts = [Record<string, Draft>, React.Dispatch<React.SetStateAction<Record<string, Draft>>>]
-export default function NextApp({ pane }: { pane?: { store: Store; clear: boolean; drafts: Drafts } } = {}) {
-  const [store, setStore] = React.useState<Store>(() => pane?.store ?? makeStore())
+export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: boolean; drafts: Drafts }; demo?: Store } = {}) {
+  const [store, setStore] = React.useState<Store>(() => pane?.store ?? makeStore(demo))
   const storeRef = React.useRef(store)
   storeRef.current = store
   const [isPhone] = React.useState(onPhone)
