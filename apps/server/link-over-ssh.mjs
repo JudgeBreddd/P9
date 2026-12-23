@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { connectServer, startServer, sshCall, sshOptions, forgetPassword, sweepAsks, useEnv, useKey, CONTROL_DIR, HOST, PASSWORD } from '../desktop/remote.mjs';
+import { connectServer, startServer, sshCall, sshOptions, sshTarget, noMaster, forgetPassword, sweepAsks, useEnv, useKey, CONTROL_DIR, HOST, PASSWORD } from '../desktop/remote.mjs';
 import { sshLogin } from '../desktop/ssh-login.mjs';
 import { installRemote, sourceArchive } from '../desktop/remote-install.mjs';
 import { updateServer } from '../desktop/server-update.mjs';
@@ -22,6 +22,17 @@ const ownKey = () => desktopFolders().filter((at) => path.basename(at) === 'ssh'
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // A stop: the state the job ends in. Everything done before it stays, and Link again goes on from there.
 const stop = (phase, error, extra = {}) => Object.assign(new Error(error), { stop: { phase, error, ...extra } });
+
+// Whether ssh's question is for the password of the machine at (remote.mjs sshTarget). ssh puts user@host in front of what a
+// machine asks, and the machine chooses the words after it. proxied: another machine is on the way, and its ssh asks through
+// the same helper, so only a question that names this one counts.
+export const asksPassword = (prompt, at) => {
+  const name = at.user + '@' + at.host, named = '(' + name + ') ';
+  if (prompt.startsWith(named)) return /password/i.test(prompt.slice(named.length));
+  return prompt.startsWith(name + "'s password:") || !at.proxied && /password/i.test(prompt.replace(/^\([^)]*\) /, ''));
+};
+// What the other machine says about itself is shown: text only, of a set length.
+const text = (value, most = 300) => typeof value === 'string' ? value.slice(0, most) : undefined;
 
 // links, machine, address: this machine's own. root and version: this P9's files and release, for an install or update there.
 export function createLinkOverSsh({ links, machine, address, root, version, ssh = 'ssh' }) {
@@ -40,18 +51,25 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
   void sweepAsks().catch(() => {}); // what a P9 that was killed left behind
   const set = (next) => { state = { id: state.id, host: state.host, name: state.name, ...next }; };
 
-  // One login with the password, never a second try with the same one. Only a password question gets it.
+  // One login with the password, never a second try with the same one. Only that machine's password question gets it.
   const login = async (host, password) => {
     live();
-    let wrong = false;
+    let wrong = false, elsewhere = false;
+    const at = await sshTarget(host, ssh);
+    live();
+    // With no control master (Windows) P9 is never told ssh's question, so it can't tell whose it is.
+    if (at.proxied && noMaster()) throw stop('failed', 'ssh-jump-password');
     const answer = await sshLogin({ host, ssh, methods: 'keyboard-interactive,password', signal: job.signal, ask: ({ prompt, again }) => {
       if (again) { wrong = true; return null; }
-      return /password/i.test(prompt) ? password : null;
+      if (asksPassword(prompt, at)) return password;
+      elsewhere = at.proxied;
+      return null;
     } });
     live();
     if (answer === 'ok') return;
     if (answer?.changed !== undefined) throw stop('failed', 'ssh-host-key-changed', { knownHosts: answer.changed });
     if (wrong) throw stop('password', 'wrong-password');
+    if (elsewhere) throw stop('failed', 'ssh-jump-password');
     throw stop('failed', 'ssh-refused');
   };
   const connect = (host) => connectServer({ host, ssh, editor: false, signal: job.signal, folder: path.join(CONTROL_DIR, 'link-' + process.pid + '-' + randomBytes(4).toString('hex')) });
@@ -101,17 +119,17 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     set({ phase: 'updating' });
     const done = await updateServer({ state: tunnel.state, check: tunnel.check, version, checkout, host, live: () => !job.signal.aborted,
       reinstall: tunnel.slim ? () => true : null,
-      tell: (event) => set({ phase: 'updating', turns: event.turns }) });
+      tell: (event) => set({ phase: 'updating', turns: Number(event.turns) || undefined }) });
     // left: the update had started there, and goes on without this P9.
     if (job.signal.aborted) throw stop('cancelled', 'cancelled', { updating: done?.phase === 'left' });
     if (done?.phase === 'reinstall') { await tunnel.close(); return install(host); }
-    if (done?.phase !== 'done') throw stop('failed', 'update-failed', { why: done?.error ?? done?.phase });
+    if (done?.phase !== 'done') throw stop('failed', 'update-failed', { why: text(done?.error) ?? done?.phase });
     await tunnel.close();
     return connectSoon(host);
   };
 
   async function run(host, password, update) {
-    let tunnel = null, unlinked = false;
+    let tunnel = null, unlinked = false, asked = null;
     const there = async (method, route, body, timeout) => {
       const answer = await daemonRequest(tunnel.state, method, route, body, randomUUID(), timeout);
       if (answer.status === 401) throw new Error('server-not-answering');
@@ -125,8 +143,8 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
       if (dated && update) { tunnel = await updated(tunnel, host); dated = await old(); }
       const addressed = await there('GET', '/machines/address'), known = await there('GET', '/machine'), peer = known.body, self = machine.read();
       if (peer?.id && peer.id === self.id) throw stop('failed', 'self-link');
-      if (typeof peer?.name === 'string') state.name = peer.name.slice(0, 64);
-      if (dated || known.status === 404) throw stop('old', 'too-old', { version: peer?.version });
+      if (typeof peer?.name === 'string') state.name = text(peer.name, 64);
+      if (dated || known.status === 404) throw stop('old', 'too-old', { version: text(peer?.version, 64), slim: tunnel.slim || undefined });
       if (addressed.status !== 200 || typeof peer?.id !== 'string') throw stop('failed', 'address-failed', { where: 'there' });
       live();
 
@@ -134,8 +152,8 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
       const on = async (where, now, turnOn) => {
         const got = now.on && !now.error ? now : await turnOn();
         if (got.on && got.origin && !got.error) return got;
-        const { error, link, command } = got;
-        throw stop(STEPS.has(error) ? 'step' : 'failed', error ?? 'address-failed', { where, link, command });
+        const error = text(got.error, 64);
+        throw stop(STEPS.has(error) ? 'step' : 'failed', error ?? 'address-failed', { where, link: text(got.link), command: text(got.command) });
       };
       const theirs = await on('there', addressed.body, async () => (await there('POST', '/machines/address', { on: true }, ADDRESS_MS)).body ?? {});
       const mine = await on('here', await address.state(), () => address.on());
@@ -146,26 +164,29 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
       const [ours, other] = [here(), listed?.links?.find((link) => link.machineId === self.id)];
       const done = { phase: 'done', machineId: peer.id, temporary: Boolean(theirs.temporary) };
       if (ours?.origin === theirs.origin && other?.origin === mine.origin) return done;
-      // Half a link, or one to an address a machine no longer has: both sides end it before the new one.
-      unlinked = Boolean(ours || other);
-      if (ours) await links.removeLink(peer.id);
-      if (other) await there('POST', back());
-      // Requests this machine left waiting there earlier. Another machine's are never touched, here or below.
+      // The machine ssh reached says it is one that is linked already, at another address. A copy of that one's disk says so
+      // too, so its link is neither ended nor replaced. A real move comes with the next sync (machine-links.mjs moved).
+      if (ours && ours.origin !== theirs.origin) throw stop('failed', 'linked-elsewhere', { address: ours.origin ?? undefined });
+      // Half a link, or one to an address this machine no longer has: both sides end it before the new one. That side first,
+      // or it takes no request; this side's only once the machine at that address is known to be the one ssh reached.
+      if (other) { unlinked = true; await there('POST', back()); }
+      // Requests waiting there that carry this machine's id: ones it left earlier. Others are never touched, here or below.
       for (const request of listed?.requests ?? []) if (request.machineId === self.id) await there('POST', '/machines/links/requests/' + request.id + '/refuse');
 
       // A new address answers only once Tailscale has its certificate.
-      let asked;
       for (const end = Date.now() + REACH_MS; ;) {
         asked = await links.startRequest(theirs.origin);
         if (asked.error !== 'peer-unreachable' || Date.now() > end || ending.signal.aborted) break;
         await sleep(RETRY_MS);
       }
-      if (asked.status !== 201) throw stop('failed', asked.error ?? 'link-failed');
+      // already-linked: that side's link has just been ended, so the machine at the address is another one.
+      if (asked.status !== 201) throw stop('failed', asked.error === 'already-linked' ? 'other-machine' : asked.error ?? 'link-failed');
       // Whoever answered at that address chose the id, and has seen the request. So what is approved is read through ssh, and
       // must be the request sent from here in full: this machine, its address and the hash of its secret. Anything else there
       // is another machine's: neither approved nor refused.
       const waiting = (await there('GET', '/machines/links')).body?.requests?.find((each) => each.id === asked.requestId);
       if (asked.peerMachineId !== peer.id || waiting?.machineId !== self.id || waiting.origin !== mine.origin || waiting.claimHash !== asked.claimHash) throw stop('failed', 'other-machine');
+      if (here()) { unlinked = true; await links.removeLink(peer.id); }
       const request = '/machines/links/requests/' + asked.requestId;
       try {
         if ((await there('POST', request + '/approve')).status !== 200) throw stop('failed', 'approve-failed');
@@ -180,6 +201,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
       }
       return done;
     } catch (error) {
+      if (asked?.requestId) links.forgetRequest(asked.requestId);
       // What the person had before is gone, so the screen says so.
       throw Object.assign(error, { unlinked });
     } finally {

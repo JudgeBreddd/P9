@@ -351,6 +351,9 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       };
     },
 
+    // A request from here that will not be finished: it takes no room among the ones that wait.
+    forgetRequest(requestId) { outboundPending.delete(String(requestId)); },
+
     // Desktop (Unix socket): finish a link once the receiving desktop approved the 6-digit code.
     async finishRequest(requestId) {
       const pending = outboundPending.get(String(requestId));
