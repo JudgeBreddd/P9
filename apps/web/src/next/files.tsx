@@ -4,12 +4,13 @@
 // over this origin's /files routes) uses them too. Loaded on first open.
 import * as React from "react"
 import { oldFileDraft } from "./kept-drafts.mjs"
-import { ChevronDownIcon, ChevronRightIcon, FilePlusIcon, FileTextIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, MoreHorizontalIcon, PencilIcon, Trash2Icon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon, FilePlusIcon, FileTextIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, MoreHorizontalIcon, NotebookPenIcon, PencilIcon, PlayIcon, Trash2Icon, XIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { deletedWords, explorerName, explorerWords } from "../../../desktop/dev-folder.mjs"
+import { runsWith } from "../../../../packages/protocol/index.mjs"
 import { Input } from "@/components/ui/input"
 import { Panel, PanelRow } from "@/components/ui/panel"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
@@ -21,8 +22,10 @@ import { beforeLogin, phoneRequest } from "./phone-chat.mjs"
 import { say } from "./say"
 import { toast } from "@/components/ui/toast"
 
+import type { Lines } from "./code-editor"
 const loadEditor = () => import("./code-editor")
 const CodeEditor = lazy(loadEditor)
+const Terminal = lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
 
 export type Entry = { name: string; dir: boolean }
 type Failed = { error: string }
@@ -46,6 +49,11 @@ export type Files = {
     // Rename and delete of a whole folder: only in a folder opened outside the workspace (the daemon refuses it in the workspace).
     folder?: { move: (path: string, to: string) => Promise<Done>; remove: (path: string, permanent?: boolean) => Promise<Done> }
   }
+  // Run: starts the saved file (hash) in its own terminal, ending its last one. phone: that terminal in its phone form.
+  // live: the terminal still running for a file, by its path in the workspace or its whole path outside.
+  run?: { phone: boolean; start: (name: string, hash: string) => Promise<{ terminal: string } | Failed>; live: (file: string) => Promise<string | undefined>; stop: (terminal: string) => Promise<Done> }
+  // New scratch file: an empty file in one workspace folder, which set changes.
+  scratch?: { make: (type: string) => Promise<{ path: string } | Failed>; folder: () => Promise<{ folder: string } | Failed>; set: (folder: string) => Promise<Done> }
 }
 // where: a delete's place (trash, recovery or gone), for its toast.
 type Done = { ok: true; where?: string } | Failed
@@ -63,10 +71,28 @@ const saved = (r: Answer) => ({ hash: r.body?.hash as string, ...(typeof r.body?
 // A guarded route's answer: a refusal by its error, or a delete's by its kind (changed, gone, too-big).
 const done = (r: Answer): Done => r.status < 300 ? { ok: true, ...(typeof r.body?.where === "string" && { where: r.body.where }) } : { error: explorerWords(r.body?.error || (typeof r.body?.kind === "string" ? r.body.kind : String(r.status)), r.body?.locked) }
 
+const CHANGED = "file-changed"
+const RUN_WORDS: Record<string, string> = {
+  "tmux-not-found": "terminals need tmux, and the computer P9 runs on does not have it (Settings, Setup, Terminal)",
+  "not-runnable": "its name has a character that cannot be typed in a terminal",
+  "stop-failed": "its last run did not stop",
+}
+const ran = (r: Answer) => r.status === 201 ? { terminal: r.body?.terminal as string }
+  : { error: RUN_WORDS[why(r)] ?? (typeof r.body?.reason === "string" ? r.body.reason : r.body?.error === CHANGED ? CHANGED : explorerWords(why(r), r.body?.locked)) }
+const liveIn = (r: Answer, file: string) => r.status === 200 ? (r.body?.terminals as { id: string; state: string; file?: string }[]).find((x) => x.file === file && x.state === "running")?.id : undefined
+const stopped = (r: Answer): Done => r.status === 200 ? { ok: true } : { error: why(r) }
+// send: one call to the scratch routes, POST (type), GET, or PUT (folder).
+const scratchFiles = (send: (body: { type?: string; folder?: string }) => Promise<Answer>): Files["scratch"] => ({
+  make: async (type) => { const r = await send({ type }); return r.status === 201 ? { path: r.body?.path as string } : { error: explorerWords(why(r), r.body?.locked) } },
+  folder: async () => { const r = await send({}); return typeof r.body?.folder === "string" ? { folder: r.body.folder } : { error: why(r) } },
+  set: async (folder) => done(await send({ folder })),
+})
+
 // The desktop's Files: the window's mission calls, which main lets through from this page (the daemon's checks decide).
 // host: the remote P9's name, for the save words.
 export function desktopFiles(mission: Mission, host?: string): Files {
   const ask = (a: string, b: Record<string, unknown>) => mission(a, b).catch((): Answer => ({ status: 503, body: { error: "daemon-unavailable" } }))
+  const terminal = (a: string, b: Record<string, unknown> = {}) => Promise.resolve().then(() => (window as unknown as { p9: { terminal: Mission } }).p9.terminal(a, b)).catch((): Answer => ({ status: 503, body: { error: "daemon-unavailable" } }))
   const at = (action: string, name: string) => {
     const m = PROJECT.exec(name), c = CHAT.exec(name)
     return m ? ask("project" + action[0].toUpperCase() + action.slice(1), { project: m[1], path: m[2] || "" }) : c ? ask(action, { path: c[2], chat: c[1] }) : ask(action, { path: name })
@@ -87,6 +113,13 @@ export function desktopFiles(mission: Mission, host?: string): Files {
       move: async (path, to) => done(await ask("fileRename", { path, to })),
       remove: async (path, hash, permanent) => done(await ask("fileRemove", { path, hash, ...(permanent && { permanent }) })),
     },
+    run: {
+      phone: false,
+      start: async (path, hash) => ran(await ask("fileRun", { path, hash })),
+      live: async (file) => liveIn(await terminal("list"), file),
+      stop: async (id) => stopped(await terminal("stop", { id })),
+    },
+    scratch: scratchFiles((body) => ask("scratch", body)),
   }
 }
 
@@ -117,16 +150,18 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
   const q = query.trim().toLowerCase()
   // New file or folder, rename and delete: only where files can change them, never on a project's own files.
   const edit = !PROJECT.test(root) ? files.edit : undefined
-  const [asking, setAsking] = React.useState<{ kind: "make"; dir: string; folder: boolean } | { kind: "rename" | "remove"; path: string; dir?: boolean } | null>(null)
+  const [asking, setAsking] = React.useState<{ kind: "make"; dir: string; folder: boolean } | { kind: "rename" | "remove"; path: string; dir?: boolean } | { kind: "scratch" } | null>(null)
   const [typed, setTyped] = React.useState(""), [note, setNote] = React.useState(""), [busy, setBusy] = React.useState(false)
   const going = React.useRef(false) // one request per click, a double click included
   const ask = (a: NonNullable<typeof asking>) => { setAsking(a); setNote(""); setTyped(a.kind === "rename" ? a.path.split("/").pop()! : "") }
   const parentOf = (p: string) => p.split("/").slice(0, -1).join("/")
   const relist = (dir: string) => { asked.current.delete(dir); want(dir) }
   const keyOf = (p: string) => (files.place ?? "") + "\0" + p
-  // The drafts under a folder that moved or went: moved with it to its new name, or dropped.
+  // What the page keeps by a file's name, which follows a rename: its draft and its run.
+  const kept: Map<string, unknown>[] = [docs, runs]
+  // Those under a folder that moved or went: moved with it to its new name, or dropped.
   const under = (from: string, to?: string) => {
-    for (const [k, d] of [...docs]) if (k.startsWith(keyOf(from) + "/")) { docs.delete(k); if (to !== undefined) docs.set(keyOf(to) + k.slice(keyOf(from).length), d) }
+    for (const m of kept) for (const [k, d] of [...m]) if (k.startsWith(keyOf(from) + "/")) { m.delete(k); if (to !== undefined) m.set(keyOf(to) + k.slice(keyOf(from).length), d) }
     setOpen((s) => new Set([...s].flatMap((o) => (o === from || o.startsWith(from + "/") ? (to === undefined ? [] : [to + o.slice(from.length)]) : [o]))))
   }
   const run = async (send: () => Promise<Done>, failed: string, after: (r: { ok: true; where?: string }) => void) => {
@@ -140,6 +175,7 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
   }
   const submitName = (e: React.FormEvent) => {
     e.preventDefault()
+    if (asking?.kind === "scratch") return void run(() => files.scratch!.set(typed.trim()), "Not changed: ", () => {})
     if (!edit || !asking || asking.kind === "remove") return
     const bad = explorerName(typed)
     if (bad) return setNote(bad)
@@ -151,10 +187,20 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
     if (to === from) return setAsking(null)
     if (asking.dir && edit.folder) return void run(() => edit.folder!.move(from, to), "Not renamed: ", () => { under(from, to); relist(dir) })
     void run(() => edit.move(from, to), "Not renamed: ", () => {
-      const d = docs.get(keyOf(from))
-      if (d) { docs.delete(keyOf(from)); docs.set(keyOf(to), d) }
+      for (const m of kept) { const d = m.get(keyOf(from)); m.delete(keyOf(from)); if (d) m.set(keyOf(to), d) }
       relist(dir)
     })
+  }
+  // A new scratch file opens at once; the shown folders on its way are read again, so it is in the tree too.
+  const scratch = async (type: string) => {
+    if (going.current) return
+    going.current = true
+    try {
+      const r = await files.scratch!.make(type)
+      if ("error" in r) return say({ kind: "files", txt: "No scratch file: " + r.error + ".", level: "bad" }, true)
+      for (let p = r.path; p;) { p = parentOf(p); if (asked.current.has(p)) relist(p) }
+      onOpen(r.path)
+    } finally { going.current = false }
   }
   // The hash of the bytes as they are now: delete refuses a file changed since (the route's check). A picture is read
   // as one; any other file as text.
@@ -243,24 +289,36 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
   }
   return (
     <div ref={box} data-slot="file-tree" className="flex flex-col">
-      {edit && (
-        <div data-slot="file-tools" className="flex gap-1 px-1 pb-1">
-          <Button variant="ghost" size="xs" onClick={() => ask({ kind: "make", dir: root, folder: false })}><FilePlusIcon />New file</Button>
-          <Button variant="ghost" size="xs" onClick={() => ask({ kind: "make", dir: root, folder: true })}><FolderPlusIcon />New folder</Button>
+      {(edit || files.scratch) && (
+        <div data-slot="file-tools" className="flex flex-wrap gap-1 px-1 pb-1">
+          {edit && <Button variant="ghost" size="xs" onClick={() => ask({ kind: "make", dir: root, folder: false })}><FilePlusIcon />New file</Button>}
+          {edit && <Button variant="ghost" size="xs" onClick={() => ask({ kind: "make", dir: root, folder: true })}><FolderPlusIcon />New folder</Button>}
+          {files.scratch && (
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="ghost" size="xs" aria-label="New scratch file" title="New scratch file" />}><NotebookPenIcon />Scratch</DropdownMenuTrigger>
+              <DropdownMenuContent data-slot="scratch-menu" align="start" className="w-44">
+                <DropdownMenuItem onClick={() => void scratch("py")}>Python</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => void scratch("ts")}>TypeScript</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => void scratch("md")}>Markdown</DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => void files.scratch!.folder().then((r) => { if ("error" in r) return say({ kind: "files", txt: "The scratch folder could not be read: " + r.error + ".", level: "bad" }, true); ask({ kind: "scratch" }); setTyped(r.folder) })}><FolderIcon />Scratch folder…</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
       )}
       {level(root, 0)}
-      <Dialog open={asking?.kind === "make" || asking?.kind === "rename"} onOpenChange={(o) => { if (!o && !busy) setAsking(null) }}>
+      <Dialog open={!!asking && asking.kind !== "remove"} onOpenChange={(o) => { if (!o && !busy) setAsking(null) }}>
         <DialogContent data-slot="file-name-ask" className="max-sm:z-[60] sm:max-w-md">
-          <DialogTitle>{asking?.kind === "rename" ? "Rename " + asking.path.split("/").pop() : asking?.kind === "make" && asking.folder ? "New folder" : "New file"}</DialogTitle>
+          <DialogTitle>{asking?.kind === "scratch" ? "Scratch folder" : asking?.kind === "rename" ? "Rename " + asking.path.split("/").pop() : asking?.kind === "make" && asking.folder ? "New folder" : "New file"}</DialogTitle>
           <form className="flex flex-col gap-3" onSubmit={submitName}>
-            <Input aria-label="Name" autoFocus value={typed} onChange={(e) => { setTyped(e.target.value); setNote("") }} />
+            <Input aria-label={asking?.kind === "scratch" ? "Folder" : "Name"} autoFocus value={typed} onChange={(e) => { setTyped(e.target.value); setNote("") }} />
             <DialogDescription data-slot="file-ask-note" role="status">
-              {note || (asking?.kind === "make" ? "In " + (asking.dir || "the top folder") + "." : asking?.kind === "rename" ? "In " + (parentOf(asking.path) || "the top folder") + "." : "")}
+              {note || (asking?.kind === "scratch" ? "New scratch files go in this folder of the workspace. P9 makes it if it is not there." : asking?.kind === "make" ? "In " + (asking.dir || "the top folder") + "." : asking?.kind === "rename" ? "In " + (parentOf(asking.path) || "the top folder") + "." : "")}
             </DialogDescription>
             <DialogFooter>
               <Button type="button" variant="outline" disabled={busy} onClick={() => setAsking(null)}>Cancel</Button>
-              <Button type="submit" disabled={busy}>{asking?.kind === "rename" ? "Rename" : "Create"}</Button>
+              <Button type="submit" disabled={busy}>{asking?.kind === "scratch" ? "Use this folder" : asking?.kind === "rename" ? "Rename" : "Create"}</Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -287,6 +345,8 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
 type Doc = { text: string; saved: string; hash: string }
 const docs = new Map<string, Doc>()
 const saving = new Set<string>()
+// Each file's run terminal, by the same key, so closing the editor leaves the program going and opening the file shows it again.
+const runs = new Map<string, { id: string; ended: boolean; hidden: boolean }>()
 // The phone leaving for the login page keeps every draft and the open file's key (the old phone page's p9-file-draft);
 // PhoneFiles puts them back over the version they were read as, so Save still refuses a file changed on disk meanwhile.
 const KEPT = "p9-next-file-drafts" // NextApp reads it too (the Files tab opens on it)
@@ -334,7 +394,18 @@ export function useOffline() {
   return off
 }
 
-export function FileEditor({ files, name, line, onClose, readMd }: { files: Files; name: string | null; line?: number; onClose: () => void; readMd?: boolean }) {
+// Undo or redo with the cursor in no field: the browser would undo typing in a field behind the dialog (the file search).
+const undoesBehind = (e: React.KeyboardEvent) => (e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)
+  && !(e.target as HTMLElement).isContentEditable && !(e.target as HTMLElement).matches("input, textarea")
+/** Selected lines as they go in the message box: the file, the line numbers, then the lines in a fence longer than any in them. */
+const askText = (file: string, { from, to, text }: Lines, lang: string, note: string) => {
+  const fence = "`".repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map((run) => run.length + 1)))
+  return "`" + file + "` " + (from === to ? "line " + from : "lines " + from + "-" + to) + (note && " (" + note + ")") + ":\n" + fence + (lang === "text" ? "" : lang) + "\n" + text + "\n" + fence + "\n"
+}
+
+// ask: puts text in the open chat's message box and shows that chat; without it (no chat open) Ask the agent is not offered.
+export type Ask = (text: string) => void
+export function FileEditor({ files, name, line, onClose, readMd, ask }: { files: Files; name: string | null; line?: number; onClose: () => void; readMd?: boolean; ask?: Ask }) {
   const [, redraw] = React.useReducer((n: number) => n + 1, 0)
   const offline = useOffline()
   const [error, setError] = React.useState<string | null>(null)
@@ -344,6 +415,8 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
   const [reads, setReads] = React.useState(0), [loads, setLoads] = React.useState(0)
   const [copied, setCopied] = React.useState("")
   const jumped = React.useRef("")
+  const picked = React.useRef<(() => Lines) | null>(null), [hasPick, setHasPick] = React.useState(false)
+  const [keysAt, setKeysAt] = React.useState<HTMLElement | null>(null)
   const project = name ? PROJECT.exec(name) : null, own = name ? CHAT.exec(name) : null
   const shownName = project ? project[2] ?? "" : own ? own[2] : name ?? ""
   const isImage = !!name && FILE_IMAGE.test(name)
@@ -353,7 +426,8 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
   const canRead = mdFile || lang !== "text"
   const [reading, setReading] = React.useState(isMd)
   const key = name && (files.place ?? "") + "\0" + name
-  React.useEffect(() => { shown = key || null; if (!key) jumped.current = "" }, [key])
+  const pressed = React.useRef("") // the run that Run or Show run opened while the file was open: its terminal takes the cursor
+  React.useEffect(() => { shown = key || null; if (!key) jumped.current = pressed.current = "" }, [key])
   React.useEffect(() => setReading(isMd), [name, isMd])
   React.useEffect(() => {
     setError(null); setImage(null); setConflict(null); setCopied("")
@@ -369,7 +443,8 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
       void files.read(name).then((r) => {
         if (!live) return
         if ("error" in r) setError(r.error)
-        else if (!docs.has(key)) docs.set(key, { text: r.content, saved: r.content, hash: r.hash })
+        else if (!r.content) setReading(false) // nothing to read yet: a new Markdown file opens to type in
+        if (!("error" in r) && !docs.has(key)) docs.set(key, { text: r.content, saved: r.content, hash: r.hash })
         redraw()
       })
     }
@@ -379,8 +454,9 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
   const conflict = answer?.name === name ? answer : null
   const dirty = !!d && d.text !== d.saved
   const busy = !!key && saving.has(key)
+  // Whether the text was saved; it says why when it was not.
   const save = async (over?: string) => {
-    if (!name || !key || !d || saving.has(key) || offline || (!over && d.text === d.saved)) return
+    if (!name || !key || !d || saving.has(key) || offline || (!over && d.text === d.saved)) return false
     saving.add(key); redraw()
     const text = d.text, r = await files.save(name, over ?? d.hash, text), clear = () => setConflict((c) => c?.name === name ? null : c)
     saving.delete(key)
@@ -388,16 +464,45 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
     else if ("conflict" in r) { setConflict({ name, ...r.conflict }); say({ kind: "not saved", txt: name + " changed on disk since you opened it. Your text is still here.", level: "warn" }, true) }
     else say({ kind: "not saved", txt: "Could not save " + name + ": " + r.error + ". Your text is still here.", level: "bad" }, true)
     redraw()
+    return "hash" in r
   }
+  const canRun = !!files.run && !!name && !fixed && !!runsWith(name), shownRun = key ? runs.get(key) : undefined
+  const [starting, setStarting] = React.useState(false)
+  // A page read again has forgotten its runs, and a renamed file's run is under its old name: the daemon knows both.
+  React.useEffect(() => {
+    if (!canRun || !name || !key || runs.has(key)) return
+    void files.run!.live(files.place?.startsWith("/") ? files.place + "/" + name : name).then((id) => {
+      if (id && !runs.has(key)) { runs.set(key, { id, ended: false, hidden: false }); redraw() }
+    })
+  }, [files, name, key, canRun])
+  // A draft is saved first; a save that fails or conflicts runs nothing. The daemon runs only the bytes with this hash.
+  const start = async () => {
+    if (!canRun || !name || !key || !d || starting || busy || offline) return
+    setStarting(true)
+    try {
+      if (dirty && !(await save())) return
+      const r = await files.run!.start(name, d.hash)
+      if ("terminal" in r) { pressed.current = r.terminal; runs.set(key, { id: r.terminal, ended: false, hidden: false }); setReading(false) }
+      else if (r.error === CHANGED) { setReads((n) => n + 1); say({ kind: "not run", txt: name + " changed on disk since you opened it. " + (d.text === d.saved ? "It is read again: look it over, then press Run." : "What you typed is kept: press Save to choose between the two."), level: "warn" }, true) }
+      else say({ kind: "not run", txt: "Could not run " + name + ": " + r.error + ".", level: "bad" }, true)
+    } finally { setStarting(false) }
+  }
+  const end = async () => {
+    if (!shownRun) return
+    const r = await files.run!.stop(shownRun.id)
+    if ("error" in r) say({ kind: "not stopped", txt: "Could not stop " + name + ": " + r.error + ".", level: "bad" }, true)
+    else { shownRun.ended = true; redraw() }
+  }
+  const hide = (hidden: boolean) => { if (shownRun) { shownRun.hidden = hidden; pressed.current = shownRun.id; redraw() } }
   const spot = line ? key + ":" + line : ""
   return (
     <Dialog open={!!name} onOpenChange={(o) => { if (!o) onClose() }}>
-      {/* On a phone it is the whole visible screen, above the keyboard. Ctrl S saves from anywhere in the editor, its title and buttons too (the old modal's own keys). */}
-      <DialogContent data-slot="file-editor" onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className="max-sm:z-[60] flex h-[min(85vh,48rem)] flex-col gap-3 max-sm:top-[var(--vvtop,0px)] max-sm:h-[var(--vvh,100dvh)] max-sm:max-w-none max-sm:translate-y-0 max-sm:gap-2 max-sm:rounded-none max-sm:p-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:max-w-4xl">
-        <DialogTitle className="truncate pr-8 font-mono text-sm">{shownName}</DialogTitle>
-        <DialogDescription className="sr-only">{fixed || isImage ? "Read-only" : "Edit, then Ctrl S to save."}</DialogDescription>
+      {/* On a phone it is the whole visible screen, above the keyboard (as on any touch screen while its keyboard is up), and the text runs edge to edge: only the rows around it keep a margin. Ctrl S saves from anywhere in the editor, its title and buttons too (the old modal's own keys). */}
+      <DialogContent data-slot="file-editor" onKeyDown={(e) => { if (undoesBehind(e)) e.preventDefault(); if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className="max-sm:z-[60] flex h-[min(85vh,48rem)] flex-col gap-2 p-2 *:data-[slot=dialog-close]:top-1 *:data-[slot=dialog-close]:right-1 max-sm:top-[var(--vvtop,0px)] max-sm:h-[var(--vvh,100dvh)] max-sm:max-w-none max-sm:translate-y-0 max-sm:gap-0 max-sm:rounded-none max-sm:p-0 max-sm:pb-[env(safe-area-inset-bottom)] max-sm:[.kbd_&]:pb-0 sm:max-w-4xl pointer-coarse:[.kbd_&]:top-[var(--vvtop,0px)] pointer-coarse:[.kbd_&]:h-[var(--vvh,100dvh)] pointer-coarse:[.kbd_&]:translate-y-0">
+        <DialogTitle className="truncate pr-8 pl-1 font-mono text-sm max-sm:py-2 max-sm:pr-10 max-sm:pl-2">{shownName}</DialogTitle>
+        <DialogDescription className="sr-only">{fixed || isImage ? "Read-only" : "Edit, then Ctrl S to save." + (canRun && !files.run!.phone ? " F6 leaves a run's terminal for its buttons." : "")}</DialogDescription>
         {conflict && (
-          <div data-slot="file-conflict" className="flex flex-col gap-2 rounded-lg border border-border bg-muted/50 p-3 text-xs">
+          <div data-slot="file-conflict" className="flex flex-col gap-2 rounded-md border border-border bg-muted/50 p-3 text-xs max-sm:rounded-none max-sm:border-x-0 max-sm:border-b-0 max-sm:p-2">
             {conflict.diskHash !== undefined ? (
               <>
                 <p>Changed on disk since you opened it. Your text is still here.</p>
@@ -416,7 +521,8 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
             )}
           </div>
         )}
-        <div className="flex min-h-0 flex-1 overflow-hidden rounded-lg border border-border bg-background">
+        {/* A phone with its keyboard up has room for one: the code, or the run's terminal while it is typed in. */}
+        <div className="flex min-h-0 flex-1 overflow-hidden rounded-md border border-border bg-background max-sm:rounded-none max-sm:border-x-0 max-sm:[.kbd_[data-slot=file-editor]:has([data-slot=file-run]:focus-within)_&]:hidden">
           {isImage ? (
             !image ? <p className="m-auto text-xs text-muted-foreground">Loading…</p>
               : "error" in image ? <p className="m-auto max-w-sm px-3 text-center text-xs text-muted-foreground">{(fileImageError as Record<string, string>)[image.error] ?? "Not readable: " + image.error}</p>
@@ -436,23 +542,41 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
               {/* The disk's version starts a new editor, so undo cannot bring the old text back over it. */}
               <CodeEditor key={key + "\0" + loads} value={d.text} language={lang} label={shownName} readOnly={fixed}
                 line={jumped.current === spot ? undefined : line} onJumped={() => { jumped.current = spot }}
-                onChange={(text) => { d.text = text; redraw() }} />
+                onChange={(text) => { d.text = text; redraw() }} onPick={(lines) => { picked.current = lines; setHasPick(!!lines) }} keysAt={keysAt} />
             </React.Suspense>
           )}
         </div>
-        <div data-slot="file-foot" className="flex items-center gap-2 text-xs text-muted-foreground">
+        {canRun && shownRun && !shownRun.hidden && (
+          <div data-slot="file-run" className="flex min-h-0 flex-col max-sm:flex-1 max-sm:[.kbd_&:not(:focus-within)]:hidden">
+            <React.Suspense fallback={null}>
+              <Terminal key={shownRun.id} target={shownRun.id} inDialog onHide={files.run!.phone ? undefined : () => hide(true)} run={{ ended: shownRun.ended, pressed: pressed.current === shownRun.id, buttons: <>
+                <Button variant="ghost" size="xs" disabled={starting || busy || offline} onClick={() => void start()}><PlayIcon />Run again</Button>
+                <Button variant="ghost" size="xs" disabled={shownRun.ended || offline} onClick={() => void end()}>Stop</Button>
+                {files.run!.phone && <Button variant="ghost" size="icon-sm" aria-label="Hide the terminal" onClick={() => hide(true)}><XIcon className="size-3.5" /></Button>}
+              </> }} />
+            </React.Suspense>
+          </div>
+        )}
+        <div data-slot="file-foot" className="flex items-center gap-2 pl-1 text-xs text-muted-foreground max-sm:flex-wrap max-sm:px-2 max-sm:py-1">
           <span className="min-w-0 truncate font-mono max-sm:hidden">{shownName}</span>
           <span className="flex-1" />
+          {ask && hasPick && <Button variant="outline" size="sm" onMouseDown={(e) => e.preventDefault()} title="Puts the selected lines in the message box. You send it." onClick={() => {
+            const place = files.place?.startsWith("/") ? files.place + "/" : ""
+            if (picked.current) { ask(askText(place + shownName, picked.current(), lang, project ? "a file of this project" : dirty ? "with changes not saved yet" : "")); onClose() }
+          }}>Ask the agent</Button>}
           {canRead && d && (fixed || isImage) && <Button variant="outline" size="sm" onClick={() => setReading((r) => !r)}>{reading ? "Text" : "Preview"}</Button>}
           {fixed || isImage ? <span>Read-only</span> : d && (
             <>
               <span className="max-sm:hidden">Ctrl S</span>
+              {canRun && (!shownRun ? <Button variant="outline" size="sm" disabled={starting || busy || offline} title={offline ? "Offline: runs once online" : "Saves the file, then runs it in a terminal here"} onClick={() => void start()}><PlayIcon />Run</Button>
+                : shownRun.hidden && <Button variant="outline" size="sm" onClick={() => hide(false)}>Show run</Button>)}
               {canRead && <Button variant="outline" size="sm" onClick={() => setReading((r) => !r)}>{reading ? "Edit" : "Preview"}</Button>}
               {dirty && <Button variant="outline" size="sm" disabled={busy} onClick={() => { if (key) docs.delete(key); setConflict(null); setReads((n) => n + 1) }}>Discard</Button>}
               {dirty ? <><span className="rounded-md bg-muted px-1.5 py-0.5 text-foreground">draft</span><Button size="sm" disabled={busy || offline} title={offline ? "Offline: saves once online" : undefined} onClick={() => void save()}>Save</Button></> : <span>saved</span>}
             </>
           )}
         </div>
+        <div ref={setKeysAt} className="contents [[data-slot=file-editor]:has([data-slot=file-run]:focus-within)_&]:hidden" />
       </DialogContent>
     </Dialog>
   )
@@ -541,10 +665,10 @@ export async function openReplyPath(chat: string, text: string, project: string 
 }
 
 // The editor for a path opened from a reply: the desktop's files or the phone's workspace, as their Files panels read them.
-export function ReplyFile({ name, line, host, phone, onClose }: { name: string | null; line?: number; host?: string; phone: boolean; onClose: () => void }) {
+export function ReplyFile({ name, line, host, phone, onClose, ask }: { name: string | null; line?: number; host?: string; phone: boolean; onClose: () => void; ask?: Ask }) {
   const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
   const files = React.useMemo(() => phone ? phoneFiles(null, () => {}) : mission ? desktopFiles(mission, host) : null, [phone, mission, host])
-  return files && <FileEditor files={files} name={name} line={line} onClose={onClose} readMd={phone && !line} />
+  return files && <FileEditor files={files} name={name} line={line} onClose={onClose} readMd={phone && !line} ask={ask} />
 }
 
 type Scope = "project" | "workspace"
@@ -563,8 +687,8 @@ function useFind(find?: boolean, found?: () => void) {
   return ref
 }
 
-export function LiveFiles({ at, host, send, last, onClose, className, openAt, find, found }: {
-  at: { root: string; label: string }; host?: string; send?: (folder: string) => Promise<boolean | null>; last?: string; onClose: () => void; className?: string; openAt?: OpenAt | null; find?: boolean; found?: () => void
+export function LiveFiles({ at, host, send, last, onClose, className, openAt, find, found, ask }: {
+  at: { root: string; label: string }; host?: string; send?: (folder: string) => Promise<boolean | null>; last?: string; onClose: () => void; className?: string; openAt?: OpenAt | null; find?: boolean; found?: () => void; ask?: Ask
 }) {
   const findRef = useFind(find, found)
   const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
@@ -603,7 +727,7 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt, fi
             : <p className="text-xs text-muted-foreground">Files open in the P9 desktop app.</p>}
         </div>
       </div>
-      {files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} />}
+      {files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} ask={ask} />}
     </Panel>
   )
 }
@@ -652,6 +776,14 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net):
       remove: (path, hash, permanent) => change("POST", "/files/remove", { path, hash, ...(permanent && { permanent }) }),
       ...(place && { folder: { move: (path: string, to: string) => change("PATCH", "/files", { path, to, folder: true }), remove: (path: string, permanent?: boolean) => change("POST", "/files/remove", { path, folder: true, ...(permanent && { permanent }) }) } }),
     },
+    run: {
+      phone: true,
+      start: async (path, hash) => ran(await phoneRequest("POST", "/files/run", { path, hash, ...(place && { root: place }) }, net)),
+      live: async (file) => liveIn(await phoneRequest("GET", "/terminals", undefined, net), file),
+      stop: async (id) => stopped(await phoneRequest("POST", "/terminals/" + encodeURIComponent(id) + "/stop", {}, net)),
+    },
+    // In the workspace only, where the scratch folder is.
+    ...(!place && { scratch: scratchFiles((body) => phoneRequest(body.type ? "POST" : body.folder === undefined ? "GET" : "PUT", "/files/scratch", body.type || body.folder !== undefined ? body : undefined, net)) }),
   }
 }
 
@@ -664,7 +796,7 @@ const FOLDER_REFUSED: Record<string, string> = { "root-not-found": "No folder th
 // The phone's Files tab: the workspace (or the outside folder it was changed to), search, the tree, and the editor. The
 // daemon keeps the phone's folder until it restarts, so it is read first; then the drafts kept through a sign-in come back,
 // and the file that was open opens again if it is in this folder.
-export function PhoneFiles({ net, openAt, find, found }: { net?: Net; openAt?: OpenAt | null; find?: boolean; found?: () => void }) {
+export function PhoneFiles({ net, openAt, find, found, ask }: { net?: Net; openAt?: OpenAt | null; find?: boolean; found?: () => void; ask?: Ask }) {
   const findRef = useFind(find, found)
   const [place, setPlace] = React.useState<string | null | undefined>(undefined)
   const [query, setQuery] = React.useState("")
@@ -701,7 +833,7 @@ export function PhoneFiles({ net, openAt, find, found }: { net?: Net; openAt?: O
       <Input value={query} onChange={(e) => setQuery(e.target.value)} ref={findRef} placeholder="Search files..." aria-label="Search files" className="h-8 rounded-lg border-border bg-card px-2 text-sm" />
       {files ? <FileTree key={(place ?? "") + "\0" + (openAt?.n ?? "")} files={files} root="" query={query} current={openName} onOpen={setOpenName} opened={place ? undefined : openAt?.dir} />
         : <p className="text-xs text-muted-foreground">Loading…</p>}
-      {files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} readMd />}
+      {files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} readMd ask={ask} />}
       <Dialog open={asking} onOpenChange={setAsking}>
         <DialogContent data-slot="files-folder" className="sm:max-w-md">
           <DialogTitle>Folder</DialogTitle>

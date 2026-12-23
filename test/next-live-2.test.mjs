@@ -228,9 +228,9 @@ test('every action the live store asks the bridge for is one the desktop lets /n
   const dir = new URL('../apps/web/src/next/', import.meta.url);
   let pages = ''; for (const f of await readdir(dir)) if (/\.tsx?$/.test(f)) pages += await readFile(new URL(f, dir), 'utf8');
   // call("x") and act("x", …): a page's own liveCall over the bridge (sprint-scripts.tsx); p9().chat("x") and
-  // (window as any).p9.chat("x"): the bridge itself.
-  const fromPages = [...new Set([...pages.matchAll(/\b(?:p9(?:\(\))?\??\.chat\??\.?|call|act)\(\s*["']([a-z][a-zA-Z]*)["']/g)].map(m => m[1]))];
-  assert.ok(['notices', 'delegation', 'saveScript', 'notes', 'sprintFile', 'startSprint', 'pauseSprint', 'resumeSprint', 'standingMerge', 'agentTerminal', 'adminTerminal'].every(a => fromPages.includes(a)), 'the pages\' actions were found: ' + fromPages);
+  // (window as any).p9.chat("x"): the bridge itself; chat("x") and chat?.("x"): the bridge or the phone's own (ownChat).
+  const fromPages = [...new Set([...pages.matchAll(/\b(?:chat|call|act)(?:\?\.)?\(\s*["']([a-z][a-zA-Z]*)["']/g)].map(m => m[1]))];
+  assert.ok(['notices', 'delegation', 'saveScript', 'notes', 'sprintFile', 'startSprint', 'pauseSprint', 'resumeSprint', 'standingMerge', 'agentTerminal', 'adminTerminal', 'devices', 'deviceApprove', 'deviceRemove', 'machineLink'].every(a => fromPages.includes(a)), 'the pages\' actions were found: ' + fromPages);
   assert.deepEqual(fromPages.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next pages');
   assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op' && k !== 'set'\)/, 'from /next the New chats defaults are read and saved one field at a time (set), never moved (onlyEmpty)');
 });
@@ -334,6 +334,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
       if (action === 'prompt' && !body.text.startsWith('refuse') && !body.files?.some(f => f.name.startsWith('refuse'))) return { status: 202, body: {} };
       if (action === 'prompt') { await new Promise(r => (window.__holds ||= []).push(r)); return { status: 409, body: { error: 'turn-running' } }; }
       if (action === 'create') return { status: 201, body: { conversation: 'chat-new' } };
+      if (action === 'quickNote') return { status: 200, body: { text: '', rev: 0 } };
       if (action === 'deleteChat') { if (!window.__delOnce) { window.__delOnce = 1; await new Promise(r => (window.__delHolds ||= []).push(r)); } return { status: 503, body: { error: 'daemon-unavailable' } }; }
       return new Promise(() => {});
     } };
@@ -2078,8 +2079,8 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
     ['projectRead', { project: '44444444-4444-4444-8444-444444444444', path: 'x.md' }], ['image', { path: 'x.png' }],
     ['projectImage', { project: '44444444-4444-4444-8444-444444444444', path: 'x.png' }], ['save', { path: 'x.md', hash: 'h', content: 'a' }]])
     assert.equal(typeof (await said(([a, b]) => window.p9.mission(a, b).then(r => r.status), [act, body])), 'number', `the Files panel's ${act} reaches main`);
-  // Its New file, New folder, rename and delete reach main too (each body here is one main refuses by shape, so nothing is made).
-  for (const act of ['fileMake', 'fileRename', 'fileRemove'])
+  // Its New file, New folder, rename, delete, Run and New scratch file reach main too (each body here is one main refuses by shape, so nothing is made).
+  for (const act of ['fileMake', 'fileRename', 'fileRemove', 'fileRun', 'scratch'])
     assert.equal(await said(a => window.p9.mission(a, { path: 'x.md', extra: 1 }).then(r => r.status), act), 400, `the Files panel's ${act} reaches main`);
   // The Bento board's run reaches main too (an unknown id, so the daemon runs nothing); the old Mission screen's actions, gone from main, are refused.
   assert.equal(typeof (await said(() => window.p9.mission('run', { id: 'no-such-button' }).then(r => r.status))), 'number', 'the board\'s run reaches main');

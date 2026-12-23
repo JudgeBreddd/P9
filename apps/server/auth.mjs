@@ -1,5 +1,6 @@
 // Remote logins: per-device passkeys, synced device records across linked machines, and single-use login passes.
-// A device can enroll only after the desktop approves it over the Unix socket; the TCP port alone can never add a device.
+// A device can enroll only after the user approves it, on the desktop (Unix socket) or a phone already signed in; asking alone
+// never adds a device. by, on every action: 'desktop', 'self', or the id of the device that did it, kept in the audit.
 // Lock means the device needs a fresh passkey; revoke is final and always wins during cross-machine sync.
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse,
@@ -49,7 +50,7 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
   const passes = new Map();
   const failures = [];
   const noise = [];
-  // Login ceremonies and passes are ordered against desktop actions: a challenge or pass issued before a device's last
+  // Login ceremonies and passes are ordered against device actions: a challenge or pass issued before a device's last
   // lock, revoke, login or reset cannot log it in. Kept in memory: a daemon restart ends every ceremony anyway.
   let seq = 0, resetSeq = 0;
   const changed = new Map();
@@ -89,7 +90,7 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
     db.prepare('INSERT INTO sessions (hash, device, csrf, expires, created) VALUES (?, ?, ?, ?, ?)').run(hash(token), device, csrf, expires, created);
     return { token, csrf, expires, created };
   }
-  // The deadline counts from the approval once there is one, so a phone that waited 9 minutes for the desktop still
+  // The deadline counts from the approval once there is one, so a phone that waited 9 minutes for an answer still
   // gets 10 to finish; an unapproved request still lapses 10 minutes after it was made.
   function expire() {
     db.prepare("UPDATE enrollments SET state = 'expired' WHERE state IN ('pending', 'approved', 'verifying') AND COALESCE(approved, created) < ?").run(now() - APPROVAL_MS);
@@ -105,7 +106,8 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
 
   return {
     onClose: (closer) => closers.add(closer),
-    // Public, from the TCP port: ask to enroll. Nothing is granted until the desktop approves this id.
+    record: audit,
+    // Public, from the TCP port: ask to enroll. Nothing is granted until the desktop or a signed-in phone approves this id.
     request(body) {
       if (limited()) return { status: 429, error: 'rate-limited' };
       if (!body || typeof body.name !== 'string' || !NAME.test(body.name) || Object.keys(body).length !== 1) return { status: 400, error: 'request-refused' };
@@ -119,17 +121,17 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       audit('enroll-requested', null, id);
       return { status: 201, enrollment: id, code };
     },
-    // Desktop only (Unix socket).
-    approve(id) {
+    // Only the desktop, or a phone already signed in (server.mjs refuses a linked machine's window).
+    approve(id, by = 'desktop') {
       expire();
       const changed = db.prepare("UPDATE enrollments SET state = 'approved', approved = ? WHERE id = ? AND state = 'pending'").run(now(), id).changes;
       if (!changed) return { status: 404, error: 'unknown-enrollment' };
-      audit('enroll-approved', null, id);
+      audit('enroll-approved', null, id + ' by ' + by);
       return { status: 200, result: 'approved' };
     },
-    refuse(id) {
+    refuse(id, by = 'desktop') {
       const changed = db.prepare("UPDATE enrollments SET state = 'refused' WHERE id = ? AND state IN ('pending', 'approved', 'verifying')").run(id).changes;
-      if (changed) audit('enroll-refused', null, id);
+      if (changed) audit('enroll-refused', null, id + ' by ' + by);
       return changed ? { status: 200, result: 'refused' } : { status: 404, error: 'unknown-enrollment' };
     },
     async enrollOptions(id) {
@@ -149,8 +151,8 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       expire();
       const row = db.prepare("SELECT * FROM enrollments WHERE id = ? AND state = 'approved' AND challenge IS NOT NULL").get(String(id));
       if (!row) { quiet('enroll-refused-unapproved', String(id).slice(0, 64)); return { status: 403, error: 'approval-required' }; }
-      // One attempt per approval: a failed or replayed registration burns it, and a new one needs the desktop again.
-      // 'verifying' while the check awaits, so a desktop refuse or reset meanwhile cancels it.
+      // One attempt per approval: a failed or replayed registration burns it, and a new one needs approving again.
+      // 'verifying' while the check awaits, so a refuse or reset meanwhile cancels it.
       db.prepare("UPDATE enrollments SET state = 'verifying' WHERE id = ?").run(id);
       const finish = () => db.prepare("UPDATE enrollments SET state = 'used' WHERE id = ? AND state = 'verifying' AND COALESCE(approved, created) >= ?").run(id, now() - APPROVAL_MS).changes;
       let verified;
@@ -232,19 +234,19 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       if (updated) { setMeta(device, { updated: now() }); bump(device); audit('locked', device, by); close(device); notifyChange(); }
       return updated ? { status: 200, result: 'locked' } : { status: 404, error: 'unknown-device' };
     },
-    revoke(device) {
+    revoke(device, by = 'desktop') {
       const updated = db.prepare("UPDATE devices SET state = 'revoked' WHERE id = ? AND state != 'revoked'").run(device).changes;
       if (!updated) return { status: 404, error: 'unknown-device' };
       setMeta(device, { updated: now() });
       bump(device);
       db.prepare('DELETE FROM sessions WHERE device = ?').run(device);
-      audit('revoked', device);
+      audit('revoked', device, by);
       close(device);
       notifyChange();
       return { status: 200, result: 'revoked' };
     },
-    // Reset: every device revoked and every open enrollment dropped; the next device needs the desktop again.
-    reset() {
+    // Reset: every device revoked and every open enrollment dropped, so the next device is approved on the desktop.
+    reset(by = 'desktop') {
       const devices = db.prepare("SELECT id FROM devices WHERE state != 'revoked'").all().map((row) => row.id);
       const sessionDevices = db.prepare('SELECT DISTINCT device FROM sessions').all().map((row) => row.device);
       const t = now();
@@ -254,7 +256,7 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       passes.clear();
       db.prepare('DELETE FROM sessions').run();
       db.prepare("UPDATE enrollments SET state = 'refused' WHERE state IN ('pending', 'approved', 'verifying')").run();
-      audit('reset', null, String(devices.length));
+      audit('reset', null, devices.length + ' by ' + by);
       for (const device of new Set([...devices, ...sessionDevices])) close(device);
       notifyChange();
       return { status: 200, result: 'reset', revoked: devices.length };

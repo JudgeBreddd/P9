@@ -1,6 +1,6 @@
 // O205 Settings > Remote Connect > Devices: real Electron, the real daemon with phone access on, one phone enrolled with a
 // virtual passkey and one still asking. The list, Approve, Refuse and Remove go through main's IPC over the Unix socket;
-// the TCP port has no /devices route, signed in or not. The window is /next (P9_NEXT=1).
+// over the network those routes take a session (what a phone may do with one: phone-access.test.mjs). The window is /next (P9_NEXT=1).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
@@ -12,7 +12,7 @@ import { remoteDaemon, root, passkeyDevice, enrollDevice, askEnrollment } from '
 // The dev space keeps no files: the picture goes out in the log as "P9_SHOT <name> <base64>" (not on GitHub).
 const shot = async (target, name) => { const png = await target.screenshot(); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
 
-test('O205: /next Settings lists a waiting phone (code, lapse time) and a signed-in one; Approve, Refuse and Remove work there, and the network cannot reach /devices', { timeout: 120000 }, async (t) => {
+test('O205: /next Settings lists a waiting phone (code, lapse time) and a signed-in one; Approve, Refuse and Remove work there, and the network cannot reach /devices without a session', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup: async ({ directory, workspace }) => {
     const file = path.join(directory, '.config', 'p9', 'settings.json');
     await mkdir(path.dirname(file), { recursive: true });
@@ -28,12 +28,10 @@ test('O205: /next Settings lists a waiting phone (code, lapse time) and a signed
   const asking = await askEnrollment(server, 'Kitchen tablet');
   const { code } = (await server.desk('/devices')).body.enrollments.find((e) => e.id === asking);
 
-  // The network side: no /devices route on the TCP port for a signed-in phone (404), and login first for anyone else (401).
-  for (const [session, status] of [[phone, 404], [undefined, 401]]) {
-    assert.equal((await server.remote('/devices', { session })).status, status);
-    for (const route of ['/devices/enrollments/' + asking + '/approve', '/devices/enrollments/' + asking + '/refuse', '/devices/' + phone.device + '/revoke', '/devices/reset'])
-      assert.equal((await server.remote(route, { method: 'POST', session, body: {} })).status, status, route);
-  }
+  // The network side: login first.
+  assert.equal((await server.remote('/devices')).status, 401);
+  for (const route of ['/devices/enrollments/' + asking + '/approve', '/devices/enrollments/' + asking + '/refuse', '/devices/' + phone.device + '/revoke', '/devices/reset'])
+    assert.equal((await server.remote(route, { method: 'POST', body: {} })).status, 401, route);
   assert.equal((await server.desk('/devices')).body.enrollments.find((e) => e.id === asking).state, 'pending', 'nothing from the network changed it');
 
   const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;

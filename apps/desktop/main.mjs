@@ -742,6 +742,12 @@ export async function createDesktop({ state, open } = {}) {
     fileRename: ({ path: file, to, ...rest }) => !Object.keys(rest).length && [file, to].every(v => typeof v === 'string' && v.length <= 1000) && ['PATCH', '/files', { path: file, to }],
     fileRemove: ({ path: file, hash, permanent, ...rest }) => !Object.keys(rest).length && typeof file === 'string' && file.length <= 1000 && typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)
       && [undefined, true].includes(permanent) && ['POST', '/files/remove', { path: file, hash, ...(permanent && { permanent }) }],
+    // The file editor's Run (the daemon reads the file again and types its own line), and New scratch file: {} reads the folder,
+    // { folder } sets it, { type } makes a file in it.
+    fileRun: ({ path: file, hash, ...rest }) => !Object.keys(rest).length && typeof file === 'string' && file.length <= 1000 && typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)
+      && ['POST', '/files/run', { path: file, hash }],
+    scratch: ({ type, folder, ...rest }) => !Object.keys(rest).length && (type === undefined ? folder === undefined ? ['GET', '/files/scratch'] : typeof folder === 'string' && ['PUT', '/files/scratch', { folder }]
+      : folder === undefined && typeof type === 'string' && ['POST', '/files/scratch', { type }]),
     // Folder lists (row 68): read-only; the daemon lists again and opens only a file its own list holds.
     folder: ({ id: item }) => id(item) && ['GET', '/mission/folder?' + new URLSearchParams({ id: item })],
     folderFile: ({ id: item, path: file }) => id(item) && typeof file === 'string' && ['GET', '/mission/folder/file?' + new URLSearchParams({ id: item, path: file })],
