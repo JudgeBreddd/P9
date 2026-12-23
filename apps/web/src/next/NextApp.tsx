@@ -124,7 +124,7 @@ import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 const CodeView = lazy(() => import("@/components/ui/code-view").then((m) => ({ default: m.CodeView })))
-import { mountVisual, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
+import { KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
 import { WHATS_NEW } from "../whats-new.mjs"
 import { commands } from "../commands.mjs"
@@ -217,7 +217,7 @@ type Artifact = { kind: string; lang: string; mode: string; title: string; src: 
 // A file this chat changed (live-card.mjs changesOf): one row per file, at its newest write.
 type Change = { id: string; path: string; name: string; kind: string; add: number; del: number; line: number; deleted: boolean; from?: string; diffs: unknown[] }
 
-// An artifact in the old screen's sandboxed frame, with P9's theme put in (artifact.mjs mountVisual: scripts only, no same-origin, its own page:
+// An artifact in the old screen's sandboxed frame, with P9's theme put in (artifact-frame.mjs mountVisual, loaded when one first opens: scripts only, no same-origin, its own page:
 // p9://frame/ in the window, the server's /frame/ in a browser). It runs nothing in this page; an error it reports shows below it.
 function ArtifactFrame({ artifact, onSelection }: { artifact: Artifact; onSelection: (text: string) => void }) {
   const box = React.useRef<HTMLDivElement>(null)
@@ -229,9 +229,13 @@ function ArtifactFrame({ artifact, onSelection }: { artifact: Artifact; onSelect
     if (!el) return
     setError("")
     const page = location.protocol === "p9:" ? "p9://frame/" : "/frame/"
-    const frame = mountVisual(el, artifact, { page, base: new URL("/frame/", location.href).href, onSelection: (text: string) => pick.current(text), onHeight: undefined, onOpen: undefined, onState: (kind: string, text: string) => setError(kind === "error" ? text || "The artifact could not be drawn." : "") })
-    frame.className = "h-full w-full rounded-md border border-border bg-background"
-    return () => frame.remove()
+    let frame: HTMLIFrameElement | undefined, gone = false
+    import("../artifact-frame.mjs").then(({ mountVisual }) => {
+      if (gone) return
+      frame = mountVisual(el, artifact, { page, base: new URL("/frame/", location.href).href, onSelection: (text: string) => pick.current(text), onHeight: undefined, onOpen: undefined, onState: (kind: string, text: string) => setError(kind === "error" ? text || "The artifact could not be drawn." : "") })
+      frame.className = "h-full w-full rounded-md border border-border bg-background"
+    }, () => setError("The artifact could not be drawn."))
+    return () => { gone = true; frame?.remove() }
   }, [artifact])
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">

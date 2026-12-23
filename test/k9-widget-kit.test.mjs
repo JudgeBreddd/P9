@@ -11,8 +11,9 @@ import { parseWidget, loadFolders } from '../apps/web/src/k9/folder.mjs';
 import { withSettings } from '../apps/web/src/k9/settings.mjs';
 import { omakasePrompt } from '../apps/web/src/k9/omakase.mjs';
 import { kitCss } from '../apps/web/src/k9/kit.mjs';
+import { md } from '../apps/web/src/helpers.mjs';
 import { cardNotes, needsOf, ASKS_LINE, shareDraft } from '../apps/web/src/k9/ekiben.mjs';
-import { mountCard } from '../apps/web/src/artifact.mjs';
+import { mountCard } from '../apps/web/src/artifact-frame.mjs';
 
 // A card frame on a fake page (Bento's frameCard, or with mission Mission's mountCard): returns every message the frame
 // is sent once it says ready, and, with switchTo, after the page switches to those theme values (with early, before the
@@ -325,4 +326,10 @@ test('a visual\'s blue is the theme\'s --ring, or P9\'s starlight blue where --r
   assert.equal(blue(false, 'oklch(0.7 0 0)'), '#3a5fc8', 'the default light theme\'s grey --ring: the darker blue');
   assert.equal(blue(true, 'oklch(0.52 0 0)'), '#8ca6ec', 'a grey --ring in dark: starlight');
   assert.equal(blue(false, ''), '#3a5fc8', 'no --ring at all');
+});
+
+test('a Markdown table aligns number columns right, and a column of version numbers stays left', () => {
+  const html = md.parse('| Name | Size | Version |\n|---|---|---|\n| core | 1,240 | 1.2.3 |\n| web | 8.1 MB | 0.10.0 |\n');
+  const right = [...html.matchAll(/<t[hd] align="right">([^<]*)</g)].map((m) => m[1]);
+  assert.deepEqual(right, ['Size', '1,240', '8.1 MB']);
 });

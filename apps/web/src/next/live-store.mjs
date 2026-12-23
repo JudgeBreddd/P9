@@ -6,7 +6,7 @@ import { applyEvent, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEve
 import { liveCall } from '../live-call.mjs';
 import { defaultEffort } from '../../../../packages/protocol/effort.mjs';
 import { raises } from '../../../../packages/protocol/index.mjs';
-import { chatFailed, modes, LOOSE, imgSrc, md, filesRoot, shownInput } from '../helpers.mjs';
+import { chatFailed, modes, LOOSE, imgSrc, md, filesRoot, shownInput, fenceClosed } from '../helpers.mjs';
 import { artifactInfo } from '../artifact.mjs';
 import { MACRO_WHY } from '../macro-words.mjs';
 import { liveCard } from './live-card.mjs';
@@ -103,7 +103,7 @@ const partsOf = e => {
   let parts = null, at = 0;
   if (text.includes('artifact')) for (const t of md.lexer(text)) {
     const a = t.type === 'code' && artifactInfo(t.lang), i = a ? text.indexOf(t.raw, at) : -1; if (i < 0) continue;
-    (parts ||= []).push(...(text.slice(at, i).trim() ? [{ text: text.slice(at, i).trim() }] : []), { artifact: { ...a, src: t.text } }); at = i + t.raw.length;
+    (parts ||= []).push(...(text.slice(at, i).trim() ? [{ text: text.slice(at, i).trim() }] : []), { artifact: { ...a, src: t.text, closed: fenceClosed(t) } }); at = i + t.raw.length;
   }
   if (parts && text.slice(at).trim()) parts.push({ text: text.slice(at).trim() });
   cuts.set(e, { n: e.text?.length, parts }); return parts;

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fwd, wsPath, kindOf, linesOf, prText } from '../apps/web/src/chat-files.mjs';
-import { frameDoc } from '../apps/web/src/artifact.mjs';
+import { frameDoc } from '../apps/web/src/artifact-frame.mjs';
 import { planMd } from '../apps/web/src/next/live-store.mjs';
 
 test('Changes paths: a backslash splits only on Windows', () => {

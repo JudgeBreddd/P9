@@ -463,3 +463,34 @@ test('/next desktop: a visual reply draws inline with Show all and full screen; 
   await shot('next-visual-inline-narrow');
   assert.deepEqual(errors.filter((e) => e !== 'boom'), [], 'only the Broken visual\'s own error, which its frame reports');
 });
+
+test('/next desktop: a visual that streams in draws once its block closes, in one frame; a page that fills the window does not grow', { timeout: 150000 }, async (t) => {
+  const { page, turn } = await open(t);
+  const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+  // Every frame and every error line added to the chat from here on.
+  await page.evaluate(() => { window.made = 0; window.alerts = 0; new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) {
+    if (n.matches('[data-slot="visual"] iframe') || n.querySelector('[data-slot="visual"] iframe')) window.made++;
+    if (n.matches('[data-slot="visual"] [role="alert"]') || n.querySelector('[data-slot="visual"] [role="alert"]')) window.alerts++;
+  } }).observe(document.body, { childList: true, subtree: true }); });
+  // Mermaid, 12 characters at a time: a half-written graph is not drawn (it would fail), and the text after it re-draws nothing.
+  const flow = `${F}mermaid artifact Flow\ngraph TD\n  Start --> Build\n  Build --> Test\n  Test --> Ship\n${F}`;
+  await turn(`slow 12\nHere:\n\n${flow}\n\nThat is the whole pipeline, from the first commit to the release.`, 'Here');
+  const visual = page.locator('[data-slot="visual"]').filter({ hasText: 'Flow' });
+  await page.locator('[data-reply]').filter({ hasText: 'to the release.' }).waitFor({ timeout: 20000 });
+  await visual.frameLocator('iframe').locator('svg').first().waitFor({ timeout: 20000 });
+  await page.waitForTimeout(500);
+  assert.deepEqual(await page.evaluate(() => ({ made: window.made, alerts: window.alerts })), { made: 1, alerts: 0 }, 'one frame, drawn once, and no error on the way');
+  // A page whose body is the window's height: its frame reports its own height plus the margins, so following it would
+  // grow without end. It settles short, with no Show all.
+  await turn(`Here:\n\n${F}html artifact Window page\n<style>body{min-height:100vh}</style><p id="x">One line</p>\n${F}\n`, 'echo:Here');
+  const full = page.locator('[data-slot="visual"]').filter({ hasText: 'Window page' });
+  await full.frameLocator('iframe').locator('#x').waitFor({ timeout: 20000 });
+  await page.waitForTimeout(1000);
+  const h1 = (await full.locator('iframe').boundingBox()).height;
+  await page.waitForTimeout(1500);
+  const h2 = (await full.locator('iframe').boundingBox()).height;
+  assert.equal(h2, h1, `it settled: ${h1} then ${h2}`);
+  assert.ok(h1 < 640, `short: ${h1}`);
+  assert.equal(await full.getByRole('button', { name: 'Show all' }).count(), 0);
+  assert.deepEqual(errors, []);
+});

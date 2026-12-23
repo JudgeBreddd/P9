@@ -1,12 +1,13 @@
 import * as React from "react"
 import { ChevronsUpDownIcon, Maximize2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { mountVisual, KIND_NAMES } from "../artifact.mjs"
+import { KIND_NAMES } from "../artifact.mjs"
+import { mountVisual } from "../artifact-frame.mjs"
 
-type Artifact = { kind: string; lang: string; mode: string; title: string; src: string }
+type Artifact = { kind: string; lang: string; mode: string; title: string; src: string; closed?: boolean }
 
 // ponytail: one cap for every visual, desktop and phone (the spec's default); Show all lifts it for this one.
-const CAP = 640
+const CAP = 640, MAX = 8000
 
 // A visual reply: an artifact block with no placement word, drawn where it sits in the reply at the chat's full width, in
 // the same sandboxed frame as every artifact (artifact.mjs mountVisual: P9's theme, type and table style put in). Its height
@@ -17,16 +18,24 @@ export default function InlineVisual({ a, onFull }: { a: Artifact; onFull: () =>
   const [height, setHeight] = React.useState(0)
   const [all, setAll] = React.useState(false)
   const [error, setError] = React.useState("")
+  const grew = React.useRef(0)
   React.useEffect(() => {
     const el = box.current
-    if (!el) return
+    if (!el || a.closed === false) return // a block still being written: drawn once it closes (half a graph would fail)
     setError("")
     const page = location.protocol === "p9:" ? "p9://frame/" : "/frame/"
-    const frame = mountVisual(el, a, { page, base: new URL("/frame/", location.href).href, onHeight: (h: number) => setHeight(Math.ceil(h)),
+    const frame = mountVisual(el, a, { page, base: new URL("/frame/", location.href).href, onHeight: (h: number) => {
+        // A page as tall as its window reports the frame's height plus its margins, so following it grows without end: the
+        // same overshoot twice running stops it. MAX bounds any other page that grows with its frame.
+        const over = Math.ceil(h) - frame.clientHeight
+        if (over > 0 && over === grew.current) return
+        grew.current = over
+        setHeight(Math.min(Math.ceil(h), MAX))
+      },
       onState: (kind: string, text: string) => { if (kind === "error") setError(text || "It drew nothing.") } }) // a later "rendered" keeps it
     frame.className = "visual-frame block size-full"
     return () => frame.remove()
-  }, [a])
+  }, [a.kind, a.lang, a.src, a.closed]) // eslint-disable-line react-hooks/exhaustive-deps -- a new object per streamed chunk, the same visual
   const tall = height > CAP
   return (
     <figure data-slot="visual" data-no-quote className="my-3 w-full min-w-0">

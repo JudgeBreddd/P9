@@ -58,7 +58,7 @@ const ALLOW = {
   'apps/server/worker-folders.mjs': 21,
   'apps/server/xfer.mjs': 1,
   'apps/web/public/sw.js': 1,
-  'apps/web/src/artifact.mjs': 2,
+  'apps/web/src/artifact.mjs': 1,
   'apps/web/src/chat-files.mjs': 3,
   'apps/web/src/commands.mjs': 1,
   'apps/web/src/composer.mjs': 8,

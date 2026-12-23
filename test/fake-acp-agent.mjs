@@ -327,6 +327,12 @@ const connection = acp.connectAgent(stream, {
       await say('edited:' + links.map((link) => link.name + '=' + link.uri).join(','));
       return { stopReason: 'end_turn' };
     }
+    // A reply streamed the way an agent writes it: "slow N" then the text, sent N characters at a time, 100 ms apart.
+    const slow = /^slow (\d+)\n([\s\S]+)$/.exec(text);
+    if (slow) {
+      for (const piece of slow[2].match(new RegExp(`[\\s\\S]{1,${slow[1]}}`, 'g'))) { await say(piece); await new Promise((resolve) => setTimeout(resolve, 100)); }
+      return { stopReason: 'end_turn' };
+    }
     // A model that streams its thinking a token at a time: n one-token thought chunks over a few seconds, then a short reply.
     const flood = /^flood (\d+)$/.exec(text);
     if (flood) {

@@ -196,7 +196,7 @@ const colouredCode = t => {
 // A table's number columns align right (next.css, kit.mjs VISUAL): a column past the first whose every filled cell reads
 // as a number (a sign, a currency mark, digits, a unit) gets marked's own align (on each cell, as marked 18 reads it);
 // false draws the table as marked does.
-const NUM = /^[-+−]?[$€£]?\d[\d,.]*\s?(%|[kKMGT]i?B|[kKMB]|ms|s|h|x)?$/;
+const NUM = /^[-+−]?[$€£]?\d[\d,]*(\.\d+)?\s?(%|[kKMGT]i?B|[kKMB]|ms|s|h|x)?$/;
 const mdText = { html: t => esc(t.text), image: t => esc(t.text), code: colouredCode,
   table(t) { t.header.forEach((h, i) => { const c = t.rows.map(r => r[i]); // marked pads every row to the header's width
     if (i && !h.align && c.some(x => x.text) && c.every(x => !x.text || NUM.test(x.text))) for (const x of [h, ...c]) x.align = 'right'; }); return false; } };
