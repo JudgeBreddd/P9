@@ -205,6 +205,14 @@ test('two real daemons: machine list persistence, version gate, hold switch, mer
     assert.notEqual((await tA('chatFolder', about)).status, 200, 'the primary machine does not know that chat');
     assert.equal((await multi.chatCall(b1.conversation, 'chatFolder', about)).status, 200);
 
+    // Settings changes this page's own P9's profiles, whichever machine the open chat is on.
+    const url = 'https://models.example.test/api';
+    assert.equal((await tA('profileSave', { name: 'Alpha Cloud', baseUrl: url, models: ['m1'] })).status, 200);
+    multi.selectChat(b1.conversation);
+    await multi.reloadProfiles();
+    assert.deepEqual(primary.runners().profiles.map((p) => p.name), ['Alpha Cloud']);
+    assert.deepEqual(multi.runners().profiles, [], 'the open chat\'s machine has none');
+
     // Unsubscribing hook removes it from all connected peers cleanly.
     offPutBack();
 

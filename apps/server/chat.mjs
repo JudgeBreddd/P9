@@ -4032,6 +4032,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       for (const [a, f] of Object.entries(patch)) for (const [k, x] of Object.entries(f)) if (!onlyEmpty || !v[a][k]) { if (k === 'mode' && !x) delete v[a].mode; else v[a][k] = x; }
       db.prepare("INSERT INTO prefs (key, value) VALUES ('start-defaults', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ ...v, rev })); return this.newChatDefaults(); },
     // Settings > Git: who writes a commit message or PR text (writeOnce), one P9-wide choice in prefs under 'git-writer'.
+    // A save names only what it changes, so two devices do not put back each other's older words; a provider named without a model or effort clears them.
     // provider null: the chat's own agent, model and effort (ownWriter). style: the person's own words on how to write it.
     gitWriter: () => {
       let v; try { v = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'git-writer'").get()?.value ?? '{}'); } catch { v = {}; }
@@ -4042,9 +4043,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const keys = ['provider', 'model', 'effort', 'style'], s = (x, n) => x === null || (typeof x === 'string' && x.length <= n);
       if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => !keys.includes(k))
         || !s(body.provider ?? null, 120) || !s(body.model ?? null, 200) || !s(body.effort ?? null, 200) || !s(body.style ?? '', 2000)) return refused(400, 'request-refused');
-      const p = body.provider ?? null;
+      const was = api.gitWriter(), p = body.provider === undefined ? was.provider : body.provider, kept = body.provider === undefined ? was : {};
       if (p !== null && !Object.hasOwn(MODES, p) && !(p.startsWith('profile:') && profiles.get(p.slice(8)))) return refused(400, 'unknown-provider');
-      const v = { provider: p, model: p === null ? null : body.model ?? null, effort: p === null ? null : body.effort ?? null, style: body.style ?? '' };
+      const v = { provider: p, model: p === null ? null : body.model !== undefined ? body.model : kept.model ?? null, effort: p === null ? null : body.effort !== undefined ? body.effort : kept.effort ?? null, style: body.style ?? was.style };
       db.prepare("INSERT INTO prefs (key, value) VALUES ('git-writer', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(v));
       return { status: 200, body: api.gitWriter() };
     },

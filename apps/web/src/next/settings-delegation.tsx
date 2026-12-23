@@ -1,11 +1,11 @@
 // Settings > General's Sprints group, a lazy chunk so /next's startup carries none of it. Text only.
 import * as React from "react"
 import { Row } from "./settings"
+import { ownChat } from "./phone-chat.mjs"
 import { SPRINTS } from "../delegation.mjs"
 
-const p9 = () => (window as any).p9
 export default function Sprints() {
-  if (!p9()?.chat) return null
+  if (!ownChat()) return null
   return (
     <div data-slot="settings-sprints" className="flex flex-col divide-y divide-border">
       <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground" title={SPRINTS.info}>Sprints</span>

@@ -211,11 +211,12 @@ function Chats() {
   )
 }
 
-// New chats start in: the old screen's rows. The mode is this computer's
-// (p9-mode-default:, read by startMode) and also sent to the daemon, which a worker started under Unrestricted starts in;
+// New chats start in: the old screen's rows. The mode is this device's (p9-mode-default:, read by startMode, and set by
+// Unrestricted mode too) and a pick is also sent to the daemon, which a worker started under Unrestricted starts in; where
+// the daemon keeps another one, picked on another device, the row says so and can put this device's in its place;
 // the model and effort are the daemon's (newChatDefaults), which the live store reads at each New chat.
 type Opt = { value: string; name: string }
-type Starts = Record<string, { model?: string; effort?: string }> & { rev?: number }
+type Starts = Record<string, { model?: string; effort?: string; mode?: string }> & { rev?: number }
 // One save out at a time, in the order picked: the daemon could apply two sent at once in the other order.
 // Module scope, so closing and reopening Settings keeps one queue; it never stays rejected.
 let startsQueue: Promise<unknown> = Promise.resolve()
@@ -224,6 +225,7 @@ function StartsIn() {
   const [mode, setMode] = React.useState<Record<string, string>>(() => Object.fromEntries(Object.keys(modes).map((a) => [a, defaultMode(a) || ""])))
   const [ask, setAsk] = React.useState<{ a: string; m: string } | null>(null)
   const [note, setNote] = React.useState("")
+  const [saving, setSaving] = React.useState<string | null>(null) // the agent whose mode is on its way to the daemon
   // Each agent by the catalog's name (its short name first); read here, so the startup bundle carries none of it.
   const [agentsById, setAgentsById] = React.useState<Record<string, { name: string; effortDefaultFrom?: string }>>({})
   React.useEffect(() => { ownCall("agents", {}).then((r: any) => { if (Array.isArray(r?.body?.agents)) setAgentsById(Object.fromEntries(r.body.agents.map((a: any) => [a.id, { name: a.short || a.name || a.id, effortDefaultFrom: a.effortDefaultFrom }]))) }, () => {}) }, [])
@@ -244,7 +246,7 @@ function StartsIn() {
   }
   const setStart = (a: string, m: string) => {
     m ? localStorage.setItem("p9-mode-default:" + a, m) : localStorage.removeItem("p9-mode-default:" + a)
-    setMode((now) => ({ ...now, [a]: m })); save(a, "mode", m)
+    setMode((now) => ({ ...now, [a]: m })); setSaving(a); void save(a, "mode", m).finally(() => setSaving(null))
   }
   // A loosened mode asks first, in red, unless Don't show again was ticked for it (the old screen's looseOk).
   const pickMode = (a: string, m: string) => (LOOSE as Record<string, string>)[m] && !localStorage.getItem("p9-mode-ok:" + m) ? setAsk({ a, m }) : setStart(a, m)
@@ -264,8 +266,10 @@ function StartsIn() {
         const defaultEffortLabel = fallback && starts?.[fallback]?.effort
           ? `Use ${agentsById[fallback]?.name ?? fallback}'s default effort`
           : "Agent's default" + own(el, def?.pickers?.[effort?.id])
+        const mine = mode[a] ?? "", workers = starts?.[a]?.mode
         return (
-          <Row key={a} title={name} note={ml.length || el.length ? undefined : `Start one ${name} chat first: its models and efforts are listed here after that.`}>
+          <React.Fragment key={a}>
+          <Row title={name} note={ml.length || el.length ? undefined : `Start one ${name} chat first: its models and efforts are listed here after that.`}>
             <div className="flex flex-wrap justify-end gap-1.5">
               <Pick label={`Default mode for ${name}`} value={mode[a] ?? (defaultMode(a) || "")} off={false} change={(v) => pickMode(a, v)}
                 choices={[["", "Last mode picked"], ...(modes as Record<string, string[]>)[a].map((m) => [m, m] as [string, string])]} />
@@ -275,6 +279,12 @@ function StartsIn() {
                 choices={[["", defaultEffortLabel], ...el.map((o) => [o.value, o.name] as [string, string])]} />
             </div>
           </Row>
+          {workers && workers !== mine && saving !== a && (
+            <Row title="" note={`Workers of ${name} start in ${workers} while Unrestricted mode is on: it was picked on another device or earlier.`}>
+              <Button variant="outline" size="sm" aria-label={`Workers of ${name}: ${mine ? "use " + mine : "clear"}`} onClick={() => save(a, "mode", mine)}>{mine ? "Use " + mine : "Clear"}</Button>
+            </Row>
+          )}
+          </React.Fragment>
         )
       })}
       {!starts && agents.length > 0 && <Note>Reading the default models and efforts from P9…</Note>}
@@ -294,7 +304,7 @@ function StartsIn() {
     </div>
   )
 }
-const STARTS_INFO = "The mode a new chat starts in, per agent. Last mode picked: the mode you picked last in a chat. Full access and Bypass permissions ask first, in red, unless you ticked Don't show again for them; a loosened last pick does not start a new chat on its own. The agent lock still wins."
+const STARTS_INFO = "The mode a new chat started on this device starts in, per agent; the model and effort are the same on all of them. Last mode picked: the mode you picked last in a chat. Full access and Bypass permissions ask first, in red, unless you ticked Don't show again for them; a loosened last pick does not start a new chat on its own. The agent lock still wins."
 
 export default function ChatFocusPage() {
   if (!ownChat()) return <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>

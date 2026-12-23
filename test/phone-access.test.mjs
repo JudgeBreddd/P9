@@ -603,8 +603,16 @@ test('at 390 px a phone has the desktop\'s Settings pages, and adds a provider p
   assert.equal((await server.desk(`/chat/${chat}/prompt`, 'POST', { text: 'hello' })).status, 202);
   const page = await (await phoneBrowser(browser, server, session)).newPage(), errors = [], refused = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  // An archive check that ran while the phone was closed, as the daemon's record of it.
+  await page.route('**/auto-archive', async (r) => {
+    if (r.request().method() !== 'GET') return r.continue();
+    return r.fulfill({ json: { ...(await server.desk('/auto-archive')).body, checks: [{ hours: 48, at: 1_700_000_000_000, count: 3 }] } });
+  });
+  // A mode picked on the desktop: the phone's own is another setting, so the page says what workers start in.
+  assert.equal((await server.desk('/start-defaults', 'POST', { set: { claude: { mode: 'Bypass permissions' } } })).status, 200);
   await page.goto(server.origin + '/next/#chat=' + chat);
   await page.getByText('echo:hello', { exact: true }).waitFor({ timeout: 30000 });
+  await until(() => page.evaluate(() => localStorage.getItem('p9-archived-said') === '[1700000000000]'), 'the archive check, said on the phone');
   await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
   page.on('response', (r) => { if (r.status() >= 400) refused.push(r.status() + ' ' + new URL(r.url()).pathname); });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -617,6 +625,7 @@ test('at 390 px a phone has the desktop\'s Settings pages, and adds a provider p
     await both(page, 'phone-settings-' + name.toLowerCase().replace(' ', '-'));
   };
   await fits('General', win.getByRole('checkbox', { name: 'Show Tokens and Cost in Usage' }));
+  await win.locator('[data-slot="settings-sprints"]').getByText('A branch per worker').waitFor();
   const greeting = win.getByRole('checkbox', { name: /welcome message/ });
   await greeting.click();
   await until(async () => (await server.desk('/terminal-greeting')).body.show === false, 'the greeting');
@@ -628,6 +637,11 @@ test('at 390 px a phone has the desktop\'s Settings pages, and adds a provider p
   await fits('Remote Connect', win.locator('[data-slot="settings-devices"]'));
   await fits('Chat Focus', win.locator('[data-slot="settings-starts"]'));
   for (const slot of ['settings-notices', 'settings-chats', 'settings-starts']) { await win.locator(`[data-slot="${slot}"]`).scrollIntoViewIfNeeded(); await both(page, 'phone-' + slot); }
+  const workers = win.getByText(/^Workers of Claude start in Bypass permissions/);
+  await workers.waitFor();
+  await win.getByRole('button', { name: 'Workers of Claude: clear' }).click();
+  await workers.waitFor({ state: 'detached' });
+  assert.equal((await server.desk('/start-defaults')).body.claude.mode, undefined, 'cleared from the phone');
 
   await win.getByRole('button', { name: 'Add a profile' }).click();
   const form = win.locator('[data-slot="profile-form"]');

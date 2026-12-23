@@ -1,11 +1,13 @@
 // Settings > Chat Focus on /next: the old screen's Provider profiles group.
-// The daemon keeps the profiles (GET, POST and DELETE /profiles); the list is the live store's, read again after each
-// change so the New chat menu shows it at once. Loaded with the page, so startup carries none of it.
+// The daemon keeps the profiles (GET, POST and DELETE /profiles); the list is that daemon's own, whichever machine
+// the open chat is on. reload: the live store reads it too after a change, so the New chat menu shows it at once. Loaded with the page, so startup carries none of it.
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Row } from "./settings"
+import { useOwnRunners } from "./own-runners"
+import { liveCall } from "../live-call.mjs"
 import { ownCall, ownChat } from "./phone-chat.mjs"
 
 type Profile = { id: string; name: string; baseUrl: string; models: string[]; secret?: "key" | "command" | "none" }
@@ -14,6 +16,7 @@ const SECRET = { key: "Key saved", command: "Key from a command", none: "No key 
 // ponytail: the old screen's own list and words, copied; the old screen goes when /next replaces it.
 const PROVIDERS: [string, string, boolean][] = [["ollama.com", "https://ollama.com", true], ["openrouter.ai", "https://openrouter.ai", false]]
 const NOT_SAVED = "Not saved. It needs a name, an http or https address with no sign-in or query in it, 1 to 20 model names (letters, digits and . _ : / @ + -), and a key without spaces."
+const NO_ANSWER = "P9 did not answer, so this may or may not be saved. If it is not in the list, press Save again."
 const NEW_URL = "The base URL changed, so the saved key is not sent to the new address. Type the key for it, or the command that prints it."
 const INFO = "Another service that speaks Claude's API, for Claude chats: its models appear in the New chat menu beside Claude's own. A chat on a profile sends everything to that service, runs on the one model it was started on, and stays on this computer."
 const http = (u: string) => /^http:/i.test(u.trim())
@@ -29,7 +32,7 @@ function Field({ label, hint, children }: { label: string; hint: React.ReactNode
   )
 }
 
-function Form({ was, done }: { was: Profile | null; done: (saved: boolean) => void }) {
+function Form({ was, done, again }: { was: Profile | null; done: (saved: boolean) => void; again: () => unknown }) {
   const [name, setName] = React.useState(was?.name ?? "")
   const [url, setUrl] = React.useState(was?.baseUrl ?? "")
   const [models, setModels] = React.useState((was?.models ?? []).join("\n"))
@@ -43,9 +46,12 @@ function Form({ was, done }: { was: Profile | null; done: (saved: boolean) => vo
     // A saved key belongs to the address it was typed for: the daemon drops it when the address changes, so ask here.
     if (was && was.secret !== "none" && !key && !cmd && !same(body.baseUrl, was.baseUrl)) return setNote(NEW_URL)
     setBusy(true)
-    const r = await ownCall("profileSave", body).catch(() => null)
+    setNote("")
+    // An answer lost on the way is asked for again under the same operation ID, so one press never adds two.
+    const r = await liveCall(ownChat(), "profileSave", body).then((x) => x.r, () => null)
     setBusy(false)
-    if (r?.status !== 200) return setNote(NOT_SAVED)
+    if (!r?.status || r.status >= 500 || r.body?.error === "outcome-unknown") { setNote(NO_ANSWER); return void again() }
+    if (r.status !== 200) return setNote(NOT_SAVED)
     done(true)
   }
   const open = (e: React.MouseEvent<HTMLAnchorElement>) => { if (!p9()?.openLink) return; e.preventDefault(); p9().openLink(e.currentTarget.href) } // a phone has no bridge: the link itself
@@ -79,7 +85,9 @@ function Form({ was, done }: { was: Profile | null; done: (saved: boolean) => vo
   )
 }
 
-export default function Profiles({ profiles, reload }: { profiles: Profile[]; reload: () => unknown }) {
+export default function Profiles({ reload }: { reload: () => unknown }) {
+  const { profiles: read, failed, again } = useOwnRunners(), profiles: Profile[] = read ?? []
+  const changed = () => Promise.all([again(), reload()])
   // null: no form; "new"; or the id being edited.
   const [form, setForm] = React.useState<string | null>(null)
   const [note, setNote] = React.useState("")
@@ -90,7 +98,7 @@ export default function Profiles({ profiles, reload }: { profiles: Profile[]; re
     if (r?.status !== 200) return setNote("Not removed. P9 did not answer; try again in a moment.")
     setNote("")
     if (form === id) setForm(null)
-    await reload()
+    await changed()
   }
   return (
     <div data-slot="profiles" className="flex flex-col">
@@ -103,8 +111,8 @@ export default function Profiles({ profiles, reload }: { profiles: Profile[]; re
       ))}
       {note && <p role="alert" className="py-1 text-xs text-destructive">{note}</p>}
       {form
-        ? <Form key={form} was={was} done={async (saved) => { setForm(null); if (saved) await reload() }} />
-        : <Row title={profiles.length ? "" : "None yet."} note="Choose a profile in the chat's Agent picker.">
+        ? <Form key={form} was={was} done={async (saved) => { setForm(null); if (saved) await changed() }} again={again} />
+        : <Row title={profiles.length ? "" : read ? "None yet." : failed ? "P9 did not answer. Open Settings again to try once more." : "Reading from P9…"} note="Choose a profile in the chat's Agent picker.">
             <Button size="sm" onClick={() => { setForm("new"); setNote("") }}>Add a profile</Button>
           </Row>}
     </div>

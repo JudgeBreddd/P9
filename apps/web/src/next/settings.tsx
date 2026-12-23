@@ -401,9 +401,9 @@ export function SettingsWindow({ open, close, follow, runners, at, reloadProfile
             </nav>}
             <section aria-label={page} className="next-scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
               {page === "General" ? <General follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} />
-                : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles profiles={runners().profiles} reload={reloadProfiles} />{skills && <div className="mt-6"><Skills id={null} api={skills} scope="every chat" /></div>}</React.Suspense>
+                : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles reload={reloadProfiles} />{skills && <div className="mt-6"><Skills id={null} api={skills} scope="every chat" /></div>}</React.Suspense>
                 : page === "Dev Focus" ? <FocusBox f="dev" />
-                : page === "Git" ? <React.Suspense fallback={null}><GitPage runners={runners} /></React.Suspense>
+                : page === "Git" ? <React.Suspense fallback={null}><GitPage /></React.Suspense>
                 : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>
                 : <React.Suspense fallback={null}><FocusBox f="bento" /><BentoPage /></React.Suspense>}
             </section>

@@ -391,7 +391,7 @@ enrollment mutation; a missing or different Origin is 403.
   clears it, so an attacker who can also restart the daemon gets a fresh 10 tries (restarting it already
   needs your account).
 - **"The desktop" here means the owner-only Unix socket.** The window's Settings > Remote Connect > Devices, and the
-  phone's Settings > Devices, list the waiting requests (name, code, when each lapses) with Approve and Refuse, and the
+  phone's same page, list the waiting requests (name, code, when each lapses) with Approve and Refuse, and the
   signed-in devices with Remove (revoke). The window reaches `/devices` through main's IPC over that socket. Lock, reset
   and the audit list have no button: they are `pnpm teh devices` on the computer (README).
 - **The 6-digit code** is shown on the phone and by `teh devices` for you to compare by eye;
@@ -921,7 +921,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   unarchived within the hours, and a sprint's chats while it is paused (a worker's ready report with
   no verdict counts as use when it was made). A message or Sprint View note from you to a chat the
   check archived brings it back, with its lead and workers (your own archive stays). Nothing is deleted, and no agent can set it or start the check.
-- **Notices to a parent (O197).** P9's notices (a worker's ready report, approval, question, compacting or turn end, and a sprint's pause or resume) go as a note, which starts no turn, unless Settings > Notices sets that kind to message (by default approvals and questions); a notice set to message may start a turn only in an open parent, never a stopped or archived one. Only the desktop sets it.
+- **Notices to a parent (O197).** P9's notices (a worker's ready report, approval, question, compacting or turn end, and a sprint's pause or resume) go as a note, which starts no turn, unless Settings > Notices sets that kind to message (by default approvals and questions); a notice set to message may start a turn only in an open parent, never a stopped or archived one. The desktop and a signed-in phone set it.
 - **A worker starts on what its parent names.** Settings has no worker rows. `open_chat` may name
   any provider P9 runs (a profile as `profile:<id>`), model and effort; left out, the worker starts on
   Settings > New chats start in for its agent, else its parent's, else the agent's default. A provider
@@ -976,7 +976,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     that carried the note and failed. After a second such failure the note is dropped from the
     waiting list; it stays in the chat's history.
 - **Asks.** `ask_user` keeps an agent's question (at most 10 open per chat, with short limits on each field) in P9's
-  database and returns at once; nothing is stored while Settings > Chats (a phone's Settings > General) > "Agents can ask without stopping" is off
+  database and returns at once; nothing is stored while Settings > Chat Focus > "Agents can ask without stopping" is off
   (the default), and no tool turns it on. `withdraw_ask` and `chose_ask` touch only the caller's own. With `ifNoAnswer` a
   choice, P9 tells the agent to go on with that choice when its time (10 minutes unless it says) is up. That message is P9's,
   says it is not the user's answer or approval, and widens nothing: the chat keeps its mode and its approvals still ask. The

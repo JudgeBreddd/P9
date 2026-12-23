@@ -278,7 +278,7 @@ test('a phone\'s /next hides what only the desktop can do, and its message box k
   await item('Open to questions').waitFor();
 });
 
-test('a phone\'s Settings shows only General, with what a phone can use (Who may start workers, no Pets), and asks the daemon nothing it refuses', { timeout: 120000 }, async (t) => {
+test('a phone\'s Settings has every page but Dev Focus, with what a phone can use (Who may start workers, no Pets), and asks the daemon nothing it refuses', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);

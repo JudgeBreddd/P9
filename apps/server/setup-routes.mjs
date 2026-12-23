@@ -264,8 +264,8 @@ export function setupRoutes(outer) {
     }
     return c.json({ ...outer.chat.setNewChatDefaults(set, body.onlyEmpty === true), rev: outer.chat.startDefaultsRev() });
   });
-  // Settings > Git: who writes commit and PR text (chat.mjs gitWriter). Body { provider, model, effort, style }; provider null
-  // is the chat's own agent.
+  // Settings > Git: who writes commit and PR text (chat.mjs gitWriter). Body { provider, model, effort, style }, any of them: only
+  // what is named changes. provider null is the chat's own agent.
   outer.api.get('/git-writer', (c) => c.json(outer.chat.gitWriter()));
   outer.api.post('/git-writer', async (c) => { const r = outer.chat.setGitWriter(await outer.json(c).catch(() => null)); return c.json(r.body ?? { error: r.error }, r.status); });
   // Settings > Notices (O197): how each kind of P9 notice reaches a parent chat, 'note' or 'message'.

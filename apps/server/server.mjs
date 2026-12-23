@@ -706,7 +706,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const cursor = Number(headCursor.get().n);
     return c.json({ cursor, conversations: chat.list().filter((row) => !chat.laneOf(row.id)), lists: chat.lists(c.req.query('lists') === 'fresh') });
   });
-  // O48p (threat model row O48p): each provider profile's id, name and model names, for New chat in a window whose own P9 is
+  // Each provider profile's id, name and model names, for New chat in a window whose own P9 is
   // older than /profiles below on this listener.
   api.get('/profiles/names', (c) => reply(c, chat.profiles.names()));
   // Provider profiles, on the desktop and a signed-in phone. A key goes in and never comes out: no answer holds one.

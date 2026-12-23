@@ -216,6 +216,16 @@ test('live store: a profile read that ends outcome-unknown at the call\'s deadli
   assert.ok(asked >= 2, 'the list was read again after the read that got no answer');
 });
 
+test('live store: a New chats save in Settings reaches this page\'s own store, never a linked machine\'s', (t) => {
+  const was = globalThis.addEventListener, heard = (peer) => {
+    const names = []; globalThis.addEventListener = (n) => names.push(n);
+    createLiveStore(createSeededFakeStore(), async () => ({ status: 200, body: {} }), 5000, undefined, undefined, undefined, peer).start().stop();
+    return names.includes('p9-new-chat-defaults');
+  };
+  t.after(() => { globalThis.addEventListener = was; });
+  assert.deepEqual([heard(false), heard(true)], [true, false]);
+});
+
 test('every action the live store asks the bridge for is one the desktop lets /next ask', async () => {
   const src = await readFile(new URL('../apps/web/src/next/live-store.mjs', import.meta.url), 'utf8');
   const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
@@ -6096,7 +6106,7 @@ test('/next: Settings → Git sets who writes a commit message and how, through 
           if (!Object.keys(body).length) return { status: 200, body: set };
           window.calls.push(body);
           if (window.refuse) return { status: 400, body: { error: 'request-refused' } };
-          set = body; return { status: 200, body: set };
+          set = { ...set, ...body }; return { status: 200, body: set };
         }
         if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
         return new Promise(() => {});
@@ -6145,15 +6155,15 @@ test('/next: Settings → Git sets who writes a commit message and how, through 
   await choose('Git writer agent', 'The chat\'s own agent'); await settled('Git writer agent', '');
   assert.equal(await g.getByText('Not saved: P9 did not take it. Try again in a moment.').count(), 0);
   assert.deepEqual(await page.evaluate(() => window.calls), [
-    { provider: 'claude', model: null, effort: null, style: '' },
-    { provider: 'claude', model: 'quick', effort: null, style: '' },
-    { provider: 'claude', model: 'quick', effort: 'low', style: '' },
-    { provider: 'profile:cloud', model: 'm1', effort: null, style: '' },
-    { provider: 'codex', model: null, effort: null, style: '' },
-    { provider: 'codex', model: null, effort: null, style: 'Conventional commits' },
-    { provider: 'codex', model: null, effort: null, style: 'Something else' },
-    { provider: null, model: null, effort: null, style: 'Conventional commits' },
-  ]);
+    { provider: 'claude', model: null, effort: null },
+    { provider: 'claude', model: 'quick', effort: null },
+    { provider: 'claude', model: 'quick', effort: 'low' },
+    { provider: 'profile:cloud', model: 'm1', effort: null },
+    { provider: 'codex', model: null, effort: null },
+    { style: 'Conventional commits' },
+    { style: 'Something else' },
+    { provider: null, model: null, effort: null },
+  ], 'each save names only what it changes');
   assert.deepEqual(errors, []);
 });
 
@@ -6740,6 +6750,7 @@ test('/next: Settings → Chat Focus sets each agent\'s New chats start in mode,
   await askDlg.getByRole('button', { name: "Turn on, don't show again", exact: true }).click();
   await settled('Default mode for Twelfth', 'Free');
   assert.deepEqual(await stored(), ['Free', '1']);
+  assert.equal(await w.getByText(/^Workers of Twelfth/).count(), 0, 'the daemon keeps the same mode');
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT settings-starts ' + (await page.screenshot()).toString('base64')); }
   // A refusal keeps what P9 has and says so.
   await page.evaluate(() => { window.refuse = true; });
@@ -6758,7 +6769,7 @@ test('/next: Settings → Chat Focus has Provider profiles: add, edit and remove
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
-    window.saves = []; window.removes = []; window.links = []; window.reads = 0; window.refuse = false;
+    window.saves = []; window.removes = []; window.links = []; window.reads = 0; window.refuse = false; window.lose = false; window.ops = [];
     // The daemon's list, as GET /profiles answers it (no key, only what kind is saved).
     let list = [{ id: '11111111-1111-4111-8111-111111111111', name: 'Cloud', baseUrl: 'https://cloud.example/api', models: ['m1', 'm2'], secret: 'key' }];
     window.p9 = {
@@ -6773,11 +6784,16 @@ test('/next: Settings → Chat Focus has Provider profiles: add, edit and remove
         if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', first: 'Ask', modes: [{ name: 'Ask', tier: 1 }] }] } };
         if (action === 'profiles') { window.reads++; return { status: 200, body: { profiles: list } }; }
         if (action === 'profileSave') {
-          window.saves.push(body);
+          const { op, ...sent } = body;
+          // The daemon answers an operation ID it has done again, and adds nothing twice.
+          window.ops.push(op); if (window.done?.has(op)) return { status: 200, body: { ok: true } };
+          window.saves.push(sent);
           if (window.refuse) return { status: 400, body: { error: 'bad-profile' } };
-          const { key, command, ...p } = body, was = list.find(x => x.id === p.id);
+          (window.done ??= new Set()).add(op);
+          const { key, command, ...p } = sent, was = list.find(x => x.id === p.id);
           const secret = key ? 'key' : command ? 'command' : was?.secret ?? 'none';
           list = was ? list.map(x => x.id === p.id ? { ...x, ...p, secret } : x) : [...list, { ...p, id: '22222222-2222-4222-8222-222222222222', secret }];
+          if (window.lose) { window.lose = false; return { status: 503, body: { error: 'daemon-unavailable', unsure: true } }; }
           return { status: 200, body: { ok: true } };
         }
         if (action === 'profileRemove') { window.removes.push(body); list = list.filter(x => x.id !== body.id); return { status: 200, body: { ok: true } }; }
@@ -6812,11 +6828,14 @@ test('/next: Settings → Chat Focus has Provider profiles: add, edit and remove
   await page.evaluate(() => { window.refuse = true; });
   await form.getByRole('button', { name: 'Save' }).click();
   await form.getByText(/^Not saved\. It needs a name/).waitFor();
-  await page.evaluate(() => { window.refuse = false; });
+  // Saved, but the answer is lost on the way: asked for again under the same ID, so it is added once.
+  await page.evaluate(() => { window.refuse = false; window.lose = true; window.ops = []; });
   await form.getByRole('button', { name: 'Save' }).click();
   await form.waitFor({ state: 'detached' });
+  const ops = await page.evaluate(() => window.ops);
+  assert.ok(ops.length === 2 && ops[0] && ops[0] === ops[1], 'one operation ID, asked twice: ' + ops);
   assert.deepEqual(await page.evaluate(() => window.saves.at(-1)), { name: 'Home box', baseUrl: 'http://10.0.0.5:11434', models: ['llama3', 'qwen2'], command: 'pass show home' });
-  // The live store read its profiles again, and the list is that read.
+  // The list and the live store both read the profiles again.
   await g.getByText('http://10.0.0.5:11434 (not encrypted) · llama3, qwen2 · Key from a command').waitFor();
   assert.ok(await page.evaluate(() => window.reads) > reads, 'the profiles were read again after the save');
   if (!process.env.GITHUB_ACTIONS) { await g.scrollIntoViewIfNeeded(); await page.waitForTimeout(500); console.log('P9_SHOT profiles ' + (await page.screenshot()).toString('base64')); }
