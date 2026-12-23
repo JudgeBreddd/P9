@@ -193,7 +193,13 @@ const colouredCode = t => {
   if (!pieces) return false;
   return `<pre><code class="language-${esc(lang)}">${pieces.map(([text, c]) => c ? `<span class="${c}">${esc(text)}</span>` : esc(text)).join('')}\n</code></pre>\n`;
 };
-const mdText = { html: t => esc(t.text), image: t => esc(t.text), code: colouredCode };
+// A table's number columns align right (next.css, kit.mjs VISUAL): a column past the first whose every filled cell reads
+// as a number (a sign, a currency mark, digits, a unit) gets marked's own align (on each cell, as marked 18 reads it);
+// false draws the table as marked does.
+const NUM = /^[-+−]?[$€£]?\d[\d,]*(\.\d+)?\s?(%|[kKMGT]i?B|[kKMB]|ms|s|h|x)?$/;
+const mdText = { html: t => esc(t.text), image: t => esc(t.text), code: colouredCode,
+  table(t) { t.header.forEach((h, i) => { const c = t.rows.map(r => r[i]); // marked pads every row to the header's width
+    if (i && !h.align && c.some(x => x.text) && c.every(x => !x.text || NUM.test(x.text))) for (const x of [h, ...c]) x.align = 'right'; }); return false; } };
 // F10 b: a path in a reply becomes a link (chat-paths.mjs), loaded with the first reply drawn so the startup JS carries
 // none of it; that reply draws again when it arrives (codeColoursVersion). The desktop or the phone sets
 // ask(chat, list): the daemon's found list (or null), usable(entry): what this screen opens, redraw(chat); the desktop

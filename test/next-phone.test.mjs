@@ -2773,3 +2773,35 @@ test('the phone\'s /next reads its app files once; a next open, a reload or a ne
   await page.waitForFunction(() => performance.getEntriesByType('navigation')[0]?.type === 'reload' && document.readyState === 'complete', null, { timeout: 20000 });
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 10000 });
 });
+
+// A visual reply on the phone: inline at the reply's full width in the daemon's /frame/ page, P9's theme in it, a table's
+// number columns right; full screen on tap, back with the close button. Light and dark are shot.
+test('a phone draws a visual reply inline, full width, and opens it full screen', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const chat = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const F = '```';
+  const text = `Here:\n\n| Step | Time |\n|---|---|\n| Build | 8.1 s |\n| Test | 820 ms |\n\n${F}html artifact Week\n<table><tr><th>Day</th><th>Runs</th></tr><tr><td>Mon</td><td data-num>12</td></tr></table><p>Read <a id="a" href="#">more</a></p>\n${F}\n`;
+  assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text })).status, 202);
+  const { page, errors } = await phonePage(t, server, 'visual');
+  const visual = page.locator('[data-slot="visual"]');
+  await visual.frameLocator('iframe').locator('#a').waitFor({ timeout: 30000 });
+  assert.equal(await visual.locator('iframe').getAttribute('sandbox'), 'allow-scripts');
+  const md = await page.locator('[data-md]').filter({ hasText: 'Build' }).boundingBox(), vb = await visual.locator('iframe').boundingBox();
+  assert.ok(vb.width >= md.width - 2, `full width: ${vb.width} of ${md.width}`);
+  assert.equal(await page.locator('[data-md] td', { hasText: '8.1 s' }).evaluate((c) => getComputedStyle(c).textAlign), 'right');
+  assert.equal(await visual.frameLocator('iframe').locator('[data-num]').evaluate((c) => getComputedStyle(c).textAlign), 'right');
+  for (const dark of [true, false]) {
+    await visual.scrollIntoViewIfNeeded();
+    await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+    await page.waitForTimeout(500); // the theme's colour fade, and the frame's first paint once in view
+    assert.equal(await visual.frameLocator('iframe').locator('#a').evaluate((a) => getComputedStyle(a).color), dark ? 'rgb(140, 166, 236)' : 'rgb(58, 95, 200)', 'a link is P9\'s blue');
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT phone-visual-${dark ? 'dark' : 'light'} ` + (await page.screenshot()).toString('base64'));
+  }
+  await visual.getByRole('button', { name: 'Full screen: Week' }).tap().catch(() => visual.getByRole('button', { name: 'Full screen: Week' }).click());
+  const view = page.locator('[data-slot="artifact-view"][data-full]');
+  await view.waitFor({ timeout: 10000 });
+  await page.frameLocator('[data-slot="artifact-view"] iframe').locator('#a').waitFor({ timeout: 15000 });
+  await page.keyboard.press('Escape');
+  await view.waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+});

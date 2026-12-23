@@ -75,17 +75,17 @@ async function open(t, turns = [], before) {
 test('/next desktop: the six artifact types render in the sandboxed frame', { timeout: 120000 }, async (t) => {
   const { page, shot, send, view } = await open(t);
   const types = [
-    ['markdown', `${F}markdown artifact Notes\n## Heading\n\nSome **bold** text and a [link](https://example.com).\n\n<b>raw html stays text</b>\n${F}`,
+    ['markdown', `${F}markdown artifact panel Notes\n## Heading\n\nSome **bold** text and a [link](https://example.com).\n\n<b>raw html stays text</b>\n${F}`,
       async (f) => { assert.equal(await f.locator('h2').textContent({ timeout: 10000 }), 'Heading'); assert.equal(await f.locator('b').count(), 0, 'raw HTML in Markdown is text'); }],
-    ['code', `${F}python artifact Script\ndef hello():\n    return "<script>"\n${F}`,
+    ['code', `${F}python artifact panel Script\ndef hello():\n    return "<script>"\n${F}`,
       async (f) => assert.match(await f.locator('pre code').textContent({ timeout: 10000 }), /return "<script>"/)],
-    ['html', `${F}html artifact Page\n<!doctype html><h1 id="t">Hello</h1><script>document.getElementById('t').textContent += ' from a script'</script>\n${F}`,
+    ['html', `${F}html artifact panel Page\n<!doctype html><h1 id="t">Hello</h1><script>document.getElementById('t').textContent += ' from a script'</script>\n${F}`,
       async (f) => { await f.getByText('Hello from a script').waitFor({ timeout: 10000 }); }],
-    ['svg', `${F}svg artifact Circle\n<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><circle id="c" cx="60" cy="60" r="50" fill="tomato"/></svg>\n${F}`,
+    ['svg', `${F}svg artifact panel Circle\n<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><circle id="c" cx="60" cy="60" r="50" fill="tomato"/></svg>\n${F}`,
       async (f) => assert.equal(await f.locator('#c').getAttribute('r', { timeout: 10000 }), '50')],
-    ['mermaid', `${F}mermaid artifact Flow\nflowchart LR\n  A[Ask] --> B[Build] --> C[Ship]\n${F}`,
+    ['mermaid', `${F}mermaid artifact panel Flow\nflowchart LR\n  A[Ask] --> B[Build] --> C[Ship]\n${F}`,
       async (f) => { await f.locator('pre.mermaid svg').waitFor({ timeout: 15000 }); assert.match(await f.locator('pre.mermaid svg').textContent(), /Build/); }],
-    ['react', `${F}jsx artifact Counter\nimport { useState } from 'react';\nexport default function App() {\n  const [n, setN] = useState(0);\n  return <button id="b" onClick={() => setN(n + 1)}>Clicked {n}</button>;\n}\n${F}`,
+    ['react', `${F}jsx artifact panel Counter\nimport { useState } from 'react';\nexport default function App() {\n  const [n, setN] = useState(0);\n  return <button id="b" onClick={() => setN(n + 1)}>Clicked {n}</button>;\n}\n${F}`,
       async (f) => { await f.locator('#b').waitFor({ timeout: 15000 }); await f.locator('#b').click(); assert.equal(await f.locator('#b').textContent(), 'Clicked 1'); }],
   ];
   for (const [kind, text, check] of types) {
@@ -120,7 +120,7 @@ const img = new Image(); img.onload = () => put('img', 'ok:loaded'); img.onerror
 setTimeout(() => { try { document.getElementById('f').submit(); put('form', 'submitted'); } catch (e) { put('form', 'blocked:' + e.name); } }, 300);
 setTimeout(() => put('done', true), 1500);
 </script>`;
-  const f = await send(`probe:\n${F}html artifact Probe\n${probe}\n${F}`);
+  const f = await send(`probe:\n${F}html artifact panel Probe\n${probe}\n${F}`);
   let r = null;
   for (const end = Date.now() + 15000; Date.now() < end && !r?.out?.done; await sleep(200)) r = JSON.parse(await f.locator('#out').textContent({ timeout: 1000 }).catch(() => '{}') || '{}');
   assert.ok(r?.out?.done, 'the probe finished and its frame is still the probe (the form post did not navigate it): ' + JSON.stringify(r));
@@ -187,7 +187,7 @@ test('/next desktop: the Changes tab counts, labels and shows each changed file 
 
 // A chat's artifact stays listed after the chat compacts and works on past what a reload loads, and it still opens.
 test('/next desktop: an artifact is still listed after its chat compacts and the window reloads', { timeout: 150000 }, async (t) => {
-  const { page, shot, list, turn, view } = await open(t, [[`Here:\n${F}markdown artifact Release notes\n# Shipped\n\nThe list works.\n${F}`, 'echo:Here']]);
+  const { page, shot, list, turn, view } = await open(t, [[`Here:\n${F}markdown artifact panel Release notes\n# Shipped\n\nThe list works.\n${F}`, 'echo:Here']]);
   await page.getByRole('button', { name: 'Artifacts (1)' }).waitFor({ timeout: 15000 });
   await turn('compact', 'after compact');
   await turn('many steps', 'All steps done.');
@@ -208,7 +208,7 @@ test('/next desktop: an artifact is still listed after its chat compacts and the
 // as another type is another version.
 test('/next desktop: the list shows one row per title with its versions; a re-sent one is the newest', { timeout: 150000 }, async (t) => {
   const { page, shot, send, list, view, turn } = await open(t);
-  const md = (title, body) => `${F}markdown artifact ${title}\n${body}\n${F}`;
+  const md = (title, body) => `${F}markdown artifact panel ${title}\n${body}\n${F}`;
   // The same artifact sent again opens nothing by itself (each opens once), so it goes from the daemon; r1, r2 tell the replies apart.
   const again = async (n, text) => { if (await view.count()) { await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' }); } await turn(n + '\n' + text, `echo:${n}\n`); await page.getByText(`echo:${n}`).waitFor(); }; // on screen: the list has re-sorted
   await send(md('P9 checklist', '# One')); await again('r1', md('P9 checklist', '# One')); await send(md('P9 checklist', '# Two')); await send(md('Other notes', '# Other'));
@@ -231,7 +231,7 @@ test('/next desktop: the list shows one row per title with its versions; a re-se
   assert.deepEqual(await pick('P9 checklist'), ['P9 checklist · 2 versions Markdown'], 'a re-sent older version: still one row');
   assert.equal(await view.getByRole('heading').innerText(), 'P9 checklist · version 2 of 2');
   await frame.getByRole('heading', { name: 'One' }).waitFor({ timeout: 15000 });
-  await send(`${F}html artifact Same text\n<b>same</b>\n${F}`); await send(md('Same text', '<b>same</b>'));
+  await send(`${F}html artifact panel Same text\n<b>same</b>\n${F}`); await send(md('Same text', '<b>same</b>'));
   await pick('Same text');
   assert.equal(await view.getByRole('heading').innerText(), 'Same text · version 2 of 2', 'the same text as another type is another version');
   await view.getByRole('button', { name: 'Older version' }).click();
@@ -247,7 +247,7 @@ test('/next desktop: an open artifact stays through replies; the user\'s Pin hol
     await call(instance, `/chat/${other}/prompt`, 'POST', { text: 'title Other' }); // no reply; the card shows the title
     return other;
   });
-  await send(`${F}html artifact Box stays\n<h1>Panel</h1>\n${F}`);
+  await send(`${F}html artifact panel Box stays\n<h1>Panel</h1>\n${F}`);
   await turn('more words', 'echo:more words');
   await turn('other chat words', 'echo:other chat words', other);
   await sleep(1500);
@@ -255,7 +255,7 @@ test('/next desktop: an open artifact stays through replies; the user\'s Pin hol
   // A comment being typed holds the open version: a new one of the same title waits, and the typed text stays.
   const comment = view.getByRole('textbox', { name: 'Comment' });
   await comment.fill('Half typed');
-  const typed = `Typed:\n${F}html artifact Box stays\n<h1>Panel, newer</h1>\n${F}`;
+  const typed = `Typed:\n${F}html artifact panel Box stays\n<h1>Panel, newer</h1>\n${F}`;
   await turn(typed, 'echo:' + typed);
   await sleep(1500);
   assert.equal(await comment.inputValue(), 'Half typed', 'the typed comment is kept');
@@ -267,7 +267,7 @@ test('/next desktop: an open artifact stays through replies; the user\'s Pin hol
   await view.waitFor({ state: 'detached', timeout: 5000 }); // pinned: no dialog over the chat
   await turn('a turn without an artifact', 'echo:a turn');
   assert.equal(await pinned.isVisible(), true, 'still pinned after a turn ends');
-  const again = `Again:\n${F}html artifact Box stays\n<h1>Panel, again</h1>\n${F}`;
+  const again = `Again:\n${F}html artifact panel Box stays\n<h1>Panel, again</h1>\n${F}`;
   await turn(again, 'echo:' + again);
   await page.frameLocator('[data-slot="artifact-pinned"] iframe').getByRole('heading', { name: 'Panel, again' }).waitFor({ timeout: 15000 });
   assert.equal(await view.count(), 0, 'the agent sending it again unpinned: the user\'s Pin wins');
@@ -400,4 +400,109 @@ test('/next desktop: the plan bar opens the Plan; its comments are text, kept on
   let got;
   for (const end = Date.now() + 20000; !(got = (await replies()).find((r) => r.startsWith('echo:Comments on'))); await sleep(200)) assert.ok(Date.now() < end, 'the comments were sent');
   assert.match(got, /^echo:Comments on "Plan":\n\n> Pin the plan above the composer[^\n]*\n\nDo <b>this<\/b> first\.$/, got);
+});
+
+// A block with no mode word is a visual reply: drawn in the reply at the chat's width, in the same sandboxed frame, with P9's
+// type and colours put in. A tall one stops at the cap until Show all; full screen opens the artifact view and Esc comes back.
+// A Markdown table's number columns align right, in the reply and in a visual. Light, dark and a narrow window are shot.
+test('/next desktop: a visual reply draws inline with Show all and full screen; tables align their numbers', { timeout: 150000 }, async (t) => {
+  const table = '| Step | Time | Share |\n|---|---|---|\n| Install | 1,240 ms | 12% |\n| Build | 8.1 s | 80% |\n| Test | 820 ms | 8% |';
+  const tall = `<h2>Build log</h2><div style="height:900px;border-left:2px solid var(--p9-line)"></div><p id="end">end of the log</p>`;
+  const chart = `<table><tr><th>Day</th><th>Runs</th><th>Failed</th></tr><tr><td>Mon</td><td data-num>12</td><td data-num>1</td></tr><tr><td>Tue</td><td data-num>9</td><td data-num>0</td></tr></table><p>Read <a id="a" href="#">more</a></p>`;
+  const reply = `Here:\n\n${table}\n\n${F}html artifact Week\n${chart}\n${F}\n\n${F}html artifact Tall log\n${tall}\n${F}\n\n${F}html artifact Broken\n<script>throw new Error('boom')</script>\n${F}\n`;
+  const { page, shot, view } = await open(t, [[reply, 'echo:Here']]);
+  const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+  const visuals = page.locator('[data-slot="visual"]');
+  const week = visuals.filter({ hasText: 'Week' }), log = visuals.filter({ hasText: 'Tall log' });
+  await week.frameLocator('iframe').locator('#a').waitFor({ timeout: 20000 });
+  await log.frameLocator('iframe').locator('#end').waitFor({ state: 'attached', timeout: 20000 });
+  assert.equal(await visuals.count(), 3, 'each block is drawn in the reply');
+  assert.equal(await view.count(), 0, 'nothing opens over the chat');
+  for (const f of await visuals.locator('iframe').all()) assert.equal(await f.getAttribute('sandbox'), 'allow-scripts');
+  // Full width of the reply, and the height follows the content: a short one is short, a tall one stops at the cap.
+  const md = await page.locator('[data-md]').filter({ hasText: 'Install' }).boundingBox();
+  const wb = await week.locator('iframe').boundingBox(), lb = () => log.locator('iframe').boundingBox();
+  assert.ok(wb.width >= md.width - 2, `full width: ${wb.width} of ${md.width}`);
+  assert.ok(wb.height < 300, `a short visual is short: ${wb.height}`);
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-slot="visual"]')].some((v) => v.textContent.includes('Show all')), null, { timeout: 10000 });
+  assert.ok((await lb()).height <= 642, `capped: ${(await lb()).height}`);
+  await shot('next-visual-inline-dark');
+  await log.getByRole('button', { name: 'Show all' }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-slot="visual"] iframe')].some((f) => f.getBoundingClientRect().height > 900), null, { timeout: 5000 });
+  await log.getByRole('button', { name: 'Show less' }).click();
+  // The theme is P9's: the kit's type, the blue for links, and numbers right in a visual's table.
+  const inFrame = await week.frameLocator('iframe').locator('body').evaluate((b) => ({ font: getComputedStyle(b).fontFamily,
+    link: getComputedStyle(b.querySelector('#a')).color, num: getComputedStyle(b.querySelector('[data-num]')).textAlign }));
+  assert.match(inFrame.font, /Inter/, 'the frame has P9\'s type');
+  assert.equal(inFrame.num, 'right');
+  const ring = 'rgb(140, 166, 236)'; // P9's starlight blue: the dark theme's --ring
+  assert.equal(inFrame.link, ring, 'a link in a visual is P9\'s blue');
+  // A Markdown table in the reply: the Time and Share columns are numbers, the Step column is not.
+  const cells = await page.locator('[data-md] table').first().evaluate((tb) => [...tb.querySelectorAll('th, td')].map((c) => [c.textContent.trim(), c.getAttribute('align') === 'right', getComputedStyle(c).textAlign]));
+  assert.deepEqual(cells.filter((c) => c[1]).map((c) => c[0]), ['Time', 'Share', '1,240 ms', '12%', '8.1 s', '80%', '820 ms', '8%']);
+  assert.ok(cells.every((c) => (c[2] === 'right') === c[1]), JSON.stringify(cells));
+  // A visual that fails says so in red under its frame.
+  await visuals.filter({ hasText: 'Broken' }).getByRole('alert').filter({ hasText: 'boom' }).waitFor({ timeout: 10000 });
+  // Full screen opens the artifact view over the window; Esc comes back to the reply.
+  await log.getByRole('button', { name: 'Full screen: Tall log' }).click();
+  await page.locator('[data-slot="artifact-view"][data-full]').waitFor({ timeout: 10000 });
+  await page.frameLocator('[data-slot="artifact-view"] iframe').locator('#end').waitFor({ timeout: 15000 });
+  await page.keyboard.press('Escape');
+  await view.waitFor({ state: 'detached' });
+  assert.equal(await visuals.count(), 3, 'still in the reply');
+  // Light: the page's theme switch re-themes the drawn frames in place.
+  await page.evaluate(() => document.documentElement.classList.remove('dark'));
+  await page.waitForTimeout(500); // the theme's colour fade
+  await page.locator('[data-md]').filter({ hasText: 'Install' }).scrollIntoViewIfNeeded();
+  await shot('next-visual-inline-light');
+  assert.equal(await week.frameLocator('iframe').locator('#a').evaluate((a) => getComputedStyle(a).color), 'rgb(58, 95, 200)', 'the frame took the light theme in place: links blue, not the light theme\'s grey --ring');
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  await page.waitForTimeout(500);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await week.scrollIntoViewIfNeeded();
+  await shot('next-visual-inline-narrow');
+  assert.deepEqual(errors.filter((e) => e !== 'boom'), [], 'only the Broken visual\'s own error, which its frame reports');
+});
+
+test('/next desktop: a visual that streams in draws once its block closes, in one frame; a page that fills the window does not grow', { timeout: 150000 }, async (t) => {
+  const { page, turn } = await open(t);
+  const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+  // Every frame and every error line added to the chat from here on.
+  await page.evaluate(() => { window.made = 0; window.alerts = 0; new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) {
+    if (n.matches('[data-slot="visual"] iframe') || n.querySelector('[data-slot="visual"] iframe')) window.made++;
+    if (n.matches('[data-slot="visual"] [role="alert"]') || n.querySelector('[data-slot="visual"] [role="alert"]')) window.alerts++;
+  } }).observe(document.body, { childList: true, subtree: true }); });
+  // Mermaid, 12 characters at a time: a half-written graph is not drawn (it would fail), and the text after it re-draws nothing.
+  const flow = `${F}mermaid artifact Flow\ngraph TD\n  Start --> Build\n  Build --> Test\n  Test --> Ship\n${F}`;
+  await turn(`slow 12\nHere:\n\n${flow}\n\nThat is the whole pipeline, from the first commit to the release.`, 'Here');
+  const visual = page.locator('[data-slot="visual"]').filter({ hasText: 'Flow' });
+  await page.locator('[data-reply]').filter({ hasText: 'to the release.' }).waitFor({ timeout: 20000 });
+  await visual.frameLocator('iframe').locator('svg').first().waitFor({ timeout: 20000 });
+  await page.waitForTimeout(500);
+  assert.deepEqual(await page.evaluate(() => ({ made: window.made, alerts: window.alerts })), { made: 1, alerts: 0 }, 'one frame, drawn once, and no error on the way');
+  // A page whose body is the window's height: its frame reports its own height plus the margins, so following it would
+  // grow without end. It settles short, with no Show all.
+  await turn(`Here:\n\n${F}html artifact Window page\n<style>body{min-height:100vh}</style><p id="x">One line</p>\n${F}\n`, 'echo:Here');
+  const full = page.locator('[data-slot="visual"]').filter({ hasText: 'Window page' });
+  await full.frameLocator('iframe').locator('#x').waitFor({ timeout: 20000 });
+  await page.waitForTimeout(1000);
+  const h1 = (await full.locator('iframe').boundingBox()).height;
+  await page.waitForTimeout(1500);
+  const h2 = (await full.locator('iframe').boundingBox()).height;
+  assert.equal(h2, h1, `it settled: ${h1} then ${h2}`);
+  assert.ok(h1 < 640, `short: ${h1}`);
+  assert.equal(await full.getByRole('button', { name: 'Show all' }).count(), 0);
+  // A page that really grows in equal steps (a row per click) keeps growing: only an overshoot that answers the frame's own
+  // resize at once is the window-tall loop.
+  const rows = `<button id="add">Add</button><div id="list"></div><script>document.getElementById('add').onclick = () => document.getElementById('list').insertAdjacentHTML('beforeend', '<div style="height:30px">row</div>')</script>`;
+  await turn(`Here:\n\n${F}html artifact Rows\n${rows}\n${F}\n`, 'echo:Here');
+  const list = page.locator('[data-slot="visual"]').filter({ hasText: 'Rows' });
+  await list.frameLocator('iframe').locator('#add').waitFor({ timeout: 20000 });
+  await list.frameLocator('iframe').locator('#add').click(); // past the box's 64 px floor first
+  await page.waitForTimeout(1000);
+  const r0 = (await list.locator('iframe').boundingBox()).height;
+  for (let n = 0; n < 3; n++) { await list.frameLocator('iframe').locator('#add').click(); await page.waitForTimeout(700); }
+  const r3 = (await list.locator('iframe').boundingBox()).height;
+  assert.ok(Math.abs(r3 - r0 - 90) <= 4, `three 30 px rows: ${r0} then ${r3}`);
+  assert.deepEqual(errors, []);
 });

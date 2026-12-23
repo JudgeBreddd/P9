@@ -301,6 +301,18 @@ body {
 [data-md] [data-path-link] { color: var(--ring); text-decoration: underline; text-underline-offset: .15em; cursor: pointer; }
 [data-md] [data-path-link]:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; border-radius: 4px; }
 [data-md] .link-host { color: var(--muted-foreground); font-size: .85em; }
+/* A table in a reply, as a visual's (k9/kit.mjs VISUAL): a line between rows instead of a grid, a quiet header, numbers in
+   their own digits and right-aligned in the columns helpers.mjs marks (align). Overrides typeset.css's grid, which is pinned. */
+[data-md] table { font-variant-numeric: tabular-nums; max-width: 100%; }
+[data-md] :is(th, td) { border: 0; padding: .4em .9em; vertical-align: top; }
+[data-md] :is(th, td):first-child { padding-left: 0; }
+[data-md] td { border-top: 1px solid var(--border); }
+[data-md] tr:first-child > td { border-top: 0; }
+[data-md] th { background: none; font-weight: 550; font-size: .92em; color: var(--muted-foreground); border-bottom: 1px solid var(--border); white-space: nowrap; }
+[data-md] [align="right"] { text-align: right; white-space: nowrap; }
+/* A visual reply's frame (next/visual.tsx): see-through, so the reply's own background shows; the frame follows the theme. */
+.visual-frame { border: 0; background: transparent; color-scheme: light; }
+:root.dark .visual-frame { color-scheme: dark; }
 /* The saved drafts menu (drafts.mjs), as the old screen draws it. */
 .drafts-menu{position:fixed;z-index:60;display:grid;gap:2px;width:min(360px,calc(100vw - 16px));max-height:min(320px,60vh);overflow:auto;padding:4px;border:1px solid var(--border);border-radius:9px;background:var(--popover);color:var(--foreground);box-shadow:0 12px 32px rgb(0 0 0/.45)}.drafts-menu .draft{display:flex;align-items:center;gap:2px}.drafts-menu button{border:0;border-radius:6px;background:none;color:inherit;font:inherit;font-size:13px;cursor:pointer}.drafts-menu .draft-take{flex:1;min-width:0;display:flex;gap:8px;align-items:center;padding:6px 8px;text-align:left}.drafts-menu .draft-age{flex:none;margin-left:auto;color:var(--muted-foreground);font-size:11px}.drafts-menu .draft-del{width:24px;height:24px;color:var(--muted-foreground)}.drafts-menu button:hover,.drafts-menu button:focus-visible{background:var(--accent);color:var(--foreground)}
 /* Continue on phone (phone-link.mjs's body), as the old screen draws it. */

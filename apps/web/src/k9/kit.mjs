@@ -9,6 +9,9 @@ const TOKENS = [
   ['muted', '--muted-foreground', 'GrayText'], ['line', '--border', 'color-mix(in oklab, CanvasText 15%, transparent)'],
   ['accent', '--primary', 'LinkText'], ['good', ['--ok', '--success'], 'oklch(0.75 0.14 165)'], ['warn', ['--warn', '--warning'], 'oklch(0.8 0.15 80)'],
   ['bad', '--destructive', 'red'], ['radius', '--radius', '0.5rem'],
+  // A visual reply's own (VISUAL): P9's blue for what matters, the theme's --ring (most themes' --primary and so --brand
+  // are the ink or another colour), or P9's starlight blue where --ring is a grey (BLUE, light and dark), and its type.
+  ['blue', '--ring', ''], ['font', '--font-sans', 'system-ui, sans-serif'], ['mono', '--font-mono', 'ui-monospace, monospace'],
 ];
 
 // Every rule is :where(), so it weighs nothing: a card's own CSS always wins over the kit.
@@ -24,11 +27,24 @@ const PARTS = ':where(.is-good){--p9-tone:var(--p9-good)}:where(.is-warn){--p9-t
   + ':where(.p9-badge){display:inline-block;padding:.1em .55em;border-radius:999px;font-size:.8em;'
   + 'color:var(--p9-tone,var(--p9-muted));border:1px solid color-mix(in oklab,var(--p9-tone,var(--p9-muted)) 45%,transparent)}';
 
+// A visual reply (artifact.mjs mountVisual) gets the kit and this after it: P9's type and text colour on the page, and its
+// table (header, a line between rows, numbers right-aligned in their own digits, wide ones scroll sideways). :where() too,
+// so a visual's own CSS wins. A td or th with data-num or align=right (helpers.mjs sets it on a Markdown table's number columns) aligns right.
+export const VISUAL = '<style>:where(body){font-family:var(--p9-font);color:var(--p9-text);font-size:14px;line-height:1.55}'
+  + ':where(code,pre,kbd){font-family:var(--p9-mono)}:where(a){color:var(--p9-blue)}'
+  + ':where(table){border-collapse:collapse;display:block;max-width:100%;overflow-x:auto;font-variant-numeric:tabular-nums}'
+  + ':where(th,td){padding:.45em .9em;text-align:left;vertical-align:top}:where(th,[data-num]){white-space:nowrap}:where(td){border-top:1px solid var(--p9-line)}'
+  + ':where(th){font-weight:550;font-size:.92em;color:var(--p9-muted);border-bottom:1px solid var(--p9-line)}:where(tr:first-child>td){border-top:0}'
+  + ':where(th,td):first-child{padding-left:0}:where([data-num],[align=right]){text-align:right}</style>';
+
+const BLUE = ['#3a5fc8', '#8ca6ec']; // light (6:1 on white), dark (next.css --accent-starlight)
+
 // -> the kit's CSS for a frame: the page's light or dark scheme (over a card's own, so system colours match P9) and its
 // theme colours. read(name): the page's value of a theme variable ('' when it has none).
 export function kitCss(dark, read = (v) => getComputedStyle(document.documentElement).getPropertyValue(v)) {
   const vars = TOKENS.map(([name, from, none]) => {
-    const v = [from].flat().map((f) => String(read(f) ?? '').trim()).find(Boolean) ?? '';
+    let v = [from].flat().map((f) => String(read(f) ?? '').trim()).find(Boolean) ?? '';
+    if (name === 'blue' && (!v || /^oklch\(\S+ 0[ )]/.test(v))) v = BLUE[+dark]; // ponytail: a grey written as oklch(L 0 …) only, the form P9's own themes use
     return `--p9-${name}:${v && !/[<>{};\\]|\/\*/.test(v) ? v : none}`; // a value that could end the rule or open a comment is not copied
   });
   return `:where(:root){color-scheme:${dark ? 'dark' : 'light'} !important;${vars.join(';')}}${PARTS}`;
