@@ -10,7 +10,7 @@ import { pingAddress } from '../apps/desktop/ping.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const version = '26.14.0';
 // B9: one installer per architecture, each built on a runner of that architecture (windows-installer.yaml), so pnpm has
-// installed that architecture's codex, claude and build binaries. ponytail: cross-building needs pnpm supportedArchitectures.
+// installed that architecture's build binaries. ponytail: cross-building needs pnpm supportedArchitectures.
 const arch = process.env.P9_ARCH || process.arch;
 const archiveHash = {
   x64: '3a86e25cddbf8d669289f91130c59ba6b0d4a0f4726a5a1d85f26ea50806920c',

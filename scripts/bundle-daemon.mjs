@@ -1,7 +1,7 @@
 // B10: the daemon ships as two bundles plus the adapters' packages (no agent program: P9 runs the user's own), not a hoisted install of the whole workspace
 // (0.1.3 unpacked 26,028 files under daemon/node_modules, every web dependency included). Each bundle sits at its old
 // path, so every lookup relative to import.meta.url still resolves: windows-host.ps1 and adapterEntry from
-// apps/server, and claude-agent-acp's import.meta.resolve('@anthropic-ai/claude-agent-sdk') that finds claude.exe.
+// apps/server, and claude-agent-acp's import.meta.resolve('@anthropic-ai/claude-agent-sdk').
 import { access, cp, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { rolldown } from 'rolldown';
@@ -26,7 +26,7 @@ async function bundle(input, file) {
 }
 
 // U8: what the slim Temporary P9 needs beside the bundles (remote-install.mjs SLIM): its install and start scripts, tmux's
-// and the editor server's installers, Each imports only Node's standard library and these.
+// and the editor server's installers. Each imports only Node's standard library and these.
 const SLIM_FILES = ['scripts/install.sh', 'scripts/background.sh', 'scripts/deps.mjs', 'scripts/install-editor.mjs',
   'apps/desktop/tools.sh', 'apps/desktop/editor-host.mjs', 'apps/server/process-tree.mjs', 'package.json', 'LICENSE'];
 
