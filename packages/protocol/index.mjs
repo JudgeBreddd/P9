@@ -18,6 +18,8 @@ export function parseSave(input) {
   }
   return input;
 }
+// Which program Files' Run starts a file with, or null for one it does not run: the editor's button and the daemon's line.
+export const runsWith = (name) => /\.py$/i.test(name) ? 'python' : /\.[cm]?[jt]s$/i.test(name) ? 'node' : null;
 // Threat model row 4: what turning File protection off risks, in the desktop's native warning (main.mjs) and the phone's confirm.
 export const FILE_PROTECTION_RISK = 'File protection stops P9\'s editor, here and on your paired phone, from opening or changing your secrets '
   + '(.env files and the secrets and _private folders), your git history (.git), P9\'s own recovery files (.p9-*) and the script list behind Mission buttons. Mission still shows the folders your Mission space names, notes folders outside the workspace (such as a notes vault) too, _private ones included.\n\n'

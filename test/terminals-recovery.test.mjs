@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -230,4 +230,25 @@ test('Stop All stops only scopes the running server started, not a stale one wit
   assert.match(stop, /\blive\.scope\b/);
   assert.doesNotMatch(stop, /\bstale\.scope\b/, 'Stop All stopped a scope older than the server: another server that had the same PID left it');
   assert.doesNotMatch(stop, /\bother\.scope\b/);
+});
+
+test('a terminal whose line could not be typed is ended, not left open with nothing to say what it is', { skip: process.platform !== 'linux' }, async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-faketmux-')), calls = path.join(dir, 'calls');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, 'tmux'), `#!/bin/sh\necho "$@" >> ${calls}\ncase "$*" in *send-keys*) exit 1;; esac\n`);
+  await writeFile(path.join(dir, 'systemctl'), '#!/bin/sh\nexit 1\n');
+  for (const name of ['tmux', 'systemctl']) await chmod(path.join(dir, name), 0o755);
+  const script = `
+    const { createTerminals } = await import(${JSON.stringify(terminals)});
+    const stmt = { all: () => [], get: () => undefined, run: () => {} };
+    const t = createTerminals({ ledger: { db: { exec() {}, prepare: () => stmt } }, workspace: '/', lifecycle: { begin: () => () => {} }, socket: 'p9typed', greeting: () => true });
+    console.log(JSON.stringify(await t.create({}, { typed: 'x', run: true })));`;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, encoding: 'utf8', timeout: 10000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { status: 500, error: 'terminal-start-failed' });
+  const made = (await readFile(calls, 'utf8')).split('\n').map((line) => /(new-session|kill-session).* =?(p9-[0-9a-f-]+)/.exec(line)).filter(Boolean);
+  assert.deepEqual(made.map((m) => m[1]), ['new-session', 'kill-session']);
+  assert.equal(made[0][2], made[1][2]);
 });
