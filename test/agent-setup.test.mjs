@@ -118,6 +118,9 @@ test('O536: /setup/agents checks each agent picked is installed and new enough, 
   assert.deepEqual([s.claudeCli, s.codexCli, s.dependencies.filter((x) => x.id === 'claude' || x.id === 'codex').map((x) => [x.id, x.ok, x.admin])],
     [false, false, [['claude', false, false], ['codex', false, false]]]);
 
+  // An older desktop asks a slim remote to fetch its agents: nothing to fetch now, and not a 404 it would show as a failure.
+  const fetched = await call(instance, '/setup/agents-fetch', 'POST', { claude: true, codex: false });
+  assert.deepEqual([fetched.status, fetched.fetched], [200, []]);
   // Review 670 #3: an older desktop's wizard names only claude and codex; an agent left out is false.
   let r = await call(instance, '/setup/agents', 'POST', { claude: false, codex: true });
   assert.deepEqual([r.status, r.error], [409, 'agents-not-installed']);
@@ -456,6 +459,16 @@ test('D8: the oldest codex P9 runs is 0.177.4 and P9 signs in with --device-auth
   const codex = CATALOG.find((agent) => agent.id === 'codex');
   assert.equal(codex.cli.min, '0.177.4');
   assert.ok(codex.login.args.includes('--device-auth'));
+});
+
+// The codex floor is the oldest @openai/codex the installed codex-acp accepts (its ^range). CI has no old codex to run, so
+// this pins the floor to that range: an adapter update that raises it fails here until agents.mjs's min moves with it.
+test('D8: the codex floor is the lowest @openai/codex the installed codex-acp accepts', async () => {
+  const { CLI } = await import('../apps/server/agents.mjs');
+  const adapter = JSON.parse(await readFile(new URL('../node_modules/@agentclientprotocol/codex-acp/package.json', import.meta.url), 'utf8'));
+  const range = adapter.dependencies?.['@openai/codex'] ?? adapter.peerDependencies?.['@openai/codex'];
+  assert.match(range ?? '', /^\^\d+\.\d+\.\d+$/, `codex-acp ${adapter.version} names @openai/codex as ${range}; read its new range and move the floor`);
+  assert.equal(CLI.codex.min, range.slice(1), `codex-acp ${adapter.version} needs @openai/codex ${range}`);
 });
 
 // D16: a daemon older than the app answers a route it lacks with a plain-text 404; the desktop names that as out of date

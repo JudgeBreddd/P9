@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
-import { found, agentCli } from './deps.mjs';
+import { found, agentCli, pathless } from './deps.mjs';
 import { appendPiece, linkOrCopy, validPiece } from './pieces.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -1830,7 +1830,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const cliEnv = async (provider) => {
     if (adapterOverride || !CLI[provider]) return {};
     const cli = await agentCli(provider);
-    if (cli.error) throw Object.assign(new Error('agent-cli-' + cli.error), { cli: cli.message });
+    if (cli.error) throw Object.assign(new Error('agent-cli-' + cli.error), { cli: pathless(cli) }); // reaches the phone: no path
     return { [CLI[provider].env]: cli.path };
   };
   const command = (provider) => adapterOverride ? [process.execPath, adapterOverride, provider]

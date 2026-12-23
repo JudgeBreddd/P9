@@ -165,6 +165,9 @@ export function setupRoutes(outer) {
   // false, so a desktop or wizard that knows fewer agents (an older one) still installs.
   const picked = (body) => !!body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).every((agent) => AGENTS.includes(agent))
     && Object.values(body).every((on) => typeof on === 'boolean') && AGENTS.some((agent) => body[agent] === true);
+  // An older desktop asks a slim remote to download its agents here; P9 downloads none now (each chat runs the computer's
+  // own Claude Code or Codex), so the answer is that nothing needed fetching, not a 404 it would show as a failed download.
+  outer.app.post('/setup/agents-fetch', (c) => outer.reply(c, { status: 200, fetched: [] }));
   // The wizard's Continue for the agents the user picked, one boolean per catalog agent: each picked agent's own
   // program must be installed (and, for Claude and Codex, new enough). P9 installs none; a missing or old one is named with
   // its official install or update command (deps.mjs agentCli), which the user runs.
