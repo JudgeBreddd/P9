@@ -334,6 +334,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
       if (action === 'prompt' && !body.text.startsWith('refuse') && !body.files?.some(f => f.name.startsWith('refuse'))) return { status: 202, body: {} };
       if (action === 'prompt') { await new Promise(r => (window.__holds ||= []).push(r)); return { status: 409, body: { error: 'turn-running' } }; }
       if (action === 'create') return { status: 201, body: { conversation: 'chat-new' } };
+      if (action === 'quickNote') return { status: 200, body: { text: '', rev: 0 } };
       if (action === 'deleteChat') { if (!window.__delOnce) { window.__delOnce = 1; await new Promise(r => (window.__delHolds ||= []).push(r)); } return { status: 503, body: { error: 'daemon-unavailable' } }; }
       return new Promise(() => {});
     } };

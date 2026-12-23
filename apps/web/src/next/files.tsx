@@ -21,6 +21,7 @@ import { beforeLogin, phoneRequest } from "./phone-chat.mjs"
 import { say } from "./say"
 import { toast } from "@/components/ui/toast"
 
+import type { Lines } from "./code-editor"
 const loadEditor = () => import("./code-editor")
 const CodeEditor = lazy(loadEditor)
 
@@ -334,7 +335,18 @@ export function useOffline() {
   return off
 }
 
-export function FileEditor({ files, name, line, onClose, readMd }: { files: Files; name: string | null; line?: number; onClose: () => void; readMd?: boolean }) {
+// Undo or redo with the cursor in no field: the browser would undo typing in a field behind the dialog (the file search).
+const undoesBehind = (e: React.KeyboardEvent) => (e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)
+  && !(e.target as HTMLElement).isContentEditable && !(e.target as HTMLElement).matches("input, textarea")
+/** Selected lines as they go in the message box: the file, the line numbers, then the lines in a fence longer than any in them. */
+const askText = (file: string, { from, to, text }: Lines, lang: string, note: string) => {
+  const fence = "`".repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map((run) => run.length + 1)))
+  return "`" + file + "` " + (from === to ? "line " + from : "lines " + from + "-" + to) + (note && " (" + note + ")") + ":\n" + fence + (lang === "text" ? "" : lang) + "\n" + text + "\n" + fence + "\n"
+}
+
+// ask: puts text in the open chat's message box and shows that chat; without it (no chat open) Ask the agent is not offered.
+export type Ask = (text: string) => void
+export function FileEditor({ files, name, line, onClose, readMd, ask }: { files: Files; name: string | null; line?: number; onClose: () => void; readMd?: boolean; ask?: Ask }) {
   const [, redraw] = React.useReducer((n: number) => n + 1, 0)
   const offline = useOffline()
   const [error, setError] = React.useState<string | null>(null)
@@ -344,6 +356,8 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
   const [reads, setReads] = React.useState(0), [loads, setLoads] = React.useState(0)
   const [copied, setCopied] = React.useState("")
   const jumped = React.useRef("")
+  const picked = React.useRef<(() => Lines) | null>(null), [hasPick, setHasPick] = React.useState(false)
+  const [keysAt, setKeysAt] = React.useState<HTMLElement | null>(null)
   const project = name ? PROJECT.exec(name) : null, own = name ? CHAT.exec(name) : null
   const shownName = project ? project[2] ?? "" : own ? own[2] : name ?? ""
   const isImage = !!name && FILE_IMAGE.test(name)
@@ -392,12 +406,12 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
   const spot = line ? key + ":" + line : ""
   return (
     <Dialog open={!!name} onOpenChange={(o) => { if (!o) onClose() }}>
-      {/* On a phone it is the whole visible screen, above the keyboard. Ctrl S saves from anywhere in the editor, its title and buttons too (the old modal's own keys). */}
-      <DialogContent data-slot="file-editor" onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className="max-sm:z-[60] flex h-[min(85vh,48rem)] flex-col gap-3 max-sm:top-[var(--vvtop,0px)] max-sm:h-[var(--vvh,100dvh)] max-sm:max-w-none max-sm:translate-y-0 max-sm:gap-2 max-sm:rounded-none max-sm:p-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:max-w-4xl">
-        <DialogTitle className="truncate pr-8 font-mono text-sm">{shownName}</DialogTitle>
+      {/* On a phone it is the whole visible screen, above the keyboard (as on any touch screen while its keyboard is up), and the text runs edge to edge: only the rows around it keep a margin. Ctrl S saves from anywhere in the editor, its title and buttons too (the old modal's own keys). */}
+      <DialogContent data-slot="file-editor" onKeyDown={(e) => { if (undoesBehind(e)) e.preventDefault(); if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className="max-sm:z-[60] flex h-[min(85vh,48rem)] flex-col gap-2 p-2 *:data-[slot=dialog-close]:top-1 *:data-[slot=dialog-close]:right-1 max-sm:top-[var(--vvtop,0px)] max-sm:h-[var(--vvh,100dvh)] max-sm:max-w-none max-sm:translate-y-0 max-sm:gap-0 max-sm:rounded-none max-sm:p-0 max-sm:pb-[env(safe-area-inset-bottom)] max-sm:[.kbd_&]:pb-0 sm:max-w-4xl pointer-coarse:[.kbd_&]:top-[var(--vvtop,0px)] pointer-coarse:[.kbd_&]:h-[var(--vvh,100dvh)] pointer-coarse:[.kbd_&]:translate-y-0">
+        <DialogTitle className="truncate pr-8 pl-1 font-mono text-sm max-sm:py-2 max-sm:pr-10 max-sm:pl-2">{shownName}</DialogTitle>
         <DialogDescription className="sr-only">{fixed || isImage ? "Read-only" : "Edit, then Ctrl S to save."}</DialogDescription>
         {conflict && (
-          <div data-slot="file-conflict" className="flex flex-col gap-2 rounded-lg border border-border bg-muted/50 p-3 text-xs">
+          <div data-slot="file-conflict" className="flex flex-col gap-2 rounded-md border border-border bg-muted/50 p-3 text-xs max-sm:rounded-none max-sm:border-x-0 max-sm:border-b-0 max-sm:p-2">
             {conflict.diskHash !== undefined ? (
               <>
                 <p>Changed on disk since you opened it. Your text is still here.</p>
@@ -416,7 +430,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
             )}
           </div>
         )}
-        <div className="flex min-h-0 flex-1 overflow-hidden rounded-lg border border-border bg-background">
+        <div className="flex min-h-0 flex-1 overflow-hidden rounded-md border border-border bg-background max-sm:rounded-none max-sm:border-x-0">
           {isImage ? (
             !image ? <p className="m-auto text-xs text-muted-foreground">Loading…</p>
               : "error" in image ? <p className="m-auto max-w-sm px-3 text-center text-xs text-muted-foreground">{(fileImageError as Record<string, string>)[image.error] ?? "Not readable: " + image.error}</p>
@@ -436,13 +450,17 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
               {/* The disk's version starts a new editor, so undo cannot bring the old text back over it. */}
               <CodeEditor key={key + "\0" + loads} value={d.text} language={lang} label={shownName} readOnly={fixed}
                 line={jumped.current === spot ? undefined : line} onJumped={() => { jumped.current = spot }}
-                onChange={(text) => { d.text = text; redraw() }} />
+                onChange={(text) => { d.text = text; redraw() }} onPick={(lines) => { picked.current = lines; setHasPick(!!lines) }} keysAt={keysAt} />
             </React.Suspense>
           )}
         </div>
-        <div data-slot="file-foot" className="flex items-center gap-2 text-xs text-muted-foreground">
+        <div data-slot="file-foot" className="flex items-center gap-2 pl-1 text-xs text-muted-foreground max-sm:px-2 max-sm:py-1">
           <span className="min-w-0 truncate font-mono max-sm:hidden">{shownName}</span>
           <span className="flex-1" />
+          {ask && hasPick && <Button variant="outline" size="sm" onMouseDown={(e) => e.preventDefault()} title="Puts the selected lines in the message box. You send it." onClick={() => {
+            const place = files.place?.startsWith("/") ? files.place + "/" : ""
+            if (picked.current) { ask(askText(place + shownName, picked.current(), lang, project ? "a file of this project" : dirty ? "with changes not saved yet" : "")); onClose() }
+          }}>Ask the agent</Button>}
           {canRead && d && (fixed || isImage) && <Button variant="outline" size="sm" onClick={() => setReading((r) => !r)}>{reading ? "Text" : "Preview"}</Button>}
           {fixed || isImage ? <span>Read-only</span> : d && (
             <>
@@ -453,6 +471,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
             </>
           )}
         </div>
+        <div ref={setKeysAt} className="contents" />
       </DialogContent>
     </Dialog>
   )
@@ -541,10 +560,10 @@ export async function openReplyPath(chat: string, text: string, project: string 
 }
 
 // The editor for a path opened from a reply: the desktop's files or the phone's workspace, as their Files panels read them.
-export function ReplyFile({ name, line, host, phone, onClose }: { name: string | null; line?: number; host?: string; phone: boolean; onClose: () => void }) {
+export function ReplyFile({ name, line, host, phone, onClose, ask }: { name: string | null; line?: number; host?: string; phone: boolean; onClose: () => void; ask?: Ask }) {
   const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
   const files = React.useMemo(() => phone ? phoneFiles(null, () => {}) : mission ? desktopFiles(mission, host) : null, [phone, mission, host])
-  return files && <FileEditor files={files} name={name} line={line} onClose={onClose} readMd={phone && !line} />
+  return files && <FileEditor files={files} name={name} line={line} onClose={onClose} readMd={phone && !line} ask={ask} />
 }
 
 type Scope = "project" | "workspace"
@@ -563,8 +582,8 @@ function useFind(find?: boolean, found?: () => void) {
   return ref
 }
 
-export function LiveFiles({ at, host, send, last, onClose, className, openAt, find, found }: {
-  at: { root: string; label: string }; host?: string; send?: (folder: string) => Promise<boolean | null>; last?: string; onClose: () => void; className?: string; openAt?: OpenAt | null; find?: boolean; found?: () => void
+export function LiveFiles({ at, host, send, last, onClose, className, openAt, find, found, ask }: {
+  at: { root: string; label: string }; host?: string; send?: (folder: string) => Promise<boolean | null>; last?: string; onClose: () => void; className?: string; openAt?: OpenAt | null; find?: boolean; found?: () => void; ask?: Ask
 }) {
   const findRef = useFind(find, found)
   const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
@@ -603,7 +622,7 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt, fi
             : <p className="text-xs text-muted-foreground">Files open in the P9 desktop app.</p>}
         </div>
       </div>
-      {files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} />}
+      {files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} ask={ask} />}
     </Panel>
   )
 }
@@ -664,7 +683,7 @@ const FOLDER_REFUSED: Record<string, string> = { "root-not-found": "No folder th
 // The phone's Files tab: the workspace (or the outside folder it was changed to), search, the tree, and the editor. The
 // daemon keeps the phone's folder until it restarts, so it is read first; then the drafts kept through a sign-in come back,
 // and the file that was open opens again if it is in this folder.
-export function PhoneFiles({ net, openAt, find, found }: { net?: Net; openAt?: OpenAt | null; find?: boolean; found?: () => void }) {
+export function PhoneFiles({ net, openAt, find, found, ask }: { net?: Net; openAt?: OpenAt | null; find?: boolean; found?: () => void; ask?: Ask }) {
   const findRef = useFind(find, found)
   const [place, setPlace] = React.useState<string | null | undefined>(undefined)
   const [query, setQuery] = React.useState("")
@@ -701,7 +720,7 @@ export function PhoneFiles({ net, openAt, find, found }: { net?: Net; openAt?: O
       <Input value={query} onChange={(e) => setQuery(e.target.value)} ref={findRef} placeholder="Search files..." aria-label="Search files" className="h-8 rounded-lg border-border bg-card px-2 text-sm" />
       {files ? <FileTree key={(place ?? "") + "\0" + (openAt?.n ?? "")} files={files} root="" query={query} current={openName} onOpen={setOpenName} opened={place ? undefined : openAt?.dir} />
         : <p className="text-xs text-muted-foreground">Loading…</p>}
-      {files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} readMd />}
+      {files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} readMd ask={ask} />}
       <Dialog open={asking} onOpenChange={setAsking}>
         <DialogContent data-slot="files-folder" className="sm:max-w-md">
           <DialogTitle>Folder</DialogTitle>

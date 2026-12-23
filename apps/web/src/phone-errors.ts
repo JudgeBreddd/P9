@@ -68,7 +68,8 @@ addEventListener('error', (event) => {
     let path = url; try { path = new URL(url).pathname; } catch {}
     return reportError('load', null, path);
   }
-  if (event instanceof ErrorEvent) reportError('error', event.error);
+  // The browser's notice that a resize is drawn one frame later is no failure, and an open file editor makes many.
+  if (event instanceof ErrorEvent && !(event.error == null && event.message.startsWith('ResizeObserver loop'))) reportError('error', event.error);
 }, true);
 addEventListener('unhandledrejection', (event) => reportError('rejection', event.reason));
 addEventListener('online', () => void flush());
