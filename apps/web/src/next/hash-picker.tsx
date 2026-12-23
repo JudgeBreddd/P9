@@ -46,8 +46,8 @@ export default function HashPicker({ chat, draft, word, setDraft, keys }: {
   if (!open) return null
   return (
     <div className="relative">
-      <div data-slot="hash-list" role="group" aria-label="Pull requests and issues" className="absolute inset-x-0 bottom-0 z-10 flex max-h-[260px] flex-col overflow-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md">
-        {refs && "error" in refs && <p role="alert" className="px-2.5 py-1.5 text-[13px] text-destructive">{refs.error}</p>}
+      <div data-slot="hash-list" role="group" aria-label="Pull requests and issues" className="absolute inset-x-0 bottom-0 z-10 flex max-h-64 flex-col overflow-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md">
+        {refs && "error" in refs && <p role="alert" className="px-2.5 py-1.5 text-sm text-destructive">{refs.error}</p>}
         {rows.map((r, k) => (
           <Button
             key={r.number}
@@ -58,7 +58,7 @@ export default function HashPicker({ chat, draft, word, setDraft, keys }: {
             aria-current={k === 0 || undefined}
             tabIndex={-1}
             onMouseDown={(e) => { e.preventDefault(); pick(r.number) }}
-            className={cn("h-auto shrink-0 justify-start gap-2 px-2.5 py-1.5 text-[13px] font-normal", k === 0 && "bg-foreground/10")}
+            className={cn("h-auto shrink-0 justify-start gap-2 px-2.5 py-1.5 text-sm font-normal", k === 0 && "bg-foreground/10")}
           >
             <b className="shrink-0 font-semibold text-link">#{r.number}</b>
             <span className="min-w-0 flex-1 truncate text-left">{r.title}</span>
