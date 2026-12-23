@@ -32,7 +32,7 @@ export const codeCan = (job: Job) => job.phase === "failed" && NO_SSH.test(job.e
 export const linkWhy = (job: Job) => {
   const name = nameOf(job)
   const said: Record<string, string> = {
-    "ssh-host-key-changed": keyChanged(name, job.knownHosts),
+    "ssh-host-key-changed": keyChanged(hostOf(job), job.knownHosts), // the name ssh keeps the key under
     "ssh-refused": `${name} did not let P9 log in over SSH`,
     "ssh-key-needed": `${name} takes only an ssh key, and this machine has none for it`,
     "server-unreachable": `${name} does not answer over SSH`,

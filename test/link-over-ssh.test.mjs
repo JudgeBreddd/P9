@@ -292,8 +292,9 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await password.fill('the right one');
     await password.press('Enter');
     await progress.waitFor();
-    job = { phase: 'step', where: 'there', host: 'sam@laptop', name: 'laptop', error: 'operator', command: 'sudo tailscale set --operator=$USER' };
+    job = { phase: 'step', where: 'there', host: 'sam@laptop', name: 'laptop', error: 'no-operator', command: 'sudo tailscale set --operator=$USER' };
     await section.getByText('sudo tailscale set --operator=$USER').waitFor();
+    assert.equal(await section.getByText('P9 could not turn on').count(), 0, 'the step has its own words');
     await shots('o553-step-there');
     await button('Check again').click();
     await progress.waitFor();
@@ -319,7 +320,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, error: 'ssh-host-key-changed', knownHosts: { file: '~/.ssh/known_hosts', line: 3 } };
     const failed = section.locator('[data-slot="machine-link-failed"]');
-    await failed.waitFor();
+    await failed.getByText('ssh-keygen -R studio' + TAIL).waitFor();
     assert.equal(codes.length, 1, 'a changed host key never turns into a code');
     assert.equal(await button('Use a code instead').count(), 0);
     await shots('o553-key-changed');
