@@ -170,6 +170,9 @@ export function paceRow(label, w, mins, now = Date.now()) {
     + `<div class="pbar" role="img" aria-label="${esc(label)}: ${!w ? 'not recorded' : used + '% used' + (pace ? ', ' + Math.round(pace.elapsed * 100) + '% of the window gone. ' + PACE[pace.state][1] + (proj === null ? '' : `. Projected use at the reset: ${proj}%.`) : '')}"><i style="width:${used}%"></i>${pace ? `<u style="left:${at}%"></u>` : ''}</div></div>`;
 }
 
+// A screen used by finger: its keyboard's return is a new line and its buttons are the only way to save.
+export const touchScreen = () => !!globalThis.matchMedia?.('(pointer: coarse)').matches;
+
 // One line per provider for the plan limits from /usage (apps/server/limits.mjs). A window whose reset time has passed
 // shows "new window": the old figure expired and the new one is not known until the tool records it again.
 // Markdown (threat model row 18): marked escapes text and code; raw HTML shows as text, an image as its alt text. md

@@ -3725,6 +3725,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const item = session && [...session.held, ...session.queued].find((x) => x.id === body.held);
       if (!item) return refused(409, 'not-held');
       if (!editable(item.body)) return refused(409, 'not-editable');
+      if (!item.allowed()) return refused(409, 'sender-signed-out'); // it will not go (below), so no words are taken for it
       if (item.body.text !== body.was) return { status: 409, error: 'changed', text: item.body.text };
       if (!body.text.trim() && !item.images.length) return refused(400, 'request-refused');
       // Edited into a /goal line, it is read as prompt() reads a typed one: "/goal status" asks as a bare /goal, and a held
@@ -3732,10 +3733,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const goal = GOAL_LINE.test(body.text), text = goal && GOAL_ASK.test(body.text) ? '/goal' : body.text;
       // O109: the restart copy and the event (windows settle a save and rebuild the queue from it) are written first, in one
       // transaction, so a failure or a crash between them changes nothing; only then the live body (deliver() reads it at send time; the object stays, so what is keyed on it stays).
+      stillAuthorized();
       flushChunks(id); // before BEGIN: a rollback of this edit must not take the chat's held text along
       db.exec('BEGIN');
       try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text, macro: undefined } } : i))); appendEvent(id, 'held-text', { id: item.id, text, ...(goal && session.held.includes(item) && { when: 'queue' }), ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
       catch (error) { db.exec('ROLLBACK'); console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation: id, type: 'held-text', error: String(error.code ?? error.message).slice(0, 200) })); ledgerFailed(error); return refused(500, 'not-saved'); }
+      // The words are now the editor's, the place in the queue still its sender's: either one signed out or revoked, it is not sent.
+      const sender = item.allowed, editor = captureAuthority(); item.allowed = () => sender() && editor();
       item.body.text = text; delete item.body.macro; // U11: edited, it is no longer its macro's text
       const steered = goal ? session.held.indexOf(item) : -1;
       if (steered >= 0) { session.held.splice(steered, 1); session.queued.unshift(item); }

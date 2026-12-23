@@ -115,7 +115,7 @@ import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs
 import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { askingChat } from "../phone-projects.mjs"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf } from "../helpers.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
@@ -449,7 +449,7 @@ function mergeBack(was: Draft, { sentText, files: back_files, kept }: Back): Dra
 
 // How many wait for the turn's end and how long the oldest has (a stuck queue shows), ticking on its own.
 // A queued message edited where it waits (the old screen's pencil): Enter saves, Shift+Enter is a new line, Esc cancels;
-// read-only while its save is out. Drawn again from the store's words when another window's save moves them along.
+// a touch screen has Save and Cancel instead, and its Enter is a new line. Read-only while its save is out. Drawn again from the store's words when another window's save moves them along.
 type HeldEdits = {
   heldEdit?: (held: string) => { text: string; was: string; saving: string | null } | null
   editHeld?: (chat: string, held: string, text: string | null) => void
@@ -474,18 +474,26 @@ function NearView({ children }: { children: () => React.ReactNode }) {
 
 function HeldEdit({ store, chat, held, edit }: { store: HeldEdits; chat: string; held: string; edit: { text: string; saving: string | null } }) {
   const [text, setText] = React.useState(edit.text)
-  const saving = edit.saving != null
+  const saving = edit.saving != null, [touch] = React.useState(touchScreen)
   return (
+    <>
     <Textarea data-slot="held-edit" rows={2} autoFocus readOnly={saving} value={saving ? (edit.saving as string) : text}
-      aria-label={saving ? "Saving this edit" : "Edit this queued message (Enter saves, Esc cancels)"} title={saving ? "Saving…" : undefined}
+      aria-label={saving ? "Saving this edit" : touch ? "Edit this queued message" : "Edit this queued message (Enter saves, Esc cancels)"} title={saving ? "Saving…" : undefined}
       className="min-h-0 text-sm"
       onFocus={(e) => e.currentTarget.setSelectionRange(1e6, 1e6)}
       onChange={(e) => { setText(e.target.value); store.editText?.(held, e.target.value) }}
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing) return
         if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); store.editHeld?.(chat, held, null) }
-        else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); void store.saveHeld?.(held) }
+        else if (e.key === "Enter" && !e.shiftKey && !touch) { e.preventDefault(); e.stopPropagation(); void store.saveHeld?.(held) }
       }} />
+    {touch && (
+      <div className="mt-2 flex justify-end gap-2">
+        <Button type="button" variant="outline" className="h-11" disabled={saving} onClick={() => store.editHeld?.(chat, held, null)}>Cancel</Button>
+        <Button type="button" className="h-11" disabled={saving} onClick={() => void store.saveHeld?.(held)}>{saving ? "Saving…" : "Save"}</Button>
+      </div>
+    )}
+    </>
   )
 }
 
@@ -1678,7 +1686,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // below: where that touch button goes, and the thread's edges it stays inside.
   const [sel, setSel] = React.useState<{ msg: string; text: string; top: number; left: number; at: number; before?: string; after?: string; below?: { top: number; left: number; right: number; bottom: number } } | null>(null)
   const boxOpenRef = React.useRef(false)
-  const touchRef = React.useRef(typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches)
+  const touchRef = React.useRef(touchScreen())
   const readSel = () => {
     if (boxOpenRef.current) return
     const s = window.getSelection(), text = s?.toString() ?? ""
@@ -2399,7 +2407,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     // and the key does what a text box does. Before this it sent unless the keyboard was mid-word (a suggestion showing:
     // keyCode 229, which the box leaves alone), so it sent only sometimes. A mouse screen keeps Enter sends.
     if (!e.isPropagationStopped() && e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.target === composerBox()
-      && matchMedia("(pointer: coarse)").matches) e.stopPropagation()
+      && touchScreen()) e.stopPropagation()
   }
   // how: Steer (Enter, the send mark, its button) or Interrupt; none queues it (Tab, Queue) or, with no turn running, sends it.
   const handleSend = (text: string, how?: "steer" | "now") => {
@@ -3465,26 +3473,26 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                           {msg.held && activeChat && (() => {
                             const { id, back, now, edit } = msg.held, unhold = (store as { unhold?: (chat: string, held: string, drop?: boolean, now?: boolean) => Promise<unknown> }).unhold
                             const edits = store as HeldEdits
+                            const held = "-my-1 pointer-coarse:h-11 pointer-coarse:w-9" // big enough for a finger, and the four still fit beside the label
                             return (
                               <>
-                                {/* The desktop only: the daemon refuses a phone's edit. */}
-                                {edit && !isPhone && edits.editHeld && !edits.heldEdit?.(id) && (
-                                  <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Edit it where it waits" title="Edit it where it waits" onClick={() => edits.editHeld?.(activeChat.id, id, msg.text ?? "")}>
+                                {edit && edits.editHeld && !edits.heldEdit?.(id) && (
+                                  <Button type="button" variant="ghost" size="icon-xs" className={held} aria-label="Edit it where it waits" title="Edit it where it waits" onClick={() => edits.editHeld?.(activeChat.id, id, msg.text ?? "")}>
                                     <SquarePenIcon />
                                   </Button>
                                 )}
                                 {now && (
-                                  <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Send this now" title="Send this now (stops this turn)" onClick={() => void unhold?.(activeChat.id, id, false, true)}>
+                                  <Button type="button" variant="ghost" size="icon-xs" className={held} aria-label="Send this now" title="Send this now (stops this turn)" onClick={() => void unhold?.(activeChat.id, id, false, true)}>
                                     <ZapIcon />
                                   </Button>
                                 )}
                                 {back && (
-                                  <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Take it back into the box" title="Take it back into the box" onClick={() => void unhold?.(activeChat.id, id)}>
+                                  <Button type="button" variant="ghost" size="icon-xs" className={held} aria-label="Take it back into the box" title="Take it back into the box" onClick={() => void unhold?.(activeChat.id, id)}>
                                     <Undo2Icon />
                                   </Button>
                                 )}
                                 {(back || !id.startsWith("local:")) && (
-                                  <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Drop it" title="Drop it (not sent)" onClick={() => void unhold?.(activeChat.id, id, true)}>
+                                  <Button type="button" variant="ghost" size="icon-xs" className={held} aria-label="Drop it" title="Drop it (not sent)" onClick={() => void unhold?.(activeChat.id, id, true)}>
                                     <Trash2Icon />
                                   </Button>
                                 )}
