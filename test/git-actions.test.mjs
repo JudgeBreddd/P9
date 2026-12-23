@@ -81,6 +81,66 @@ async function setup() {
   return { top, repo, root, bare, bin, id, git, g, head };
 }
 
+test('Git actions: Work on PR makes a worktree on the PR branch beside the checkout, or reuses the one on it', async (t) => {
+  const s = await setup(), PATH = process.env.PATH; process.env.PATH = s.bin + path.delimiter + PATH;
+  t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
+  const { id, repo, root, g } = s;
+  // The PR's branch is only on the remote: no local branch and no remote-tracking ref, so Work on PR fetches it.
+  g(repo, 'switch', '-q', '-c', 'fix'); await writeFile(path.join(repo, 'f.txt'), 'f\n'); g(repo, 'add', '.'); g(repo, 'commit', '-qm', 'fix');
+  g(repo, 'push', '-q', 'origin', 'fix'); g(repo, 'switch', '-q', 'main'); g(repo, 'branch', '-q', '-D', 'fix'); g(repo, 'update-ref', '-d', 'refs/remotes/origin/fix');
+  const tip = g(s.bare, 'rev-parse', 'refs/heads/fix').trim();
+  // gh answers the PR read from pull.json, or 404 without one.
+  const pull = path.join(s.top, 'pull.json'), log = path.join(s.top, 'gh.log');
+  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\necho "$*" >> "${log}"\n[ -f "${pull}" ] || { echo "HTTP 404" >&2; exit 1; }\ncat "${pull}"\n`);
+  await chmod(path.join(s.bin, 'gh'), 0o755);
+  const pr = (o = {}) => writeFile(pull, JSON.stringify({ state: 'open', head: { ref: 'fix', repo: { full_name: 'example/repo' } }, ...o }));
+  const refused = new Set();
+  const make = (link) => createGit({ link: { row: (x) => (x === id ? { id } : null), cwd: async () => repo, githubOf: () => ({ repo: 'example/repo', folder: repo }),
+    gitCheckout: async (f) => f, chatFolder: async (d) => { if (refused.has(d)) throw new Error('unsafe-path'); return d; }, ...link } });
+  const git = make();
+  const work = (n, x = git) => x.act(id, { action: 'work-pr', number: n });
+  await pr();
+  let r = await work(7);
+  const at = root + '-pr-7';
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual([r.folder, r.branch, r.reused], [at, 'fix', false]);
+  assert.deepEqual([g(at, 'branch', '--show-current').trim(), g(at, 'rev-parse', 'HEAD').trim(), g(at, 'rev-parse', '--abbrev-ref', '@{u}').trim()], ['fix', tip, 'origin/fix']);
+  assert.equal(g(repo, 'branch', '--show-current').trim(), 'main', 'the checkout stays where it was');
+  assert.match(await readFile(log, 'utf8'), /^api --hostname github\.com repos\/example\/repo\/pulls\/7$/m);
+  // Again, or another PR on the same branch: the worktree already on it, nothing made.
+  r = await work(7); assert.deepEqual([r.status, r.folder, r.reused], [200, at, true], JSON.stringify(r));
+  r = await work(11); assert.deepEqual([r.status, r.folder, r.reused], [200, at, true], JSON.stringify(r));
+  assert.equal(existsSync(root + '-pr-11'), false);
+  // A local branch of that name is checked out as it is.
+  g(repo, 'branch', 'fix2', 'main'); await pr({ head: { ref: 'fix2', repo: { full_name: 'Example/Repo' } } });
+  r = await work(12); assert.deepEqual([r.status, r.reused], [200, false], JSON.stringify(r));
+  assert.equal(g(root + '-pr-12', 'rev-parse', 'HEAD').trim(), g(repo, 'rev-parse', 'main').trim());
+  // Refused, and nothing made: a fork's PR, a closed one, a bad branch name, a folder already there, one the chat
+  // could not start in, an unknown PR, no linked repository, a bad number.
+  const none = async (n, status, error, x) => {
+    const before = readdirSync(s.top).sort();
+    r = await work(n, x); assert.deepEqual([r.status, r.error], [status, error], JSON.stringify(r));
+    assert.deepEqual(readdirSync(s.top).sort(), before, error);
+  };
+  await pr({ head: { ref: 'other', repo: { full_name: 'someone/repo' } } }); await none(20, 409, 'pr-from-fork');
+  await pr({ head: { ref: 'other', repo: null } }); await none(20, 409, 'pr-from-fork');
+  await pr({ state: 'closed', head: { ref: 'other', repo: { full_name: 'example/repo' } } }); await none(20, 409, 'pr-closed');
+  for (const ref of ['--upload-pack=x', 'a..b', '', 5]) { await pr({ head: { ref, repo: { full_name: 'example/repo' } } }); await none(20, 409, 'bad-branch'); }
+  await pr({ head: { ref: 'nowhere', repo: { full_name: 'example/repo' } } }); await none(20, 409, 'step-failed');
+  await pr({ head: { ref: 'main', repo: { full_name: 'example/repo' } } });
+  r = await work(21); assert.deepEqual([r.status, r.folder, r.reused], [200, root, true], 'the PR from main is the checkout itself');
+  g(repo, 'push', '-q', 'origin', 'main:side'); await pr({ head: { ref: 'side', repo: { full_name: 'example/repo' } } });
+  await mkdir(root + '-pr-22'); await none(22, 409, 'folder-exists');
+  refused.add(path.dirname(root)); await none(23, 409, 'folder-refused'); refused.clear();
+  refused.add(at); await pr(); await none(7, 409, 'folder-refused'); refused.clear();
+  await rm(pull); await none(24, 404, 'github-reference-unavailable');
+  await pr(); await none(25, 409, 'github-not-linked', make({ githubOf: () => null }));
+  for (const n of [0, -1, 1.5, '7', 'x', null]) assert.deepEqual([(await work(n)).status, (await work(n)).error], [400, 'bad-pr'], String(n));
+  assert.equal((await git.act(id, { action: 'work-pr', number: 7, folder: at })).error, 'bad-folder');
+  // Each refusal ran no git write: the worktrees are the checkout, -pr-7 and -pr-12.
+  assert.deepEqual(g(repo, 'worktree', 'list', '--porcelain').split('\n').filter(l => l.startsWith('worktree ')).map(l => path.basename(l.slice(9))).sort(),
+    ['repo', 'repo-pr-12', 'repo-pr-7']);
+});
+
 test('Git actions: the worktree list names each folder and its chats; a row acts only in a folder git lists', async (t) => {
   const s = await setup(); t.after(() => rm(s.top, { recursive: true, force: true }));
   const { id, repo, root, g } = s;

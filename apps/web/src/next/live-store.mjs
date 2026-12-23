@@ -1128,7 +1128,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // screen says nothing; a press while connecting, busy or refused just resolves null (the board offers the prompt to copy).
   // front (CAPCOM-PLAN phase 3): the chat starts as the front chat, set at create only.
   // mode: the chat's mode instead of startMode (Bento's approved sends), on this chat only: the agent's last pick is untouched.
-  const newChat = ({ projectId = null, agent: asked = null, title = null, quiet = false, front: asFront = false, mode } = {}) => {
+  // folder (Work on PR): where the chat starts instead of its project's start folder; the daemon checks it as any chat folder.
+  const newChat = ({ projectId = null, agent: asked = null, title = null, quiet = false, front: asFront = false, mode, folder } = {}) => {
     const ids = (agentList ?? preload?.agents ?? []).map(a => a.id), last = store('p9-agent-last');
     const agent = asked ?? (ids.includes(last) ? last : ids[0]), project = projectId || null;
     if (stopped || newBusy) return Promise.resolve(null);
@@ -1136,7 +1137,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (!ready || !ids.length) {
       if (quiet) return Promise.resolve(null);
       newWait?.res(null); newSay = 'Connecting to the P9 daemon. Your new chat opens once it answers.'; emit();
-      return new Promise(res => { newWait = { projectId, agent: asked, title, front: asFront, res }; });
+      return new Promise(res => { newWait = { projectId, agent: asked, title, front: asFront, folder, res }; });
     }
     if (!ids.includes(agent)) return Promise.resolve(null);
     newBusy = true; if (!quiet) newSay = null; emit();
@@ -1147,7 +1148,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // A failed read keeps the last good one (the old screen keeps its read); with none, the chat starts on its agent's own.
       if (d?.status === 200 && d.body && typeof d.body === 'object') starts = d.body;
       const op = crypto.randomUUID(), m = making = { op, agent, def: starts?.[agent] ?? null, id: null, mode };
-      return call('create', { op, provider: agent, ...(project && { project }), ...(title && { title }), ...(asFront && { front: true }) }).then(r => {
+      return call('create', { op, provider: agent, ...(project && { project }), ...(title && { title }), ...(asFront && { front: true }), ...(typeof folder === 'string' && { folder }) }).then(r => {
         newBusy = false;
         const id = r?.status === 201 && r.body?.conversation;
         if (stopped || !id) making = null;
@@ -1156,7 +1157,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         // Claimed by its 'created' first: the row is the daemon's, and gone if something removed it since (an agent change's
         // delete); the answer never draws it again.
         if (m.id) { if (!chats.has(id)) return null; } else {
-          if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project, created: Date.now() }), loaded: true });
+          if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project, created: Date.now(), ...(typeof folder === 'string' && { folder }) }), loaded: true });
           claim(m, id);
         }
         if (!quiet) openChat(id); return id;

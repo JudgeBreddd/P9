@@ -1,5 +1,5 @@
 import * as React from "react"
-import { GIT_WHY, METHOD } from "../git-state.mjs"
+import { GIT_WHY, METHOD, failText } from "../git-state.mjs"
 import { liveCall } from "../live-call.mjs"
 import { phoneChat } from "./phone-chat.mjs"
 import { CircleCheck, CircleMinus, CircleX, ExternalLink, LoaderCircle } from "lucide-react"
@@ -194,12 +194,24 @@ function FileDiff({ file, target }: { file: FilePatch; target: number | null }) 
 type MarkdownView = React.ComponentType<{ text: string; github?: boolean }>
 type Tab = "overview" | "diff" | "checks" | "comments" | "commits"
 
-function GithubReferenceDialog({ number, read, merge, close, back, openLink, Markdown }: {
+// Work on PR's refusals the git messages do not already say.
+const WORK_WHY: Record<string, string> = {
+  "pr-from-fork": "This pull request comes from a fork: its branch is not on this repository.",
+  "pr-closed": "This pull request is closed.",
+  "bad-branch": "Git does not accept this pull request's branch name.",
+  "folder-exists": "A folder with that name is already beside the checkout. P9 leaves it alone.",
+  "folder-refused": "A chat may not start in that folder. Folders outside the workspace need Unrestricted mode.",
+  "github-reference-unavailable": "GitHub did not find this pull request.",
+}
+
+function GithubReferenceDialog({ number, read, merge, work, close, back, openLink, Markdown }: {
   number: number
   /** Opened from the PR list: a way back to it. */
   back?: () => void
   read: (diff?: true) => Promise<GithubAnswer>
   merge: (action: GithubMerge) => Promise<GithubAnswer>
+  /** Work on PR (desktop): makes or finds the worktree and opens a chat there; what went wrong, or null. */
+  work?: () => Promise<string | null>
   close: () => void
   openLink: (url: string) => void
   /** The chat's own Markdown (NextApp), so a body and its comments look as a reply does. */
@@ -213,6 +225,8 @@ function GithubReferenceDialog({ number, read, merge, close, back, openLink, Mar
   const [mergeAsk, setMergeAsk] = React.useState<MergeConfirmation | null>(null)
   const [merging, setMerging] = React.useState(false)
   const [mergeError, setMergeError] = React.useState("")
+  const [working, setWorking] = React.useState(false)
+  const [workError, setWorkError] = React.useState("")
   const [merged, setMerged] = React.useState(false)
   const [attempt, setAttempt] = React.useState(0)
   const [tab, setTab] = React.useState<Tab>("overview")
@@ -300,9 +314,13 @@ function GithubReferenceDialog({ number, read, merge, close, back, openLink, Mar
           <div className="flex flex-wrap gap-2">
             {back && <Button type="button" variant="ghost" size="sm" onClick={back}>All pull requests</Button>}
             <Button type="button" variant="outline" size="sm" onClick={() => openLink(item.url)}>Open on GitHub</Button>
+            {pull && work && item.state === "OPEN" && <Button type="button" variant="outline" size="sm" data-slot="pr-work" disabled={working}
+              onClick={() => { setWorking(true); setWorkError(""); void work().catch(() => "P9 did not answer.").then((why) => { setWorking(false); setWorkError(why ?? "") }) }}>
+              {working ? "Making the folder…" : "Work on PR"}</Button>}
             {item.canMerge && !mergeAsk && !merged && <Button type="button" variant="outline" size="sm" disabled={merging}
               onClick={() => void sendMerge()}>{merging ? "Checking merge…" : "Merge pull request…"}</Button>}
           </div>
+          {workError && <p role="alert" data-slot="pr-work-error" className="text-sm text-destructive">{workError}</p>}
           {mergeAsk && <section aria-label="Confirm merge" className="flex flex-col gap-2 rounded-lg border border-border p-3">
             <p className="text-sm">{METHOD[mergeAsk.method]} #{number} into <b>{mergeAsk.base}</b> on <b>{mergeAsk.repo}</b>.</p>
             <p className="text-xs text-muted-foreground">GitHub will merge commit <code>{mergeAsk.prHead.slice(0, 7)}</code> if it is still the pull request’s head.</p>
@@ -362,7 +380,7 @@ export const call = (action: string, body: object): Promise<GithubAnswer> =>
 // Mounted by NextApp only while a chat of a linked project is showing (keyed by chat and repository, so either
 // changing closes the view). A #N reference button in the chat, or the Git card's View PR (the "p9-github" event),
 // opens that number here, and the card's Pull requests (the event with 0) the list; kept out of NextApp so none of it is parsed before /next is usable.
-export default function GithubReferences({ chat, store, openLink, Markdown }: { chat: string; store: unknown; openLink: (url: string) => void; Markdown: MarkdownView }) {
+export default function GithubReferences({ chat, project, store, openLink, Markdown }: { chat: string; project?: string | null; store: unknown; openLink: (url: string) => void; Markdown: MarkdownView }) {
   const [number, setNumber] = React.useState<number | null>(null)
   const [fromList, setFromList] = React.useState(false)
   const show = (n: number | null, listed = false) => { setNumber(n); setFromList(listed) }
@@ -380,5 +398,14 @@ export default function GithubReferences({ chat, store, openLink, Markdown }: { 
   return number ? <GithubReferenceDialog key={number} number={number} close={() => show(null)} back={fromList ? () => show(0) : undefined}
     read={(diff) => call("githubReference", { id: chat, number, ...(diff && { diff: true }) })}
     merge={(merge) => call("githubReference", { id: chat, number, merge }).then(r => { if (r.status === 200) (store as { gitPr: () => void }).gitPr(); return r })}
+    // Work on PR (desktop only: the daemon makes the folder): a worktree on the PR's branch, then a new chat there in
+    // this chat's project. Answers what went wrong, or null once the chat opened.
+    work={(window as any).p9?.chat ? async () => {
+      const r = await call("gitAct", { id: chat, act: { action: "work-pr", number } }) as { status?: number; body?: { folder?: string; error?: string } }
+      if (r.status !== 200 || typeof r.body?.folder !== "string") return WORK_WHY[r.body?.error ?? ""] ?? failText(r)
+      const made = await (store as { addChat: (o: object) => Promise<string | null> }).addChat({ projectId: project ?? null, folder: r.body.folder })
+      if (!made) return `The folder ${r.body.folder} is ready, but the chat did not start.`
+      show(null); return null
+    } : undefined}
     openLink={openLink} Markdown={Markdown} /> : null
 }

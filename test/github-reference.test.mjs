@@ -316,6 +316,66 @@ test('the Git card lists the repository\'s folders with their chats, PR and chan
   assert.deepEqual(errors, []);
 });
 
+test('Work on PR in the PR view makes the folder, starts a chat there in the same project, and says why when refused', { timeout: 60000 }, async (t) => {
+  const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const history = HISTORY.map(e => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: 'Pick up #13.' } } } : e);
+  await page.addInitScript(({ LIST, history }) => {
+    window.calls = []; let tries = 0;
+    window.p9 = { chat: async (action, body) => {
+      window.calls.push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }] } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'githubReference' && body.number === 13) return { status: 200, body: {
+        repo: 'example/shop', number: 13, kind: 'pull', url: 'https://github.com/example/shop/pull/13', title: 'Fix card checkout', state: 'OPEN',
+        branch: 'fix', base: 'main', body: 'Cards should keep their prices.', checks: [], comments: [],
+      } };
+      if (action === 'gitAct' && body.act?.action === 'work-pr') return ++tries === 1 ? { status: 409, body: { error: 'folder-refused' } }
+        : tries === 2 ? { status: 409, body: { error: 'step-failed', step: 'fetch', output: "fatal: couldn't find remote ref refs/heads/fix" } }
+        : { status: 200, body: { folder: '/w-pr-13', branch: 'fix', reused: false } };
+      if (action === 'create') return { status: 201, body: { conversation: '00000000-0000-4000-8000-0000000000d1' } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, history });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('button', { name: '#13', exact: true }).click({ timeout: 15000 });
+  const dialog = page.getByRole('dialog', { name: '#13 Fix card checkout' });
+  await dialog.getByText('Cards should keep their prices.').waitFor();
+  const work = dialog.locator('[data-slot="pr-work"]');
+  assert.equal(await work.textContent(), 'Work on PR');
+  // Refused: the reason in red, and no chat made.
+  await work.click();
+  const said = dialog.locator('[data-slot="pr-work-error"]');
+  await said.filter({ hasText: 'Folders outside the workspace need Unrestricted mode.' }).waitFor();
+  const red = await said.evaluate((e) => [getComputedStyle(e).color, getComputedStyle(document.querySelector('[data-slot="pr-state"]')).color]);
+  assert.notEqual(red[0], red[1], 'the refusal is not the state chip\'s colour');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT pr-work-refused-dark ' + (await page.screenshot()).toString('base64'));
+  await page.evaluate(() => document.documentElement.classList.remove('dark'));
+  await page.waitForTimeout(500); // the theme's colour fade
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT pr-work-refused-light ' + (await dialog.screenshot()).toString('base64'));
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  await work.click();
+  await said.filter({ hasText: "Fetching the upstream failed: fatal: couldn't find remote ref refs/heads/fix" }).waitFor();
+  assert.ok(!(await page.evaluate(() => window.calls)).some(([a]) => a === 'create'));
+  // Made: a chat in that folder, in this chat's project; the view closes and the new chat opens.
+  await work.click();
+  await dialog.waitFor({ state: 'hidden' });
+  const calls = await page.evaluate(() => window.calls);
+  assert.deepEqual(calls.filter(([a]) => a === 'gitAct').map(([, { op, ...b }]) => b), Array(3).fill({ id: LIST[0].id, act: { action: 'work-pr', number: 13 } }));
+  const made = calls.find(([a]) => a === 'create')[1];
+  assert.deepEqual([made.folder, made.project, made.provider], ['/w-pr-13', 'p1', 'claude']);
+  // The sidebar's open row is the new chat, no longer the one the view was read from.
+  await page.waitForFunction(() => { const on = document.querySelector('[data-slot="sidebar-thread-card"][data-active="true"]'); return on && !on.textContent.includes('Deploy check'); });
+  // It names its folder before the daemon's 'created' arrives (this fake sends none).
+  await page.getByText('/w-pr-13').first().waitFor();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT pr-work-opened-dark ' + (await page.screenshot()).toString('base64'));
+  await page.close();
+});
+
 test('# in the message box lists the linked repo\'s open PRs and issues; picking one writes #N, and the phone opens the PR list', { timeout: 90000 }, async (t) => {
   const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
   const { server, browser } = await openDist(t);

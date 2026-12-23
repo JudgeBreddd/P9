@@ -3969,7 +3969,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         })()}
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setPage(null); setProjectPage(null) }} />
         {githubRepo && activeId && <React.Suspense fallback={null}>
-          <GithubReferences key={activeId + githubRepo} chat={activeId} store={store} openLink={openLink} Markdown={Markdown} />
+          <GithubReferences key={activeId + githubRepo} chat={activeId} project={activeChat?.projectId} store={store} openLink={openLink} Markdown={Markdown} />
         </React.Suspense>}
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
