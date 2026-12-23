@@ -1444,6 +1444,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // O252's test widens the turn start snapshot's window (test homes only).
   const NOTE_MS = process.env.P9_TEST_HOME && Number(process.env.P9_NOTE_MS) > 0 ? Number(process.env.P9_NOTE_MS) : 0; // tests: widen the note read
   const SHELL_START_MS = process.env.P9_TEST_HOME && Number(process.env.P9_SHELL_START_MS) > 0 ? Number(process.env.P9_SHELL_START_MS) : 0;
+  // A P9 tool's ask waits 45 s: agents' MCP clients cut a call at 60 s with a bare "timed out" (Claude Code, Codex).
+  const ASK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_ASK_MS) > 0 ? Number(process.env.P9_ASK_MS) : 45000;
   const SET_CAP_MS = process.env.P9_TEST_HOME && Number(process.env.P9_SET_CAP_MS) > 0 ? Number(process.env.P9_SET_CAP_MS) : 30000; // setOption
   const UNPROMPTED_MARK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_UNPROMPTED_MARK_MS) > 0 ? Number(process.env.P9_UNPROMPTED_MARK_MS) : 300000;
   const quiet = (session, id) => {
@@ -2943,7 +2945,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     async approve(id, toolCall, signal) {
       const session = live.get(id);
       if (!session?.approve || session.stopping) return false;
-      const answer = await session.approve({ toolCall, options: MCP_OPTIONS, userOnly: true }, signal);
+      const waited = AbortSignal.timeout(ASK_MS);
+      const answer = await session.approve({ toolCall, options: MCP_OPTIONS, userOnly: true }, signal ? AbortSignal.any([signal, waited]) : waited);
+      if (waited.aborted && !signal?.aborted) throw Object.assign(new Error('user-not-answered'), { code: 'user-not-answered', detail: 'The user was asked and did not answer within 45 seconds, so the question was taken down. Tell the user what you need, or try again later.' });
       return answer?.outcome?.outcome === 'selected' && answer.outcome.optionId === 'allow';
     },
     // request_restart: shown in the chat; the user restarts P9 (or not) themselves.

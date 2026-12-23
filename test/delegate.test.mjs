@@ -1185,6 +1185,20 @@ test('Delegate: Chat settings, Who may start workers: Ask me first asks before a
   console.log('PASS Delegate Chat settings: Ask me first asked once in Unrestricted (reject made nothing), Off gave delegate-off naming Who may start workers, named opus/high and opus/low started as named, a sixth worker was refused at 5, a worker named on codex started on codex, a profile worker got the profile on glm-5.3 and then kimi-k3:cloud when named');
 });
 
+// A tool's ask nobody answers ends before the agent's MCP client cuts the call (60 s): the agent gets user-not-answered with
+// what to do, the ask is taken down, and no worker starts. P9_ASK_MS shortens the 45 s wait here.
+test('Delegate: an open_chat ask nobody answers ends as user-not-answered before the client cuts it, and the ask is taken down', { timeout: 60000 }, async (t) => {
+  const instance = await boot(t, { P9_ASK_MS: '1500' });
+  const a = await agent(t, instance);
+  const pending = a.tool('open_chat', { text: 'config', title: 'First' });
+  const asked = await until(instance, (event) => event.conversation === a.conversation && event.type === 'approval', a.cursor);
+  const result = await pending;
+  assert.equal(result.error, 'user-not-answered');
+  assert.match(result.detail, /did not answer within 45 seconds/);
+  await until(instance, (event) => event.type === 'answered' && event.data.request === asked.hit.data.request && event.data.answer.outcome.outcome === 'cancelled', asked.cursor);
+  assert.equal((await rows(instance)).length, 1, 'no worker started');
+});
+
 test('Delegate: a start still waiting for the user holds its place: at the guard, a second start at the same time is too-many-chats', { timeout: 120000 }, async (t) => {
   const instance = await boot(t, { P9_MAX_CHILDREN: '1' });
   await call(instance, '/file-protection', 'POST', { on: false });
