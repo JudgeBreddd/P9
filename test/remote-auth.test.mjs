@@ -56,6 +56,7 @@ test('Phase 10: auth state machine and threat model surface 12 with real passkey
   await sweep(server, null, 401);
   assert.equal((await server.remote('/login')).status, 200);
   assert.match((await server.remote('/login')).headers['content-security-policy'], /default-src 'none'/);
+  assert.match((await server.remote('/login')).headers['content-security-policy'], /; img-src 'self' data:;/, 'pictures come through the daemon, never from another site');
   // The TCP port alone cannot add a device: no options and no verify without desktop approval.
   const unapproved = await ask(server, c.name);
   assert.equal((await server.remote('/auth/enroll/' + unapproved + '/options', { method: 'POST' })).status, 403);

@@ -217,6 +217,7 @@ export const mdParts = (m, text) => {
   return out;
 };
 export const mdReply = new Marked({ gfm: true, breaks: true, async: false, renderer: { ...mdText,
+  image: t => `<span data-md-image="${esc(t.href)}">${esc(t.text)}</span>`, // drawn by github-artifacts.tsx only
   code(t) { const a = artifactInfo(t.lang); return a ? artifactChip(a, t.text) : colouredCode(t); },
   codespan: pathHook('code'), text: pathHook('text'),
   link(t) {

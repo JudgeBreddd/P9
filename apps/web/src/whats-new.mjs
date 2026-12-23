@@ -10,6 +10,8 @@ export const WHATS_NEW = {
     "Settings > Delegation is gone: Who may start workers is in Chat Focus, and agents pick each worker's provider and model.",
     "The usage ping is now on by default (a random ID, the version, the system). Untick it here to keep it off.",
     "An Ask you have not answered shows what the agent went with: keep it, or pick another.",
+    "A pull request's view can explain it, take your question, or have its review findings fixed.",
+    "A pull request's screenshots and reports show in its view, under Artifacts.",
     "Files has a real editor on the phone and desktop: colours as you type, line numbers, undo, and find and replace.",
     "Back lane turns are now one line above the newest reply, not a row each; open it to see the last 10.",
     "In a file on the phone, a key row has Tab, brackets, arrows, undo and find. Select lines to Ask the agent about them.",
