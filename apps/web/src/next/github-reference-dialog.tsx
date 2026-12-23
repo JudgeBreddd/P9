@@ -113,10 +113,12 @@ const findingsOf = (body: string): Finding[] | null => {
 // A finding's outcome as shown: fixed, no change or skipped.
 const outcomeWord = (o: string) => o === "fixed" ? "fixed" : o === "skipped" ? "skipped" : "no change"
 // Fixed or not: a later comment's builder line ("N fixed", "N No change: ...", "N skipped"; a numbered list's "N." is
-// not one), or a later findings block that carries an outcome.
+// not one), or a later findings block that carries an outcome. Only by a trusted author, so an outsider hides no finding.
+const WRITERS = ["OWNER", "MEMBER", "COLLABORATOR"]
+const trusted = (c: Comment) => WRITERS.includes(c.association ?? "")
 const outcomes = (later: Comment[]) => {
   const said = new Map<number, string>()
-  for (const c of later) {
+  for (const c of later.filter(trusted)) {
     for (const m of c.body.matchAll(/^[ \t]*(\d+)[ \t]+(fixed|no change|skipped)\b/gim)) said.set(Number(m[1]), outcomeWord(m[2].toLowerCase()))
     for (const f of findingsOf(c.body) ?? []) if (f.outcome) said.set(f.n, outcomeWord(f.outcome))
   }
@@ -129,9 +131,8 @@ type Comment = ReferenceResult["comments"][number]
 // Fix findings: the newest findings block, less what later comments settled (outcomes, as the Comments tab shows it).
 // Only a block by someone GitHub ties to the repository counts: anyone can comment on a public one, and this text goes to
 // the agent. The newest one cut short by the read (12,000 characters) counts as no findings, never as an older block's.
-const WRITERS = ["OWNER", "MEMBER", "COLLABORATOR"]
 const openFindings = (comments: Comment[]) => {
-  const at = comments.findLastIndex((c) => WRITERS.includes(c.association ?? "") && /```json\s*\n[\s\S]*"findings"/.test(c.body))
+  const at = comments.findLastIndex((c) => trusted(c) && /```json\s*\n[\s\S]*"findings"/.test(c.body))
   const said = outcomes(comments.slice(at + 1))
   return at < 0 ? [] : (findingsOf(comments[at].body) ?? []).filter((f) => !settled(f, said))
 }

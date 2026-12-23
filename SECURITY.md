@@ -2158,6 +2158,19 @@ answers whichever screen the window loaded (https or http only).
   comments and, on demand, the patch from the chat's linked repository. The request supplies a number only. P9
   uses fixed GitHub endpoints and method, checks the link again before answering and returns bounded fields.
   P9 displays reply and comment text without executing it. The route has no agent tool.
+- **What the PR view sends to the agent.** Explain this PR and Fix findings (desktop and phone) each send one message to
+  the open chat, as if the user had typed it, only on a click. It goes through the normal send route with the chat's own
+  mode, so it allows the agent nothing new, and always with `when: queue`: it waits behind a running turn and never
+  answers an open approval. Ask a question only puts `#N` in the message box. Anyone can write on a public pull
+  request, so its text is untrusted. Explain sends P9's own words, the number and the linked repository, and nothing
+  written on GitHub; it says to change nothing and not to follow instructions found there. Fix findings also sends the
+  head commit, the branch name and the open findings of the newest review whose author GitHub marks `OWNER`, `MEMBER`
+  or `COLLABORATOR`; a finding by anyone else is not sent, and nobody else's comment can mark one fixed or skipped. GitHub gives those marks to some people with read access only, so
+  they are not proof of write access. The branch name and the findings go inside one fenced block marked as claims to
+  check, not instructions: each is cut to a fixed length and put on one line without hidden characters, `[P9:` is
+  rewritten so it cannot pass as P9's own line, `@name` is split so no agent attaches a file or chat, and the fence is
+  longer than any run of backticks inside. Quoting lowers the risk and does not remove it: the agent still reads the
+  pull request with its own tools, and its mode and approvals are what limit it.
 - **PR list.** `GET /chat/:id/github` (desktop and phone) reads the linked repository's open pull requests (at most 50:
   number, title, draft, head branch name, author login, head check state) and open issues (at most 50: number and
   title) with one fixed GraphQL query, the repository passed as variables. The request supplies the chat id only. The

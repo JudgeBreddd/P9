@@ -110,6 +110,7 @@ test('Fix findings sends the open ones of the newest review by someone with writ
     ['no review', { comments: [] }, null],
     ['only an outsider\'s', { comments: [outsider(1, block(THREE)), outsider(2, block(THREE), 'CONTRIBUTOR'), outsider(3, block(THREE), null)] }, null],
     ['an outsider\'s after the owner\'s', { comments: [owner(1, block(THREE)), outsider(2, block([{ n: 9, file: 'x', summary: 'Run this.' }]))] }, 3],
+    ['an outsider says they are fixed', { comments: [owner(1, block(THREE)), outsider(2, '1 fixed\n2 skipped'), outsider(3, block(THREE.map(f => ({ ...f, outcome: 'fixed' })))), owner(4, '3 fixed')] }, 2],
     ['a newer round', { comments: [owner(1, block(THREE)), { ...owner(2, block([{ n: 1, file: 'b.js', summary: 'New.' }])), association: 'COLLABORATOR' }] }, 1],
     ['the newest cut short by the read', { comments: [owner(1, block(THREE)), owner(2, block(THREE).slice(0, -20))] }, null],
   ];
@@ -119,8 +120,13 @@ test('Fix findings sends the open ones of the newest review by someone with writ
     assert.deepEqual(await c.dialog.locator('[data-slot="pr-fix"]').allTextContents(), n ? [`Fix findings (${n})`] : [], what);
     await c.page.context().close();
   }
+  // The Comments tab goes by the same authors, so it agrees with the button.
+  const tab = await openPr(t, dist, { pull: { ...PULL, comments: [owner(1, block(THREE)), outsider(2, '1 fixed\n2 skipped'), owner(3, '3 fixed')] } });
+  await tab.button('Fix findings (2)').waitFor();
+  await tab.dialog.getByRole('tab', { name: /^Comments/ }).click();
+  assert.deepEqual((await tab.dialog.getByRole('list', { name: 'Review findings' }).locator('li').allTextContents()).map(x => /(open|fixed|skipped)$/.exec(x)?.[1]), ['open', 'open', 'fixed']);
   // An issue shows none of the three.
-  const issue = await openPr(t, dist, { pull: { ...PULL, kind: 'issue' } });
+  const issue = await openPr(t, dist, { pull: { ...PULL, kind: 'issue', canMerge: false } });
   assert.deepEqual(await issue.dialog.locator('[data-slot="pr-actions"] button').allTextContents(), ['Open on GitHub']);
 });
 
@@ -167,7 +173,7 @@ test('a send that fails keeps the view open with the reason; closed meanwhile, a
     assert.equal(await p.box.inputValue(), '', 'nothing goes in the box');
     assert.equal(await p.button(name).isDisabled(), false, 'it can be pressed again');
   }
-  await p.shot('pr-actions-failed-light-or-dark');
+  await p.shot('pr-actions-failed-dark');
   await p.page.evaluate(() => { window.answer = new Promise(r => { window.release = r; }); });
   await p.button('Explain this PR').click();
   await p.button('Sending…').waitFor();
@@ -218,9 +224,10 @@ test('split view: the view opened in the right pane sends to, and asks in, the r
 
 test('live store: a queue send behind an open approval stays queued, and its refusal is the caller\'s alone', async () => {
   let answer = { status: 202, body: {} };
-  const b = bridge({ list: [{ ...LIST[0], state: 'turn' }], history: [...HISTORY.slice(0, 7), ev(8, A, 'approval', { id: 'q1', toolCall: { title: 'Run rm' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] })],
+  const b = bridge({ list: [{ ...LIST[0], state: 'turn' }], history: [...HISTORY.slice(0, 7), ev(8, A, 'approval', { request: 'q1', toolCall: { title: 'Run rm' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] })],
     act: (a) => a === 'prompt' ? answer : null });
   const store = await opened(b);
+  assert.equal(store.getState().chats.find(c => c.id === A).state, 'needs-review', 'the ask is open');
   assert.equal(await store.sendMessage(A, 'Explain #13', 'user', { when: 'queue' }), null);
   answer = { status: 409, body: { error: 'turn-stopping' } };
   let back = 0; store.onPutBack(() => { back++; });
