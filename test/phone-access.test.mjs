@@ -12,6 +12,7 @@ import path from 'node:path';
 import { chromium } from '@playwright/test';
 import { enrollDevice, http, ledgerPath, passkeyDevice, remoteDaemon, root } from './helpers.mjs';
 import { sticksOut } from './next-live-shared.mjs';
+import { openTab } from '../apps/web/src/next/phone-chat.mjs';
 
 const g = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' } }).trim();
 const there = (file) => access(file).then(() => true, () => false);
@@ -147,6 +148,8 @@ test('a phone revoked while its commit runs the pre-commit hook leaves the branc
   await mkdir(path.dirname(hook), { recursive: true });
   await writeFile(hook, `#!/bin/sh\ntouch '${at('started')}'\nwhile [ ! -f '${at('go')}' ]; do sleep 0.05; done\ntouch '${at('ended')}'\n`);
   await chmod(hook, 0o755);
+  const later = path.join(site, '.git/hooks/commit-msg'); // the hook after the one running at the revoke
+  await writeFile(later, `#!/bin/sh\ntouch '${at('later')}'\n`); await chmod(later, 0o755);
   await writeFile(path.join(site, 'a.txt'), 'a\n');
   const head = g(site, 'rev-parse', 'HEAD'), body = await commitBody(server, chat, 'a.txt');
   // The revoke cuts the phone's connection, so its request may end with no answer at all.
@@ -158,11 +161,13 @@ test('a phone revoked while its commit runs the pre-commit hook leaves the branc
   assert.ok(['cut', 401].includes(await sent), 'the phone is told nothing was done');
   await new Promise((r) => setTimeout(r, 1500)); // time for the steps that would have followed the hook
   assert.equal(g(site, 'rev-parse', 'HEAD'), head, 'the branch did not move');
+  assert.equal(await there(at('later')), false, 'the next hook did not run');
   // The same commit from the desktop goes through: the revoke stopped it, not the repository.
   await rm(hook);
   const done = await server.desk(`/chat/${chat}/git`, 'POST', await commitBody(server, chat, 'a.txt'));
   assert.equal(done.status, 200, done.text);
   assert.notEqual(g(site, 'rev-parse', 'HEAD'), head);
+  assert.equal(await there(at('later')), true);
 });
 
 const shot = async (page, name) => { await page.waitForTimeout(400); const png = await page.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
@@ -178,6 +183,11 @@ test('at 390 px a phone commits, edits a macro, links a checkout and adds a skil
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   await context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
   await context.addInitScript((csrf) => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); sessionStorage.setItem('p9-csrf', csrf); }, session.csrf);
+  // GitHub's answer for the branch, and its page: there is no network here. slow: the read after the first never answers.
+  const seen = (await server.desk(`/chat/${chat}/git`)).body, pull = 'https://github.com/example/site/pull/7';
+  let slow = false;
+  await context.route('**/git/pr', (r) => slow ? undefined : r.fulfill({ json: { root: seen.root, remote: seen.remote, branch: 'work', local: 'work', head: seen.head, gh: 'ok', pr: { number: 7, title: 'Add the page', url: pull } } }));
+  await context.route(pull, (r) => r.fulfill({ contentType: 'text/html', body: 'the pull request' }));
   const page = await context.newPage(), errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(server.origin + '/next/#chat=' + chat);
@@ -188,6 +198,16 @@ test('at 390 px a phone commits, edits a macro, links a checkout and adds a skil
   const go = page.locator('[data-slot="git-go"]');
   await go.filter({ hasText: 'Commit' }).waitFor({ timeout: 20000 });
   await both(page, 'phone-card-git');
+  // View PR opens its tab inside the tap: Safari blocks one opened after a wait, so it may not ask GitHub first.
+  await page.locator('[data-slot="git-menu"]').click();
+  const view = page.locator('[data-git-item="view-pr"]', { hasText: 'View PR #7' });
+  await view.waitFor();
+  await both(page, 'phone-git-menu');
+  slow = true;
+  const [tab] = await Promise.all([context.waitForEvent('page', { timeout: 5000 }), view.click()]);
+  await tab.waitForURL(pull);
+  await tab.close();
+  slow = false;
   await go.click();
   const commit = page.locator('[data-slot="git-commit"]');
   await commit.locator('[name="msg"]').fill('Add the page from the phone');
@@ -242,4 +262,8 @@ test('at 390 px a phone commits, edits a macro, links a checkout and adds a skil
   await added.getByRole('button', { name: 'Switch on', exact: true }).click();
   await skills.locator('[data-slot="project-skill"][data-on]').waitFor();
   assert.deepEqual(errors, []);
+});
+
+test('a phone opens web links only', () => {
+  for (const url of ['javascript:alert(1)', 'file:///etc/hosts', '']) assert.throws(() => openTab(url), /only web links open/, url);
 });

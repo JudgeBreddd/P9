@@ -390,6 +390,10 @@ test('two real daemons: link approval, pair once with real passkey, silent cross
   const writeB = await b.remote('/machine', { method: 'POST', session: phoneSessB, headers: { origin: a.origin, 'x-p9-op': randomUUID() }, body: { hold: true } });
   assert.equal(writeB.status, 200);
   assert.equal(writeB.body.hold, true);
+  // The routes a signed-in phone may use (SECURITY.md § Phone) answer a session that came from a pass the same way.
+  const addSkill = { method: 'POST', body: { folder: b.directory } }, deskSkill = await b.desk('/skills', 'POST', addSkill.body);
+  const skillB = await b.remote('/skills', { ...addSkill, session: phoneSessB, headers: { origin: a.origin } });
+  assert.deepEqual([skillB.status, skillB.body], [deskSkill.status, deskSkill.body]);
   // Reusing the same pass fails.
   assert.equal((await b.remote('/auth/pass', { method: 'POST', headers: { origin: a.origin }, body: { pass: passRes.body.pass } })).status, 401);
 
@@ -439,6 +443,7 @@ test('two real daemons: link approval, pair once with real passkey, silent cross
   assert.equal(deskRedeem.status, 200);
   const deskSessB = remoteSession(deskRedeem);
   assert.equal((await b.remote('/machine', { session: deskSessB })).status, 200);
+  assert.equal((await b.remote('/skills', { ...addSkill, session: deskSessB })).status, deskSkill.status);
 
   // A revoke that never reached a linked machine (it was off, or the push failed) arrives with the next timed sync.
   // The direct ledger write stands in for that missed push: it changes A without telling B.
@@ -462,6 +467,7 @@ test('two real daemons: link approval, pair once with real passkey, silent cross
   assert.equal((await a.desk('/machines/links')).body.links.length, 0);
   assert.equal((await b.desk('/machines/links')).body.links.length, 1); // B still linked to C
   assert.equal((await b.remote('/machine', { session: deskSessB })).status, 401);
+  assert.equal((await b.remote('/skills', { ...addSkill, session: deskSessB })).status, 401);
 
   // Unlinking when peer is unreachable still succeeds locally and reports peerNotified: false.
   const idC = (await c.desk('/machine')).body.id;

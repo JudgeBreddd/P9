@@ -1139,6 +1139,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // A send would wait on this phone (the store's sendMessage test): offline, or behind a message already waiting.
   const queuedHere = liveAway || !!activeChat?.messages?.some((m) => m.held?.id.startsWith("local:"))
   shownChat.id = activeChat?.id ?? null
+  if (!pane) shownChat.call = (store as unknown as { chatCall?: typeof shownChat.call }).chatCall ?? null
   // The worker reports slid up in this window; a new report comes folded. ponytail: window memory only, as the old screen's.
   const [reportsUp, setReportsUp] = React.useState<Set<string>>(() => new Set())
   // The status bar's daemon line: the old bar's words (daemon-label.mjs) for window.p9.getStatus(), asked as the old bar

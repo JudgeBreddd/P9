@@ -10,15 +10,17 @@ const refused = { status: 400, body: { error: 'request-refused' } };
 // Bento agent list): answered here as the daemon would, so a phone's start asks nothing it is refused.
 // ponytail: kept by hand beside the daemon's routes; a read the daemon later opens to phones must leave this list.
 const DESKTOP_READS = { setup: { status: 404, body: { error: 'not-found' } } };
-// A web address from a phone, which has no desktop bridge to open it: a new tab.
-export const openTab = (/** @type {string} */ url) => { Object.assign(document.createElement('a'), { href: url, target: '_blank', rel: 'noopener' }).click(); };
+// A web address from a phone, which has no desktop bridge to open it: a new tab. Web links only, as the bridge checks; a
+// throw makes the caller say it did not open. Call it inside the tap: Safari blocks a tab opened after a wait.
+export const openTab = (/** @type {string} */ url) => { if (!/^https?:\/\//i.test(url)) throw new Error('only web links open'); Object.assign(document.createElement('a'), { href: url, target: '_blank', rel: 'noopener' }).click(); };
 
 // Leaving for the login page throws the page away, so what is unsaved is kept first: each function in beforeLogin runs
 // (files.tsx keeps the editor's drafts, NextApp the message boxes), as the old phone page's toLogin() does; one that
 // answers a promise (a storage write) is waited for, so the write is not cut off by the page going.
 export const beforeLogin = new Set();
 // The chat on screen (NextApp sets it): the login page hands it back (#chat=<uuid>), so the sign-in returns to it.
-export const shownChat = /** @type {{ id: string | null }} */ ({ id: null });
+// call: one daemon call about a chat, answered by the machine that chat is on (the store's chatCall).
+export const shownChat = /** @type {{ id: string | null, call: ((id: string, action: string, body: object) => Promise<any>) | null }} */ ({ id: null, call: null });
 export function toLogin() {
   const chat = shownChat.id;
   return Promise.allSettled([...beforeLogin].map((keep) => { try { return keep(); } catch {} })).then(() => {

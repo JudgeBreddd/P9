@@ -200,6 +200,10 @@ test('two real daemons: machine list persistence, version gate, hold switch, mer
     const readB = await multi.readProject(projBId);
     assert.equal(readB.status, 200, JSON.stringify(readB.body));
     assert.equal(readB.body.project.name, 'Rig Project');
+    // So does a git or pull request view's call about a peer machine's chat.
+    const about = { id: b1.conversation };
+    assert.notEqual((await tA('chatFolder', about)).status, 200, 'the primary machine does not know that chat');
+    assert.equal((await multi.chatCall(b1.conversation, 'chatFolder', about)).status, 200);
 
     // Unsubscribing hook removes it from all connected peers cleanly.
     offPutBack();

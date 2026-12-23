@@ -385,8 +385,8 @@ export function createGit({ link, writer = null }) {
       const rt = await git(b.head ? ['read-tree', '--reset', b.head] : ['read-tree', '--empty'], { env: own }); if (rt.code !== 0) return fail('commit', rt);
       if (gone.length) { const out = await git(['update-index', '--force-remove', '--', ...gone], { env: own }); if (out.code !== 0) return fail('commit', out); }
       const add = await git(['add', '-A', '--', ...picked], { env: own }); if (add.code !== 0) return fail('commit', add);
-      const hook = (name, ...args) => git(['hook', 'run', '--ignore-missing', name, ...(args.length ? ['--', ...args] : [])], { env: hookEnv });
-      stillAuthorized(); // a phone revoked while git was read runs no hook and moves no branch
+      // A phone revoked while git was read, or while the hook before ran, runs no further hook and moves no branch.
+      const hook = (name, ...args) => { stillAuthorized(); return git(['hook', 'run', '--ignore-missing', name, ...(args.length ? ['--', ...args] : [])], { env: hookEnv }); };
       const pre = await hook('pre-commit');
       // ponytail: git hook run needs git 2.36 (2022); older git is refused rather than committing past the hooks.
       if (pre.code !== 0 && /not a git command|unknown subcommand/i.test(pre.out)) return refuse(409, 'git-too-old');
@@ -713,6 +713,7 @@ export function createGit({ link, writer = null }) {
       await run('git', ['worktree', 'remove', '--force', '--', folder], { cwd: root, timeout: LIMITS.actionMs });
       // The PR's branch is always fetched by its full name (a single-branch or shallow clone's refspec does not cover it).
       const env = { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK }, remote = `refs/remotes/origin/${branch}`;
+      stillAuthorized();
       const fe = await run('git', ['fetch', '--no-tags', '--recurse-submodules=no', '--', 'origin', `+refs/heads/${branch}:${remote}`], { cwd: root, timeout: LIMITS.actionMs, env });
       if (fe.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'fetch', output: fe.out, done: [] } };
       // A local branch of that name (one an earlier Work on PR left) is moved up to the PR's tip when it is behind it;
@@ -720,11 +721,12 @@ export function createGit({ link, writer = null }) {
       // push sets it (--track would be refused where no fetch refspec maps origin/<branch>).
       const local = (await look(root, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + branch])).code === 0;
       const behind = local && (await look(root, ['merge-base', '--is-ancestor', 'refs/heads/' + branch, remote])).code === 0;
-      stillAuthorized(); // the fetch can take minutes
       if (behind) {
+        stillAuthorized(); // the fetch can take minutes
         const ff = await run('git', ['branch', '-f', '--', branch, remote], { cwd: root, timeout: LIMITS.actionMs });
         if (ff.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'worktree', output: ff.out, done: ['fetch'] } };
       }
+      stillAuthorized();
       const add = await run('git', ['worktree', 'add', '--quiet', ...(local ? ['--', folder, branch] : ['--no-track', '-b', branch, '--', folder, remote])], { cwd: root, timeout: LIMITS.actionMs });
       if (add.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'worktree', output: add.out, done: ['fetch'] } };
       const t = await track(); if (t) return t;

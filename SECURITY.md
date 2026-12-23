@@ -2149,7 +2149,9 @@ answers whichever screen the window loaded (https or http only).
   title) with one fixed GraphQL query, the repository passed as variables. The request supplies the chat id only. The
   PR list and the message box's `#` picker read it. The route has no agent tool.
 - **Phone.** Every git and GitHub route here is open on the phone listener, behind its session, Origin check, CSRF token
-  and operation ID, with the same checks as the desktop's. A link token and an MCP token reach none of them. So someone
+  and operation ID, with the same checks as the desktop's. A link token and an MCP token reach none of them;
+  a linked machine, or a phone signed in to one, first signs in here with a pass (§ Phase 10 remote access, Passes) and then can use
+  them as a signed-in phone does, until the link ends or the phone is revoked. So someone
   holding your unlocked, signed-in phone can commit, push, merge and open pull requests as you, with this computer's git
   and `gh` logins, and can add a skill or change a macro; the terminal on that phone already let them run any command.
   Revoking or locking the phone stops it: a request already admitted checks its session again right before each step

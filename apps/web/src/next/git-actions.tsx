@@ -13,18 +13,18 @@ import { Textarea } from "@/components/ui/textarea"
 import { quickAction, menuItems, onDefault, prRow, prTask, failText, METHOD, GIT_WHY, gitSaid } from "../git-state.mjs"
 import { WRITE_WHY } from "../write-why.mjs"
 import { say } from "./say"
-import { liveCall } from "../live-call.mjs"
-import { openTab, phoneChat } from "./phone-chat.mjs"
+import { openTab, shownChat } from "./phone-chat.mjs"
 import { cn } from "@/lib/utils"
 
 // The repository's worktrees, each with the open chats last shown in it (git-actions.mjs worktrees); the list is its own chunk.
 export type Worktree = { folder: string; head: string | null; branch: string | null; bare: boolean; prunable: boolean; chats: string[] }
 export type TreeChat = { id: string; title: string; state: string }
 const WorktreeList = React.lazy(() => import("./worktree-list"))
-// The desktop bridge's call, or on a phone this origin's HTTP, as the PR view makes it.
-let phone: ReturnType<typeof phoneChat> | undefined
-export const gitCall = (action: string, body: object): Promise<GitAnswer> =>
-  liveCall((a: string, b: object) => ((window as any).p9?.chat ?? (phone ??= phoneChat()))(a, b), action, body).then((x: { r: GitAnswer }) => x.r, () => null)
+// A call about the chat body.id names, to the machine that chat is on; null when none was answered.
+export const gitCall = async (action: string, body: { id: string; [k: string]: unknown }): Promise<GitAnswer> => {
+  const r = await shownChat.call?.(body.id, action, body)
+  return r?.status ? r : null
+}
 
 type GitFile = { path: string; from?: string; xy: string; filtered?: boolean }
 export type GitStatus = { root: string; branch: string | null; head?: string | null; stamp?: unknown; isDefault?: boolean; files: GitFile[]; more?: boolean }
@@ -91,11 +91,19 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
     tell(gitSaid(a, r), r.status === 200)
   }
   const view = async () => {
+    const failed = () => tell({ txt: "The pull request did not open.", level: "warn" }, true)
+    const openLink = (window as any).p9?.openLink
+    // A browser opens a tab only inside the tap, so it opens the address the card already has, asking nothing first.
+    if (!openLink && !github) {
+      const known = menuItems(st, pr).find((i: { action: string }) => i.action === "view-pr")?.url
+      if (known) { try { openTab(known) } catch { failed() } return }
+    }
     const v = await viewPr()
     if (!v.url) return tell({ txt: v.why ?? "The pull request did not open.", level: "warn" })
     const number = /\/pull\/([1-9]\d*)$/.exec(v.url)?.[1]
     if (number && github) return void window.dispatchEvent(new CustomEvent("p9-github", { detail: Number(number) }))
-    Promise.resolve().then(() => ((window as any).p9?.openLink ?? openTab)(v.url)).catch(() => tell({ txt: "The pull request did not open.", level: "warn" }, true))
+    if (!openLink) return tell({ txt: "Found the pull request. Tap View PR again to open it.", level: "ok" }, true)
+    Promise.resolve().then(() => openLink(v.url)).catch(failed)
   }
   const go = (action: string) => {
     if (run) return

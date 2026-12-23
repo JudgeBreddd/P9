@@ -1,7 +1,6 @@
 import * as React from "react"
 import { GIT_WHY, METHOD, failText } from "../git-state.mjs"
-import { liveCall } from "../live-call.mjs"
-import { phoneChat } from "./phone-chat.mjs"
+import { shownChat } from "./phone-chat.mjs"
 import { CircleCheck, CircleMinus, CircleX, ExternalLink, LoaderCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -374,11 +373,10 @@ function GithubReferenceDialog({ number, read, merge, work, close, back, openLin
   )
 }
 
-// The view's calls go from here, not from the store, so /next parses none of them at start (sprint-page.tsx's way): the
-// desktop's bridge, or on a phone this origin's HTTP (the daemon opens these GitHub routes to phones).
-let phone: ReturnType<typeof phoneChat> | undefined
-export const call = (action: string, body: object): Promise<GithubAnswer> =>
-  liveCall((a: string, b: object) => ((window as any).p9?.chat ?? (phone ??= phoneChat()))(a, b), action, body).then((x: { r: GithubAnswer }) => x.r, () => ({}))
+// The view's calls are named here, not in the store, so /next parses none of them at start: each goes to the machine the
+// chat body.id names is on.
+export const call = async (action: string, body: { id: string; [k: string]: unknown }): Promise<GithubAnswer> =>
+  (await shownChat.call?.(body.id, action, body)) ?? {}
 
 // Mounted by NextApp only while a chat of a linked project is showing (keyed by chat and repository, so either
 // changing closes the view). A #N reference button in the chat, or the Git card's View PR (the "p9-github" event),
