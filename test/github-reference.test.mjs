@@ -12,6 +12,7 @@ test('GitHub references read only the linked repository and expose PR checks, co
   process.env.PATH = bin + path.delimiter + before;
   t.after(async () => { process.env.PATH = before; await rm(bin, { recursive: true, force: true }); });
   const head = 'a'.repeat(40);
+  const long = 'x'.repeat(15_000), findings = '\n```json\n{"findings": []}\n```';
   const responses = {
     'repos/example/shop/issues/12': { title: 'Issue title', state: 'open', body: 'Issue description', user: { login: 'author' } },
     'repos/example/shop/issues/13': { title: 'PR title', state: 'open', body: 'PR description', pull_request: {}, user: { login: 'author' },
@@ -23,8 +24,10 @@ test('GitHub references read only the linked repository and expose PR checks, co
       { sha: 'c'.repeat(40), commit: { message: 'Name the 100', author: { name: 'Bo', date: 'not a date' } }, author: null },
     ],
     'repos/example/shop/issues/12/comments?per_page=30': [],
-    'repos/example/shop/issues/13/comments?per_page=30': [{ id: 1, body: 'Looks good', user: { login: 'reviewer' }, created_at: '2026-12-02T08:00:00Z' }],
-    'repos/example/shop/pulls/13/comments?per_page=30&sort=created&direction=desc': [{ id: 2, path: 'app.js', body: 'Inline comment', user: { login: 'reviewer' } }],
+    'repos/example/shop/issues/13/comments?per_page=30': [{ id: 1, body: 'Looks good', user: { login: 'reviewer' }, author_association: 'MEMBER', created_at: '2026-12-02T08:00:00Z' },
+      // Longer than a plain comment may be: a review comes whole, its findings block being at the end.
+      { id: 3, body: long + findings, user: { login: 'reviewer' }, created_at: '2026-12-02T10:00:00Z' }, { id: 4, body: long, user: { login: 'reviewer' }, created_at: '2026-12-02T11:00:00Z' }],
+    'repos/example/shop/pulls/13/comments?per_page=30&sort=created&direction=desc': [{ id: 2, path: 'app.js', body: 'Inline comment', user: { login: 'reviewer' }, author_association: 'OWNER, trust me', created_at: '2026-12-02T09:00:00Z' }],
     // 31 comments: the viewer reads the last page, so the newest one is shown.
     'repos/example/shop/issues/14': { title: 'Busy issue', state: 'open', body: '', comments: 31, user: { login: 'author' } },
     'repos/example/shop/issues/14/comments?per_page=30&page=1': Array.from({ length: 30 }, (_, i) => ({ id: 100 + i, body: 'old ' + i, user: { login: 'bot' } })),
@@ -63,8 +66,10 @@ console.log(JSON.stringify(responses[args[0]]));`;
   assert.deepEqual(pr.commits, [{ sha: 'b'.repeat(40), title: 'Keep the cents', author: 'ann', at: '2026-12-01T09:00:00Z' },
     { sha: 'c'.repeat(40), title: 'Name the 100', author: 'Bo', at: null }]);
   assert.equal(pr.comments[0].at, '2026-12-02T08:00:00Z');
+  assert.deepEqual(pr.comments.map((c) => c.association), ['MEMBER', null, null, null], 'GitHub\'s word for the author, or null when it is not one');
   assert.equal(issue.commits, undefined);
-  assert.deepEqual(pr.comments.map((c) => c.body), ['Looks good', 'Inline comment']);
+  // Both kinds in one list, by time.
+  assert.deepEqual(pr.comments.map((c) => c.body), ['Looks good', 'Inline comment', long + findings, long.slice(0, 12_000)]);
   assert.match((await git.reference(id, '13', true)).diff, /^diff --git/);
   const busy = await git.reference(id, '14');
   assert.deepEqual([busy.status, busy.comments.length, busy.comments[0].body, busy.comments.at(-1)?.body, busy.commentsIncomplete], [200, 30, 'old 1', 'newest', true]);
@@ -522,7 +527,7 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
   // A later findings block's outcome counts (skipped is its own word); a numbered list item does not.
   const round2 = '**Round 2**\n\n```json\n' + JSON.stringify({ findings: [{ n: 3, file: 'src/price.js', summary: 'Say why.', outcome: 'skipped' }] }) + '\n```';
   const diff = ['diff --git a/src/cart.js b/src/cart.js', 'index 1111111..2222222 100644', '--- a/src/cart.js', '+++ b/src/cart.js', '@@ -1,4 +1,5 @@',
-    ' export function total(items) {', '-  return items.reduce((s, i) => s + i.price, 0)', '+  const cents = items.reduce((s, i) => s + Math.round(i.price * 100), 0)', '+  return cents / 100', ' }',
+    ' export function total(items) { // sum', '-  return items.reduce((s, i) => s + i.price, 0) // floats', '+  const cents = items.reduce((s, i) => s + Math.round(i.price * 100), 0) // whole cents', '+  return cents / 100', ' }',
     'diff --git a/src/price.js b/src/price.js', 'new file mode 100644', '--- /dev/null', '+++ b/src/price.js', '@@ -0,0 +1,2 @@', '+export const CENTS = 100', '+export const cents = (p) => Math.round(p * CENTS)', ''].join('\n');
   const pull = { repo: 'example/shop', number: 13, kind: 'pull', url: 'https://github.com/example/shop/pull/13', title: 'Fix card checkout', state: 'OPEN', draft: false,
     author: 'ann', branch: 'fix-cards', base: 'main', opened: '2026-12-01T10:00:00Z', updated: '2026-12-02T11:30:00Z', mergedAt: null, additions: 42, deletions: 7, files: 2,
@@ -530,8 +535,8 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
     checks: [{ name: 'Build', state: 'SUCCESS', url: 'https://github.com/example/shop/actions/runs/1', seconds: 95 },
       { name: 'Tests (linux)', state: 'FAILURE', url: 'https://github.com/example/shop/actions/runs/2', seconds: 312 },
       { name: 'Lint', state: 'IN_PROGRESS', url: null, seconds: null }, { name: 'Deploy', state: 'SKIPPED', url: null, seconds: null }],
-    comments: [{ id: 1, author: 'reviewer', at: '2026-12-02T08:00:00Z', body: review }, { id: 2, author: 'ann', at: '2026-12-02T09:00:00Z', body: '1 fixed' }, { id: 4, author: 'bob', at: '2026-12-02T09:10:00Z', body: '2. Fixed the typo' },
-      { id: 5, author: 'reviewer', at: '2026-12-02T09:20:00Z', body: round2 },
+    comments: [{ id: 1, author: 'reviewer', at: '2026-12-02T08:00:00Z', body: review }, { id: 2, author: 'ann', association: 'OWNER', at: '2026-12-02T09:00:00Z', body: '1 fixed' }, { id: 4, author: 'bob', at: '2026-12-02T09:10:00Z', body: '2. Fixed the typo' },
+      { id: 5, author: 'reviewer', association: 'COLLABORATOR', at: '2026-12-02T09:20:00Z', body: round2 },
       { id: 3, author: 'reviewer', at: '2026-12-02T10:00:00Z', body: 'Looks **good**.' }],
     commentsIncomplete: false, canMerge: true, head: 'a'.repeat(40),
     commits: [{ sha: 'b'.repeat(40), title: 'Keep the cents', author: 'ann', at: '2026-12-01T09:00:00Z' }, { sha: 'c'.repeat(40), title: 'Name the 100', author: 'ann', at: '2026-12-01T09:30:00Z' }] };
@@ -562,6 +567,8 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
     assert.notEqual(await colour(header.getByText('+42', { exact: true })), await colour(header.getByText('−7', { exact: true })), 'added green, removed red');
     assert.equal(await colour(header.getByText('fix-cards → main')), await colour(dialog.getByText('#13', { exact: true }).first()), 'branches in the PR number\'s blue');
     // Wide on a desktop, the whole screen on a phone.
+    // Measured once the opening animation, which scales it, has ended.
+    await dialog.evaluate((el) => Promise.allSettled(el.getAnimations().map((a) => a.finished)));
     const box = await dialog.boundingBox();
     if (say === 'phone') assert.ok(box.width >= 389 && box.height >= 899, 'phone: full screen ' + JSON.stringify(box));
     else assert.ok(box.width >= 1000, 'desktop: a large panel ' + JSON.stringify(box));
@@ -623,6 +630,25 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
     await findings.getByRole('button', { name: 'src/price.js', exact: true }).click();
     await dialog.getByRole('region', { name: 'src/price.js' }).and(dialog.locator('[data-target]')).waitFor();
     await shot('diff-dark');
+    // Azure's diff code takes Azure's own colours (next.css --code-*).
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'p9-event-horizon-azure'; });
+    await page.waitForTimeout(300);
+    // A diff sits on the dialog, lighter than a chat's code block, under a green or red tint: comments stay readable.
+    const ratios = await cart.locator('[data-kind] span[style]').evaluateAll((els) => {
+      const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const paint = (layers) => { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 1, 1); for (const c of layers) { ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); } return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+      const light = (rgb) => rgb.map((v) => v / 255).map((v) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+      return els.filter((s) => s.textContent.trim().startsWith('//')).map((s) => {
+        const under = [];
+        for (let n = s; n; n = n.parentElement) under.unshift(getComputedStyle(n).backgroundColor);
+        const [hi, lo] = [light(paint([...under, getComputedStyle(s).color])), light(paint(under))].sort((a, b) => b - a);
+        return (hi + 0.05) / (lo + 0.05);
+      });
+    });
+    assert.equal(ratios.length, 3, 'a comment on a context, a removed and an added line');
+    assert.ok(Math.min(...ratios) >= 4.5, 'Azure diff comments read at ' + ratios.map((r) => r.toFixed(2)));
+    await shot('diff-azure');
+    await page.evaluate(() => { delete document.documentElement.dataset.theme; });
     // Commits.
     await dialog.getByRole('tab', { name: /^Commits/ }).click();
     if (say === 'phone') await dialog.getByText('Showing the first 100 commits.').waitFor();

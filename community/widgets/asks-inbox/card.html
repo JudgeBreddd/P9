@@ -70,6 +70,9 @@
     window.p9answer(r.ask.id, text);
   };
 
+  // What its agent goes with when no answer comes, and when.
+  const unanswered = (ask) => { const at = new Date(ask.ifNoAnswer.at);
+    return `With no answer, ${ask.agent || 'The agent'} goes with ${ask.ifNoAnswer.choice.split('\n').join(', ')} at ${at.toLocaleString([], { ...(at.toDateString() !== new Date().toDateString() && { weekday: 'short' }), hour: 'numeric', minute: '2-digit' })}.`; };
   const row = (ask) => {
     const r = { ask, busy: false, el: make('li') };
     const from = make('div', 'from');
@@ -86,7 +89,7 @@
       box.append(make('p', '', `${agent} went with ${chose.choice.split('\n').join(', ')}`));
       if (chose.why || chose.by === 'timer') box.append(make('p', 'why', chose.why || 'No answer came in time.'));
       pick(chose.choice, 'rec', 'Keep it', box);
-    } else if (ask.ifNoAnswer) r.el.append(make('p', 'why', `With no answer, ${agent} goes with ${ask.ifNoAnswer.choice.split('\n').join(', ')} at ${new Date(ask.ifNoAnswer.at).toLocaleString([], { ...(new Date(ask.ifNoAnswer.at).toDateString() !== new Date().toDateString() && { weekday: 'short' }), hour: 'numeric', minute: '2-digit' })}.`));
+    } else if (ask.ifNoAnswer) r.none = r.el.appendChild(make('p', 'why', unanswered(ask)));
     r.el.append(opts);
     if (ask.recommended && !chose) pick(ask.recommended, 'rec').title = 'Recommended';
     const first = chose ? chose.choice : ask.recommended;
@@ -122,6 +125,7 @@
       else if (r.busy) lock(r, false);
       r.ask = { ...a, age: Number.isFinite(a.age) ? a.age : Date.now() - Date.parse(a.at) || 0 };
       r.got = Date.now();
+      if (r.none && a.ifNoAnswer) r.none.textContent = unanswered(a); // a later time alone: in place
       r.title.textContent = a.title || 'A chat';
       r.folder.textContent = base(a.folder);
       r.folder.title = a.folder || '';

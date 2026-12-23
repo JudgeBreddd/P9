@@ -15,6 +15,7 @@ import { WIZ_ERR } from '../apps/web/src/wiz-err.mjs';
 import { FRONT_NAME } from '../apps/server/agents.mjs';
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
+import { fileText, fileTextIs } from './file-text.mjs';
 
 const OP = '11111111-2222-4333-8444-555555555555';
 const fakeFetch = (answer = () => ({ status: 200, json: async () => ({ ok: true }) })) => {
@@ -573,9 +574,16 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   assert.equal(await view.locator('[data-file="notes/plan.txt"]').count(), 1);
   await shot(page, 'phone-next-files');
   await view.getByRole('textbox', { name: 'Search files' }).fill('');
+  // A Markdown file that opens to read fetches the editor too, so Edit works if the signal is gone by then.
+  const editor = page.locator('[data-slot="file-editor"]');
+  const fetched = page.waitForResponse((r) => /\/code-editor[-.][^/]+\.js$/.test(new URL(r.url()).pathname), { timeout: 15000 });
+  await view.locator('[data-file="readme.md"]').click();
+  await editor.locator('[data-slot="file-rendered"]').waitFor();
+  await fetched;
+  await page.keyboard.press('Escape');
+  await editor.waitFor({ state: 'detached' });
   // Edit and save: the file changes on disk.
   await view.locator('[data-file="notes/plan.txt"]').click();
-  const editor = page.locator('[data-slot="file-editor"]');
   const text = editor.locator('[data-slot="file-text"]');
   await text.fill('changed\n');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
@@ -613,17 +621,31 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await editor.locator('[data-slot="file-conflict"]').waitFor();
   await shot(page, 'phone-next-files-conflict');
   await editor.getByRole('button', { name: 'Load disk version', exact: true }).click();
-  assert.equal(await text.inputValue(), 'theirs\n');
+  assert.equal(await fileText(page), 'theirs\n');
+  await text.press('ControlOrMeta+z');
+  assert.equal(await fileText(page), 'theirs\n', 'undo does not bring the old text back over the disk\'s');
+  await editor.press('ControlOrMeta+z');
+  assert.equal(await page.locator('[aria-label="Search files"]').inputValue(), '', 'nor, with the cursor in no field, undo the search behind the file');
   await page.keyboard.press('Escape');
   // Markdown opens rendered; Edit shows its text, Preview renders it again.
   await view.locator('[data-file="readme.md"]').click();
   await editor.locator('[data-slot="file-rendered"] strong', { hasText: 'bold' }).waitFor();
   await shot(page, 'phone-next-files-md');
   await editor.getByRole('button', { name: 'Edit', exact: true }).click();
-  assert.match(await text.inputValue(), /\*\*bold\*\*/);
+  assert.match(await fileText(page), /\*\*bold\*\*/);
   await editor.getByRole('button', { name: 'Preview', exact: true }).click();
   await editor.locator('[data-slot="file-rendered"]').waitFor();
-  await page.keyboard.press('Escape');
+  // Ask the agent goes back to the chat with the selected lines in its message box, not sent.
+  await editor.getByRole('button', { name: 'Edit', exact: true }).click();
+  await text.press('ControlOrMeta+a');
+  await editor.getByRole('button', { name: 'Ask the agent', exact: true }).click();
+  await dock.waitFor();
+  assert.match(await dock.inputValue(), /^`readme\.md` lines? [\d-]+:\n```markdown\n[^]*\*\*bold\*\*[^]*\n```\n$/);
+  await dock.fill('');
+  // The notices of the saves above lie over the bottom tabs until they go or are closed.
+  // One behind another has no Close of its own until it is in front.
+  while (await page.locator('[data-slot="toast-content"]').count()) { await page.getByRole('button', { name: 'Close toast' }).first().click({ timeout: 2000 }).catch(() => {}); await page.waitForTimeout(600); }
+  await tab('Files').click();
   // An image is shown read-only.
   await view.locator('[data-file="dot.png"]').click();
   await editor.locator('img[alt="dot.png"]').waitFor();
@@ -663,14 +685,14 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await text.fill('after restart\n');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByText(/outside folder closed.*Your text is still here/).waitFor();
-  assert.equal(await text.inputValue(), 'after restart\n', 'the editor stays open with the text');
+  assert.equal(await fileText(page), 'after restart\n', 'the editor stays open with the text');
   await shot(page, 'phone-next-files-restart-save');
   await page.keyboard.press('Escape');
   await view.getByRole('button', { name: 'Change folder' }).click();
   await where.fill(outside);
   await ask.getByRole('button', { name: 'Open folder', exact: true }).click();
   await view.locator('[data-file="away.txt"]').click();
-  assert.equal(await text.inputValue(), 'after restart\n');
+  assert.equal(await fileText(page), 'after restart\n');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await editor.getByText('saved', { exact: true }).waitFor();
   assert.equal(await readFile(path.join(outside, 'away.txt'), 'utf8'), 'after restart\n');
@@ -710,7 +732,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await page.getByRole('status').getByText('Your sign-in ended. Log in again: what you typed is kept.').waitFor({ timeout: 5000 });
   await page.goto(server.origin + '/next/');
   await editor.getByText('draft', { exact: true }).waitFor({ timeout: 30000 });
-  assert.equal(await text.inputValue(), 'kept through sign-in\n');
+  assert.equal(await fileText(page), 'kept through sign-in\n');
   await shot(page, 'phone-next-files-kept');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await editor.getByText('saved', { exact: true }).waitFor();
@@ -720,7 +742,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await page.evaluate((d) => localStorage.setItem('p9-file-draft', JSON.stringify({ path: 'notes/plan.txt', hash: d.hash, content: d.content, text: 'typed in 0.1.8\n' })), disk);
   await page.goto(server.origin + '/next/');
   await editor.getByText('draft', { exact: true }).waitFor({ timeout: 30000 });
-  assert.equal(await text.inputValue(), 'typed in 0.1.8\n');
+  assert.equal(await fileText(page), 'typed in 0.1.8\n');
   assert.equal(await page.evaluate(() => localStorage.getItem('p9-file-draft')), null, 'the old key is read once');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await editor.getByText('saved', { exact: true }).waitFor();
@@ -976,7 +998,7 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
   await shot(page, 'phone-next-reply-paths');
   await link('notes/plan.txt').click();
   const editor = page.locator('[data-slot="file-editor"]');
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'first line\n');
+  await fileTextIs(page, 'first line\n');
   await shot(page, 'phone-next-reply-path-editor');
   // Saved through the phone's files route, as from the Files tab.
   await editor.locator('[data-slot="file-text"]').fill('from the reply\n');

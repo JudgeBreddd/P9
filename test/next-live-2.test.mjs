@@ -8,13 +8,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createLiveStore, toMessages, ago, quoteContext, nearestAt } from '../apps/web/src/next/live-store.mjs';
 import { liveCard, changeName } from '../apps/web/src/next/live-card.mjs';
-import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
+import { createSeededFakeStore } from '../apps/web/src/next/demo-store.mjs';
 import { publicAgents, CATALOG } from '../apps/server/agents.mjs';
 import { lastModels, lastPickers, listsAt } from '../apps/web/src/model-lists.mjs';
 import { TAIL_MAX, canonKey } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted, modes } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
 import { A, B, C, HISTORY, LIST, LONG, N0, N1, T0, bridge, chunk, ev, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
+import { fileReadOnly, fileText, fileTextIs } from './file-text.mjs';
 
 test('live store: during an agent change the old chat stays open and the new one stays out of the list until the box has moved', async (t) => {
   const E = 'chat-s6';
@@ -343,6 +344,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
       if (action === 'prompt' && !body.text.startsWith('refuse') && !body.files?.some(f => f.name.startsWith('refuse'))) return { status: 202, body: {} };
       if (action === 'prompt') { await new Promise(r => (window.__holds ||= []).push(r)); return { status: 409, body: { error: 'turn-running' } }; }
       if (action === 'create') return { status: 201, body: { conversation: 'chat-new' } };
+      if (action === 'quickNote') return { status: 200, body: { text: '', rev: 0 } };
       if (action === 'deleteChat') { if (!window.__delOnce) { window.__delOnce = 1; await new Promise(r => (window.__delHolds ||= []).push(r)); } return { status: 503, body: { error: 'daemon-unavailable' } }; }
       return new Promise(() => {});
     } };
@@ -7218,7 +7220,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   // A code file opens in the editor and has Preview: a Code Block in the file's language, coloured; Edit goes back to the text.
   await panel.locator('[data-file="proj/src/b.py"]').click();
   await ed.waitFor();
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'x = 1\n'.repeat(20));
+  await fileTextIs(page, 'x = 1\n'.repeat(20));
   await foot.getByRole('button', { name: 'Preview' }).click();
   const view = ed.locator('[data-slot="file-rendered"] [data-slot="code-block"]');
   await view.getByRole('button', { name: 'Language: Python' }).waitFor();
@@ -7232,7 +7234,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   // A file opens in the editor with its text; an edit is a draft, Ctrl S saves it with the hash it was read with.
   await panel.locator('[data-file="proj/README.md"]').click();
   await ed.waitFor();
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === '# Hi\nline two\n');
+  await fileTextIs(page, '# Hi\nline two\n');
   assert.equal(await panel.locator('[data-file="proj/README.md"]').getAttribute('aria-current'), 'true', 'the open file is marked in the tree');
   // The first save's answer carries the text the daemon wrote (another than the one sent): the editor shows it, saved.
   await page.evaluate(() => window.__answers.push({ status: 200, body: { hash: 'h2', content: '# Hi\nmine, as written\n' } }, { status: 409, body: { diskContent: 'disk text', diskHash: 'h3' } },
@@ -7243,7 +7245,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await text.press('Control+s');
   await toast('Saved proj/README.md');
   await foot.getByText('saved', { exact: true }).waitFor();
-  assert.equal(await text.inputValue(), '# Hi\nmine, as written\n', 'the editor shows the text the file holds');
+  assert.equal(await fileText(page), '# Hi\nmine, as written\n', 'the editor shows the text the file holds');
   // Changed on disk: the bar says so; Load disk version takes the disk's text and hash.
   await text.fill('second');
   await text.press('Control+s');
@@ -7253,7 +7255,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-conflict ' + (await page.screenshot()).toString('base64'));
   await bar.getByRole('button', { name: 'Load disk version' }).click();
   await bar.waitFor({ state: 'detached' });
-  assert.equal(await text.inputValue(), 'disk text');
+  assert.equal(await fileText(page), 'disk text');
   // Again, then Save mine over it saves with the disk's hash.
   await text.fill('third');
   await text.press('Control+s');
@@ -7264,20 +7266,20 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   // Ctrl S saves from anywhere in the editor, here with a button focused, not only from the text.
   await foot.getByRole('button', { name: 'Discard' }).press('Control+s');
   await toast('Could not save proj/README.md: no permission to write it (EACCES). Your text is still here.');
-  assert.equal(await text.inputValue(), 'fourth');
+  assert.equal(await fileText(page), 'fourth');
   assert.deepEqual(await page.evaluate(() => window.__saves), [
     { path: 'proj/README.md', hash: 'h1', content: '# Hi\nmine\n' }, { path: 'proj/README.md', hash: 'h2', content: 'second' },
     { path: 'proj/README.md', hash: 'h3', content: 'third' }, { path: 'proj/README.md', hash: 'h4', content: 'third' },
     { path: 'proj/README.md', hash: 'h5', content: 'fourth' }]);
   await foot.getByRole('button', { name: 'Discard' }).click();
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === '# Hi\nline two\n');
+  await fileTextIs(page, '# Hi\nline two\n');
   assert.equal(await page.evaluate(() => window.__saves.length), 5, 'Discard sends no save');
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'detached' });
   // A clean file changed on disk meanwhile opens as it is now, not as it was first read.
   await page.evaluate(() => { window.__disk['proj/README.md'] = { content: 'an agent wrote this', hash: 'h6' }; });
   await panel.locator('[data-file="proj/README.md"]').click();
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'an agent wrote this');
+  await fileTextIs(page, 'an agent wrote this');
   // Reopened when its re-read fails: it says Not readable, with no text box holding the copy read before.
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'detached' });
@@ -7289,7 +7291,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await ed.waitFor({ state: 'detached' });
   await page.evaluate(() => { window.__disk['proj/README.md'] = window.__gone; });
   await panel.locator('[data-file="proj/README.md"]').click();
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'an agent wrote this');
+  await fileTextIs(page, 'an agent wrote this');
   // A save's answer that lands after another file opened stays off that file: no bar, and its draft is kept.
   await page.evaluate(() => window.__answers.push('hold'));
   await text.fill('late');
@@ -7306,12 +7308,12 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'detached' });
   await panel.locator('[data-file="proj/src/a.txt"]').click();
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'aaa');
+  await fileTextIs(page, 'aaa');
   await text.fill('b draft');
   await page.evaluate(() => window.__release({ status: 409, body: { diskContent: 'README on disk', diskHash: 'h7' } }));
   await toast('proj/README.md changed on disk since you opened it. Your text is still here.');
   assert.equal(await ed.locator('[data-slot="file-conflict"]').count(), 0, 'the other file shows no conflict bar');
-  assert.equal(await text.inputValue(), 'b draft');
+  assert.equal(await fileText(page), 'b draft');
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'detached' });
   // An image shows read-only.
@@ -7336,8 +7338,8 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await page.getByText('Old chat', { exact: true }).click();
   await where.getByText('Plans / files', { exact: true }).waitFor();
   await panel.locator(`[data-file=":project-files/${P3}/plan.md"]`).click();
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'the plan');
-  assert.equal(await text.getAttribute('readonly'), '', 'a project file is read-only');
+  await fileTextIs(page, 'the plan');
+  assert.ok(await fileReadOnly(page), 'a project file is read-only');
   assert.ok(await foot.getByText('Read-only', { exact: true }).isVisible());
   await ed.getByText('plan.md', { exact: true }).first().waitFor();
   // Switching chats switches Current project both ways: back to the folder project's chat, then again to the P9 one.
@@ -7349,15 +7351,15 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Old chat' }).click();
   await where.getByText('Plans / files', { exact: true }).waitFor();
   await panel.locator(`[data-file=":project-files/${P3}/plan.md"]`).click();
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'the plan');
+  await fileTextIs(page, 'the plan');
   // At phone width the panel is in the cards' drawer, and the editor opens over it.
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Open workspace panels' }).click();
   await panel.locator(`[data-file=":project-files/${P3}/plan.md"]`).click();
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'the plan'
-    && document.querySelector('[data-slot="file-editor"]').getAnimations().every(a => a.playState === 'finished'));
+  await fileTextIs(page, 'the plan');
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-editor"]').getAnimations().every(a => a.playState === 'finished'));
   assert.ok(await text.isVisible(), 'the editor shows over the drawer');
   // A refused save's notice leaves the editor's Save and Discard in reach.
   await page.keyboard.press('Escape');
@@ -7365,7 +7367,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   if (!(await panel.isVisible())) await page.getByRole('button', { name: 'Open workspace panels' }).click();
   await panel.getByRole('button', { name: 'Workspace' }).click();
   await panel.locator('[data-file="top.md"]').click();
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'top');
+  await fileTextIs(page, 'top');
   await page.evaluate(() => window.__answers.push({ status: 500, body: { error: 'EACCES' } }));
   await text.fill('top, edited');
   await text.press('Control+s');
@@ -7457,7 +7459,7 @@ test('/next Files panel: New file, New folder, rename and delete go through the 
   // A draft, then rename onto a taken name: the route's refusal shows in the ask, which stays open; then a free name.
   await panel.locator('[data-file="proj/README.md"]').click();
   const text = page.locator('[data-slot="file-text"]');
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === '# Hi');
+  await fileTextIs(page, '# Hi');
   await text.fill('# Hi, draft');
   await page.keyboard.press('Escape');
   await page.locator('[data-slot="file-editor"]').waitFor({ state: 'detached' });
@@ -7473,7 +7475,7 @@ test('/next Files panel: New file, New folder, rename and delete go through the 
   assert.equal(await panel.locator('[data-file="proj/README.md"]').count(), 0);
   assert.deepEqual((await calls()).filter(([a]) => a === 'fileRename').at(-1), ['fileRename', { path: 'proj/README.md', to: 'proj/NOTES.md' }]);
   await panel.locator('[data-file="proj/NOTES.md"]').click();
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === '# Hi, draft');
+  await fileTextIs(page, '# Hi, draft');
   await page.keyboard.press('Escape');
   await page.locator('[data-slot="file-editor"]').waitFor({ state: 'detached' });
   // Delete asks first, says the draft goes too; Cancel sends nothing.
@@ -7695,7 +7697,7 @@ test('/next: a path in a reply opens in the Files editor, at its line; one gone 
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT reply-path-links ' + (await page.screenshot()).toString('base64'));
   // A workspace file opens by its path, in the editor.
   await link('docs/plan.md').click();
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'the plan');
+  await fileTextIs(page, 'the plan');
   await ed.getByText('docs/plan.md', { exact: true }).first().waitFor();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT reply-path-editor ' + (await page.screenshot()).toString('base64'));
   await page.keyboard.press('Escape');
@@ -7703,20 +7705,20 @@ test('/next: a path in a reply opens in the Files editor, at its line; one gone 
   // Outside the workspace (Unrestricted mode): by its real path, opened with Enter.
   await link('/srv/out/notes.txt').focus();
   await page.keyboard.press('Enter');
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'outside notes');
+  await fileTextIs(page, 'outside notes');
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'detached' });
   // A project's own file: read by the chat's project, read-only.
   await link('brief.md').click();
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'the brief');
-  assert.equal(await text.getAttribute('readonly'), '', 'a project file is read-only');
+  await fileTextIs(page, 'the brief');
+  assert.ok(await fileReadOnly(page), 'a project file is read-only');
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'detached' });
   // A path with a line: the editor opens with the cursor on that line, scrolled to it.
   await link('docs/long.txt:30').click();
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value.startsWith('line 1\n'));
-  const at = await text.evaluate(t => ({ line: t.value.slice(0, t.selectionStart).split('\n').length, top: t.scrollTop, focused: document.activeElement === t }));
-  assert.equal(at.line, 30, 'the cursor is on line 30');
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-editor"] .cm-scroller')?.scrollTop > 0);
+  const at = await text.evaluate(t => ({ line: document.getSelection().anchorNode.parentElement.closest('.cm-line')?.textContent, top: t.closest('.cm-scroller').scrollTop, focused: document.activeElement === t }));
+  assert.equal(at.line, 'line 30', 'the cursor is on line 30');
   assert.ok(at.top > 0 && at.focused, 'scrolled to it, in focus: ' + JSON.stringify(at));
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'detached' });
@@ -7746,7 +7748,7 @@ test('/next: a file opened from a chat wraps its long lines, with each line numb
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const history = [ev(1, A, 'user', { text: 'Where is it?' }), chunk(2, A, 'See `docs/wide.txt`.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
-  const wide = ['short one', 'a long line ' + 'that keeps going and going '.repeat(30) + 'end', 'third', 'x'.repeat(600), 'last'].join('\n');
+  const wide = ['short one', 'a long line ' + 'that keeps going and going '.repeat(12) + 'end', 'third', 'x'.repeat(300), 'last'].join('\n');
   await page.addInitScript(({ list, history, wide }) => {
     window.p9 = {
       chat: async (action, body) => {
@@ -7764,19 +7766,19 @@ test('/next: a file opened from a chat wraps its long lines, with each line numb
   await link.waitFor({ timeout: 15000 });
   const fits = async (shot, value = wide) => {
     await link.click();
-    await page.waitForFunction((w) => document.querySelector('[data-slot="file-text"]')?.value === w, value);
+    await fileTextIs(page, value);
     const ed = page.locator('[data-slot="file-editor"]');
-    // The gutter is measured after the textarea is laid out; wait for its wrapped rows. A timeout falls through to the asserts
-    // below, which say what is wrong (sideways overflow, or which gutter rows did not wrap).
-    await page.waitForFunction(() => document.querySelector('[data-slot="file-editor"] pre').textContent.split('\n').length > 5, null, { timeout: 5000 }).catch(() => {});
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished))); // the dialog fades in
     const got = await ed.evaluate((e) => {
-      const ta = e.querySelector('[data-slot="file-text"]'), rows = e.querySelector('pre').textContent.split('\n');
-      return { over: ta.scrollWidth - ta.clientWidth, numbers: rows.filter(Boolean), at: [2, 3, 4, 5].map(n => rows.indexOf(String(n))) };
+      const box = e.querySelector('.cm-scroller'), top = (x) => Math.round(x.getBoundingClientRect().top);
+      const gutter = [...e.querySelectorAll('.cm-lineNumbers .cm-gutterElement')].filter(x => x.style.visibility !== 'hidden');
+      const lines = [...e.querySelectorAll('.cm-line')], row = parseFloat(getComputedStyle(lines[0]).lineHeight);
+      return { over: box.scrollWidth - box.clientWidth, numbers: gutter.map(x => x.textContent), apart: gutter.map((x, i) => top(x) - top(lines[i])), at: gutter.slice(1).map(x => Math.round((top(x) - top(gutter[0])) / row)) };
     });
+    assert.ok(got.apart.every(x => Math.abs(x) <= 1), 'each number is level with its line: ' + JSON.stringify(got));
     assert.equal(got.over, 0, 'no sideways scroll: ' + JSON.stringify(got));
     assert.deepEqual(got.numbers, ['1', '2', '3', '4', '5'], 'one number per line, none added');
     assert.ok(got.at[1] > got.at[0] + 1 && got.at[3] > got.at[2] + 1, 'lines 2 and 4 wrap onto blank gutter rows: ' + JSON.stringify(got.at));
-    await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished))); // the dialog fades in
     if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + shot + ' ' + (await page.screenshot()).toString('base64'));
     await page.keyboard.press('Escape');
     await ed.waitFor({ state: 'detached' });
@@ -7787,7 +7789,7 @@ test('/next: a file opened from a chat wraps its long lines, with each line numb
   // A draft reopened: its text is there at once, and the gutter still wraps.
   await link.click();
   const text = page.locator('[data-slot="file-text"]');
-  await page.waitForFunction((w) => document.querySelector('[data-slot="file-text"]')?.value === w, wide);
+  await fileTextIs(page, wide);
   await text.press('ControlOrMeta+End');
   await text.pressSequentially('!');
   await page.keyboard.press('Escape');

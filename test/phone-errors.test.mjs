@@ -47,6 +47,13 @@ test('O128: the phone sends the structure of its uncaught errors, rejections and
     "void Promise.reject('o128 private draft words plain');"].join('\n') }));
 
   // 1. A thrown error, two rejections and a script that fails to load: one line each, structure only.
+  // The browser's own notice about a resize that waits a frame comes first, and is not reported.
+  await phone.page.evaluate(() => new Promise((done) => {
+    const box = document.body.appendChild(document.createElement('div')); let n = 0;
+    const seen = new ResizeObserver(() => { if (n++ < 3) box.style.height = n * 10 + 'px'; });
+    addEventListener('error', (e) => { if (e.message.startsWith('ResizeObserver loop')) { seen.disconnect(); box.remove(); done(); } });
+    seen.observe(box);
+  }));
   await phone.page.evaluate(() => {
     for (const src of ['/_astro/o128-throw.js?t=1', '/_astro/o128-missing.js']) { const script = document.createElement('script'); script.src = src; document.head.append(script); }
   });

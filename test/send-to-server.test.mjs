@@ -170,8 +170,12 @@ test('O310: the first message after a move may be a typed /goal: the move note g
 test('Send to server: the laptop copy is stopped and marked moved, and a lost answer never makes two', { skip, timeout: 60000 }, async (t) => {
   const { laptop, server, move } = await pair(t);
   const { id } = await chat(laptop, 'hello');
+  assert.equal((await call(laptop, '/chat/' + id + '/quick-note', 'POST', { text: 'ask about the port', rev: 0 })).status, 200);
   assert.equal((await move(id)).status, 200);
   assert.equal((await listed(laptop, id)).state, 'moved');
+  // The quick note went with the chat, and the copy left here takes no more writing.
+  assert.equal((await call(server, '/chat/' + id + '/quick-note')).text, 'ask about the port');
+  assert.equal((await call(laptop, '/chat/' + id + '/quick-note', 'POST', { text: 'too late', rev: 1 })).status, 409);
   assert.deepEqual((await events(laptop, id)).find((e) => e.type === 'moved').data, { host: 'test-host' });
   // Nothing here runs it again: a message, Stop, Hand off and a second move are all refused, and it stays moved.
   const prompt = await call(laptop, '/chat/' + id + '/prompt', 'POST', { text: 'still here?' });

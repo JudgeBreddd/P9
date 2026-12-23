@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createFakeStore, createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
+import { createFakeStore } from '../apps/web/src/next/fake-store.mjs';
+import { createSeededFakeStore } from '../apps/web/src/next/demo-store.mjs';
 import { storeContract } from './next-store-contract.mjs';
 
 test('fake store is stateful in-memory (add appears, delete removes)', () => {

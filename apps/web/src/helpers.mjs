@@ -66,20 +66,6 @@ export const svg = {
 };
 export const bytes = n => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 export const esc = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-// A wrapping editor's line numbers (/next's file editor): each line's number on its first
-// row, then one blank row per extra row it wraps onto, measured in a hidden copy with the textarea's font and width. The
-// textarea wraps as the copy does (white-space pre-wrap, overflow-wrap anywhere). Null while the textarea is hidden.
-// ponytail: re-measures the whole file on every change; fine for the files these editors open
-export function wrapRows(ta) {
-  if (!ta.clientWidth) return null;
-  const cs = getComputedStyle(ta), lh = parseFloat(cs.lineHeight), copy = document.createElement('div');
-  copy.style.cssText = `position:absolute;visibility:hidden;white-space:pre-wrap;overflow-wrap:anywhere;font:${cs.font};letter-spacing:${cs.letterSpacing};tab-size:${cs.tabSize};width:${ta.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)}px`;
-  copy.innerHTML = ta.value.split('\n').map(l => `<div>${esc(l) || ' '}</div>`).join('');
-  document.body.append(copy);
-  const rows = [...copy.children].map((r, i) => (i + 1) + '\n'.repeat(Math.max(1, Math.round(r.offsetHeight / lh)) - 1)).join('\n');
-  copy.remove();
-  return rows;
-}
 // The Sprint tracker's times, readable: an ISO time is the device's local time without seconds ("6:53 PM"), with
 // "tomorrow" / "yesterday" or a short date when the day is not today; anything else (such as "07:00") is shown as written.
 const ISO = /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/;
@@ -103,6 +89,7 @@ export const info = (tip, section) => `<button class="info" type="button" data-d
 // was a while (a send waits up to 90 s, twice), and for a send that the message is back in the box (liveChat.prompt).
 const CHAT_VERB = { prompt: 'send', upload: 'send the file', answer: 'send your answer', cancel: 'stop the turn', create: 'start the chat', stop: 'stop the chat' };
 // macro: a prompt macro's send (#645 r6 4), which never took the box: nothing goes back into it, so it is not said to.
+// 'button': the PR view's Explain or Fix findings, the same, in a button's words.
 export function chatFailed(action, body, ms, macro) {
   // The daemon refuses a new chat in an archived project (chat.mjs create): the project must come back first.
   if (action === 'create' && body?.error === 'project-archived') return 'This project is archived. Unarchive it before starting a chat.';
@@ -113,9 +100,9 @@ export function chatFailed(action, body, ms, macro) {
   // until taken back): the daemon's message says which.
   if ((action === 'prompt' || action === 'upload') && /-(too-large|unreadable|taken|not-saved)$|^handed-off$/.test(body?.error)) return body.message ?? null;
   // O255: mid-turn sends wait in the daemon, so this refusal is a run nobody prompted (its end sends nothing waiting) or a Stop.
-  if (action === 'prompt' && body?.error === 'outcome-unknown') return 'Still not sure your message arrived: P9 has not finished it after ' + (ms >= 120000 ? Math.round(ms / 60000) + ' minutes' : Math.round(ms / 1000) + ' seconds') + (macro ? '. Check the chat before running the macro again.' : '. It is back in the box; check the chat before sending it again.');
+  if (action === 'prompt' && body?.error === 'outcome-unknown') return 'Still not sure your message arrived: P9 has not finished it after ' + (ms >= 120000 ? Math.round(ms / 60000) + ' minutes' : Math.round(ms / 1000) + ' seconds') + (macro ? `. Check the chat before ${macro === 'button' ? 'pressing the button' : 'running the macro'} again.` : '. It is back in the box; check the chat before sending it again.');
   if (action === 'prompt' && (body?.error === 'macro-changed' || body?.error === 'unknown-macro')) return 'Not sent: this macro changed or is gone since the card read it. The menu shows it as it is now.'; // U11 (#645 B5)
-  if (action === 'prompt' && /^turn-[rs]/.test(body?.error)) return macro ? 'Not sent: the agent is busy. Run the macro again when it is free.' : 'Not sent: the agent is busy; it is back in the box.';
+  if (action === 'prompt' && /^turn-[rs]/.test(body?.error)) return macro ? `Not sent: the agent is busy. ${macro === 'button' ? 'Press the button' : 'Run the macro'} again when it is free.` : 'Not sent: the agent is busy; it is back in the box.';
   if (body?.error === 'profile-gone') return 'This chat\'s provider profile was removed in Settings. The chat can be read, not continued.';
   if (body?.error !== 'daemon-unavailable') return null;
   const who = body.host ? 'P9 on ' + body.host : 'P9 on this computer', minutes = Math.round(ms / 60000);
@@ -169,6 +156,9 @@ export function paceRow(label, w, mins, now = Date.now()) {
     + `<span class="prow-p"${pace ? ` title="${PACE[pace.state][1]}"` : ''}>${word}</span>${reset}</div>`
     + `<div class="pbar" role="img" aria-label="${esc(label)}: ${!w ? 'not recorded' : used + '% used' + (pace ? ', ' + Math.round(pace.elapsed * 100) + '% of the window gone. ' + PACE[pace.state][1] + (proj === null ? '' : `. Projected use at the reset: ${proj}%.`) : '')}"><i style="width:${used}%"></i>${pace ? `<u style="left:${at}%"></u>` : ''}</div></div>`;
 }
+
+// A screen used by finger: its keyboard's return is a new line and its buttons are the only way to save.
+export const touchScreen = () => !!globalThis.matchMedia?.('(pointer: coarse)').matches;
 
 // One line per provider for the plan limits from /usage (apps/server/limits.mjs). A window whose reset time has passed
 // shows "new window": the old figure expired and the new one is not known until the tool records it again.

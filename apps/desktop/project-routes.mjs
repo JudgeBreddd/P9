@@ -69,6 +69,9 @@ export const projectRoutes = (uuid) => {
     removeSchedule: ({ id, schedule, by, ...rest }) => uuid(id) && uuid(schedule) && ['you', 'agent'].includes(by) && !Object.keys(rest).length && ['DELETE', `/chat/${id}/schedules/${schedule}?` + new URLSearchParams({ by })],
     // The sidebar's Scheduled jobs, set in no chat: no job lists them, a job's id removes it, a job's fields save it.
     jobs: ({ job, ...rest }) => !Object.keys(rest).length && (job === undefined ? ['GET', '/jobs'] : uuid(job) ? ['DELETE', `/jobs/${job}`] : body(job) && ['POST', '/jobs', job]),
+    // The chat's quick note: read it, or save text typed on revision rev.
+    quickNote: ({ id, text, rev, ...rest }) => uuid(id) && !Object.keys(rest).length && (text === undefined && rev === undefined ? ['GET', `/chat/${id}/quick-note`]
+      : typeof text === 'string' && Number.isSafeInteger(rev) && ['POST', `/chat/${id}/quick-note`, { text, rev }]),
     goalLine: ({ id, text, ...rest }) => uuid(id) && typeof text === 'string' && !Object.keys(rest).length && ['POST', `/chat/${id}/goal-line`, { text }],
     // Git actions (SECURITY.md § Git actions): the card's git state and one commit on the chat's folder.
     // folder: one of the repository's worktrees (the Git card's worktree list), checked by the server against git's own list.
@@ -87,6 +90,7 @@ export const projectRoutes = (uuid) => {
     renameChat: ({ id, title, ...rest }) => uuid(id) && typeof title === 'string' && !Object.keys(rest).length && ['POST', `/chat/${id}/rename`, { title }],
     archiveChat: ({ id, archived, ...rest }) => uuid(id) && typeof archived === 'boolean' && !Object.keys(rest).length && ['POST', `/chat/${id}/archive`, { archived }],
     askableChat: ({ id, on, ...rest }) => uuid(id) && typeof on === 'boolean' && !Object.keys(rest).length && ['POST', `/chat/${id}/askable`, { on }],
+    unlinkChat: ({ id, chat, ...rest }) => uuid(id) && uuid(chat) && !Object.keys(rest).length && ['POST', `/chat/${id}/unlink`, { chat }],
     repoChat: ({ id, folder, ...rest }) => uuid(id) && (folder === null || typeof folder === 'string') && !Object.keys(rest).length && ['POST', `/chat/${id}/repo`, { folder }],
     pinChat: ({ id, on, ...rest }) => uuid(id) && typeof on === 'boolean' && !Object.keys(rest).length && ['POST', `/chat/${id}/pin`, { on }],
     deleteChat: ({ id, empty, ...rest }) => uuid(id) && (empty === undefined || empty === true) && !Object.keys(rest).length && ['POST', `/chat/${id}/delete`, empty ? { empty } : {}],

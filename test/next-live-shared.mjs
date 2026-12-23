@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { createLiveStore, toMessages, ago, quoteContext, nearestAt } from '../apps/web/src/next/live-store.mjs';
 import { liveCard } from '../apps/web/src/next/live-card.mjs';
-import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
+import { createSeededFakeStore } from '../apps/web/src/next/demo-store.mjs';
 import { lastModels, lastPickers, listsAt } from '../apps/web/src/model-lists.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
@@ -104,7 +104,7 @@ export async function openDist(t) {
   t.after(() => browser.close());
   return { server, browser };
 }
-export const swapBridge = ({ list, history = [], deleted = () => ({ status: 200, body: {} }), profiles = [], also = [], codexAlso = [] }) => {
+export const swapBridge = ({ list, history = [], deleted = () => ({ status: 200, body: {} }), profiles = [], also = [], codexAlso = [], note = () => ({ status: 200, body: { text: '', rev: 0 } }) }) => {
   // The page's model lists keep only the newest report per agent (model-lists.mjs), so extra codex models report later.
   const lists = () => ({ codex: { state: 'ok', at: codexAlso.length ? 9.9e12 : 9.6e12, model: { current: 'm', options: [{ value: 'm', name: 'M' }, ...codexAlso] }, pickers: [] },
     other: { state: 'ok', at: 9.6e12, model: { current: 'x', options: [{ value: 'x', name: 'X' }, { value: 'y', name: 'Y' }, ...also] }, pickers: [] } });
@@ -113,6 +113,7 @@ export const swapBridge = ({ list, history = [], deleted = () => ({ status: 200,
     : a === 'profiles' ? (typeof profiles === 'function' ? profiles() : { status: 200, body: { profiles } })
     : a === 'create' ? { status: 201, body: { conversation: `44444444-4444-4444-8444-44444444444${made++}` } }
     : a === 'deleteChat' ? deleted(body)
+    : a === 'quickNote' ? note(body)
     : a === 'prompt' && { status: 202, body: {} } });
 };
 export const N0 = '44444444-4444-4444-8444-444444444440', N1 = '44444444-4444-4444-8444-444444444441';

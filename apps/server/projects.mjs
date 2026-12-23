@@ -58,7 +58,7 @@ async function addNew(folder, name, bytes) {
 export const IN_P9 = ':project-files';
 // settled (U11 hooks): called with a chat just archived, for its settle macro; moved, with a chat moved to another project
 // (its pending hooks are refused).
-export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, settled, moved, recovered, remove, sprintFiles, crashAt, refuseUnarchive, changed = () => {} }) {
+export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, settled, moved, recovered, remove, sprintFiles, crashAt, refuseUnarchive, dropLinks, changed = () => {} }) {
   const folderOf = (id) => path.join(home, id);
   // U11 (O282): one read/write lock per project. Every read-then-save of its record (Locate, Settings, the sprint set)
   // holds it alone; a macro run's preflight (macros.mjs, from its first read of the chat to its first write) shares it, so
@@ -543,10 +543,11 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       if (!body.archived && db.prepare('SELECT 1 FROM prefs WHERE key = ?').get('purging:' + id)) return refused(409, 'being-deleted');
       // A refusal from the chat layer (one open front chat at a time): the same answer a create gets.
       const no = !body.archived && refuseUnarchive?.(id); if (no) return no;
+      let unlinked; // its links go in the same write; the other chats are told after it
       // The flag and its event in one write, so a crash leaves both or neither (never an archive with no history).
       // A failed write leaves neither, and Archive fails (strict), so no window shows an archive the database does not have.
-      if (!emit(id, 'archived', { archived: body.archived, ...(auto && { auto }) }, () => { db.prepare('UPDATE conversations SET archived = ? WHERE id = ?').run(body.archived ? 1 : 0, id); crashAt?.('archive-flag'); }, true)) return refused(500, 'archive-failed');
-      if (body.archived) settled?.(id);
+      if (!emit(id, 'archived', { archived: body.archived, ...(auto && { auto }) }, () => { db.prepare('UPDATE conversations SET archived = ? WHERE id = ?').run(body.archived ? 1 : 0, id); if (body.archived) unlinked = dropLinks?.(id); crashAt?.('archive-flag'); }, true)) return refused(500, 'archive-failed');
+      if (body.archived) { unlinked?.(); settled?.(id); }
       return { status: 200, archived: body.archived };
     },
     // O302: the owner's message or note, once taken, to a chat the unused-chats check archived (it may still be open in a
