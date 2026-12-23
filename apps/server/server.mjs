@@ -858,6 +858,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat/:id/goal', async (c) => reply(c, await chat.setGoal(c.req.param('id'), await json(c)))); // O265: the goal line's Set again and Clear
   // Peer help: the user opens a chat to questions from other chats in its project.
   api.post('/chat/:id/askable', async (c) => reply(c, chat.setAskable(c.req.param('id'), await json(c))));
+  api.post('/chat/:id/unlink', async (c) => reply(c, chat.unlink(c.req.param('id'), await json(c)))); // made by a message's links (prompt)
   api.post('/chat/:id/pin', async (c) => reply(c, chat.setPinned(c.req.param('id'), await json(c))));
   api.post('/chat/:id/repo', async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, await chat.setRepo(c.req.param('id'), await json(c))))); // the chat's git repository folder
   api.post('/chat/:id/delete', async (c) => reply(c, await chat.projects.chats.delete(c.req.param('id'), await json(c))));

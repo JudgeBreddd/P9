@@ -434,3 +434,18 @@ test('an Ask\'s timer starts no worker in a paused sprint or past the worker lim
   await due(askId);
   await said(instance, chat, 'echo:[p9] No answer yet to your Ask: Which colour?');
 });
+
+test('an Ask\'s timer waits for the turn to end where the agent takes no steering; the user\'s answer in that turn is the only word it gets', { timeout: 120000 }, async (t) => {
+  const { instance, later, told } = await timing(t);
+  fs.writeFileSync(path.join(instance.workspace, 'no-steering'), ''); // read as its agent starts
+  const a = await agent(t, instance);
+  const at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+  await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'slow' });
+  await until(instance, (e) => e.conversation === a.conversation && e.data?.content?.text === 'working', at);
+  const { askId } = await a.tool('ask_user', { question: 'Which size?', recommended: 'Small', options: ['Small', 'Large'], ifNoAnswer: {} });
+  await later(askId);
+  assert.equal((await call(instance, '/asks')).body.asks.find((x) => x.id === askId).chose, undefined, 'the Ask says it went on, and the agent was not told');
+  assert.ok(!(await events(instance, a.conversation)).some((e) => e.type === 'held' && e.data.text?.includes('No answer yet')), 'kept for the turn\'s end');
+  assert.equal((await call(instance, `/asks/${askId}/answer`, 'POST', { text: 'Large', via: 'list' })).status, 200);
+  assert.equal(await told(a.conversation, 'Which size?'), 0);
+});

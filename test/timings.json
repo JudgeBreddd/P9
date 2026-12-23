@@ -110,6 +110,7 @@
   "launch-diag.test.mjs": 1,
   "launcher.test.mjs": 2,
   "licenses.test.mjs": 1,
+  "links.test.mjs": 25,
   "live-call.test.mjs": 3,
   "local-service.test.mjs": 1,
   "log-part.test.mjs": 1,

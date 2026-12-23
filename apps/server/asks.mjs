@@ -22,17 +22,20 @@ const words = (value, max) => typeof value === 'string' && value.trim().length >
 // asleep(chat): why nothing may wake that chat now (a closed sprint; again: true, ask again in a minute), else null.
 // wake(chat): { error } while P9 itself may not start a turn there (agent lock, paused sprint, no worker place free), else a
 // place held for it, with release().
-export function createAsks({ chat, now = () => Date.now(), told = () => {}, asleep = () => null, wake = () => null }) {
+// acts: what an answer to P9's own question does (raise), by its act's kind: (act, text or null when dismissed, row) =>
+// { error, status } (open again), { chat } (done), or the text its chat gets as the user's message.
+export function createAsks({ chat, now = () => Date.now(), told = () => {}, asleep = () => null, wake = () => null, acts = {} }) {
   const { db } = chat;
   db.exec(`CREATE TABLE IF NOT EXISTS asks (id TEXT PRIMARY KEY, chat TEXT NOT NULL, folder TEXT NOT NULL, project TEXT, provider TEXT NOT NULL,
     question TEXT NOT NULL, recommended TEXT, options TEXT, why TEXT, at INTEGER NOT NULL, state TEXT NOT NULL, answer TEXT, answeredAt INTEGER,
     via TEXT, closed INTEGER, withdrawnBy TEXT, mode TEXT, opened TEXT) STRICT`);
   // ticked: a tick-all-or-some Ask (pick: 'some'), the options it offers ticked. perms: the permissions list its answer becomes
   // (the front chat's hands_off, keyed by the worker's project): one list per key, a new answer replacing the old.
+  // act: P9's own question about the chat (raise), as JSON { kind, ... }: no agent withdraws it, chooses for it or is counted for it.
   // What the agent goes with when no answer comes. fallback and minutes: its ifNoAnswer (null: wait). due: when P9 goes
   // with fallback; set while the timer runs, and until the agent was told, so a restart in between tells it again. chosen: what
   // the agent went with, by P9's timer or chose_ask (chosenBy), with why and when. The Ask stays open: the user can still answer.
-  for (const [column, type] of Object.entries({ ticked: 'TEXT', perms: 'TEXT', fallback: 'TEXT', minutes: 'INTEGER', due: 'INTEGER', chosen: 'TEXT', chosenWhy: 'TEXT', chosenAt: 'INTEGER', chosenBy: 'TEXT' }))
+  for (const [column, type] of Object.entries({ ticked: 'TEXT', perms: 'TEXT', fallback: 'TEXT', minutes: 'INTEGER', due: 'INTEGER', chosen: 'TEXT', chosenWhy: 'TEXT', chosenAt: 'INTEGER', chosenBy: 'TEXT', act: 'TEXT' }))
     if (!db.prepare('PRAGMA table_info(asks)').all().some((c) => c.name === column)) db.exec(`ALTER TABLE asks ADD COLUMN ${column} ${type}`);
   // An answer is 'delivering' between its claim and the chat taking it. A restart in that gap leaves the answer unknown:
   // open again, so the user can answer once more (at worst the chat gets it twice; never not at all).
@@ -85,7 +88,7 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
     const me = chat.info(caller);
     if (!me) return { error: 'chat-not-found' };
     prune();
-    if (db.prepare(`SELECT count(*) AS n FROM asks WHERE chat = ? AND (${OPEN} OR state = 'held')`).get(caller).n >= OPEN_MAX)
+    if (db.prepare(`SELECT count(*) AS n FROM asks WHERE chat = ? AND act IS NULL AND (${OPEN} OR state = 'held')`).get(caller).n >= OPEN_MAX)
       return { error: 'asks-full', detail: 'This chat has ' + OPEN_MAX + ' open Asks. Withdraw one you no longer need (withdraw_ask), or wait for an answer.' };
     const id = randomUUID();
     // mode: the asker's, so a chat opened in its place (deliver) works no wider than the user let it.
@@ -98,15 +101,28 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
       + (fallback === null ? '' : ` With none ${minutes} min after the user sees it, P9 tells you to go on with your choice. Going on sooner: chose_ask.`) };
   }
 
+  // P9's own question to the user about a chat, there with Asks off too: P9 waits for its answer. No timer.
+  function raise(about, { question, options, why, act }) {
+    const me = chat.info(about), id = randomUUID();
+    db.prepare("INSERT INTO asks (id, chat, folder, project, provider, question, options, why, at, state, act) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)")
+      .run(id, about, me.folder, me.project ?? null, me.provider, question, JSON.stringify(options), why ?? null, now(), JSON.stringify(act));
+    push(id);
+    return id;
+  }
+  const raised = (match) => db.prepare(`SELECT id, act FROM asks WHERE act IS NOT NULL AND ${OPEN}`).all().map((r) => ({ id: r.id, act: JSON.parse(r.act) })).filter((r) => match(r.act));
+  // Nothing left to decide (the link it was about is gone): taken back by P9.
+  const lower = (match) => raised(match).filter(({ id }) => close(id, "state = 'withdrawn', withdrawnBy = 'p9'", []) && (push(id), true)).map((r) => r.act);
+
   // by: 'agent' (withdraw_ask, the caller must be the asker) or 'user' (the UI's dismiss, which tells the agent).
   function withdraw(id, by, caller) {
     const r = get(id);
     if (!r) return { status: 404, error: 'ask-not-found' };
-    if (by === 'agent' && r.chat !== caller) return { status: 403, error: 'not-your-ask', detail: 'Only the chat that asked withdraws it.' };
+    if (by === 'agent' && (r.chat !== caller || r.act !== null)) return { status: 403, error: 'not-your-ask', detail: 'Only the chat that asked withdraws it.' };
     if (!close(id, "state = 'withdrawn', withdrawnBy = ?", [by])) return taken(id);
     push(id);
     told('changed', get(id));
-    if (by === 'user' && chat.info(r.chat)) chat.note(r.chat, 'The user dismissed your Ask without answering it: ' + r.question, 'p9').catch(() => {});
+    if (r.act !== null) { const act = JSON.parse(r.act); acts[act.kind]?.(act, null, r); }
+    else if (by === 'user' && chat.info(r.chat)) chat.note(r.chat, 'The user dismissed your Ask without answering it: ' + r.question, 'p9').catch(() => {});
     return { ask: shown(get(id)) };
   }
 
@@ -116,7 +132,7 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
     if (why !== undefined && !words(why, WHY_MAX)) return { error: 'request-refused', detail: 'why: 1 to ' + WHY_MAX + ' characters.' };
     const r = get(askId);
     if (!r) return { error: 'ask-not-found' };
-    if (r.chat !== caller) return { error: 'not-your-ask', detail: 'Only the chat that asked says what it went with.' };
+    if (r.chat !== caller || r.act !== null) return { error: 'not-your-ask', detail: 'Only the chat that asked says what it went with.' };
     if (r.perms !== null) return { error: 'request-refused', detail: 'Only the user ticks a permissions list.' };
     if (!db.prepare("UPDATE asks SET chosen = ?, chosenWhy = ?, chosenAt = ?, chosenBy = 'agent', due = NULL WHERE id = ? AND state IN ('open', 'held')").run(choice.trim(), why?.trim() ?? null, now(), askId).changes) {
       const { status, ...out } = taken(askId); return out; }
@@ -125,7 +141,8 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   }
 
   // The timer: each Ask past its due is given its fallback as the choice, and its agent told. due goes a minute on before the
-  // send, so a crash or a refused send tries again, and is cleared once the agent has it. It never waits in a queue: an answer
+  // send, so a crash or a refused send tries again, and is cleared once the send is taken: a chat that then fails to start
+  // is told once, and the Ask waits for the user. It never waits in a queue: an answer
   // steered into the turn would pass it there. So behind an approval or question, or in a turn that takes no steering, it
   // tries again in a minute, with no choice on the Ask until the agent is told it. An answer being delivered is left alone: if
   // that fails the Ask opens again, and arms again.
@@ -155,8 +172,8 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
         const fresh = r.chosen === null;
         if (fresh) db.prepare("UPDATE asks SET chosen = fallback, chosenAt = ?, chosenBy = 'timer' WHERE id = ?").run(now(), r.id);
         // P9's own message, never the user's: into the running turn, else it starts one.
-        const sent = await chat.prompt(at.id, { text: `[p9] No answer yet to your Ask: ${r.question}\n\nGo on with: ${r.chosen ?? r.fallback}\n\nThis is P9's timer (your ifNoAnswer), not the user's answer or approval. The Ask stays open and the user can still change it.`,
-          ...(at.state === 'turn' && { when: 'steer' }) }, undefined, 'p9').catch(() => ({ status: 500 })).finally(() => place?.release?.());
+        const line = `[p9] No answer yet to your Ask: ${r.question}\n\nGo on with: ${r.chosen ?? r.fallback}\n\nThis is P9's timer (your ifNoAnswer), not the user's answer or approval. The Ask stays open and the user can still change it.`;
+        const sent = await (at.state === 'turn' && chat.steerIn ? chat.steerIn(at.id, line) : chat.prompt(at.id, { text: line, ...(at.state === 'turn' && { when: 'steer' }) }, undefined, 'p9')).catch(() => ({ status: 500 })).finally(() => place?.release?.());
         if (sent.status < 300) due(null);
         else if (fresh) db.prepare("UPDATE asks SET chosen = NULL, chosenAt = NULL, chosenBy = NULL WHERE id = ? AND state = 'open' AND chosenBy = 'timer'").run(r.id);
         if (sent.status < 300 && get(r.id).state === 'open') { push(r.id); told('changed', get(r.id)); }
@@ -179,11 +196,13 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   // stopped one. While the agent waits on an approval or question there (info().asks), it waits for the turn's end
   // instead: a message steered in declines those, and the user answering from a list never saw them.
   // A chat that is archived, gone or moved gets a new chat in its folder that carries the work on, in the asker's mode.
-  async function deliver(r, text) {
+  async function deliver(r, text, via) {
+    // The front chat's answer goes as the user's does, but it is not the user's word (chat.relay, links.mjs).
+    const send = (to, body) => (via === 'capcom' && chat.relay ? chat.relay(to, body) : chat.prompt(to, body));
     const there = chat.info(r.chat), gone = !there || there.archived || ['moving', 'moved'].includes(there.state);
     if (!gone) {
-      let sent = await chat.prompt(r.chat, { text, ...(there.asks?.length && { when: 'queue' }) });
-      if (sent.status === 409 && !['chat-archived', 'moving', 'moved'].includes(sent.error)) sent = await chat.prompt(r.chat, { text, when: 'queue' });
+      let sent = await send(r.chat, { text, ...(there.asks?.length && { when: 'queue' }) });
+      if (sent.status === 409 && !['chat-archived', 'moving', 'moved'].includes(sent.error)) sent = await send(r.chat, { text, when: 'queue' });
       if (sent.status < 300) return { chat: r.chat };
       if (sent.status !== 404 && !['chat-archived', 'moving', 'moved'].includes(sent.error)) return { error: sent.error ?? 'not-delivered', status: sent.status };
     }
@@ -208,7 +227,9 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
     if (!r) return { status: 404, error: 'ask-not-found' };
     if (!close(id, "state = 'delivering', answer = ?, answeredAt = ?, via = ?", [text, now(), via])) return taken(id);
     push(id);
-    const delivered = await deliver(r, answerText(r, text, via)).catch((error) => ({ error: error?.message ?? 'not-delivered' }));
+    const act = r.act !== null && JSON.parse(r.act);
+    const delivered = await (async () => { const did = act ? await acts[act.kind]?.(act, text, r) : answerText(r, text, via);
+      return typeof did === 'string' ? deliver(r, did, via) : did ?? { error: 'not-delivered' }; })().catch((error) => ({ error: error?.message ?? 'not-delivered' }));
     if (delivered.error) { // not delivered: open again, and say so to every window, so the user can answer once more
       db.prepare("UPDATE asks SET state = 'open', answer = NULL, answeredAt = NULL, via = NULL, closed = NULL WHERE id = ?").run(id);
       push(id);
@@ -246,5 +267,5 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   const openOf = (one) => db.prepare("SELECT id, question FROM asks WHERE chat = ? AND state = 'open' ORDER BY at LIMIT 1").get(one) ?? null;
   const perms = (key) => JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('perms:' + key)?.value ?? '[]');
   arm();
-  return { ask, chose, withdraw, answer, list, setOn, perms, held, release, closeAll, openOf, stop: () => clearTimeout(timer) };
+  return { ask, raise, raised, lower, chose, withdraw, answer, list, setOn, perms, held, release, closeAll, openOf, stop: () => clearTimeout(timer) };
 }
