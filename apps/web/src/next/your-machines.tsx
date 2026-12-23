@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input"
 import { Row } from "./settings"
 import { MachineIcon } from "./machine-icon"
 import { subscribeCatalog, normalizeAddress, type MachineEntry, type MachineCatalog } from "./machines.mjs"
+import { addLinkedPeers } from "./peer-auth.mjs"
 
 type LinkRecord = { machineId: string; name: string; origin: string | null; state: string; created: number }
 type LinkRequest = { id: string; machineId: string; name: string; origin: string | null; code: string; state: string; expires: number }
@@ -44,12 +45,16 @@ export function YourMachines() {
     return () => { unsubList?.(); unsubCat() }
   }, [])
 
+  const catRef = React.useRef<MachineCatalog | null>(null)
+  catRef.current = cat
   const loadLinks = React.useCallback(() => {
     const chat = p9()?.chat
     if (!chat) return
     chat("machineLink", {}).then((r) => {
       if (r?.status !== 200 || !r.body) return
       setLinks(Array.isArray(r.body.links) ? r.body.links : [])
+      // A link approved here, or one whose address changed, shows up without a restart.
+      addLinkedPeers(catRef.current, r.body.links)
       setRequests(Array.isArray(r.body.requests) ? r.body.requests : [])
     }).catch(() => {})
   }, [])

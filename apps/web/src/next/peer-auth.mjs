@@ -13,9 +13,12 @@ export function createPhonePeerTransport({ primaryChat, machineId, baseUrl, fetc
       let asked;
       try { asked = await primaryChat('machinePeer', { machineId }); } catch { asked = null; }
       if (asked?.status !== 200 || typeof asked.body?.pass !== 'string') return false;
+      // The pass goes only to the address the daemon has for this machine, never a stale saved one or a redirect.
+      if (typeof asked.body.origin === 'string' && asked.body.origin !== baseUrl) return false;
       try {
         const res = await fetch(baseUrl + '/auth/pass', {
           method: 'POST',
+          redirect: 'error',
           credentials: 'include',
           cache: 'no-store',
           headers: { 'content-type': 'application/json' },
@@ -57,12 +60,20 @@ export async function syncLinkedPeers(catalog, primaryChat, { isDesktop = false 
     return [];
   }
   if (res?.status !== 200 || !res.body) return [];
-  const raw = isDesktop ? res.body.links : res.body.peers;
-  if (!Array.isArray(raw)) return [];
+  return addLinkedPeers(catalog, isDesktop ? res.body.links : res.body.peers);
+}
+
+// Adds linked machines the catalog lacks, and moves one whose address changed to the address the daemon has.
+/** @param {any} catalog @param {any} raw */
+export function addLinkedPeers(catalog, raw) {
+  if (!catalog || !Array.isArray(raw)) return [];
   const added = [];
   for (const peer of raw) {
     if (!peer || typeof peer.machineId !== 'string' || typeof peer.origin !== 'string') continue;
-    if (catalog.list().some((m) => m.id === peer.machineId || m.address === peer.origin)) continue;
+    const known = catalog.get(peer.machineId);
+    if (known?.address === peer.origin) continue;
+    if (known) catalog.removeMachine(peer.machineId);
+    else if (catalog.list().some((m) => m.address === peer.origin)) continue;
     const r = catalog.addMachine({ id: peer.machineId, address: peer.origin, name: peer.name });
     if (r?.ok) added.push(r.machine);
   }

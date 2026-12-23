@@ -8,7 +8,7 @@ import { chromium } from '@playwright/test';
 import { createPeerChat, isPeerActionAllowed } from '../apps/desktop/peer-chat.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { createMachineCatalog } from '../apps/web/src/next/machines.mjs';
-import { createPhonePeerTransport, syncLinkedPeers } from '../apps/web/src/next/peer-auth.mjs';
+import { addLinkedPeers, createPhonePeerTransport, syncLinkedPeers } from '../apps/web/src/next/peer-auth.mjs';
 import { daemon, http, authenticated, passkeyDevice, enrollDevice } from './helpers.mjs';
 import { openDist } from './next-live-shared.mjs';
 
@@ -139,8 +139,10 @@ test('desktop peer-chat proxy and phone silent pass redemption work across two r
 
   // Simulated browser fetch with an in-memory cookie jar scoped to B's origin so we exercise createPhonePeerTransport directly.
   let cookieB = '';
+  const passPosts = [];
   const jarFetch = async (url, init = {}) => {
     const u = new URL(url);
+    if (u.pathname === '/auth/pass') passPosts.push(u.origin);
     const res = await http({
       port: Number(u.port),
       route: u.pathname + u.search,
@@ -186,6 +188,17 @@ test('desktop peer-chat proxy and phone silent pass redemption work across two r
     const phoneWriteB = await peerTransport('machine', { hold: false });
     assert.equal(phoneWriteB.status, 200, JSON.stringify(phoneWriteB.body));
     assert.equal(phoneWriteB.body.hold, false);
+
+    // A stale saved address gets no pass: only the address A has for B does, and the next sync moves B back to it.
+    const realB = catalog.get(idB).address;
+    addLinkedPeers(catalog, [{ machineId: idB, origin: 'http://stale.p9.localhost:9', name: 'Beta Laptop' }]);
+    assert.equal(catalog.get(idB).address, 'http://stale.p9.localhost:9');
+    passPosts.length = 0;
+    assert.notEqual((await catalog.transportOf(idB)('machine', {})).status, 200);
+    assert.deepEqual(passPosts, []);
+    await syncLinkedPeers(catalog, primaryPhoneChat, { isDesktop: false });
+    assert.equal(catalog.get(idB).address, realB);
+    assert.equal((await catalog.transportOf(idB)('machine', {})).status, 200);
 
     // Revoking phone on A cuts off B too; retry fails with 401.
     assert.equal((await a.desk('/devices/' + phoneSessA.device + '/revoke', 'POST')).status, 200);
@@ -299,9 +312,12 @@ test('/next Settings > Your machines: 6-digit link code, desktop approval, and D
       await page.waitForTimeout(300);
       if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT o524-link-request-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
     }
-    await page.getByRole('button', { name: 'Refuse machine Garage Box' }).click();
-    await inbound.waitFor({ state: 'detached', timeout: 10000 });
-    assert.equal((await a.desk('/machines/links')).body.requests.length, 0);
+    // Approving here lists Garage Box under Your machines, with Unlink, without a restart.
+    await page.getByRole('button', { name: 'Approve machine Garage Box' }).click();
+    assert.equal((await c.desk('/machines/links/complete', 'POST', { requestId: asked.body.requestId })).status, 200);
+    const idC = (await c.desk('/machine')).body.id;
+    await page.locator(`[data-slot="machine-row"][data-machine="${idC}"]`).waitFor({ timeout: 15000 });
+    assert.ok(await page.getByRole('button', { name: 'Unlink machine Garage Box' }).isVisible());
 
     assert.deepEqual(errors, []);
   } finally {
