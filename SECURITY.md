@@ -468,7 +468,7 @@ enrollment mutation; a missing or different Origin is 403.
   desktop's own build with one `<meta name="p9-remote">` added, under the phone's CSP (`script-src 'self'`, no inline
   script). Its chats call the routes the phone page already may, with the cookie, `x-p9-csrf` and an `x-p9-op` on every
   write; it limits itself to `/next`'s actions, but that list is for tidiness, not a boundary: the daemon checks each
-  request as it checks the phone page's, and refuses a phone the desktop-only routes itself. It gains no new route.
+  request as it checks the phone page's, and refuses a phone the desktop-only routes itself. The one way it adds to start a program is Files' Run (Run a file, below).
 - **Phone errors in the server's log (threat model row O128).** The phone sends the shape of its own errors to the
   server's log through `POST /phone-error`, behind the same sign-in, Origin and CSRF checks as the rest of the phone:
   the error's type name, the page, build names, a failed file's path and up to 5 stack frames of P9's own origin as
@@ -651,6 +651,7 @@ request acts in the workspace, or in the phone's own outside folder when one is 
 new file is made empty and create-only. The panel checks a typed name before sending it (one name, no `/`, `\`, `.` or
 `..`), and the route checks it again. Delete asks first and sends the hash of the bytes it reads at that moment. A
 project's own files offer none of these actions.
+The panel's New scratch file, and the editor's Run, have their own routes (Run a file, below).
 
 The editor host is VSCodium's server (REH, commit 824c4c46), started per user by the
 desktop in a systemd user scope, bound to 127.0.0.1 only (any other address is refused
@@ -739,6 +740,28 @@ origins, a TypeScript LSP error, a terminal, Open in VS Code and its log, the vi
 bounds over the Dev pane, and the host's port closed after a normal quit. Unit checks:
 a host that never starts is stopped and its token file made 0600; Open in VS Code
 refuses a symlink escape and a colon-number name.
+
+## Run a file
+
+Run in the Files editor starts the open file in a P9 terminal, as you, in the file's own folder on the computer that holds it
+(`apps/server/file-runs.mjs`). P9 does not sandbox it: the program can do what you can. A paired phone has it too. That gives a
+phone nothing it lacked, since it can already open a terminal and type the same line, but it is one press where that was several.
+
+- **Only your press runs a file.** Opening, reading, saving or previewing one runs nothing, and no P9 tool an agent has names
+  these routes. An agent can write a file you later run, so look at one it wrote before you press Run.
+- **The daemon writes the line.** The request holds a path and the hash of the saved text, never a command. The program is
+  picked by the name's ending: `python3` (`python` on Windows) for `.py`, `node` for `.js`, `.ts` and their `.m` and `.c` forms.
+  The name goes in as one quoted word after `./`, so nothing in it runs and a leading dash is no option. A name with a control
+  character is refused, since a terminal would take it as a key press. Your shell finds the program on its own path.
+- **What you saw is what starts.** The editor saves first, and a save that fails or conflicts runs nothing. The daemon reads the file
+  again through the guarded walk (no links, no `..`, File protection's locked names) and refuses it if its hash is not the one sent.
+  A program that changes the file between that read and the start can still win: it runs as you and needs no help from P9.
+- **One run for each file.** Run again ends the file's last terminal first. Stop ends the terminal, as Stop does in the Terminal
+  tab. Closing the file leaves it running, and renaming it keeps its run. The list of terminals names the file each one runs.
+- **The phone's checks are the save's.** The session, Origin and CSRF checks, the workspace or the phone's own outside folder, and
+  the session is checked once more just before the terminal starts.
+- **New scratch file** makes one empty `.py`, `.ts` or `.md` file named for the day, create-only, in one workspace folder
+  (`scratch` until you pick another), making that folder if it is missing. The folder goes through the same guarded walk.
 
 ## ACP version 2
 

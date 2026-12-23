@@ -13,5 +13,6 @@ export const WHATS_NEW = {
     "Files has a real editor on the phone and desktop: colours as you type, line numbers, undo, and find and replace.",
     "Back lane turns are now one line above the newest reply, not a row each; open it to see the last 10.",
     "In a file on the phone, a key row has Tab, brackets, arrows, undo and find. Select lines to Ask the agent about them.",
+    "Run a Python, TypeScript or JavaScript file from Files, on the phone too. Scratch makes a new file to try things in.",
   ],
 };

@@ -121,7 +121,7 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
   const ready = () => recovered.catch(() => (recovered = recover()));
 
   // start (from server.mjs only, never a request's body): the folder and a command typed in but not run (Hand off; run:
-  // true presses Enter too, only for Sprint's fixed tmux attach), and
+  // true presses Enter too: a macro's Output, and Files' Run, whose line file-runs.mjs quotes), and
   // phone: made from a phone, so that session's own environment has P9_PHONE=1 (threat model row 13; a shell config can
   // skip a desktop-only greeting). The tmux server's shared environment is not changed.
   async function create(body, start = {}) {
@@ -142,11 +142,13 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
       await tmux(['new-session', '-d', '-s', name(id), '-c', tmuxPath(start.cwd ?? workspace), '-e', 'PATH=' + childEnv().PATH, ...(start.phone ? ['-e', 'P9_PHONE=1'] : []),
         ...(quiet ? ['-e', 'P9_NO_GREETING=1'] : []), ...shell]);
       if (start.typed) await tmux(['send-keys', '-t', '=' + name(id) + ':', '-l', start.typed]);
-      if (start.typed && start.run) await tmux(['send-keys', '-t', '=' + name(id) + ':', 'Enter']); // a fixed command from server.mjs (Sprint: Open tmux)
+      if (start.typed && start.run) await tmux(['send-keys', '-t', '=' + name(id) + ':', 'Enter']);
       db.prepare("UPDATE terminals SET state = 'running' WHERE id = ?").run(id);
       return { status: 201, terminal: id };
     } catch (error) {
       if (error.message === 'session-ended') { db.prepare("UPDATE terminals SET state = 'stopped' WHERE id = ?").run(id); throw error; }
+      // Made, but its line was not typed: nothing would know what it is, so it ends here.
+      await tmux(['kill-session', '-t', '=' + name(id)]).catch(() => {});
       db.prepare("UPDATE terminals SET state = 'cleanup-failed' WHERE id = ?").run(id);
       return { status: 500, error: 'terminal-start-failed' };
     } finally { release(); }
@@ -312,7 +314,7 @@ function conptyTerminals({ ledger, workspace, lifecycle, greeting }) {
         db.prepare("UPDATE terminals SET state = 'stopped' WHERE id = ?").run(id);
         for (const { end } of terminal.attached) end(1000, 'terminal-ended');
       });
-      if (start.typed) pty.write(Buffer.from(start.typed));
+      if (start.typed) pty.write(Buffer.from(start.typed + (start.run ? '\r' : '')));
       db.prepare("UPDATE terminals SET state = 'running' WHERE id = ?").run(id);
       return { status: 201, terminal: id };
     } catch (error) {

@@ -2079,8 +2079,8 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
     ['projectRead', { project: '44444444-4444-4444-8444-444444444444', path: 'x.md' }], ['image', { path: 'x.png' }],
     ['projectImage', { project: '44444444-4444-4444-8444-444444444444', path: 'x.png' }], ['save', { path: 'x.md', hash: 'h', content: 'a' }]])
     assert.equal(typeof (await said(([a, b]) => window.p9.mission(a, b).then(r => r.status), [act, body])), 'number', `the Files panel's ${act} reaches main`);
-  // Its New file, New folder, rename and delete reach main too (each body here is one main refuses by shape, so nothing is made).
-  for (const act of ['fileMake', 'fileRename', 'fileRemove'])
+  // Its New file, New folder, rename, delete, Run and New scratch file reach main too (each body here is one main refuses by shape, so nothing is made).
+  for (const act of ['fileMake', 'fileRename', 'fileRemove', 'fileRun', 'scratch'])
     assert.equal(await said(a => window.p9.mission(a, { path: 'x.md', extra: 1 }).then(r => r.status), act), 400, `the Files panel's ${act} reaches main`);
   // The Bento board's run reaches main too (an unknown id, so the daemon runs nothing); the old Mission screen's actions, gone from main, are refused.
   assert.equal(typeof (await said(() => window.p9.mission('run', { id: 'no-such-button' }).then(r => r.status))), 'number', 'the board\'s run reaches main');

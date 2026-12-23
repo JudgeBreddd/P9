@@ -182,17 +182,10 @@ const Terminal = lazy(() => import("./dev").then((m) => ({ default: m.TerminalDr
 export function MacroOutput({ out, phone, close }: { out: MacroOut; phone: boolean; close: () => void }) {
   const r = out.run
   const line = r && (RUN_LABEL[r.state as keyof typeof RUN_LABEL] ?? r.state) + (r.code != null ? " · exit " + r.code : "")
-  // The desktop terminal keeps Escape (Claude Code's interrupt) and Tab, so F6, the usual key to the next part of a
-  // window, takes the focus out to its X; caught before the terminal sees it.
   const desk = out.terminal && !phone
-  const leave = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!desk || e.key !== "F6") return
-    e.preventDefault(); e.stopPropagation()
-    e.currentTarget.querySelector<HTMLElement>('[aria-label="Hide the terminal"]')?.focus()
-  }
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
-      <DialogContent data-slot="macro-output-view" showCloseButton={!desk} onKeyDownCapture={leave} className="flex max-h-[calc(100%-2rem)] flex-col sm:max-w-2xl">
+      <DialogContent data-slot="macro-output-view" showCloseButton={!desk} className="flex max-h-[calc(100%-2rem)] flex-col sm:max-w-2xl">
         <DialogTitle>{out.name}</DialogTitle>
         <DialogDescription>{desk && "F6 leaves the terminal for its buttons. "}{r ? `${line}. The last lines of its output:` : out.terminal ? (out.say ?? "Running. Its own terminal, live:") : out.say}</DialogDescription>
         {r && (r.tail
@@ -202,7 +195,7 @@ export function MacroOutput({ out, phone, close }: { out: MacroOut; phone: boole
         {out.terminal && (
           // The desktop terminal keeps its own height (its grip drags it) and its X closes the view; a phone's fills a box.
           <div className={phone ? "flex h-[60dvh] min-h-0 flex-col" : "flex min-h-0 flex-col"}>
-            <React.Suspense fallback={null}><Terminal target={out.terminal} onHide={phone ? undefined : close} /></React.Suspense>
+            <React.Suspense fallback={null}><Terminal target={out.terminal} inDialog onHide={phone ? undefined : close} /></React.Suspense>
           </div>
         )}
       </DialogContent>

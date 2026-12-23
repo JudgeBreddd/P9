@@ -52,6 +52,7 @@ import { daemonEditor, editorProblem, editorDownload, EDITOR_DIR } from '../desk
 import { AGENTS, adminCommand, wizardDependencies, found as onPath } from './deps.mjs';
 import pkg from '../../package.json' with { type: 'json' };
 import { setupRoutes } from './setup-routes.mjs';
+import { fileRunRoutes } from './file-runs.mjs';
 import { linkPreviews } from './link-preview.mjs';
 import { webLink } from '../../packages/protocol/web-link.mjs';
 import { createMachine } from './machine.mjs';
@@ -485,13 +486,18 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return c.json({ root: target.root });
   });
   const withoutRoot = (body) => (body && typeof body === 'object' && Object.hasOwn(body, 'root') ? Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'root')) : body);
+  // The folder a save or a run of this body acts in, and the body with its path a name in that folder.
+  const writeTarget = async (c, body) => {
+    const dev = Boolean(body) && typeof body === 'object' && Object.hasOwn(body, 'root'), outside = !dev && outsidePath(c, body?.path);
+    const target = await (outside ? absTarget(body.path) : c.get('device') ? phoneTarget(c, dev ? body.root : undefined) : devTarget(body));
+    return { target, dev, outside, input: outside ? { ...body, path: target.file } : withoutRoot(body) };
+  };
+  const fileRuns = fileRunRoutes({ api, json, reply, db: ledger.db, workspace, terminals, writeTarget, readOnly: (file) => readOnly(file), platform: terminalPlatform });
   api.put('/files', async (c) => {
     if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'json-required' }, 415);
-    const body = await c.req.json(), dev = Boolean(body) && typeof body === 'object' && Object.hasOwn(body, 'root');
-    const outside = !dev && outsidePath(c, body?.path);
-    const target = await (outside ? absTarget(body.path) : c.get('device') ? phoneTarget(c, dev ? body.root : undefined) : devTarget(body));
+    const { target, dev, outside, input: given } = await writeTarget(c, await c.req.json());
     if (target.error) return reply(c, target);
-    const input = parseSave(outside ? { ...body, path: target.file } : withoutRoot(body));
+    const input = parseSave(given);
     await reloadSettings();
     // Read-only names are workspace paths; the second root and a file outside the workspace have none. The space file still
     // takes a pick of the board's active layout alone, checked against the exact bytes the save replaces (its hash). The server
@@ -562,7 +568,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.patch('/files', async (c) => {
     const asked = await explorer(c, 'path,to');
     if (asked.error) return reply(c, asked);
-    try { await moveFile(asked.root, asked.input.path, asked.input.to, asked.options); return c.json({ kind: 'moved' }); }
+    try { await moveFile(asked.root, asked.input.path, asked.input.to, asked.options); fileRuns.moved(asked.root, asked.input.path, asked.input.to); return c.json({ kind: 'moved' }); }
     catch (error) { return moveRefused(c, error); }
   });
   // A delete goes to the system trash (where: 'trash'), as a file manager's does; where there is none to use, the
@@ -923,7 +929,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/quick-note', (c) => reply(c, chat.quickNote(c.req.param('id'))));
   api.post('/chat/:id/quick-note', async (c) => reply(c, chat.saveQuickNote(c.req.param('id'), await json(c))));
   api.get('/terminals', async (c) => {
-    try { return c.json({ terminals: await terminals.list() }); } catch (error) {
+    try { return c.json({ terminals: fileRuns.named(await terminals.list()) }); } catch (error) {
       if (error.message === 'tmux-not-found') return c.json({ error: 'tmux-not-found' }, 503);
       if (error.message === 'terminal-unavailable') return c.json({ error: 'terminal-unavailable', reason: error.reason }, 503);
       throw error;
