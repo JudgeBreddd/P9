@@ -19,6 +19,9 @@
   button:hover:not(:disabled) { background: color-mix(in oklab, var(--p9-text) 8%, transparent); }
   button.rec { font-weight: 600; border-color: var(--p9-accent); background: color-mix(in oklab, var(--p9-accent) 18%, transparent); }
   button.rec:hover:not(:disabled) { background: color-mix(in oklab, var(--p9-accent) 28%, transparent); }
+  .chose { margin-top: 8px; padding: 8px; border-radius: var(--p9-radius); background: color-mix(in oklab, var(--p9-text) 6%, transparent); }
+  .chose p { margin: 0 0 4px; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .chose .why { margin-bottom: 8px; }
   button.none { border-color: transparent; color: var(--p9-muted); }
   button:disabled, input:disabled { opacity: 0.5; cursor: default; }
   input { flex: 1 1 auto; min-width: 0; padding: 3px 8px; }
@@ -75,11 +78,20 @@
     r.age = from.appendChild(make('span', 'age'));
     r.el.append(from, make('p', 'q', ask.question));
     if (ask.why) r.el.append(make('p', 'why', ask.why));
-    const opts = r.el.appendChild(make('div', 'opts'));
-    const pick = (text, cls) => { const b = opts.appendChild(make('button', cls, text)); b.type = 'button'; b.onclick = () => answer(r, text); return b; };
-    if (ask.recommended) pick(ask.recommended, 'rec').title = 'Recommended';
-    for (const o of Array.isArray(ask.options) ? ask.options : []) if (o !== ask.recommended && o !== NONE) pick(o, '');
-    if (ask.recommended !== NONE) pick(NONE, 'none');
+    // Its agent went on with a choice: that and why, with Keep it first (the choice itself, which P9 reads as kept).
+    const chose = ask.chose && typeof ask.chose.choice === 'string' ? ask.chose : null, agent = ask.agent || 'The agent';
+    const box = chose && r.el.appendChild(make('div', 'chose')), opts = make('div', 'opts');
+    const pick = (text, cls, label, at) => { const b = (at || opts).appendChild(make('button', cls, label || text)); b.type = 'button'; b.onclick = () => answer(r, text); return b; };
+    if (chose) {
+      box.append(make('p', '', `${agent} went with ${chose.choice.split('\n').join(', ')}`));
+      if (chose.why || chose.by === 'timer') box.append(make('p', 'why', chose.why || 'No answer came in time.'));
+      pick(chose.choice, 'rec', 'Keep it', box);
+    } else if (ask.ifNoAnswer) r.el.append(make('p', 'why', `With no answer, ${agent} goes with ${ask.ifNoAnswer.choice.split('\n').join(', ')} at ${new Date(ask.ifNoAnswer.at).toLocaleString([], { ...(new Date(ask.ifNoAnswer.at).toDateString() !== new Date().toDateString() && { weekday: 'short' }), hour: 'numeric', minute: '2-digit' })}.`));
+    r.el.append(opts);
+    if (ask.recommended && !chose) pick(ask.recommended, 'rec').title = 'Recommended';
+    const first = chose ? chose.choice : ask.recommended;
+    for (const o of [...new Set([...(chose && ask.recommended ? [ask.recommended] : []), ...(Array.isArray(ask.options) ? ask.options : [])])]) if (o !== first && o !== NONE) pick(o, '');
+    if (first !== NONE) pick(NONE, 'none');
     const own = r.el.appendChild(make('div', 'own'));
     r.box = own.appendChild(make('input'));
     Object.assign(r.box, { type: 'text', maxLength: 10000, placeholder: 'Or answer in your own words' });
@@ -103,6 +115,9 @@
     let prev = null;
     for (const a of asks) {
       let r = rows.get(a.id);
+      // Its agent chose, or its timer went, since this row was drawn: a new row, with the typed text kept. Not for a later time
+      // alone: P9 trying again each minute would redraw it under someone typing.
+      if (r && JSON.stringify([r.ask.chose, r.ask.ifNoAnswer?.choice]) !== JSON.stringify([a.chose, a.ifNoAnswer?.choice])) { if (r.box.value.trim()) drafts.set(a.id, r.box.value); r.el.remove(); rows.delete(a.id); r = null; }
       if (!r) { r = row(a); rows.set(a.id, r); $('list').insertBefore(r.el, prev ? prev.nextSibling : $('list').firstChild); }
       else if (r.busy) lock(r, false);
       r.ask = { ...a, age: Number.isFinite(a.age) ? a.age : Date.now() - Date.parse(a.at) || 0 };

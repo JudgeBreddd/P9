@@ -8,8 +8,8 @@ import { FRONT_PROMPT, LANE_PROMPT } from '../apps/server/chat.mjs';
 
 const run = promisify(execFile);
 const TOOLS = {
-  front: 'open_chat { folder, text, title } · send_chat { chat, text } · read_chat { chat } · wait_chat { chat } · answer_chat { chat, answer } · archive_chat { chat } · list_chats {} · ask_user { question, options } · hands_off { chat, options } · read_file { path } · edit_file { path, text } · run_command { command }',
-  lane: 'answer_chat { chat, answer } · read_chat { chat } · send_chat { chat, text } · archive_chat { chat } · list_chats {} · ask_user { question, options } · ledger { chat, status, pr, choice } · pass_ask { ask, answer } · worker_goal { chat, goal } · edit_file { path, text } · run_command { command }',
+  front: 'open_chat { folder, text, title } · send_chat { chat, text } · read_chat { chat } · wait_chat { chat } · answer_chat { chat, answer } · archive_chat { chat } · list_chats {} · ask_user { question, options, ifNoAnswer } · hands_off { chat, options } · read_file { path } · edit_file { path, text } · run_command { command }',
+  lane: 'answer_chat { chat, answer } · read_chat { chat } · send_chat { chat, text } · archive_chat { chat } · list_chats {} · ask_user { question, options, ifNoAnswer } · ledger { chat, status, pr, choice } · pass_ask { ask, answer } · worker_goal { chat, goal } · edit_file { path, text } · run_command { command }',
 };
 const names = (calls) => calls.map((c) => c.tool);
 const has = (calls, tool, test = () => true) => calls.some((c) => c.tool === tool && test(c.args ?? {}));

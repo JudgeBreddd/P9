@@ -113,8 +113,8 @@ test('two real daemons: machine list persistence, version gate, hold switch, mer
   const b1 = await startAgent(t, dB);
   assert.equal((await tA('renameChat', { id: a1.conversation, title: 'Server deploy' })).status, 200);
   assert.equal((await tB('renameChat', { id: b1.conversation, title: 'Desktop CAD' })).status, 200);
-  const askA = await a1.tool('ask_user', { question: 'Restart server daemon?', options: ['Yes', 'Wait'] });
-  const askB = await b1.tool('ask_user', { question: 'Export DXF now?', options: ['Export', 'Skip'] });
+  const askA = await a1.tool('ask_user', { question: 'Restart server daemon?', options: ['Yes', 'Wait'], ifNoAnswer: 'wait' });
+  const askB = await b1.tool('ask_user', { question: 'Export DXF now?', options: ['Export', 'Skip'], ifNoAnswer: 'wait' });
   assert.ok(askA.askId && askB.askId);
 
   // Simulated outdated peer daemon (returns 404 on /machine until upgraded).
@@ -264,8 +264,8 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   const { body: { conversation: shown } } = await daemonCall(dA, '/chat', 'POST', { provider: 'claude' });
   await daemonCall(dA, `/chat/${shown}/prompt`, 'POST', { text: 'Check last night\'s backup and report disk use.' });
   assert.equal((await tA('renameChat', { id: shown, title: 'Nightly backup check' })).status, 200);
-  const askA = await a1.tool('ask_user', { question: 'Deploy nightly to server?', options: ['Deploy', 'Hold'] });
-  const askB = await b1.tool('ask_user', { question: 'Commit laptop branch?', options: ['Commit', 'Wait'] });
+  const askA = await a1.tool('ask_user', { question: 'Deploy nightly to server?', options: ['Deploy', 'Hold'], ifNoAnswer: 'wait' });
+  const askB = await b1.tool('ask_user', { question: 'Commit laptop branch?', options: ['Commit', 'Wait'], ifNoAnswer: 'wait' });
 
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
