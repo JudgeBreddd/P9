@@ -95,7 +95,7 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
     const openLink = (window as any).p9?.openLink
     // A browser opens a tab only inside the tap, so it opens the address the card already has, asking nothing first.
     if (!openLink && !github) {
-      const known = menuItems(st, pr).find((i: { action: string }) => i.action === "view-pr")?.url
+      const known = (menuItems(st, pr) as { action: string; url?: string }[]).find((i) => i.action === "view-pr")?.url
       if (known) { try { openTab(known) } catch { failed() } return }
     }
     const v = await viewPr()
