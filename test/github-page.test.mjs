@@ -1,0 +1,240 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createGit } from '../apps/server/git-actions.mjs';
+import { chatOf, mainWords, NOBODY, OLD_MS, pick, reposOf, rowsOf, sorted, span } from '../apps/web/src/next/github-rows.mjs';
+
+const oid = (c) => c.repeat(40);
+const commit = (c, parent, state) => ({ oid: oid(c), parents: { nodes: parent ? [{ oid: oid(parent) }] : [] }, statusCheckRollup: state && { state } });
+const run = (name, conclusion, completedAt = null) => ({ name, conclusion, completedAt });
+
+// A gh that answers the page's query and, for the default branch, the checks of the commits it names (all by variables).
+async function fakeGh(t) {
+  const bin = await mkdtemp(path.join(tmpdir(), 'p9-github-page-')), before = process.env.PATH;
+  process.env.PATH = bin + path.delimiter + before;
+  t.after(async () => { process.env.PATH = before; await rm(bin, { recursive: true, force: true }); });
+  await writeFile(path.join(bin, 'gh'), `#!/usr/bin/env node
+const args = process.argv.slice(2), answer = JSON.parse(require('node:fs').readFileSync(__dirname + '/answer.json', 'utf8'));
+const v = Object.fromEntries(args.filter((a, i) => args[i - 1] === '-f').map(a => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]));
+if (args.slice(0, 4).join(' ') !== 'api --hostname github.com graphql' || /example|shop|mutation/.test(v.query)) process.exit(1);
+const repo = answer[v.o + '/' + v.n];
+if (!repo) { console.error('HTTP 502'); process.exit(1); }
+const commits = Object.keys(v).filter(k => /^c\\d+$/.test(k));
+if (commits.length && !repo.contexts) process.exit(1);
+console.log(JSON.stringify({ data: commits.length
+  ? { repository: Object.fromEntries(commits.map(k => [k, { statusCheckRollup: { contexts: { nodes: repo.contexts[v[k][0]] ?? [] } } }])) }
+  : { viewer: { login: 'me' }, repository: repo.page } }));`, { mode: 0o755 });
+  return (answer) => writeFile(path.join(bin, 'answer.json'), JSON.stringify(answer));
+}
+const page = (history, pulls = [], issues = []) => ({
+  defaultBranchRef: { name: 'main', target: { history: { nodes: history } } },
+  pullRequests: { totalCount: pulls.length, nodes: pulls }, issues: { totalCount: issues.length, nodes: issues } });
+
+test('the GitHub page reads a linked repository by its project or a chat: PRs, issues, and each PR\'s chats', async (t) => {
+  const answer = await fakeGh(t), project = randomUUID(), other = randomUUID(), chat = randomUUID(), far = randomUUID();
+  const pull = { number: 21, title: 'Card prices', isDraft: false, headRefName: 'prices', isCrossRepository: false, mergeable: 'CONFLICTING',
+    createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-02T10:00:00Z', additions: 42, deletions: 7, author: { __typename: 'User', login: 'ann' },
+    labels: { nodes: [{ name: 'critical path', color: 'd93f0b' }, { name: 'odd', color: 'red;}' }] }, assignees: { nodes: [{ login: 'bo' }] },
+    commits: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] } };
+  const shop = page([commit('a', null, 'SUCCESS')], [pull, { ...pull, number: 22, isCrossRepository: true, author: { __typename: 'Bot', login: 'renovate' } }],
+    [{ number: 7, title: 'Broken total', createdAt: '2026-12-01T10:00:00Z', updatedAt: 'soon', author: null, labels: { nodes: [] }, assignees: { nodes: [] }, comments: { totalCount: 3 } }]);
+  shop.pullRequests.totalCount = 140;
+  await answer({ 'example/shop': { page: shop } });
+  const projects = { [project]: 'example/shop', [other]: 'example/gone' }, rows = { [chat]: project, [far]: other };
+  const git = createGit({ link: { row: (id) => rows[id] ? { id, project: rows[id] } : null, githubOf: (row) => ({ repo: projects[row.project] }),
+    projectGithub: (id) => projects[id] && { repo: projects[id] },
+    chatsAt: () => [{ id: chat, folder: '/x', branch: 'prices' }, { id: far, folder: '/y', branch: 'prices' }, { id: randomUUID(), folder: '/z', branch: null }] } });
+  const got = await git.pulls(project, true);
+  assert.deepEqual(got, { status: 200, repo: 'example/shop', me: 'me', totals: { pulls: 140, issues: 1 },
+    main: { branch: 'main', state: 'green', running: false, failed: [], since: null, least: false },
+    pulls: [{ number: 21, title: 'Card prices', draft: false, branch: 'prices', author: 'ann', checks: 'SUCCESS', opened: '2026-12-01T10:00:00Z',
+      updated: '2026-12-02T10:00:00Z', bot: false, labels: [{ name: 'critical path', color: 'd93f0b' }, { name: 'odd', color: null }],
+      assignees: ['bo'], mergeable: 'CONFLICTING', additions: 42, deletions: 7, chats: [chat] },
+    { ...got.pulls?.[0], number: 22, author: 'renovate', bot: true, chats: [] }], // a fork's branch of the same name is not this chat's
+    issues: [{ number: 7, title: 'Broken total', opened: '2026-12-01T10:00:00Z', updated: null, bot: false, labels: [], assignees: [], author: '', comments: 3 }] });
+  assert.deepEqual(await git.pulls(chat, true), got); // a chat of that project reads the same
+  assert.deepEqual([(await git.pulls(other, true)).status, (await git.pulls(other, true)).error], [502, 'gh-error']); // its own failure only
+  assert.equal((await git.pulls(randomUUID(), true)).status, 404);
+});
+
+test('the GitHub page\'s main line: a red stays named and dated while a newer run goes, along the branch\'s own commits', async (t) => {
+  const answer = await fakeGh(t), project = randomUUID();
+  const git = createGit({ link: { row: () => null, projectGithub: () => ({ repo: 'example/shop' }) } });
+  const main = async (history, contexts) => { await answer({ 'example/shop': { page: page(history), contexts } }); return (await git.pulls(project, true)).main; };
+  const at = (n) => `2026-12-01T10:${n}:00Z`;
+  // d is still running, c and b failed, a passed; e is a merged PR's own commit, listed between them by date.
+  const history = [commit('d', 'c', 'PENDING'), commit('c', 'b', 'FAILURE'), commit('e', null, 'SUCCESS'), commit('b', 'a', 'FAILURE'), commit('a', null, 'SUCCESS')];
+  assert.deepEqual(await main(history, { d: [run('linux', null)], c: [run('linux', 'FAILURE', at(40)), run('lint', 'SUCCESS', at(39))],
+    b: [run('linux', 'FAILURE', at(21)), { context: 'deploy', state: 'ERROR', createdAt: at(20) }] }),
+  { branch: 'main', state: 'red', running: true, failed: ['linux'], since: at(20), least: false });
+  // Red at once: the run is still going and one of its checks failed.
+  assert.deepEqual(await main([commit('d', 'a', 'PENDING'), commit('a', null, 'SUCCESS')], { d: [run('linux', null), run('lint', 'FAILURE', at(10))] }),
+    { branch: 'main', state: 'red', running: true, failed: ['lint'], since: at(10), least: false });
+  // A run a newer push cancelled is no failure, and a newer run going hides no pass.
+  assert.deepEqual(await main([commit('d', 'c', 'PENDING'), commit('c', 'a', 'FAILURE'), commit('a', null, 'SUCCESS')], { c: [run('linux', 'CANCELLED', at(10))] }),
+    { branch: 'main', state: 'green', running: true, failed: [], since: null, least: false });
+  // No pass in reach: it has been red at least that long. The names unread: still red.
+  assert.deepEqual(await main([commit('c', 'b', 'FAILURE')], { c: [run('linux', 'FAILURE', at(10))] }),
+    { branch: 'main', state: 'red', running: false, failed: ['linux'], since: at(10), least: true });
+  assert.deepEqual(await main([commit('c', 'a', 'FAILURE'), commit('a', null, 'SUCCESS')]),
+    { branch: 'main', state: 'red', running: false, failed: [], since: null, least: false });
+  // Nothing checks this branch, or there is no branch yet.
+  assert.equal((await main([commit('c', null, null)])).state, null);
+  assert.equal(await main([]), null);
+});
+
+test('the GitHub page\'s rows: one repository once, Needs me, ready first then oldest, filters and main\'s words', () => {
+  const pr = (number, over = {}) => ({ number, title: 'PR ' + number, draft: false, branch: 'b' + number, author: 'me', bot: false, checks: 'SUCCESS', mergeable: 'MERGEABLE',
+    labels: [], assignees: [], opened: `2026-12-0${number}T00:00:00Z`, updated: `2026-12-1${9 - number}T00:00:00Z`, ...over });
+  const repos = reposOf([{ id: 'p1', github: { repo: 'example/shop' } }, { id: 'p2' }, { id: 'p3', github: { repo: 'Example/Shop' }, needsLabel: 'for me' },
+    { id: 'p4', github: { repo: 'example/tools' }, needsLabel: 'urgent' }]);
+  assert.deepEqual(repos, [{ repo: 'example/shop', id: 'p1', projects: ['p1', 'p3'], labels: ['critical path', 'for me'] },
+    { repo: 'example/tools', id: 'p4', projects: ['p4'], labels: ['urgent'] }]);
+  const reads = { 'example/shop': { data: { me: 'me', pulls: [
+    pr(1), pr(2, { author: 'renovate', bot: true }), pr(3, { author: 'renovate', bot: true, checks: 'FAILURE' }), pr(4, { author: 'ann', checks: 'PENDING' }),
+    pr(5, { labels: [{ name: 'Critical Path' }], draft: true }), pr(6, { labels: [{ name: 'for me' }], mergeable: 'CONFLICTING' }), pr(7, { checks: 'ERROR', assignees: ['bo'] })] } },
+  'example/tools': { error: 'gh-error' } }; // one that never answered leaves the other's rows
+  const rows = rowsOf(repos, reads, 'pulls'), n = (list) => list.map((x) => x.number);
+  assert.deepEqual(n(rows.filter((x) => x.needs)), [3, 4, 5, 6, 7]); // not the owner's own passing PR, nor a passing bot's
+  assert.deepEqual(n(sorted(rows.filter((x) => x.needs), 'ready')), [5, 3, 4, 6, 7]);
+  assert.deepEqual([n(sorted(rows, 'age')), n(sorted(rows, 'updated'))], [[1, 2, 3, 4, 5, 6, 7], [1, 2, 3, 4, 5, 6, 7]]);
+  assert.deepEqual(n(pick(rows, { q: 'critical' })), [5]);
+  assert.deepEqual(n(pick(rows, { q: 'pr #7' })), [7]);
+  assert.deepEqual([n(pick(rows, { draft: 'draft' })), n(pick(rows, { checks: 'failing' })), n(pick(rows, { author: 'ann' })), n(pick(rows, { assignee: 'bo' }))], [[5], [3, 7], [4], [7]]);
+  assert.deepEqual(n(pick(rows, { assignee: NOBODY, checks: 'passed', label: 'for me' })), [6]);
+  const now = Date.parse('2026-12-01T10:30:00Z'), red = { branch: 'main', state: 'red', running: true, failed: ['linux (0)', 'lint', 'tests'], since: '2026-12-01T10:05:00Z', least: false };
+  assert.deepEqual(mainWords(red, now), { text: 'main red 25 min: linux (0), lint and 1 more, running', tone: 'red' });
+  assert.equal(mainWords({ ...red, running: false, failed: [], least: true }, now).text, 'main red at least 25 min');
+  assert.equal(mainWords({ ...red, state: 'green' }, now).text, 'main green, running');
+  assert.equal(mainWords({ ...red, state: null }, now).text, 'main running');
+  assert.deepEqual([span(30_000), span(59 * 60_000), span(OLD_MS), span(50 * 3_600_000)], ['under 1 min', '59 min', '3 h', '2 d']);
+  assert.deepEqual(chatOf(['a', 'b'], [{ id: 'a', title: 'Old', usedAt: 1, state: 'running' }, { id: 'b', title: 'New', usedAt: 2, state: 'idle', asks: 1 }, { id: 'c', usedAt: 3 }]),
+    { id: 'b', title: 'New', state: 'waiting on you' });
+  assert.equal(chatOf(['z'], []), null);
+});
+
+test('the GitHub page: Needs me first over every linked repository, main\'s line, filters, the PR view and the row\'s chat, on a desktop and a phone', { timeout: 120000 }, async (t) => {
+  const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
+  const { server, browser } = await openDist(t);
+  const P1 = randomUUID(), P2 = randomUUID();
+  const ago = (h) => new Date(Date.now() - h * 3_600_000 - 5000).toISOString();
+  const chat = LIST.find((c) => !c.archived && !c.parent), list = LIST.map((c) => (c.id === chat.id ? { ...c, project: P1 } : c));
+  const pr = (number, title, over = {}) => ({ number, title, draft: false, branch: 'b' + number, author: 'ann', bot: false, checks: 'SUCCESS', mergeable: 'MERGEABLE', labels: [], assignees: [],
+    additions: number * 7, deletions: number, chats: [], opened: ago(1), updated: ago(0.2), ...over });
+  const shop = { repo: 'example/shop', me: 'ann', totals: { pulls: 5, issues: 2 },
+    main: { branch: 'main', state: 'red', running: true, failed: ['linux (0)'], since: ago(0.5), least: false },
+    pulls: [pr(21, 'Card prices keep their cents when a sale ends and the old price comes back', { chats: [chat.id], labels: [{ name: 'critical path', color: 'b60205' }], draft: true, opened: ago(5) }),
+      pr(20, 'Checkout totals', { checks: 'FAILURE', author: 'bo', mergeable: 'CONFLICTING', assignees: ['ann'], labels: [{ name: 'checkout', color: '0e8a16' }] }),
+      pr(19, 'Own work that passes'), pr(18, 'Update dependency hono to v5', { author: 'renovate', bot: true, opened: ago(200) }), pr(17, 'Search is faster', { author: 'bo', checks: 'PENDING', opened: ago(2) })],
+    issues: [{ number: 7, title: 'Broken total', author: 'bo', bot: false, labels: [], assignees: [], comments: 3, opened: ago(30), updated: ago(3) },
+      { number: 2, title: 'Second total', author: 'ann', bot: false, labels: [{ name: 'bug', color: null }], assignees: ['ann'], comments: 0, opened: ago(90), updated: ago(9) }] };
+  const tools = { repo: 'example/tools', me: 'ann', totals: { pulls: 140, issues: 0 }, main: { branch: 'trunk', state: 'green', running: false, failed: [], since: null, least: false },
+    pulls: [pr(4, 'A tool for labels', { labels: [{ name: 'for ann', color: '5319e7' }], opened: ago(26) })], issues: [] };
+  const wide = { [P1]: { status: 200, body: shop }, [P2]: { status: 200, body: tools } };
+  const view = { repo: 'example/shop', number: 21, kind: 'pull', url: 'https://github.com/example/shop/pull/21', title: 'Card prices', state: 'OPEN', body: 'Prices.', checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [] };
+  const projects = [{ id: P1, name: 'Card shop', github: { repo: 'example/shop', folder: 'shop' } }, { id: P2, name: 'Tools', github: { repo: 'example/tools', folder: 'tools' }, needsLabel: 'for ann' }, { id: 'p3', name: 'Garden' }];
+  for (const phone of [false, true]) {
+    const say = phone ? 'phone' : 'desktop';
+    const page = await browser.newPage({ viewport: { width: phone ? 390 : 1440, height: phone ? 844 : 900 }, hasTouch: phone });
+    const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+    const given = { list, HISTORY, projects, wide, view };
+    if (phone) {
+      await page.route('**/next/', async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, body: (await response.text()).replace('</head>', '<meta name="p9-remote"></head>') });
+      });
+      await page.addInitScript(({ list, HISTORY, projects, wide, view }) => {
+        window.reads = []; window.wide = wide;
+        const real = window.fetch.bind(window);
+        window.fetch = (url, init) => {
+          const { pathname, searchParams } = new URL(url, location.href), at = /^\/chat\/([^/]+)\/github(\/\d+)?$/.exec(pathname);
+          if (pathname.startsWith('/_astro/')) return real(url, init);
+          if (at) window.reads.push([at[1], at[2] ? 'view' : searchParams.get('wide') === '1' ? 'wide' : 'list']);
+          if (at) { const a = at[2] ? { status: 200, body: view } : window.wide[at[1]]; return Promise.resolve(Response.json(a.body, { status: a.status })); }
+          if (pathname === '/chat') return Promise.resolve(Response.json({ conversations: list, lists: {} }));
+          if (pathname === '/projects') return Promise.resolve(Response.json({ projects }));
+          if (pathname === '/chat/events') {
+            const only = searchParams.get('only')?.split(',') ?? [];
+            return only.length ? Promise.resolve(Response.json({ events: HISTORY.filter((e) => only.includes(e.conversation)), cursor: 8 })) : new Promise(() => {});
+          }
+          return Promise.resolve(Response.json({}));
+        };
+      }, given);
+    } else await page.addInitScript(({ list, HISTORY, projects, wide, view }) => {
+      window.reads = []; window.wide = wide;
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter((e) => body.only.includes(e.conversation)), cursor: 8 } };
+        if (action === 'githubPulls') { window.reads.push([body.id, body.wide ? 'wide' : 'list']); return window.wide[body.id]; }
+        if (action === 'githubReference') { window.reads.push([body.id, 'view']); return { status: 200, body: view }; }
+        return new Promise(() => {});
+      } };
+    }, given);
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${say} ` + (await page.screenshot()).toString('base64')); };
+    await page.locator('textarea[aria-label="Message composer"]').first().waitFor({ timeout: 15000 });
+    const go = async () => {
+      if (phone) await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+      await page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'GitHub', exact: true }).click();
+    };
+    await go();
+    const hub = page.locator('[data-page="github"]'), rows = hub.locator('[data-row]'), ids = () => rows.evaluateAll((r) => r.map((x) => x.dataset.row));
+    await rows.first().waitFor();
+    // Ready first (a passing draft with the project's label), then the oldest; each project's own label counts.
+    assert.deepEqual(await ids(), ['example/tools#4', 'example/shop#21', 'example/shop#17', 'example/shop#20'], say);
+    assert.match(await hub.locator('[data-repo="example/shop"]').innerText(), /5 PRs, 2 issues\s+main red 30 min: linux \(0\), running/);
+    assert.match(await hub.locator('[data-repo="example/tools"]').innerText(), /140 PRs, 0 issues\s+trunk green/);
+    await hub.getByText('Only the 1 last changed of 140 in example/tools are listed.').waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing hangs past the edge: ' + say);
+    await shot('github-page-needs-me');
+    // One repository, All, search and a filter.
+    await hub.locator('[data-repo="example/shop"] button').click();
+    await hub.getByRole('button', { name: 'All', exact: true }).click();
+    assert.deepEqual(await ids(), ['example/shop#18', 'example/shop#21', 'example/shop#19', 'example/shop#17', 'example/shop#20'], say);
+    await hub.getByRole('searchbox', { name: 'Search' }).fill('total');
+    assert.deepEqual(await ids(), ['example/shop#20'], say);
+    await hub.getByRole('searchbox', { name: 'Search' }).fill('');
+    await hub.getByRole('button', { name: 'Filter' }).click();
+    await page.waitForTimeout(300); // the popover's fade
+    await shot('github-page-filter');
+    await page.getByRole('button', { name: /^Author/ }).click();
+    await page.getByRole('menuitemradio', { name: 'bo' }).click();
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await ids(), ['example/shop#17', 'example/shop#20'], say);
+    await hub.getByRole('button', { name: 'Filter (1)' }).click();
+    await page.getByRole('button', { name: 'Clear', exact: true }).click();
+    await page.keyboard.press('Escape');
+    // A row opens the PR view, read through its chat; closing it leaves the page.
+    await hub.getByRole('button', { name: /^Card prices/ }).click();
+    const dialog = page.getByRole('dialog', { name: '#21 Card prices' });
+    await dialog.waitFor();
+    assert.deepEqual(await page.evaluate(() => window.reads.filter((r) => r[1] === 'view')), [[chat.id, 'view']], say);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    // A failed Refresh keeps the rows and says why.
+    await page.evaluate((id) => { window.wide[id] = { status: 502, body: { error: 'gh-signed-out' } }; }, P1);
+    await hub.getByRole('button', { name: 'Refresh' }).click();
+    await hub.getByText('Not read again. Sign in to GitHub on the machine running P9').waitFor();
+    assert.equal((await ids()).length, 5, say);
+    await hub.getByRole('button', { name: /^Issues/ }).click();
+    assert.deepEqual(await ids(), ['example/shop#2', 'example/shop#7'], say);
+    await page.waitForTimeout(300); // the button's fade
+    await shot('github-page-issues');
+    assert.deepEqual(await page.evaluate(() => [...new Set(window.reads.filter((r) => r[1] !== 'view').map(String))].filter((r) => r.endsWith('wide')).sort()), [P1 + ',wide', P2 + ',wide'].sort(), say);
+    // The list last used is kept; the row's chat opens that chat and leaves the page.
+    await hub.getByRole('button', { name: 'Done' }).click();
+    await go();
+    assert.equal(await hub.getByRole('button', { name: /^Issues/ }).getAttribute('aria-pressed'), 'true', say);
+    await page.evaluate(([id, body]) => { window.wide[id] = { status: 200, body }; }, [P1, shop]);
+    await hub.getByRole('button', { name: /^Pull requests/ }).click();
+    await hub.getByRole('button', { name: 'Refresh' }).click();
+    await hub.locator('[data-row="example/shop#21"]').getByRole('button', { name: chat.title }).click();
+    await hub.waitFor({ state: 'detached' });
+    assert.deepEqual(errors, [], say);
+    await page.close();
+  }
+});

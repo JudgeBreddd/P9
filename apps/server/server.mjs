@@ -907,7 +907,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/git/worktrees', async (c) => reply(c, await git.worktrees(c.req.param('id'))));
   api.post('/chat/:id/github/:number/merge', async (c) => reply(c,
     await git.mergeReference(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
-  api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'))));
+  api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'), c.req.query('wide') === '1')));
   api.get('/chat/:id/github/:number', async (c) => reply(c,
     await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1')));
   api.get('/chat/:id/git/pr', async (c) => reply(c, await git.pr(c.req.param('id'))));
