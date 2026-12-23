@@ -159,7 +159,7 @@ test('a lead outside a sprint whose first turn never ended is still told of a wo
   console.log('PASS restart come-back: a lead outside a sprint whose first turn never ended was told of its capped worker');
 });
 
-test('after a restart a chat cut while it waited on an approval or a question is not asked to go on (Claude and Codex): it stays stopped for the user', { timeout: 240000 }, async (t) => {
+test('after a restart a chat cut while it waited on an approval or a question is not asked to go on (Claude and Codex): it stays stopped, with a line naming the request', { timeout: 240000 }, async (t) => {
   const { box, now, chat, send, again, usersAfter } = await setup(t);
   // A secret comes as a question form: P9 has no third kind of ask.
   const waits = [['claude', 'permission', 'approval'], ['claude', 'ask', 'question'], ['claude', 'ask-text', 'question'], ['codex', 'permission', 'approval']];
@@ -177,6 +177,10 @@ test('after a restart a chat cut while it waited on an approval or a question is
   for (const [n, id] of ids.entries()) {
     assert.deepEqual(await usersAfter(id, mark), [], `${waits[n].join(' ')}: asked to go on`);
     assert.equal((await rows(box.instance)).find((c) => c.id === id).state, 'stopped', `${waits[n].join(' ')}: started again`);
+    // The request stays in view: the restart's end clears its card, so one line names what it asked.
+    const notes = (await events(box.instance, id)).filter((e) => e.cursor > mark && e.type === 'note');
+    assert.equal(notes.length, 1, `${waits[n].join(' ')}: ${JSON.stringify(notes)}`);
+    assert.match(notes[0].data.text, /^\[p9\] P9 restarted while this chat waited on you to answer: .+\. Send a message/, notes[0].data.text);
   }
   console.log('PASS restart come-back: chats cut while waiting on an approval or a question stayed stopped, with no go-on line');
 });

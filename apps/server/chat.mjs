@@ -2087,7 +2087,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // to its sprint's Start, which sends it again (a turn here would count it delivered). An idle chat whose last turn the
   // user interrupted keeps its goal stopped. A send P9 refuses (a paused sprint takes no bare /goal) counts as not started.
   // Returns what it did.
-  const waitedAtCut = db.prepare(`SELECT 1 FROM events a WHERE ${openAsk('?1', null, "'user'")} LIMIT 1`);
+  const waitedAtCut = db.prepare(`SELECT a.type, a.data FROM events a WHERE ${openAsk('?1', null, "'user'")} ORDER BY a.cursor DESC LIMIT 1`);
   async function comeBack(id, wasCut, goal) {
     const conversation = row(id);
     if (!conversation || conversation.archived) return 'none';
@@ -2097,7 +2097,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // Its last turn waited on an approval or a question nobody answered (the restart's stop cancels it and writes no
     // answer): the user decides, so it stays stopped. ponytail: an update's kept chat it could
     // not take back (reattach) had its asks closed by detach, so it still goes on.
-    if (waitedAtCut.get(id)) return 'waiting';
+    const asked = waitedAtCut.get(id);
+    if (asked) {
+      // The restart's end clears its card, and its agent is gone, so a line keeps what it asked in view.
+      const data = JSON.parse(asked.data || '{}'), what = (asked.type === 'approval' ? data.toolCall?.title : data.message) || (asked.type === 'approval' ? 'an approval' : 'a question');
+      emit(id, 'note', { text: `[p9] P9 restarted while this chat waited on you to answer: ${what}. Send a message with your answer to go on.` });
+      return 'waiting';
+    }
     if (live.has(id) || db.prepare("SELECT 1 FROM prefs, json_each(CASE WHEN json_valid(prefs.value) THEN prefs.value ELSE '[]' END) AS item WHERE prefs.key LIKE 'resuming:%' AND item.value ->> '$.chat' = ? LIMIT 1").get(id)) return 'started';
     const role = db.prepare('SELECT 1 FROM prefs WHERE key IN (?, ?)').get('sprint-start:' + id, conversation.key ? 'sprint-start:' + conversation.parent : '');
     if (role && !api.delivered(id)) return 'undelivered';
