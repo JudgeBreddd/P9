@@ -112,11 +112,11 @@ test('Link over ssh asks for the password once it is needed, and the password is
 test('Link over ssh offers P9\'s own ssh key, so a machine that has it asks for no password', { timeout: 60000, skip }, async (t) => {
   const b = await remoteDaemon(t), ssh = await sshTo(b.state), config = path.join(ssh.top, 'config'), key = path.join(config, 'p9', 'ssh', 'p9_ed25519');
   const a = await remoteDaemon(t, { setup: () => ({ env: { ...ssh.env, XDG_CONFIG_HOME: config } }) });
-  assert.equal((await link(a.desk, { ssh: 'password-b' })).phase, 'password');
+  assert.equal((await link(a.desk, { ssh: 'password-key' })).phase, 'password');
   // Made in Remote Connect while this daemon runs.
   await mkdir(path.dirname(key), { recursive: true }); await mkdir(path.join(ssh.top, '.ssh'));
   await writeFile(key, 'x'); await writeFile(key + '.pub', 'ssh-ed25519 AAAA p9'); await writeFile(path.join(ssh.top, '.ssh', 'authorized_keys'), 'ssh-ed25519 AAAA p9\n');
-  const done = await link(a.desk, { ssh: 'password-b' });
+  const done = await link(a.desk, { ssh: 'password-key' });
   assert.equal(done.phase, 'done', JSON.stringify(done));
 });
 
