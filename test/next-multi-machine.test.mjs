@@ -334,7 +334,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await asksPanel.getByText('Commit laptop branch?').waitFor();
 
   assert.equal(await page.getByText('P9_MCP_TOKEN').count(), 0, 'no MCP env on screen before the shots');
-  assert.equal(await page.getByText('/tmp/').count(), 0, 'no test folder path on screen before the shots');
+  assert.equal(await page.getByText(/\/tmp\/|\/run\/user\/|p9-(test|file)-/).count(), 0, 'no test folder path on screen before the shots');
   for (const dark of [false, true]) {
     await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
     await page.waitForTimeout(500);
@@ -375,7 +375,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   assert.equal((await tB('machine', {})).body.hold, true);
 
   assert.equal(await page.getByText('P9_MCP_TOKEN').count(), 0, 'no MCP env on screen before the shots');
-  assert.equal(await page.getByText('/tmp/').count(), 0, 'no test folder path on screen before the shots');
+  assert.equal(await page.getByText(/\/tmp\/|\/run\/user\/|p9-(test|file)-/).count(), 0, 'no test folder path on screen before the shots');
   for (const dark of [false, true]) {
     await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
     await page.waitForTimeout(500);
