@@ -14,6 +14,7 @@ import { openLedger } from '../apps/server/ledger.mjs';
 import { tailnet } from '../apps/server/tailnet.mjs';
 import { fakeTailscale, HOST } from './fake-tailscale.mjs';
 import { daemon, http, authenticated, ledgerPath, remoteDaemon, root } from './helpers.mjs';
+import { openDist } from './next-live-shared.mjs';
 
 const PASSWORD = 'correct horse battery';
 const skip = process.platform === 'win32';
@@ -210,4 +211,159 @@ test('a linked machine\'s new address is taken over at the next sync, and only o
   await here.links.broadcastSync('third');
   assert.deepEqual(here.sent, [['https://peer.tail1234.ts.net:8443/machines/sync', { devices: [], origin: 'https://here.tail1234.ts.net' }]]);
   assert.equal(row().origin, 'https://peer-new.tail1234.ts.net');
+});
+
+test('/next UI: Your machines lists the person\'s computers, links one over ssh, and asks with a code where ssh can\'t', { timeout: 180000, skip }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const tab = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const TAIL = '.tail1234.ts.net', errors = [], asked = [], codes = [];
+  const pc = (name, os, more = {}) => ({ name, address: name + TAIL, host: name + TAIL, os, online: true, older: false, ...more });
+  const machines = [pc('laptop', 'linux', { host: 'laptop' }), pc('studio', 'macos'), pc('tower', 'windows', { online: false }), pc('attic', 'linux', { online: false, older: true })];
+  let tailnetSays = { suffix: 'tail1234.ts.net', machines }, job = { phase: 'idle' }, starts = 202, links = [];
+  tab.on('pageerror', (e) => errors.push(e.message));
+  // No daemon: each answer is one the daemon's own tests above have seen it give.
+  await tab.exposeFunction('__p9Primary', (action, payload = {}) => {
+    if (action !== 'machineLink') return { status: 503, body: { error: 'daemon-unavailable' } };
+    if (payload.tailnet) return { status: 200, body: tailnetSays };
+    if (payload.ssh === null) return { status: 200, body: job };
+    if (payload.ssh) { asked.push(payload); if (starts === 202) job = { phase: 'connecting', host: payload.ssh }; return { status: starts, body: starts === 202 ? job : { error: 'not-found' } }; }
+    if (payload.origin) { codes.push(payload.origin); return { status: 201, body: { requestId: 'r' + codes.length, code: '123456', peerName: 'studio' } }; }
+    if (payload.complete) return { status: 202, body: { state: 'pending' } };
+    return 'address' in payload ? { status: 404, body: {} } : { status: 200, body: { links, requests: [] } };
+  });
+  await tab.addInitScript(() => {
+    window.p9 = {
+      version: '0.2.0',
+      getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, bento: true }, pet: {}, name: '' }),
+      setSettings: async (s) => s,
+      server: async () => ({ host: null, connected: false, hosts: [], remotes: [], self: 'my-server', names: {} }),
+      remotes: async () => ({ remotes: [], names: {} }),
+      mission: async () => ({ status: 200, body: { queue: [] } }),
+      chat: (action, payload) => window.__p9Primary(action, payload),
+    };
+  });
+  const section = tab.locator('[data-slot="settings-machines"]'), list = section.locator('[data-slot="machine-list"]'), progress = section.locator('[data-slot="machine-link-progress"]');
+  const button = (name) => section.getByRole('button', { name, exact: true });
+  const shots = async (name) => {
+    await section.locator('[data-slot="machine-link"]').scrollIntoViewIfNeeded();
+    for (const dark of [false, true]) {
+      await tab.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+      await tab.waitForTimeout(500);
+      if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${dark ? 'dark' : 'light'} ` + (await tab.screenshot({ type: 'png' })).toString('base64'));
+    }
+  };
+  const open = async () => {
+    await tab.locator('[data-slot="sidebar-footer-settings"]').click();
+    await tab.getByRole('button', { name: 'Remote Connect' }).click();
+    await section.waitFor({ timeout: 20000 });
+  };
+  try {
+    await tab.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await open();
+    await list.getByText('Linux · online').waitFor();
+    assert.equal(await button('Link tower').isDisabled(), true);
+    assert.equal(await list.getByText('attic').count(), 0);
+    await button('Show older (1)').click();
+    await list.getByText('Linux · not seen for 30 days').waitFor();
+    await shots('o553-list');
+
+    // The ssh name is the one the ssh config has; every step of the job is said.
+    await button('Link laptop').click();
+    await progress.getByText('Connecting to laptop…').waitFor();
+    assert.deepEqual(asked, [{ ssh: 'laptop' }]);
+    assert.equal(await button('Link studio').isDisabled(), true, 'one link at a time');
+    job = { phase: 'installing', host: 'laptop', line: 'Downloading Node' };
+    await progress.getByText('Downloading Node').waitFor();
+    await shots('o553-installing');
+    job = { phase: 'password', host: 'laptop', error: 'ssh-login-needed' };
+    const password = section.getByRole('textbox', { name: 'Password on laptop' }).or(section.getByLabel('Password on laptop'));
+    await password.waitFor();
+    await shots('o553-password');
+    await section.getByLabel('User name on laptop').fill('sam');
+    await password.fill('not the one');
+    await password.press('Enter');
+    await progress.getByText('Connecting to laptop…').waitFor();
+    assert.deepEqual(asked.at(-1), { ssh: 'sam@laptop', password: 'not the one' });
+    job = { phase: 'password', host: 'sam@laptop', error: 'wrong-password' };
+    await section.getByText('That password did not work on laptop.').waitFor();
+    assert.equal(await password.inputValue(), '');
+    assert.equal(await section.getByLabel('User name on laptop').inputValue(), 'sam');
+    assert.equal(await tab.evaluate(() => document.documentElement.outerHTML.includes('not the one')), false);
+    await password.fill('the right one');
+    await password.press('Enter');
+    await progress.waitFor();
+    job = { phase: 'step', where: 'there', host: 'sam@laptop', name: 'laptop', error: 'operator', command: 'sudo tailscale set --operator=$USER' };
+    await section.getByText('sudo tailscale set --operator=$USER').waitFor();
+    await shots('o553-step-there');
+    await button('Check again').click();
+    await progress.waitFor();
+    links = [{ machineId: '6f1d3c1e-0000-4000-8000-000000000001', name: 'laptop', origin: 'https://laptop' + TAIL, state: 'linked', created: 1 }];
+    job = { phase: 'done', host: 'sam@laptop', name: 'laptop', machineId: links[0].machineId, temporary: true };
+    await progress.getByText('P9 on laptop is on Temporary').waitFor();
+    await list.getByText('Linked', { exact: true }).waitFor();
+    assert.equal(await button('Link laptop').count(), 0);
+    await shots('o553-linked');
+    await button('Dismiss').click();
+
+    // ssh can't: the code comes by itself, with why. A changed host key stops there.
+    await button('Link studio').click();
+    await progress.waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, error: 'server-unreachable' };
+    const code = section.locator('[data-slot="machine-link-code"]');
+    await code.getByText('studio does not answer over SSH, so link with a code instead.').waitFor();
+    await code.getByText('123456').waitFor();
+    assert.deepEqual(codes, ['https://studio' + TAIL]);
+    await shots('o553-code');
+    await code.getByRole('button', { name: 'Cancel' }).click();
+    await button('Link studio').click();
+    await progress.waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, error: 'ssh-host-key-changed', knownHosts: { file: '~/.ssh/known_hosts', line: 3 } };
+    const failed = section.locator('[data-slot="machine-link-failed"]');
+    await failed.waitFor();
+    assert.equal(codes.length, 1, 'a changed host key never turns into a code');
+    assert.equal(await button('Use a code instead').count(), 0);
+    await shots('o553-key-changed');
+    await failed.getByRole('button', { name: 'Dismiss' }).click();
+
+    await button('Link studio').click();
+    await progress.waitFor();
+    job = { phase: 'old', host: 'studio' + TAIL, name: 'studio', error: 'too-old', version: '0.1.9' };
+    await section.getByText('P9 on studio is too old (v0.1.9)').waitFor();
+    await shots('o553-too-old');
+    await button('Update and link').click();
+    await progress.waitFor();
+    assert.deepEqual(asked.at(-1), { ssh: 'studio' + TAIL, update: true });
+
+    // Opened again: a job that is still running is shown, and one it did not start never asks for a code.
+    job = { phase: 'updating', host: 'studio' + TAIL, name: 'studio', turns: 2 };
+    await tab.reload();
+    await open();
+    await progress.getByText('It waits for 2 running turns to finish.').waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'ssh-refused', ago: 10 };
+    await failed.waitFor();
+    assert.equal(codes.length, 1);
+    await failed.getByRole('button', { name: 'Use a code instead' }).click();
+    await code.waitFor();
+    assert.equal(codes.length, 2);
+
+    // No Tailscale here, then a P9 here that lists no machines: only the name field is left.
+    job = { phase: 'idle' };
+    tailnetSays = { suffix: null, machines: [], error: 'no-tailscale', link: 'https://tailscale.com/download' };
+    await tab.reload();
+    await open();
+    await section.getByText('This machine needs Tailscale to find and link your other machines.').waitFor();
+    await button('Get Tailscale').waitFor();
+    await shots('o553-no-tailscale');
+    tailnetSays = { suffix: 'tail1234.ts.net' };
+    await button('Check again').click();
+    await section.locator('[data-slot="private-address-step"]').waitFor({ state: 'detached' });
+    assert.equal(await list.count(), 0);
+    starts = 404;
+    await section.getByRole('textbox', { name: 'Machine address to link' }).fill('studio');
+    await section.locator('[data-slot="machine-link-preview"]').waitFor();
+    await button('Link machine').click();
+    await code.waitFor();
+    assert.equal(codes.at(-1), 'https://studio' + TAIL);
+    assert.deepEqual(errors, []);
+  } finally { await tab.close().catch(() => {}); }
 });

@@ -376,14 +376,31 @@ enrollment mutation; a missing or different Origin is 403.
 - **The 6-digit code** is shown on the phone and by `teh devices` for you to compare by eye;
   the server does not check it. Approval on the desktop is the gate.
 - **Linked machines.** Two P9 machines are linked only when the owner approves the request on the receiving machine's
-  desktop (6-digit code compared by eye, as for a device). Each then holds a link token for the other; the receiver
-  keeps only its SHA-256. Link routes (`/machines/link*`, `/machines/sync`, `/machines/pass`, `/machines/unlink`) accept
+  desktop (6-digit code compared by eye, as for a device), or proves the machine is theirs by logging in to it over ssh
+  (next point). Each then holds a link token for the other; the receiver keeps only its SHA-256. Link routes (`/machines/link*`, `/machines/sync`, `/machines/pass`, `/machines/unlink`) accept
   only `Authorization: Bearer` with a link token (after approval) and refuse any request carrying `Origin`. Linking
   makes the machines one trust zone: code running as you on one can get a session on the other. Unlink on either side
   ends the link both ways and closes that peer's desktop sessions at once.
-- **Naming a machine to link.** For a bare name in the link form, the daemon runs `tailscale status --peers=false --json`
-  (read only, 3 s cap, the same trimmed environment as its other starts) and keeps only the tailnet's DNS suffix. The
-  route is on the desktop socket only. The result is still an https address, shown before linking.
+  A linked machine says its own https address at each sync. A new one replaces the old only for a link that already had an
+  address, only within the same tailnet, and never with this machine's or another linked machine's address.
+- **Linking over ssh.** **Link** on a machine starts it, and the route is on the owner-only desktop socket: a phone, a
+  linked machine and an agent's P9 tools have none. P9 logs in with your own `ssh`, keys first, and reaches the P9 there on
+  its owner-only socket, as you would sitting at it. There it may do these things, and nothing else: start or install P9
+  when it is not running or not there (Linux; the Always-on P9 for your user, never as root: what needs an admin is shown as
+  a command for you to run), update a P9 that is too old after you press **Update and link**, turn on **Private https
+  address** on both machines, and approve the link request it has just made itself. It checks that the machine answering at
+  that https address is the one ssh logged in to, and never approves, or refuses, another machine's request. A link that
+  stops half way is taken back on both sides; an address that was turned on, and a P9 that was installed, stay.
+  - A **changed host key** stops it, and P9 does not offer the code in its place. A host ssh has not seen before is
+    accepted and remembered, as in Remote Connect.
+  - A **password**, when no key works, goes from the form through the desktop socket to ssh as in "Server mode ssh
+    passwords" below, answers one password question once, and is in no file, log, command line, or state P9 can be asked
+    for. On Linux and macOS that login stays open to P9 for 10 idle minutes, so **Check again** does not ask for it again.
+  - Where ssh cannot do it (no login, no answer, no P9 on a machine that is not Linux), P9 asks with the 6-digit code.
+- **Naming a machine to link.** The daemon runs `tailscale status --json` when Your machines opens (read only, 3 s cap, the
+  same trimmed environment as its other starts) and keeps the tailnet's DNS suffix and, for your own computers on it, the
+  name, address, system, and whether it is online. Machines of other people and shared ones are left out. The route is
+  on the desktop socket only. A bare name typed in the form becomes an https address, shown before linking.
 - **One passkey for a tailnet.** On a `*.ts.net` origin (outside `*.c.ts.net`), a new passkey's RP ID is the tailnet
   name (a registrable domain: `ts.net` is a public suffix), so it verifies on every machine of that tailnet; logins also
   accept the old per-host RP ID for devices enrolled before the change. Other origins keep the exact host.

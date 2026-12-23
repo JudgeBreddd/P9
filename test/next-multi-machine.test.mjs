@@ -460,6 +460,7 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
     await page.exposeFunction('__p9Docs', (section) => { docs.push(section); });
     // The link request itself stops here: no test reaches out to a tailnet.
     await page.exposeFunction('__p9Primary', (action, payload) => {
+      if (action === 'machineLink' && 'ssh' in payload) return { status: 404, body: { error: 'not-found' } }; // as an older P9: straight to the code
       if (action === 'machineLink' && payload.origin) { linked.push(payload.origin); return { status: 502, body: { error: 'unreachable' } }; }
       return desk(action, payload);
     });

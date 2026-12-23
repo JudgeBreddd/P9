@@ -332,12 +332,17 @@ The files panel's **Send files to remote** copies your workspace's files to the 
 
 Link two P9 machines and each one's chats and Asks show in the other's window. Link only machines you trust with each other: linked machines are one trust zone.
 
-1. On the machine you want to reach, open Settings → Remote Connect → Your machines and turn on **Private https address**. The phone uses the same address ([what it needs](#turn-on-phone-access)).
-2. On the machine you are at, open Settings → Remote Connect → Your machines and enter the other machine's address. On a tailnet its name is enough (`my-server`): P9 asks the `tailscale` of the machine you are linking from for the rest and shows the address, for example `https://my-server.tail1234.ts.net`, before you link. A full https address works too.
-3. Choose **Link machine**. A 6-digit code appears. Keep this page open until the other machine approves.
-4. On the other machine, in the same place under **Waiting to link**, check the code matches and choose **Approve**. The request lasts 10 minutes.
+1. Open Settings → Remote Connect → Your machines. Under **Link a machine** are your own computers on your tailnet; **Show older** adds those not seen for 30 days.
+2. Choose **Link** beside one. P9 logs in to it over SSH, turns on **Private https address** on both machines ([what it needs](#turn-on-phone-access)) and links them. If no ssh key works there, it asks for your password once and does not keep it.
+3. If something is missing, P9 says what and on which machine. Do that, then choose **Check again**.
 
-The link form is in the desktop app. To link both ways, the machine you are at needs its Private https address on too; without it the other machine cannot reach back. **Unlink** on either machine ends the link.
+- **No P9 there yet?** On Linux, Link installs it, running all the time (Always on). The first time takes a few minutes.
+- **P9 there is too old?** Choose **Update and link**. It waits for running turns there to finish.
+- **Not in the list?** Enter its name or full https address below the list. For a name (`my-server`), P9 shows the address it will link to first, for example `https://my-server.tail1234.ts.net`.
+
+**With a code instead.** When P9 can't log in over SSH, it asks with a 6-digit code. The other machine needs its **Private https address** on first. Keep this page open; on the other machine, in the same place under **Waiting to link**, check the code matches and choose **Approve**. The request lasts 10 minutes.
+
+The link form is in the desktop app. **Unlink** on either machine ends the link.
 
 ## Phone
 
