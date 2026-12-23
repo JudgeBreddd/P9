@@ -228,9 +228,9 @@ test('every action the live store asks the bridge for is one the desktop lets /n
   const dir = new URL('../apps/web/src/next/', import.meta.url);
   let pages = ''; for (const f of await readdir(dir)) if (/\.tsx?$/.test(f)) pages += await readFile(new URL(f, dir), 'utf8');
   // call("x") and act("x", …): a page's own liveCall over the bridge (sprint-scripts.tsx); p9().chat("x") and
-  // (window as any).p9.chat("x"): the bridge itself.
-  const fromPages = [...new Set([...pages.matchAll(/\b(?:p9(?:\(\))?\??\.chat\??\.?|call|act)\(\s*["']([a-z][a-zA-Z]*)["']/g)].map(m => m[1]))];
-  assert.ok(['notices', 'delegation', 'saveScript', 'notes', 'sprintFile', 'startSprint', 'pauseSprint', 'resumeSprint', 'standingMerge', 'agentTerminal', 'adminTerminal'].every(a => fromPages.includes(a)), 'the pages\' actions were found: ' + fromPages);
+  // (window as any).p9.chat("x"): the bridge itself; chat("x") and chat?.("x"): the bridge or the phone's own (ownChat).
+  const fromPages = [...new Set([...pages.matchAll(/\b(?:chat|call|act)(?:\?\.)?\(\s*["']([a-z][a-zA-Z]*)["']/g)].map(m => m[1]))];
+  assert.ok(['notices', 'delegation', 'saveScript', 'notes', 'sprintFile', 'startSprint', 'pauseSprint', 'resumeSprint', 'standingMerge', 'agentTerminal', 'adminTerminal', 'devices', 'deviceApprove', 'deviceRemove', 'machineLink'].every(a => fromPages.includes(a)), 'the pages\' actions were found: ' + fromPages);
   assert.deepEqual(fromPages.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next pages');
   assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op' && k !== 'set'\)/, 'from /next the New chats defaults are read and saved one field at a time (set), never moved (onlyEmpty)');
 });
@@ -334,6 +334,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
       if (action === 'prompt' && !body.text.startsWith('refuse') && !body.files?.some(f => f.name.startsWith('refuse'))) return { status: 202, body: {} };
       if (action === 'prompt') { await new Promise(r => (window.__holds ||= []).push(r)); return { status: 409, body: { error: 'turn-running' } }; }
       if (action === 'create') return { status: 201, body: { conversation: 'chat-new' } };
+      if (action === 'quickNote') return { status: 200, body: { text: '', rev: 0 } };
       if (action === 'deleteChat') { if (!window.__delOnce) { window.__delOnce = 1; await new Promise(r => (window.__delHolds ||= []).push(r)); } return { status: 503, body: { error: 'daemon-unavailable' } }; }
       return new Promise(() => {});
     } };

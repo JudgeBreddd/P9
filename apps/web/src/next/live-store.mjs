@@ -906,6 +906,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const end = words => { swaps.delete(old); made.delete(id); hidden.delete(id); const c = chats.get(old); if (c) { c.swapNote = words; if (c.gone) on.deleted(c); } emit(); };
     if (!id) return end(chatFailed('create', r?.body, 0) ?? 'The chat could not be replaced.');
     if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project, folder, created: Date.now(), profile: profile && { ...profile, model } }), loaded: true });
+    // The quick note goes along. The delete takes the old chat's, so it is copied first, and a failed copy keeps the old
+    // chat (404: a daemon with no quick notes).
+    const n = await call('quickNote', { id: old });
+    if (n?.status !== 404 && !(n?.status === 200 && (!n.body?.text || (await call('quickNote', { id, text: n.body.text, rev: 0 }))?.status === 200))) { call('deleteChat', { id, empty: true }); chats.delete(id); return end('The chat could not be replaced.'); }
     const d = await call('deleteChat', { id: old, empty: true });
     // Refused (a message got there first, a move, or the agent would not stop): the old one is still there, so the new goes.
     // An answer that never came (the connection dropped, or outcome-unknown at the call's deadline) may be a delete done: the box moves anyway, and the old chat, if

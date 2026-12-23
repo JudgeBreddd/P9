@@ -298,13 +298,13 @@ upgrade on a session must carry the same `Origin`, and so must a public login or
 enrollment mutation; a missing or different Origin is 403.
 
 - **Enrollment.** The TCP port can only ask: `POST /auth/enroll {name}` returns an id
-  and a 6-digit code (at most 3 pending). Nothing is granted until the desktop approves
-  that id over the owner-only Unix socket. An approval allows one registration attempt;
+  and a 6-digit code (at most 3 pending). Nothing is granted until the owner approves
+  that id: on the desktop, or on a phone that is already signed in. An approval allows one registration attempt;
   the first verify, good or bad, uses it. Wrong origin, wrong RP ID and replayed
-  registrations are refused. A request the desktop has not approved expires 10 minutes
+  registrations are refused. A request nobody has approved expires 10 minutes
   after the phone asked; once approved, the phone has 10 minutes from the approval to
   finish (at most 20 minutes in all), including a registration still being checked. A
-  desktop refuse or reset that lands while a registration is being checked cancels it.
+  refusal or reset that lands while a registration is being checked cancels it.
 - **Sessions.** A login or enrollment issues a 12 h session: an `HttpOnly; Secure;
   SameSite=Strict` cookie `p9s` plus a CSRF token in the response body, which every
   mutation must send as `x-p9-csrf`. A browser cannot set headers on a WebSocket, so the
@@ -312,10 +312,11 @@ enrollment mutation; a missing or different Origin is 403.
   remote origin; any other or missing Origin is 403. The ledger stores only the cookie's
   SHA-256. A new
   login rotates: the device's earlier sessions are deleted and its sockets closed.
-- **Lock, revoke, reset.** Lock (desktop, or the device itself with `POST /lock`) gives
+- **Lock, revoke, reset.** Lock (the desktop, a signed-in phone, or the device itself with `POST /lock`) gives
   423 on every route until that device's own passkey logs in again; unlocking one device
   never unlocks another. Revoke is final: the session and passkey stop working and the way
-  back is a new enrollment the desktop approves. Reset revokes every device. Each one
+  back is a new enrollment the owner approves. Reset revokes every device, the phone that asked for it included, so
+  the next one needs the desktop. A phone that locks, removes or resets itself still gets its answer. Each one
   destroys that device's open sockets at once: terminal WebSockets, long polls and
   requests in flight (measured 12-16 ms in `test/remote-auth.test.mjs`), including one
   pipelined behind another request on the same connection, and a response still being sent.
@@ -323,20 +324,32 @@ enrollment mutation; a missing or different Origin is 403.
   refused, even when the device has been unlocked since (`test/auth-races.test.mjs`). A request
   already admitted is disconnected, and it re-checks its session after its body arrives and
   right before these side effects: creating a terminal, a chat prompt, running a script,
-  opening an app or page (including a URL opened later, after the app prints it or after its
+  starting or finishing a machine link (after the other machine answers), opening an app or page (including a URL opened later, after the app prints it or after its
   delay), answering a waiting item, each git and GitHub write (below, "Phone"), adding a skill, linking a project's
   GitHub checkout and setting a chat's git folder. Not re-checked: a file write already under way, and a
   Stop All already admitted, which finishes stopping everything (it only stops work). A request
   refused because its session ended keeps that 401 as its operation's outcome, because a side
   effect may already have happened; a retry after logging in again needs a new operation ID. An open terminal socket also closes when its
   12 h session expires, and one whose client stops reading (8 MiB queued) is dropped.
-- **Desktop only.** `/devices` and its approve, refuse, lock, revoke and reset routes,
-  and `/setup` (it names the workspace and settings file), exist only on the Unix socket;
+- **Devices and linked machines from a phone.** A signed-in phone lists, approves, refuses, locks, revokes and resets
+  devices (`/devices*`), and links, approves, refuses and unlinks machines (`/machines/links*`), behind its session, CSRF
+  check, Origin check and operation ledger. The audit keeps which device did each device and link change. So anyone holding your
+  unlocked, signed-in phone can let another device in, and that one stays after the first is revoked: after losing a
+  phone, remove it and any device you don't know under Devices, or run `pnpm teh devices reset` on the computer to remove
+  every device. A window signed in through a linked machine (`link:<id>`) reads both lists, without the audit and the
+  waiting requests' ids, and gets 403 `device-required` on every change, because what it approved would outlive its own unlinking. That stops the
+  window, not a hostile linked machine: linked machines are one trust zone (below), and one may add a device to the
+  shared list or ask for a pass in a listed device's name, neither of which an unlink undoes. After unlinking a machine
+  you no longer trust, reset. Another machine's 401 or 423 while linking is answered here as 502, so it never reads as
+  this machine ending the phone's session.
+- **Desktop only.** `/setup` (it names the workspace and settings file), `/machines/address` (the Private https
+  address switch: turned off from a phone it would cut that phone off with no way back) and `/machines/links/ssh` (linking
+  over ssh, below) exist only on the Unix socket;
   on TCP they are 404. Three routes are also on the phone's listener since 0.1.6, behind its session, CSRF check,
   Origin check and operation ledger: the agent lock, File protection, and `/setup/settings`, which Settings >
   Mission Control files uses. `/setup/settings` changes settings.json through the same checks P9 runs at start and
   keeps the old file as settings.json.bak (threat model row 49); the phone's read of it leaves out the file path and
-  `remoteOrigin`. A lost phone is cut off by revoking it from the desktop. It takes only settings.json keys; a value those checks refuse writes
+  `remoteOrigin`. A lost phone is cut off by revoking it from the desktop or another signed-in phone. It takes only settings.json keys; a value those checks refuse writes
   nothing and shows its reason under its box. Saves run one at a time, and each lands by a temporary file and a
   rename, so a quick second save never drops the first. `/health` on TCP leaves out the workspace path.
 - **Update P9 from the phone (threat model row 62).** Settings > Maintenance > Update P9 starts the server update the
@@ -369,14 +382,14 @@ enrollment mutation; a missing or different Origin is 403.
   floods) is audited at most 10 times per window. The window lives in memory only: a daemon restart
   clears it, so an attacker who can also restart the daemon gets a fresh 10 tries (restarting it already
   needs your account).
-- **"The desktop" here means the owner-only Unix socket.** The window's Settings > Remote Connect > Devices
-  lists the waiting requests (name, code, when each lapses) with Approve and Refuse, and the signed-in devices
-  with Remove (revoke); it reaches `/devices` through main's IPC over that socket, and the TCP port has no
-  `/devices` route at all. Lock, reset and the audit list are `pnpm teh devices` on the computer (README).
+- **"The desktop" here means the owner-only Unix socket.** The window's Settings > Remote Connect > Devices, and the
+  phone's Settings > Devices, list the waiting requests (name, code, when each lapses) with Approve and Refuse, and the
+  signed-in devices with Remove (revoke). The window reaches `/devices` through main's IPC over that socket. Lock, reset
+  and the audit list have no button: they are `pnpm teh devices` on the computer (README).
 - **The 6-digit code** is shown on the phone and by `teh devices` for you to compare by eye;
-  the server does not check it. Approval on the desktop is the gate.
-- **Linked machines.** Two P9 machines are linked only when the owner approves the request on the receiving machine's
-  desktop (6-digit code compared by eye, as for a device), or proves the machine is theirs by logging in to it over ssh
+  the server does not check it. The owner's approval is the gate.
+- **Linked machines.** Two P9 machines are linked only when the owner approves the request on the receiving machine,
+  on its desktop or a phone signed in to it (6-digit code compared by eye, as for a device), or proves the machine is theirs by logging in to it over ssh
   (next point). Each then holds a link token for the other; the receiver keeps only its SHA-256. Link routes (`/machines/link*`, `/machines/sync`, `/machines/pass`, `/machines/unlink`) accept
   only `Authorization: Bearer` with a link token (after approval) and refuse any request carrying `Origin`. Linking
   makes the machines one trust zone: code running as you on one can get a session on the other. Unlink on either side
@@ -413,8 +426,8 @@ enrollment mutation; a missing or different Origin is 403.
   - Where ssh cannot do it (no login, no answer, no P9 on a machine that is not Linux), P9 asks with the 6-digit code.
 - **Naming a machine to link.** The daemon runs `tailscale status --json` when Your machines opens (read only, 3 s cap, the
   same trimmed environment as its other starts) and keeps the tailnet's DNS suffix and, for your own computers on it, the
-  name, address, system, and whether it is online. Machines of other people and shared ones are left out. The route is
-  on the desktop socket only. A bare name typed in the form becomes an https address, shown before linking.
+  name, address, system, and whether it is online. Machines of other people and shared ones are left out. That list is
+  for the desktop socket only: a signed-in session gets the DNS suffix and nothing else. A bare name typed in the form becomes an https address, shown before linking.
 - **One passkey for a tailnet.** On a `*.ts.net` origin (outside `*.c.ts.net`), a new passkey's RP ID is the tailnet
   name (a registrable domain: `ts.net` is a public suffix), so it verifies on every machine of that tailnet; logins also
   accept the old per-host RP ID for devices enrolled before the change. Other origins keep the exact host.
@@ -2172,6 +2185,16 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   nothing (`changed-since-allowed`, `agent-lock-on` or `file-protection-on`); the next call asks again with what the
   entry holds then.
 
+## Quick note
+- One plain-text note per chat, at most 20,000 characters, in the daemon's own database (`prefs`, key
+  `quick-note:<chat>`), deleted with the chat. It is not an event in the chat's history: search, memory and the chat's
+  agent never read it, and there is no MCP tool for it. The agent sees it only if the person attaches a copy to a
+  message and sends it.
+- `GET`/`POST /chat/:id/quick-note` (the desktop's own sign-in or a signed-in phone, CSRF and op ledger like any other
+  write). A save names the revision it was typed on; a stale one is refused with the saved text. The op ledger keeps a
+  refused save's reply, which holds that text, as it keeps any reply (dropped after a week).
+- A chat sent to a remote takes its note with it, over the same connection as its history.
+
 ## Git actions
 
 The chat card's git rows show the chat folder's branch and changes and commit there on the current branch
@@ -2599,7 +2622,7 @@ removed (an A/B run; logs in the private phase 12 folder).
 | A device revoked after its request was admitted cannot approve a waiting agent action | `test/auth-races.test.mjs` "cold-read H1" | The answer throws session-ended and the approval stays waiting; fails without the final session check |
 | An ssh button takes one plain word | `test/mission.test.mjs` "surface 8" | Spaces, quotes, glob and brace characters refused for ssh buttons only; fails without the rule |
 | A remote device cannot fill the disk with operation IDs | auth-races "cold-read M2" | 600 new operation IDs an hour per device, then 429 `operation-quota`; the desktop and other devices are unaffected. Rows are never deleted, so a device held at the cap adds about 0.8 GB a year at worst |
-| The 10 minutes to finish enrolling count from the desktop's approval; an unapproved request still lapses at 10 (v0.1.3 F1) | auth-races "Phase 10: the 10 minutes to finish enrolling count from the approval" | Approved at 9 minutes, registered 9 minutes later; an unapproved request is 404 at 11 minutes; fails (403) when the clock starts at the request |
+| The 10 minutes to finish enrolling count from the owner's approval; an unapproved request still lapses at 10 (v0.1.3 F1) | auth-races "Phase 10: the 10 minutes to finish enrolling count from the approval" | Approved at 9 minutes, registered 9 minutes later; an unapproved request is 404 at 11 minutes; fails (403) when the clock starts at the request |
 | A phone learns a chat’s starting path only through the chat folder view; health and setup still hide the workspace path (F2, row 24) | "PASS F2" in `test/phone.test.mjs` "Phase 11: malformed and stale usage" (not in `gate:12`; run on its own) | TCP `/health` has no workspace, TCP `/setup` is 404, the phone's `/usage` names no command; fails with the old routes |
 
 ## Usage ping

@@ -974,7 +974,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       // Ctrl B in Chat and Dev, as the old screen's panel; the terminal keeps its own Ctrl B (tmux's prefix). The message
       // box has no Ctrl B of its own, so the key works from it too. The phone keeps its drawer, so neither the key nor the row is there.
       ["Chats sidebar", flipSidebar, { hint: "Ctrl B", key: (e: KeyboardEvent) => e.ctrlKey && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "b",
-        when: (e?: KeyboardEvent) => ["chat", "dev", "bento"].includes(store.getState().focus) && matchMedia("(min-width: 48rem)").matches && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"], [contenteditable]') }],
+        when: (e?: KeyboardEvent) => ["chat", "dev", "bento"].includes(store.getState().focus) && matchMedia("(min-width: 48rem)").matches && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"], [contenteditable]:not([data-slot="file-text"])') }],
       ["Toggle terminal", toggleTerm, { hint: "Ctrl `", key: (e: KeyboardEvent) => e.ctrlKey && e.code === "Backquote", when: () => termHere }],
       // Ctrl or Alt 1-3 switch focus from anywhere (Alt for a browser, where Chrome keeps Ctrl 1-8 for its tabs), each while
       // its mode is on. Ctrl Tab goes back to the chat shown before this one, in Chat. Ctrl =, - and 0 zoom: the window has
@@ -1109,7 +1109,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // opens the file in the editor, a workspace folder in Files, and a pdf or other kind in main where the app is (files.tsx
   // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: there a workspace pdf or other
   // kind comes over and opens, shares or downloads there (files.tsx openHere).
-  const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number } | null>(null)
+  const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number; chat: string } | null>(null)
   const [filesAt, setFilesAt] = React.useState<{ dir: string; n: number } | null>(null)
   // Browse files: Files focuses its own search box (its code may still be loading when asked).
   const [findFiles, setFindFiles] = React.useState(false)
@@ -1130,7 +1130,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       const chat = a.dataset.pathChat ?? "", project = (store.getState().chats as { id: string; projectId?: string }[]).find((c) => c.id === chat)?.projectId
       void loadFiles().then((m) => m.openReplyPath(chat, a.dataset.path ?? "", project, isPhone)).then((open) => {
         if (!open) return
-        if (!("dir" in open)) return setReplyFile(open)
+        if (!("dir" in open)) return setReplyFile({ ...open, chat })
         setFilesAt((was) => ({ dir: open.dir, n: (was?.n ?? 0) + 1 }))
         // The cards open too, as the paperclip's Files does: below 1400 px they start closed, and Files would not show.
         if (isPhone) setPage("files"); else { setShowFiles(true); setCardsPref(true) }
@@ -1431,9 +1431,27 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const mod = await import("../phone-link.mjs").catch(() => null)
     setPhone({ id, html: mod ? mod.phoneDialogBody(r?.status === 200 ? r.body.remoteOrigin : "", id) : null })
   }
-  const patchDraft = (fn: (d: Draft) => Draft) =>
-    setDrafts((all) => ({ ...all, [activeId]: fn(all[activeId] ?? { text: "", chips: [] }) }))
+  const patchDraft = (fn: (d: Draft) => Draft, id = activeId) =>
+    setDrafts((all) => ({ ...all, [id]: fn(all[id] ?? { text: "", chips: [] }) }))
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
+  const addText = (t: string, id?: string) => patchDraft((d) => ({ ...d, text: d.text ? d.text + "\n" + t : t }), id)
+  // A closing dialog holds the cursor until it has faded, then gives it back to what opened it: the box takes it after that,
+  // behind its text (one drawn just now starts in front).
+  const typeIn = (box: () => HTMLTextAreaElement | null, frames = 60) => {
+    requestAnimationFrame(() => {
+      if (frames && document.querySelector('[role="dialog"]')) return typeIn(box, frames - 1)
+      const b = box()
+      b?.focus()
+      b?.setSelectionRange(b.value.length, b.value.length)
+    })
+  }
+  /** Text for the open chat's message box, after what is typed there; nothing is sent. */
+  const toComposer = (t: string) => { addText(t); typeIn(composerBox) }
+  // From an open file: what hides or covers the message box goes (a page, Bento, Dev without its chat, the cards' drawer).
+  const askFromFile = activeId ? (t: string) => { setPage(null); setProjectPage(null); showChat(); if (!floatStack) closeCards(); toComposer(t) } : undefined
+  // A file opened from the right pane's chat asks that chat.
+  const askFromReply = splitShown && replyFile?.chat === split.id
+    ? (t: string) => { addText(t, replyFile.chat); typeIn(() => composerIn(document.querySelector('[data-slot="split-pane"]'))) } : askFromFile
   // Text a live chat hands back (a refused send, or a held one Stop returned) goes in front of what was typed since, after
   // what came back before it (back: the put-back block at the top of the box), so two come back in the order sent.
   // Its files come back the same way: after the files marked back at the front, in front of any attached since. The marks
@@ -2863,7 +2881,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                       wantPr={() => (store as unknown as { gitPr: () => void }).gitPr()}
                       viewPr={() => (store as unknown as { viewPr: () => Promise<{ url?: string; why?: string }> }).viewPr()}
                       github={!!githubRepo}
-                      toComposer={(t) => { setDraft(draft ? draft + "\n" + t : t); requestAnimationFrame(() => composerBox()?.focus()) }}
+                      toComposer={toComposer}
                       ask={gitAsk} asked={() => setGitAsk(null)}
                       trees={{ chats, openChat: (id) => { store.selectChat(id); setPage(null); setProjectPage(null) } }} />
                   </React.Suspense>
@@ -2979,7 +2997,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {showFiles && isLive && (
           <div className={wrapClass}>
             <React.Suspense fallback={null}>
-              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} send={sendFiles} last={lastRemote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} />
+              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} send={sendFiles} last={lastRemote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile} />
             </React.Suspense>
           </div>
         )}
@@ -3359,7 +3377,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             ) : page === "usage" ? (
               <React.Suspense fallback={null}><UsagePage names={usageNames} onClose={() => setPage(null)} /></React.Suspense>
             ) : page === "files" ? (
-              <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} /></React.Suspense>
+              <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile} /></React.Suspense>
             ) : page === "terminal" && isPhone ? (
               <React.Suspense fallback={null}><Terminal /></React.Suspense>
             ) : page === "bento" ? (
@@ -4088,7 +4106,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         })()}
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setPage(null); setProjectPage(null) }} />
         {githubView}
-        {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
+        {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} ask={askFromReply} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
         {jobsOpen && <React.Suspense fallback={null}><Jobs store={store as any} projects={snap.projects} project={activeChat?.projectId} close={() => setJobsOpen(false)} /></React.Suspense>}
