@@ -14,15 +14,17 @@ import { quickAction, menuItems, onDefault, prRow, prTask, failText, METHOD, GIT
 import { WRITE_WHY } from "../write-why.mjs"
 import { say } from "./say"
 import { liveCall } from "../live-call.mjs"
+import { openTab, phoneChat } from "./phone-chat.mjs"
 import { cn } from "@/lib/utils"
 
 // The repository's worktrees, each with the open chats last shown in it (git-actions.mjs worktrees); the list is its own chunk.
 export type Worktree = { folder: string; head: string | null; branch: string | null; bare: boolean; prunable: boolean; chats: string[] }
 export type TreeChat = { id: string; title: string; state: string }
 const WorktreeList = React.lazy(() => import("./worktree-list"))
-// The desktop bridge's call, as the PR view makes it: git is desktop-only, so no phone fallback.
+// The desktop bridge's call, or on a phone this origin's HTTP, as the PR view makes it.
+let phone: ReturnType<typeof phoneChat> | undefined
 export const gitCall = (action: string, body: object): Promise<GitAnswer> =>
-  liveCall((a: string, b: object) => (window as any).p9.chat(a, b), action, body).then((x: { r: GitAnswer }) => x.r, () => null)
+  liveCall((a: string, b: object) => ((window as any).p9?.chat ?? (phone ??= phoneChat()))(a, b), action, body).then((x: { r: GitAnswer }) => x.r, () => null)
 
 type GitFile = { path: string; from?: string; xy: string; filtered?: boolean }
 export type GitStatus = { root: string; branch: string | null; head?: string | null; stamp?: unknown; isDefault?: boolean; files: GitFile[]; more?: boolean }
@@ -93,7 +95,7 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
     if (!v.url) return tell({ txt: v.why ?? "The pull request did not open.", level: "warn" })
     const number = /\/pull\/([1-9]\d*)$/.exec(v.url)?.[1]
     if (number && github) return void window.dispatchEvent(new CustomEvent("p9-github", { detail: Number(number) }))
-    Promise.resolve().then(() => (window as any).p9.openLink(v.url)).catch(() => tell({ txt: "The pull request did not open.", level: "warn" }, true))
+    Promise.resolve().then(() => ((window as any).p9?.openLink ?? openTab)(v.url)).catch(() => tell({ txt: "The pull request did not open.", level: "warn" }, true))
   }
   const go = (action: string) => {
     if (run) return
@@ -244,7 +246,7 @@ function CommitDialog({ chatId, st: live, close, send, write }: { chatId: string
   }
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
-      <DialogContent data-slot="git-commit" showCloseButton={false} className="sm:max-w-lg">
+      <DialogContent data-slot="git-commit" showCloseButton={false} className="max-h-[calc(100%-2rem)] overflow-y-auto sm:max-w-lg">
         <form noValidate onSubmit={submit} className="contents">
           <DialogTitle>Commit</DialogTitle>
           <DialogDescription>

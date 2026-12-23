@@ -1,15 +1,17 @@
 // A phone's /next: the live store's chat(action, body) over this origin's HTTP, as main.mjs's p9:chat is over the daemon's
 // socket. The same route table and /next's actions; the daemon checks each request again (session, CSRF, operation ID),
-// and refuses a phone the desktop-only routes itself. Answers { status, body }, as the window's bridge does (liveCall).
+// and refuses a phone the few desktop-only routes itself. Answers { status, body }, as the window's bridge does (liveCall).
 import { chatRoutes, NEXT_ACTIONS, uuid } from '../../../desktop/chat-routes.mjs';
 import { csrfToken } from '../csrf.mjs';
 import { clearPhoneCache } from './phone-cache.mjs';
 
 const refused = { status: 400, body: { error: 'request-refused' } };
-// Reads the live store makes on its own that the daemon refuses every phone (server.mjs: no /profiles on the phone's
-// listener, desktop() on git; /setup is the desktop's, read by the phone's Bento agent list): answered here as the daemon would, so a phone's start asks nothing it is refused.
+// Reads the live store makes on its own that the daemon refuses every phone (/setup is the desktop's, read by the phone's
+// Bento agent list): answered here as the daemon would, so a phone's start asks nothing it is refused.
 // ponytail: kept by hand beside the daemon's routes; a read the daemon later opens to phones must leave this list.
-const DESKTOP_READS = { setup: { status: 404, body: { error: 'not-found' } }, gitStatus: { status: 403, body: { error: 'desktop-only' } }, gitWorktrees: { status: 403, body: { error: 'desktop-only' } }, gitPr: { status: 403, body: { error: 'desktop-only' } } };
+const DESKTOP_READS = { setup: { status: 404, body: { error: 'not-found' } } };
+// A web address from a phone, which has no desktop bridge to open it: a new tab.
+export const openTab = (/** @type {string} */ url) => { Object.assign(document.createElement('a'), { href: url, target: '_blank', rel: 'noopener' }).click(); };
 
 // Leaving for the login page throws the page away, so what is unsaved is kept first: each function in beforeLogin runs
 // (files.tsx keeps the editor's drafts, NextApp the message boxes), as the old phone page's toLogin() does; one that

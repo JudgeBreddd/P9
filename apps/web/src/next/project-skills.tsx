@@ -7,8 +7,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 
 // Skills (SECURITY.md § Skills): a project's, on its page beside Instructions and Files, or the all-chats ones in
 // Settings (id null). Each is off until the user reads its SKILL.md here and switches it on; a skill whose files changed
-// since then is flagged and not handed to agents until it is switched on again. Adding takes a path on this computer, so
-// only the desktop (add given) shows it.
+// since then is flagged and not handed to agents until it is switched on again. Adding takes a path on the computer P9
+// runs on.
 export type Skill = { name: string; description: string; on: boolean; changed?: boolean; problem?: string }
 type Reply = { status?: number; body?: { skills?: Skill[]; text?: string; files?: { path: string; size: number }[]; digest?: string; changedFiles?: string[]; error?: string; reason?: string; added?: string } }
 export type SkillsApi = {
@@ -24,7 +24,6 @@ const ERR: Record<string, string> = {
   "skill-not-found": "no folder or .md file there",
   "skill-too-large": "it is too large",
   "unknown-skill": "it was already removed",
-  "desktop-only": "skills are added on the desktop",
   "skill-changed": "its files changed while it was open; read it again",
 }
 const why = (r: Reply) => r.body?.reason ?? ERR[r.body?.error ?? ""] ?? r.body?.error ?? "P9 did not answer"
@@ -100,7 +99,7 @@ export default function ProjectSkills({ id, api, initial, scope }: { id: string 
 
       <Dialog open={!!open} onOpenChange={(v) => { if (!v) setOpen(null) }}>
         {open && (
-          <DialogContent className="max-w-2xl">
+          <DialogContent className="sm:max-w-2xl">
             <DialogTitle>{open.skill.name}</DialogTitle>
             <DialogDescription>
               {open.skill.changed ? "Its files changed since it was switched on, so agents are not given it. Read it again, then switch it on."
