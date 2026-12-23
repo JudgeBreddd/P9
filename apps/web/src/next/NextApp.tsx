@@ -418,7 +418,8 @@ function Markdown({ text, chat, github }: { text: string; chat?: string; github?
 type Quote = { key: number; msg: string; text: string; comment: string; at?: number; before?: string; after?: string; back?: true; file?: string } // file: a saved draft's file chip, kept so it goes back on the list as it came
 // waiting: hand-backs that would put the box over what one message may carry (attach.mjs overLimit, the text cap), each kept
 // whole in the order handed back; the first comes into the box once the box's send is taken (handleSend).
-type Back = { sentText: string; files: Att[]; names?: AtName[]; kept?: { typed: string; quotes: Quote[] } }
+type Back = { sentText: string; files: Att[]; kept?: Kept }
+type Kept = { typed?: string; quotes?: Quote[]; names?: AtName[] }
 // Why a dropped folder did not go in (dropped-folder.mjs's refusals).
 // The start of the message a failed visual sends the agent (a reply to one never reports again).
 const VISUAL_FAILED = "A visual in your reply failed to draw. Fix it and send it again:"
@@ -433,16 +434,16 @@ const FOLDER_SAY: Record<string, string> = {
 type Saved = { id?: string; text: string; at?: number; quotes?: { text: string; comment: string; file?: string }[] }
 const DRAFTS = "p9-drafts"
 const asSaved = (d: Draft): Saved => ({ id: Date.now().toString(36) + Math.random().toString(36).slice(2), text: d.text, at: Date.now(), ...(d.quotes?.length ? { quotes: d.quotes.map(({ text, comment, file }) => ({ text, comment, ...(file ? { file } : {}) })) } : {}) })
-// names: the chats picked from the @ list in this box; a send links the ones its text still names. sent: the ones sends from
-// this box linked, so a message that comes back has its own again; the same name typed by hand links nothing.
-type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quotes?: Quote[]; waiting?: Back[]; names?: AtName[]; sent?: AtName[] }
+// names: the chats picked from the @ list in this box; a send links the ones its text still names. They go with
+// it and come back with it (kept): the same name typed by hand links nothing.
+type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quotes?: Quote[]; waiting?: Back[]; names?: AtName[] }
 type AtName = { id: string; title: string; agent?: string }
 
 // A hand-back put in a box: its words at the top, after the ones handed back before; files and quote chips likewise.
 // kept: the typed words and quotes of a refused send (handleSend gives them with it): the words come back as typed and
 // the quotes as chips, after chips handed back before and ahead of ones added since, as handed-back files go.
-function mergeBack(was: Draft, { sentText, files: back_files, names, kept }: Back): Draft {
-  const text = kept ? kept.typed : sentText
+function mergeBack(was: Draft, { sentText, files: back_files, kept }: Back): Draft {
+  const text = kept?.typed ?? sentText, names = kept?.names
   const keep = !!was.back && was.text.startsWith(was.back), broke = !!was.back && !keep
   const files = broke ? (was.files ?? []).map(({ back: _, ...f }): Att => f) : was.files ?? [], n = files.findIndex((f) => !f.back)
   const at = n < 0 ? files.length : n, came = back_files.map((f): Att => ({ ...f, back: true }))
@@ -1464,10 +1465,10 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   }), [store])
   const quoteNo = React.useRef(0)
   // One that would put the box over a limit waits whole behind it (waiting), as does every one after it.
-  React.useEffect(() => pane ? undefined : store.onPutBack?.((id: string, sentText: string, files: Att[] = [], kept?: { typed: string; quotes: Quote[] }, queued: AtName[] = []) =>
+  React.useEffect(() => pane ? undefined : store.onPutBack?.((id: string, sentText: string, files: Att[] = [], kept?: Kept) =>
     setDrafts((all) => {
       const was0 = all[id] ?? { text: "", chips: [] }, was = empty(was0) && was0.waiting?.length ? promote(was0) : was0
-      const b = { sentText, files, kept, names: namesIn(kept?.typed ?? sentText, [...(was.sent ?? []).filter((n) => !queued.some((o) => o.id === n.id)), ...queued]) }, d = mergeBack(was, b)
+      const b = { sentText, files, kept }, d = mergeBack(was, b)
       return { ...all, [id]: !empty(was) && (was.waiting?.length || overBox(d)) ? { ...was, waiting: [...(was.waiting ?? []), b] } : d }
     })), [store])
   // A box emptied by hand (or by a send) takes the next waiting one.
@@ -2450,14 +2451,14 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     if (isLive && addingRef.current.has(activeChat.id)) return setAttachSay("Still adding a file or folder. Send again in a moment.")
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
     const linking = namesIn(trimmed, names)
-    const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && going.length && { keep: { typed: trimmed, quotes: going } }), ...(how && { when: how }), links: linking.map((n) => n.id), ...(isPhone && { phone: true }) })
+    const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && (going.length || linking.length) && { keep: { ...(going.length && { typed: trimmed, quotes: going }), ...(linking.length && { names: linking }) } }), ...(how && { when: how }), links: linking.map((n) => n.id), ...(isPhone && { phone: true }) })
     if (!sent) return
     followRef.current = true // the reader's own message: the thread follows it down, as on the old screen
     sentAt.current = Date.now()
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
     setAttachSay(null)
     // The hand-backs waiting come in now, as many as fit together; the rest wait for the next send.
-    patchDraft((d) => promote({ text: "", chips: [], files: [], quotes: bare ? d.quotes : [], waiting: d.waiting, sent: [...(d.sent ?? []).filter((n) => !linking.some((o) => o.id === n.id)), ...linking].slice(-20) }))
+    patchDraft((d) => promote({ text: "", chips: [], files: [], quotes: bare ? d.quotes : [], waiting: d.waiting }))
     if (isLive) return // a refusal comes back through onPutBack
 
     store.sendMessage(
@@ -3978,7 +3979,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
               />
               {linked.length > 0 && activeChat && <React.Suspense fallback={null}>
                 <LinkRow links={linked} compact={isPhone} open={handleSelectThread} unlink={(c) => {
-                  patchDraft((d) => ({ ...d, names: d.names?.filter((n) => n.id !== c.id), sent: d.sent?.filter((n) => n.id !== c.id) })) // still in the box: words now, no link
+                  patchDraft((d) => ({ ...d, names: d.names?.filter((n) => n.id !== c.id) })) // still in the box: words now, no link
                   void chatAct(activeChat, "unlink", c.id)
                 }} />
               </React.Suspense>}
