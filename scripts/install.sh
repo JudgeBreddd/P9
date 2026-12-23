@@ -227,7 +227,7 @@ fi
 node=$(command -v node)
 [ -n "$slim" ] || write_command "$node" "$background"
 # U8: the slim Temporary P9 is built already; it needs tmux and the editor server, then start. It runs the claude and codex
-# installed on this machine (O536); it carries none.
+# installed on this machine; it carries none.
 if [ -n "$slim" ]; then
   system_deps --headless || exit 1
   "$node" scripts/install-editor.mjs || echo "Dev Focus's editor server was not installed; Dev Focus offers Install the editor server."
