@@ -148,7 +148,7 @@ export function createAddress({ db, flags = null, open, close, changed = () => {
     } catch (error) {
       stop();
       // What tailscale really has now decides what is P9's to take out later: the new entry, the one from before, or none, so
-      // one the owner then adds by hand is never taken for P9's. When it cannot be read, P9's stays P9's.
+      // one then added by hand is never taken for P9's. When it cannot be read, P9's stays P9's.
       const leads = added ? await serve(self.host).then((now) => now.local(https), () => port) : null;
       const left = leads === port ? { port, origin, added } : mine && leads === saved.port ? saved : { port };
       // An address that was on stays wanted: the next start tries again.
