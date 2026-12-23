@@ -68,3 +68,37 @@ test('login asks for the older passkey on the next tap and remembers it', { time
   await tap(3);
   assert.deepEqual(asked[2], { legacy: true }, 'the passkey that worked last is asked for first');
 });
+
+test('a refused older passkey and a new enrollment both send the next login back to the newer passkey', { timeout: 60000 }, async (t) => {
+  const server = await start(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(() => {
+    const buf = () => new Uint8Array([1]).buffer;
+    const fake = (response) => ({ id: 'AQ', rawId: buf(), type: 'public-key', response, getClientExtensionResults: () => ({}) });
+    navigator.credentials.get = async () => fake({ clientDataJSON: buf(), authenticatorData: buf(), signature: buf(), userHandle: null });
+    navigator.credentials.create = async () => fake({ clientDataJSON: buf(), attestationObject: buf(), getTransports: () => [] });
+  });
+  const json = (body, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  const options = { challenge: 'AAAA', rpId: 'x', user: { id: 'AQ', name: 'p', displayName: 'p' } };
+  await page.route('**/auth/login/options', (route) => route.fulfill(json({ options, legacyAvailable: true })));
+  await page.route('**/auth/login/verify', (route) => route.fulfill(json({ error: 'login-refused' }, 403)));
+  await page.goto(server.origin + '/login');
+  const flag = () => page.evaluate(() => localStorage.getItem('p9-passkey-legacy'));
+
+  await page.evaluate(() => localStorage.setItem('p9-passkey-legacy', '1'));
+  await page.click('#login');
+  await page.waitForFunction(() => document.getElementById('status').textContent.startsWith('Refused'), null, { timeout: 10000 });
+  assert.match(await page.textContent('#status'), /newer passkey/);
+  assert.equal(await flag(), '0');
+
+  await page.evaluate(() => localStorage.setItem('p9-passkey-legacy', '1'));
+  await page.route('**/auth/enroll', (route) => route.fulfill(json({ enrollment: 'e1', code: '123456' }, 201)));
+  await page.route('**/auth/enroll/e1/options', (route) => route.fulfill(json({ options })));
+  await page.route('**/auth/enroll/e1/verify', (route) => route.fulfill(json({ csrf: 'c' })));
+  await page.route('**/next/**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<p>next</p>' }));
+  await page.click('#enroll');
+  await page.waitForURL('**/next/**', { timeout: 10000 });
+  assert.equal(await flag(), null, 'enrolled again: the newer passkey is asked for first');
+});
