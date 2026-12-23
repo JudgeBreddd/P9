@@ -248,7 +248,7 @@ export const chatRoutes = (AGENT_IDS) => {
     asks: ({ chat: item, all }) => (item === undefined || uuid(item)) && ['GET', '/asks' + (item || all ? '?' + [item && 'chat=' + item, all && 'state=all'].filter(Boolean).join('&') : '')],
     answerAsk: ({ id: item, text, via }) => uuid(item) && ['POST', `/asks/${item}/answer`, { text, via }],
     withdrawAsk: ({ id: item }) => uuid(item) && ['POST', `/asks/${item}/withdraw`, {}],
-    asksSetting: ({ on }) => typeof on === 'boolean' && ['POST', '/asks/setting', { on }],
+    asksSetting: ({ on, warm }) => (typeof warm === 'boolean' ? on === undefined && ['POST', '/asks/setting', { warm }] : typeof on === 'boolean' && ['POST', '/asks/setting', { on }]),
     // The front chat (chat.mjs): its switch, name and the open one; and the switch saved.
     front: () => ['GET', '/front'],
     // Or one of its two prompts (the front chat's settings): text, or null for the shipped one.

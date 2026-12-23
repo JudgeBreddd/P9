@@ -1,0 +1,170 @@
+// keep-warm.mjs: the one small message to a long chat waiting on an Ask, before its cache hour ends.
+// The rules run on a fake clock and chat; the daemon run moves events back in the store instead of waiting.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { createKeepWarm, KEEP_WARM_TEXT } from '../apps/server/keep-warm.mjs';
+import { idleStop } from '../apps/server/idle-stop.mjs';
+import { start, call, pause, events, rows, agent, until } from './delegate-helpers.mjs';
+import { ledgerPath } from './helpers.mjs';
+
+const MIN = 60_000;
+function fake(t) {
+  const db = new DatabaseSync(':memory:'); t.after(() => db.close());
+  db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE conversations (id TEXT, session TEXT); CREATE TABLE asks (id TEXT, chat TEXT, at INTEGER, state TEXT, chosen TEXT, act TEXT, due INTEGER, warmOff TEXT)');
+  const s = { now: 1_000_000_000, asked: 0, info: { provider: 'claude' }, context: 120_000, live: true, over: false, held: false, asksOn: true, subagent: false, sent: [], lines: 0,
+    reply: { usage: { inputTokens: 100, cachedReadTokens: 119_000, cachedWriteTokens: 0 } } };
+  s.asked = s.now;
+  const chat = { db, info: () => s.info, contextUsed: () => s.context, overLimit: () => s.over, lastRequest: () => s.last, idleLive: () => (s.live ? ['c'] : []),
+    ping: (id, text) => { if (!s.live) return null; s.sent.push(text); s.last = s.now; return Promise.resolve(s.reply); }, warmed: () => { s.lines += 1; } };
+  s.last = s.now;
+  s.warm = createKeepWarm({ chat, now: () => s.now, asksOn: () => s.asksOn, held: () => s.held });
+  s.ask = (more = {}) => { const a = { id: 'a', chat: 'c', at: s.asked, state: 'open', chosen: null, act: null, due: null, ...more };
+    db.prepare('DELETE FROM asks').run(); db.prepare('INSERT INTO asks VALUES (?, ?, ?, ?, ?, ?, ?, NULL)').run(a.id, a.chat, a.at, a.state, a.chosen, a.act, a.due); };
+  s.after = async (minutes) => { s.now += minutes * MIN; await s.warm.tick(() => s.subagent); return s.sent.length; };
+  s.db = db;
+  s.ask();
+  return s;
+}
+
+test('one at 55 minutes, again 55 later, none after 8 hours; none past the hour (P9 was off)', async (t) => {
+  const s = fake(t);
+  assert.equal(await s.after(54), 0);
+  assert.equal(await s.after(1), 1);
+  assert.equal(s.sent[0], KEEP_WARM_TEXT);
+  assert.equal(await s.after(54), 1);
+  assert.equal(await s.after(1), 2);
+  assert.equal(s.lines, 2);
+  for (let i = 0; i < 10; i += 1) await s.after(55);
+  assert.equal(s.sent.length, 8, 'the eighth, at 7 h 20 min, is the last under 8 h');
+  const late = fake(t);
+  assert.equal(await late.after(60), 0, 'the cache is gone: nothing is paid for');
+  assert.equal(await late.after(55), 0);
+});
+
+test('none unless the chat is long, Claude, idle, not held, under the plan limit, and an Ask still waits', async (t) => {
+  const cases = {
+    'a subagent mid-work': (s) => { s.subagent = true; }, short: (s) => { s.context = 99_999; }, codex: (s) => { s.info = { provider: 'codex' }; }, profile: (s) => { s.info = { provider: 'claude', profile: 'x' }; },
+    archived: (s) => { s.info = { provider: 'claude', archived: true }; }, goal: (s) => { s.info = { provider: 'claude', goal: { condition: 'x' } }; },
+    'mid-turn, stopped or busy': (s) => { s.live = false; }, 'lock, pause or closed sprint': (s) => { s.held = true; }, 'plan limit or extra usage': (s) => { s.over = true; },
+    'asks off': (s) => { s.asksOn = false; }, 'setting off': (s) => { s.db.prepare("INSERT INTO prefs VALUES ('keep-warm', 'off')").run(); },
+    answered: (s) => s.ask({ state: 'answered' }), dismissed: (s) => s.ask({ state: 'withdrawn' }), chosen: (s) => s.ask({ chosen: 'Blue' }),
+    "P9's own": (s) => s.ask({ act: '{}' }), 'held for the front chat': (s) => s.ask({ state: 'held' }),
+    "the Ask's timer due in 10 min": (s) => s.ask({ due: s.now + 65 * MIN }),
+  };
+  for (const [name, change] of Object.entries(cases)) {
+    const s = fake(t);
+    change(s);
+    assert.equal(await s.after(55), 0, name);
+    assert.equal(s.warm.kept('c'), ['a subagent mid-work', 'mid-turn, stopped or busy', "the Ask's timer due in 10 min"].includes(name), name + ': kept from the idle stop');
+  }
+});
+
+test('a tool call, a failure or a cold read ends it for the Asks open then', async (t) => {
+  for (const [why, reply] of [['tool', { tool: true }], ['failed', { error: 'timeout' }], ['cold', { usage: { inputTokens: 100, cachedReadTokens: 40_000, cachedWriteTokens: 80_000 } }], ['cold', {}]]) {
+    const s = fake(t);
+    s.reply = reply;
+    assert.equal(await s.after(55), 1);
+    assert.equal(s.db.prepare('SELECT warmOff FROM asks').get().warmOff, why);
+    assert.equal(s.lines, 0);
+    assert.equal(await s.after(55), 1, why + ': no more');
+  }
+});
+
+test('the idle stop spares a chat being kept warm; the memory guard does not', (t) => {
+  const stopped = [], at = Date.now();
+  const chat = { stopAfter: () => 61, idleLive: () => ['c'], list: () => [{ id: 'c', provider: 'claude', used: at - 3 * 60 * MIN, state: 'running' }], info: () => ({ state: 'running' }),
+    isLive: () => true, stopIdle: (id) => { stopped.push(id); return true; }, warmedAt: () => undefined };
+  const db = new DatabaseSync(':memory:'); t.after(() => db.close());
+  const run = (more) => idleStop({ chat, db, job: () => false, ...more });
+  assert.deepEqual(run({ kept: () => true }), []);
+  assert.deepEqual(run({ kept: () => true, oldest: 1 }), ['c']);
+  assert.deepEqual(run({ kept: () => false }), ['c']);
+  chat.warmedAt = () => at - 30 * MIN;
+  assert.deepEqual(run({}), [], 'the 61 minutes count from the last keep-warm message');
+  assert.deepEqual(run({ oldest: 1 }), ['c']);
+});
+
+test('in the daemon: sent unseen, the chat unmoved, tokens counted; a tool call ends it; an answer sent meanwhile arrives; no agent can turn it on', { timeout: 180000 }, async (t) => {
+  const instance = await start(t, { P9_KEEP_WARM_MS: '200' });
+  const db = new DatabaseSync(ledgerPath(instance), { timeout: 5000 }); t.after(() => db.close());
+  await call(instance, '/asks/setting', 'POST', { on: true });
+  const prompt = async (id, text, reply) => { await call(instance, `/chat/${id}/prompt`, 'POST', { text }); await until(instance, (e) => e.conversation === id && e.data?.content?.text?.startsWith(reply)); };
+  const age = (id, minutes = 56) => db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(minutes * MIN, id);
+  const count = async (id, type) => (await events(instance, id)).filter((e) => e.type === type).length;
+  const settle = async (check) => { for (let i = 0; i < 100 && !(await check()); i += 1) await pause(100); return check(); };
+  const waiting = async (long = 'long context') => {
+    const a = await agent(t, instance);
+    await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'cwd' });
+    const said = (await until(instance, (e) => e.conversation === a.conversation && e.data?.content?.text?.startsWith('cwd:'))).hit.data.content.text;
+    a.folder = said.slice(said.indexOf('/'));
+    for (const name of ['warm.log', 'warm-tool', 'warm-cold', 'warm-slow', 'go']) fs.rmSync(path.join(a.folder, name), { force: true });
+    await prompt(a.conversation, long, 'long');
+    a.ask = (await a.tool('ask_user', { question: 'Which colour?', ifNoAnswer: 'wait' })).askId;
+    await settle(async () => (await count(a.conversation, 'turn-end')) === 3);
+    return a;
+  };
+  const sends = (a) => { try { return fs.readFileSync(path.join(a.folder, 'warm.log'), 'utf8').split('\n').filter(Boolean).length; } catch { return 0; } };
+  const off = (a) => db.prepare('SELECT warmOff FROM asks WHERE id = ?').get(a.ask).warmOff;
+
+  const a = await waiting();
+  age(a.conversation);
+  const before = (await rows(instance)).find((c) => c.id === a.conversation), turns = await count(a.conversation, 'turn-end');
+  assert.ok(await settle(async () => (await count(a.conversation, 'warm')) === 1), 'sent');
+  const all = await events(instance, a.conversation), now = (await rows(instance)).find((c) => c.id === a.conversation);
+  assert.ok(!all.some((e) => e.data?.content?.text === 'ok' || (e.type === 'user' && e.data.text.startsWith("[p9] Keeping"))), 'nothing of it in the chat');
+  assert.equal(await count(a.conversation, 'turn-end'), turns);
+  assert.deepEqual([now.state, now.used, now.raised, now.preview], [before.state, before.used, before.raised, before.preview], 'not use, not unread');
+  assert.equal(all.find((e) => e.type === 'usage').data.usage.cachedReadTokens, 149000);
+  assert.deepEqual(all.filter((e) => e.type === 'warm').map((e) => e.data.n), [1]);
+  assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 61 })).status, 200);
+  await pause(500);
+  assert.ok(['idle', 'running'].includes((await rows(instance)).find((c) => c.id === a.conversation).state), 'not stopped for sitting idle');
+  age(a.conversation);
+  assert.ok(await settle(async () => (await count(a.conversation, 'warm')) === 2));
+  assert.equal((await events(instance, a.conversation)).filter((e) => e.type === 'warm')[1].data.n, 2);
+
+  // Off stops it at once, and no agent can turn it back on: it has no tool for it and no way into the route.
+  assert.deepEqual((await call(instance, '/asks/setting', 'POST', { warm: false })).body, { warm: false });
+  assert.equal((await call(instance, '/asks/setting', 'POST', { warm: 'yes' })).status, 400);
+  assert.equal((await call(instance, '/asks')).body.warm, false);
+  assert.ok((await a.list()).every((name) => !/warm|setting/.test(name)), 'no tool for it');
+  age(a.conversation);
+  await pause(1000);
+  assert.equal(sends(a), 2, 'off');
+  await call(instance, '/asks/setting', 'POST', { warm: true });
+  assert.ok(await settle(() => sends(a) === 3));
+
+  // The agent lock: nothing.
+  await settle(async () => (await count(a.conversation, 'warm')) === 3);
+  assert.equal((await call(instance, '/agent-lock', 'POST', { on: true })).status, 200);
+  age(a.conversation);
+  await pause(1000);
+  assert.equal(sends(a), 3, 'locked');
+  await call(instance, '/agent-lock', 'POST', { on: false });
+  await call(instance, `/asks/${a.ask}/answer`, 'POST', { text: 'Blue', via: 'list' });
+
+  const tooled = await waiting();
+  fs.writeFileSync(path.join(tooled.folder, 'warm-tool'), '');
+  age(tooled.conversation);
+  assert.ok(await settle(() => off(tooled) === 'tool'));
+  assert.ok(!(await events(instance, tooled.conversation)).some((e) => e.data?.toolCallId === 'warm-1'), 'the call is not shown');
+  assert.equal(await count(tooled.conversation, 'warm'), 0);
+
+  const slow = await waiting();
+  fs.writeFileSync(path.join(slow.folder, 'warm-slow'), '');
+  age(slow.conversation);
+  assert.ok(await settle(() => sends(slow) === 1));
+  const answered = call(instance, `/asks/${slow.ask}/answer`, 'POST', { text: 'Red', via: 'list' });
+  await pause(300);
+  fs.writeFileSync(path.join(slow.folder, 'go'), '');
+  assert.equal((await answered).status, 200);
+  await until(instance, (e) => e.conversation === slow.conversation && e.data?.content?.text?.includes('echo:Answer to your Ask: Which colour?\n\nRed'));
+
+  const over = await waiting('long context over');
+  age(over.conversation);
+  await pause(1000);
+  assert.equal(sends(over), 0, 'on extra usage');
+});

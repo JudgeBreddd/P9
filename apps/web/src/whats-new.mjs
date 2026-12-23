@@ -14,5 +14,6 @@ export const WHATS_NEW = {
     "Back lane turns are now one line above the newest reply, not a row each; open it to see the last 10.",
     "In a file on the phone, a key row has Tab, brackets, arrows, undo and find. Select lines to Ask the agent about them.",
     "Run a Python, TypeScript or JavaScript file from Files, on the phone too. Scratch makes a new file to try things in.",
+    "A long Claude chat waiting on your answer keeps its cache warm. Turn it off in Settings > Chat Focus.",
   ],
 };

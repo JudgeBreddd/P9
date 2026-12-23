@@ -151,6 +151,13 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'macro': if (d?.run?.id) { mergeRun(s, d.run); if (d.run.state === 'running') on.macroList?.(s); } break; // a macro run's start and its end (the card's rows); running marks the last run
     case 'held-text': for (const h of s.held || []) if (h.id === d.id) { h.text = d.text; if (d.when) h.when = d.when; } break;
     // A front chat's back-lane turn: the worker events it took and its reply, a row of the back lane's line.
+    // P9's keep-warm message restarted the cache's hour; one line, updated in place.
+    case 'warm': {
+      s.lastEnd = ev.at;
+      const line = { t: 'notice', warm: true, text: 'Kept warm ' + (d.n === 1 ? 'once' : d.n + ' times') + ' while waiting' };
+      if (last?.warm) s.events[s.events.length - 1] = line; else s.events.push(line);
+      break;
+    }
     case 'lane': s.events.push({ t: 'lane', events: Array.isArray(d.events) ? d.events : [], reply: d.reply ?? '', at: ev.at }); break;
     // A note from another chat that waits for this chat's next message: shown where it arrived; it started nothing.
     case 'note': case 'uncapped': s.events.push({ t: 'user', text: d.text, at: ev.at, info: d.from ?? true, fromTitle: d.fromTitle }); break;

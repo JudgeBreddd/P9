@@ -341,6 +341,21 @@ test('a phone\'s Settings shows only General, with what a phone can use (Who may
   await asks.click();
   await reaches(was);
   assert.equal((await server.desk('/asks')).body.on, was, 'and back');
+  // the keep-warm switch under it, through the phone's own route. It is greyed while Asks are off.
+  if (!was) { await asks.click(); await reaches(true); }
+  const warm = win.getByRole('checkbox', { name: 'Keep long chats warm while they wait on you' });
+  await warm.scrollIntoViewIfNeeded();
+  for (const look of ['light', 'dark']) {
+    await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), look === 'dark');
+    await shot(page, `phone-next-settings-keep-warm-${look}`);
+  }
+  await warm.click();
+  for (let i = 0; i < 50 && (await server.desk('/asks')).body.warm !== false; i++) await new Promise((r) => setTimeout(r, 200));
+  assert.equal((await server.desk('/asks')).body.warm, false, 'the phone turned keep-warm off');
+  await warm.click();
+  for (let i = 0; i < 50 && (await server.desk('/asks')).body.warm === false; i++) await new Promise((r) => setTimeout(r, 200));
+  assert.equal((await server.desk('/asks')).body.warm, undefined, 'and on again');
+  if (!was) { await asks.click(); await reaches(false); }
   assert.deepEqual(refused, [], 'Settings asked nothing the daemon refuses a phone');
   assert.deepEqual(errors, []);
 });

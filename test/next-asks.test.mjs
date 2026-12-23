@@ -437,3 +437,58 @@ test('Asks inbox widget: a choice made while its row is drawn replaces the row, 
     await page.close();
   }
 });
+
+// the keep-warm switch under Asks, on the desktop and at a phone's width, and the one line a waiting chat gets.
+test('/next Asks: the keep-warm switch under the Asks switch, greyed when Asks are off, and the chat\'s Kept warm line', { timeout: 90000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const shot = async name => { if (process.env.GITHUB_ACTIONS) return; for (const look of ['light', 'dark']) { await page.evaluate(d => document.documentElement.classList.toggle('dark', d), look === 'dark'); await page.waitForTimeout(300); console.log(`P9_SHOT ${name}-${look} ` + (await page.screenshot()).toString('base64')); } };
+  const now = Date.now(), at = ms => now - ms * 60000;
+  const LIST = [{ id: A, provider: 'claude', title: 'Deploy check', folder: '/w', project: 'p1', created: at(200), used: at(130), state: 'idle' }];
+  const q = { id: Q1, chat: A, folder: '/w', question: 'Ship tonight?', options: ['Yes', 'No'], at: new Date(at(130)).toISOString(), state: 'open' };
+  const HISTORY = [{ cursor: 1, conversation: A, type: 'user', at: at(131), data: { text: 'Plan the migration' } },
+    { cursor: 2, conversation: A, type: 'ask', at: at(130), data: q },
+    { cursor: 3, conversation: A, type: 'update', at: at(130), data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Asked; waiting on you.' }, messageId: 'm1' } },
+    { cursor: 4, conversation: A, type: 'turn-end', at: at(130), data: { stopReason: 'end_turn' } },
+    { cursor: 5, conversation: A, type: 'warm', at: at(75), data: { n: 1 } },
+    { cursor: 6, conversation: A, type: 'warm', at: at(20), data: { n: 2 } }];
+  await page.addInitScript(({ LIST, HISTORY, q }) => {
+    window.__asks = { on: true };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9', folder: '/w' }] } };
+      if (action === 'asks') return { status: 200, body: { ...window.__asks, asks: [q] } };
+      if (action === 'asksSetting') { Object.assign(window.__asks, body); if (window.__asks.warm === true) delete window.__asks.warm; return { status: 200, body: body }; }
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 6 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY, q });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const line = page.getByText('Kept warm 2 times while waiting');
+  await line.waitFor({ timeout: 15000 });
+  assert.equal(await page.getByText(/Kept warm/).count(), 1, 'one line, updated');
+  await shot('keep-warm-line');
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  const win = page.locator('[data-slot="settings-window"]');
+  await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Chat Focus' }).click();
+  const asks = win.getByRole('checkbox', { name: 'Agents can ask without stopping' });
+  const warm = win.getByRole('checkbox', { name: 'Keep long chats warm while they wait on you' });
+  await warm.scrollIntoViewIfNeeded();
+  assert.equal(await warm.isChecked(), true, 'on unless turned off');
+  await shot('keep-warm-setting');
+  await warm.click();
+  await page.waitForFunction(() => window.__asks.warm === false);
+  assert.equal(await warm.isChecked(), false);
+  await asks.click();
+  await page.waitForFunction(() => window.__asks.on === false);
+  assert.equal(await warm.isDisabled(), true, 'greyed when Asks are off');
+  await shot('keep-warm-setting-asks-off');
+  await asks.click();
+  await warm.click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await warm.scrollIntoViewIfNeeded();
+  await shot('keep-warm-setting-narrow');
+  assert.deepEqual(errors, []);
+});
