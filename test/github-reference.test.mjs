@@ -336,7 +336,7 @@ test('Work on PR in the PR view makes the folder, starts a chat there in the sam
       } };
       if (action === 'gitAct' && body.act?.action === 'work-pr') return ++tries === 1 ? { status: 409, body: { error: 'folder-refused' } }
         : tries === 2 ? { status: 409, body: { error: 'step-failed', step: 'fetch', output: "fatal: couldn't find remote ref refs/heads/fix" } }
-        : { status: 200, body: { folder: '/w-pr-13', branch: 'fix', reused: false, notPrHead: true } };
+        : { status: 200, body: { folder: '/w-pr-13', branch: 'fix', reused: tries > 3, notPrHead: true } };
       if (action === 'create') return { status: 201, body: { conversation: '00000000-0000-4000-8000-0000000000d1' } };
       return new Promise(() => {});
     } };
@@ -361,18 +361,21 @@ test('Work on PR in the PR view makes the folder, starts a chat there in the sam
   await work.click();
   await said.filter({ hasText: "Fetching the upstream failed: fatal: couldn't find remote ref refs/heads/fix" }).waitFor();
   assert.ok(!(await page.evaluate(() => window.calls)).some(([a]) => a === 'create'));
-  // Made: a chat in that folder, in this chat's project, and the new chat opens. Its branch was kept off the PR's head,
-  // so the view stays to say so (in the info colour, not the refusal's red), then closes.
+  // Made, but its branch was kept off the PR's head: the view says so (in the info colour, not the refusal's red) and
+  // starts no chat yet; the button now reads Start the chat there.
   await work.click();
   const note = dialog.locator('[data-slot="pr-work-note"]');
-  await note.filter({ hasText: 'The chat started in /w-pr-13. Its branch fix was kept as it was: it is not at the pull request’s head.' }).waitFor();
+  await note.filter({ hasText: 'The folder /w-pr-13 is ready. Its branch fix was kept as it was: it is not at the pull request’s head.' }).waitFor();
   assert.equal(await said.count(), 0, 'the earlier refusal is cleared');
   assert.notEqual(await note.evaluate((e) => getComputedStyle(e).color), red[0], 'the note is not the refusal\'s red');
-  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT pr-work-off-head-dark ' + (await dialog.screenshot()).toString('base64'));
-  await page.keyboard.press('Escape');
+  assert.equal(await work.textContent(), 'Start the chat there');
+  assert.ok(!(await page.evaluate(() => window.calls)).some(([a]) => a === 'create'));
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT pr-work-off-head-dark ' + (await page.screenshot()).toString('base64'));
+  // Pressed again: a chat in that folder, in this chat's project; the view closes and the new chat opens.
+  await work.click();
   await dialog.waitFor({ state: 'hidden' });
   const calls = await page.evaluate(() => window.calls);
-  assert.deepEqual(calls.filter(([a]) => a === 'gitAct').map(([, { op, ...b }]) => b), Array(3).fill({ id: LIST[0].id, act: { action: 'work-pr', number: 13 } }));
+  assert.deepEqual(calls.filter(([a]) => a === 'gitAct').map(([, { op, ...b }]) => b), Array(4).fill({ id: LIST[0].id, act: { action: 'work-pr', number: 13 } }));
   const made = calls.find(([a]) => a === 'create')[1];
   assert.deepEqual([made.folder, made.project, made.provider], ['/w-pr-13', 'p1', 'claude']);
   // The sidebar's open row is the new chat, no longer the one the view was read from.

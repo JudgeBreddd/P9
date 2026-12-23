@@ -211,7 +211,7 @@ function GithubReferenceDialog({ number, read, merge, work, close, back, openLin
   read: (diff?: true) => Promise<GithubAnswer>
   merge: (action: GithubMerge) => Promise<GithubAnswer>
   /** Work on PR (desktop): makes or finds the worktree and opens a chat there; what went wrong, or null. */
-  work?: () => Promise<string | { note: string } | null>
+  work?: (anyway: boolean) => Promise<string | { note: string } | null>
   close: () => void
   openLink: (url: string) => void
   /** The chat's own Markdown (NextApp), so a body and its comments look as a reply does. */
@@ -316,14 +316,14 @@ function GithubReferenceDialog({ number, read, merge, work, close, back, openLin
             {back && <Button type="button" variant="ghost" size="sm" onClick={back}>All pull requests</Button>}
             <Button type="button" variant="outline" size="sm" onClick={() => openLink(item.url)}>Open on GitHub</Button>
             {pull && work && item.state === "OPEN" && <Button type="button" variant="outline" size="sm" data-slot="pr-work" disabled={working}
-              onClick={() => { setWorking(true); setWorkError(""); void work().catch(() => "P9 did not answer.").then((why) => {
+              onClick={() => { setWorking(true); setWorkError(""); void work(workNote !== "").catch(() => "P9 did not answer.").then((why) => {
                 setWorking(false); setWorkError(typeof why === "string" ? why : ""); setWorkNote(typeof why === "object" && why ? why.note : "") }) }}>
-              {working ? "Making the folder…" : "Work on PR"}</Button>}
+              {working ? "Making the folder…" : workNote ? "Start the chat there" : "Work on PR"}</Button>}
             {item.canMerge && !mergeAsk && !merged && <Button type="button" variant="outline" size="sm" disabled={merging}
               onClick={() => void sendMerge()}>{merging ? "Checking merge…" : "Merge pull request…"}</Button>}
           </div>
           {workError && <p role="alert" data-slot="pr-work-error" className="text-sm text-destructive">{workError}</p>}
-          {workNote && <p role="status" data-slot="pr-work-note" className="text-sm text-primary">{workNote}</p>}
+          {workNote && <p role="status" data-slot="pr-work-note" className="text-sm text-link">{workNote}</p>}
           {mergeAsk && <section aria-label="Confirm merge" className="flex flex-col gap-2 rounded-lg border border-border p-3">
             <p className="text-sm">{METHOD[mergeAsk.method]} #{number} into <b>{mergeAsk.base}</b> on <b>{mergeAsk.repo}</b>.</p>
             <p className="text-xs text-muted-foreground">GitHub will merge commit <code>{mergeAsk.prHead.slice(0, 7)}</code> if it is still the pull request’s head.</p>
@@ -403,13 +403,14 @@ export default function GithubReferences({ chat, project, store, openLink, Markd
     merge={(merge) => call("githubReference", { id: chat, number, merge }).then(r => { if (r.status === 200) (store as { gitPr: () => void }).gitPr(); return r })}
     // Work on PR (desktop only: the daemon makes the folder): a worktree on the PR's branch, then a new chat there in
     // this chat's project. Answers what went wrong, or null once the chat opened.
-    work={(window as any).p9?.chat ? async () => {
+    work={(window as any).p9?.chat ? async (anyway) => {
       const r = await call("gitAct", { id: chat, act: { action: "work-pr", number } }) as { status?: number; body?: { folder?: string; branch?: string; error?: string; notPrHead?: boolean } }
       if (r.status !== 200 || typeof r.body?.folder !== "string") return WORK_WHY[r.body?.error ?? ""] ?? failText(r)
+      // A local branch kept as it was (commits of its own, or the PR rebased since): said first, and the chat starts on
+      // the next press (opening it changes the active chat, which closes this view).
+      if (r.body.notPrHead && !anyway) return { note: `The folder ${r.body.folder} is ready. Its branch ${r.body.branch ?? ""} was kept as it was: it is not at the pull request’s head.` }
       const made = await (store as { addChat: (o: object) => Promise<string | null> }).addChat({ projectId: project ?? null, folder: r.body.folder })
       if (!made) return `The folder ${r.body.folder} is ready, but the chat did not start.`
-      // A local branch kept as it was (commits of its own, or the PR rebased since): the view stays open to say so.
-      if (r.body.notPrHead) return { note: `The chat started in ${r.body.folder}. Its branch ${r.body.branch ?? ""} was kept as it was: it is not at the pull request’s head.` }
       show(null); return null
     } : undefined}
     openLink={openLink} Markdown={Markdown} /> : null
