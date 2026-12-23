@@ -204,6 +204,13 @@ test('desktop peer-chat proxy and phone silent pass redemption work across two r
     assert.equal((await a.desk('/devices/' + phoneSessA.device + '/revoke', 'POST')).status, 200);
     await a.desk('/machines/links/sync', 'POST');
     assert.equal((await peerTransport('machine', {})).status, 401);
+
+    // A link that ended drops its machine from the list at the next look; a machine added by hand stays.
+    const handId = randomUUID();
+    assert.ok(catalog.addMachine({ id: handId, address: 'http://hand.p9.localhost:9', name: 'Hand Added' })?.ok);
+    addLinkedPeers(catalog, [], [idB]);
+    assert.equal(catalog.get(idB), null);
+    assert.ok(catalog.get(handId));
   } finally {
     catalog.stop();
   }

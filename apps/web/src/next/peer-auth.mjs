@@ -65,8 +65,12 @@ export async function syncLinkedPeers(catalog, primaryChat, { isDesktop = false 
 
 // Adds linked machines the catalog lacks, and moves one whose address changed to the address the daemon has.
 /** @param {any} catalog @param {any} raw */
-export function addLinkedPeers(catalog, raw) {
+// previous: the machine ids linked at the last look. One of them missing now was unlinked (here or on the other
+// machine), so its entry goes; a machine added by hand was never in that list and stays.
+export function addLinkedPeers(catalog, raw, previous = []) {
   if (!catalog || !Array.isArray(raw)) return [];
+  const now = new Set(raw.map((peer) => peer?.machineId));
+  for (const id of previous) if (!now.has(id) && catalog.get(id)) catalog.removeMachine(id);
   const added = [];
   for (const peer of raw) {
     if (!peer || typeof peer.machineId !== 'string' || typeof peer.origin !== 'string') continue;
