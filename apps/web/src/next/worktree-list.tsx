@@ -36,6 +36,12 @@ export default function WorktreeList({ chatId, list, chats, openChat, github, re
   )
 }
 
+// Status reads run three at a time, so a list of many worktrees does not start a git status in each at once.
+let reading = 0
+const waiting: (() => void)[] = []
+const slot = (): Promise<void> => (reading < 3 ? (reading++, Promise.resolve()) : new Promise((go) => waiting.push(go)))
+const free = () => { const next = waiting.shift(); if (next) next(); else reading-- }
+
 function Row({ chatId, w, here, chats, openChat, viewPr, pr, reread }: {
   chatId: string; w: Worktree; here: boolean; chats: TreeChat[]; openChat: (id: string) => void; viewPr: (n: number) => void; pr?: Pull; reread: () => void
 }) {
@@ -43,7 +49,7 @@ function Row({ chatId, w, here, chats, openChat, viewPr, pr, reread }: {
   // This folder's status, read through the chat with the folder named; read again after each action.
   const [st, setSt] = React.useState<GitStatus | null>(null)
   const [run, setRun] = React.useState<string | null>(null)
-  const read = () => { if (live) void gitCall("gitStatus", { id: chatId, folder: w.folder }).then((r) => r?.status === 200 && !r.body.error && setSt(r.body)) }
+  const read = () => { if (live) void slot().then(() => gitCall("gitStatus", { id: chatId, folder: w.folder })).then((r) => r?.status === 200 && !r.body.error && setSt(r.body)).finally(free) }
   React.useEffect(read, [chatId, w.folder]) // eslint-disable-line react-hooks/exhaustive-deps
   const act = async (a: object, label: string): Promise<GitAnswer> => {
     if (run) return null

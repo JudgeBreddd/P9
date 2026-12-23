@@ -117,7 +117,7 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
   }
   const q: { label: string; action?: string; disabled?: boolean; why?: string } = run ? { label: run, disabled: true, why: "Running" } : quickAction(st)
   const items: { action: string; label: string; disabled: boolean; why: string }[] = menuItems(st, pr).filter((i: { action: string }) => !only || only.includes(i.action))
-  if (only && q.action && !only.includes(q.action)) Object.assign(q, { disabled: true, why: "Open this folder's chat for that." })
+  if (only && q.action && !only.includes(q.action)) Object.assign(q, { disabled: true, why: "That runs from a chat in this folder." })
   // The summary line: read on mount and when the menu opens; shown once the repository has more than one worktree.
   const [list, setList] = React.useState<{ here: string; worktrees: Worktree[] } | null>(null)
   const [listing, setListing] = React.useState(false)

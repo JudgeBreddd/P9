@@ -3,7 +3,7 @@
 // remote.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, rm, chmod, mkdir, utimes, rename } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, rm, chmod, mkdir, utimes, rename, symlink } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -88,15 +88,17 @@ test('Git actions: the worktree list names each folder and its chats; a row acts
   g(repo, 'worktree', 'add', '-q', '--detach', path.join(s.top, 'gone'));
   await rm(path.join(s.top, 'gone'), { recursive: true, force: true }); // still listed by git, now prunable
   const side = g(path.join(s.top, 'side'), 'rev-parse', '--show-toplevel').trim();
-  const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
+  const [a, b, c, d] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  await mkdir(path.join(side, 'pkg')); await symlink(side, path.join(s.top, 'via')); // a chat folder reached through a link: git names the real one
   const git = createGit({ link: { row: (x) => (x === id ? { id } : null), cwd: async () => repo,
-    chatsAt: () => [{ id: a, folder: root }, { id: b, folder: path.join(side, 'pkg') }, { id: c, folder: path.join(s.top, 'elsewhere') }] } });
-  // Each chat goes to the deepest worktree holding its folder; one outside every worktree is in none.
+    chatsAt: () => [{ id: a, folder: root }, { id: b, folder: path.join(side, 'pkg') }, { id: c, folder: path.join(s.top, 'elsewhere') },
+      { id: d, folder: path.join(s.top, 'via', 'pkg') }] } });
+  // Each chat goes to the deepest worktree holding its folder, compared as the disk names it; one outside every worktree is in none.
   let r = await git.worktrees(id);
   assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.here, root);
   const by = Object.fromEntries(r.worktrees.map(w => [path.basename(w.folder), w]));
   assert.deepEqual(Object.keys(by).sort(), ['gone', 'repo', 'side']);
-  assert.deepEqual([by.repo.branch, by.repo.chats, by.side.branch, by.side.chats], ['main', [a], 'side', [b]]);
+  assert.deepEqual([by.repo.branch, by.repo.chats, by.side.branch, by.side.chats], ['main', [a], 'side', [b, d]]);
   assert.deepEqual([by.gone.branch, by.gone.prunable, by.gone.chats], [null, true, []]); assert.match(by.gone.head, /^[0-9a-f]{40}$/);
   assert.equal((await git.worktrees(randomUUID())).status, 404);
   // A row's status and commit run in that worktree; the chat's own folder is untouched.
@@ -111,7 +113,16 @@ test('Git actions: the worktree list names each folder and its chats; a row acts
   st = await git.status(id, side);
   r = await git.act(id, { folder: side, action: 'push', root: side, branch: 'side', head: st.head });
   assert.equal(r.status, 409); assert.equal(r.error, 'confirm-push', JSON.stringify(r));
-  r = await git.act(id, { folder: side, action: 'push', root: side, branch: 'side', head: st.head, confirm: r.token });
+  // The worktrees share one repository (its refs and origin): while the row's push runs, the chat's own pull is refused
+  // busy, not run beside it. A git that marks the push's start and holds it there.
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), mark = path.join(s.top, 'pushing');
+  await writeFile(path.join(s.bin, 'git'), `#!/bin/sh\ncase " $* " in *" push "*) : > "${mark}"; sleep 3 ;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  const had = process.env.PATH; process.env.PATH = s.bin + path.delimiter + had; t.after(() => { process.env.PATH = had; });
+  const pushing = git.act(id, { folder: side, action: 'push', root: side, branch: 'side', head: st.head, confirm: r.token });
+  while (!existsSync(mark)) await new Promise((res) => setTimeout(res, 20));
+  const mid = await git.act(id, { action: 'pull', root, branch: 'main', head: s.head() });
+  assert.deepEqual([mid.status, mid.error], [409, 'busy'], JSON.stringify(mid));
+  r = await pushing; process.env.PATH = had;
   assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(s.bare, 'rev-parse', 'refs/heads/side').trim(), st.head);
   // Pull from the row reads that worktree: its branch is up to date.
   r = await git.act(id, { folder: side, action: 'pull', root: side, branch: 'side', head: st.head });

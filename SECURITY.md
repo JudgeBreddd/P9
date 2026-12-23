@@ -2113,7 +2113,8 @@ answers whichever screen the window loaded (https or http only).
   prunable; anything else answers 409 `not-a-worktree`, and a non-string or over-long value 400 `bad-folder`. Every
   other action with a `folder` answers 400 `bad-folder` before anything runs, so Switch to main, Open PR, Merge and Ready
   act only on the chat's own folder. Each step in that folder keeps the card's checks (seen root, branch, head, stamp,
-  the push question's token). The list offers no delete.
+  the push question's token), and all of a repository's worktrees share its one-action-at-a-time lock (keyed by git's
+  common folder), so two rows never fetch or push at once. The list offers no delete.
 - **Project GitHub checkout.** The desktop project page sets or clears the checkout through
   `POST /projects/:id/github` (403 on the phone listener, no MCP tool). P9 checks the folder under the same rules as
   chat folders, requires the checkout root and reads one effective GitHub `origin` URL using the read-only Git
