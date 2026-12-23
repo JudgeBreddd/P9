@@ -11,6 +11,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { createDirectory, lockedName } from '../../packages/files/index.mjs';
 import { MARKED, hashOf, isPlan, seenKey, writerKey } from './sprint-files.mjs';
+import { stillAuthorized } from './authority.mjs';
 import { MAX_LISTED, NAME, card, drop, listIn, onOf, publish, stage, walk } from './skills.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -209,6 +210,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       const folder = body.folder;
       const choice = folder === null ? null : await inspect(folder);
       if (choice?.error) return refused(409, choice.error);
+      stillAuthorized();
       put('project-github:' + id, choice);
       changed();
       return { status: 200, project: await view(value) };
@@ -339,7 +341,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       await unlink(target);
       return { status: 200, files: await files(id) };
     },
-    // The skills on a project's page (id) or in Settings (null). Adding (desktop only: a path on this computer) copies
+    // The skills on a project's page (id) or in Settings (null). Adding (a path on this computer) copies
     // the folder, or one .md file as SKILL.md, into P9's folder and leaves it off: the user reads SKILL.md, then switches
     // it on, which records its digest then. Removing deletes P9's copy only.
     skills: skillList,

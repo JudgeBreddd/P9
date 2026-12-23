@@ -5,7 +5,7 @@ import { GridStack } from 'gridstack';
 import 'gridstack/dist/gridstack.min.css';
 import { mountK9 } from './k9/k9.mjs';
 import { openFilesAt } from './chat-paths.mjs';
-import { phoneChat, phoneRequest } from './next/phone-chat.mjs';
+import { openTab, phoneChat, phoneRequest } from './next/phone-chat.mjs';
 import './k9/k9.css';
 import BUILT_IN from '../../../community/widgets/built-in.json';
 
@@ -33,7 +33,7 @@ const PHONE_ROUTES = {
   launch: ({ kind, id, ...body }) => ['apps', 'pages'].includes(kind) && ['POST', `/${kind}/${encodeURIComponent(id)}/launch`, body],
   answer: (p) => ['POST', '/mission/answer', p], dataAllow: ({ id }) => ['POST', '/mission/data/allow', { id }],
   checklistSet: (p) => ['POST', '/mission/checklist', p], folderArchive: (p) => ['POST', '/mission/folder/archive', p],
-  noteCreate: (p) => ['POST', '/mission/notes/create', p], noteAttach: (p) => ['POST', '/mission/notes/attach', p], // attach: the daemon's desktop-only
+  noteCreate: (p) => ['POST', '/mission/notes/create', p], noteAttach: (p) => ['POST', '/mission/notes/attach', p],
   board: (p) => ['POST', '/mission/board', p],
 };
 // A phone's board, for the phone page and the phone's /next. read(method, path): a GET's { status, body } (the phone page
@@ -45,11 +45,7 @@ export function phoneBoard(pane, read, shown, toLogin) {
     mission: (action, p = {}) => { const r = PHONE_ROUTES[action]?.(p); return r ? request(...r) : Promise.resolve({ status: 400, body: { error: 'request-refused' } }); },
     usage: () => request('GET', '/usage'),
     chat: phoneChat(), // Waiting's Send to Claude and Omakase start their chat as the phone's New chat does
-    openLink: (url) => { // web links only, as on the desktop; a throw makes the board say the link did not open
-      const u = String(url ?? '').trim();
-      if (!/^https?:\/\//i.test(u)) throw new Error('only web links open');
-      Object.assign(document.createElement('a'), { href: u, target: '_blank', rel: 'noopener' }).click(); return { status: 200, body: {} };
-    },
+    openLink: (url) => { openTab(String(url ?? '').trim()); return { status: 200, body: {} }; }, // a throw makes the board say the link did not open
   };
   return startBoard({}, pane, { bridge, framePage: '/frame/', openChat: null, startChat: null, openFolder: null, openFile: null, shown });
 }

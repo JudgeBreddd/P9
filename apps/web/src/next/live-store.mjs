@@ -1284,7 +1284,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     startedIn: folder => call('startedIn', { folder }),
     addProjectFile: (id, name, data) => call('addProjectFile', { id, name, data }),
     removeProjectFile: (id, name) => call('removeProjectFile', { id, name }),
-    // Skills: a project's (id) or the all-chats ones (null); addSkill is the desktop's alone.
+    // Skills: a project's (id) or the all-chats ones (null).
     skills: (id) => call('skills', { id }),
     addSkill: (id, folder) => call('addSkill', { id, folder }),
     skillText: (id, name) => call('skillText', { id, name }),
@@ -1425,6 +1425,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     removeSchedule: (id, schedule, by) => sure(call('removeSchedule', { id, schedule, by })),
     // The sidebar's Scheduled jobs (next/jobs.tsx): none lists them, an id removes one, fields save one; no answer reads as daemon-unavailable.
     jobs: (job) => sure(call('jobs', { job })),
+    // The lazy git and pull request views' own calls about a chat (shownChat.call): multi-store.mjs sends each to its machine.
+    chatCall: (id, action, body) => call(action, body),
     gitPr() { const s = chats.get(active); if (s?.loaded) card.gitPr(s); },
     viewPr() { const s = chats.get(active); return s?.loaded ? card.viewPr(s) : Promise.resolve({ why: 'Open a chat first.' }); },
     // want: 'run' (the row) or 'stop' (its Stop button); a row clicked as its run starts does not stop it. A run whose
