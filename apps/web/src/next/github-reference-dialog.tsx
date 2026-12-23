@@ -2,8 +2,12 @@ import * as React from "react"
 import { GIT_WHY, METHOD } from "../git-state.mjs"
 import { liveCall } from "../live-call.mjs"
 import { phoneChat } from "./phone-chat.mjs"
+import { CircleCheck, CircleMinus, CircleX, ExternalLink, LoaderCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { useHighlightedCode } from "@/hooks/use-highlighted-code"
+import { codeLanguage } from "@/lib/code-languages"
+import { cn } from "@/lib/utils"
 
 export type ReferenceResult = {
   repo: string
@@ -16,9 +20,20 @@ export type ReferenceResult = {
   draft: boolean
   canMerge?: boolean
   head?: string
-  checks: { name: string; state: string }[] | null
-  comments: { id: number; body: string; author: string; path?: string }[]
+  checks: { name: string; state: string; url?: string | null; seconds?: number | null }[] | null
+  comments: { id: number; body: string; author: string; path?: string; at?: string | null }[]
   commentsIncomplete: boolean
+  author?: string
+  opened?: string | null
+  updated?: string | null
+  closed?: string | null
+  branch?: string | null
+  base?: string | null
+  mergedAt?: string | null
+  additions?: number | null
+  deletions?: number | null
+  files?: number | null
+  commits?: { sha: string; title: string; author: string; at: string | null }[] | null
 }
 
 export type GithubMerge = { repo: string; prHead: string; confirm?: string }
@@ -77,7 +92,104 @@ function PullList({ read, pick, close }: { read: () => Promise<GithubAnswer>; pi
   )
 }
 
-function GithubReferenceDialog({ number, read, merge, close, back, openLink }: {
+const day = (iso?: string | null) => iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : ""
+const took = (s?: number | null) => s == null ? "" : s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`
+const FAILED = ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"]
+// Colour by the look's rule: green passed, red failed, plain running or skipped.
+function CheckIcon({ state }: { state: string }) {
+  const c = "size-4 shrink-0"
+  if (state === "SUCCESS") return <CircleCheck aria-label="passed" className={cn(c, "text-success")} />
+  if (FAILED.includes(state)) return <CircleX aria-label="failed" className={cn(c, "text-destructive")} />
+  if (["SKIPPED", "NEUTRAL", "STALE"].includes(state)) return <CircleMinus aria-label="skipped" className={cn(c, "text-muted-foreground")} />
+  return <LoaderCircle aria-label="running" className={cn(c, "animate-spin text-muted-foreground")} />
+}
+
+type Finding = { n: number; file?: string; summary?: string; outcome?: string }
+// P9's review reply (review-pass.sh posts it): its ```json block with findings, or null for any other comment.
+const findingsOf = (body: string): Finding[] | null => {
+  const m = /```json\s*\n([\s\S]*?)\n```/.exec(body)
+  try { const f = m && JSON.parse(m[1]).findings; return Array.isArray(f) && f.every((x) => Number.isInteger(x?.n)) ? f : null } catch { return null }
+}
+// Fixed or not: a later comment's "N fixed" / "N No change: ..." line, or a later findings block that carries an outcome.
+const outcomes = (later: Comment[]) => {
+  const said = new Map<number, string>()
+  for (const c of later) {
+    for (const m of c.body.matchAll(/^\s*(\d+)\.?\s+(fixed|no change)/gim)) said.set(Number(m[1]), m[2].toLowerCase())
+    for (const f of findingsOf(c.body) ?? []) if (f.outcome) said.set(f.n, f.outcome === "fixed" ? "fixed" : "no change")
+  }
+  return said
+}
+type Comment = ReferenceResult["comments"][number]
+
+function CommentCard({ c, later, jump, Markdown }: { c: Comment; later: Comment[]; jump?: (file: string) => void; Markdown: MarkdownView }) {
+  const [raw, setRaw] = React.useState(false)
+  const findings = React.useMemo(() => findingsOf(c.body), [c.body])
+  const said = React.useMemo(() => findings ? outcomes(later) : null, [findings, later])
+  return <article className="flex flex-col gap-1.5 rounded-lg border border-border p-3 text-sm">
+    <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
+      <b className="font-medium text-foreground">{c.author || "GitHub user"}</b>{c.at && <span>{day(c.at)}</span>}
+      {c.path && <span className="truncate font-mono">{c.path}</span>}
+      {findings && <Button type="button" variant="ghost" size="xs" className="ml-auto" onClick={() => setRaw(!raw)}>{raw ? "Hide raw" : "Show raw"}</Button>}
+    </p>
+    {raw || !findings ? (raw ? <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs">{c.body}</pre> : <Markdown text={c.body} github />) : <>
+      <Markdown text={c.body.split(/\n\s*\n/)[0]} github />
+      <ul aria-label="Review findings" className="flex flex-col">{findings.map((f) => {
+        const done = f.outcome ? (f.outcome === "fixed" ? "fixed" : "no change") : said?.get(f.n) ?? "open"
+        return <li key={f.n} className="flex items-baseline gap-2 border-t border-border/60 py-1.5">
+          <span className="w-5 shrink-0 text-right font-mono text-xs text-muted-foreground tabular-nums">{f.n}</span>
+          {f.file && (jump ? <Button type="button" variant="ghost" size="xs" className="h-auto shrink-0 p-0 font-mono text-link" onClick={() => jump(f.file!)}>{f.file}</Button>
+            : <span className="shrink-0 font-mono text-xs text-link">{f.file}</span>)}
+          <span className="min-w-0 flex-1 break-words">{f.summary}</span>
+          <span className={cn("shrink-0 font-mono text-xs", done === "fixed" ? "text-success" : "text-muted-foreground")}>{done}</span>
+        </li>
+      })}</ul>
+    </>}
+  </article>
+}
+
+type Row = { kind: "add" | "del" | "ctx" | "hunk"; text: string; line?: number }
+type FilePatch = { path: string; added: number; removed: number; rows: Row[] }
+// A unified diff by file: its hunks' lines, each added or kept line with its number in the new file.
+const filesOf = (diff: string) => {
+  const files: FilePatch[] = []
+  let file: FilePatch | null = null, line = 0, inHunk = false
+  for (const t of diff.replace(/\n$/, "").split("\n")) {
+    const head = /^diff --git a\/.* b\/(.*)$/.exec(t), hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(t)
+    if (head) { files.push(file = { path: head[1], added: 0, removed: 0, rows: [] }); inHunk = false }
+    else if (!file) continue
+    else if (hunk) { line = Number(hunk[1]); inHunk = true; file.rows.push({ kind: "hunk", text: t }) }
+    else if (!inHunk || t.startsWith("\\")) continue
+    else if (t[0] === "+") { file.added++; file.rows.push({ kind: "add", text: t.slice(1), line: line++ }) }
+    else if (t[0] === "-") { file.removed++; file.rows.push({ kind: "del", text: t.slice(1) }) }
+    else file.rows.push({ kind: "ctx", text: t.slice(1), line: line++ })
+  }
+  return files
+}
+const ROW = { add: "bg-success/10", del: "bg-destructive/10", ctx: "", hunk: "bg-muted/50 text-muted-foreground" }
+const SIGN = { add: "+", del: "−", ctx: " ", hunk: "" }
+function FileDiff({ file, target }: { file: FilePatch; target: number | null }) {
+  // Each file in its own language (the chat's highlighter); a hunk header is drawn as it is.
+  const code = file.rows.map((r) => r.kind === "hunk" ? "" : r.text).join("\n")
+  const lines = useHighlightedCode(code, codeLanguage(file.path.split(".").pop()))
+  return <section aria-label={file.path} data-file={file.path} className="overflow-hidden rounded-lg border border-border">
+    <h3 className="flex items-baseline gap-2 border-b border-border bg-muted/40 px-3 py-1.5 font-mono text-xs">
+      <span className="min-w-0 flex-1 truncate">{file.path}</span>
+      <span className="text-success">+{file.added}</span><span className="text-destructive">−{file.removed}</span>
+    </h3>
+    <div className="overflow-x-auto py-1 font-mono text-xs leading-relaxed">{file.rows.map((r, i) =>
+      <div key={i} data-kind={r.kind} data-line={r.line} data-target={r.line != null && r.line === target ? "" : undefined}
+        className={cn("flex w-max min-w-full whitespace-pre", ROW[r.kind], r.line != null && r.line === target && "ring-1 ring-link ring-inset")}>
+        <span className="w-10 shrink-0 select-none pr-2 text-right text-muted-foreground tabular-nums">{r.line ?? ""}</span>
+        <span className={cn("w-4 shrink-0 select-none", r.kind === "add" ? "text-success" : r.kind === "del" ? "text-destructive" : "")}>{SIGN[r.kind]}</span>
+        <span className="pr-3">{r.kind === "hunk" ? r.text : lines[i] ?? r.text}</span>
+      </div>)}</div>
+  </section>
+}
+
+type MarkdownView = React.ComponentType<{ text: string; github?: boolean }>
+type Tab = "overview" | "diff" | "checks" | "comments" | "commits"
+
+function GithubReferenceDialog({ number, read, merge, close, back, openLink, Markdown }: {
   number: number
   /** Opened from the PR list: a way back to it. */
   back?: () => void
@@ -85,6 +197,8 @@ function GithubReferenceDialog({ number, read, merge, close, back, openLink }: {
   merge: (action: GithubMerge) => Promise<GithubAnswer>
   close: () => void
   openLink: (url: string) => void
+  /** The chat's own Markdown (NextApp), so a body and its comments look as a reply does. */
+  Markdown: MarkdownView
 }) {
   const readRef = React.useRef(read)
   readRef.current = read
@@ -96,6 +210,9 @@ function GithubReferenceDialog({ number, read, merge, close, back, openLink }: {
   const [mergeError, setMergeError] = React.useState("")
   const [merged, setMerged] = React.useState(false)
   const [attempt, setAttempt] = React.useState(0)
+  const [tab, setTab] = React.useState<Tab>("overview")
+  const [target, setTarget] = React.useState<{ file: string; line: number } | null>(null)
+  const panel = React.useRef<HTMLDivElement>(null)
   React.useEffect(() => {
     let current = true
     readRef.current().then((reply) => { if (current) setAnswer(reply) })
@@ -107,6 +224,17 @@ function GithubReferenceDialog({ number, read, merge, close, back, openLink }: {
     setLoadingDiff(true)
     setPatch(await readRef.current(true))
     setLoadingDiff(false)
+  }
+  React.useEffect(() => { if (tab === "diff" && !patch && !loadingDiff) void loadDiff() }, [tab]) // eslint-disable-line react-hooks/exhaustive-deps
+  const files = React.useMemo(() => patch?.status === 200 ? filesOf(patch.body?.diff ?? "") : null, [patch])
+  // A finding's file:line: the Diff tab, scrolled to that line once it is drawn.
+  React.useEffect(() => {
+    if (tab === "diff" && target && files) panel.current?.querySelector(`[data-file="${CSS.escape(target.file)}"] [data-line="${target.line}"]`)?.scrollIntoView({ block: "center" })
+  }, [tab, target, files])
+  const jump = (at: string) => {
+    const m = /^(.*?):(\d+)/.exec(at)
+    setTarget(m ? { file: m[1], line: Number(m[2]) } : { file: at, line: 0 })
+    setTab("diff")
   }
   const sendMerge = async (confirmation?: MergeConfirmation) => {
     if (!item?.head) return
@@ -129,12 +257,31 @@ function GithubReferenceDialog({ number, read, merge, close, back, openLink }: {
       }
     }
   }
+  const pull = item?.kind === "pull"
+  // The state chip: blue open, green merged, plain draft or closed.
+  const [stateWord, stateTone] = !item ? ["", ""] : item.state === "MERGED" ? ["Merged", "border-success/40 text-success"]
+    : item.draft ? ["Draft", "border-border text-muted-foreground"] : item.state === "OPEN" ? ["Open", "border-link/40 text-link"] : ["Closed", "border-border text-muted-foreground"]
+  const tabs: [Tab, string, number?][] = pull
+    ? [["overview", "Overview"], ["diff", "Diff"], ["checks", "Checks", item.checks?.length], ["comments", "Comments", item.comments.length], ["commits", "Commits", item.commits?.length]]
+    : [["overview", "Overview"], ["comments", "Comments", item?.comments.length]]
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
-      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent data-slot="github-reference" className="flex max-h-dvh flex-col gap-3 max-sm:h-dvh max-sm:max-w-none max-sm:rounded-none sm:h-5/6 sm:max-w-5xl">
         <DialogHeader>
-          <DialogTitle className="break-words">{item ? `#${number} ${item.title}` : `GitHub reference #${number}`}</DialogTitle>
-          <DialogDescription>{item && `${item.repo} · ${item.draft ? "Draft" : item.state.toLowerCase()}`}</DialogDescription>
+          <DialogTitle className="pr-8 break-words">{item ? <><span className="text-link">#{number}</span> {item.title}</> : `GitHub reference #${number}`}</DialogTitle>
+          <DialogDescription render={<div />} data-slot="pr-header" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+            {item && <>
+              <span data-slot="pr-state" className={cn("rounded-full border px-2 py-0.5 font-medium", stateTone)}>{stateWord}</span>
+              {item.author && <span className="font-medium text-foreground">{item.author}</span>}
+              {pull && item.branch && <span className="font-mono text-link">{`${item.branch} → ${item.base ?? "?"}`}</span>}
+              {item.opened && <span>opened {day(item.opened)}</span>}
+              {(item.mergedAt || item.updated) && <span>{item.mergedAt ? `merged ${day(item.mergedAt)}` : `updated ${day(item.updated)}`}</span>}
+              {item.files != null && <span>{item.files === 1 ? "1 file" : `${item.files} files`}</span>}
+              {item.additions != null && <span className="font-mono text-success">+{item.additions}</span>}
+              {item.deletions != null && <span className="font-mono text-destructive">−{item.deletions}</span>}
+              <span className="text-muted-foreground">{item.repo}</span>
+            </>}
+          </DialogDescription>
         </DialogHeader>
         {!answer && <p role="status">Reading GitHub…</p>}
         {answer && !item && <div>
@@ -158,33 +305,40 @@ function GithubReferenceDialog({ number, read, merge, close, back, openLink }: {
           </section>}
           {mergeError && <p role="alert" className="text-sm text-destructive">{mergeError}</p>}
           {merged && <p role="status" className="text-sm">Merged pull request #{number}.</p>}
-          {item.body && <p className="whitespace-pre-wrap break-words text-sm">{item.body}</p>}
-          {item.kind === "pull" && <>
-            <section aria-label="Checks" className="flex flex-col gap-1">
-              <h3 className="text-sm font-medium">Checks</h3>
-              {!item.checks ? <p className="text-sm text-muted-foreground">Checks unavailable.</p>
-                : item.checks.length === 0 ? <p className="text-sm text-muted-foreground">No checks.</p>
-                : <ul className="text-sm">{item.checks.map((c, i) => <li key={`${c.name}-${i}`}>{c.name} · {c.state.toLowerCase().replaceAll("_", " ")}</li>)}</ul>}
-            </section>
-            <section aria-label="Diff">
-              {patch?.status === 200 ? <>
-                <pre className="max-h-[40dvh] overflow-auto rounded-lg border border-border p-2 text-xs">{patch.body?.diff || "No diff."}</pre>
-                {patch.body?.truncated && <p className="text-xs text-muted-foreground">Showing the first part of the diff.</p>}
-              </> : <>
-                <Button type="button" variant="outline" size="sm" disabled={loadingDiff} onClick={() => void loadDiff()}>{loadingDiff ? "Loading diff…" : "View diff"}</Button>
-                {patch && <p role="alert" className="text-sm">The diff could not be loaded.</p>}
-              </>}
-            </section>
-          </>}
-          <section aria-label="Comments" className="flex flex-col gap-2">
-            <h3 className="text-sm font-medium">Comments</h3>
-            {item.commentsIncomplete && <p className="text-xs text-muted-foreground">Some comments may be missing.</p>}
-            {item.comments.length === 0 && !item.commentsIncomplete && <p className="text-sm text-muted-foreground">No comments.</p>}
-            {item.comments.map((comment) => <div key={`${comment.path ? "inline" : "thread"}-${comment.id}`} className="rounded-lg border border-border p-2 text-sm">
-              <p className="break-words font-medium">{comment.author || "GitHub user"}{comment.path && <span className="ml-2 font-mono text-xs text-muted-foreground">{comment.path}</span>}</p>
-              <p className="whitespace-pre-wrap break-words">{comment.body}</p>
-            </div>)}
-          </section>
+          <div role="tablist" aria-label={pull ? "Pull request" : "Issue"} className="flex shrink-0 gap-1 overflow-x-auto border-b border-border">
+            {tabs.map(([k, label, n]) => <Button key={k} type="button" variant="ghost" size="sm" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+              className="rounded-b-none border-b-2 border-transparent text-muted-foreground aria-selected:border-link aria-selected:text-foreground">
+              {label}{n != null && <span className="text-xs tabular-nums text-muted-foreground">{n}</span>}
+            </Button>)}
+          </div>
+          <div ref={panel} role="tabpanel" aria-label={tabs.find(([k]) => k === tab)?.[1]} className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 text-sm">
+            {tab === "overview" && (item.body ? <Markdown text={item.body} github /> : <p className="text-muted-foreground">No description.</p>)}
+            {tab === "checks" && (!item.checks ? <p className="text-muted-foreground">Checks unavailable.</p>
+              : !item.checks.length ? <p className="text-muted-foreground">No checks.</p>
+              : <ul className="flex flex-col">{item.checks.map((c, i) => <li key={`${c.name}-${i}`} data-check={c.name} className="flex items-center gap-2 border-b border-border/60 py-1.5">
+                <CheckIcon state={c.state} /><span className="min-w-0 flex-1 truncate">{c.name}</span>
+                <span className="font-mono text-xs tabular-nums text-muted-foreground">{took(c.seconds)}</span>
+                {c.url && <Button type="button" variant="ghost" size="xs" onClick={() => openLink(c.url!)}>Log<ExternalLink /></Button>}
+              </li>)}</ul>)}
+            {tab === "comments" && <div className="flex flex-col gap-2">
+              {item.commentsIncomplete && <p className="text-xs text-muted-foreground">Some comments may be missing.</p>}
+              {item.comments.length === 0 && !item.commentsIncomplete && <p className="text-muted-foreground">No comments.</p>}
+              {item.comments.map((c, i) => <CommentCard key={`${c.path ? "inline" : "thread"}-${c.id}`} c={c} later={item.comments.slice(i + 1)} jump={pull ? jump : undefined} Markdown={Markdown} />)}
+            </div>}
+            {tab === "diff" && (patch?.status === 200 ? <div className="flex flex-col gap-3">
+              {files?.length ? files.map((f) => <FileDiff key={f.path} file={f} target={target?.file === f.path ? target.line : null} />) : <p className="text-muted-foreground">No diff.</p>}
+              {patch.body?.truncated && <p className="text-xs text-muted-foreground">Showing the first part of the diff.</p>}
+            </div> : patch ? <div className="flex flex-col items-start gap-2">
+              <p role="alert">The diff could not be loaded.</p>
+              <Button type="button" variant="outline" size="sm" disabled={loadingDiff} onClick={() => void loadDiff()}>Retry</Button>
+            </div> : <p role="status">Loading diff…</p>)}
+            {tab === "commits" && (!item.commits ? <p className="text-muted-foreground">Commits unavailable.</p>
+              : <ul className="flex flex-col">{item.commits.map((c) => <li key={c.sha} className="flex items-baseline gap-2 border-b border-border/60 py-1.5">
+                <code className="shrink-0 font-mono text-xs text-link">{c.sha.slice(0, 7)}</code>
+                <span className="min-w-0 flex-1 truncate">{c.title}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">{[c.author, day(c.at)].filter(Boolean).join(" · ")}</span>
+              </li>)}</ul>)}
+          </div>
         </>}
       </DialogContent>
     </Dialog>
@@ -200,7 +354,7 @@ export const call = (action: string, body: object): Promise<GithubAnswer> =>
 // Mounted by NextApp only while a chat of a linked project is showing (keyed by chat and repository, so either
 // changing closes the view). A #N reference button in the chat, or the Git card's View PR (the "p9-github" event),
 // opens that number here, and the card's Pull requests (the event with 0) the list; kept out of NextApp so none of it is parsed before /next is usable.
-export default function GithubReferences({ chat, store, openLink }: { chat: string; store: unknown; openLink: (url: string) => void }) {
+export default function GithubReferences({ chat, store, openLink, Markdown }: { chat: string; store: unknown; openLink: (url: string) => void; Markdown: MarkdownView }) {
   const [number, setNumber] = React.useState<number | null>(null)
   const [fromList, setFromList] = React.useState(false)
   const show = (n: number | null, listed = false) => { setNumber(n); setFromList(listed) }
@@ -218,5 +372,5 @@ export default function GithubReferences({ chat, store, openLink }: { chat: stri
   return number ? <GithubReferenceDialog key={number} number={number} close={() => show(null)} back={fromList ? () => show(0) : undefined}
     read={(diff) => call("githubReference", { id: chat, number, ...(diff && { diff: true }) })}
     merge={(merge) => call("githubReference", { id: chat, number, merge }).then(r => { if (r.status === 200) (store as { gitPr: () => void }).gitPr(); return r })}
-    openLink={openLink} /> : null
+    openLink={openLink} Markdown={Markdown} /> : null
 }

@@ -14,9 +14,16 @@ test('GitHub references read only the linked repository and expose PR checks, co
   const head = 'a'.repeat(40);
   const responses = {
     'repos/example/shop/issues/12': { title: 'Issue title', state: 'open', body: 'Issue description', user: { login: 'author' } },
-    'repos/example/shop/issues/13': { title: 'PR title', state: 'open', body: 'PR description', pull_request: {}, user: { login: 'author' } },
+    'repos/example/shop/issues/13': { title: 'PR title', state: 'open', body: 'PR description', pull_request: {}, user: { login: 'author' },
+      created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-02T11:30:00Z', closed_at: null },
+    // The PR view's header and Commits tab (Part 2b).
+    'repos/example/shop/pulls/13': { head: { ref: 'fix-cards' }, base: { ref: 'main' }, additions: 42, deletions: 7, changed_files: 3, merged_at: null },
+    'repos/example/shop/pulls/13/commits?per_page=100': [
+      { sha: 'b'.repeat(40), commit: { message: 'Keep the cents\n\nLonger text', author: { name: 'Ann', date: '2026-12-01T09:00:00Z' } }, author: { login: 'ann' } },
+      { sha: 'c'.repeat(40), commit: { message: 'Name the 100', author: { name: 'Bo', date: 'not a date' } }, author: null },
+    ],
     'repos/example/shop/issues/12/comments?per_page=30': [],
-    'repos/example/shop/issues/13/comments?per_page=30': [{ id: 1, body: 'Looks good', user: { login: 'reviewer' } }],
+    'repos/example/shop/issues/13/comments?per_page=30': [{ id: 1, body: 'Looks good', user: { login: 'reviewer' }, created_at: '2026-12-02T08:00:00Z' }],
     'repos/example/shop/pulls/13/comments?per_page=30&sort=created&direction=desc': [{ id: 2, path: 'app.js', body: 'Inline comment', user: { login: 'reviewer' } }],
     // 31 comments: the viewer reads the last page, so the newest one is shown.
     'repos/example/shop/issues/14': { title: 'Busy issue', state: 'open', body: '', comments: 31, user: { login: 'author' } },
@@ -24,7 +31,10 @@ test('GitHub references read only the linked repository and expose PR checks, co
     'repos/example/shop/issues/14/comments?per_page=30&page=2': [{ id: 200, body: 'newest', user: { login: 'bot' } }],
     graphql: { data: { repository: { squashMergeAllowed: true, pullRequest: {
       id: 'PR_13', state: 'OPEN', headRefOid: head, baseRefName: 'main', commits: { nodes: [{ commit: {
-        statusCheckRollup: { state: 'SUCCESS', contexts: { nodes: [{ name: 'Build', conclusion: 'SUCCESS' }] } },
+        statusCheckRollup: { state: 'SUCCESS', contexts: { nodes: [
+          { name: 'Build', conclusion: 'SUCCESS', detailsUrl: 'https://github.com/example/shop/actions/runs/1', startedAt: '2026-12-01T10:00:00Z', completedAt: '2026-12-01T10:01:35Z' },
+          { name: 'Lint', conclusion: null, status: 'IN_PROGRESS', detailsUrl: 'javascript:alert(1)', startedAt: '2026-12-01T10:00:00Z', completedAt: null },
+        ] } },
       } }] },
     } } } },
   };
@@ -44,7 +54,16 @@ console.log(JSON.stringify(responses[args[0]]));`;
   const issue = await git.reference(id, '12');
   assert.deepEqual([issue.status, issue.kind, issue.title, issue.url], [200, 'issue', 'Issue title', 'https://github.com/example/shop/issues/12']);
   const pr = await git.reference(id, '13');
-  assert.deepEqual([pr.status, pr.kind, pr.state, pr.head, pr.checks], [200, 'pull', 'OPEN', head, [{ name: 'Build', state: 'SUCCESS' }]]);
+  assert.deepEqual([pr.status, pr.kind, pr.state, pr.head], [200, 'pull', 'OPEN', head]);
+  // Each check's log link (https only) and how long it ran; a running one has no time yet.
+  assert.deepEqual(pr.checks, [{ name: 'Build', state: 'SUCCESS', url: 'https://github.com/example/shop/actions/runs/1', seconds: 95 },
+    { name: 'Lint', state: 'IN_PROGRESS', url: null, seconds: null }]);
+  assert.deepEqual([pr.author, pr.branch, pr.base, pr.opened, pr.updated, pr.mergedAt, pr.additions, pr.deletions, pr.files],
+    ['author', 'fix-cards', 'main', '2026-12-01T10:00:00Z', '2026-12-02T11:30:00Z', null, 42, 7, 3]);
+  assert.deepEqual(pr.commits, [{ sha: 'b'.repeat(40), title: 'Keep the cents', author: 'ann', at: '2026-12-01T09:00:00Z' },
+    { sha: 'c'.repeat(40), title: 'Name the 100', author: 'Bo', at: null }]);
+  assert.equal(pr.comments[0].at, '2026-12-02T08:00:00Z');
+  assert.equal(issue.commits, undefined);
   assert.deepEqual(pr.comments.map((c) => c.body), ['Looks good', 'Inline comment']);
   assert.match((await git.reference(id, '13', true)).diff, /^diff --git/);
   const busy = await git.reference(id, '14');
@@ -126,10 +145,13 @@ test('GitHub references in chat open a view with the status, checks, comments an
     await page.getByRole('button', { name: '#13', exact: true }).click({ timeout: 15000 });
     assert.equal(await page.getByRole('button', { name: /^#1[45]$/ }).count(), 0);
     const dialog = page.getByRole('dialog', { name: '#13 Fix card checkout' });
-    await dialog.getByText('Build · success').waitFor();
+    await dialog.getByText('Cards should keep their prices.').waitFor();
+    await dialog.getByRole('tab', { name: /^Checks/ }).click();
+    await dialog.locator('[data-check="Build"]').waitFor();
+    await dialog.getByRole('tab', { name: /^Comments/ }).click();
     await dialog.getByText('Looks good.').waitFor();
-    await dialog.getByRole('button', { name: 'View diff' }).click();
-    await dialog.getByText('diff --git a/app.js b/app.js').waitFor();
+    await dialog.getByRole('tab', { name: /^Diff/ }).click();
+    await dialog.getByRole('region', { name: 'app.js' }).waitFor();
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT github-details-${width} ` + (await page.screenshot()).toString('base64'));
     await page.close();
   }
@@ -197,7 +219,8 @@ test('a detached folder switches to main from the Git card, and Pull requests li
   // A row opens that PR's view; All pull requests comes back to the list.
   await rows.first().click();
   const detail = page.getByRole('dialog', { name: '#21 Card prices keep their cents' });
-  await detail.getByText('Build · success').waitFor();
+  await detail.getByRole('tab', { name: /^Checks/ }).click();
+  await detail.locator('[data-check="Build"]').waitFor();
   await detail.getByRole('button', { name: 'All pull requests' }).click();
   await list.getByText('example/shop · 3 open').waitFor();
   await page.keyboard.press('Escape');
@@ -313,10 +336,129 @@ test('# in the message box lists the linked repo\'s open PRs and issues; picking
       const prs = page.getByRole('dialog', { name: 'Pull requests' });
       await prs.getByText('example/shop · 3 open').waitFor();
       await prs.locator('[data-pull]').first().click();
-      await page.getByRole('dialog', { name: '#21 Card prices keep their cents' }).getByText('Build · success').waitFor();
+      const view = page.getByRole('dialog', { name: '#21 Card prices keep their cents' });
+      await view.getByRole('tab', { name: /^Checks/ }).click();
+      await view.locator('[data-check="Build"]').waitFor();
       await shot('github-pulls-phone-light');
     }
     assert.deepEqual(errors, [], say);
+    await page.close();
+  }
+});
+
+test('the PR view: a header, tabs, Markdown, review findings, checks with icons, a coloured diff and commits', { timeout: 120000 }, async (t) => {
+  const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
+  const { server, browser } = await openDist(t);
+  const review = '**Review, round 1, head abc1234: changes (1 of 2 findings block)**\n\nOne blocks.\n\n```json\n' + JSON.stringify({ simplest_fix: 'Round once.', findings: [
+    { n: 1, file: 'src/cart.js:3', label: 'important', summary: 'Rounds each price before the sum.' },
+    { n: 2, file: 'src/price.js:1', label: 'nit', summary: 'Name the 100.' }] }) + '\n```';
+  const diff = ['diff --git a/src/cart.js b/src/cart.js', 'index 1111111..2222222 100644', '--- a/src/cart.js', '+++ b/src/cart.js', '@@ -1,4 +1,5 @@',
+    ' export function total(items) {', '-  return items.reduce((s, i) => s + i.price, 0)', '+  const cents = items.reduce((s, i) => s + Math.round(i.price * 100), 0)', '+  return cents / 100', ' }',
+    'diff --git a/src/price.js b/src/price.js', 'new file mode 100644', '--- /dev/null', '+++ b/src/price.js', '@@ -0,0 +1,2 @@', '+export const CENTS = 100', '+export const cents = (p) => Math.round(p * CENTS)', ''].join('\n');
+  const pull = { repo: 'example/shop', number: 13, kind: 'pull', url: 'https://github.com/example/shop/pull/13', title: 'Fix card checkout', state: 'OPEN', draft: false,
+    author: 'ann', branch: 'fix-cards', base: 'main', opened: '2026-12-01T10:00:00Z', updated: '2026-12-02T11:30:00Z', mergedAt: null, additions: 42, deletions: 7, files: 2,
+    body: '## What changed\n- **Cards** keep their cents.\n- See [the issue](https://github.com/example/shop/issues/12).\n\n| Price | Before | After |\n|---|---|---|\n| 1.505 | 1.5 | 1.51 |\n\n```js\nconst cents = Math.round(price * 100)\n```',
+    checks: [{ name: 'Build', state: 'SUCCESS', url: 'https://github.com/example/shop/actions/runs/1', seconds: 95 },
+      { name: 'Tests (linux)', state: 'FAILURE', url: 'https://github.com/example/shop/actions/runs/2', seconds: 312 },
+      { name: 'Lint', state: 'IN_PROGRESS', url: null, seconds: null }, { name: 'Deploy', state: 'SKIPPED', url: null, seconds: null }],
+    comments: [{ id: 1, author: 'reviewer', at: '2026-12-02T08:00:00Z', body: review }, { id: 2, author: 'ann', at: '2026-12-02T09:00:00Z', body: '1 fixed' },
+      { id: 3, author: 'reviewer', at: '2026-12-02T10:00:00Z', body: 'Looks **good**.' }],
+    commentsIncomplete: false, canMerge: true, head: 'a'.repeat(40),
+    commits: [{ sha: 'b'.repeat(40), title: 'Keep the cents', author: 'ann', at: '2026-12-01T09:00:00Z' }, { sha: 'c'.repeat(40), title: 'Name the 100', author: 'ann', at: '2026-12-01T09:30:00Z' }] };
+  const history = HISTORY.map(e => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: 'Review #13.' } } } : e);
+  for (const [say, width] of [['desktop', 1440], ['phone', 390]]) {
+    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    await page.addInitScript(({ LIST, history, pull, diff }) => {
+      window.opened = [];
+      window.p9 = { openLink: async (url) => { window.opened.push(url); return { opened: true }; }, chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }] } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        if (action === 'githubReference' && body.number === 13) return { status: 200, body: body.diff ? { diff } : pull };
+        return new Promise(() => {});
+      } };
+    }, { LIST, history, pull, diff });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByRole('button', { name: '#13', exact: true }).click({ timeout: 15000 });
+    const dialog = page.getByRole('dialog', { name: '#13 Fix card checkout' });
+    const shot = async (name) => { await page.waitForTimeout(400); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT pr-view-${say}-${name} ` + (await page.screenshot()).toString('base64')); };
+    const colour = (loc) => loc.evaluate((el) => getComputedStyle(el).color);
+    // The header: state, author, head -> base, dates, size.
+    const header = dialog.locator('[data-slot="pr-header"]');
+    await header.getByText('fix-cards → main').waitFor();
+    for (const text of ['Open', 'ann', '2 files', '+42', '−7']) await header.getByText(text, { exact: true }).waitFor();
+    assert.notEqual(await colour(header.getByText('+42', { exact: true })), await colour(header.getByText('−7', { exact: true })), 'added green, removed red');
+    assert.equal(await colour(header.getByText('fix-cards → main')), await colour(dialog.getByText('#13', { exact: true }).first()), 'branches in the PR number\'s blue');
+    // Wide on a desktop, the whole screen on a phone.
+    const box = await dialog.boundingBox();
+    if (say === 'phone') assert.ok(box.width >= 389 && box.height >= 899, 'phone: full screen ' + JSON.stringify(box));
+    else assert.ok(box.width >= 1000, 'desktop: a large panel ' + JSON.stringify(box));
+    // Tabs, Overview first: the body as the chat's Markdown, its code coloured.
+    assert.deepEqual(await dialog.getByRole('tab').allTextContents(), ['Overview', 'Diff', 'Checks4', 'Comments3', 'Commits2']);
+    assert.equal(await dialog.getByRole('tab', { name: 'Overview' }).getAttribute('aria-selected'), 'true');
+    const body = dialog.getByRole('tabpanel');
+    await body.getByRole('heading', { name: 'What changed' }).waitFor();
+    assert.equal(await body.locator('strong').first().textContent(), 'Cards');
+    assert.equal(await body.locator('table').count(), 1);
+    await body.locator('pre code span[style]').first().waitFor();
+    await shot('overview-dark');
+    // Checks: each with its icon (green passed, red failed, plain running and skipped), its time and a log link.
+    await dialog.getByRole('tab', { name: /^Checks/ }).click();
+    const check = (n) => dialog.locator(`[data-check="${n}"]`);
+    await check('Build').getByText('1m 35s').waitFor();
+    await check('Tests (linux)').getByText('5m 12s').waitFor();
+    assert.equal(await colour(check('Build').locator('svg').first()), await colour(header.getByText('+42', { exact: true })), 'passed: green');
+    assert.equal(await colour(check('Tests (linux)').locator('svg').first()), await colour(header.getByText('−7', { exact: true })), 'failed: red');
+    assert.equal(await colour(check('Lint').locator('svg').first()), await colour(check('Deploy').locator('svg').first()), 'running and skipped: plain');
+    assert.notEqual(await colour(check('Lint').locator('svg').first()), await colour(check('Build').locator('svg').first()));
+    assert.equal(await check('Lint').getByRole('button', { name: /Log/ }).count(), 0, 'no link, no Log');
+    await check('Tests (linux)').getByRole('button', { name: /Log/ }).click();
+    assert.deepEqual(await page.evaluate(() => window.opened), ['https://github.com/example/shop/actions/runs/2']);
+    await shot('checks-dark');
+    // Comments: the review's JSON as findings, fixed from the later "1 fixed"; raw behind Show raw; others as Markdown.
+    await dialog.getByRole('tab', { name: /^Comments/ }).click();
+    const findings = dialog.getByRole('list', { name: 'Review findings' });
+    await findings.waitFor();
+    assert.deepEqual((await findings.getByRole('listitem').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ').trim()),
+      ['1 src/cart.js:3 Rounds each price before the sum. fixed', '2 src/price.js:1 Name the 100. open']);
+    assert.equal(await dialog.getByText('"simplest_fix"').count(), 0, 'the raw JSON is hidden');
+    await dialog.getByRole('button', { name: 'Show raw' }).click();
+    await dialog.getByText(/"simplest_fix"/).waitFor();
+    await dialog.getByRole('button', { name: 'Hide raw' }).click();
+    assert.equal(await dialog.locator('strong', { hasText: 'good' }).count(), 1, 'a plain comment is Markdown');
+    await shot('comments-dark');
+    // A finding's file:line opens the Diff tab at that line.
+    await findings.getByRole('button', { name: 'src/cart.js:3' }).click();
+    assert.equal(await dialog.getByRole('tab', { name: 'Diff' }).getAttribute('aria-selected'), 'true');
+    const cart = dialog.getByRole('region', { name: 'src/cart.js' });
+    const target = cart.locator('[data-line="3"]');
+    await target.waitFor();
+    assert.equal(await target.getAttribute('data-target'), '');
+    assert.match(await target.innerText(), /return cents \/ 100/);
+    // Diff: green added, red removed, each file coloured in its own language.
+    const added = cart.locator('[data-kind="add"]').first(), removed = cart.locator('[data-kind="del"]').first();
+    assert.equal(await cart.locator('[data-kind="add"]').count(), 2);
+    assert.equal(await cart.locator('[data-kind="del"]').count(), 1);
+    const bg = (loc) => loc.evaluate((el) => getComputedStyle(el).backgroundColor);
+    assert.notEqual(await bg(added), await bg(removed));
+    assert.notEqual(await bg(added), 'rgba(0, 0, 0, 0)');
+    await cart.locator('[data-kind="add"] span[style]').first().waitFor();
+    await dialog.getByRole('region', { name: 'src/price.js' }).getByText('+2').waitFor();
+    await shot('diff-dark');
+    // Commits.
+    await dialog.getByRole('tab', { name: /^Commits/ }).click();
+    await dialog.getByText('bbbbbbb').waitFor();
+    await dialog.getByText('Name the 100').waitFor();
+    // Light theme.
+    await page.evaluate(() => document.documentElement.classList.remove('dark'));
+    await shot('commits-light');
+    await dialog.getByRole('tab', { name: 'Overview' }).click();
+    await body.getByRole('heading', { name: 'What changed' }).waitFor();
+    await shot('overview-light');
+    await dialog.getByRole('tab', { name: 'Diff' }).click();
+    await shot('diff-light');
+    await dialog.getByRole('tab', { name: /^Checks/ }).click();
+    await shot('checks-light');
     await page.close();
   }
 });
