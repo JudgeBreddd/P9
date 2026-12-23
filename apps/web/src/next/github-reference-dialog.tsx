@@ -1,6 +1,7 @@
 import * as React from "react"
 import { GIT_WHY, METHOD } from "../git-state.mjs"
 import { liveCall } from "../live-call.mjs"
+import { phoneChat } from "./phone-chat.mjs"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 
@@ -26,7 +27,7 @@ export type GithubAnswer = { status?: number; body?: Partial<ReferenceResult> & 
   error?: string; diff?: string; truncated?: boolean; merged?: boolean
 } }
 
-const messages: Record<string, string> = {
+export const messages: Record<string, string> = {
   "github-reference-unavailable": "GitHub could not find this reference or the current login cannot read it.",
   "gh-missing": "Install the GitHub CLI (gh) on the machine running P9, then run gh auth login there.",
   "gh-signed-out": "Sign in to GitHub on the machine running P9: run gh auth login in a terminal there.",
@@ -190,11 +191,13 @@ function GithubReferenceDialog({ number, read, merge, close, back, openLink }: {
   )
 }
 
-// The view's calls go from here, not from the store, so /next parses none of them at start (sprint-page.tsx's way).
-const call = (action: string, body: object): Promise<GithubAnswer> =>
-  liveCall((a: string, b: object) => (window as any).p9.chat(a, b), action, body).then((x: { r: GithubAnswer }) => x.r, () => ({}))
+// The view's calls go from here, not from the store, so /next parses none of them at start (sprint-page.tsx's way): the
+// desktop's bridge, or on a phone this origin's HTTP (the daemon opens these GitHub routes to phones).
+let phone: ReturnType<typeof phoneChat> | undefined
+export const call = (action: string, body: object): Promise<GithubAnswer> =>
+  liveCall((a: string, b: object) => ((window as any).p9?.chat ?? (phone ??= phoneChat()))(a, b), action, body).then((x: { r: GithubAnswer }) => x.r, () => ({}))
 
-// Mounted by NextApp only while a desktop chat of a linked project is showing (keyed by chat and repository, so either
+// Mounted by NextApp only while a chat of a linked project is showing (keyed by chat and repository, so either
 // changing closes the view). A #N reference button in the chat, or the Git card's View PR (the "p9-github" event),
 // opens that number here, and the card's Pull requests (the event with 0) the list; kept out of NextApp so none of it is parsed before /next is usable.
 export default function GithubReferences({ chat, store, openLink }: { chat: string; store: unknown; openLink: (url: string) => void }) {

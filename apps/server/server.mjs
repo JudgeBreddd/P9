@@ -898,13 +898,14 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/asks/:id/answer', async (c) => asked(c, await mcp.ownerAsks?.answer(c.req.param('id'), await json(c).catch(() => null))));
   api.post('/asks/:id/withdraw', (c) => asked(c, mcp.ownerAsks?.withdraw(c.req.param('id'), 'user')));
   // Git actions (SECURITY.md § Git actions): the chat folder's status and the card's commit; desktop-only (no MCP
-  // tool or phone reaches it).
+  // tool or phone reaches it). The linked repo's PRs, issues and a PR's Merge are GitHub's, not the folder's: the phone
+  // reads and merges them too.
   api.get('/chat/:id/git', async (c) => desktop(c, async () => reply(c, await git.status(c.req.param('id')))));
-  api.post('/chat/:id/github/:number/merge', async (c) => desktop(c, async () => reply(c,
-    await git.mergeReference(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null)))));
-  api.get('/chat/:id/github', async (c) => desktop(c, async () => reply(c, await git.pulls(c.req.param('id')))));
-  api.get('/chat/:id/github/:number', async (c) => desktop(c, async () => reply(c,
-    await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1'))));
+  api.post('/chat/:id/github/:number/merge', async (c) => reply(c,
+    await git.mergeReference(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
+  api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'))));
+  api.get('/chat/:id/github/:number', async (c) => reply(c,
+    await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1')));
   api.get('/chat/:id/git/pr', async (c) => desktop(c, async () => reply(c, await git.pr(c.req.param('id')))));
   api.post('/chat/:id/git', async (c) => desktop(c, async () => reply(c, await git.act(c.req.param('id'), await json(c).catch(() => null)))));
   // Output (the card): a P9 terminal attached to the running run's own session (SECURITY.md § Macros). exec: the terminal

@@ -150,6 +150,7 @@ const RemoteFolders = lazy(() => import("./remote-folders"))
 const ServerMenu = lazy(() => import("./server-menu"))
 const NewProject = lazy(() => import("./new-project"))
 const GithubReferences = lazy(() => import("./github-reference-dialog"))
+const HashPicker = lazy(() => import("./hash-picker"))
 const GitActions = lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
@@ -1319,8 +1320,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     const t = window.setTimeout(() => void writeKept(drafts), 400)
     return () => clearTimeout(t)
   }, [drafts, keepDrafts])
-  // The linked project's repository, desktop only: #N references and View PR open GitHubReferences.
-  const githubRepo = isPhone ? undefined : (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === activeChat?.projectId)?.github?.repo
+  // The linked project's repository: #N references, View PR and the phone's PRs open GitHubReferences.
+  const githubRepo = (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === activeChat?.projectId)?.github?.repo
   const activeIdRef = React.useRef(activeId)
   activeIdRef.current = activeId
   // Why a file was not attached (the old screen's words), under the box until the next send or another chat. A send clears
@@ -2277,6 +2278,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const slashFor = /^\/(\S*)$/.exec(draft)?.[1]
   const slashAll = slashFor === undefined ? [] : activeChat?.commands ?? []
   const slashList = [...slashAll.filter((c) => c.name.startsWith(slashFor!)), ...slashAll.filter((c) => !c.name.startsWith(slashFor!) && c.name.includes(slashFor!))].slice(0, 60)
+  // ponytail: the # list reads the draft's end, not the caret; a #word typed mid-text gets no list.
+  const hashFor = githubRepo ? /(?:^|\s)#(\w*)$/.exec(draft)?.[1] : undefined
+  const hashKey = React.useRef<((e: React.KeyboardEvent) => void) | null>(null)
   const onSlashKey = (e: React.KeyboardEvent) => {
     const first = slashList[0]
     if (!first || e.shiftKey || e.nativeEvent.isComposing || (e.target as HTMLElement).getAttribute("aria-label") !== "Message composer") return
@@ -2319,7 +2323,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const escKey = (e: React.KeyboardEvent) => {
     if (e.key !== "Escape" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || !activeChat || e.target !== composerBox()) return
     if (!(isLive ? activeChat.canStop && !activeChat.stopping : activeChat.state === "running")) return
-    const does = escapeDoes(e.nativeEvent, { popup: slashList.length > 0, acted: acted.current, now: Date.now() })
+    const does = escapeDoes(e.nativeEvent, { popup: slashList.length > 0 || !!hashKey.current, acted: acted.current, now: Date.now() })
     if (does === "pass") return
     e.preventDefault(); e.stopPropagation()
     if (does === "stop") { setAttachSay((s) => (s === ESC_AGAIN || s === STOP_AGAIN ? null : s)); store.toggleThreadState(activeChat.id, "escape-key"); return }
@@ -2334,7 +2338,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     setAttachSay((s) => (s === STOP_AGAIN || s === ESC_AGAIN ? null : s)); stop()
   }
   const onBoxKeyCapture = (e: React.KeyboardEvent) => {
-    onSlashKey(e)
+    if (e.target === composerBox()) hashKey.current?.(e)
+    if (!e.isPropagationStopped()) onSlashKey(e)
     for (const f of [midTurnKey, escKey, recallKey]) if (!e.isPropagationStopped()) f(e)
     // A touch screen's return adds a new line; its Send button sends. Stopped here, the box's own Enter-sends never sees it
     // and the key does what a text box does. Before this it sent unless the keyboard was mid-word (a suggestion showing:
@@ -3121,6 +3126,11 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   Notes
                 </Button>
               )}
+              {isPhone && githubRepo && (
+                <Button type="button" variant="ghost" size="xs" title="The linked repository's open pull requests" onClick={() => window.dispatchEvent(new CustomEvent("p9-github", { detail: 0 }))} className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground">
+                  PRs
+                </Button>
+              )}
               {activeChat && (
                 <Button type="button" variant="ghost" size="xs" data-slot="steps-button" aria-pressed={hideSteps} title="Shows or hides the agent's tool calls and thinking in this chat"
                   onClick={() => setHideSteps((h) => { try { localStorage.setItem("p9-hide-steps", h ? "0" : "1") } catch { /* private window */ } return !h })}
@@ -3702,6 +3712,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 )
               })()}
 
+              {hashFor !== undefined && activeId && <React.Suspense fallback={null}>
+                <HashPicker key={activeId} chat={activeId} draft={draft} word={hashFor} setDraft={setDraft} keys={hashKey} />
+              </React.Suspense>}
               {slashList.length > 0 && (
                 <div className="relative">
                   <div data-slot="slash-list" role="group" aria-label="Commands" className="absolute inset-x-0 bottom-0 z-10 flex max-h-[260px] flex-col overflow-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md">
