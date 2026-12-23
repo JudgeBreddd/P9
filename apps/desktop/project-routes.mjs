@@ -85,6 +85,10 @@ export const projectRoutes = (uuid) => {
     githubReference: ({ id, number, diff, merge, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (diff === undefined || diff === true)
       && (merge === undefined || !diff && body(merge)) && !Object.keys(rest).length
       && [merge ? 'POST' : 'GET', `/chat/${id}/github/${number}${merge ? '/merge' : diff ? '?diff=1' : ''}`, merge],
+    // artifact and picture (its place in the artifact's text): that one picture instead of the list.
+    githubArtifacts: ({ id, number, artifact, picture, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && !Object.keys(rest).length
+      && (artifact === undefined ? picture === undefined : Number.isSafeInteger(artifact) && artifact > 0 && Number.isSafeInteger(picture) && picture >= 0)
+      && ['GET', `/chat/${id}/github/${number}/artifacts${artifact === undefined ? '' : `/${artifact}/${picture}`}`],
     githubPulls: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/github`],
     gitPr: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/git/pr`],
     gitAct: ({ id, act, ...rest }) => uuid(id) && body(act) && !Object.keys(rest).length && ['POST', `/chat/${id}/git`, act],

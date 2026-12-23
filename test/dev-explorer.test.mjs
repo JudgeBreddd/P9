@@ -49,6 +49,7 @@ test('dev explorer: new folder, rename and delete work in the workspace, refused
   assert.deepEqual(await call(instance, 'PATCH', { path: 'made/renamed.txt', to: '.env.local' }), lockedBy('.env.local'), 'to a locked name');
   assert.deepEqual(await call(instance, 'PATCH', { path: '.env', to: 'plain.txt' }), lockedBy('.env'), 'from a locked name');
   assert.equal((await call(instance, 'PATCH', { path: 'made/renamed.txt', to: 'away/in.txt' })).status, 400, 'into a real folder outside');
+  for (const [from, to] of [['made/gone.txt', 'gone.txt'], ['made/renamed.txt', 'nowhere/renamed.txt']]) assert.deepEqual(await call(instance, 'PATCH', { path: from, to }), { status: 404, body: { error: 'not-found' } }, 'the file or the chosen folder has gone');
   assert.equal((await call(instance, 'PATCH', { path: 'away/b.txt', to: 'b.txt' })).status, 400, 'out of a real folder outside');
   assert.deepEqual(await readdir(outside), ['b.txt']);
   assert.equal(await readFile(path.join(ws, 'made', 'renamed.txt'), 'utf8'), 'original');

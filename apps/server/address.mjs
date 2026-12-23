@@ -3,14 +3,13 @@
 // (--remote-port, --remote-origin) are an address set up by hand: they win, and nothing here changes it.
 import net from 'node:net';
 import { tailnetRpId } from '../../packages/protocol/machine.mjs';
-import { tailscale } from './tailnet.mjs';
+import { tailscale, DOWNLOAD } from './tailnet.mjs';
 
 export const PHONE_PORT = 8743;
 // 443 first, then ports people rarely use. Never one that `tailscale funnel` has opened: that is the public internet.
 const HTTPS_PORTS = [443, 8443, 9443, 10443];
 const PREF = 'phone-address';
 const CERTIFICATES = 'https://login.tailscale.com/admin/dns';
-const DOWNLOAD = 'https://tailscale.com/download';
 const OPERATOR = 'sudo tailscale set --operator=$USER';
 
 // The phone listener's port and address, from the flags or from here: one rule. The port is loopback only; the origin pins
