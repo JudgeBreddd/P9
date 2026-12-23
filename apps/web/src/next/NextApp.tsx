@@ -1328,7 +1328,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   activeIdRef.current = activeId
   // A sidebar row's PR number or Ask jump: its chat opens, then the PR view (GithubReferences takes it on mount, as that
   // chat's repository reads it) or the chat scrolls to its oldest open Ask, else its newest open approval or question.
-  // A target not on screen within 5 s is dropped.
+  // A target not on screen within 5 s is dropped, checked first, so a chat left before then and opened again later does
+  // not jump. A front chat's open Asks list its workers' first: the target is one of its own.
   const [rowGo, setRowGo] = React.useState<{ id: string; pr?: number; at: number } | null>(null)
   const githubOf = (t: ChatThread) => (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === t.projectId)?.github
   const goRow = (t: ChatThread, pr?: number) => {
@@ -1336,12 +1337,15 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     handleSelectThread(t.id); setRowGo({ id: t.id, pr, at: Date.now() })
   }
   React.useEffect(() => {
-    if (!rowGo || rowGo.pr || rowGo.id !== activeId) return
-    const ask = openAsks[0]?.id, m = activeChat?.messages.findLast((x: ChatMessage) => x.ask && !x.ask.chosen && !x.ask.sending)
+    if (!rowGo) return
+    if (Date.now() - rowGo.at > 5000) return void setRowGo(null)
+    if (rowGo.pr || rowGo.id !== activeId) return
+    const ask = openAsks.find((a) => !a.from)?.id, m = activeChat?.messages.findLast((x: ChatMessage) => x.ask && !x.ask.chosen && !x.ask.sending)
     const el = ask ? document.querySelector(`[data-ask-block="${CSS.escape(ask)}"]`) : m && document.querySelector(`[data-msg="${CSS.escape(m.id)}"]`)
     if (el) requestAnimationFrame(() => el.scrollIntoView({ block: "center" }))
-    if (el || Date.now() - rowGo.at > 5000) setRowGo(null)
+    if (el) setRowGo(null)
   })
+  const rowPr = rowGo?.id === activeId && Date.now() - rowGo.at <= 5000 ? rowGo.pr : undefined
   // Why a file was not attached (the old screen's words), under the box until the next send or another chat. A send clears
   // it, so one shown is newer than the chat's sendError and is said first.
   const [attachSay, setAttachSay] = React.useState<string | null>(null)
@@ -4003,7 +4007,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         })()}
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setPage(null); setProjectPage(null) }} />
         {githubRepo && activeId && <React.Suspense fallback={null}>
-          <GithubReferences key={activeId + githubRepo} first={rowGo?.id === activeId ? rowGo.pr : undefined} took={() => setRowGo(null)} chat={activeId} project={activeChat?.projectId} store={store} openLink={openLink} Markdown={Markdown} />
+          <GithubReferences key={activeId + githubRepo} first={rowPr} took={() => setRowGo(null)} chat={activeId} project={activeChat?.projectId} store={store} openLink={openLink} Markdown={Markdown} />
         </React.Suspense>}
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}

@@ -209,23 +209,26 @@ test('/next rows: Go to the Ask scrolls to it, the PR number opens the PR view, 
     // Enough after the Ask that the chat, opened at its end, has the Ask out of sight.
     ...Array.from({ length: 30 }, (_, i) => ({ cursor: 3 + i, conversation: A, type: 'update', at: now - 8e5 + i, data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Step ${i + 1} of the schema work is done and checked.\n\n` }, messageId: `m${i}` } })),
   ];
-  const C = '33333333-3333-4333-8333-333333333333';
+  const C = '33333333-3333-4333-8333-333333333333', W = '44444444-4444-4444-8444-444444444444';
+  // A is a front chat whose worker W also waits on an Ask: the front chat's open Asks list W's first, and the jump is to A's own.
+  const qw = { id: '55555555-5555-4555-8555-555555555555', chat: W, folder: '/w', question: 'Which table first?', options: ['Users', 'Orders'], at: new Date(now - 6e5).toISOString(), state: 'open' };
   const LIST = [
-    { id: A, provider: 'claude', title: 'Deploy check', folder: '/w', project: 'p1', created: now - 9e5, used: now - 60000, state: 'idle' },
+    { id: A, provider: 'claude', title: 'Deploy check', folder: '/w', project: 'p1', created: now - 9e5, used: now - 60000, state: 'idle', front: true },
+    { id: W, provider: 'claude', title: 'Schema worker', folder: '/w', project: 'p1', created: now - 9e5, used: now - 9e6 - 2, state: 'idle', parent: A },
     { id: B, provider: 'codex', title: 'Release notes', folder: '/b', project: 'p1', created: now - 9e6, used: now - 9e6, state: 'idle' },
     { id: C, provider: 'claude', title: 'Build run', folder: '/w', project: 'p1', created: now - 9e6, used: now - 9e6 - 1, state: 'turn', turnAt: now - 60000 },
   ];
   const open = async (viewport) => {
     const page = await browser.newPage({ viewport, ...(viewport.width < 500 && { hasTouch: true, isMobile: true }) });
     const errors = []; page.on('pageerror', e => errors.push(e.message));
-    await page.addInitScript(({ LIST, HISTORY, q, B }) => {
+    await page.addInitScript(({ LIST, HISTORY, q, qw, B }) => {
       window.__calls = [];
       const ST = { root: '/b', branch: 'feat/x', isDefault: false, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/feat/x', upRemote: 'origin', upBranch: 'feat/x', ahead: 0, behind: 0, stamp: 's1', files: [] };
       window.p9 = { chat: async (action, body) => {
         window.__calls.push([action, body]);
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9', folder: '/w', github: { repo: 'o/r' } }] } };
-        if (action === 'asks') return { status: 200, body: { on: true, asks: [q] } };
+        if (action === 'asks') return { status: 200, body: { on: true, asks: [q, qw] } };
         if (action === 'gitStatus') return body.id === B ? { status: 200, body: ST } : { status: 200, body: { error: 'not-a-repo' } };
         if (action === 'gitPr') return { status: 200, body: { root: '/b', remote: 'origin', branch: 'feat/x', local: 'feat/x', head: 'abc1234', gh: 'ok', pr: { number: 7, url: 'https://github.com/o/r/pull/7', title: 'Add the thing', isDraft: false, checksWord: '2 passed', detail: { state: 'OPEN', checks: 'SUCCESS' } } } };
         if (action === 'githubReference') return { status: 200, body: { repo: 'o/r', number: 7, title: 'Add the thing', kind: 'pull', state: 'OPEN', canMerge: false, head: 'a'.repeat(40), url: 'https://github.com/o/r/pull/7', comments: [], checks: [] } };
@@ -234,7 +237,7 @@ test('/next rows: Go to the Ask scrolls to it, the PR number opens the PR view, 
         if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 40 } };
         return new Promise(() => {});
       } };
-    }, { LIST, HISTORY, q, B });
+    }, { LIST, HISTORY, q, qw, B });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     const row = name => page.locator('[data-slot="sidebar-thread"]', { has: page.locator('[data-slot="thread-title"]', { hasText: new RegExp(`^${name}$`) }) });
     const shot = async name => { await page.waitForTimeout(300); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
