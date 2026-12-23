@@ -30,15 +30,15 @@ test.after(async () => { await browser?.close(); server?.close(); });
 // Three chats: A (newest, opened first), B (the newest other), D (oldest). Each has one reply of its own.
 // swap: an empty fourth chat E, and a second agent with its own model, so E can change agent (replaced by a new chat).
 const E = '55555555-5555-4555-8555-555555555555', N = '66666666-6666-4666-8666-666666666666';
-// running: A is mid-turn (a tool call running); width: the window's.
-async function open(t, swap = false, { running = false, width = 1600 } = {}) {
+// running: A is mid-turn (a tool call running); width: the window's; paths: B's reply names a file, which opens.
+async function open(t, swap = false, { running = false, width = 1600, paths = false } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 900 } });
   t.after(() => page.close());
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const now = Date.now();
   const ev = (cursor, conversation, type, data) => ({ cursor, conversation, type, at: now - (10 - cursor) * 60000, data });
   const reply = (cursor, id, text) => ev(cursor, id, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, messageId: 'm' + cursor });
-  const HISTORY = [ev(1, A, 'user', { text: 'Check the deploy' }), reply(2, A, 'Alpha reply.'), ev(3, B, 'user', { text: 'Write the notes' }), reply(4, B, 'Bravo reply.'),
+  const HISTORY = [ev(1, A, 'user', { text: 'Check the deploy' }), reply(2, A, 'Alpha reply.'), ev(3, B, 'user', { text: 'Write the notes' }), reply(4, B, 'Bravo reply.' + (paths ? '\n\nSee `small.py`.' : '')),
     ev(5, D, 'user', { text: 'Read the docs' }), reply(6, D, 'Delta reply.')];
   if (running) HISTORY.push(ev(7, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 't', title: 'Run the build', kind: 'execute', status: 'in_progress' }));
   const LIST = [
@@ -60,9 +60,10 @@ async function open(t, swap = false, { running = false, width = 1600 } = {}) {
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 6 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 6 } };
+      if (action === 'chatPaths') return { status: 200, body: { found: body.paths.map(p => ({ text: p, real: '/w/' + p, type: 'text', rel: p })) } };
       if (action === 'prompt') return window.__prompt ?? { status: 202, body: {} };
       return new Promise(() => {});
-    } };
+    }, mission: async (action) => action === 'read' ? { status: 200, body: { content: 'one\ntwo\n', hash: 'h' } } : new Promise(() => {}) };
   }, { LIST, HISTORY, lists, swap, N });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Alpha reply.', { exact: true }).waitFor({ timeout: 15000 });
@@ -211,6 +212,23 @@ test('/next split view: a message sent from the right pane goes to the right pan
   assert.deepEqual(sent, [[B, 'Sent from the right']]);
   assert.equal(await box.inputValue(), '', 'the right pane\'s box cleared');
   assert.equal(await page.locator('main[data-slot="chat-main"]').first().locator('textarea[aria-label="Message composer"]').inputValue(), '', 'the left box never had it');
+  assert.deepEqual(errors, []);
+});
+
+test('/next split view: lines asked about in a file opened from the right pane\'s chat go in the right pane\'s box', { timeout: 60000 }, async (t) => {
+  const { page, errors, left, right, menu, shows } = await open(t, false, { paths: true });
+  await (await menu('Release notes')).getByRole('menuitem', { name: 'Split view' }).click();
+  await shows(right, 'Bravo reply.');
+  await right.locator('[data-path-link]').click();
+  const text = page.locator('[data-slot="file-text"]');
+  await text.waitFor();
+  await text.press('ControlOrMeta+Home'); await text.press('Shift+End');
+  await page.getByRole('button', { name: 'Ask the agent' }).click();
+  await text.waitFor({ state: 'detached' });
+  const boxOf = pane => pane.locator('textarea[aria-label="Message composer"]');
+  assert.equal(await boxOf(right).inputValue(), '`small.py` line 1:\n```python\none\n```\n');
+  assert.equal(await boxOf(left).inputValue(), '', 'the left box never had it');
+  await page.waitForFunction(() => document.activeElement?.matches('[data-slot="split-pane"] textarea[aria-label="Message composer"]'), null, { timeout: 5000 });
   assert.deepEqual(errors, []);
 });
 
