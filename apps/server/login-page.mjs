@@ -62,7 +62,13 @@ document.getElementById('login').onclick = async () => {
     return status(legacy ? 'Cancelled. Tap Log in again to use the newer passkey.'
       : 'Cancelled. If this phone was set up before the update, tap Log in again to use its older passkey.');
   }
-  done(await post('/auth/login/verify', encode(run.credential)));
+  const result = await post('/auth/login/verify', encode(run.credential));
+  // The older passkey was refused (this phone was enrolled again since): the next tap goes back to the newer one.
+  if (legacy && result.status >= 300) {
+    localStorage.setItem('p9-passkey-legacy', '0');
+    return status('Refused (' + (result.body.error ?? result.status) + '). Tap Log in again to use the newer passkey.');
+  }
+  done(result);
 };
 document.getElementById('enroll').onclick = async () => {
   // One request at a time: a second tap used to ask the desktop for a second approval (S1).
@@ -83,7 +89,10 @@ async function enroll() {
       const credential = await navigator.credentials.create({ publicKey: { ...options, challenge: bytes(options.challenge),
         user: { ...options.user, id: bytes(options.user.id) }, excludeCredentials: [] } }).catch(() => null);
       if (!credential) return status('Cancelled. Ask the desktop again.');
-      return done(await post('/auth/enroll/' + asked.body.enrollment + '/verify', encode(credential)));
+      const result = await post('/auth/enroll/' + asked.body.enrollment + '/verify', encode(credential));
+      // A passkey made now is under the current name, so a login asks for it first again.
+      if (result.status < 300) localStorage.removeItem('p9-passkey-legacy');
+      return done(result);
     }
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
