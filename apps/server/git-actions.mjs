@@ -896,6 +896,8 @@ export function createGit({ link, writer = null }) {
           const list = newestFirst ? got[0].slice(0, 30).reverse() : got.flat().slice(-30);
           return list.map(c => ({
             id: c.id, body: String(c.body ?? '').slice(0, 12_000), author: String(c.user?.login ?? '').slice(0, 100), at: when(c.created_at),
+            // GitHub's word for the author's tie to the repository (OWNER, MEMBER, CONTRIBUTOR, NONE...): Fix findings reads it.
+            association: /^[A-Z_]{1,40}$/.test(c.author_association) ? c.author_association : null,
             ...(typeof c.path === 'string' && { path: c.path.slice(0, 4096) }),
           }));
         } catch { return null; }
