@@ -1,10 +1,11 @@
 // A project's icon and colour: picked on its page beside its name, saved at once, and drawn where the project is
-// listed. The test checks the page and the project switcher; the Move to project menus and archived list draw the same component.
+// listed. The test checks the page, the project switcher, a chat row and the top-left title; the Move to project menus and
+// archived list draw the same component.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HISTORY, LIST, openDist } from './next-live-shared.mjs';
 
-test('/next: a project\'s page picks its icon and colour, saves each at once, and the switcher draws them', { timeout: 60000 }, async (t) => {
+test('/next: a project\'s page picks its icon and colour, saves each at once, and the switcher, chat rows and title draw them', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', (e) => errors.push(e.message));
@@ -51,5 +52,22 @@ test('/next: a project\'s page picks its icon and colour, saves each at once, an
   assert.match(await item.locator('svg[data-icon="rocket"]').getAttribute('class'), /text-violet-500/);
   await item.click();
   assert.match(await trigger.locator('svg[data-icon="rocket"]').getAttribute('class'), /text-violet-500/);
+
+  // The project's chat row and the top-left title draw it before the project name, at the name's own size.
+  const row = page.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).locator('[data-slot="thread-project"]');
+  const title = page.getByTitle("Open this project's page");
+  for (const [place, at] of [['row', row], ['title', title]]) {
+    const icon = at.locator('svg[data-icon="rocket"]');
+    await icon.waitFor();
+    assert.match(await icon.getAttribute('class'), /text-violet-500/, place);
+    const [size, font] = await icon.evaluate((el) => [el.getBoundingClientRect().height, parseFloat(getComputedStyle(el.parentElement).fontSize)]);
+    assert.ok(Math.abs(size - font) <= 1, `${place}: icon ${size}px, text ${font}px`);
+    assert.equal(await at.evaluate((el) => el.textContent.trim()), 'Garden', `${place}: the name follows the icon`);
+  }
+  for (const dark of [false, true]) {
+    await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+    await page.waitForTimeout(500); // the theme's colour fade
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT project-icon-row-title-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ clip: { x: 0, y: 0, width: 900, height: 900 } })).toString('base64'));
+  }
   assert.deepEqual(errors, []);
 });
