@@ -286,6 +286,23 @@ test('/next Settings > Your machines: 6-digit link code, desktop approval, and D
       if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT o524-linked-devices-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
     }
 
+    // A third machine asks Home Server to link: the row shows where it asks from, not just the name it chose.
+    const c = await startPeer(t, 'ui-c');
+    await c.desk('/machine', 'POST', { name: 'Garage Box', kind: 'server' });
+    const asked = await c.desk('/machines/links/request', 'POST', { origin: a.origin });
+    assert.equal(asked.status, 201);
+    const inbound = page.locator('[data-slot="machine-link-requests"]');
+    await inbound.getByText(c.origin).waitFor({ timeout: 15000 });
+    assert.ok((await inbound.textContent()).includes('Code ' + asked.body.code));
+    for (const dark of [false, true]) {
+      await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+      await page.waitForTimeout(300);
+      if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT o524-link-request-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
+    }
+    await page.getByRole('button', { name: 'Refuse machine Garage Box' }).click();
+    await inbound.waitFor({ state: 'detached', timeout: 10000 });
+    assert.equal((await a.desk('/machines/links')).body.requests.length, 0);
+
     assert.deepEqual(errors, []);
   } finally {
     bridgeA.close();

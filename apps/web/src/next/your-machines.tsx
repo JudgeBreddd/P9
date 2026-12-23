@@ -189,7 +189,7 @@ export function YourMachines() {
         <div data-slot="machine-link-requests" className="flex flex-col py-2">
           <p className="pb-1 text-xs font-medium">Waiting to link</p>
           {requests.map((req) => (
-            <Row key={req.id} title={req.name} note={req.state === "approved" ? `Approved · waiting for ${req.name} to finish, until ${at(req.expires)}` : `Code ${req.code} · asks until ${at(req.expires)}. Approve only if ${req.name} shows this code.`}>
+            <Row key={req.id} title={req.name} note={(req.origin ? req.origin + " · " : "") + (req.state === "approved" ? `Approved · waiting for ${req.name} to finish, until ${at(req.expires)}` : `Code ${req.code} · asks until ${at(req.expires)}. Approve only if ${req.name} shows this code.`)}>
               {req.state === "pending" && <Button size="sm" aria-label={"Approve machine " + req.name} onClick={() => void answerRequest(req, true)}>Approve</Button>}
               <Button variant="outline" size="sm" aria-label={"Refuse machine " + req.name} onClick={() => void answerRequest(req, false)}>Refuse</Button>
             </Row>
