@@ -113,7 +113,7 @@ test('links: after 6 with no word from the user the next is held; Continue sends
   assert.match((await a.tool('send_chat', { chat: B, text: 'the seventh' })).sent, /^not yet/);
   let [ask] = await asks(instance);
   assert.equal(ask.question, 'These chats have gone back and forth 6 times. Let them continue?');
-  assert.match(ask.why, /"Alpha" and "Beta"\. Next: the seventh/);
+  assert.match(ask.why, /"Alpha" and "Beta"\. Continue also wakes a stopped one\. Next: the seventh/);
   assert.equal((await b.tool('send_chat', { chat: A, text: 'other way' })).error, 'waiting-for-user');
   assert.equal((await b.tool('ask_chat', { chat: A, text: 'mode' })).error, 'waiting-for-user');
   assert.equal((await asks(instance)).length, 1, 'asked twice');
@@ -301,4 +301,258 @@ test('links: a refused message links nothing; a correction of a waiting message 
   const texts = (await users(instance, B)).filter((e) => e.cursor > at).map((e) => e.data.text);
   assert.ok(texts.findIndex((x) => x.includes('mine first')) < texts.findIndex((x) => x.includes('wait 0')), JSON.stringify(texts));
   assert.ok(!texts.some((x) => x.includes('wait 5')), 'the old wording went too');
+});
+
+// Stopped chats: an agent's message or question starts one only with the user's yes.
+const stop = async (instance, id) => { for (let i = 0; i < 100; i++) { await call(instance, `/chat/${id}/stop`, 'POST', {}); if ((await rows(instance)).find((c) => c.id === id).state === 'stopped') return; await pause(100); } throw new Error('never stopped'); };
+const stateOf = async (instance, id) => (await rows(instance)).find((c) => c.id === id).state;
+const press = async (instance, ask, text) => { const got = await call(instance, `/asks/${ask.id}/answer`, 'POST', { text, via: 'list' }); assert.equal(got.status, 200, JSON.stringify(got.body)); };
+const noted = (instance, id, words, after = 0) => until(instance, (e) => e.conversation === id && ['note', 'user'].includes(e.type) && e.data.from === 'p9' && e.data.text?.includes(words), after);
+// Two chats beside each other in one project, B stopped.
+async function beside(t) {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const project = (await call(instance, '/projects', 'POST', { name: 'One', work: { kind: 'new', parent: '', name: 'one' } })).body.project.id;
+  const a = await agent(t, instance, { project, title: 'Alpha' }), b = await agent(t, instance, { project, title: 'Beta' });
+  await settled(instance, a.conversation); await settled(instance, b.conversation);
+  await stop(instance, b.conversation);
+  return { instance, project, a, b, A: a.conversation, B: b.conversation };
+}
+
+test('stopped chats: a message to one asks the user once; Wake it sends it, Leave it stopped tells the sender and is not asked again', { timeout: 240000 }, async (t) => {
+  const { instance, a, A, B } = await beside(t);
+  let sent = await a.tool('send_chat', { chat: B, text: 'are you there' });
+  assert.match(sent.sent, /^not yet: that chat is stopped/, JSON.stringify(sent));
+  let [ask] = await asks(instance);
+  assert.equal(ask.question, '"Alpha" has a message for "Beta". Wake it?');
+  assert.deepEqual(ask.options, ['Wake it', 'Leave it stopped']);
+  assert.match(ask.why, /reads its whole chat again\. The message: are you there/);
+  assert.equal((await a.tool('send_chat', { chat: B, text: 'again' })).error, 'waiting-for-user');
+  assert.equal((await asks(instance)).length, 1, 'asked twice');
+  assert.equal((await a.tool('withdraw_ask', { askId: ask.id })).error, 'not-your-ask');
+  assert.equal(await stateOf(instance, B), 'stopped');
+  // A note starts nothing, so it is taken as before.
+  assert.match((await a.tool('send_chat', { chat: B, text: 'fyi', when: 'note' })).sent, /^as a note/);
+  assert.equal(await stateOf(instance, B), 'stopped');
+
+  await press(instance, ask, 'Wake it');
+  await until(instance, (e) => e.conversation === B && e.type === 'user' && e.data.text === 'are you there' && e.data.from === A);
+  await settled(instance, B);
+  assert.equal((await a.tool('send_chat', { chat: B, text: 'awake now' })).sent, 'started a turn');
+  await settled(instance, B);
+
+  await stop(instance, B);
+  await a.tool('send_chat', { chat: B, text: 'left' });
+  [ask] = await asks(instance);
+  await press(instance, ask, 'Leave it stopped');
+  await noted(instance, A, 'the user left that chat stopped');
+  sent = await a.tool('send_chat', { chat: B, text: 'left again' });
+  assert.equal(sent.error, 'chat-stopped', JSON.stringify(sent));
+  assert.deepEqual(await asks(instance), []);
+  assert.equal(await stateOf(instance, B), 'stopped');
+  // Once it has run again, it may be asked about again. The user's own words go to the sender.
+  await say(instance, B, 'back'); await settled(instance, B);
+  await stop(instance, B);
+  assert.match((await a.tool('send_chat', { chat: B, text: 'third' })).sent, /^not yet/);
+  [ask] = await asks(instance);
+  await press(instance, ask, 'Read its files instead');
+  const { hit } = await until(instance, (e) => e.conversation === A && e.type === 'user' && e.data.text?.includes('Read its files instead'));
+  assert.equal(hit.data.from, undefined, 'the user\'s words came as another\'s'); assert.match(hit.data.text, /\(not sent\)/);
+  await settled(instance, A);
+  assert.equal(await stateOf(instance, B), 'stopped');
+  assert.ok(!(await users(instance, B)).some((e) => ['left', 'left again', 'third', 'again'].includes(e.data.text)));
+});
+
+test('stopped chats: the question goes when the chat runs, is archived or is unlinked; it survives a restart', { timeout: 300000 }, async (t) => {
+  let { instance, a, A, B, link } = await two(t);
+  await link();
+  const spent = async () => { assert.equal((await a.tool('send_chat', { chat: B, text: 'spend it' })).sent, 'started a turn'); await settled(instance, B); await stop(instance, B); };
+  const held = async (text) => { const got = await a.tool('send_chat', { chat: B, text }); assert.match(got.sent ?? '', /^not yet/, JSON.stringify(got)); assert.equal((await asks(instance)).length, 1); };
+  await spent();
+  await held('waited');
+  await say(instance, B, 'the user is here');
+  await until(instance, (e) => e.conversation === B && e.type === 'user' && e.data.text === 'waited' && e.data.from === A);
+  assert.deepEqual(await asks(instance), []);
+  await settled(instance, B);
+
+  await stop(instance, B); await held('never one');
+  let at = await now(instance);
+  await call(instance, `/chat/${A}/unlink`, 'POST', { chat: B });
+  assert.deepEqual(await asks(instance), []);
+  await noted(instance, A, 'no longer linked', at); await settled(instance, A);
+
+  await link(); await spent(); await held('never two');
+  at = await now(instance);
+  await call(instance, `/chat/${B}/archive`, 'POST', { archived: true });
+  assert.deepEqual(await asks(instance), []);
+  await until(instance, (e) => e.conversation === A && JSON.stringify(e.data).includes('was not sent'), at);
+  await call(instance, `/chat/${B}/archive`, 'POST', { archived: false }); await settled(instance, A);
+
+  await link(); await spent(); await held('over a restart');
+  instance.child.kill('SIGTERM');
+  await once(instance.child, 'exit');
+  instance = await restart(t, instance, 'state-2');
+  const [ask] = await asks(instance);
+  await press(instance, ask, 'Wake it');
+  await until(instance, (e) => e.conversation === B && e.type === 'user' && e.data.text === 'over a restart' && e.data.from === A);
+  await settled(instance, B);
+  assert.ok(!(await users(instance, B)).some((e) => /never (one|two)/.test(e.data.text)));
+});
+
+test('stopped chats: the user\'s @ lets the next message each way wake one, once, and a plain word does not take that away', { timeout: 240000 }, async (t) => {
+  const { instance, a, b, A, B, link } = await two(t);
+  await link();
+  await say(instance, A, 'a plain word'); await settled(instance, A);
+  await stop(instance, B);
+  assert.equal((await a.tool('send_chat', { chat: B, text: 'first' })).sent, 'started a turn');
+  await settled(instance, B); await stop(instance, B);
+  assert.match((await a.tool('send_chat', { chat: B, text: 'second' })).sent, /^not yet/);
+  await press(instance, (await asks(instance))[0], 'Leave it stopped');
+  // Named again, it goes, though it was left stopped.
+  await link('ask it once more');
+  assert.equal((await a.tool('send_chat', { chat: B, text: 'third' })).sent, 'started a turn');
+  await settled(instance, B);
+  // The other way: a new agent for B, as stopping it ended its connection.
+  const at = await now(instance);
+  await say(instance, B, 'mcp');
+  const b2 = await connect(t, instance, B, at); await settled(instance, B);
+  await stop(instance, A);
+  assert.equal((await b2.tool('send_chat', { chat: A, text: 'back to you' })).sent, 'started a turn');
+  await settled(instance, A); await stop(instance, A);
+  assert.match((await b2.tool('send_chat', { chat: A, text: 'and again' })).sent, /^not yet/);
+});
+
+test('stopped chats: a newer message that got in drops the one that waited; one that waited is counted by the loop guard', { timeout: 240000 }, async (t) => {
+  const { instance, a, A, B, link } = await two(t);
+  await link();
+  assert.equal((await a.tool('send_chat', { chat: B, text: 'spend it' })).sent, 'started a turn');
+  await settled(instance, B); await stop(instance, B);
+  assert.match((await a.tool('send_chat', { chat: B, text: 'the old one' })).sent, /^not yet/);
+  // The user answers with @ and not with the question.
+  let at = await now(instance);
+  await link('go ahead');
+  assert.equal((await a.tool('send_chat', { chat: B, text: 'the new one' })).sent, 'started a turn');
+  assert.deepEqual(await asks(instance), []);
+  await noted(instance, A, 'your newer one went instead', at);
+  await settled(instance, B); await settled(instance, A);
+  assert.ok(!(await users(instance, B)).some((e) => e.data.text === 'the old one'), 'it came twice');
+
+  // Six with no word from the user, then one that waits on a stopped chat, which runs with no word from the user either.
+  at = await now(instance);
+  await say(instance, B, 'mcp');
+  const b2 = await connect(t, instance, B, at); await settled(instance, B); // its tools went with the stop
+  await say(instance, A, 'count from here'); await settled(instance, A);
+  for (let i = 1; i <= 5; i += 1) { assert.equal((await a.tool('send_chat', { chat: B, text: 'round ' + i })).sent, 'started a turn'); await settled(instance, B); }
+  const K = (await b2.tool('open_chat', { text: 'mcp', title: 'Kid' })).chat; assert.ok(K);
+  await settled(instance, K); await settled(instance, B);
+  assert.equal((await a.tool('send_chat', { chat: B, text: 'round 6' })).sent, 'started a turn'); await settled(instance, B);
+  at = await now(instance);
+  await stop(instance, B);
+  assert.match((await a.tool('send_chat', { chat: B, text: 'the seventh' })).sent, /^not yet: that chat is stopped/);
+  const mid = await now(instance);
+  await say(instance, K, 'mcp'); // stopped with its lead
+  const kid = await connect(t, instance, K, mid);
+  assert.ok((await kid.tool('send_chat', { chat: B, text: 'from its worker' })).sent);
+  await until(instance, (e) => e.type === 'ask' && JSON.stringify(e.data).includes('back and forth'), at);
+  const [ask] = await asks(instance);
+  assert.match(ask.question, /back and forth 6 times/);
+  assert.ok(!(await users(instance, B)).some((e) => e.data.text === 'the seventh'), 'it passed the loop guard');
+});
+
+test('stopped chats: a prompt an agent scheduled to one starts it with no question', { timeout: 240000 }, async (t) => {
+  const { instance, a, A, B } = await beside(t);
+  const made = await a.tool('schedule_prompt', { chat: B, text: 'on its time', at: new Date(Date.now() + 2000).toISOString() });
+  assert.ok(!made.error, JSON.stringify(made));
+  await until(instance, (e) => e.conversation === B && e.type === 'user' && e.data.text?.includes('on its time') && e.data.from === A);
+  assert.deepEqual(await asks(instance), []);
+});
+
+test('stopped chats: a question to one asks the user first; Wake it asks it and tells the asker when the answer is there', { timeout: 240000 }, async (t) => {
+  const { instance, a, A, B } = await beside(t);
+  assert.equal((await call(instance, `/chat/${B}/askable`, 'POST', { on: true })).status, 200);
+  const first = await a.tool('ask_chat', { chat: B, text: 'mode' });
+  assert.equal(first.error, 'waiting-for-user', JSON.stringify(first));
+  let [ask] = await asks(instance);
+  assert.equal(ask.question, '"Alpha" has a question for "Beta". Wake it?');
+  assert.equal((await a.tool('ask_chat', { chat: B, text: 'mode' })).error, 'waiting-for-user');
+  assert.equal((await asks(instance)).length, 1);
+  assert.equal(await stateOf(instance, B), 'stopped');
+  await press(instance, ask, 'Wake it');
+  await noted(instance, A, 'answered your question');
+  const got = await a.tool('ask_chat', {});
+  assert.equal(got.reply, 'mode:plan', JSON.stringify(got));
+  await settled(instance, A); await settled(instance, B);
+  await stop(instance, B);
+  await a.tool('ask_chat', { chat: B, text: 'mode' });
+  [ask] = await asks(instance);
+  await press(instance, ask, 'Leave it stopped');
+  assert.equal((await a.tool('ask_chat', { chat: B, text: 'mode' })).error, 'chat-stopped');
+  assert.equal(await stateOf(instance, B), 'stopped');
+});
+
+test('stopped chats: a lead wakes its own worker with no question; now stops that worker\'s turn and goes first, and is the lead\'s alone', { timeout: 240000 }, async (t) => {
+  const { instance, a, A, B, link } = await two(t);
+  const made = await a.tool('open_chat', { text: 'mcp', title: 'Kid' }); assert.ok(made.chat, JSON.stringify(made));
+  const K = made.chat, kid = await connect(t, instance, K);
+  await settled(instance, K);
+  assert.equal((await kid.tool('send_chat', { chat: A, text: 'x', when: 'now' })).error, 'request-refused');
+  await link();
+  const refused = await a.tool('send_chat', { chat: B, text: 'x', when: 'now' });
+  assert.equal(refused.error, 'request-refused', JSON.stringify(refused));
+  await stop(instance, K);
+  assert.equal((await a.tool('send_chat', { chat: K, text: 'hello' })).sent, 'started a turn');
+  await settled(instance, K);
+  assert.deepEqual(await asks(instance), []);
+
+  const at = await now(instance);
+  await a.tool('send_chat', { chat: K, text: 'slow' });
+  await until(instance, (e) => e.conversation === K && e.data?.content?.text === 'working', at);
+  await say(instance, K, 'the user queued this', { when: 'queue' });
+  const sent = await a.tool('send_chat', { chat: K, text: 'stop that test', when: 'now' });
+  assert.match(sent.sent, /^first, as soon as its turn stops|^started a turn/, JSON.stringify(sent));
+  await until(instance, (e) => e.conversation === K && e.type === 'user' && e.data.text?.includes('the user queued this'), at);
+  const got = (await events(instance, K)).filter((e) => e.cursor > at);
+  const end = got.find((e) => e.type === 'turn-end');
+  assert.equal(end?.data.stopReason, 'cancelled', JSON.stringify(end));
+  const texts = got.filter((e) => e.type === 'user').map((e) => e.data.text);
+  assert.ok(texts.findIndex((x) => x.includes('stop that test')) < texts.findIndex((x) => x.includes('the user queued this')) || texts.find((x) => x.includes('stop that test'))?.includes('the user queued this'), JSON.stringify(texts));
+  assert.ok(JSON.stringify(got).includes('this message stopped the turn you were in'), 'the worker was not told');
+  await settled(instance, K);
+  // Not working: now is an ordinary message, with no such notice.
+  const later = await now(instance);
+  assert.equal((await a.tool('send_chat', { chat: K, text: 'hello again', when: 'now' })).sent, 'started a turn');
+  await settled(instance, K);
+  assert.ok(!JSON.stringify((await events(instance, K)).filter((e) => e.cursor > later)).includes('this message stopped the turn'));
+});
+
+test('stopped chats: the front chat wakes them on its own while Settings lets it, and asks when it does not', { timeout: 240000 }, async (t) => {
+  const { instance, project, A, B } = await beside(t);
+  const p = await agent(t, instance, { front: true, project, title: 'Front' });
+  await settled(instance, p.conversation);
+  assert.equal((await call(instance, '/front')).body.wake, true, 'on from the start');
+  assert.equal((await p.tool('send_chat', { chat: B, text: 'hello' })).sent, 'started a turn');
+  await settled(instance, B); await stop(instance, B);
+  // Its back lane acts as the front chat, here too: under the same switch, and its question is on the front chat.
+  let at = await now(instance);
+  const made = await p.tool('open_chat', { text: 'hello', title: 'Kid' }); assert.ok(made.chat, JSON.stringify(made));
+  const row = await until(instance, (e) => e.conversation === p.conversation && e.type === 'lane', at), lane = row.hit.data.lane;
+  at = await now(instance);
+  await say(instance, lane, 'mcp');
+  const l = await connect(t, instance, lane, at);
+  assert.equal((await l.tool('send_chat', { chat: B, text: 'from the lane' })).sent, 'started a turn');
+  await settled(instance, B); await stop(instance, B);
+  assert.equal((await call(instance, '/front/setting', 'POST', { wake: false })).body.wake, false);
+  assert.match((await l.tool('send_chat', { chat: B, text: 'from the lane' })).sent, /^not yet/);
+  const [ask] = await asks(instance);
+  assert.equal(ask.chat, p.conversation, JSON.stringify(ask));
+  await press(instance, ask, 'Leave it stopped');
+  assert.equal((await call(instance, '/front/setting', 'POST', { wake: true })).body.wake, true);
+  assert.equal((await p.tool('send_chat', { chat: B, text: 'hello' })).sent, 'started a turn');
+  await settled(instance, B); await stop(instance, B);
+  assert.equal((await call(instance, '/front/setting', 'POST', { wake: 'no' })).status, 400);
+  assert.equal((await call(instance, '/front/setting', 'POST', { wake: false })).body.wake, false);
+  assert.match((await p.tool('send_chat', { chat: B, text: 'hello' })).sent, /^not yet/);
+  assert.equal((await asks(instance)).length, 1);
+  assert.equal(await stateOf(instance, B), 'stopped');
+  assert.equal((await rows(instance)).find((c) => c.id === A).front ?? false, false);
 });

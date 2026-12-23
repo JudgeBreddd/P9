@@ -131,6 +131,8 @@ import { WHATS_NEW } from "../whats-new.mjs"
 import { commands } from "../commands.mjs"
 const AgentGoal = lazy(() => import("./goal-line").then((m) => ({ default: m.AgentGoal })))
 const GoalLine = lazy(() => import("./goal-line").then((m) => ({ default: m.GoalLine })))
+const QuickNote = lazy(() => import("./quick-note").then((m) => ({ default: m.QuickNote })))
+const NoteDot = lazy(() => import("./quick-note").then((m) => ({ default: m.NoteDot })))
 import { canonKey } from "../../../../packages/protocol/index.mjs"
 import type { RemoteStatus } from "./remote-connect"
 import type { MoveBus, MoveEvent, MoveStore } from "./move"
@@ -654,6 +656,7 @@ const CARD_SECTIONS = [
   { id: "git", label: "Git" },
   { id: "macros", label: "Macros" },
   { id: "goal", label: "Goal line" },
+  { id: "note", label: "Quick note" },
   { id: "workers", label: "Workers" },
   { id: "artifacts", label: "Artifacts" },
   { id: "asks", label: "Asks" },
@@ -663,6 +666,8 @@ const CARD_SECTIONS = [
 ] as const
 type CardSection = (typeof CARD_SECTIONS)[number]["id"]
 const CARD_STORAGE_KEY = "p9-next-workspace-card"
+// The kept list holds the sections changed from how they start: shown, except these.
+const offAtFirst = (id: CardSection) => id === "note"
 // The switcher's own list (focus-switcher.tsx is pinned), for dropping the modes switched off in Settings.
 const FOCUS_ITEMS: FocusItem[] = [{ id: "chat", label: "Chat", shortcut: "Ctrl 1" }, { id: "dev", label: "Dev", shortcut: "Ctrl 2" }, { id: "bento", label: "Bento", shortcut: "Ctrl 3" }]
 // A phone's /next (the daemon marks the page it serves one; no desktop bridge): the daemon refuses a phone the
@@ -1064,7 +1069,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     return () => { on = false }
   }, [gitLive, cmds]) // eslint-disable-line react-hooks/exhaustive-deps
   const setCardSection = (id: CardSection, on: boolean) =>
-    setCardHidden((h) => (on ? h.filter((x) => x !== id) : [...h, id]))
+    setCardHidden((h) => { const rest = h.filter((x) => x !== id); return on !== offAtFirst(id) ? rest : [...rest, id] })
   React.useEffect(() => writeCardHidden(cardHidden), [cardHidden])
   const [showWorkspace, setShowWorkspace] = React.useState(true)
 
@@ -1449,6 +1454,20 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const toComposer = (t: string) => { addText(t); typeIn(composerBox) }
   // From an open file: what hides or covers the message box goes (a page, Bento, Dev without its chat, the cards' drawer).
   const askFromFile = activeId ? (t: string) => { setPage(null); setProjectPage(null); showChat(); if (!floatStack) closeCards(); toComposer(t) } : undefined
+  const readPr = () => (store as unknown as { gitPr: () => void }).gitPr()
+  // The open chat's git actions: on its Workspace card, and in the phone's Changes view.
+  const gitActions = (more: Partial<React.ComponentProps<typeof GitActions>>) => isLive && gitSnap?.st && snap.activeChatId && (
+    <React.Suspense fallback={null}>
+      <GitActions key={snap.activeChatId} chatId={snap.activeChatId} st={gitSnap.st} run={gitSnap.run} pr={gitSnap.pr ?? null}
+        act={(a, label) => (store as unknown as { gitAct: (a: object, l: string) => Promise<GitAnswer> }).gitAct(a, label)}
+        write={(a) => (store as unknown as { gitWrite: (a: object) => Promise<GitAnswer> }).gitWrite(a)}
+        wantPr={readPr}
+        viewPr={() => (store as unknown as { viewPr: () => Promise<{ url?: string; why?: string }> }).viewPr()}
+        github={!!githubRepo}
+        toComposer={toComposer}
+        {...more} />
+    </React.Suspense>
+  )
   // A file opened from the right pane's chat asks that chat.
   const askFromReply = splitShown && replyFile?.chat === split.id
     ? (t: string) => { addText(t, replyFile.chat); typeIn(() => composerIn(document.querySelector('[data-slot="split-pane"]'))) } : askFromFile
@@ -1801,6 +1820,17 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     say(why.length ? `Not attached: ${why.join(" ")}` : null)
     return !why.length
   }
+  // The quick note as a file in the box, where the person can read or remove it before sending. Adding it again replaces
+  // the copy there. ponytail: any attached file of this name is replaced, one of the person's own included.
+  const attachNote = (text: string) => queueAdd((id) => {
+    const drop = (d: Draft): Draft => ({ ...d, files: d.files?.filter((f) => f.name !== "quick-note.md") })
+    const d = draftsRef.current[id]
+    if (d?.files) {
+      draftsRef.current = { ...draftsRef.current, [id]: drop(d) }
+      setDrafts((all) => (all[id] ? { ...all, [id]: drop(all[id]) } : all))
+    }
+    return attachNow(id, [new File([text], "quick-note.md", { type: "text/markdown" })])
+  })
   // The paperclip: the system's own file picker (no input in the page; next-drift keeps raw controls out).
   const pickFiles = () => {
     const el = Object.assign(document.createElement("input"), { type: "file", multiple: true })
@@ -2763,13 +2793,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         status: "No git repository",
         scripts: [],
       }
-    const liveGit = (snap as { git?: { st: GitStatus | null; run: string | null; pr: GitPr } }).git
     const wrapClass = cn("pointer-events-auto relative", floating && "next-fade-edge-l")
     const panelClass = floating
       ? "rounded-[20px] border border-glass-rim bg-panel/90 backdrop-blur-md shadow-[0_12px_32px_rgba(0,0,0,0.65)]"
       : "rounded-[20px] border border-glass-rim bg-panel shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     const live = "live" in snap
-    const on = (id: CardSection) => !cardHidden.includes(id) && !(isPhone && PHONE_OFF.includes(id))
+    const on = (id: CardSection) => cardHidden.includes(id) === offAtFirst(id) && !(isPhone && PHONE_OFF.includes(id))
     // A part switched off still shows while it is in use (a running macro, an unanswered Ask), until that ends.
     const shows = (id: CardSection, inUse: boolean) => on(id) || (inUse && !(isPhone && PHONE_OFF.includes(id)))
     // The chats this one started, under it in the list: the card's Workers.
@@ -2779,6 +2808,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const asksShown = shows("asks", askOpen > 0)
     const macrosShown = shows("macros", snap.macros.some((m: { running?: boolean }) => m.running))
     const showUsage = on("usage") || on("context")
+    const noteStamp = (snap as { noteStamp?: number }).noteStamp ?? 0
+    const noteCall = (chatId: string) => (args: { text?: string; rev?: number }) => (store as unknown as { quickNote: (id: string, a: typeof args) => Promise<unknown> }).quickNote(chatId, args)
     const repoSet = typeof activeChat?.repo === "string"
     const github = (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === activeChat?.projectId)?.github
     const pickRepo = (clear?: boolean) => void (store as { pickRepo?: (id: string, clear?: boolean) => Promise<void> }).pickRepo?.(snap.activeChatId!, clear)
@@ -2802,6 +2833,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               className="text-[12.5px]"
             >
               {c.label}
+              {c.id === "note" && live && snap.activeChatId && <React.Suspense fallback={null}><NoteDot chatId={snap.activeChatId} stamp={noteStamp} call={noteCall(snap.activeChatId)} /></React.Suspense>}
             </M.CheckboxItem>
           ))}
         </M.Group>
@@ -2873,19 +2905,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 // A phone has no side panel for Files: its Files tab.
                 onOpenFolder={isPhone ? () => { closeCards(); setPage("files") } : () => setShowFiles((v) => !v)}
                 // A live chat's git actions; the preview's fake rows have none.
-                git={isLive && liveGit?.st && snap.activeChatId && (
-                  <React.Suspense fallback={null}>
-                    <GitActions key={snap.activeChatId} chatId={snap.activeChatId} st={liveGit.st} run={liveGit.run} pr={liveGit.pr ?? null}
-                      act={(a, label) => (store as unknown as { gitAct: (a: object, l: string) => Promise<GitAnswer> }).gitAct(a, label)}
-                      write={(a) => (store as unknown as { gitWrite: (a: object) => Promise<GitAnswer> }).gitWrite(a)}
-                      wantPr={() => (store as unknown as { gitPr: () => void }).gitPr()}
-                      viewPr={() => (store as unknown as { viewPr: () => Promise<{ url?: string; why?: string }> }).viewPr()}
-                      github={!!githubRepo}
-                      toComposer={toComposer}
-                      ask={gitAsk} asked={() => setGitAsk(null)}
-                      trees={{ chats, openChat: (id) => { store.selectChat(id); setPage(null); setProjectPage(null) } }} />
-                  </React.Suspense>
-                )}
+                git={gitActions({ ask: gitAsk, asked: () => setGitAsk(null),
+                  trees: { chats, openChat: (id) => { store.selectChat(id); setPage(null); setProjectPage(null) } } })}
                 tasks={snap.tasks}
                 // No agent takes a stop for one background task; the side bar's Stop session ends them on a live chat.
                 onStopTask={live ? undefined : (id) => store.stopTask(id)}
@@ -2934,6 +2955,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 {live && shows("goal", !!snap.goal) && typeof snap.goal === "string" && snap.activeChatId && (chatId => <React.Suspense fallback={null}><GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
                   // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
                   onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} /></React.Suspense>)(snap.activeChatId as string)}
+                {live && on("note") && snap.activeChatId && (chatId => <React.Suspense fallback={null}><QuickNote key={chatId} chatId={chatId} className="border-t border-border pt-3" phone={isPhone}
+                  stamp={noteStamp} call={noteCall(chatId)} onAttach={attachNote} /></React.Suspense>)(snap.activeChatId as string)}
                 {(macrosShown || on("artifacts") || asksShown) && (
                   <MacroCard
                     className="border-t border-border pt-3 pointer-coarse:[&_[data-slot=macro-edit]]:opacity-100"
@@ -3377,7 +3400,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             ) : page === "usage" ? (
               <React.Suspense fallback={null}><UsagePage names={usageNames} onClose={() => setPage(null)} /></React.Suspense>
             ) : page === "files" ? (
-              <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile} /></React.Suspense>
+              <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile}
+                changes={isLive && snap.activeChatId && activeChat ? { chatId: snap.activeChatId, title: activeChat.title, st: gitSnap?.st ?? null, refresh: () => (store as unknown as { gitRead: () => void }).gitRead(),
+                  actions: gitActions({ className: "mt-0 pl-0", toComposer: askFromFile }) } : undefined} /></React.Suspense>
             ) : page === "terminal" && isPhone ? (
               <React.Suspense fallback={null}><Terminal /></React.Suspense>
             ) : page === "bento" ? (
@@ -4325,7 +4350,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             className={cn(
               "top-0 h-full max-h-none translate-x-0 translate-y-0 gap-2 overflow-y-auto rounded-none bg-transparent p-3 ring-0 next-scroll sm:max-w-none",
               // The Chats drawer's panel fills the height however short its list (loading, no chats); the cards stack from the top.
-              navOpen ? "left-0 w-[min(86vw,320px)]" : "right-0 left-auto w-[min(88vw,320px)] content-start"
+              // The cards hold a text box (the quick note): their drawer is the visible part, so it stays above the keyboard.
+              navOpen ? "left-0 w-[min(86vw,320px)]" : "top-[var(--vvtop,0px)] right-0 left-auto h-[var(--vvh,100%)] w-[min(88vw,320px)] content-start"
             )}
           >
             {navOpen && <div className="flex h-full flex-col">{renderSidebarContent()}</div>}

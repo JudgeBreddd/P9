@@ -78,6 +78,8 @@ export const projectRoutes = (uuid) => {
     gitStatus: ({ id, folder, ...rest }) => uuid(id) && (folder === undefined || typeof folder === 'string' && folder.length <= 4096) && !Object.keys(rest).length
       && ['GET', `/chat/${id}/git${folder === undefined ? '' : '?folder=' + encodeURIComponent(folder)}`],
     gitWorktrees: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/git/worktrees`],
+    // One changed file's diff; the server takes only a path its own status lists.
+    gitDiff: ({ id, file, ...rest }) => uuid(id) && typeof file === 'string' && file.length <= 4096 && !Object.keys(rest).length && ['GET', `/chat/${id}/git/diff?file=${encodeURIComponent(file)}`],
     // merge: { repo, prHead, confirm? } posts the merge instead, checked by the server (git-actions.mjs mergeReference),
     // as gitAct's act is.
     githubReference: ({ id, number, diff, merge, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (diff === undefined || diff === true)

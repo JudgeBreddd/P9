@@ -358,6 +358,8 @@ body.kbd .next-phone-nav { display: none; }
 [data-slot="toast-viewport"] {
   z-index: 60;
 }
+/* In the phone's Changes view they sit above its foot: Push is the next press after "Committed". */
+body:has([data-slot="changes"]) [data-slot="toast-viewport"] { bottom: calc(env(safe-area-inset-bottom) + 3.5rem); }
 
 /* The app window draws its own minimize, maximize and close buttons over the top bar's right end (the window-controls
    overlay, titlebar-area-*); the bar leaves their room and drags the window, as the old screen's .topbar does. In a
@@ -461,7 +463,7 @@ body.kbd .next-phone-nav { display: none; }
 
 /* Code blocks (components/ui/code-block.tsx, lib/highlighter.tsx): Shiki's css-variables theme on those tokens. Terminal
    output keeps ANSI's own names: red is red, green green, and so on. */
-[data-slot="code-block"], [data-slot="pr-diff"] {
+[data-slot="code-block"], [data-slot="pr-diff"], [data-slot="changes-diff"] {
   --ansi-green: var(--code-string);
   --ansi-yellow: var(--code-number);
   --ansi-blue: var(--code-keyword);
@@ -490,7 +492,7 @@ body.kbd .next-phone-nav { display: none; }
   --shiki-ansi-white: var(--foreground); --shiki-ansi-bright-white: var(--foreground);
 }
 /* Azure's code colours are not the hues ANSI names (its numbers are mint), so each is picked by its name. */
-:root[data-theme="p9-event-horizon-azure"] :is([data-slot="code-block"], [data-slot="pr-diff"]) {
+:root[data-theme="p9-event-horizon-azure"] :is([data-slot="code-block"], [data-slot="pr-diff"], [data-slot="changes-diff"]) {
   --ansi-green: var(--p9-syntax-mint);
   --ansi-yellow: var(--p9-syntax-amber);
   --ansi-blue: var(--p9-syntax-blue);
