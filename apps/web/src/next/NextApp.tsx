@@ -1385,7 +1385,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const askProse = (ask: UserAsk) => {
     const t = chats.find((c) => c.id === ask.chat), repo = t && githubOf(t)?.repo
     if (!t || !repo) return undefined
-    return (text: string) => repo === githubRepo ? <GitHubText text={text} /> : <span onClick={(e) => {
+    // Another machine's chat reads through its own machine.
+    return (text: string) => repo === githubRepo && t.machineId === activeChat?.machineId ? <GitHubText text={text} /> : <span onClick={(e) => {
       const number = (e.target as Element).closest<HTMLElement>("[data-github-reference]")?.dataset.githubReference
       if (!number) return
       e.stopPropagation() // the open chat's view would read its own repository
@@ -4073,6 +4074,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         return why
       }}
       ask={(n) => {
+        if (!floatStack) closeCards() // opened from the Asks drawer, the box it writes into is under it
         patchDraft((d) => ({ ...d, text: `${d.text}${/\S$/.test(d.text) ? " " : ""}#${n} ` }))
         requestAnimationFrame(() => { const box = composerBox(); box?.focus(); box?.setSelectionRange(box.value.length, box.value.length) })
       }} />

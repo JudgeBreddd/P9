@@ -446,7 +446,10 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
   const [W, X, N] = ['66666666-6666-4666-8666-666666666666', '77777777-7777-4777-8777-777777777777', '88888888-8888-4888-8888-888888888888'];
   const ask = (id, chat, n, more) => ({ id, chat, folder: '/w', question: `Merge PR #${n} (head f3e588e00)?`, recommended: 'Merge it', options: ['Merge it', "Don't merge yet"], at: new Date(now - (100 - n) * 1000).toISOString(), state: 'open', ...more });
   const own = ask(Q1, A, 13, { why: 'Settings reach the phone. It replaces #12.' });
-  const OPEN = [own, ask(Q2, W, 15), ask(Q3, X, 16), ask(Q4, N, 17)];
+  // Q2 says what it goes with, and the last is pick some that already chose: numbers in those texts are links too.
+  const Q5 = 'aaaaaaaa-0000-4000-8000-000000000005';
+  const some = ask(Q5, A, 18, { recommended: undefined, pick: 'some', options: ['Close #21', 'Close #22'], chose: { choice: 'Close #22', why: '#24 covers it.', by: 'agent', at: new Date(now).toISOString() } });
+  const OPEN = [own, ask(Q2, W, 15, { ifNoAnswer: { choice: 'Wait on #23', at: new Date(now + 36e5).toISOString() } }), ask(Q3, X, 16), ask(Q4, N, 17), some];
   const chat = (id, title, project, more) => ({ id, provider: 'claude', title, folder: '/w', project, created: now - 9e5, used: now - 60000, state: 'idle', ...more });
   const LIST = [chat(A, 'Deploy check', 'p1', { front: true }), chat(W, 'Same repo worker', 'p1', { parent: A }),
     chat(X, 'Other repo worker', 'p2', { parent: A }), chat(N, 'Plain folder worker', 'p3', { parent: A })];
@@ -498,10 +501,15 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
     // In the Asks list: a worker on the same repository opens here; a chat with no repository has no link.
     const openList = async () => {
       if (phone) await page.getByRole('button', { name: 'Open workspace panels' }).click();
-      await page.getByRole('button', { name: 'Asks (4)' }).click();
+      await page.getByRole('button', { name: 'Asks (5)' }).click();
     };
     await openList();
     const list = page.locator('[data-slot="asks-panel"]');
+    const showList = async () => {
+      if (phone) await page.getByRole('button', { name: 'Open workspace panels' }).click();
+      await page.getByRole('button', { name: /^Asks \(/ }).waitFor();
+      if (!(await list.isVisible())) await page.getByRole('button', { name: /^Asks \(/ }).click();
+    };
     await list.getByRole('button', { name: '#15', exact: true }).waitFor({ timeout: 5000 });
     assert.equal(await list.getByText('Merge PR #17 (head f3e588e00)?', { exact: true }).count(), 1);
     assert.equal(await list.getByRole('button', { name: '#17', exact: true }).count(), 0, 'no repository, no link');
@@ -516,12 +524,46 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
     assert.deepEqual((await reads()).slice(1), [{ id: A, number: 15 }]);
     assert.ok(await list.isVisible(), 'the list is still there to answer from');
 
+    for (const name of ['#23', '#24']) assert.equal(await list.getByRole('button', { name, exact: true }).count(), 1, name);
+    assert.equal(await list.getByRole('button', { name: '#22', exact: true }).count(), 2, 'the option and what the agent went with');
+    // A number in a tick box's label opens the view and ticks nothing.
+    const box = name => list.locator('label').filter({ hasText: name }).getByRole('checkbox');
+    await list.getByRole('button', { name: '#21', exact: true }).click();
+    await view(21).waitFor();
+    await shut(21);
+    assert.equal(await box('Close #21').isChecked(), false);
+    await box('Close #22').click();
+
+    // Ask a question from the view: the number is in the box, and on a phone the list is out of its way.
+    await list.getByRole('button', { name: '#15', exact: true }).click();
+    await view(15).waitFor();
+    await view(15).getByRole('button', { name: 'Ask a question' }).click();
+    await view(15).waitFor({ state: 'hidden' });
+    if (phone) await list.waitFor({ state: 'hidden' });
+    else assert.ok(await list.isVisible());
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-slot="chat-dock"] textarea'), r = el.getBoundingClientRect();
+      return el.value === '#15 ' && document.activeElement === el && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el;
+    }, null, { timeout: 5000 });
+    await showList();
+    assert.equal(await box('Close #22').isChecked(), true, 'the tick is still there');
+
     // A worker on another repository: its chat opens with the view, read by that chat alone.
+    // Something typed and not sent is still there after the link has switched chats.
+    const other = list.locator('[data-ask-open]').filter({ hasText: 'PR #16' }).getByRole('textbox', { name: 'Your answer' });
+    await other.fill('after the other one');
     await list.getByRole('button', { name: '#16', exact: true }).click();
     await view(16).waitFor();
     await shut(16);
-    assert.deepEqual((await reads()).slice(2), [{ id: X, number: 16 }]);
+    assert.deepEqual((await reads()).at(-1), { id: X, number: 16 });
     await page.getByText('Build the other app', { exact: true }).waitFor();
+    await showList();
+    assert.equal(await other.inputValue(), 'after the other one');
+    if (phone) await page.keyboard.press('Escape');
+    else await page.getByRole('button', { name: /^Asks \(/ }).click();
+    await list.waitFor({ state: 'hidden' });
+    await showList();
+    assert.equal(await other.inputValue(), 'after the other one', 'the list closed and opened again');
     assert.equal(await page.evaluate(() => window.__calls.filter(c => c[0] === 'answerAsk').length), 0, 'a link answers nothing');
     assert.deepEqual(errors, []);
     await page.close();
