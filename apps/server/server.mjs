@@ -984,6 +984,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   app.post('/machines/links/:id/pass', async (c) => reply(c, await links.requestPassFor(c.req.param('id'), { kind: 'desktop' })));
   // Link a machine over ssh, before operations() for the same reason: its body can carry that machine's password.
   app.post('/machines/links/ssh', async (c) => reply(c, server.linkOverSsh.start(await json(c))));
+  app.post('/machines/links/ssh/cancel', (c) => reply(c, server.linkOverSsh.cancel()));
   app.get('/machines/links/ssh', (c) => reply(c, server.linkOverSsh.state()));
   app.use('*', operations(ledger, 'desktop'));
   // The only way a device is approved, locked, revoked or reset: the desktop, over the Unix socket.

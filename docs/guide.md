@@ -337,7 +337,7 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 3. If something is missing, P9 says what and on which machine. Do that, then choose **Check again**.
 
 - **No P9 there yet?** On Linux, Link installs it, running all the time (Always on). The first time takes a few minutes.
-- **P9 there is too old?** Choose **Update and link**. It waits for running turns there to finish.
+- **P9 there is too old?** Choose **Update and link**. It waits for running turns there to finish. **Stop waiting** ends the wait; the update goes on, and you link again after it.
 - **Not in the list?** Enter its name or full https address below the list. For a name (`my-server`), P9 shows the address it will link to first, for example `https://my-server.tail1234.ts.net`.
 
 **With a code instead.** When P9 can't log in over SSH, it asks with a 6-digit code. The other machine needs its **Private https address** on first. Keep this page open; on the other machine, in the same place under **Waiting to link**, check the code matches and choose **Approve**. The request lasts 10 minutes.

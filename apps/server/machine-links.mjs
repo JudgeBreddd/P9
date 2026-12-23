@@ -316,13 +316,13 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       if (remote?.origin && peerOrigin === remote.origin) return { status: 400, error: 'self-link' };
       for (const [k, v] of outboundPending) if (v.expires < now()) outboundPending.delete(k);
       if (outboundPending.size >= MAX_OUTBOUND) return { status: 429, error: 'too-many-pending' };
-      const claimSecret = randomBytes(32).toString('base64url');
+      const claimSecret = randomBytes(32).toString('base64url'), claimHash = hash(claimSecret);
       const self = machine.read();
       const res = await peerPost(peerOrigin, '/machines/link', {
         machineId: self.id,
         name: self.name,
         origin: remote?.origin ?? null,
-        claimHash: hash(claimSecret),
+        claimHash,
       });
       if (res.status !== 201 || typeof res.body?.requestId !== 'string' || !UUID.test(res.body.requestId)
           || outboundPending.has(res.body.requestId) || typeof res.body?.code !== 'string' || !/^\d{6}$/.test(res.body.code)) {
@@ -347,6 +347,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
         peerName: res.body.name ?? peerOrigin,
         peerMachineId: res.body.machineId ?? null,
         peerOrigin,
+        claimHash,
       };
     },
 
@@ -429,7 +430,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       expire();
       return {
         links: db.prepare("SELECT machine_id AS machineId, name, origin, state, created, updated FROM machine_links WHERE state = 'active' ORDER BY created").all(),
-        requests: db.prepare("SELECT id, machine_id AS machineId, name, origin, code, state, created, COALESCE(approved, created) + ? AS expires FROM link_requests WHERE state IN ('pending', 'approved') ORDER BY created").all(APPROVAL_MS),
+        requests: db.prepare("SELECT id, machine_id AS machineId, name, origin, code, claim_hash AS claimHash, state, created, COALESCE(approved, created) + ? AS expires FROM link_requests WHERE state IN ('pending', 'approved') ORDER BY created").all(APPROVAL_MS),
       };
     },
     listPeers() {

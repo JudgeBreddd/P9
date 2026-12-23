@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
 import { daemon, restart, http, authenticated, root, openFiles, userBus } from './helpers.mjs';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
@@ -384,8 +384,11 @@ test('Server mode: a start removes askpass files left over an hour by a stopped 
   for (const name of [...old, ...fresh, ...other]) await writeFile(path.join(dir, name), '');
   const hours = (n) => new Date(Date.now() - n * 3600_000);
   for (const name of [...old, ...other]) await utimes(path.join(dir, name), hours(2), hours(2));
-  assert.deepEqual((await sweepAsks(dir)).sort(), [...old].sort());
-  assert.deepEqual((await readdir(dir)).sort(), [...fresh, ...other].sort(), 'a fresh ask or a file not P9\'s was removed');
+  // A link job's folder goes with its process, however new it is; a running one's stays.
+  const ended = spawnSync(process.execPath, ['-e', '']).pid, dead = 'link-' + ended + '-0a1b2c3d', running = 'link-' + process.pid + '-0a1b2c3d';
+  for (const name of [dead, running]) { await mkdir(path.join(dir, name)); await writeFile(path.join(dir, name, 'desktop.json'), '{}'); }
+  assert.deepEqual((await sweepAsks(dir)).sort(), [...old, dead].sort());
+  assert.deepEqual((await readdir(dir)).sort(), [...fresh, ...other, running].sort(), 'a fresh ask or a file not P9\'s was removed');
   assert.deepEqual(await sweepAsks(path.join(dir, 'none')), [], 'a missing folder is nothing to do');
 });
 

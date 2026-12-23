@@ -12,7 +12,7 @@ import { MachineIcon } from "./machine-icon"
 import { subscribeCatalog, normalizeAddress, expandAddress, bareName, type MachineEntry, type MachineCatalog } from "./machines.mjs"
 import { addLinkedPeers } from "./peer-auth.mjs"
 import { PrivateAddress } from "./private-address"
-import { MachineList, LinkProgress, useSshLink, running, codeCan, linkWhy, hostOf, type Job, type Machine, type Tailnet } from "./link-machine"
+import { MachineList, LinkProgress, useSshLink, running, codeCan, linkWhy, hostOf, nameOf, type Job, type Machine, type Tailnet } from "./link-machine"
 
 type LinkRecord = { machineId: string; name: string; origin: string | null; state: string; created: number }
 type LinkRequest = { id: string; machineId: string; name: string; origin: string | null; code: string; state: string; expires: number }
@@ -127,6 +127,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   }
   const ssh = useSshLink((job, mine) => {
     if (job.phase === "done") { setPeerUrl(""); loadLinks() }
+    if (job.phase === "cancelled" && job.updating) setNote(`P9 on ${nameOf(job)} goes on updating by itself. Link it again when it is done.`)
     const origin = mine && codeCan(job) ? originOf(job) : null
     if (origin) { ssh.clear(); void askCode(origin, linkWhy(job)) }
   })
@@ -306,7 +307,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
         <div data-slot="machine-link" className="flex flex-col">
           <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Link a machine</span>
           {tailnet && <MachineList tailnet={tailnet} linked={linkedHosts} busy={busyLinking} where={where} again={lookAgain} pick={(m: Machine) => void linkTo(m.host, "https://" + m.address)} />}
-          {ssh.job && <LinkProgress key={ssh.job.phase + ssh.job.error} job={ssh.job} where={where} start={(body) => void startSsh(body)} dismiss={ssh.clear}
+          {ssh.job && <LinkProgress key={ssh.job.phase + ssh.job.error} job={ssh.job} where={where} start={(body) => void startSsh(body)} cancel={ssh.cancel} dismiss={ssh.clear}
             code={originOf(ssh.job) ? () => { const origin = originOf(ssh.job!)!; ssh.clear(); void askCode(origin) } : undefined} />}
           <form className="flex items-center gap-2 py-2" onSubmit={(e) => void startLink(e)}>
             <Input value={peerUrl} onChange={(e) => setPeerUrl(e.currentTarget.value)} placeholder="Machine name or https address" aria-label="Machine address to link" maxLength={256} autoComplete="off" spellCheck={false} className="flex-1" />

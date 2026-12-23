@@ -15,8 +15,9 @@ import { HOST, LOGIN, CHANGED, knownHostsLine, CONTROL_DIR, sshOptions, sshCall,
 
 // ask({ prompt, again }) -> the password, or null. again: the last password was wrong. No host key question reaches it:
 // TOFU (accept-new) takes a new key without asking, and a changed one fails.
+// signal: ends a login in progress ('failed').
 // methods: only these ways to log in, for an ask that hands over one password: a key's passphrase is then never asked for.
-export async function sshLogin({ host, ssh = 'ssh', ask, dir = CONTROL_DIR, methods = null }) {
+export async function sshLogin({ host, ssh = 'ssh', ask, dir = CONTROL_DIR, methods = null, signal = null }) {
   if (typeof host !== 'string' || !HOST.test(host)) return 'failed';
   let passwords = 0, cancelled = false, last = null;
   const helper = await askpass(async (prompt) => {
@@ -35,8 +36,11 @@ export async function sshLogin({ host, ssh = 'ssh', ask, dir = CONTROL_DIR, meth
         ...(held ? [] : ['-o', 'ControlMaster=auto', '-o', 'ControlPersist=600', '-o', 'ControlPath=' + dir + '/%C']), host, 'exit 0'],
       { env: { ...sshEnv(), ...helper.env }, stdio: ['ignore', 'ignore', err.fd], detached: process.platform !== 'win32', windowsHide: true });
       const timer = setTimeout(() => child.kill(), 300000); // ponytail: 5 minutes for the whole login, the window included
-      child.once('error', () => { clearTimeout(timer); resolve(-1); });
-      child.once('exit', (exit) => { clearTimeout(timer); resolve(exit); });
+      const stop = () => child.kill(), done = (exit) => { clearTimeout(timer); signal?.removeEventListener('abort', stop); resolve(exit); };
+      signal?.addEventListener('abort', stop);
+      if (signal?.aborted) stop();
+      child.once('error', () => done(-1));
+      child.once('exit', done);
     });
     await err.close();
     if (code === 0) { if (held) holdPassword(host, last); return 'ok'; }
