@@ -35,6 +35,8 @@ export function QuickNote({ chatId, stamp, call, onAttach, phone, className }: {
         <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">Quick note</span>
         <Textarea name="quick-note" maxLength={NOTE_LIMIT} readOnly={s.rev === null} placeholder="Notes for this chat"
           title="Only you see this; it reaches the agent only if you add it to the chat" className="max-h-54"
+          // The card's own menu wraps the box: a right-click or a hold in it is the text's (paste, copy, spelling).
+          onContextMenu={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}
           value={s.text} onChange={(e) => { setAdded(false); note.type(e.target.value) }} onBlur={() => void note.save()}
           onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); e.currentTarget.blur() } }} />
       </label>

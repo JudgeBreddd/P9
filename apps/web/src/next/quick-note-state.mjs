@@ -2,13 +2,28 @@
 // devices typed at once. The box is quick-note.tsx; both load only once the note is on or its menu row is drawn.
 export const NOTE_LIMIT = 20000;
 
-// call(args): the daemon's answer for this chat's note, { status, body }. {} reads; { text, rev } saves.
-export function createNote(call, delay = 1000) {
+// Text the chat's machine does not have yet is kept in this browser too (as the message box's drafts are), so a reload, a
+// closed window or a page the phone dropped gives it back. Never throws: without storage it stays in memory only.
+const KEY = 'p9-note:';
+const keptFor = id => { try { return JSON.parse(localStorage.getItem(KEY + id)); } catch { return null; } };
+
+// call(args): the daemon's answer for this chat's note, { status, body }. {} reads; { text, rev } saves. id: the chat
+// whose unsaved text is kept.
+export function createNote(call, delay = 1000, id) {
   const listeners = new Set();
   // lost: text sent with no answer back. It may be saved, so finding it there is this screen's own save, not a conflict.
   let timer = null, saving = false, going = null, reread = false, lost = null;
   let s = { text: '', saved: '', rev: null, conflict: null, error: null, cleared: null };
-  const set = patch => { s = { ...s, ...patch }; for (const fn of listeners) fn(); };
+  const was = id && keptFor(id);
+  if (was) s = { ...s, text: was.text, saved: was.saved, rev: was.rev, error: 'save' };
+  const keep = () => {
+    if (!id || s.rev === null) return;
+    try {
+      if (s.text === s.saved) localStorage.removeItem(KEY + id);
+      else localStorage.setItem(KEY + id, JSON.stringify({ text: s.text, saved: s.saved, rev: s.rev }));
+    } catch { /* no storage, or full: memory only */ }
+  };
+  const set = patch => { s = { ...s, ...patch }; keep(); for (const fn of listeners) fn(); };
   const both = () => [s.text, s.conflict?.text].filter(Boolean).join('\n\n');
   const ask = async (args) => { try { return await call(args); } catch { return {}; } }; // no answer
   // One save at a time; who asks during one waits for it (it saves what was typed meanwhile before it ends).
@@ -43,6 +58,7 @@ export function createNote(call, delay = 1000) {
       if (s.text === s.saved && lost === null || s.rev === null) set({ text, saved: text, rev, conflict: null, error: null, cleared: text === s.text ? s.cleared : null });
       else if (text === s.text || text === lost) { lost = null; set({ saved: text, rev, conflict: null, error: null }); if (s.text !== text) await note.save(); }
       else if (rev !== s.rev) { lost = null; set({ conflict: { text, rev }, error: null }); }
+      else await note.save(); // unsaved text over the revision it was typed on
     },
     type(text) {
       set({ text, cleared: null });
@@ -69,15 +85,20 @@ export function createNote(call, delay = 1000) {
 const notes = new Map();
 export function noteFor(chatId, call) {
   let note = notes.get(chatId);
-  if (!note) notes.set(chatId, note = createNote(call));
+  if (!note) notes.set(chatId, note = createNote(call, 1000, chatId));
   return note;
 }
 
 // Before a chat is replaced: saves what was typed, and is false while some of it has not reached the chat's machine.
-export async function settleNote(chatId) {
-  const note = notes.get(chatId);
-  if (!note) return true;
+export async function settleNote(chatId, call) {
+  if (!notes.has(chatId) && !keptFor(chatId)) return true;
+  const note = noteFor(chatId, call);
   await note.save();
   const s = note.get();
   return s.text === s.saved;
 }
+
+// A hidden page may not run the pause's timer again.
+globalThis.document?.addEventListener?.('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') for (const note of notes.values()) void note.save();
+});

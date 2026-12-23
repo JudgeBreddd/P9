@@ -96,6 +96,28 @@ test('before a chat is replaced, what was typed is saved first; a save that fail
   assert.equal(await settleNote('a'), false, 'a choice still open');
 });
 
+test('text the machine does not have is kept in the browser: it comes back and saves itself, or is offered against a newer one', async () => {
+  const kept = new Map(), own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) } });
+  try {
+    const at = server('one', 1), note = createNote(at.call, 5, 'c');
+    await note.read();
+    at.down = 'off'; note.type('two'); await pause();
+    assert.equal(kept.size, 1);
+    const again = createNote(at.call, 5, 'c'); // the page, loaded again
+    assert.equal(again.get().text, 'two');
+    at.down = null; await again.read();
+    assert.deepEqual([at.text, kept.size], ['two', 0]);
+    at.down = 'off'; again.type('three'); await pause();
+    at.down = null; at.text = 'theirs'; at.rev++;
+    const third = createNote(at.call, 5, 'c');
+    await third.read();
+    assert.deepEqual([third.get().text, third.get().conflict?.text], ['three', 'theirs']);
+  } finally {
+    if (own) Object.defineProperty(globalThis, 'localStorage', own); else delete globalThis.localStorage;
+  }
+});
+
 test('a first read that fails is asked again, and Clear can be undone', async () => {
   const at = server('list', 3); at.down = 'off';
   const note = createNote(at.call, 5); await note.read();
@@ -202,6 +224,25 @@ test('/next: the quick note is off until picked, saves per chat, shows other dev
   await card.getByRole('button', { name: 'Undo' }).click();
   await waitFor(() => n.text === 'unsent words', 'put back');
 
+  // Reloaded before the machine had it: the text is still in the box, and Retry saves it.
+  n.down = 'off';
+  await box.fill('typed, then reloaded');
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('textarea[name="quick-note"]')?.value === 'typed, then reloaded', null, { timeout: 15000 });
+  await card.getByText('Not saved', { exact: true }).waitFor({ timeout: 15000 });
+  n.down = null;
+  await card.getByRole('button', { name: 'Retry' }).click();
+  await waitFor(() => n.text === 'typed, then reloaded', 'saved after the reload');
+  await box.fill('unsent words');
+  await waitFor(() => n.text === 'unsent words', 'saved');
+
+  // A right-click in the box is the text's own menu, not the card's.
+  await box.evaluate((el) => el.addEventListener('contextmenu', (e) => { window.textMenu = e; }, { once: true }));
+  await box.click({ button: 'right' });
+  await page.waitForTimeout(200);
+  assert.equal(await menu.count(), 0);
+  assert.equal(await page.evaluate(() => window.textMenu.defaultPrevented), false);
+
   // Another chat has its own note; switched off, the menu's row still says this chat's note holds text.
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Old chat' }).click();
   await page.waitForFunction(() => document.querySelector('textarea[name="quick-note"]')?.value === '');
@@ -235,5 +276,10 @@ test('/next on a phone: the quick note turns on from the card header and stays i
   await shot('quick-note-phone-keyboard');
   await page.evaluate(() => window.keyboard(844));
   await shot('quick-note-phone');
+  // A hold in the box is for the text too.
+  await box.evaluate((el) => { const r = el.getBoundingClientRect(); el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true,
+    touches: [new Touch({ identifier: 1, target: el, clientX: r.x + 20, clientY: r.y + 20 })] })); });
+  await page.waitForTimeout(800);
+  assert.equal(await page.locator('[data-slot="card-sections-menu"]').count(), 0);
   assert.deepEqual(errors, []);
 });

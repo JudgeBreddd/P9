@@ -387,7 +387,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const seenModes = {};
   // macroList: a run started (the card's Last run); usage: a turn reported new plan limits.
   const lastCommands = {};
-  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); if (unseen[s.id]) { delete unseen[s.id]; keepUnseen(); } if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
+  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); try { localStorage.removeItem('p9-note:' + s.id); } catch {} if (unseen[s.id]) { delete unseen[s.id]; keepUnseen(); } if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
     macroList: s => card.macroList(s), usage: () => card.usage(),
     modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); },
     commands: (agent, list) => { lastCommands[agent] = list; } };
@@ -886,7 +886,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project, folder, created: Date.now(), profile: profile && { ...profile, model } }), loaded: true });
     // The quick note goes along. The delete takes the old chat's, so it is copied first, and a failed copy keeps the old
     // chat (404: a daemon with no quick notes). So does typing that never reached the machine (a failed save, an open choice).
-    const n = (await (await import('./quick-note-state.mjs')).settleNote(old)) && await call('quickNote', { id: old });
+    const settled = await import('./quick-note-state.mjs').then(m => m.settleNote(old, args => call('quickNote', { id: old, ...args }))).catch(() => false);
+    const n = settled && await call('quickNote', { id: old });
     if (n?.status !== 404 && !(n?.status === 200 && (!n.body?.text || (await call('quickNote', { id, text: n.body.text, rev: 0 }))?.status === 200))) { call('deleteChat', { id, empty: true }); chats.delete(id); return end('The chat could not be replaced.'); }
     const d = await call('deleteChat', { id: old, empty: true });
     // Refused (a message got there first, a move, or the agent would not stop): the old one is still there, so the new goes.

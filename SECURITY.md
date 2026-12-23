@@ -2120,6 +2120,8 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   write). A save names the revision it was typed on; a stale one is refused with the saved text. The op ledger keeps a
   refused save's reply, which holds that text, as it keeps any reply (dropped after a week).
 - A chat sent to a remote takes its note with it, over the same connection as its history.
+- Text not saved yet is also kept in that browser's `localStorage` (`p9-note:<chat>`), as the message box's drafts are
+  kept, so it survives a reload; it is removed once saved, or when the chat is deleted while that window is open.
 
 ## Git actions
 
