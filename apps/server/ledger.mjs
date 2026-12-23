@@ -141,6 +141,9 @@ function compact(db, file) {
   }
 }
 
+// The longest quick note, in UTF-16 units, as a textarea's maxLength counts them.
+export const NOTE_MAX = 20000;
+
 export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   const marker = file + '.migrating';
   if (file !== ':memory:' && existsSync(marker)) { replaceWith(file, readFileSync(marker, 'utf8')); rmSync(marker); }
@@ -425,6 +428,17 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       const { inputTokens, outputTokens, cachedTokens } = into.totals;
       return { into, usage: into.samples || into.costs.size ? { inputTokens, outputTokens, cachedTokens, costUsd, turns: into.samples, tokens: TOKENS } : null };
     },
+    // One quick note per chat, { text, rev }. Not an event: history, search and memory never read it.
+    quickNote(id) {
+      const value = db.prepare('SELECT value FROM prefs WHERE key = ?').get('quick-note:' + id)?.value;
+      return value ? JSON.parse(value) : { text: '', rev: 0 };
+    },
+    // The rev stays on an emptied note, so a device still holding the old text is told it changed.
+    setQuickNote(id, text) {
+      const note = { text, rev: this.quickNote(id).rev + 1 };
+      db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('quick-note:' + id, JSON.stringify(note));
+      return note;
+    },
     // O35: a chat's events and row go in one transaction. Returned: what it had spent (its own fold, for the 'deleted'
     // event the caller appends next) and the photo hashes it named that no other event names now. The running fold takes
     // the chat's own fold back out, and the 'deleted' event puts the same spend back in: the totals a restart reads.
@@ -446,6 +460,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
         // Keep anonymous cursor placeholders so readers can distinguish deletion from lost history.
         db.prepare("UPDATE events SET conversation = '', type = 'deleted-cursor', data = '{}', at = 0 WHERE conversation = ?").run(id);
         db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
+        db.prepare('DELETE FROM prefs WHERE key = ?').run('quick-note:' + id);
         forgetSearch(id); // a deleted chat's words leave the search index with it
         // Only a chat that named photos asks which are still named, and only rows that name any are parsed.
         const still = new Set(hashes.length ? statements.named.all(JSON.stringify(hashes)).map((row) => row.hash) : []);

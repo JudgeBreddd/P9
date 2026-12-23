@@ -219,6 +219,7 @@
   "quarantine.test.mjs": 3,
   "queue-replace.test.mjs": 3,
   "queued-messages.test.mjs": 362,
+  "quick-note.test.mjs": 3,
   "ready-row.test.mjs": 8,
   "real-adapter-steering.test.mjs": 3,
   "recovery-prune.test.mjs": 1,
