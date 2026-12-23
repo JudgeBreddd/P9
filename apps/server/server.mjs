@@ -915,6 +915,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat/:id/macros/:mid/output', async (c) => { const r = macros.output(c.req.param('id'), c.req.param('mid'), (await json(c).catch(() => null))?.run);
     return reply(c, r.status !== 200 ? r : await terminals.create({}, { typed: attachLine(terminals.socket, r.session), run: true, phone: !!c.get('device') })); });
   api.post('/chat/:id/goal-line', async (c) => reply(c, macros.goalLine(c.req.param('id'), (await json(c))?.text)));
+  // The chat's quick note; a signed-in phone reads and writes it too.
+  api.get('/chat/:id/quick-note', (c) => reply(c, chat.quickNote(c.req.param('id'))));
+  api.post('/chat/:id/quick-note', async (c) => reply(c, chat.saveQuickNote(c.req.param('id'), await json(c))));
   api.get('/terminals', async (c) => {
     try { return c.json({ terminals: await terminals.list() }); } catch (error) {
       if (error.message === 'tmux-not-found') return c.json({ error: 'tmux-not-found' }, 503);

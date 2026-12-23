@@ -2096,6 +2096,16 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   nothing (`changed-since-allowed`, `agent-lock-on` or `file-protection-on`); the next call asks again with what the
   entry holds then.
 
+## Quick note
+- One plain-text note per chat, at most 20,000 characters, in the daemon's own database (`prefs`, key
+  `quick-note:<chat>`), deleted with the chat. It is not an event in the chat's history: search, memory and the chat's
+  agent never read it, and there is no MCP tool for it. The agent sees it only if the person attaches a copy to a
+  message and sends it.
+- `GET`/`POST /chat/:id/quick-note` (the desktop's own sign-in or a signed-in phone, CSRF and op ledger like any other
+  write). A save names the revision it was typed on; a stale one is refused with the saved text. The op ledger keeps a
+  refused save's reply, which holds that text, as it keeps any reply (dropped after a week).
+- A chat sent to a remote takes its note with it, over the same connection as its history.
+
 ## Git actions
 
 The chat card's git rows show the chat folder's branch and changes and commit there on the current branch

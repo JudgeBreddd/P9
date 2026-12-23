@@ -10,6 +10,7 @@ import { appendFile, chmod, copyFile, mkdir, open, readdir, readFile, realpath, 
 import os from 'node:os';
 import path from 'node:path';
 import { listDirectory } from '../../packages/files/index.mjs';
+import { NOTE_MAX } from './ledger.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, HASH = /^[0-9a-f]{64}$/;
 const KINDS = ['transcript', 'events'];
@@ -133,6 +134,8 @@ export function createMove({ db, workspace, ownership, row, emit, stopConversati
     return { files: await Promise.all([...paths].sort().map(async (rel) => ({ path: rel, sha256: await fileHash(path.join(base, rel)) }))), outside };
   }
 
+  const noteOf = (id) => JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('quick-note:' + id)?.value ?? 'null')?.text;
+
   return {
     async sendAway(id) {
       await recovered;
@@ -169,7 +172,9 @@ export function createMove({ db, workspace, ownership, row, emit, stopConversati
         const part = async (file) => ({ bytes: (await stat(file)).size, sha256: await sha256(file) });
         // Codex: where the rollout goes on the server, the same day folder and name (no path of this computer's).
         const rollout = conversation.provider === 'codex' ? path.relative(codexSessions(), transcript).split(path.sep).join('/') : undefined;
-        return { status: 200, provider: conversation.provider, ...(rollout && { rollout }), session: conversation.session, title: conversation.title, folder: conversation.folder, created: conversation.created, from: cwdOf(conversation),
+        // The quick note is not an event, so it travels beside them.
+        const note = noteOf(id);
+        return { status: 200, provider: conversation.provider, ...(note && { note }), ...(rollout && { rollout }), session: conversation.session, title: conversation.title, folder: conversation.folder, created: conversation.created, from: cwdOf(conversation),
           parts: { transcript: await part(transcript), events: await part(staged(id + '.events')) }, ...files };
       } catch (error) { console.error(JSON.stringify({ event: 'P9_MOVE_STAGE_FAILED', code: error.code })); return refused(500, 'move-stage-failed'); }
     },
@@ -237,7 +242,7 @@ export function createMove({ db, workspace, ownership, row, emit, stopConversati
       const provider = body?.provider ?? 'claude';
       if (!AGENT[provider] || (provider === 'codex' ? typeof body.rollout !== 'string' || ROLLOUT.exec(body.rollout)?.[4] !== body.session : body.rollout !== undefined)) return refused(400, 'request-refused');
       if (!ID.test(id) || !ID.test(body?.session ?? '') || typeof body.title !== 'string' || body.title.length > 120 || typeof body.folder !== 'string' || body.folder.length > 4096 || body.folder.includes('\0')
-          || !fromOk(body.from) || !Number.isSafeInteger(body.created) || !KINDS.every((kind) => part(body.parts?.[kind]))
+          || (body.note !== undefined && (typeof body.note !== 'string' || body.note.length > NOTE_MAX)) || !fromOk(body.from) || !Number.isSafeInteger(body.created) || !KINDS.every((kind) => part(body.parts?.[kind]))
           || !Array.isArray(body.files) || body.files.length > MAX_FILES || !body.files.every((f) => relative(f?.path) && (f.sha256 === null || HASH.test(f.sha256)))) return refused(400, 'request-refused');
       if (!moves) return refused(503, 'move-unavailable');
       const here = row(id);
@@ -302,6 +307,7 @@ export function createMove({ db, workspace, ownership, row, emit, stopConversati
         db.prepare("INSERT INTO conversations (id, provider, title, session, state, created, folder) VALUES (?, ?, ?, ?, 'stopped', ?, ?)")
           .run(id, provider, body.title, body.session, body.created, folder);
         for (const event of events) insert.run(id, event.type, JSON.stringify(event.data), event.at);
+        if (body.note) db.prepare('INSERT OR REPLACE INTO prefs (key, value) VALUES (?, ?)').run('quick-note:' + id, JSON.stringify({ text: body.note, rev: 1 }));
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
       emit(id, 'moved-in', { from: body.from, to: cwd });

@@ -35,7 +35,7 @@ import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey 
 import { NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { defaultEffort } from '../../packages/protocol/effort.mjs';
 import { readPiece } from './pieces.mjs';
-import { counted, eachImage, openAsk, placed } from './ledger.mjs';
+import { counted, eachImage, openAsk, placed, NOTE_MAX } from './ledger.mjs';
 import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
@@ -422,6 +422,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   };
   const listeners = new Set();
   let projectsSeen = 0; // raised on every project saved or deleted; the live poll's reply carries it (events, below)
+  let quickNotesSeen = 0; // The same for a saved quick note, so an open note updates on every device
   const stops = new Map(); // conversation -> the Stop in progress
   const claims = new Map(); // conversation -> the token of the start that set it to 'turn' (prompt, after the note read)
   const failed = new Map(); // conversation -> the adapter whose cleanup could not be confirmed; the next Stop retries it
@@ -3976,6 +3977,22 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // Pinned: the user's mark on a chat, kept in prefs under pinned:<chat>. The sidebar's
     // list puts a pinned chat first and the unused-chats check (auto-archive.mjs) leaves it and its workers.
     pinned: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('pinned:' + id)?.value === 'on',
+    // The chat's quick note (ledger.mjs). A save names the revision it was typed on; on any other one it is refused
+    // with the saved text, so two devices never overwrite each other silently. The same text again is a lost answer's retry.
+    quickNote: (id) => (ID.test(id) && row(id) ? { status: 200, ...ledger.quickNote(id) } : refused(404, 'unknown-conversation')),
+    saveQuickNote(id, body) {
+      const conversation = ID.test(id) && row(id);
+      if (!conversation) return refused(404, 'unknown-conversation');
+      if (typeof body?.text !== 'string' || body.text.length > NOTE_MAX || !Number.isSafeInteger(body.rev) || body.rev < 0) return refused(400, 'request-refused');
+      const kept = ledger.quickNote(id);
+      if (body.text === kept.text) return { status: 200, rev: kept.rev };
+      // The note goes with a chat sent to a remote (move.mjs): what is written here after that would be lost.
+      if (conversation.state === 'moving' || conversation.state === 'moved') return refused(409, conversation.state);
+      if (body.rev !== kept.rev) return { status: 409, error: 'note-changed', ...kept };
+      const { rev } = ledger.setQuickNote(id, body.text);
+      quickNotesSeen++; for (const wake of listeners) wake('quick-note'); // not an event: only the poll's counter says it
+      return { status: 200, rev };
+    },
     setPinned(id, body) {
       if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
       if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'on' || typeof body.on !== 'boolean') return refused(400, 'request-refused');
@@ -4175,7 +4192,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         events = ledger.after(after);
       }
       // closing: this daemon is shutting down (a restart, an update or a stop), so a screen can say so before it goes.
-      return { status: 200, ...out({ events }), cursor: events.length ? events.at(-1).cursor : after, projects: projectsSeen, ...(closing && { closing: true }) };
+      return { status: 200, ...out({ events }), cursor: events.length ? events.at(-1).cursor : after, projects: projectsSeen, quickNotes: quickNotesSeen, ...(closing && { closing: true }) };
     },
     // Daemon shutdown: wake every long poll so the server can close, stop every session, and return 'cleanup-failed'
     // if any scope may still hold work (the next start stops leftover scopes again).
