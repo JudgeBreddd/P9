@@ -300,7 +300,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       return { status: 200, ok: true };
     },
 
-    // The owner (desktop or a signed-in phone): initiate a link request to a peer machine's remote origin.
+    // From the desktop or a signed-in phone: initiate a link request to a peer machine's remote origin.
     async startRequest(originInput) {
       const peerOrigin = peerOriginOf(originInput);
       if (!peerOrigin) return { status: 400, error: 'invalid-origin' };
@@ -342,7 +342,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       };
     },
 
-    // The owner: finish a link once the other machine's owner approved the 6-digit code.
+    // Desktop or signed-in phone: finish a link once the other machine's owner approved the 6-digit code.
     async finishRequest(requestId) {
       const pending = outboundPending.get(String(requestId));
       if (!pending || pending.expires < now()) {
@@ -380,7 +380,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       return { status: 200, link };
     },
 
-    // The owner: approve or refuse an inbound link request.
+    // Desktop or signed-in phone: approve or refuse an inbound link request.
     approveRequest(id) {
       expire();
       const asked = db.prepare("SELECT machine_id FROM link_requests WHERE id = ? AND state = 'pending'").get(String(id));
@@ -393,7 +393,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       return updated ? { status: 200, result: 'refused' } : { status: 404, error: 'unknown-request' };
     },
 
-    // The owner: unlink on this side, revoke local link sessions, and notify the peer if reachable.
+    // Desktop or signed-in phone: unlink on this side, revoke local link sessions, and notify the peer if reachable.
     async removeLink(machineId) {
       const row = db.prepare("SELECT * FROM machine_links WHERE machine_id = ? AND state = 'active'").get(String(machineId));
       if (!row) return { status: 404, error: 'unknown-link' };

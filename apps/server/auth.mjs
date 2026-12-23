@@ -1,5 +1,5 @@
 // Remote logins: per-device passkeys, synced device records across linked machines, and single-use login passes.
-// A device can enroll only after the owner approves it, on the desktop (Unix socket) or a phone already signed in; asking alone
+// A device can enroll only after the user approves it, on the desktop (Unix socket) or a phone already signed in; asking alone
 // never adds a device. by, on every action: 'desktop', 'self', or the id of the device that did it, kept in the audit.
 // Lock means the device needs a fresh passkey; revoke is final and always wins during cross-machine sync.
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
@@ -120,7 +120,7 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       audit('enroll-requested', null, id);
       return { status: 201, enrollment: id, code };
     },
-    // The owner only: the desktop, or a phone already signed in (server.mjs refuses a linked machine's window).
+    // Only the desktop, or a phone already signed in (server.mjs refuses a linked machine's window).
     approve(id, by = 'desktop') {
       expire();
       const changed = db.prepare("UPDATE enrollments SET state = 'approved', approved = ? WHERE id = ? AND state = 'pending'").run(now(), id).changes;

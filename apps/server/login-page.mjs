@@ -1,4 +1,4 @@
-// The remote login page: request enrollment (the owner approves it), register a passkey, or log in with one.
+// The remote login page: request enrollment (the user approves it), register a passkey, or log in with one.
 // Phase 11 builds the phone UI behind it; this page only gets a device a session.
 export const loginPage = '<!doctype html><html lang="en"><head><meta charset="utf-8">'
   + '<meta name="viewport" content="width=device-width, initial-scale=1"><title>P9 login</title>'
