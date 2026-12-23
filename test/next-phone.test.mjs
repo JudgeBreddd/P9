@@ -619,6 +619,8 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   assert.equal(await fileText(page), 'theirs\n');
   await text.press('ControlOrMeta+z');
   assert.equal(await fileText(page), 'theirs\n', 'undo does not bring the old text back over the disk\'s');
+  await editor.press('ControlOrMeta+z');
+  assert.equal(await page.locator('[aria-label="Search files"]').inputValue(), '', 'nor, with the cursor in no field, undo the search behind the file');
   await page.keyboard.press('Escape');
   // Markdown opens rendered; Edit shows its text, Preview renders it again.
   await view.locator('[data-file="readme.md"]').click();
@@ -636,7 +638,8 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   assert.match(await dock.inputValue(), /^`readme\.md` lines? [\d-]+:\n```markdown\n[^]*\*\*bold\*\*[^]*\n```\n$/);
   await dock.fill('');
   // The notices of the saves above lie over the bottom tabs until they go or are closed.
-  for (const notice = page.getByRole('button', { name: 'Close toast' }); await notice.count();) { await notice.first().click(); await page.waitForTimeout(600); }
+  // One behind another has no Close of its own until it is in front.
+  while (await page.locator('[data-slot="toast-content"]').count()) { await page.getByRole('button', { name: 'Close toast' }).first().click({ timeout: 2000 }).catch(() => {}); await page.waitForTimeout(600); }
   await tab('Files').click();
   // An image is shown read-only.
   await view.locator('[data-file="dot.png"]').click();
