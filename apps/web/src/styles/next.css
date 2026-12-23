@@ -209,7 +209,7 @@ body {
   background: linear-gradient(
     to bottom,
     var(--background) 0%,
-    rgba(0, 0, 0, 0.78) 32%,
+    color-mix(in oklab, var(--background) 78%, transparent) 32%,
     transparent 100%
   );
 }
@@ -218,7 +218,7 @@ body {
   background: linear-gradient(
     to top,
     var(--background) 0%,
-    rgba(0, 0, 0, 0.68) 36%,
+    color-mix(in oklab, var(--background) 68%, transparent) 36%,
     transparent 100%
   );
 }
@@ -234,7 +234,7 @@ body {
   background: linear-gradient(
     to left,
     var(--background) 0%,
-    rgba(0, 0, 0, 0.7) 40%,
+    color-mix(in oklab, var(--background) 70%, transparent) 40%,
     transparent 100%
   );
 }
