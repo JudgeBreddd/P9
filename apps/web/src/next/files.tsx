@@ -744,7 +744,8 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt, fi
 type Net = Parameters<typeof phoneRequest>[3]
 const LOST = /^dev-root-(unset|changed)$/
 
-export function phoneFiles(place: string | null, onLost: () => void, net?: Net): Files {
+// wrote: called after each save, new file or folder, rename and delete that went through.
+export function phoneFiles(place: string | null, onLost: () => void, net?: Net, wrote: () => void = () => {}): Files {
   const q = (p: string) => "path=" + encodeURIComponent(p) + (place ? "&root=" + encodeURIComponent(place) : "")
   const get = async (route: string, p: string) => { const r = await phoneRequest("GET", route + "?" + q(p), undefined, net); if (place && LOST.test(r.body?.error ?? "")) onLost(); return r }
   const change = async (method: string, route: string, body: Record<string, unknown>) => {
@@ -752,6 +753,7 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net):
     if (place && LOST.test(r.body?.error ?? "")) onLost()
     // Refused in front of the route (the session or its CSRF token ended): the route itself answers a locked name with a 400.
     if (r.status === 401 || (r.status === 403 && r.body?.error === "request-refused")) return { error: "this phone's sign-in ended; reload the page to sign in again" }
+    if (r.status < 300) wrote()
     return done(r)
   }
   return {
@@ -774,7 +776,9 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net):
       if (r.status === 409 && r.body?.kind === "conflict") return { conflict: { diskContent: r.body.diskContent as string, diskHash: r.body.diskHash as string | undefined } }
       // Not onLost: the editor stays open with the text, and opening the folder again brings it back under the same place.
       if (place && LOST.test(r.body?.error ?? "")) return { error: "the outside folder closed (P9 restarted, or this phone was locked); open it again with Change folder, then save" }
-      return r.status === 200 ? saved(r) : { error: saveWords(r) }
+      if (r.status !== 200) return { error: saveWords(r) }
+      wrote()
+      return saved(r)
     },
     edit: {
       make: (path, folder) => change("POST", "/files", folder ? { path, folder } : { path, content: "" }),
@@ -789,7 +793,11 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net):
       stop: async (id) => stopped(await phoneRequest("POST", "/terminals/" + encodeURIComponent(id) + "/stop", {}, net)),
     },
     // In the workspace only, where the scratch folder is.
-    ...(!place && { scratch: scratchFiles((body) => phoneRequest(body.type ? "POST" : body.folder === undefined ? "GET" : "PUT", "/files/scratch", body.type || body.folder !== undefined ? body : undefined, net)) }),
+    ...(!place && { scratch: scratchFiles(async (body) => {
+      const r = await phoneRequest(body.type ? "POST" : body.folder === undefined ? "GET" : "PUT", "/files/scratch", body.type || body.folder !== undefined ? body : undefined, net)
+      if (r.status === 201) wrote()
+      return r
+    }) }),
   }
 }
 
@@ -804,7 +812,11 @@ const FOLDER_REFUSED: Record<string, string> = { "root-not-found": "No folder th
 // and the file that was open opens again if it is in this folder.
 export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: Net; openAt?: OpenAt | null; find?: boolean; found?: () => void; ask?: Ask; changes?: ChangesOf }) {
   const [reviewing, setReviewing] = React.useState<string | null>(null)
-  const changed = changes?.st ? changes.st.files.length + (changes.st.more ?? 0) : 0
+  const changed = changes?.st ? new Set(changes.st.files.map((f) => f.path)).size + (changes.st.more ?? 0) : 0
+  // The button's count is read again when this page opens and after each write made here: no turn ends to do it.
+  const recount = React.useRef(changes?.refresh)
+  recount.current = changes?.refresh
+  React.useEffect(() => { recount.current?.() }, [changes?.chatId])
   const findRef = useFind(find, found)
   const [place, setPlace] = React.useState<string | null | undefined>(undefined)
   const [query, setQuery] = React.useState("")
@@ -821,7 +833,7 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
     })
   }, [net])
   const lost = React.useCallback(() => { setPlace(null); setOpenName(null); say({ kind: "files", txt: "Outside folder closed: back in the workspace.", level: "warn" }, true) }, [])
-  const files = React.useMemo(() => place === undefined ? null : phoneFiles(place, lost, net), [place, lost, net])
+  const files = React.useMemo(() => place === undefined ? null : phoneFiles(place, lost, net, () => recount.current?.()), [place, lost, net])
   const change = async (path: string | null) => {
     const r = await phoneRequest("POST", "/files/root", { path }, net)
     if (r.status !== 200) { setNote(FOLDER_REFUSED[r.body?.error ?? ""] ?? "Not opened: " + why(r)); return }

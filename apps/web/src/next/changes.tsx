@@ -19,7 +19,10 @@ export type ChangesOf = {
   refresh: () => void
 }
 
-export default function Changes({ chatId, title, st: live, actions: now, onClose }: ChangesOf & { onClose: () => void }) {
+// The pull request dialogs open over this view but are not inside it, so their Escape reaches it too.
+const PR_OPEN = '[data-slot="github-reference"], [data-slot="github-pulls"]'
+
+export default function Changes({ chatId, title, st: live, actions: now, refresh, onClose }: ChangesOf & { onClose: () => void }) {
   // A status read that failed leaves the last one up, with its actions: a commit being written is not lost to it, and the
   // daemon refuses one the folder has moved past.
   const last = React.useRef({ st: live, actions: now })
@@ -28,7 +31,9 @@ export default function Changes({ chatId, title, st: live, actions: now, onClose
   const [path, setPath] = React.useState<string | null>(null)
   const list = React.useRef<HTMLUListElement>(null)
   // A file that is committed or put back while it is open is no change any more: back to the list.
-  const file = st?.files.find((f) => f.path === path)
+  // A file taken out of git but kept on disk is listed as deleted and as new; its diff is the new one, so that row stays.
+  const files = [...new Map(st?.files.map((f) => [f.path, f])).values()]
+  const file = files.find((f) => f.path === path)
   const back = () => {
     // The row takes the focus before the Back button goes: the dialog takes back a focus that was lost.
     if (list.current) list.current.hidden = false
@@ -36,7 +41,7 @@ export default function Changes({ chatId, title, st: live, actions: now, onClose
     setPath(null)
   }
   return (
-    <Dialog open onOpenChange={(open, why) => { if (open) return; if (file && why.reason === "escape-key") back(); else onClose() }}>
+    <Dialog open onOpenChange={(open, why) => { if (open || (why.reason === "escape-key" && document.querySelector(PR_OPEN))) return; if (file && why.reason === "escape-key") back(); else onClose() }}>
       <DialogContent data-slot="changes" className={EDITOR_FRAME}>
         <div className="flex min-w-0 items-center gap-1 py-1 pr-10 pl-2">
           {file && <Button type="button" variant="ghost" size="icon-sm" aria-label="Back to the changed files" autoFocus onClick={back}><ChevronLeftIcon /></Button>}
@@ -46,7 +51,7 @@ export default function Changes({ chatId, title, st: live, actions: now, onClose
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-y border-border bg-background">
           {/* Hidden, not gone, while a diff is open: Back finds it scrolled where it was. */}
           <ul ref={list} hidden={!!file} className="min-h-0 flex-1 overflow-y-auto">
-            {st?.files.map((f) => {
+            {files.map((f) => {
               const cut = f.path.replace(/\/$/, "").lastIndexOf("/") + 1
               return (
                 <li key={f.path} className="border-b border-border/50">
@@ -61,9 +66,9 @@ export default function Changes({ chatId, title, st: live, actions: now, onClose
               )
             })}
             {!!st?.more && <li className="px-3 py-2 text-xs text-muted-foreground">and {st.more} more</li>}
-            {st && !st.files.length && <li className="px-3 py-6 text-center text-xs text-muted-foreground">Nothing has changed since the last commit.</li>}
+            {st && !files.length && <li className="px-3 py-6 text-center text-xs text-muted-foreground">Nothing has changed since the last commit.</li>}
           </ul>
-          {file && <OneFile key={file.path} chatId={chatId} file={file} st={st} />}
+          {file && <OneFile key={file.path} chatId={chatId} file={file} st={st} gone={refresh} />}
         </div>
         <div className="flex items-center px-2 py-1.5">{actions}</div>
       </DialogContent>
@@ -71,8 +76,9 @@ export default function Changes({ chatId, title, st: live, actions: now, onClose
   )
 }
 
-// One file's diff, read again whenever the status is; the last one stays up meanwhile.
-function OneFile({ chatId, file, st }: { chatId: string; file: GitFile; st: GitStatus | null }) {
+// One file's diff, read again whenever the status is; the last one stays up meanwhile. gone: the file is no change any
+// more, so the status is read again and the view goes back to the list without it.
+function OneFile({ chatId, file, st, gone }: { chatId: string; file: GitFile; st: GitStatus | null; gone: () => void }) {
   const [got, setGot] = React.useState<{ diff: string; truncated: boolean } | null>(null)
   const [failed, setFailed] = React.useState("")
   const [tries, setTries] = React.useState(0)
@@ -80,13 +86,15 @@ function OneFile({ chatId, file, st }: { chatId: string; file: GitFile; st: GitS
     let on = true
     void gitCall("gitDiff", { id: chatId, file: file.path }).then((r) => {
       if (!on) return
-      if (r?.status === 200) { setGot(r.body); setFailed("") }
-      else setFailed(!r ? "P9 did not answer." : (GIT_WHY as Record<string, string>)[r.body?.error] ?? "Git could not read this file's changes.")
+      if (r?.status === 200) { setGot(r.body); setFailed(""); return }
+      if (r?.body?.error === "file-not-changed") gone()
+      setFailed(!r ? "P9 did not answer." : (GIT_WHY as Record<string, string>)[r.body?.error] ?? "Git could not read this file's changes.")
     })
     return () => { on = false }
   }, [chatId, file.path, st, tries])
   const files = React.useMemo(() => filesOf(got?.diff ?? "").filter((f) => f.rows.length), [got?.diff])
-  const none = /^Binary files /m.test(got?.diff ?? "") ? "This is not a text file, so there are no lines to show."
+  const none = file.path.endsWith("/") ? "This folder is a git repository of its own, so its changes are not shown here."
+    : /^Binary files /m.test(got?.diff ?? "") ? "This is not a text file, so there are no lines to show."
     : file.filtered ? "No lines changed. The file goes through a content filter, which P9 does not run."
     : file.from ? "Renamed from " + file.from + ", with no other change." : "No lines changed."
   return (

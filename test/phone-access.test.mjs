@@ -486,6 +486,72 @@ test('at 390 px the phone reviews each changed file from Files, then commits', {
   assert.deepEqual(errors, []);
 });
 
+test('at 390 px a save in Files brings up the changed files, and the view keeps up with the folder', { timeout: 150000 }, async (t) => {
+  const { server, project, chat, browser, session, site } = await start(t);
+  await writeFile(path.join(site, 'kept.txt'), 'kept\n'); g(site, 'add', '.'); g(site, 'commit', '-qm', 'kept');
+  const linked = await server.desk(`/projects/${project}/github`, 'POST', { folder: 'site' });
+  assert.equal(linked.status, 200, linked.text);
+  assert.equal((await server.desk(`/chat/${chat}/prompt`, 'POST', { text: 'hello' })).status, 202);
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await context.addInitScript((csrf) => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); sessionStorage.setItem('p9-csrf', csrf); }, session.csrf);
+  const page = await context.newPage(), errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(server.origin + '/next/#chat=' + chat);
+  await page.getByText('echo:hello', { exact: true }).waitFor({ timeout: 30000 });
+  await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Files', exact: true }).click();
+  const files = page.locator('[data-slot="footer-page"][data-page="files"]'), open = page.locator('[data-slot="files-changes"]');
+
+  // A clean folder has no button; saving a file is enough to bring it up, with no turn and no return to the window.
+  await files.locator('[data-dir="site"]').click();
+  await files.locator('[data-file="site/base.txt"]').click();
+  assert.equal(await open.count(), 0);
+  const editor = page.locator('[data-slot="file-editor"]');
+  await editor.locator('[data-slot="file-text"]').fill('edited\n');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await editor.getByText('saved', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await editor.waitFor({ state: 'detached' });
+  await open.filter({ hasText: '1 changed file in ' }).waitFor({ timeout: 10000 });
+
+  // Taken out of git but kept on disk: git lists it twice, the view once. A folder with its own repository says so.
+  g(site, 'rm', '-q', '--cached', 'kept.txt');
+  await mkdir(path.join(site, 'nested')); g(path.join(site, 'nested'), 'init', '-q'); await writeFile(path.join(site, 'nested/a.txt'), 'a\n');
+  assert.equal(g(site, 'status', '--porcelain').split('\n').length, 4);
+  await open.click();
+  const view = page.locator('[data-slot="changes"]'), diff = view.locator('[data-slot="changes-diff"]'), row = (name) => view.locator(`[data-path="${name}"]`);
+  await row('nested/').waitFor();
+  assert.deepEqual(await view.locator('[data-path]').evaluateAll((all) => all.map((n) => n.dataset.path + ' ' + n.lastElementChild.textContent).sort()), ['base.txt changed', 'kept.txt new', 'nested/ new']);
+  await row('nested/').click();
+  await diff.getByText('This folder is a git repository of its own').waitFor();
+  await view.getByRole('button', { name: 'Back to the changed files' }).click();
+
+  // The pull request list opens over the view: a tap in it and its Escape leave the view, and the open diff, as they were.
+  await row('base.txt').click();
+  await diff.locator('[data-kind="add"]', { hasText: 'edited' }).waitFor();
+  await view.locator('[data-slot="git-menu"]').click();
+  await page.getByRole('menuitem', { name: 'Pull requests' }).click();
+  const pulls = page.locator('[data-slot="github-pulls"]');
+  await pulls.getByRole('heading', { name: 'Pull requests' }).click();
+  await page.keyboard.press('Escape');
+  await pulls.waitFor({ state: 'detached' });
+  await page.waitForTimeout(300); // a view that took the Escape too would be gone by now
+  assert.equal(await diff.count(), 1, 'the diff is still open');
+  await page.keyboard.press('Escape');
+  await diff.waitFor({ state: 'detached' });
+
+  // Put back on disk while it is listed: opening it finds no change, so the list comes back without it.
+  g(site, 'checkout', '-q', '--', 'base.txt');
+  await row('base.txt').click();
+  await row('base.txt').waitFor({ state: 'detached', timeout: 10000 });
+  await row('kept.txt').waitFor();
+  assert.equal(await diff.count(), 0);
+  await page.keyboard.press('Escape');
+  await view.waitFor({ state: 'detached' });
+  await open.filter({ hasText: '2 changed files in ' }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test('a phone opens web links only', () => {
   for (const url of ['javascript:alert(1)', 'file:///etc/hosts', '']) assert.throws(() => openTab(url), /only web links open/, url);
 });
