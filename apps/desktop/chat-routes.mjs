@@ -252,7 +252,9 @@ export const chatRoutes = (AGENT_IDS) => {
     // The front chat (chat.mjs): its switch, name and the open one; and the switch saved.
     front: () => ['GET', '/front'],
     // Or one of its two prompts (the front chat's settings): text, or null for the shipped one.
-    frontSetting: ({ on, prompt, text }) => (typeof on === 'boolean' ? ['POST', '/front/setting', { on }]
+    // Or whether it may wake stopped chats.
+    frontSetting: ({ on, wake, prompt, text }) => (typeof on === 'boolean' ? ['POST', '/front/setting', { on }]
+      : typeof wake === 'boolean' ? ['POST', '/front/setting', { wake }]
       : ['front', 'lane'].includes(prompt) && (text === null || typeof text === 'string') && ['POST', '/front/setting', { prompt, text }]),
     idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],
   };

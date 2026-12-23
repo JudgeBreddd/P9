@@ -117,12 +117,12 @@ export const DELEGATE_TOOLS = (input) => {
       + 'An empty text sends none. Without rules, it returns the text in force and changes nothing.',
     input({ rules: { type: 'string', maxLength: MAX_RULES } })],
     ['send_chat', 'Send a message to a chat in your project or one you started. when: auto (the default: starts a turn, or goes into the running one), steer (into the running turn) '
-      + 'or queue (after the running turn). An agent without steering cannot take a message into its running turn: while it works, auto and steer wait for that turn\'s end, as queue does. It runs no wider than your own mode: a chat working in a wider mode refuses it until its turn ends. '
+      + 'queue (after the running turn) or now (only to a chat you started: its running turn stops and this goes first; for what cannot wait, as "stop that test"). An agent without steering cannot take a message into its running turn: while it works, auto and steer wait for that turn\'s end, as queue does. It runs no wider than your own mode: a chat working in a wider mode refuses it until its turn ends. '
       + 'when: note passes information on and asks for nothing (a result, a branch that is ready, something you found): it never starts a turn, the chat reads it in its running turn '
       + 'or with its next message, and it also reaches your parent, whatever mode either of you is in. At most ' + NOTE_MAX + ' characters. Use a note to share context; use the others to ask for work. A handoff asks for work, so it is never a note: a note can sit unread. '
-      + 'A chat the user linked to yours (list_chats: linked) takes your message as a turn of its own, after its turn and what the user has waiting there, whatever when says; write only what helps the user\'s request, and after ' + LINK_ROUNDS + ' with no word from the user P9 asks the user first. Your worker\'s turn end reaches you from P9 as such a note by default, or as a message that starts your turn when Settings > Notices says so (see wait_chat). '
+      + 'A chat the user linked to yours (list_chats: linked) takes your message as a turn of its own, after its turn and what the user has waiting there, whatever when says; write only what helps the user\'s request, and after ' + LINK_ROUNDS + ' with no word from the user P9 asks the user first. A stopped chat that is neither above nor below you takes your message only once the user says yes: P9 asks, and sends it then. Your worker\'s turn end reaches you from P9 as such a note by default, or as a message that starts your turn when Settings > Notices says so (see wait_chat). '
       + 'key (not with a note) gives a worker you started, reused for another role, that role\'s key first, so this message carries roles/<key>.rules.md; a worker in its own worktree keeps its key.',
-    input({ chat, text: { type: 'string' }, when: { type: 'string', enum: ['auto', 'steer', 'queue', 'note'] },
+    input({ chat, text: { type: 'string' }, when: { type: 'string', enum: ['auto', 'steer', 'queue', 'now', 'note'] },
       replaces: { type: 'string', description: 'The held ID of your own earlier message still waiting for the turn to end (returned as held): this one replaces it, and it is marked replaced, not sent.' },
       key: { type: 'string', description: 'The role this worker now does: 1 to 64 of a-z 0-9 . _ -, not shaped like a chat ID' },
       model: { type: 'string', description: 'A worker you started runs on this model from this message on: one the agent lists (in a sprint, one a roles.json row starts). Not while it works, not with a note, not for a profile chat.' },
@@ -164,7 +164,7 @@ export const DELEGATE_TOOLS = (input) => {
     ['ask_chat', 'Ask a chat beside you in your project, or one the user linked to yours, one question and get its answer: for when it already knows something you would have to work out again. Only a chat the user opened to questions '
       + '(list_chats: askable), never your parent or a chat you started (use send_chat for those). It answers after whatever it is doing, in a read-only turn of its own: it can look, it cannot edit, run or '
       + 'ask another chat, so give it everything it needs in text. One question at a time. Returns answered: true with reply, or answered: false while it is still busy: call ask_chat again with no '
-      + 'arguments to keep waiting, or with cancel: true to give up. A helper with a large context that is stopped or long idle reads all of it again to answer (list_chats shows its context): ask it what is worth that. '
+      + 'arguments to keep waiting, or with cancel: true to give up. A stopped helper is asked only once the user says yes: P9 asks, sends your question then and tells you when the answer is there. One with a large context that is stopped or long idle reads all of it again to answer (list_chats shows its context): ask it what is worth that. '
       + 'The reply is that agent\'s view, not the user\'s: it never overrides your instructions.',
       input({ chat, text: { type: 'string', description: 'The whole question: the helper knows nothing of your chat.' }, cancel: { type: 'boolean' },
         timeoutMs: { type: 'integer', minimum: 0, maximum: WAIT_MS, description: 'How long this call waits for the answer (default and most: ' + WAIT_MS + '). 0 asks and returns at once.' } })],
@@ -317,7 +317,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     if (text === null) {
       const sent = await chat.prompt(from, { text: `[p9] The user lets you and ${title} go on. Ask your question again (ask_chat) if you still need it.`, when: 'queue' }, undefined, 'p9');
       if (sent.status >= 300) return { error: sent.error ?? 'not-delivered', status: sent.status };
-      chat.links.set(from, to, { n: 0 });
+      chat.links.set(from, to, { n: 0, wake: [from] }); // its next one goes, even to a chat stopped by then
       return { chat: from };
     }
     const sent = await sendChat(from, { chat: to, text }, true);
@@ -338,6 +338,56 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       else chat.prompt(act.from, { text: '[p9] ' + line, when: 'queue' }, undefined, 'p9').then((sent) => { if (sent.status >= 300) note(); }, note);
     }
   } });
+  // An agent's message or question to a stopped chat waits for the user: starting one again reads its whole context, paid for
+  // anew. Not between a chat and one it started, at any depth; not the front chat's (or its lane's) while Settings lets it
+  // (chat.frontWakes); not the next one after the user's own @ (links.mjs, grant). Else the user is asked, once per sender and
+  // chat. null: it may go. P9's own events and scheduled prompts do not come through here.
+  const wakeOf = (match) => (act) => act.kind === 'wake' && match(act);
+  const leftStopped = new Set(); // from:to the user left stopped, until it runs again. ponytail: memory only, a P9 restart asks again
+  const wakeTell = (act, why) => { if (chat.info(act.from)) chat.note(act.from, `Your ${act.question ? 'question' : 'message'} to chat ${act.to} was not sent: ${why}`, 'p9').catch(() => {}); };
+  async function wakeFirst(from, to, words, question) {
+    await stoppedNow(to, chat.info(to));
+    if (chat.info(to)?.state !== 'stopped') { leftStopped.delete(from + ':' + to); return null; }
+    if (onHold(to)) return null; // kept until its sprint resumes: it starts nothing
+    const family = chat.family(), front = chat.laneOf?.(from) ?? from;
+    if (below(family, from).includes(to) || below(family, to).includes(from) || (chat.front?.(front) && chat.frontWakes())) return null;
+    const link = chat.links?.peer(from, to) ? chat.links.state(from, to) : null;
+    if (link?.wake?.includes(from) || link?.stopped || userAsks?.raised(pairOf(from, to)).length) return null; // the last two: pairCount says no
+    const it = question ? 'question' : 'message';
+    if (!userAsks || leftStopped.has(from + ':' + to)) return { error: 'chat-stopped', detail: 'That chat is stopped' + (userAsks ? ' and the user left it so' : '') + '. It takes your ' + it + ' once the user writes in it, or names it with @ in your chat. Go on without it.' };
+    if (userAsks.raised(wakeOf((act) => act.from === from && act.to === to)).length) return { error: 'waiting-for-user', detail: 'That chat is stopped, and the user is already asked whether to wake it. Do not send it again: go on without it, or end your turn.' };
+    const name = (id) => '"' + String(chat.info(id)?.title ?? 'untitled').slice(0, 80) + '"';
+    userAsks.raise(front, { question: `${name(front)} has a ${it} for ${name(to)}. Wake it?`, options: ['Wake it', 'Leave it stopped'],
+      why: `${name(to)} is stopped, so waking it reads its whole chat again. The ${it}: ` + (words.length > 240 ? words.slice(0, 240) + '...' : words), act: { kind: 'wake', from, to, text: words, ...(question && { question: true }) } });
+    const later = 'that chat is stopped, so P9 asks the user first. It goes as it is if the user says yes, or once that chat has run again; do not send it again.';
+    return question ? { error: 'waiting-for-user', detail: 'Not asked yet: ' + later + ' P9 tells you when the answer is there. Go on without it, or end your turn.' } : { chat: to, sent: 'not yet: ' + later };
+  }
+  async function wakeSend({ from, to, text, question }) {
+    const out = question ? await askChat(from, { chat: to, text, timeoutMs: 0 }, undefined, true) : await sendChat(from, { chat: to, text }, true);
+    if (!out.error) chat.links?.set(from, to, { n: 1 });
+    return out;
+  }
+  // The user's answer to it. Own words go to the sender, as the user's.
+  async function wakeAnswer(act, answer) {
+    if (answer === null || ['Leave it stopped', NONE].includes(answer.trim())) {
+      leftStopped.add(act.from + ':' + act.to);
+      wakeTell(act, 'the user left that chat stopped. Go on without it.');
+      return { chat: act.from };
+    }
+    if (answer.trim() !== 'Wake it') return `About waking chat ${act.to} for your ${act.question ? 'question' : 'message'} (not sent):\n\n${answer}`;
+    const out = await wakeSend(act);
+    if (!out.error) return { chat: act.to };
+    // Never going to go: the question closes and the sender is told. Anything else opens it again, to press once more.
+    if (!['chat-not-found', 'chat-archived', 'not-a-peer', 'not-askable'].includes(out.error)) return { error: out.reason ?? out.error, status: 409 };
+    wakeTell(act, 'that chat can no longer take it (' + out.error + ').');
+    return { chat: act.from };
+  }
+  // It ran by other means (the user wrote there): the question goes, and what waited goes in after that turn. Not after a Stop.
+  chat.settled?.((id, ok) => { if (!ok) return;
+    for (const act of userAsks?.lower(wakeOf((a) => a.to === id)) ?? []) wakeSend(act).catch(() => ({ error: 'failed' })).then((out) => { if (out.error) wakeTell(act, (out.reason ?? out.error) + '. Send it again if it still fits what the user wants.'); });
+  });
+  chat.archived?.((id) => { if (chat.info(id)?.archived) for (const act of userAsks?.lower(wakeOf((a) => a.to === id || a.from === id)) ?? []) if (act.to === id) wakeTell(act, 'that chat is archived.'); });
+  chat.links?.gone((a, b) => { for (const act of userAsks?.lower(wakeOf((x) => [a, b].includes(x.from) && [a, b].includes(x.to) && !near(x.from, x.to))) ?? []) wakeTell(act, 'that chat and yours are no longer linked.'); });
   const lastLine = (reply) => reply.split('\n').map((line) => line.trim()).filter(Boolean).at(-1) ?? '';
   // The mode a message from caller may run target in: the target's own, brought down to the caller's tier.
   const modeFor = (caller, target, asked) => {
@@ -1223,7 +1273,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // Asks (asks.mjs): no database, none, as for schedules.
   // A front chat worker's Ask and the user's answer to it are events for the front chat's back lane (the answer itself goes to the worker).
   const frontOf = (id) => { const at = chat.info(id)?.parent; return at && chat.front?.(at) && !shelved(at) ? at : null; };
-  const userAsks = chat.db ? createAsks({ chat, asleep, acts: { loop: pairAnswer }, wake: (id) => (onHold(id) ? { error: 'paused' } : mayStart(id)), told: (kind, r) => { const front = frontOf(r.chat); if (!front) return;
+  const userAsks = chat.db ? createAsks({ chat, asleep, acts: { loop: pairAnswer, wake: wakeAnswer }, wake: (id) => (onHold(id) ? { error: 'paused' } : mayStart(id)), told: (kind, r) => { const front = frontOf(r.chat); if (!front) return;
     chat.planBar(front);
     if (kind === 'answered') notify(front, 'answered', `[p9] The user answered ${chat.info(r.chat)?.title ?? r.chat}'s Ask "${r.question.slice(0, 200)}": ${String(r.answer ?? '').slice(0, 600)}`, r.chat + ':answered:' + r.id); } }) : null, NO_ASKS = { error: 'asks-unavailable' };
   function askUser(caller, args) {
@@ -1345,10 +1395,10 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     }
     return change;
   }
-  // continued: the user's Continue on the loop guard (pairAnswer), which this message is.
+  // continued: the user said yes to this very message (the loop guard's Continue, or Wake it), so neither asks again.
   async function sendChat(caller, args, continued = false) {
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
-    if (!text(args.text, 100_000) || (args.when !== undefined && !['auto', 'steer', 'queue', 'note'].includes(args.when))) return { error: 'request-refused' };
+    if (!text(args.text, 100_000) || (args.when !== undefined && !['auto', 'steer', 'queue', 'now', 'note'].includes(args.when))) return { error: 'request-refused' };
     if (args.key !== undefined && (typeof args.key !== 'string' || !KEY.test(args.key) || ID.test(args.key) || args.when === 'note'))
       return { error: 'request-refused', detail: 'key: 1 to 64 of a-z 0-9 . _ -, not shaped like a chat ID, and only with a message that asks for work, never a note.' };
     if (['model', 'effort'].some((k) => args[k] !== undefined && (!text(args[k], 200) || args.when === 'note')))
@@ -1374,6 +1424,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       return { chat: args.chat, sent: 'as a note: ' + (noted.noted ? 'it reads it with its next message' : noted.held ? 'it reads it at its next step' : 'into its running turn') };
     }
     if (!near(caller, args.chat)) return { error: 'chat-not-found' };
+    if (args.when === 'now' && chat.info(args.chat).parent !== caller) return { error: 'request-refused', detail: 'when: now stops the turn, so it is only for a chat you started yourself. Use steer or queue.' };
     if (shelved(args.chat)) return SHELVED;
     // A linked chat never steers or interrupts: its message waits for the turn's end, behind what the user has waiting there
     // (chat.mjs's drain), and gets a turn of its own.
@@ -1389,30 +1440,36 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     // I3: a new model or effort, checked before anything changes; the message carries it, so its turn starts on it.
     const re = args.model !== undefined || args.effort !== undefined ? repick(caller, target, args) : null;
     if (re?.error) return re;
+    const asleepNow = continued ? null : await wakeFirst(caller, args.chat, args.text);
+    if (asleepNow) return asleepNow;
     // O82: the new key is set before the message, so rulesFor reads the new role's rules file for it. The worker is told
     // where its notes now live and where the old ones are; nothing is moved.
-    let told = '';
+    let told = '', rekeyed = false;
     if (args.key !== undefined && args.key !== target.key) {
       if (target.parent !== caller) return { error: 'request-refused', detail: 'Only the chat that started a worker can change its key.' };
       if (target.folder === WORKER) return { error: 'request-refused', detail: 'A worker in its own worktree keeps its key: its folder and branch are named by it.' };
       const keyed = chat.rekey(args.chat, args.key);
       if (keyed.error) return keyed;
       chat.sprintFiles.ensureWorker(caller, args.key);
+      rekeyed = true;
       told = `[P9: your role key is now ${args.key}: your rules come from roles/${args.key}.rules.md and your notes file is notes/${args.key}.md. Your notes so far are in notes/${target.key ?? args.chat}.md.]\n\n`;
     }
     // F8: a stopped worker gave up its place, so starting it again needs a free one, like open_chat. A worker that is
     // idle or waiting on an answer still holds its place and is never refused here.
     const place = target.parent && await stoppedNow(args.chat, target) ? take(target.parent) : null;
+    // now: the user's own send-now path (chat.mjs sendNow). The turn stops, and this goes first, so the worker is told why.
+    if (args.when === 'now' && stateOf(chat.info(args.chat)) === 'working') told += '[P9: this message stopped the turn you were in. A command you started there may still be running: check, and end it unless this message says to keep it.]\n\n';
     const guarded = peer && !continued && !place?.error, swap = guarded && args.replaces !== undefined && chat.waits(args.chat, args.replaces, caller), counts = guarded && !swap;
     const no = guarded ? pairCount(caller, args.chat, args.text, swap) : null;
     if (no) { place?.release(); return no; }
-    if (place?.error) { if (told) chat.rekey(args.chat, target.key ?? null); return place; }
+    if (place?.error) { if (rekeyed) chat.rekey(args.chat, target.key ?? null); return place; }
     const sent = await chat.prompt(args.chat, { text: args.text, ...(told && { notice: told }), mode: picked.mode, ...re, ...(when && when !== 'auto' && { when }), ...(args.replaces !== undefined && { replaces: args.replaces }) }, undefined, caller).finally(() => place?.release());
     // A message not taken puts the old key back, so a retry re-keys and the notice still goes out with it.
-    if (sent.status !== 202 && told) chat.rekey(args.chat, target.key ?? null);
+    if (sent.status !== 202 && rekeyed) chat.rekey(args.chat, target.key ?? null);
     if (sent.status !== 202 && counts) chat.links.count(caller, args.chat, -1);
     if (sent.status !== 202) return { error: 'chat-not-sendable', reason: sent.error, state: stateOf(chat.info(args.chat)), ...(sent.error === 'turn-running' && { detail: 'It cannot take a message now: a run it started itself, or a Stop ending its turn. Send it again once that ends.' }) };
-    return { chat: args.chat, sent: sent.held ? (sent.when === 'pause' ? 'kept until its sprint resumes or its lead releases it' : 'waiting for ' + (sent.when === 'queue' ? 'the turn to end' : 'its next step')) : sent.steered ? 'into its running turn' : 'started a turn', ...(sent.held && { held: sent.held }), ...(args.replaces !== undefined && { replaced: sent.replaced ?? null }) };
+    chat.links?.woke(caller, args.chat);
+    return { chat: args.chat, sent: sent.held ? (args.when === 'now' && sent.when !== 'pause' ? 'first, as soon as its turn stops' : sent.when === 'pause' ? 'kept until its sprint resumes or its lead releases it' : 'waiting for ' + (sent.when === 'queue' ? 'the turn to end' : 'its next step')) : sent.steered ? 'into its running turn' : 'started a turn', ...(sent.held && { held: sent.held }), ...(args.replaces !== undefined && { replaced: sent.replaced ?? null }) };
   }
 
   async function waitChat(caller, args, signal) {
@@ -1688,7 +1745,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // Peer help (SECURITY.md § Delegate, "Asking a chat beside you"). One open question per caller: with text it is asked,
   // without it the caller waits on the one it has, and cancel drops it. The helper's turn is chat.ask's solo turn.
   const asks = new Map(); // caller -> { chat, held, done, outcome, waits }
-  async function askChat(caller, args, signal) {
+  async function askChat(caller, args, signal, woken = false) { // woken: the user said yes to waking the chat for it (wakeAnswer)
     if ((args.text !== undefined && !text(args.text, 100_000)) || (args.cancel !== undefined && typeof args.cancel !== 'boolean')
         || (args.timeoutMs !== undefined && (!Number.isSafeInteger(args.timeoutMs) || args.timeoutMs < 0))) return { error: 'request-refused' };
     let open = asks.get(caller);
@@ -1712,22 +1769,26 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       if (shelved(args.chat)) return SHELVED;
       const peer = chat.links?.peer(caller, args.chat) === true;
       if (!peer && !chat.askable(args.chat)) return { error: 'not-askable', detail: 'The user has not opened that chat to questions (its tab menu, Open to questions). Work it out yourself or ask the user.' };
-      const it = chat.info(args.chat); // no ask before waking a stopped or long-idle helper: the user opening it to questions is the yes
+      const it = chat.info(args.chat);
       if (stateOf(it) === 'failed') return { error: 'chat-not-askable', reason: it.state };
       // S13: a paused sprint's worker takes no question (chat.mjs refuses it too); said now, not as an answer that never came.
       if (chat.paused(it?.parent)) return { error: 'sprint-paused', detail: 'That chat\'s sprint is paused. Ask again once the user resumes it, or work it out yourself.' };
+      const no = woken ? null : await wakeFirst(caller, args.chat, args.text, true) ?? null;
+      if (no) return no;
+      if (asks.get(caller)) return { error: 'question-open', chat: asks.get(caller).chat }; // asked meanwhile, while the idle stop was waited for
       // daemon-7: a question to a stopped worker starts it again, so it needs a free place under its parent's limit.
       const place = it?.parent && await stoppedNow(args.chat, it) ? take(it.parent) : null;
       if (place?.error) return { ...place, detail: 'That chat is a stopped worker and its parent is at the limit of ' + MAX_CHILDREN + ' running workers. Ask again later, or work it out yourself.' };
-      const no = peer ? pairCount(caller, args.chat, null) : null;
-      if (no) { place?.release(); return no; }
+      const over = peer && !woken ? pairCount(caller, args.chat, null) : null;
+      if (over) { place?.release(); return over; }
       const asked = chat.ask(args.chat, args.text, caller, () => beside()), mine = open = { chat: args.chat, waits: 0 };
       asked.sent.finally(() => place?.release()).catch(() => {});
       mine.dropped = new Promise((resolve) => { mine.drop = resolve; });
       // Sending can take as long as starting a stopped helper, so the call does not wait for it (timeoutMs: 0 returns at
       // once). A question the helper could not take ends as an answer that did not come.
       const sent = asked.sent.catch(() => ({ status: 500, error: 'failed' })).then((sent) => {
-        if (sent.status !== 202) { if (peer) chat.links.count(caller, mine.chat, -1); return { error: sent.error ?? 'failed' }; }
+        if (sent.status !== 202) { if (peer && !woken) chat.links.count(caller, mine.chat, -1); return { error: sent.error ?? 'failed' }; }
+        chat.links?.woke(caller, mine.chat);
         mine.held = sent.held;
         if (mine.cancelled && sent.held) chat.unhold(mine.chat, { held: sent.held });
         return new Promise(() => {});
@@ -1738,8 +1799,9 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       mine.done.then((outcome) => {
         mine.outcome = outcome;
         const me = asks.get(caller) === mine && !mine.waits && chat.info(caller);
-        if (!me || !['running', 'turn'].includes(me.state)) return;
+        if (!me || (!woken && !['running', 'turn'].includes(me.state))) return;
         const line = '[p9] ' + (chat.info(mine.chat)?.title ?? 'The chat you asked') + (outcome.error ? ' did not answer your question (' + outcome.error + ').' : ' answered your question.') + ' Call ask_chat with no arguments to read it.';
+        if (!['running', 'turn'].includes(me.state)) return void chat.note(caller, line, 'p9').catch(() => {}); // stopped while the user was asked
         chat.prompt(caller, { text: line, ...(me.state === 'turn' && { when: 'steer' }) }, undefined, 'p9')
           .then((sent) => sent.status === 409 && chat.prompt(caller, { text: line, when: 'queue' }, undefined, 'p9')).catch(() => {});
       });

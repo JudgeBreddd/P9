@@ -17,7 +17,7 @@ test('Capcom: set only at create; its prompt rides the system prompt; its tool l
   const instance = await boot(t);
   // The switch: off on a new install, and while it is off no front chat is made.
   const { prompts, ...rest } = (await call(instance, '/front')).body;
-  assert.deepEqual(rest, { on: false, name: FRONT_NAME, open: null });
+  assert.deepEqual(rest, { on: false, wake: true, name: FRONT_NAME, open: null });
   assert.deepEqual(Object.keys(prompts), ['front', 'lane'], 'its two prompts, for Settings');
   const off = await call(instance, '/chat', 'POST', { provider: 'claude', front: true });
   assert.deepEqual([off.status, off.body.error], [409, 'front-off'], JSON.stringify(off.body));
@@ -111,7 +111,7 @@ test('Capcom: the switch shows the headset beside New chat; it starts one, then 
   const win = page.locator('[data-slot="settings-window"]');
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   await win.locator('nav').getByRole('button', { name: 'Chat Focus', exact: true }).click();
-  const box = win.getByRole('checkbox', { name: FRONT_NAME });
+  const box = win.getByRole('checkbox', { name: FRONT_NAME, exact: true });
   await box.waitFor({ timeout: 10000 });
   await box.scrollIntoViewIfNeeded();
   assert.equal(await box.isChecked(), false);
