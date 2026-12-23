@@ -19,10 +19,11 @@ export default function InlineVisual({ a, onFull, onError }: { a: Artifact; onFu
   const [height, setHeight] = React.useState(0)
   const [all, setAll] = React.useState(false)
   const [error, setError] = React.useState("")
+  const [fault, setFault] = React.useState("")
   React.useEffect(() => {
     const el = box.current
     if (!el || a.closed === false) return // a block still being written: drawn once it closes (half a graph would fail)
-    setError("")
+    setError(""), setFault("")
     const page = location.protocol === "p9:" ? "p9://frame/" : "/frame/"
     let grew = { over: 0, at: 0 } // per frame: a new one starts over
     const frame = mountVisual(el, a, { page, base: new URL("/frame/", location.href).href, onHeight: (h: number) => {
@@ -34,13 +35,15 @@ export default function InlineVisual({ a, onFull, onError }: { a: Artifact; onFu
         grew = { over, at: now }
         setHeight(Math.min(Math.ceil(h), MAX))
       },
-      onState: (kind: string, text: string) => { if (kind === "error") setError(text || "It drew nothing.") } }) // a later "rendered" keeps it
+      // a later "rendered" keeps it. Only the page's own error is the agent's to fix: P9's own lines (a link that left the
+      // frame, a runtime or the style kit that did not load) show here but are not reported.
+      onState: (kind: string, text: string, own?: boolean) => { if (kind === "error") setError(text || "It drew nothing."), setFault(own ? text || "It drew nothing." : "") } })
     frame.className = "visual-frame block size-full"
     return () => frame.remove()
   }, [a.kind, a.lang, a.src, a.closed]) // eslint-disable-line react-hooks/exhaustive-deps -- a new object per streamed chunk, the same visual
   const report = React.useRef(onError)
   report.current = onError
-  React.useEffect(() => { if (error) report.current?.(error) }, [error, !!onError])
+  React.useEffect(() => { if (fault) report.current?.(fault) }, [fault, !!onError])
   const tall = height > CAP
   return (
     <figure data-slot="visual" data-no-quote className="my-3 w-full min-w-0">

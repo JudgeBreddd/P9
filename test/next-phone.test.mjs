@@ -2780,7 +2780,7 @@ test('a phone draws a visual reply inline, full width, and opens it full screen'
   const server = await remoteDaemon(t, { setup });
   const chat = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
   const F = '```';
-  const text = `Here:\n\n| Step | Time |\n|---|---|\n| Build | 8.1 s |\n| Test | 820 ms |\n\n${F}html artifact Week\n<table><tr><th>Day</th><th>Runs</th></tr><tr><td>Mon</td><td data-num>12</td></tr></table><p>Read <a id="a" href="#">more</a></p>\n${F}\n`;
+  const text = `Here:\n\n| Step | Time |\n|---|---|\n| Build | 8.1 s |\n| Test | 820 ms |\n\n${F}html artifact Week\n<table><tr><th>Day</th><th>Runs</th></tr><tr><td>Mon</td><td data-num>12</td></tr></table><p>Read <a id="a" href="#">more</a> or <a id="b" href="/frame/?next">docs</a></p>\n${F}\n`;
   assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text })).status, 202);
   const { page, errors } = await phonePage(t, server, 'visual');
   const visual = page.locator('[data-slot="visual"]');
@@ -2803,5 +2803,11 @@ test('a phone draws a visual reply inline, full width, and opens it full screen'
   await page.frameLocator('[data-slot="artifact-view"] iframe').locator('#a').waitFor({ timeout: 15000 });
   await page.keyboard.press('Escape');
   await view.waitFor({ state: 'detached' });
+  // A link in the visual loads another page in its frame: P9 puts the frame back and says so, and that is P9's own line,
+  // not a failure for the agent to fix, so no report goes out.
+  await visual.frameLocator('iframe').locator('#b').click();
+  await visual.getByRole('alert').filter({ hasText: 'another page' }).waitFor({ timeout: 10000 });
+  await page.waitForTimeout(3000);
+  assert.equal(await page.getByText('A visual in your reply failed').count(), 0, 'a stopped navigation is not reported');
   assert.deepEqual(errors, []);
 });

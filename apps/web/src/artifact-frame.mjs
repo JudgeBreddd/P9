@@ -76,7 +76,7 @@ export function mountFrame(box, a, { page: src, base, onSelection, onState, onHe
     const text = typeof m.text === 'string' ? m.text : '';
     if (m.kind === 'ready') scripts.then(([list, more]) => frame.contentWindow?.postMessage({ p9: 'render', html: html + (typeof more === 'function' ? more() : more), scripts: list }, '*'), error => onState?.('error', error.message));
     else if (m.kind === 'selection') onSelection?.(text.slice(0, 4000));
-    else if (m.kind === 'rendered' || m.kind === 'error') onState?.(m.kind, text.slice(0, 500));
+    else if (m.kind === 'rendered' || m.kind === 'error') onState?.(m.kind, text.slice(0, 500), true); // true: the page's own, not P9's guard or a runtime that did not load
     else if (m.kind === 'height' && Number.isFinite(m.h)) onHeight?.(m.h);
     else if (m.kind === 'open' && typeof m.path === 'string') onOpen?.(m.path.slice(0, 1024));
   };

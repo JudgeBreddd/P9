@@ -2048,7 +2048,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     let sent: string[] = []
     try { sent = JSON.parse(localStorage.getItem("p9.visualFailed") ?? "[]") } catch {}
     if (sent.includes(key)) return
-    localStorage.setItem("p9.visualFailed", JSON.stringify([...sent, key].slice(-200)))
+    try { localStorage.setItem("p9.visualFailed", JSON.stringify([...sent, key].slice(-200))) } catch {} // full storage: sent anyway
     store.sendMessage(chat, `${VISUAL_FAILED} "${a.title}": ${error}`)
   }
   const visual = (a: Artifact, key: React.Key, msgId?: string) => (
