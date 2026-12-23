@@ -2451,6 +2451,12 @@ answers whichever screen the window loaded (https or http only).
 - **Environment.** Children get the daemon's allow-listed environment (`child-env.mjs`), plus `GIT_TERMINAL_PROMPT=0`
   so nothing waits on a prompt nobody can see. Push alone is also given `SSH_AUTH_SOCK`, the person's own ssh agent, so a
   push over ssh signs in as it would in their terminal; reads and Commit talk to no remote and get no agent.
+- **One file's changes.** `GET /chat/:id/git/diff?file=` serves the phone's Changes view (Files) that file's `git diff`
+  against `HEAD`, read as the commit writer below reads it: on the frozen config (no filter, textconv or external diff
+  runs), with no git run inside a submodule. The path must be one the chat folder's status lists at that moment, exactly
+  as it lists it; anything else answers 409 `file-not-changed`, so an unchanged, ignored or outside file is never read.
+  A symlink shows its target's name, never what it points at. At most 250,000 characters go out, marked when cut. It
+  writes nothing.
 - **Written text.** Write it, in the Commit and Open PR dialogs, has an agent write the message, or the PR's title and
   body (`action: 'write'`, `kind` `commit` or `pr`). Who writes it is one P9-wide choice in Settings > Git (prefs
   `git-writer`, `GET`/`POST /git-writer`, desktop only): an agent or provider profile P9 offers, with a model and effort

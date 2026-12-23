@@ -1449,6 +1449,20 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const toComposer = (t: string) => { addText(t); typeIn(composerBox) }
   // From an open file: what hides or covers the message box goes (a page, Bento, Dev without its chat, the cards' drawer).
   const askFromFile = activeId ? (t: string) => { setPage(null); setProjectPage(null); showChat(); if (!floatStack) closeCards(); toComposer(t) } : undefined
+  const readPr = () => (store as unknown as { gitPr: () => void }).gitPr()
+  // The open chat's git actions: on its Workspace card, and in the phone's Changes view.
+  const gitActions = (more: Partial<React.ComponentProps<typeof GitActions>>) => isLive && gitSnap?.st && snap.activeChatId && (
+    <React.Suspense fallback={null}>
+      <GitActions key={snap.activeChatId} chatId={snap.activeChatId} st={gitSnap.st} run={gitSnap.run} pr={gitSnap.pr ?? null}
+        act={(a, label) => (store as unknown as { gitAct: (a: object, l: string) => Promise<GitAnswer> }).gitAct(a, label)}
+        write={(a) => (store as unknown as { gitWrite: (a: object) => Promise<GitAnswer> }).gitWrite(a)}
+        wantPr={readPr}
+        viewPr={() => (store as unknown as { viewPr: () => Promise<{ url?: string; why?: string }> }).viewPr()}
+        github={!!githubRepo}
+        toComposer={toComposer}
+        {...more} />
+    </React.Suspense>
+  )
   // A file opened from the right pane's chat asks that chat.
   const askFromReply = splitShown && replyFile?.chat === split.id
     ? (t: string) => { addText(t, replyFile.chat); typeIn(() => composerIn(document.querySelector('[data-slot="split-pane"]'))) } : askFromFile
@@ -2763,7 +2777,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         status: "No git repository",
         scripts: [],
       }
-    const liveGit = (snap as { git?: { st: GitStatus | null; run: string | null; pr: GitPr } }).git
     const wrapClass = cn("pointer-events-auto relative", floating && "next-fade-edge-l")
     const panelClass = floating
       ? "rounded-[20px] border border-glass-rim bg-panel/90 backdrop-blur-md shadow-[0_12px_32px_rgba(0,0,0,0.65)]"
@@ -2873,19 +2886,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 // A phone has no side panel for Files: its Files tab.
                 onOpenFolder={isPhone ? () => { closeCards(); setPage("files") } : () => setShowFiles((v) => !v)}
                 // A live chat's git actions; the preview's fake rows have none.
-                git={isLive && liveGit?.st && snap.activeChatId && (
-                  <React.Suspense fallback={null}>
-                    <GitActions key={snap.activeChatId} chatId={snap.activeChatId} st={liveGit.st} run={liveGit.run} pr={liveGit.pr ?? null}
-                      act={(a, label) => (store as unknown as { gitAct: (a: object, l: string) => Promise<GitAnswer> }).gitAct(a, label)}
-                      write={(a) => (store as unknown as { gitWrite: (a: object) => Promise<GitAnswer> }).gitWrite(a)}
-                      wantPr={() => (store as unknown as { gitPr: () => void }).gitPr()}
-                      viewPr={() => (store as unknown as { viewPr: () => Promise<{ url?: string; why?: string }> }).viewPr()}
-                      github={!!githubRepo}
-                      toComposer={toComposer}
-                      ask={gitAsk} asked={() => setGitAsk(null)}
-                      trees={{ chats, openChat: (id) => { store.selectChat(id); setPage(null); setProjectPage(null) } }} />
-                  </React.Suspense>
-                )}
+                git={gitActions({ ask: gitAsk, asked: () => setGitAsk(null),
+                  trees: { chats, openChat: (id) => { store.selectChat(id); setPage(null); setProjectPage(null) } } })}
                 tasks={snap.tasks}
                 // No agent takes a stop for one background task; the side bar's Stop session ends them on a live chat.
                 onStopTask={live ? undefined : (id) => store.stopTask(id)}
@@ -3377,7 +3379,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             ) : page === "usage" ? (
               <React.Suspense fallback={null}><UsagePage names={usageNames} onClose={() => setPage(null)} /></React.Suspense>
             ) : page === "files" ? (
-              <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile} /></React.Suspense>
+              <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile}
+                changes={isLive && snap.activeChatId && activeChat ? { chatId: snap.activeChatId, title: activeChat.title, st: gitSnap?.st ?? null, refresh: readPr,
+                  actions: gitActions({ className: "mt-0 pl-0", toComposer: askFromFile }) } : undefined} /></React.Suspense>
             ) : page === "terminal" && isPhone ? (
               <React.Suspense fallback={null}><Terminal /></React.Suspense>
             ) : page === "bento" ? (

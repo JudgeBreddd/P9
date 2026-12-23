@@ -105,6 +105,7 @@ test('a signed-in phone gets the desktop\'s answer on every opened route, and no
   const routes = [
     ['GET', () => `/chat/${chat}/git`, 200],
     ['GET', () => `/chat/${chat}/git/worktrees`, 200],
+    ['GET', () => `/chat/${chat}/git/diff?file=desk.txt`, 200],
     ['GET', () => `/chat/${chat}/git/pr`, null], // GitHub's answer: no network here, so only that both get the same one
     ['POST', () => `/chat/${chat}/git`, 200, (who) => commitBody(server, chat, who + '.txt')],
     ['POST', () => `/chat/${chat}/repo`, 200, () => ({ folder: 'site' })],
@@ -408,6 +409,80 @@ test('at 390 px a phone commits, edits a macro, links a checkout and adds a skil
   await both(page, 'phone-skill-added');
   await added.getByRole('button', { name: 'Switch on', exact: true }).click();
   await skills.locator('[data-slot="project-skill"][data-on]').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('at 390 px the phone reviews each changed file from Files, then commits', { timeout: 150000 }, async (t) => {
+  const { server, chat, browser, session, site } = await start(t);
+  await mkdir(path.join(site, 'src'));
+  const lines = Array.from({ length: 30 }, (_, i) => `value_${i} = ${i}`);
+  await writeFile(path.join(site, 'src/app.py'), lines.join('\n') + '\n'); await writeFile(path.join(site, 'old.txt'), 'old\n'); g(site, 'add', '.'); g(site, 'commit', '-qm', 'app');
+  lines[4] = 'value_4 = "a line long enough that a phone has to wrap it, with nothing pushed off the side of the screen"';
+  await writeFile(path.join(site, 'src/app.py'), lines.join('\n') + '\nprint(value_4)\n'); await rm(path.join(site, 'old.txt'));
+  await writeFile(path.join(site, 'photo.bin'), Buffer.from([0, 1, 2]));
+  for (let i = 10; i < 40; i++) await writeFile(path.join(site, `page-${i}.txt`), 'new\n');
+  assert.equal((await server.desk(`/chat/${chat}/prompt`, 'POST', { text: 'hello' })).status, 202);
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await context.addInitScript((csrf) => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); sessionStorage.setItem('p9-csrf', csrf); }, session.csrf);
+  let broken = false;
+  await context.route('**/git/diff?*', (r) => broken ? r.fulfill({ status: 409, json: { error: 'diff-failed' } }) : r.continue());
+  const page = await context.newPage(), errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(server.origin + '/next/#chat=' + chat);
+  await page.getByText('echo:hello', { exact: true }).waitFor({ timeout: 30000 });
+  await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Files', exact: true }).click();
+  const open = page.locator('[data-slot="files-changes"]');
+  await open.filter({ hasText: '33 changed files in ' }).waitFor({ timeout: 20000 });
+  await shot(page, 'phone-files-changes');
+  await open.click();
+  const view = page.locator('[data-slot="changes"]'), row = (name) => view.locator(`[data-path="${name}"]`);
+  await row('src/app.py').waitFor();
+  assert.deepEqual(await view.locator('li').evaluateAll((all) => [...new Set(all.map((n) => n.querySelector('button > span:last-child').textContent))].sort()), ['changed', 'deleted', 'new']);
+  assert.deepEqual(await sticksOut(page, '[data-slot="changes"]'), [], 'the list fits 390 px');
+  await shot(page, 'phone-changes');
+
+  // One file: its lines, long ones wrapped; Escape goes back to the list where it was, and only then closes.
+  const diff = view.locator('[data-slot="changes-diff"]');
+  await row('src/app.py').click();
+  await diff.locator('[data-kind="add"]', { hasText: 'print(value_4)' }).waitFor();
+  assert.equal(await diff.locator('[data-kind="del"]').count(), 1);
+  await until(() => diff.locator('[data-kind="add"]').first().evaluate((n) => new Set([...n.lastElementChild.querySelectorAll('*')].map((x) => getComputedStyle(x).color)).size > 1), 'the code is drawn in its colours');
+  assert.ok(await diff.evaluate((n) => n.scrollWidth <= n.clientWidth), 'a long line wraps');
+  assert.deepEqual(await sticksOut(page, '[data-slot="changes"]'), [], 'the diff fits 390 px');
+  await shot(page, 'phone-changes-diff');
+  await page.keyboard.press('Escape');
+  await diff.waitFor({ state: 'detached' });
+  await until(() => row('src/app.py').evaluate((n) => n === document.activeElement), 'the row that was open has the focus');
+  await row('photo.bin').click();
+  await diff.getByText('This is not a text file').waitFor();
+  await view.getByRole('button', { name: 'Back to the changed files' }).click();
+  // A read that failed says so, and Retry reads it again.
+  broken = true;
+  await row('old.txt').click();
+  await diff.getByRole('alert').getByText("Git could not read this file's changes.").waitFor();
+  broken = false;
+  await diff.getByRole('button', { name: 'Retry' }).click();
+  await diff.locator('[data-kind="del"]', { hasText: 'old' }).waitFor();
+  assert.equal(await diff.getByRole('alert').count(), 0);
+
+  // Commit from here: the card's own dialog, over this one. The open file is no change after it, so the list is back, empty.
+  await view.locator('[data-slot="git-go"]', { hasText: 'Commit' }).click();
+  const commit = page.locator('[data-slot="git-commit"]');
+  await commit.locator('[name="msg"]').fill('Reviewed on the phone');
+  await commit.locator('[data-slot="git-commit-ok"]').click();
+  await until(() => g(site, 'log', '-1', '--format=%s') === 'Reviewed on the phone', 'the commit');
+  assert.equal(g(site, 'status', '--porcelain'), '');
+  await view.getByText('Nothing has changed since the last commit.').waitFor();
+  const push = view.locator('[data-slot="git-go"]', { hasText: 'Push' });
+  await push.waitFor();
+  await page.locator('[data-slot="toast"]').first().waitFor();
+  await page.waitForTimeout(500); // the notice has slid in
+  assert.ok(await push.evaluate((n) => { const r = n.getBoundingClientRect(); return n.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), 'the notice leaves Push in reach');
+  await shot(page, 'phone-changes-committed');
+  await page.keyboard.press('Escape');
+  await view.waitFor({ state: 'detached' });
+  assert.equal(await open.count(), 0, 'nothing changed: no button');
   assert.deepEqual(errors, []);
 });
 

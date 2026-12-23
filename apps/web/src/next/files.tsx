@@ -4,7 +4,7 @@
 // over this origin's /files routes) uses them too. Loaded on first open.
 import * as React from "react"
 import { oldFileDraft } from "./kept-drafts.mjs"
-import { ChevronDownIcon, ChevronRightIcon, FilePlusIcon, FileTextIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, MoreHorizontalIcon, NotebookPenIcon, PencilIcon, PlayIcon, Trash2Icon, XIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon, FileDiffIcon, FilePlusIcon, FileTextIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, MoreHorizontalIcon, NotebookPenIcon, PencilIcon, PlayIcon, Trash2Icon, XIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
@@ -17,14 +17,17 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { FILE_IMAGE, fileImageError, fileImageSrc, md, mdParts, saveWords } from "../helpers.mjs"
 import { codeLanguage } from "@/lib/code-languages"
 import { CodeView } from "@/components/ui/code-view"
+import { cn } from "@/lib/utils"
 import { lazy } from "./lazy"
 import { beforeLogin, phoneRequest } from "./phone-chat.mjs"
 import { say } from "./say"
 import { toast } from "@/components/ui/toast"
 
 import type { Lines } from "./code-editor"
+import type { ChangesOf } from "./changes"
 const loadEditor = () => import("./code-editor")
 const CodeEditor = lazy(loadEditor)
+const Changes = lazy(() => import("./changes"))
 const Terminal = lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
 
 export type Entry = { name: string; dir: boolean }
@@ -405,6 +408,9 @@ const askText = (file: string, { from, to, text }: Lines, lang: string, note: st
 
 // ask: puts text in the open chat's message box and shows that chat; without it (no chat open) Ask the agent is not offered.
 export type Ask = (text: string) => void
+// The editor's window: on a phone the whole visible screen, above the keyboard. The phone's Changes view opens in the same one.
+export const EDITOR_FRAME = "flex h-[min(85vh,48rem)] flex-col gap-2 p-2 *:data-[slot=dialog-close]:top-1 *:data-[slot=dialog-close]:right-1 max-sm:top-[var(--vvtop,0px)] max-sm:h-[var(--vvh,100dvh)] max-sm:max-w-none max-sm:translate-y-0 max-sm:gap-0 max-sm:rounded-none max-sm:p-0 max-sm:pb-[env(safe-area-inset-bottom)] max-sm:[.kbd_&]:pb-0 sm:max-w-4xl pointer-coarse:[.kbd_&]:top-[var(--vvtop,0px)] pointer-coarse:[.kbd_&]:h-[var(--vvh,100dvh)] pointer-coarse:[.kbd_&]:translate-y-0"
+
 export function FileEditor({ files, name, line, onClose, readMd, ask }: { files: Files; name: string | null; line?: number; onClose: () => void; readMd?: boolean; ask?: Ask }) {
   const [, redraw] = React.useReducer((n: number) => n + 1, 0)
   const offline = useOffline()
@@ -498,7 +504,7 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
   return (
     <Dialog open={!!name} onOpenChange={(o) => { if (!o) onClose() }}>
       {/* On a phone it is the whole visible screen, above the keyboard (as on any touch screen while its keyboard is up), and the text runs edge to edge: only the rows around it keep a margin. Ctrl S saves from anywhere in the editor, its title and buttons too (the old modal's own keys). */}
-      <DialogContent data-slot="file-editor" onKeyDown={(e) => { if (undoesBehind(e)) e.preventDefault(); if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className="max-sm:z-[60] flex h-[min(85vh,48rem)] flex-col gap-2 p-2 *:data-[slot=dialog-close]:top-1 *:data-[slot=dialog-close]:right-1 max-sm:top-[var(--vvtop,0px)] max-sm:h-[var(--vvh,100dvh)] max-sm:max-w-none max-sm:translate-y-0 max-sm:gap-0 max-sm:rounded-none max-sm:p-0 max-sm:pb-[env(safe-area-inset-bottom)] max-sm:[.kbd_&]:pb-0 sm:max-w-4xl pointer-coarse:[.kbd_&]:top-[var(--vvtop,0px)] pointer-coarse:[.kbd_&]:h-[var(--vvh,100dvh)] pointer-coarse:[.kbd_&]:translate-y-0">
+      <DialogContent data-slot="file-editor" onKeyDown={(e) => { if (undoesBehind(e)) e.preventDefault(); if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className={cn("max-sm:z-[60]", EDITOR_FRAME)}>
         <DialogTitle className="truncate pr-8 pl-1 font-mono text-sm max-sm:py-2 max-sm:pr-10 max-sm:pl-2">{shownName}</DialogTitle>
         <DialogDescription className="sr-only">{fixed || isImage ? "Read-only" : "Edit, then Ctrl S to save." + (canRun && !files.run!.phone ? " F6 leaves a run's terminal for its buttons." : "")}</DialogDescription>
         {conflict && (
@@ -796,7 +802,9 @@ const FOLDER_REFUSED: Record<string, string> = { "root-not-found": "No folder th
 // The phone's Files tab: the workspace (or the outside folder it was changed to), search, the tree, and the editor. The
 // daemon keeps the phone's folder until it restarts, so it is read first; then the drafts kept through a sign-in come back,
 // and the file that was open opens again if it is in this folder.
-export function PhoneFiles({ net, openAt, find, found, ask }: { net?: Net; openAt?: OpenAt | null; find?: boolean; found?: () => void; ask?: Ask }) {
+export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: Net; openAt?: OpenAt | null; find?: boolean; found?: () => void; ask?: Ask; changes?: ChangesOf }) {
+  const [reviewing, setReviewing] = React.useState<string | null>(null)
+  const changed = changes?.st ? changes.st.files.length + (changes.st.more ?? 0) : 0
   const findRef = useFind(find, found)
   const [place, setPlace] = React.useState<string | null | undefined>(undefined)
   const [query, setQuery] = React.useState("")
@@ -830,6 +838,12 @@ export function PhoneFiles({ net, openAt, find, found, ask }: { net?: Net; openA
         <Button type="button" variant="ghost" size="xs" disabled={place === undefined}
           onClick={() => { setTyped(place ?? ""); setNote(""); setAsking(true) }}><FolderOpenIcon />Change folder</Button>
       </div>
+      {changes && changed > 0 && (
+        <Button type="button" variant="outline" size="sm" data-slot="files-changes" className="justify-start" onClick={() => { changes.refresh(); setReviewing(changes.chatId) }}>
+          <FileDiffIcon /><span className="min-w-0 truncate">{changed} changed {changed === 1 ? "file" : "files"} in {changes.title}</span>
+        </Button>
+      )}
+      {changes && reviewing === changes.chatId && <React.Suspense fallback={null}><Changes key={changes.chatId} {...changes} onClose={() => setReviewing(null)} /></React.Suspense>}
       <Input value={query} onChange={(e) => setQuery(e.target.value)} ref={findRef} placeholder="Search files..." aria-label="Search files" className="h-8 rounded-lg border-border bg-card px-2 text-sm" />
       {files ? <FileTree key={(place ?? "") + "\0" + (openAt?.n ?? "")} files={files} root="" query={query} current={openName} onOpen={setOpenName} opened={place ? undefined : openAt?.dir} />
         : <p className="text-xs text-muted-foreground">Loading…</p>}
