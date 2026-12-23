@@ -3899,7 +3899,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           if (event && (event.type === 'unheld' || event.steered)) return [];
           const unsure = event || i.trying;
           return [{ ...i, queued: undefined, prior: undefined, trying: undefined, was: [i.queued, ...(i.prior ?? [])], ...(unsure && { body: { ...i.body, repeat: true } }) }];
-        }).sort((x, y) => !!y.now - !!x.now || linkedLast(x) - linkedLast(y))); // O255: one sent now goes first; a linked chat's last, as in drain
+        }).sort((x, y) => !!y.now - !!x.now || linkedLast(x) - linkedLast(y))); // one sent now goes first; a linked chat's last, as in drain
         deliver(lead, narrow).catch(() => {});
       }
     },
