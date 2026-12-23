@@ -425,12 +425,12 @@ body.kbd .next-phone-nav { display: none; }
 
 /* On a phone every text field is at least 1rem: a phone browser zooms the whole page in when a field under that size
    gets focus. Outside any layer, so it wins over a field's own size class; from md up (and with a mouse) fields keep
-   their size. The composer is the chat's size instead: on iOS next.astro sets a maximum scale, which stops the zoom and
-   leaves pinch zoom on; Android never zooms on focus. Last in the file so it also wins over the earlier element rules
-   of the same weight. */
+   their size. The composer is the chat's size instead, and a file's text is the editor's: on iOS next.astro sets a
+   maximum scale, which stops the zoom and leaves pinch zoom on; Android never zooms on focus. Last in the file so it
+   also wins over the earlier element rules of the same weight. */
 @media (width < 48rem), (pointer: coarse) {
   input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"], [type="reset"], [type="image"]),
-  textarea:not([aria-label="Message composer"]), select, [contenteditable]:not([contenteditable="false"]) { font-size: 1rem; }
+  textarea:not([aria-label="Message composer"]), select, [contenteditable]:not([contenteditable="false"], [data-slot="file-text"]) { font-size: 1rem; }
 }
 
 /* Code: one set of tokens for code blocks, the PR diff, Markdown previews (styles/code-colours.css) and the Files

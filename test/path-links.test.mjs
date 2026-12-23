@@ -11,6 +11,7 @@ import { guardFolders, readImage } from '../packages/files/index.mjs';
 import { copyName, kindOf, parsePath, resolvePath, MAX_PATHS } from '../apps/server/path-links.mjs';
 import { mdReply, pathAsk } from '../apps/web/src/helpers.mjs';
 import { pathLike, pathLinks, pathFound, pathGone } from '../apps/web/src/chat-paths.mjs';
+import { fileTextIs } from './file-text.mjs';
 
 const fake = path.resolve('test/fake-acp-agent.mjs');
 
@@ -202,7 +203,7 @@ test('path links: on /next in the window a markdown link, an svg, a pdf, another
   for (const p of ['notes.txt', 'pic.svg', 'doc.pdf', 'pack.zip', 'payload.pyw', 'r.docx', farFile]) await link(p).waitFor({ timeout: 30000 });
   const text = page.locator('[data-slot="file-text"]'), closed = () => page.locator('[data-slot="file-editor"]').waitFor({ state: 'detached', timeout: 10000 });
   await link('notes.txt').click();
-  await page.waitForFunction((w) => document.querySelector('[data-slot="file-text"]')?.value === w, 'the notes\n', { timeout: 10000 }); // a markdown link to a path opens the file
+  await fileTextIs(page, 'the notes\n', { timeout: 10000 }); // a markdown link to a path opens the file
   await page.keyboard.press('Escape'); await closed();
   await link('pic.svg').click();
   const img = page.locator('[data-slot="file-editor"] img'); await img.waitFor({ timeout: 10000 });
@@ -210,14 +211,14 @@ test('path links: on /next in the window a markdown link, an svg, a pdf, another
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT f10b-svg ' + (await page.screenshot({ type: 'png' })).toString('base64'));
   await page.keyboard.press('Escape'); await closed();
   await link(farFile).click();
-  await page.waitForFunction((w) => document.querySelector('[data-slot="file-text"]')?.value === w, 'far away\n', { timeout: 10000 }); // a file outside the workspace opens by its path
+  await fileTextIs(page, 'far away\n', { timeout: 10000 }); // a file outside the workspace opens by its path
   await text.fill('far edited\n'); await text.press('Control+s');
   for (let i = 0; i < 100 && await readFile(farFile, 'utf8') !== 'far edited\n'; i++) await new Promise((r) => setTimeout(r, 100));
   assert.equal(await readFile(farFile, 'utf8'), 'far edited\n', 'and saves there');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT f10b-outside ' + (await page.screenshot({ type: 'png' })).toString('base64'));
   await page.keyboard.press('Escape'); await closed();
   await link('payload.pyw').click();
-  await page.waitForFunction((w) => document.querySelector('[data-slot="file-text"]')?.value === w, 'print(1)\n', { timeout: 10000 }); // a script type no list names opens as words, never runs
+  await fileTextIs(page, 'print(1)\n', { timeout: 10000 }); // a script type no list names opens as words, never runs
   await page.keyboard.press('Escape'); await closed();
   await link('doc.pdf').click(); await link('pack.zip').click(); await link('r.docx').click();
   const opened = async () => readFile(path.join(top, 'opened'), 'utf8').catch(() => '');

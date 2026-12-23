@@ -16,6 +16,7 @@ import { TAIL_MAX } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
 import { A, B, C, HISTORY, LIST, LONG, N0, N1, T0, bridge, chunk, ev, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
+import { fileReadOnly, fileText } from './file-text.mjs';
 
 test('live store: the list comes in newest first, the newest open chat loads, its events become /next messages', async (t) => {
   const b = bridge(), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
@@ -3607,7 +3608,7 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   await su.locator('[data-slot="sprint-file"][data-name="sprint.md"]').click();
   const box = page.locator('[data-slot="file-editor"] [data-slot="file-text"]');
   await box.waitFor();
-  assert.deepEqual([await box.inputValue(), await box.getAttribute('readonly')], ['# Phase 8\n', '']);
+  assert.deepEqual([await fileText(page), await fileReadOnly(page)], ['# Phase 8\n', true]);
   assert.deepEqual([await su.locator('[data-slot="sprint-start"]').count(), await su.locator('[data-slot="sprint-role"]').count()], [0, 0]);
   await page.keyboard.press('Escape');
   await su.getByRole('button', { name: 'Sprint View' }).click();
@@ -4107,7 +4108,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   const ed = page.locator('[data-slot="file-editor"]'), box = ed.locator('[data-slot="file-text"]');
   await fileRow('plan.md').click();
   await box.waitFor();
-  assert.equal(await box.inputValue(), '# Plan\n');
+  assert.equal(await fileText(page), '# Plan\n');
   await box.fill('# Plan\nDocs first.\n');
   await box.press('Control+s');
   await ed.getByText('saved', { exact: true }).waitFor();
@@ -4125,7 +4126,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await page.evaluate(() => window.agentWrites('rules.md', 'Theirs.\n'));
   await fileRow('rules.md').click();
   await box.waitFor();
-  assert.equal(await box.inputValue(), 'Small PRs.\n', 'the draft is kept');
+  assert.equal(await fileText(page), 'Small PRs.\n', 'the draft is kept');
   await box.press('Control+s');
   await ed.locator('[data-slot="file-conflict"]').waitFor();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-setup-conflict ' + (await page.screenshot()).toString('base64'));
@@ -4143,7 +4144,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await page.evaluate(() => window.agentDeletes('notes.md'));
   await box.press('Control+s');
   await ed.locator('[data-slot="file-conflict"]').waitFor();
-  assert.equal(await box.inputValue(), 'Mine, longer.\n');
+  assert.equal(await fileText(page), 'Mine, longer.\n');
   await ed.getByRole('button', { name: 'Save mine over it' }).click();
   await ed.getByText('saved', { exact: true }).waitFor();
   assert.deepEqual((await sent('sprintFile')).slice(-2).map(b => [b.name, b.hash, b.text]), [['notes.md', 'a6', 'Mine, longer.\n'], ['notes.md', '', 'Mine, longer.\n']]);
@@ -4152,7 +4153,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   // P9's own log opens read only.
   await fileRow('hooks.log').click();
   await box.waitFor();
-  assert.equal(await box.getAttribute('readonly'), '');
+  assert.ok(await fileReadOnly(page));
   assert.equal(await ed.locator('[data-slot="file-foot"]').getByText('Read-only', { exact: true }).count(), 1);
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'hidden' });
@@ -4182,7 +4183,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   // the file opens again as saved. A good save brings the rows back.
   await fileRow('roles.json').click();
   await box.waitFor();
-  const rolesText = await box.inputValue();
+  const rolesText = await fileText(page);
   assert.match(rolesText, /"qa"/);
   await box.fill('{"roles": [');
   await box.press('Control+s');
@@ -4194,7 +4195,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   assert.match(await su.locator('[data-slot="roles-bad"]').innerText(), new RegExp('^roles\\.json does not read: ' + parseWhy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\.'), 'says why');
   await fileRow('roles.json').click();
   await box.waitFor();
-  assert.equal(await box.inputValue(), '{"roles": [');
+  assert.equal(await fileText(page), '{"roles": [');
   await box.fill(rolesText);
   await box.press('Control+s');
   await ed.getByText('saved', { exact: true }).waitFor();
@@ -4203,30 +4204,30 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   // Closed elsewhere while plan.md has typed text open: the box turns read only and keeps the text; Start and the roles go.
   await fileRow('plan.md').click();
   await box.waitFor();
-  const planBefore = await box.inputValue();
+  const planBefore = await fileText(page);
   await box.press('Control+End'); await box.type('kept');
   let m = await page.evaluate(() => { window.closedThere = true; return window.reads.length });
   await page.waitForFunction((n) => window.reads.length > n, m, { timeout: 8000 });
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-editor"] [data-slot="file-text"]')?.readOnly);
-  assert.equal(await box.inputValue(), planBefore + 'kept', 'the typed text stays');
+  await page.locator('[data-slot="file-text"][contenteditable="false"]').waitFor();
+  assert.equal(await fileText(page), planBefore + 'kept', 'the typed text stays');
   await page.keyboard.type('more');
-  assert.equal(await box.inputValue(), planBefore + 'kept', 'nothing more can be typed');
+  assert.equal(await fileText(page), planBefore + 'kept', 'nothing more can be typed');
   assert.deepEqual([await su.locator('[data-slot="sprint-start"]').count(), await su.locator('[data-slot="sprint-role"]').count()], [0, 0], 'no Start and no roles on a closed sprint');
   m = await page.evaluate(() => { window.closedThere = false; return window.reads.length });
   await page.waitForFunction((n) => window.reads.length > n, m, { timeout: 8000 });
-  await page.waitForFunction(() => !document.querySelector('[data-slot="file-editor"] [data-slot="file-text"]')?.readOnly);
+  await page.locator('[data-slot="file-text"][contenteditable="true"]').waitFor();
   await box.fill(planBefore);
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'hidden' });
   // Started elsewhere while plan.md has typed text open: the editor stays, with the text, and Save still saves it.
   await fileRow('plan.md').click();
   await box.waitFor();
-  const planWas = await box.inputValue();
+  const planWas = await fileText(page);
   await box.press('Control+End'); await box.type('typed');
   let n = await page.evaluate(() => { window.elsewhere = true; return window.reads.length });
   await page.waitForFunction((n) => window.reads.length > n, n, { timeout: 8000 });
   await page.waitForTimeout(300);
-  assert.equal(await box.inputValue(), planWas + 'typed', 'the editor and its typed text stay');
+  assert.equal(await fileText(page), planWas + 'typed', 'the editor and its typed text stay');
   assert.equal(await sp.count(), 0, 'the Sprint page waits for the editor');
   assert.equal(await su.locator('[data-slot="sprint-start"]').getAttribute('title'), startTitle({ prep: false }), 'not prep and not started (a chat made a sprint): Start keeps the chat as the lead');
   await box.press('Control+s');
