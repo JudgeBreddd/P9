@@ -2087,12 +2087,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // to its sprint's Start, which sends it again (a turn here would count it delivered). An idle chat whose last turn the
   // user interrupted keeps its goal stopped. A send P9 refuses (a paused sprint takes no bare /goal) counts as not started.
   // Returns what it did.
+  const waitedAtCut = db.prepare(`SELECT 1 FROM events a WHERE ${openAsk('?1', null, "'user'")} LIMIT 1`);
   async function comeBack(id, wasCut, goal) {
     const conversation = row(id);
     if (!conversation || conversation.archived) return 'none';
     if (!conversation.session) return 'idle'; // its agent never started: nothing to go on with, and its message's outcome is unknown
     if (goal && !wasCut && db.prepare("SELECT CASE WHEN json_valid(data) THEN data ->> '$.stopReason' END AS why FROM events WHERE conversation = ? AND type = 'turn-end' ORDER BY cursor DESC LIMIT 1").get(id)?.why === 'cancelled') goal = null;
     if (!goal && !wasCut) return 'idle';
+    // Its last turn waited on an approval or a question nobody answered (the restart's stop cancels it and writes no
+    // answer): the user decides, so it stays stopped with that ask in its log. ponytail: an update's kept chat it could
+    // not take back (reattach) had its asks closed by detach, so it still goes on.
+    if (waitedAtCut.get(id)) return 'waiting';
     if (live.has(id) || db.prepare("SELECT 1 FROM prefs, json_each(CASE WHEN json_valid(prefs.value) THEN prefs.value ELSE '[]' END) AS item WHERE prefs.key LIKE 'resuming:%' AND item.value ->> '$.chat' = ? LIMIT 1").get(id)) return 'started';
     const role = db.prepare('SELECT 1 FROM prefs WHERE key IN (?, ?)').get('sprint-start:' + id, conversation.key ? 'sprint-start:' + conversation.parent : '');
     if (role && !api.delivered(id)) return 'undelivered';
