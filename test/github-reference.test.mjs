@@ -532,7 +532,7 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
       { name: 'Tests (linux)', state: 'FAILURE', url: 'https://github.com/example/shop/actions/runs/2', seconds: 312 },
       { name: 'Lint', state: 'IN_PROGRESS', url: null, seconds: null }, { name: 'Deploy', state: 'SKIPPED', url: null, seconds: null }],
     comments: [{ id: 1, author: 'reviewer', at: '2026-12-02T08:00:00Z', body: review }, { id: 2, author: 'ann', association: 'OWNER', at: '2026-12-02T09:00:00Z', body: '1 fixed' }, { id: 4, author: 'bob', at: '2026-12-02T09:10:00Z', body: '2. Fixed the typo' },
-      { id: 5, author: 'reviewer', at: '2026-12-02T09:20:00Z', body: round2 },
+      { id: 5, author: 'reviewer', association: 'COLLABORATOR', at: '2026-12-02T09:20:00Z', body: round2 },
       { id: 3, author: 'reviewer', at: '2026-12-02T10:00:00Z', body: 'Looks **good**.' }],
     commentsIncomplete: false, canMerge: true, head: 'a'.repeat(40),
     commits: [{ sha: 'b'.repeat(40), title: 'Keep the cents', author: 'ann', at: '2026-12-01T09:00:00Z' }, { sha: 'c'.repeat(40), title: 'Name the 100', author: 'ann', at: '2026-12-01T09:30:00Z' }] };
