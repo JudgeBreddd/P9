@@ -897,7 +897,11 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     if (pane) return // the main pane reads it
     if (!w && !onPhone()) return
     const p9 = () => w?.updates ? w.updates().then((u: { state?: string; available?: string }) => u?.state === "ready" || (!!u?.available && u?.state !== "error"), () => false) : false
-    const read = () => Promise.all([p9(), import("./programs").then((m) => m.programsWaiting(), () => false)]).then(([a, b]) => setUpdate(a || b))
+    // P9's answer shows the arrow at once; a slow or unanswered programs read only colors it later.
+    const read = () => Promise.resolve(p9()).then((a) => {
+      setUpdate(a)
+      if (!a) import("./programs").then((m) => m.programsWaiting(), () => false).then((b) => { if (b) setUpdate(true) })
+    })
     if (!settingsOpen && !updatesOpen) read() // read again when Settings or the Updates popover closes: a check may have run there
     const t = setInterval(read, 30 * 60_000)
     return () => clearInterval(t)
