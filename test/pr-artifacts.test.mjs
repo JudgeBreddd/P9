@@ -7,7 +7,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { deflateSync, crc32 } from 'node:zlib';
-import { createGit } from '../apps/server/git-actions.mjs';
+import { createGit, LIMITS } from '../apps/server/git-actions.mjs';
 import { chatRoutes, NEXT_ACTIONS } from '../apps/desktop/chat-routes.mjs';
 import { openDist, LIST, HISTORY } from './next-live-shared.mjs';
 
@@ -42,7 +42,7 @@ console.log(JSON.stringify(a.list));`, { mode: 0o755 });
     fetch: async (url, options) => {
       seen.push(url);
       assert.deepEqual([options.redirect, options.credentials, options.headers], ['manual', 'omit', undefined], 'no sign-in is sent, no redirect is followed unseen');
-      const f = files[url]; if (!f) throw new Error('no such file');
+      const f = typeof files[url] === 'function' ? await files[url](options.signal) : files[url]; if (!f) throw new Error('no such file');
       return typeof f === 'string' ? new Response(null, { status: 302, headers: { location: f } }) : new Response(f, { status: 200 });
     } });
   return { git, id, seen, say, link: (g) => { github = g; } };
@@ -98,6 +98,27 @@ test('the daemon fetches a picture only by its place in an artifact, only from G
   assert.equal((await read(0)).status, 502, 'another repository: its own artifacts are asked for, never the kept ones');
 });
 
+test('a picture that never arrives is given up on, and only so many are fetched at once', async (t) => {
+  const { pictureMs } = LIMITS, good = png(2, 2, [200, 30, 30]), awake = setInterval(() => {}, 1000);
+  t.after(() => { LIMITS.pictureMs = pictureMs; clearInterval(awake); });
+  let open = 0, most = 0, release;
+  const held = new Promise((r) => { release = r; }), all = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+  const files = { [at(1)]: (signal) => new ReadableStream({ start: (c) => { c.enqueue(good); signal.addEventListener('abort', () => c.error(signal.reason)); } }) };
+  for (const n of all.slice(1)) files[at(n)] = async () => { most = Math.max(most, ++open); await held; open--; return good; };
+  const d = await daemon(t, { list: [artifact(2, 'screenshots', all.map((n) => `![p](${at(n)})`).join('\n'))] }, files);
+  const read = (n) => d.git.artifactPicture(d.id, '13', '2', String(n));
+  LIMITS.pictureMs = 200;
+  assert.deepEqual([(await read(0)).status, (await read(0)).error], [502, 'picture-unavailable'], 'it began and never ended');
+  LIMITS.pictureMs = pictureMs;
+  const rest = Promise.all(all.slice(1).map((_, i) => read(i + 1)));
+  while (open < LIMITS.pictures) await new Promise((r) => setTimeout(r, 10));
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual([most, d.seen.length], [LIMITS.pictures, 2 + LIMITS.pictures]);
+  release();
+  assert.deepEqual((await rest).map((r) => r.status), Array(8).fill(200), 'the ones that waited get their turn');
+  assert.equal(most, LIMITS.pictures);
+});
+
 test('the bridge asks for the list, or one picture by its place, and nothing by address', () => {
   const { githubArtifacts } = chatRoutes([]), id = randomUUID();
   assert.ok(NEXT_ACTIONS.includes('githubArtifacts'));
@@ -131,6 +152,8 @@ async function openPr(t, { server, browser }, answers, { phone = false, pictures
         window.asked.push([body.artifact ?? null, body.picture ?? null]);
         if (body.artifact === undefined) return answers.length > 1 ? answers.shift() : answers[0];
         const p = window.pictures[body.picture];
+        if (window.hold) await new Promise((r) => window.hold.push(r));
+        if (p.fill) p.data = 'A'.repeat(p.fill);
         return p.error ? { status: 502, body: p } : { status: 200, body: p };
       }
       return new Promise(() => {});
@@ -194,6 +217,14 @@ test('the Artifacts tab counts them, draws screenshots first with their pictures
     assert.equal(await p.page.evaluate(() => window.opened.at(-1)), 'https://github.com/example/shop/pull/13/artifacts/3');
     await p.dialog.getByRole('button', { name: 'verification', exact: true }).click();
     await p.dialog.getByText('383 of 383 pass.').waitFor();
+    // Another tab and back: the same artifact, and its pictures are still here.
+    const asked = (await p.asked()).length;
+    await p.dialog.getByRole('tab', { name: 'Overview' }).click();
+    await p.tab.click();
+    await p.dialog.getByText('383 of 383 pass.').waitFor();
+    await p.dialog.getByRole('button', { name: 'screenshots', exact: true }).click();
+    await pictures.nth(1).waitFor();
+    assert.equal((await p.asked()).length, asked, 'nothing is downloaded again');
     assert.deepEqual(p.errors, []);
   }
 });
@@ -220,6 +251,70 @@ test('no artifacts: no tab; an older commit\'s says so; one picture failing leav
   await p.dialog.getByRole('button', { name: 'Retry' }).click();
   await p.dialog.getByRole('img', { name: 'The cart with its total' }).waitFor();
   assert.deepEqual(p.errors, []);
+});
+
+test('pictures are asked for three at a time and near the view, and a press does one thing', { timeout: 120000 }, async (t) => {
+  const dist = await openDist(t), all = [1, 2, 3, 4, 5, 6], ids = all.map(asset);
+  const row = { ...shots, pictures: ids, body: all.map((n) => `![p${n}](${at(n)})`).join(' ') };
+  // Small, so all six stay near the view once drawn.
+  const blue = (n) => ({ ...BLUE, asset: asset(n), data: png(90, 50, [38, 70, 120]).toString('base64') });
+  const p = await openPr(t, dist, [says(row, { ...row, number: 4, name: 'other', pictures: [], body: 'Words only.' })], { pictures: all.map(blue) });
+  const places = async () => (await p.asked()).slice(1).map(([, n]) => n);
+  await p.page.evaluate(() => { window.hold = []; });
+  await p.tab.click();
+  await p.page.waitForFunction(() => window.hold.length === 3);
+  await p.page.waitForTimeout(300);
+  assert.deepEqual(await places(), [0, 1, 2]);
+  await p.page.evaluate(() => window.hold[0]());
+  await p.page.waitForFunction(() => window.hold.length === 4);
+  // Leaving the artifact: what still waits is not asked for; back again, it is.
+  await p.dialog.getByRole('button', { name: 'other', exact: true }).click();
+  await p.dialog.getByText('Words only.').waitFor();
+  await p.page.evaluate(() => { for (const go of window.hold.splice(0)) go(); window.hold = null; });
+  await p.page.waitForTimeout(300);
+  assert.deepEqual(await places(), [0, 1, 2, 3]);
+  await p.dialog.getByRole('button', { name: 'screenshots', exact: true }).click();
+  await p.dialog.locator('[data-slot="pr-picture"] img').nth(5).waitFor();
+  assert.deepEqual(await places(), [0, 1, 2, 3, 4, 5]);
+  assert.deepEqual(p.errors, []);
+
+  // One far down waits until it is near. A build badge leads where its link does; Retry inside a link only retries.
+  const far = { ...shots, pictures: [asset(1), asset(2)], body: `[![Build](https://example.com/ci.png)](https://example.com/runs)\n\n[![Linked](${at(1)})](https://example.com/page)\n\n${'A line of words.\n\n'.repeat(120)}![Far](${at(2)})` };
+  const q = await openPr(t, dist, [says(far)], { pictures: [{ error: 'picture-unavailable' }, GREEN] });
+  await q.tab.click();
+  await q.dialog.getByRole('button', { name: 'Retry' }).waitFor();
+  await q.dialog.getByText('Build', { exact: true }).click();
+  // A link in untrusted text asks first, showing where it goes, as in a chat.
+  await q.page.getByText('https://example.com/runs', { exact: true }).waitFor();
+  await q.page.getByRole('button', { name: 'Open', exact: true }).click();
+  await q.page.evaluate((b) => { window.pictures[0] = b; }, BLUE);
+  await q.dialog.getByRole('button', { name: 'Retry' }).click();
+  await q.dialog.getByRole('img', { name: 'Linked' }).waitFor();
+  assert.deepEqual(await q.page.evaluate(() => window.opened), ['https://example.com/runs']);
+  assert.deepEqual((await q.asked()).slice(1), [[2, 0], [2, 0]], 'the far one is not asked for yet');
+  await q.dialog.getByText('Far', { exact: true }).scrollIntoViewIfNeeded();
+  await q.dialog.getByRole('img', { name: 'Far' }).waitFor();
+  assert.deepEqual(q.errors, []);
+
+  // Very large ones stop loading by themselves; a press still loads one.
+  const big = await openPr(t, dist, [says(row)], { pictures: all.map((n) => n < 4 ? { ...blue(n), fill: 36_000_000 } : blue(n)) });
+  await big.page.evaluate(() => { window.hold = []; });
+  await big.tab.click();
+  await big.page.waitForFunction(() => window.hold.length === 3);
+  await big.page.evaluate(() => { const held = window.hold; window.hold = null; for (const go of held) go(); });
+  const stopped = big.dialog.getByText('Not loaded: this pull request has a lot of large pictures.');
+  await stopped.first().waitFor();
+  const before = (await big.asked()).length, left = await stopped.count();
+  await big.dialog.getByRole('button', { name: 'Retry' }).last().click();
+  await big.dialog.getByRole('img', { name: 'p6' }).waitFor();
+  assert.deepEqual([(await big.asked()).length, await stopped.count()], [before + 1, left - 1]);
+});
+
+test('a P9 too old to read artifacts shows no tab', { timeout: 60000 }, async (t) => {
+  const p = await openPr(t, await openDist(t), [{ status: 404, body: { error: 'daemon-outdated' } }]);
+  await p.page.waitForFunction(() => window.asked.length === 1);
+  await p.page.waitForTimeout(300);
+  assert.equal(await p.tab.count(), 0);
 });
 
 test('a failed read says why under the tab, and Retry reads again', { timeout: 60000 }, async (t) => {

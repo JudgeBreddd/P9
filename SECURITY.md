@@ -2259,8 +2259,9 @@ answers whichever screen the window loaded (https or http only).
   request gives numbers only: the pull request, the artifact and the picture's place in it; P9 finds the address in the
   artifact itself. It fetches only `https://github.com/user-attachments/assets/<id>`, sends no sign-in, follows one
   redirect and only over https to the three hosts GitHub keeps these files on, listed by exact name. It takes
-  at most 6 MiB in 20 seconds and answers only bytes that are a PNG, JPEG, GIF or WebP; an SVG is refused. A picture at
-  any other address stays a link. The routes have no agent tool.
+  at most 6 MiB in 20 seconds, six pictures at once, and answers only bytes that are a PNG, JPEG, GIF or WebP; an SVG is
+  refused. The page asks for three at a time and stops loading them by itself after 100 MB. A picture at any other
+  address stays a link. The routes have no agent tool.
 - **Phone.** Every git and GitHub route here is open on the phone listener, behind its session, Origin check, CSRF token
   and operation ID, with the same checks as the desktop's. A link token and an MCP token reach none of them;
   a linked machine, or a phone signed in to one, first signs in here with a pass (§ Phase 10 remote access, Passes) and then can use

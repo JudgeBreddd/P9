@@ -1,6 +1,6 @@
 import * as React from "react"
 import { GIT_WHY, METHOD, failText } from "../git-state.mjs"
-import { Artifacts, type Artifact } from "./github-artifacts"
+import { Artifacts, usePictures, type Artifact } from "./github-artifacts"
 import { shownChat } from "./phone-chat.mjs"
 import { CircleCheck, CircleMinus, CircleX, ExternalLink, LoaderCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -305,12 +305,14 @@ function GithubReferenceDialog({ number, read, artifacts, merge, work, say, ask,
     })
   }
   // The pull request's artifacts, read once it is on screen, and again for a new head commit. No tab until there are some
-  // or the read failed.
+  // or the read failed, and none on a P9 too old to read them.
   const [art, setArt] = React.useState<GithubAnswer | null>(null)
   const [artAttempt, setArtAttempt] = React.useState(0)
   const [readingArt, setReadingArt] = React.useState(false)
   const artRef = React.useRef(artifacts)
   artRef.current = artifacts
+  const pictures = usePictures((a, n) => artRef.current(a, n), (e) => messages[e ?? ""] ?? "GitHub did not answer.")
+  const [artNumber, setArtNumber] = React.useState<number | null>(null)
   const artFor = item?.kind === "pull" ? item.head ?? "" : null
   React.useEffect(() => {
     if (artFor === null) return
@@ -366,7 +368,7 @@ function GithubReferenceDialog({ number, read, artifacts, merge, work, say, ask,
     : item.draft ? ["Draft", "border-border text-muted-foreground"] : item.state === "OPEN" ? ["Open", "border-link/40 text-link"] : ["Closed", "border-border text-muted-foreground"]
   const tabs: [Tab, string, number?][] = pull
     ? [["overview", "Overview"], ["diff", "Diff"], ["checks", "Checks", item.checks?.length], ["comments", "Comments", item.comments.length], ["commits", "Commits", item.commits?.length],
-      ...(art && (!artList || artList.length || tab === "artifacts") ? [["artifacts", "Artifacts", artList?.length] as [Tab, string, number?]] : [])]
+      ...(art && art.body?.error !== "daemon-outdated" && (!artList || artList.length || tab === "artifacts") ? [["artifacts", "Artifacts", artList?.length] as [Tab, string, number?]] : [])]
     : [["overview", "Overview"], ["comments", "Comments", item?.comments.length]]
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
@@ -457,7 +459,7 @@ function GithubReferenceDialog({ number, read, artifacts, merge, work, say, ask,
                 <span className="min-w-0 flex-1 truncate">{c.title}</span>
                 <span className="shrink-0 text-xs text-muted-foreground">{[c.author, day(c.at)].filter(Boolean).join(" · ")}</span>
               </li>)}</ul>)}
-            {tab === "artifacts" && (artList ? <Artifacts list={artList} head={item.head} url={item.url} picture={(a, n) => artRef.current(a, n)} why={(e) => messages[e ?? ""] ?? "GitHub did not answer."} openLink={openLink} Markdown={Markdown} />
+            {tab === "artifacts" && (artList ? <Artifacts list={artList} head={item.head} url={item.url} number={artNumber} choose={setArtNumber} pictures={pictures} openLink={openLink} Markdown={Markdown} />
               : <div className="flex flex-col items-start gap-2">
                 <p role="alert">{messages[art?.body?.error ?? ""] ?? "GitHub did not answer."}</p>
                 <Button type="button" variant="outline" size="sm" disabled={readingArt} onClick={() => setArtAttempt((n) => n + 1)}>{readingArt ? "Reading GitHub…" : "Retry"}</Button>

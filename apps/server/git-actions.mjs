@@ -14,7 +14,7 @@ import { childEnv } from './child-env.mjs';
 
 // actionMs: one action, every command in it together, ends inside the window's 10 minute wait (live-call.mjs).
 // prMs: the PR read, from the request's arrival, inside the desktop's 60 s wait.
-export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10_000, actionMs: 480_000, prMs: 30_000, prBody: 60_000, artifacts: 30, artifactBody: 100_000, pictureMs: 20_000 };
+export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10_000, actionMs: 480_000, prMs: 30_000, prBody: 60_000, artifacts: 30, artifactBody: 100_000, pictures: 6, pictureMs: 20_000 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // One process; resolves { code, out } (out: stdout+stderr, the last LIMITS.output characters), never rejects.
@@ -1012,6 +1012,14 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
       return { status: 200, body: { repo, artifacts } };
     } catch { return refuse(502, 'gh-error'); }
   }
+  // At most LIMITS.pictures fetched at once, whoever asks: each is held whole in memory. The rest wait their turn, and a
+  // picture's time starts with it.
+  let fetching = 0;
+  const waiting = [];
+  async function inTurn(get) {
+    if (fetching < LIMITS.pictures) fetching++; else await new Promise(go => waiting.push(go));
+    try { return await get(); } finally { const next = waiting.shift(); if (next) next(); else fetching--; }
+  }
   const linkedTo = (id, repo) => { const now = link.row(id); return !!now && link.githubOf?.(now)?.repo === repo; };
   // One picture of an artifact, by its place in it, never by an address: { asset, mimeType, data }. asset lets the view
   // drop a picture whose artifact changed since its text was read.
@@ -1021,7 +1029,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
     if (r.status !== 200) return r;
     const asset = r.body.artifacts.find(a => a.number === Number(artifact))?.pictures[Number(index)];
     if (!asset) return refuse(404, 'picture-unavailable');
-    const got = await assetPicture(asset, fetch);
+    const got = await inTurn(() => assetPicture(asset, fetch));
     if (!linkedTo(id, r.body.repo)) return refuse(409, 'github-link-changed');
     return got.error ? refuse(502, got.error) : { status: 200, body: { asset, ...got } };
   }
