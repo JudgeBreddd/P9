@@ -45,7 +45,8 @@ const theme = {
     rule("token-punctuation", "keyword.operator", "punctuation.separator.key-value", "punctuation.definition.tag",
       "punctuation.section", "punctuation.terminator", "punctuation.accessor", "meta.brace"),
     rule("token-keyword", "keyword.operator.new", "keyword.operator.expression", "keyword.operator.logical.python",
-      "keyword.operator.logical.and", "keyword.operator.logical.not", "keyword.operator.logical.only", "keyword.operator.type.asserts",
+      "keyword.operator.logical.and", "keyword.operator.logical.not", "keyword.operator.logical.only", "keyword.operator.logical.feature",
+      "keyword.operator.type.asserts",
       "keyword.operator.type.modifier"),
   ],
 }

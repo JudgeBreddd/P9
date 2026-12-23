@@ -10,7 +10,7 @@ const TS = '// cart\nfunction ok(x: unknown): asserts x {}\nexport class Cart {\
 const REPLY = [fence('python', PY), fence('typescript', TS), fence('diff', '-old line\n+new line'),
   fence('ansi', '\u001b[31mfail\u001b[0m \u001b[32mpass\u001b[0m \u001b[36mnote\u001b[0m'), fence('rust', 'fn main() {}'), fence('go', 'func main() {}'),
   fence('elixir', 'defmodule A do end'),
-  fence('json', '{ "sku": 2 }'), fence('css', '@media screen and (min-width: 40rem) {\n  .a { -webkit-box-orient: vertical; display: flex }\n}'),
+  fence('json', '{ "sku": 2 }'), fence('css', '@media screen and (min-width: 40rem) {\n  .a { -webkit-box-orient: vertical; display: flex }\n}\n@supports (display: grid) or (not (color: red)) {}'),
   fence('jsx', 'const a = <p className="x">hi</p>'), '- in a list:\n\n  ```python\n  def one():\n      return 1\n  ```'].join('\n\n');
 
 // Each word's colour and its contrast on the block behind it, painted on a canvas so oklch and color-mix read as drawn.
@@ -71,6 +71,7 @@ test('/next code colours: one colour per meaning, readable in each look, ANSI na
       assert.equal(of(s, 'this').colour, kinds[0], `${look}: this`);
       assert.equal(of(s, 'asserts').colour, kinds[0], `${look}: asserts`);
       assert.equal(of(c, 'and').colour, kinds[0], `${look}: and`);
+      assert.equal(of(c, 'or').colour, kinds[0], `${look}: or, in @supports`);
       for (const [list, part] of [[j, 'sku'], [c, '-webkit-box-orient'], [x, 'className']]) {
         const w = list.find((y) => y.text.includes(part));
         assert.equal(w?.colour, text, `${look}: ${part} is a plain name: ${list.map((y) => y.text + ' ' + y.colour).join(' | ')}`);
