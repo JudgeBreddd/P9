@@ -336,9 +336,9 @@ export function useOffline() {
 }
 
 /** Selected lines as they go in the message box: the file, the line numbers, then the lines in a fence longer than any in them. */
-const askText = (file: string, { from, to, text }: Lines, lang: string, unsaved: boolean) => {
+const askText = (file: string, { from, to, text }: Lines, lang: string, note: string) => {
   const fence = "`".repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map((run) => run.length + 1)))
-  return "`" + file + "` " + (from === to ? "line " + from : "lines " + from + "-" + to) + (unsaved ? " (with changes not saved yet)" : "") + ":\n" + fence + (lang === "text" ? "" : lang) + "\n" + text + "\n" + fence + "\n"
+  return "`" + file + "` " + (from === to ? "line " + from : "lines " + from + "-" + to) + (note && " (" + note + ")") + ":\n" + fence + (lang === "text" ? "" : lang) + "\n" + text + "\n" + fence + "\n"
 }
 
 // ask: puts text in the open chat's message box and shows that chat; without it (no chat open) Ask the agent is not offered.
@@ -403,8 +403,8 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
   const spot = line ? key + ":" + line : ""
   return (
     <Dialog open={!!name} onOpenChange={(o) => { if (!o) onClose() }}>
-      {/* On a phone it is the whole visible screen, above the keyboard, and the text runs edge to edge: only the rows around it keep a margin. Ctrl S saves from anywhere in the editor, its title and buttons too (the old modal's own keys). */}
-      <DialogContent data-slot="file-editor" onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className="max-sm:z-[60] flex h-[min(85vh,48rem)] flex-col gap-2 p-2 *:data-[slot=dialog-close]:top-1 *:data-[slot=dialog-close]:right-1 max-sm:top-[var(--vvtop,0px)] max-sm:h-[var(--vvh,100dvh)] max-sm:max-w-none max-sm:translate-y-0 max-sm:gap-0 max-sm:rounded-none max-sm:p-0 max-sm:pb-[env(safe-area-inset-bottom)] max-sm:[.kbd_&]:pb-0 sm:max-w-4xl">
+      {/* On a phone it is the whole visible screen, above the keyboard (as on any touch screen while its keyboard is up), and the text runs edge to edge: only the rows around it keep a margin. Ctrl S saves from anywhere in the editor, its title and buttons too (the old modal's own keys). */}
+      <DialogContent data-slot="file-editor" onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className="max-sm:z-[60] flex h-[min(85vh,48rem)] flex-col gap-2 p-2 *:data-[slot=dialog-close]:top-1 *:data-[slot=dialog-close]:right-1 max-sm:top-[var(--vvtop,0px)] max-sm:h-[var(--vvh,100dvh)] max-sm:max-w-none max-sm:translate-y-0 max-sm:gap-0 max-sm:rounded-none max-sm:p-0 max-sm:pb-[env(safe-area-inset-bottom)] max-sm:[.kbd_&]:pb-0 sm:max-w-4xl pointer-coarse:[.kbd_&]:top-[var(--vvtop,0px)] pointer-coarse:[.kbd_&]:h-[var(--vvh,100dvh)] pointer-coarse:[.kbd_&]:translate-y-0">
         <DialogTitle className="truncate pr-8 pl-1 font-mono text-sm max-sm:py-2 max-sm:pr-10 max-sm:pl-2">{shownName}</DialogTitle>
         <DialogDescription className="sr-only">{fixed || isImage ? "Read-only" : "Edit, then Ctrl S to save."}</DialogDescription>
         {conflict && (
@@ -456,7 +456,7 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
           <span className="flex-1" />
           {ask && hasPick && <Button variant="outline" size="sm" onMouseDown={(e) => e.preventDefault()} title="Puts the selected lines in the message box. You send it." onClick={() => {
             const place = files.place?.startsWith("/") ? files.place + "/" : ""
-            if (picked.current) { ask(askText(place + shownName, picked.current(), lang, dirty)); onClose() }
+            if (picked.current) { ask(askText(place + shownName, picked.current(), lang, project ? "a file of this project" : dirty ? "with changes not saved yet" : "")); onClose() }
           }}>Ask the agent</Button>}
           {canRead && d && (fixed || isImage) && <Button variant="outline" size="sm" onClick={() => setReading((r) => !r)}>{reading ? "Text" : "Preview"}</Button>}
           {fixed || isImage ? <span>Read-only</span> : d && (

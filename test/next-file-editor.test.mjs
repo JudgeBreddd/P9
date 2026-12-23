@@ -34,6 +34,8 @@ async function open(t, { width = 1440, height = 900, touch = false, dark = true 
       },
       mission: async (action, body) => {
         if (action === 'read') return { status: 200, body: { content: disk[body.path], hash: 'h' } };
+        if (action === 'list') return { status: 200, body: { entries: Object.keys(disk).map((name) => ({ name })) } };
+        if (action === 'projectList') return { status: 200, body: { entries: [{ name: 'notes.py' }] } };
         if (action === 'projectRead') return { status: 200, body: { content: 'x = 1\n', hash: 'p' } };
         if (action === 'save') { window.saves.push(body); return { status: 200, body: { hash: 'h2' } }; }
         return new Promise(() => {});
@@ -50,6 +52,14 @@ async function open(t, { width = 1440, height = 900, touch = false, dark = true 
     shot: async (name) => { if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); },
     close: async () => { await page.keyboard.press('Escape'); await ed.waitFor({ state: 'detached' }); } };
 }
+
+// Ctrl K's own row, which opens the cards too where they are closed; it would close a Files pane that shows.
+const filesPane = async (page) => {
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Search commands and chats' }).fill('Toggle files pane');
+  await page.locator('[data-slot="command-item"]', { hasText: 'Toggle files pane' }).first().click();
+  await page.locator('[data-slot="files-panel"]').waitFor();
+};
 
 // The middle time of 20 keys, each from its press to the frame that draws it.
 const keyTimes = (text) => text.evaluate(async () => {
@@ -272,6 +282,29 @@ test('/next Files editor: a phone\'s key row sits above the keyboard, types as a
   await key('Bracket').tap();
   assert.equal(await ed.getByPlaceholder('Find').inputValue(), '(', 'with the cursor in Find a bracket goes there');
   assert.equal(await text.textContent(), before);
+  // What the row puts in Find is searched for at once.
+  const find = ed.getByPlaceholder('Find'), replace = ed.getByPlaceholder('Replace');
+  await find.fill('compute');
+  await key('Bracket').tap();
+  await page.waitForFunction(() => { const m = [...document.querySelectorAll('.cm-searchMatch')]; return m.length && m.every((e) => e.textContent === 'compute('); }, null, { timeout: 5000 });
+  // The other keys act on the field too, never on the file behind it.
+  const caret = () => page.evaluate(() => [document.activeElement.getAttribute('name'), document.activeElement.selectionStart]);
+  await key('Left').tap();
+  assert.deepEqual(await caret(), ['search', 7]);
+  await key('Up').tap();
+  assert.deepEqual(await caret(), ['search', 0]);
+  await key('Right').tap();
+  assert.deepEqual(await caret(), ['search', 1]);
+  await key('Down').tap();
+  assert.deepEqual(await caret(), ['search', 8]);
+  await key('Undo').tap();
+  assert.equal(await find.inputValue(), 'compute(');
+  await key('Tab').tap();
+  assert.equal((await caret())[0], 'replace');
+  assert.ok(await replace.isVisible());
+  await key('Tab').tap();
+  assert.equal((await caret())[0], 'search');
+  assert.equal(await text.textContent(), before, 'the file is as it was');
   await key('Find').tap();
   await ed.locator('.cm-search').waitFor({ state: 'detached' });
   await keyboard(false);
@@ -323,6 +356,17 @@ test('/next Files editor: Ask the agent puts the selected lines in the message b
   await text.press('ControlOrMeta+a');
   await ask.click();
   assert.match(await box.inputValue(), /^`locked\.py` line/);
+  // A project's own file is named inside its project only, so the text says whose it is.
+  await box.fill('');
+  await filesPane(page);
+  const files = page.locator('[data-slot="files-panel"]');
+  await files.getByRole('button', { name: 'Current project' }).click();
+  await files.getByText('notes.py').click();
+  await text.waitFor();
+  await text.press('ControlOrMeta+a');
+  await ask.click();
+  await ed.waitFor({ state: 'detached' });
+  assert.match(await box.inputValue(), /^`notes\.py` line 1 \(a file of this project\):\n/);
   // The app's own shortcut works from the text, as it did from the plain box.
   await link('small.py').click();
   await ed.locator('.cm-line').first().click();
@@ -330,5 +374,81 @@ test('/next Files editor: Ask the agent puts the selected lines in the message b
   await side.waitFor();
   await page.keyboard.press('Control+b');
   await side.waitFor({ state: 'hidden', timeout: 5000 });
+  assert.deepEqual(errors, []);
+});
+
+test('/next Files editor: Ask the agent from the Files card shows the message box, whatever the window was showing', { timeout: 90000 }, async (t) => {
+  const { page, ed, text, errors, settled, shot } = await open(t);
+  const box = page.getByRole('textbox', { name: 'Message composer' }), files = page.locator('[data-slot="files-panel"]');
+  const askFrom = async (where) => {
+    await box.evaluateAll(([b]) => { if (b) b.blur(); });
+    if (!await files.isVisible()) await filesPane(page);
+    await files.waitFor();
+    if (!await files.getByText('small.py').isVisible()) await files.getByRole('button', { name: 'Workspace' }).click();
+    await files.getByText('small.py').click();
+    await ed.locator('.cc-keyword').first().waitFor();
+    await text.press('ControlOrMeta+Home'); await text.press('Shift+End');
+    await ed.getByRole('button', { name: 'Ask the agent' }).click();
+    await ed.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Message composer', null, { timeout: 5000 })
+      .catch(() => assert.fail(where + ': the message box did not get the cursor'));
+    await settled();
+    await shot('ask-from-' + where);
+    assert.ok(await box.isVisible(), where);
+    assert.equal(await page.getByRole('dialog').count(), 0, where + ': nothing lies over the chat');
+    // Typing goes on in the box, so nothing took the cursor back after it.
+    await page.keyboard.type('Why?');
+    assert.equal(await box.inputValue(), '`small.py` line 1:\n```python\ndef step(count):\n```\nWhy?', where);
+    await box.fill('');
+  };
+  await askFrom('chat');
+  await page.keyboard.press('Control+3');
+  await box.waitFor({ state: 'hidden' });
+  await askFrom('bento');
+  await page.keyboard.press('Control+2');
+  await box.waitFor({ state: 'hidden' });
+  await askFrom('dev-chat-off');
+  await askFrom('dev-chat-on');
+  await page.keyboard.press('Control+1');
+  // Too narrow for the cards beside the chat: they are a drawer over it.
+  await page.setViewportSize({ width: 780, height: 800 });
+  await settled();
+  await filesPane(page);
+  await page.getByRole('button', { name: 'Close panels' }).waitFor();
+  await askFrom('drawer');
+  assert.deepEqual(errors, []);
+});
+
+test('/next Files editor: a shorter window leaves the text where it was scrolled to, away from the cursor', { timeout: 60000 }, async (t) => {
+  const { page, link, ed, errors, settled } = await open(t);
+  await link('big.py').click();
+  await ed.locator('.cc-keyword').first().waitFor();
+  await ed.locator('.cm-line').first().click();
+  const scroller = ed.locator('.cm-scroller'), top = () => scroller.evaluate((e) => e.scrollTop);
+  await scroller.evaluate((e) => { e.scrollTop = 8000; });
+  await ed.locator('.cm-line', { hasText: '# line 402' }).waitFor();
+  await settled();
+  const was = await top(), tall = (await scroller.boundingBox()).height;
+  await page.setViewportSize({ width: 1440, height: 500 });
+  await page.waitForFunction((h) => document.querySelector('.cm-scroller').clientHeight < h - 100, tall);
+  await page.waitForTimeout(200);
+  assert.ok(Math.abs(await top() - was) < 100, was + ' then ' + await top());
+  assert.deepEqual(errors, []);
+});
+
+test('/next Files editor: on a phone held sideways the key row stays above a keyboard that covers the page', { timeout: 60000 }, async (t) => {
+  const { page, link, ed, text, errors, settled, shot } = await open(t, { width: 844, height: 390, touch: true });
+  await link('small.py').tap();
+  await ed.locator('.cc-keyword').first().waitFor();
+  await text.tap();
+  // iOS leaves the page as tall as it was and shortens only the visible part.
+  await page.evaluate(() => { Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => 210 }); visualViewport.dispatchEvent(new Event('resize')); });
+  const keys = ed.getByRole('toolbar', { name: 'Editing keys' });
+  await keys.waitFor();
+  await settled();
+  await shot('phone-sideways-keys');
+  const row = await keys.boundingBox(), lines = await ed.locator('.cm-scroller').boundingBox();
+  assert.ok(row.y >= 0 && row.y + row.height <= 210, 'the row ends above the keyboard: ' + JSON.stringify(row));
+  assert.ok(lines.height >= 40, 'and leaves room for text: ' + JSON.stringify(lines));
   assert.deepEqual(errors, []);
 });

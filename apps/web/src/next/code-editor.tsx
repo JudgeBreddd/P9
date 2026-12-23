@@ -83,22 +83,39 @@ const keys: KeyBinding[] = [
 ]
 
 // A phone's keys for what its keyboard hides or lacks. A bracket or quote brings its partner and wraps what is selected, as a
-// typed one does; with the cursor in a Find field it goes there.
-const inFind = (view: EditorView) => !!view.dom.querySelector(".cm-panel input:focus")
+// typed one does. With the cursor in a Find field every key acts there, never on the text behind it.
+const findField = (view: EditorView) => view.dom.querySelector<HTMLInputElement>(".cm-panel .cm-textfield:focus")
 const typed = (ch: string) => (view: EditorView) => {
-  if (inFind(view)) return document.execCommand("insertText", false, ch)
+  const field = findField(view)
+  if (field) {
+    document.execCommand("insertText", false, ch)
+    // Find reads its fields on a key or a change, and this is neither.
+    return field.dispatchEvent(new Event("change"))
+  }
   view.dispatch(insertBracket(view.state, ch) ?? view.state.update(view.state.replaceSelection(ch), { scrollIntoView: true, userEvent: "input.type" }))
   view.focus()
   return true
 }
-const onText = (run: (view: EditorView) => boolean) => (view: EditorView) => { view.focus(); return run(view) }
+const onText = (run: (view: EditorView) => boolean, inFind?: (field: HTMLInputElement) => void) => (view: EditorView) => {
+  const field = findField(view)
+  if (field) { inFind?.(field); return true }
+  view.focus()
+  return run(view)
+}
+/** Puts a Find field's own cursor where to says, from where it is. */
+const caret = (to: (at: number, end: number) => number) => (field: HTMLInputElement) => {
+  const at = Math.max(0, to(field.selectionStart ?? 0, field.value.length))
+  field.setSelectionRange(at, at)
+}
+const otherField = (field: HTMLInputElement) =>
+  field.closest(".cm-panel")?.querySelector<HTMLInputElement>(`.cm-textfield[name=${field.name === "search" ? "replace" : "search"}]`)?.focus()
 const KEYS: { name: string; face: React.ReactNode; run: (view: EditorView) => boolean; hold?: boolean }[] = [
-  { name: "Tab", face: "Tab", run: onText(tab) },
+  { name: "Tab", face: "Tab", run: onText(tab, otherField) },
   ...([["(", "Bracket"], ["[", "Square bracket"], ["{", "Brace"], ['"', "Double quote"], ["'", "Quote"]] as const).map(([face, name]) => ({ name, face, run: typed(face) })),
-  { name: "Left", face: "←", run: onText(cursorCharLeft), hold: true },
-  { name: "Right", face: "→", run: onText(cursorCharRight), hold: true },
-  { name: "Up", face: "↑", run: onText(cursorLineUp), hold: true },
-  { name: "Down", face: "↓", run: onText(cursorLineDown), hold: true },
+  { name: "Left", face: "←", run: onText(cursorCharLeft, caret((at) => at - 1)), hold: true },
+  { name: "Right", face: "→", run: onText(cursorCharRight, caret((at) => at + 1)), hold: true },
+  { name: "Up", face: "↑", run: onText(cursorLineUp, caret(() => 0)), hold: true },
+  { name: "Down", face: "↓", run: onText(cursorLineDown, caret((_, end) => end)), hold: true },
   { name: "Undo", face: <Undo2Icon />, run: onText(undo) },
   { name: "Find", face: <SearchIcon />, run: (view) => searchPanelOpen(view.state) ? closeSearchPanel(view) : openSearchPanel(view) },
 ]
@@ -194,11 +211,14 @@ export default function CodeEditor({ value, language, label, readOnly = false, l
     box.current!.addEventListener("keydown", (e) => { if (e.key === "Escape" && (e.target as Element).closest(".cm-dialog")) e.stopPropagation() })
     // A language that does not load leaves the text plain.
     if (Object.hasOwn(LANGUAGES, language)) LANGUAGES[language]().then((l) => { if (editor.current === view) view.dispatch({ effects: grammar.reconfigure(l) }) }, () => {})
-    // The keyboard opening makes the text shorter: the line being typed stays in sight.
+    // The keyboard opening makes the text shorter: the line being typed stays in sight, if it was.
     let height = 0
     const shorter = new ResizeObserver(() => {
       const now = view.scrollDOM.clientHeight
-      if (now < height && view.hasFocus) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head) })
+      if (now < height && view.hasFocus) {
+        const { head } = view.state.selection.main, line = view.lineBlockAt(head), top = view.scrollDOM.scrollTop - view.documentPadding.top
+        if (line.bottom > top && line.top < top + height) view.dispatch({ effects: EditorView.scrollIntoView(head) })
+      }
       height = now
     })
     shorter.observe(view.scrollDOM)
