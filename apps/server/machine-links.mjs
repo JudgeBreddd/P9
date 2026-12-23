@@ -161,7 +161,11 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
   // Ends a link on this side and its desktop sessions here at once.
   function dropLink(machineId) {
     db.prepare("UPDATE machine_links SET state = 'unlinked', outbound_token = NULL, inbound_hash = NULL, updated = ? WHERE machine_id = ?").run(now(), machineId);
-    auth?.revokeLink(machineId);
+    if (auth) return auth.revokeLink(machineId);
+    // This machine's address is off, so there is no auth: its sessions wait in the table and would work again after a new link.
+    try { db.prepare('DELETE FROM sessions WHERE device = ?').run('link:' + machineId); } catch (error) {
+      if (!/no such table/.test(error.message)) throw error; // the address was never on here
+    }
   }
 
   async function syncPeer(row) {

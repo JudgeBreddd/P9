@@ -64,7 +64,7 @@ export function readServe(config, host) {
 
 // db: the prefs table (machine.mjs). flags: the start-up address, or null. open(options) makes the phone listener, close()
 // ends it with every connection on it.
-export function createAddress({ db, flags = null, open, close, changed = () => {}, run = tailscale, platform = process.platform }) {
+export function createAddress({ db, flags = null, open, close, changed = () => {}, idles = () => false, run = tailscale, platform = process.platform }) {
   const read = () => {
     try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(PREF)?.value ?? 'null') ?? {}; } catch { return {}; }
   };
@@ -117,10 +117,16 @@ export function createAddress({ db, flags = null, open, close, changed = () => {
     const self = await node();
     if (!self.certificates) throw refusal('no-certificates', { link: CERTIFICATES });
     const saved = read();
-    let config = await serve(self.host), mine = owns(saved, config);
-    const sameHost = saved.origin && new URL(saved.origin).hostname === self.host;
+    // Tailscale lists an entry under the name the machine had when it was made, so P9's own is looked for under that name.
+    const named = saved.origin ? new URL(saved.origin).hostname : self.host;
+    let config = await serve(self.host), mine = owns(saved, named === self.host ? config : await serve(named));
     // P9's entry under a name this machine no longer has, or on a port since opened to the internet: out, and picked again.
-    if (mine && (!sameHost || config.open.has(httpsPort(saved.origin)))) { stop(); await remove(saved); config = await serve(self.host); mine = false; }
+    if (mine && (named !== self.host || config.open.has(httpsPort(saved.origin)))) {
+      stop();
+      // Tailscale may no longer take out an entry under an old name: nothing reaches that name, so it does not stop the new one.
+      try { await remove(saved); } catch (error) { if (!error.refusal || named === self.host) throw error; }
+      config = await serve(self.host); mine = false;
+    }
     const wanted = saved.port ?? PHONE_PORT;
     const port = live ? live.port : await freePort(wanted);
     // An entry someone else made that already leads to P9's port is used as it is, and never removed.
@@ -141,8 +147,12 @@ export function createAddress({ db, flags = null, open, close, changed = () => {
       if (added && !(mine && saved.port === port)) await add(origin, port);
     } catch (error) {
       stop();
-      // Still P9's to take out later, if tailscale took the entry and then failed to say so.
-      save({ ...(mine ? saved : { port, origin, added }), on: false });
+      // What tailscale really has now decides what is P9's to take out later: the new entry, the one from before, or none, so
+      // one the owner then adds by hand is never taken for P9's. When it cannot be read, P9's stays P9's.
+      const leads = added ? await serve(self.host).then((now) => now.local(https), () => port) : null;
+      const left = leads === port ? { port, origin, added } : mine && leads === saved.port ? saved : { port };
+      // An address that was on stays wanted: the next start tries again.
+      save({ ...left, on: Boolean(saved.on) });
       throw error;
     }
     changed();
@@ -159,15 +169,18 @@ export function createAddress({ db, flags = null, open, close, changed = () => {
   };
 
   // What the Settings row shows. left: P9's own entry tailscale would not take out, with the command that does.
+  // temporary: this daemon stops once nobody uses it (--idle-exit), and the address with it.
   const state = async () => {
     if (flags) return { on: true, origin: flags.origin, by: 'flags' };
     const saved = read(), on = Boolean(live);
-    const base = { on, origin: live?.origin ?? null, by: on ? (saved.added ? 'p9' : 'hand') : null };
-    if (!saved.origin || (!on && !saved.added)) return { ...base, ...(saved.on && !on ? { error: 'not-reopened' } : {}) };
+    const base = { on, origin: live?.origin ?? null, by: on ? (saved.added ? 'p9' : 'hand') : null, ...(on && idles() ? { temporary: true } : {}) };
+    if (saved.on && !on) return { ...base, error: 'not-reopened' };
+    if (!saved.origin || (!on && !saved.added)) return base;
     try {
-      const config = await serve(new URL(saved.origin).hostname);
+      const host = new URL(saved.origin).hostname;
+      if ((await node()).host !== host) return on ? { ...base, error: 'renamed' } : base;
+      const config = await serve(host);
       if (on) return config.local(httpsPort(saved.origin)) === saved.port ? base : { ...base, error: 'entry-gone' };
-      if (saved.on) return { ...base, error: 'not-reopened' };
       return owns(saved, config) ? { ...base, left: (platform === 'linux' ? 'sudo ' : '') + ['tailscale', ...offArgs(saved.origin)].join(' ') } : base;
     } catch (error) {
       if (!error.refusal) throw error;
@@ -190,7 +203,8 @@ export function createAddress({ db, flags = null, open, close, changed = () => {
   };
 
   return {
-    state,
+    // After a change that is under way, never half of it.
+    state: () => turn.then(state),
     on: () => change(turnOn),
     off: () => change(turnOff),
     // The choice from before the restart. Tailscale keeps its own entry, so nothing is asked of it unless another program took

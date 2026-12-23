@@ -287,7 +287,8 @@ kept for the next start.
   with funnel by hand later is your choice, and it puts the login page on the internet.
 - **Turning it off** closes the listener first and ends every connection on it, then takes out the one entry P9 added, and
   only if it still leads to P9's port. Device approvals stay, as over a restart. An address set up by hand, with the
-  flags or with your own `tailscale serve`, is used and never changed.
+  flags or with your own `tailscale serve`, is used and never changed. Uninstalling the Linux service turns it off first.
+- **While it is off,** Unlink still ends that machine's sessions here, so they do not work again after a new link.
 
 With it off, the only TCP listener is the MCP one on 127.0.0.1 (see the top of this file and P9 MCP server above): it serves only `POST /mcp` with a chat's token, and if its bind fails there is none and chats use the relay.
 

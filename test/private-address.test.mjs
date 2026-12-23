@@ -3,11 +3,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { promisify } from 'node:util';
 import { once } from 'node:events';
-import { http, authenticated, remoteDaemon, restart } from './helpers.mjs';
+import { http, authenticated, ledgerPath, remoteDaemon, restart } from './helpers.mjs';
 import { start, call, pause } from './delegate-helpers.mjs';
 import { openDist } from './next-live-shared.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
+import { createAddress } from '../apps/server/address.mjs';
 import { fakeTailscale, HOST, STATUS } from './fake-tailscale.mjs';
 
 const skip = process.platform === 'win32'; // the stand-in is a shell script
@@ -16,6 +23,7 @@ const boot = async (t) => { const tailscale = await fakeTailscale(); return { ta
 const turn = async (p9, on) => { const { status, body } = await call(p9, '/machines/address', 'POST', { on }); return { status, ...body }; };
 const state = async (p9) => (await call(p9, '/machines/address')).body;
 const proxied = (config, https = 443) => Number(/^http:\/\/127\.0\.0\.1:(\d+)$/.exec(config.Web[HOST + ':' + https].Handlers['/'].Proxy)[1]);
+const saved = (p9) => { const db = new DatabaseSync(ledgerPath(p9), { readOnly: true }); try { return JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'phone-address'").get().value); } finally { db.close(); } };
 const page = (port, host = HOST) => http({ port, route: '/login', headers: { host } });
 const other = { TCP: { 443: { HTTPS: true } }, Web: { [HOST + ':443']: { Handlers: { '/': { Proxy: 'http://127.0.0.1:3000' }, '/docs': { Path: '/srv/docs' } } } } };
 const listening = async (t, port, host) => { const server = net.createServer().listen(port, host); t.after(() => server.close()); await once(server, 'listening'); return server; };
@@ -170,6 +178,75 @@ test('the choice outlives a restart, on another port when its own was taken', { 
   assert.deepEqual(await state(next), { on: false, origin: null, by: null }, 'off stays off');
 });
 
+test('a new name in Tailscale is said, and turning on again uses it; an entry added by hand after a refused try stays', { timeout: 120000, skip }, async (t) => {
+  const { tailscale, p9 } = await boot(t);
+  await turn(p9, true);
+  const name = 'renamed.tail1234.ts.net';
+  await tailscale.status({ ...STATUS, CertDomains: [name], Self: { ...STATUS.Self, DNSName: name + '.' } });
+  assert.deepEqual(await state(p9), { on: true, origin: ORIGIN, by: 'p9', error: 'renamed' });
+  // The stand-in, like tailscale, takes out only an entry under the name the machine has now, so 443 still counts as used.
+  assert.deepEqual(await turn(p9, true), { status: 200, on: true, origin: `https://${name}:8443`, by: 'p9' });
+  assert.deepEqual(await turn(p9, false), { status: 200, on: false, origin: null, by: null });
+
+  await tailscale.status(STATUS); await tailscale.setServe({}); await tailscale.refuse('denied');
+  assert.equal((await turn(p9, true)).status, 409);
+  await tailscale.refuse(null);
+  // A refused try leaves nothing of P9's: the same entry, now typed by the owner, is the owner's.
+  const { port } = saved(p9);
+  const hand = { TCP: { 443: { HTTPS: true } }, Web: { [HOST + ':443']: { Handlers: { '/': { Proxy: 'http://127.0.0.1:' + port } } } } };
+  await tailscale.setServe(hand);
+  assert.equal((await turn(p9, true)).by, 'hand');
+  await turn(p9, false);
+  assert.deepEqual(await tailscale.serve(), hand);
+});
+
+test('a read waits for a change under way, a Temporary P9 says so, and a failed reopen is tried again at the next start', async () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  let config = {}, running = true;
+  const answer = (value) => ({ error: null, stdout: JSON.stringify(value), stderr: '' });
+  const run = async (args) => {
+    if (args[0] === 'status') return answer({ ...STATUS, BackendState: running ? 'Running' : 'Stopped', Self: { ...STATUS.Self, TailscaleIPs: [] } });
+    if (args[1] === 'status') return answer(config);
+    await pause(100);
+    config = args.at(-1) === 'off' ? {} : { TCP: { 443: { HTTPS: true } }, Web: { [HOST + ':443']: { Handlers: { '/': { Proxy: args.at(-1) } } } } };
+    return answer({});
+  };
+  const make = () => { let server; return createAddress({ db, run, idles: () => true, open: () => (server = net.createServer()), close: () => server.close() }); };
+  const address = make();
+  const turning = address.on();
+  assert.deepEqual(await address.state(), { on: true, origin: ORIGIN, by: 'p9', temporary: true });
+  assert.equal((await turning).status, 200);
+
+  // The next start: its port is still held (by the listener above) and tailscale is not up yet.
+  running = false;
+  const next = make();
+  assert.equal(await next.reopen(), false);
+  assert.equal((await next.state()).error, 'not-reopened');
+  running = true;
+  const third = make();
+  assert.equal(await third.reopen(), true);
+  assert.deepEqual(await third.state(), { on: true, origin: ORIGIN, by: 'p9', temporary: true });
+  await third.off(); await address.off();
+});
+
+test('uninstalling takes the address out first; Change the folder keeps it', { timeout: 120000, skip: process.platform !== 'linux' }, async (t) => {
+  const { tailscale, p9 } = await boot(t);
+  await turn(p9, true);
+  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-test-uninstall-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(path.join(home, 'bin')); await mkdir(path.join(home, 'p9-foundation'));
+  await writeFile(path.join(home, 'bin', 'systemctl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  await writeFile(path.join(home, 'p9-foundation', 'desktop.json'), JSON.stringify(p9.credentials), { mode: 0o600 });
+  const uninstall = (...more) => promisify(execFile)(process.execPath, [new URL('../scripts/uninstall-service.mjs', import.meta.url).pathname, ...more],
+    { env: { HOME: home, XDG_RUNTIME_DIR: home, PATH: path.join(home, 'bin') + path.delimiter + process.env.PATH } });
+  await uninstall('--keep-menu');
+  assert.equal((await state(p9)).on, true);
+  assert.match((await uninstall()).stdout, /P9_STOP_ALL_DONE/);
+  assert.equal((await state(p9)).on, false);
+  assert.deepEqual(await tailscale.serve(), { TCP: {}, Web: {} });
+});
+
 test('the desktop bridge takes only read, on and off', () => {
   const routes = chatRoutes(['claude']);
   assert.deepEqual(routes.machineLink({ address: null }), ['GET', '/machines/address']);
@@ -185,6 +262,7 @@ test('/next UI: the Private https address switch, its missing steps and its word
   const { server, browser } = await openDist(t);
   const tab = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [], opened = [];
+  let temporary = false; // the stand-in for a daemon started to stop when unused
   tab.on('pageerror', (e) => errors.push(e.message));
   await tab.exposeFunction('__p9Open', (href) => { opened.push(href); });
   await tab.exposeFunction('__p9Primary', async (action, { op, ...payload } = {}) => {
@@ -192,14 +270,14 @@ test('/next UI: the Private https address switch, its missing steps and its word
     if (!route) return { status: 400, body: { error: 'request-refused' } };
     const r = await http({ socketPath: p9.credentials.socketPath, method: route[0], route: route[1], body: route[2] && JSON.stringify(route[2]),
       headers: { ...authenticated(p9.credentials), ...(route[2] ? { 'content-type': 'application/json' } : {}), ...(op ? { 'x-p9-op': op } : {}) } }).catch(() => null);
-    return r ? { status: r.status, body: r.text ? JSON.parse(r.text) : {} } : { status: 503, body: { error: 'daemon-unavailable' } };
+    return r ? { status: r.status, body: { ...(r.text ? JSON.parse(r.text) : {}), ...(temporary && action === 'machineLink' ? { temporary } : {}) } } : { status: 503, body: { error: 'daemon-unavailable' } };
   });
   await tab.addInitScript(() => {
     window.p9 = {
       version: '0.2.0',
       getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, bento: true }, pet: {}, name: '' }),
       setSettings: async (s) => s,
-      server: async () => ({ host: null, connected: false, hosts: [], remotes: [], self: 'my-server', names: {} }),
+      server: async () => ({ host: window.__host ?? null, connected: false, hosts: [], remotes: [], self: 'my-server', names: {} }),
       remotes: async () => ({ remotes: [], names: {} }),
       mission: async () => ({ status: 200, body: { queue: [] } }),
       openLink: (href) => window.__p9Open(href),
@@ -252,6 +330,17 @@ test('/next UI: the Private https address switch, its missing steps and its word
     await step.waitFor({ state: 'detached' });
     await toggle.click();
     await row.getByText("Off: your phone and linked machines can't reach this machine.").waitFor();
+
+    // A window on the P9 of another machine: the words name that one.
+    await tab.keyboard.press('Escape');
+    await tab.evaluate(() => { window.__host = 'my-remote'; });
+    await tab.locator('[data-slot="sidebar-footer-settings"]').click();
+    await tab.getByRole('button', { name: 'Remote Connect' }).click();
+    await row.getByText("Off: your phone and linked machines can't reach my-remote.").waitFor();
+    temporary = true;
+    await toggle.click();
+    await row.getByText('P9 on my-remote is on Temporary, so the address stops with it.').waitFor();
+    await shots('o553-temporary');
     assert.deepEqual(errors, []);
   } finally { await tab.close().catch(() => {}); }
 });

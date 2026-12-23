@@ -363,7 +363,7 @@ Phone access needs Tailscale on the computer and the phone.
 
 Sign-in lasts 12 hours from your last use, and at most 7 days. Devices lists the phones signed in; **Remove** signs one out at once, and it has to ask again to come back. From a terminal, `pnpm teh devices --state "$XDG_RUNTIME_DIR/p9-foundation"` in the clone does the same, plus `lock <device id>` (a sign-out; the phone's passkey still works), `revoke <device id>` (gone for good) and `reset` (every device), and shows the last 50 sign-in events.
 
-Anyone on your tailnet can open the join page and use up its rate limit, though only you can approve. To turn phone access off, turn **Private https address** off: your phone and linked machines can't reach this machine until it is on again. P9 takes out only the Tailscale entry it added. If port 443 already serves something else, P9 leaves that alone and uses another port, shown in the address. It never uses a port you opened to the internet with `tailscale funnel`.
+Anyone on your tailnet can open the join page and use up its rate limit, though only you can approve. To turn phone access off, turn **Private https address** off: your phone and linked machines can't reach this machine until it is on again. P9 takes out only the Tailscale entry it added. If port 443 already serves something else, P9 leaves that alone and uses another port, shown in the address. It never uses a port you opened to the internet with `tailscale funnel`. If you rename the machine in Tailscale, the switch says so; **Turn on again** gives it the new address.
 
 **By hand.** If the P9 service starts with `--remote-port` and `--remote-origin`, that address stays as it is and the switch only shows it. To hand it over to the switch, take the two flags out of the service, restart it, then turn the switch on. Every limit is in [SECURITY.md](../SECURITY.md) under "Phase 10 remote access".
 
@@ -480,11 +480,11 @@ A source checkout never updates itself.
 
 ### Uninstall
 
-- **Windows:** uninstall P9 from Settings → Apps. It stops and removes the Scheduled Task, the launcher and the daemon copies. The rest of your state in `%LOCALAPPDATA%\P9` stays; delete it if you want it gone.
+- **Windows:** turn **Private https address** off if it is on, then uninstall P9 from Settings → Apps. It stops and removes the Scheduled Task, the launcher and the daemon copies. The rest of your state in `%LOCALAPPDATA%\P9` stays; delete it if you want it gone.
 - **AppImage:** `node ~/.local/share/p9/daemon/<version>/scripts/uninstall-service.mjs`, then delete the AppImage.
 - **Source checkout:** `node scripts/uninstall-service.mjs` in the clone.
 
-The uninstall script runs Stop All (agent chats, button runs and P9 tmux terminals), then removes the `p9-foundation` unit and its drop-ins, and the P9 Event Horizon menu entry. If the daemon isn't answering it says so and exits 1; check for leftovers with `systemctl --user list-units 'p9-*'`. To remove everything: uninstall, turn [phone access](#turn-on-phone-access) off, then delete the clone (`~/p9`) and each folder below that you no longer want.
+The uninstall script turns the Private https address off (if Tailscale keeps the entry, it prints the command that takes it out), runs Stop All (agent chats, button runs and P9 tmux terminals), then removes the `p9-foundation` unit and its drop-ins, and the P9 Event Horizon menu entry. If the daemon isn't answering it says so and exits 1; check for leftovers with `systemctl --user list-units 'p9-*'`. To remove everything: uninstall, then delete the clone (`~/p9`) and each folder below that you no longer want.
 
 ## Where P9 keeps things
 

@@ -1280,7 +1280,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     links.bind({ remote, auth });
     closing.cut();
   };
-  server.phoneAddress = createAddress({ db: ledger.db, flags: remote ?? null, open: openRemote, close: server.closeRemote, changed: linkSync });
+  server.phoneAddress = createAddress({ db: ledger.db, flags: remote ?? null, open: openRemote, close: server.closeRemote, changed: linkSync, idles: () => server.stopsUnused === true });
   if (remote) openRemote(remote);
   // O316: the MCP listener on 127.0.0.1 (main.mjs binds a free port and hands the URL to chat.mcpUrl). /mcp only, a chat's
   // token only. A request with an Origin is a web page, never an agent: refused, so a browser cannot probe it. Answers
@@ -1416,7 +1416,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       // Handlers call stillAuthorized() before a side effect that follows an await; this is the check they run.
       // Counted until the response has gone out, not just until the handler returns: queued bytes stay cuttable.
       c.env.outgoing.once('close', () => running.set(device, running.get(device) - 1));
-      await authority.run(() => auth.session(token).status === 0, next);
+      // The address turned off meanwhile ends it too: this listener is then no longer the open one.
+      await authority.run(() => server.remote === remoteServer && auth.session(token).status === 0, next);
       if (linkedOrigin) setCors(c, headers.origin);
       // A renewed session gets its cookie again with the new end, so the browser keeps it as long as the daemon does.
       if (result.renewed) c.header('Set-Cookie', cookie(token, result.expires - Date.now()), { append: true });

@@ -570,4 +570,11 @@ test('a peer that no longer knows the link ends it here, and a finished link can
   answer = () => ({ status: 401, body: { error: 'unauthorized' } });
   await links.broadcastSync();
   assert.deepEqual(active(), []);
+
+  // This machine's own address is off (no auth here): ending the link still ends that machine's sessions, and only those.
+  db.exec("CREATE TABLE sessions (hash TEXT PRIMARY KEY, device TEXT NOT NULL); INSERT INTO sessions VALUES ('a', 'link:" + laptop + "'), ('b', 'phone')");
+  assert.equal((await link('https://laptop.tail1.ts.net', laptop)).status, 200);
+  answer = () => ({ status: 401, body: { error: 'unauthorized' } });
+  await links.broadcastSync();
+  assert.deepEqual(db.prepare('SELECT device FROM sessions').all().map((s) => s.device), ['phone']);
 });
