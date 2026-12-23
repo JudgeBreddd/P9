@@ -220,7 +220,7 @@ test('a signed-in phone manages devices and linked machines as the desktop does;
     asking[who] = await askEnrollment(server, 'new-' + who);
   }
   // A request to link from the other machine, waiting here.
-  const ask = async () => { const r = await other.desk('/machines/links/request', 'POST', { origin: server.origin }); assert.equal(r.status, 201, r.text); return r.body.requestId; };
+  const ask = async () => { const r = await other.desk('/machines/links/request', 'POST', { origin: server.origin }); assert.equal(r.status, 201, r.text); assert.ok(!('claimHash' in r.body), r.text); return r.body.requestId; };
   const waiting = await ask(), linkedId = (await links()).links[0].machineId;
 
   const reads = ['/devices', '/machines/links', '/machines/tailnet'];
@@ -239,7 +239,14 @@ test('a signed-in phone manages devices and linked machines as the desktop does;
     const r = await server.remote(route, { method: 'POST', session: window, body });
     assert.deepEqual([r.status, r.body], [403, { error: 'device-required' }], 'a linked window: ' + route);
   }
-  for (const route of reads) assert.equal((await server.remote(route, { session: window })).status, 200, 'a linked window reads ' + route);
+  for (const route of reads) {
+    const r = await server.remote(route, { session: window });
+    assert.equal(r.status, 200, 'a linked window reads ' + route);
+    if (route === '/machines/tailnet') assert.deepEqual(Object.keys(r.body), ['suffix'], 'a linked window gets no list of machines');
+    if (route === '/machines/links') assert.deepEqual(r.body.requests.map((x) => [x.id, 'claimHash' in x]), [[waiting, false]]);
+  }
+  for (const [method, route, status] of [['GET', '/machines/links/ssh', 404], ['POST', '/machines/links/ssh', 403], ['POST', '/machines/links/ssh/cancel', 403]])
+    assert.equal((await server.remote(route, { method, session: window, body: method === 'POST' ? { ssh: 'machine-b' } : undefined })).status, status, `a linked window: ${method} ${route}`);
   const seen = (await server.remote('/devices', { session: window })).body;
   assert.match(seen.self, /^link:/);
   assert.deepEqual([seen.audit, seen.enrollments.map((e) => [e.name, e.id])], [undefined, [['new-desk', undefined], ['new-phone', undefined]]], 'a linked window gets no audit and no ids to finish an enrollment with');
@@ -250,9 +257,19 @@ test('a signed-in phone manages devices and linked machines as the desktop does;
   for (const route of reads) {
     const phone = await server.remote(route, { session }), desk = await server.desk(route), { self, ...rest } = phone.body;
     assert.equal(phone.status, 200, route);
-    assert.deepEqual(rest, desk.body, route);
+    if (route === '/machines/tailnet') { // the machines on the tailnet are the desktop's to list
+      assert.ok('machines' in desk.body, desk.text);
+      assert.deepEqual(phone.body, { suffix: desk.body.suffix });
+    } else if (route === '/machines/links') { // so is what the ssh check compares
+      assert.match(desk.body.requests[0].claimHash, /./);
+      assert.deepEqual(rest, { ...desk.body, requests: desk.body.requests.map(({ claimHash, ...request }) => request) });
+    } else assert.deepEqual(rest, desk.body, route);
     assert.equal(self, route === '/machines/tailnet' ? undefined : session.device);
   }
+  // Linking over ssh is on the desktop socket only: signed in or not, a phone has no such route.
+  for (const [method, route, body] of [['GET', '/machines/links/ssh'], ['POST', '/machines/links/ssh', { ssh: 'machine-b' }], ['POST', '/machines/links/ssh/cancel', {}]])
+    assert.equal((await server.remote(route, { method, session, body })).status, 404, method + ' ' + route);
+  assert.equal((await server.desk('/machines/links/ssh')).body.phase, 'idle', 'a phone started nothing');
   const ok = async (who, route, body, status = 200) => { const r = await callers[who](route, body); assert.equal(r.status, status, `${who} ${route}: ${r.text}`); return r.body; };
   assert.equal((await other.desk('/machines/links/requests/' + waiting + '/approve', 'POST')).status, 404, 'the machine that asked cannot approve itself');
   await ok('desk', `/machines/links/requests/${waiting}/refuse`);

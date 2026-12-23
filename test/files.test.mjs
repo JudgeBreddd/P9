@@ -259,6 +259,8 @@ test('the file listing shows folders and files, hides locked names, and refuses 
   assert.equal(names.some((name) => name.startsWith('_private') || name.startsWith('.env')), false);
   assert.equal((await http({ socketPath, headers, route: '/files/list?path=_private' })).status, 400);
   assert.equal((await http({ socketPath, headers, route: '/files/list?path=..' })).status, 400);
+  const gone = await http({ socketPath, headers, route: '/files/list?path=nowhere' });
+  assert.deepEqual([gone.status, JSON.parse(gone.text)], [404, { error: 'not-found' }], 'a folder that is not there is said to be missing');
 });
 
 test('a failed new-file write never deletes a file another writer put at that name (Astra #5)', async () => {

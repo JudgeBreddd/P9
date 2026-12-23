@@ -1,4 +1,4 @@
-// A chat's pictures full size, centred on the screen. A click or tap on it or beside it (not zoomed), or Esc, closes
+// A chat's pictures (or a pull request artifact's, github-artifacts.tsx) full size, centred on the screen. A click or tap on it or beside it (not zoomed), or Esc, closes
 // it. The arrow keys, or a swipe anywhere on the screen, go to the chat's next or previous picture; two fingers zoom
 // about the point between them, and a zoomed picture pans under one finger instead of switching. Pointer events only, so
 // a mouse, a pen and a touch screen all work.
@@ -22,7 +22,8 @@ const STILL = 4
 const middle = (p: Point[]) => (p.length > 1 ? { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 } : p[0])
 const spread = (p: Point[]) => (p.length > 1 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0)
 
-export function PictureView({ at, srcOf, onAt, onClose }: { at: PictureAt | null; srcOf: (key: string) => string; onAt: (n: number) => void; onClose: () => void }) {
+// over: opened from another dialog, where the kit draws no backdrop of its own, so the viewer brings the dimming.
+export function PictureView({ at, srcOf, onAt, onClose, label = "Sent picture", over = false }: { label?: string; over?: boolean; at: PictureAt | null; srcOf: (key: string) => string; onAt: (n: number) => void; onClose: () => void }) {
   const [view, setView] = React.useState<View>(FLAT)
   // The view as last set, read by a gesture before React has drawn it.
   const viewNow = React.useRef<View>(FLAT)
@@ -110,15 +111,15 @@ export function PictureView({ at, srcOf, onAt, onClose }: { at: PictureAt | null
         onPointerUp={up}
         onPointerCancel={cancel}
         onClick={() => { if (isTap.current) onClose(); isTap.current = false }}
-        className="inset-0 flex h-svh w-screen max-w-none translate-x-0 translate-y-0 touch-none items-center justify-center overflow-hidden rounded-none bg-transparent p-0 ring-0 select-none sm:max-w-none"
+        className={"inset-0 flex h-svh w-screen max-w-none translate-x-0 translate-y-0 touch-none items-center justify-center overflow-hidden rounded-none p-0 ring-0 select-none sm:max-w-none " + (over ? "bg-black/80" : "bg-transparent")}
       >
-        <DialogTitle className="sr-only">Sent picture{count > 1 ? `, ${n + 1} of ${count}` : ""}</DialogTitle>
+        <DialogTitle className="sr-only">{label}{count > 1 ? `, ${n + 1} of ${count}` : ""}</DialogTitle>
         {src ? (
           <img
             key={n}
             ref={img}
             src={src}
-            alt="Sent picture, full size"
+            alt={label + ", full size"}
             draggable={false}
             data-zoom={view.s > 1 ? view.s.toFixed(2) : undefined}
             style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})` }}

@@ -1,5 +1,5 @@
 // Settings > Your machines: shows every machine on this client with its mono icon, status, version check,
-// Hold switch, and linking/unlinking machines via 6-digit approval, in the window and on a signed-in phone.
+// Hold switch, unlinking, and linking a machine: over ssh or with a 6-digit code in the window (link-machine.tsx), with the code on a signed-in phone.
 // Lazy-loaded inside Settings so startup JS carries none of it.
 import * as React from "react"
 import { CircleHelpIcon } from "lucide-react"
@@ -13,12 +13,14 @@ import { subscribeCatalog, normalizeAddress, expandAddress, bareName, type Machi
 import { addLinkedPeers } from "./peer-auth.mjs"
 import { ownChat } from "./phone-chat.mjs"
 import { PrivateAddress } from "./private-address"
+import { MachineList, LinkProgress, useSshLink, running, codeCan, linkWhy, hostOf, nameOf, type Job, type Machine, type Tailnet } from "./link-machine"
 
 type LinkRecord = { machineId: string; name: string; origin: string | null; state: string; created: number }
 type LinkRequest = { id: string; machineId: string; name: string; origin: string | null; code: string; state: string; expires: number }
-type PendingOutbound = { requestId: string; code: string; peerName: string; peerOrigin: string }
+// why: what ssh could not do, when P9 asks with a code because of it.
+type PendingOutbound = { requestId: string; code: string; peerName: string; peerOrigin: string; why?: string }
 
-const p9 = () => (window as { p9?: { chat?: (action: string, body?: unknown) => Promise<{ status: number; body?: any }>; openDocs?: (section: string) => Promise<unknown> } }).p9
+const p9 = () => (window as { p9?: { chat?: (action: string, body?: unknown) => Promise<{ status: number; body?: any }>; openDocs?: (section: string) => Promise<unknown>; server?: () => Promise<{ host?: string } | null> } }).p9
 const GUIDE = "https://github.com/JudgeBreddd/P9/blob/main/docs/guide.md#your-machines"
 const HELP = "How to link a machine"
 const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
@@ -36,7 +38,10 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   const [peerUrl, setPeerUrl] = React.useState("")
   const [linking, setLinking] = React.useState(false)
   const [outbound, setOutbound] = React.useState<PendingOutbound | null>(null)
-  const [suffix, setSuffix] = React.useState<string | null>(null)
+  const [tailnet, setTailnet] = React.useState<Tailnet | null>(null)
+  const suffix = tailnet?.suffix ?? null
+  // The machine this window shows, when that is not the computer in front of the user.
+  const [where, setWhere] = React.useState("")
   const asked = React.useRef<Promise<string | null> | null>(null)
   // reads: this page is another machine's window here (LINKED_WINDOW); null until the first answer, and never in the
   // desktop's own window. lost: addresses this page may not reach, as it was
@@ -46,15 +51,17 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   const [chat] = React.useState(ownChat)
   const isDesktop = Boolean(p9()?.chat), canLink = Boolean(chat) && reads === false
 
-  // The tailnet's name, asked when the address field is first used; one that could not be read is asked again.
-  const readSuffix = () => (asked.current ??= Promise.resolve(chat?.("machineLink", { tailnet: true }))
+  // The tailnet's name and, in the window, the person's machines on it. Asked when this opens there and when the address field is
+  // first used on a phone; a name that could not be read is asked again.
+  const readTailnet = () => (asked.current ??= Promise.resolve(chat?.("machineLink", { tailnet: true }))
     .catch(() => null)
     .then((r: any) => {
-      const found: string | null = r?.status === 200 && typeof r.body?.suffix === "string" ? r.body.suffix : null
-      if (found) setSuffix(found)
-      else asked.current = null
-      return found
+      const found: Tailnet | null = r?.status === 200 && r.body ? { ...r.body, suffix: typeof r.body.suffix === "string" ? r.body.suffix : null } : null
+      if (found) setTailnet(found)
+      if (!found?.suffix) asked.current = null
+      return found?.suffix ?? null
     }))
+  const lookAgain = () => { asked.current = null; void readTailnet() }
 
   React.useEffect(() => {
     let unsubList: (() => void) | null = null
@@ -95,6 +102,8 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   React.useEffect(() => {
     if (!chat) return
     loadLinks()
+    if (isDesktop) void readTailnet()
+    p9()?.server?.().then((x) => setWhere(x?.host ?? ""), () => {})
     const timer = setInterval(loadLinks, 5000)
     return () => clearInterval(timer)
   }, [chat, loadLinks])
@@ -126,9 +135,25 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
     return () => { dead = true; clearInterval(timer) }
   }, [outbound, chat, isDesktop, cat, loadLinks])
 
+  // Where the 6-digit request goes for a machine: the address typed or picked here, or the one the list has for that name.
+  const target = React.useRef<{ host: string; origin: string } | null>(null)
+  const originOf = (job: Job) => {
+    if (target.current?.host === hostOf(job)) return target.current.origin
+    const address = tailnet?.machines?.find((m) => m.host === hostOf(job))?.address
+    return expandAddress(address ?? hostOf(job), suffix)
+  }
+  const ssh = useSshLink((job, mine) => {
+    if (job.phase === "done") { setPeerUrl(""); loadLinks() }
+    if (job.phase === "cancelled" && job.updating) setNote(`P9 on ${nameOf(job)} goes on updating by itself. Link it again when it is done.`)
+    const origin = mine && codeCan(job) ? originOf(job) : null
+    if (origin) { ssh.clear(); void askCode(origin, linkWhy(job)) }
+  })
+
   if (!cat || (!list.length && !chat)) return null
 
   const linkedIds = new Set(links.map((l) => l.machineId))
+  const linkedHosts = new Set(links.flatMap((l) => (l.origin ? [new URL(l.origin).hostname] : [])))
+  const busyLinking = linking || running(ssh.job)
   const cut = list.filter((m) => linkedIds.has(m.id) && lost.includes(m.address))
 
   const toggleHold = async (m: MachineEntry, hold: boolean) => {
@@ -167,7 +192,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
     setLinking(true)
     setNote("")
     const shown = normalizeAddress(peerUrl) ?? expandAddress(peerUrl, suffix)
-    const clean = shown ?? expandAddress(peerUrl, await readSuffix())
+    const clean = shown ?? expandAddress(peerUrl, await readTailnet())
     // An address that only now expanded has not been on screen yet: show it and wait for the next press.
     if (clean && !shown) { setLinking(false); return }
     if (!clean) {
@@ -177,10 +202,25 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
         : "Enter the other machine's https address (for example https://machine.tailnet.ts.net).")
       return
     }
-    const r = await chat?.("machineLink", { origin: clean }).catch(() => null)
+    const host = new URL(clean).hostname
+    await (isDesktop ? linkTo(tailnet?.machines?.find((m) => m.address === host)?.host ?? host, clean) : askCode(clean))
     setLinking(false)
+  }
+
+  // Over ssh first; the 6-digit code when the P9 here is older or ssh can't take that name.
+  const linkTo = async (host: string, origin: string) => {
+    setNote("")
+    setOutbound(null)
+    target.current = { host, origin }
+    const started = await ssh.start({ ssh: host })
+    if (started === "no-answer") setNote("P9 did not answer. Try again in a moment.")
+    else if (started !== "started") await askCode(origin)
+  }
+
+  const askCode = async (clean: string, why?: string) => {
+    const r = await chat?.("machineLink", { origin: clean }).catch(() => null)
     if (r?.status === 201 && r.body?.requestId && r.body?.code) {
-      setOutbound({ requestId: r.body.requestId, code: r.body.code, peerName: r.body.peerName || clean, peerOrigin: clean })
+      setOutbound({ requestId: r.body.requestId, code: r.body.code, peerName: r.body.peerName || clean, peerOrigin: clean, why })
     } else {
       const refused: Record<string, string> = {
         "already-linked": `${clean} is already linked to this machine.`,
@@ -191,8 +231,14 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
         "login-required": `${clean} runs a P9 that is too old to link. Update P9 there, then try again.`,
         "invalid-origin": "Enter the other machine's https address (for example https://machine.tailnet.ts.net).",
       }
-      setNote(refused[r?.body?.error] ?? `Could not reach ${clean} (${r?.body?.error || "no answer"}). Make sure Private https address is on there.`)
+      setNote((why ? why + ", so P9 asked for a code instead. " : "") + (refused[r?.body?.error] ?? `Could not reach ${clean} (${r?.body?.error || "no answer"}). Make sure Private https address is on there.`))
     }
+  }
+
+  const startSsh = async (body: Parameters<typeof ssh.start>[0]) => {
+    setNote("")
+    const started = await ssh.start(body)
+    if (started !== "started") setNote(started === "refused" ? "Check the user name and password: P9 can't use what you typed." : "P9 did not answer. Try again in a moment.")
   }
 
   const answerRequest = async (req: LinkRequest, approve: boolean) => {
@@ -275,15 +321,21 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       )}
       {canLink && outbound && (
         <div data-slot="machine-link-code" className="flex items-center justify-between gap-3 py-2 text-xs">
-          <span>Approve code <strong className="font-mono text-sm">{outbound.code}</strong> on {outbound.peerName}, in its Settings under Your machines.</span>
+          <span>{outbound.why && `${outbound.why}, so link with a code instead. `}Approve code <strong className="font-mono text-sm">{outbound.code}</strong> on {outbound.peerName}, in its Settings under Your machines.</span>
           <Button variant="ghost" size="sm" onClick={() => { setNote(`Cancelled here. If ${outbound.peerName} still shows the request, refuse it there.`); setOutbound(null) }}>Cancel</Button>
         </div>
       )}
       {canLink && (
-        <form className="flex items-center gap-2 py-2" onSubmit={(e) => void startLink(e)}>
-          <Input value={peerUrl} onChange={(e) => setPeerUrl(e.currentTarget.value)} onFocus={() => void readSuffix()} placeholder="Machine name or https address" aria-label="Machine address to link" maxLength={256} autoComplete="off" spellCheck={false} className="flex-1" />
-          <Button type="submit" disabled={linking}>{linking ? "Linking…" : "Link machine"}</Button>
-        </form>
+        <div data-slot="machine-link" className="flex flex-col">
+          <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Link a machine</span>
+          {isDesktop && tailnet && <MachineList tailnet={tailnet} linked={linkedHosts} busy={busyLinking} where={where} again={lookAgain} pick={(m: Machine) => void linkTo(m.host, "https://" + m.address)} />}
+          {ssh.job && <LinkProgress key={ssh.job.phase + ssh.job.error} job={ssh.job} where={where} start={(body) => void startSsh(body)} cancel={ssh.cancel} dismiss={ssh.clear}
+            code={originOf(ssh.job) ? () => { const origin = originOf(ssh.job!)!; ssh.clear(); void askCode(origin) } : undefined} />}
+          <form className="flex items-center gap-2 py-2" onSubmit={(e) => void startLink(e)}>
+            <Input value={peerUrl} onChange={(e) => setPeerUrl(e.currentTarget.value)} onFocus={() => void readTailnet()} placeholder="Machine name or https address" aria-label="Machine address to link" maxLength={256} autoComplete="off" spellCheck={false} className="flex-1" />
+            <Button type="submit" disabled={busyLinking}>{busyLinking ? "Linking…" : "Link machine"}</Button>
+          </form>
+        </div>
       )}
       {canLink && expanded && <p data-slot="machine-link-preview" className="py-1.5 text-xs text-muted-foreground">Will link to <span className="font-mono break-all">{expanded}</span></p>}
       {cut.length > 0 && (

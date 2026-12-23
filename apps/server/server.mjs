@@ -57,7 +57,9 @@ import { linkPreviews } from './link-preview.mjs';
 import { webLink } from '../../packages/protocol/web-link.mjs';
 import { createMachine } from './machine.mjs';
 import { createMachineLinks } from './machine-links.mjs';
-import { tailnetSuffix } from './tailnet.mjs';
+import { createLinkOverSsh } from './link-over-ssh.mjs';
+import { tailnet } from './tailnet.mjs';
+import { sshHosts } from '../desktop/remote.mjs';
 
 // RS1: a restart is done when /health names a different boot, not when the old process is gone.
 const boot = { pid: process.pid, started: Date.now() };
@@ -452,7 +454,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // The file tree never shows the folders P9 does not crawl (HEAVY: node_modules, .venv and the like).
   api.get('/files/list', async (c) => {
     const target = await readTarget(c); if (target.error) return reply(c, target);
-    return c.json({ entries: (await listDirectory(target.root, c.req.query('path') ?? '', { privateRoot: target.privateRoot, opened: target.opened })).filter((entry) => !(entry.dir && HEAVY.includes(entry.name))) });
+    let entries;
+    try { entries = await listDirectory(target.root, c.req.query('path') ?? '', { privateRoot: target.privateRoot, opened: target.opened }); }
+    catch (error) { if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404); throw error; }
+    return c.json({ entries: entries.filter((entry) => !(entry.dir && HEAVY.includes(entry.name))) });
   });
   // U4 on a remote (a picker that steps in and out of folders): in Unrestricted mode the
   // desktop's New chat picker walks the whole computer, folders only, from an absolute path ('': the workspace). Links are
@@ -567,7 +572,12 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const asked = await explorer(c, 'path,to');
     if (asked.error) return reply(c, asked);
     try { await moveFile(asked.root, asked.input.path, asked.input.to, asked.options); fileRuns.moved(asked.root, asked.input.path, asked.input.to); return c.json({ kind: 'moved' }); }
-    catch (error) { return moveRefused(c, error); }
+    catch (error) {
+      if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404);
+      // Here the other drive is the chosen folder's (one mounted inside the root), not the recovery folder's.
+      if (error.code === 'EXDEV') return c.json({ error: 'other-drive' }, 409);
+      return moveRefused(c, error);
+    }
   });
   // A delete goes to the system trash (where: 'trash'), as a file manager's does; where there is none to use, the
   // recovery folder keeps it for DELETED_KEEP_MS (where: 'recovery'). permanent frees the space at once (where: 'gone').
@@ -922,6 +932,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'))));
   api.get('/chat/:id/github/:number', async (c) => reply(c,
     await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1')));
+  api.get('/chat/:id/github/:number/artifacts', async (c) => reply(c, await git.artifacts(c.req.param('id'), c.req.param('number'))));
+  api.get('/chat/:id/github/:number/artifacts/:artifact/:picture', async (c) => reply(c,
+    await git.artifactPicture(c.req.param('id'), c.req.param('number'), c.req.param('artifact'), c.req.param('picture'))));
   api.get('/chat/:id/git/pr', async (c) => reply(c, await git.pr(c.req.param('id'))));
   api.post('/chat/:id/git', async (c) => reply(c, await git.act(c.req.param('id'), await json(c).catch(() => null))));
   // Output (the card): a P9 terminal attached to the running run's own session (SECURITY.md § Macros). exec: the terminal
@@ -992,6 +1005,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   app.use('*', hardening, limit);
   // Desktop pass relay sits before operations() so raw single-use passes are never written to p9.db.
   app.post('/machines/links/:id/pass', async (c) => reply(c, await links.requestPassFor(c.req.param('id'), { kind: 'desktop' })));
+  // Link a machine over ssh, before operations() for the same reason: its body can carry that machine's password.
+  app.post('/machines/links/ssh', async (c) => reply(c, server.linkOverSsh.start(await json(c))));
+  app.post('/machines/links/ssh/cancel', (c) => reply(c, server.linkOverSsh.cancel()));
+  app.get('/machines/links/ssh', (c) => reply(c, server.linkOverSsh.state()));
   app.use('*', operations(ledger, 'desktop'));
   // This machine's private https address (address.mjs): read it, turn it on, turn it off. The desktop socket only: turning
   // it off from a phone would cut that phone off with no way back.
@@ -1000,6 +1017,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const { on } = await json(c) ?? {};
     return typeof on === 'boolean' ? reply(c, await server.phoneAddress[on ? 'on' : 'off']()) : c.json({ error: 'request-refused' }, 400);
   });
+  // The person's machines on the tailnet, for the list Link starts from: the desktop's, before the shared route that gives a phone the name alone.
+  app.get('/machines/tailnet', async (c) => c.json(await tailnet({ hosts: await sshHosts() })));
   // Send to server (D14, threat model row 51, move.mjs): the desktop moves a chat; the phone never sees these routes.
   app.post('/chat/:id/send-away', async (c) => reply(c, await chat.sendAway(c.req.param('id'))));
   app.get('/chat/:id/move-part', async (c) => reply(c, await chat.part(c.req.param('id'), c.req.query('kind'), Number(c.req.query('offset')))));
@@ -1225,9 +1244,16 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/devices/reset', (c) => reply(c, auth.reset(actor(c))));
   api.post('/devices/:id/lock', (c) => reply(c, auth.lock(c.req.param('id'), actor(c))));
   api.post('/devices/:id/revoke', (c) => reply(c, auth.revoke(c.req.param('id'), actor(c))));
-  api.get('/machines/links', (c) => c.json({ ...links.list(), ...(c.get('device') && { self: c.get('device') }) }));
-  api.get('/machines/tailnet', async (c) => c.json({ suffix: await tailnetSuffix() }));
-  api.post('/machines/links/request', async (c) => reply(c, await links.startRequest((await json(c))?.origin)));
+  // claimHash is for the check link-over-ssh.mjs makes through the desktop socket; no other caller gets it.
+  api.get('/machines/links', (c) => {
+    const all = links.list(), device = c.get('device');
+    return c.json(device ? { ...all, requests: all.requests.map(({ claimHash, ...request }) => request), self: device } : all);
+  });
+  api.get('/machines/tailnet', async (c) => c.json({ suffix: (await tailnet()).suffix }));
+  api.post('/machines/links/request', async (c) => {
+    const { claimHash, ...asked } = await links.startRequest((await json(c))?.origin);
+    return reply(c, asked);
+  });
   api.post('/machines/links/complete', async (c) => reply(c, await links.finishRequest((await json(c))?.requestId, actor(c))));
   api.post('/machines/links/requests/:id/approve', (c) => reply(c, links.approveRequest(c.req.param('id'), actor(c))));
   api.post('/machines/links/requests/:id/refuse', (c) => reply(c, links.refuseRequest(c.req.param('id'), actor(c))));
@@ -1300,6 +1326,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   };
   server.phoneAddress = createAddress({ db: ledger.db, flags: remote ?? null, open: openRemote, close: server.closeRemote, changed: linkSync, idles: () => server.stopsUnused === true });
   if (remote) openRemote(remote);
+  server.linkOverSsh = createLinkOverSsh({ links, machine, address: server.phoneAddress, root: updateRoot, version: VERSION });
+  server.on('close', () => server.linkOverSsh.close());
   // O316: the MCP listener on 127.0.0.1 (main.mjs binds a free port and hands the URL to chat.mcpUrl). /mcp only, a chat's
   // token only. A request with an Origin is a web page, never an agent: refused, so a browser cannot probe it. Answers
   // are plain JSON (MCP streamable HTTP allows it); P9 never opens a stream to the agent, so GET is 405.

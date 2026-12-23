@@ -216,7 +216,7 @@ A code editor (VSCodium's server) on your workspace folder, with its file tree, 
 - **Files in Chat Focus and on the phone.** A text file opens in a smaller editor: colours for Python, TypeScript, JavaScript, Markdown, JSON, CSS and shell, line numbers, undo, matching brackets, and find and replace (Ctrl+F). Esc closes Find first, then the file. On a phone it fills the screen, and a Markdown file opens to read: **Edit** switches to its text. While the phone's keyboard is up, a row of keys above it has Tab, brackets, quotes, arrows (hold one to keep moving), undo and find. Select some lines and **Ask the agent** puts them in the open chat's message box with the file's name and line numbers; nothing is sent until you send it.
 - **Changes on the phone.** When the open chat's folder has changes, Files shows a button with their number. It lists the changed files; tap one to read what changed since the last commit, and **Commit**, then **Push**, are at the bottom.
 - **Run a file.** A Python, TypeScript or JavaScript file in that editor has **Run**, on the computer and the phone. It saves the file, then runs it in a real terminal below the code, in the file's own folder on the computer that holds it, so you can type what the program asks for. **Run again** ends the last run and starts a new one, and **Stop** ends it. Closing the file leaves it running, and each file keeps its terminal until you press Stop. The Terminal panel leaves these out; the phone's Terminal tab lists them. It needs `python3` or Node installed there, and TypeScript runs as it is on Node 22.18 or newer.
-- **New scratch file.** **Scratch** above the file list makes an empty Python, TypeScript or Markdown file named for the day and opens it. The files go in the workspace's `scratch` folder; **Scratch folder…** in the same menu picks another. On a phone it is there while the list shows the workspace.
+- **New scratch file.** **Scratch** above the file list makes an empty Python, TypeScript or Markdown file named for the day and opens it. The files go in the workspace's `scratch` folder; **Open scratch folder** in the same menu shows them in the file list, and **Change scratch folder…** picks another folder. To keep one somewhere else, use **Rename…** and **Move to…** in the file's ⋯ menu. On a phone it is there while the list shows the workspace.
 - **Guarded save.** If a file changed on disk after you opened it, P9 won't overwrite it. It shows the conflict and keeps your text as a recovery draft. [Where P9 keeps things](#where-p9-keeps-things) says how to get a draft back.
 - **Editor server.** Dev needs VSCodium's server. The install script, the AppImage and the Windows installer carry it. If it is missing, Dev offers an **Install the editor server** button (on a remote, **Install the editor server on the remote**).
 - **New File** creates a file. It never replaces one that exists. **Save As** onto a name that already exists asks you whether to replace it.
@@ -337,12 +337,20 @@ The files panel's **Send files to remote** copies your workspace's files to the 
 
 Link two P9 machines and each one's chats and Asks show in the other's window. Link only machines you trust with each other: linked machines are one trust zone.
 
-1. On the machine you want to reach, open Settings → Remote Connect → Your machines and turn on **Private https address**. The phone uses the same address ([what it needs](#turn-on-phone-access)).
-2. On the machine you are at, open Settings → Remote Connect → Your machines and enter the other machine's address. On a tailnet its name is enough (`my-server`): P9 asks the `tailscale` of the machine you are linking from for the rest and shows the address, for example `https://my-server.tail1234.ts.net`, before you link. A full https address works too.
-3. Choose **Link machine**. A 6-digit code appears. Keep this page open until the other machine approves.
-4. On the other machine, in the same place under **Waiting to link**, check the code matches and choose **Approve**. The request lasts 10 minutes.
+1. Open Settings → Remote Connect → Your machines. Under **Link a machine** are your own computers on your tailnet; **Show older** adds those not seen for 30 days.
+2. Choose **Link** beside one. P9 logs in to it over SSH, turns on **Private https address** on both machines ([what it needs](#turn-on-phone-access)) and links them. If no ssh key works there, it asks for your password once and does not keep it.
+3. If something is missing, P9 says what and on which machine. Do that, then choose **Check again**.
 
-A phone links the machine it is signed in to. To link both ways, that machine needs its Private https address on too; without it the other machine cannot reach back. **Unlink** on either machine ends the link.
+- **No P9 there yet?** On Linux, Link installs it, running all the time (Always on). The first time takes a few minutes.
+- **P9 there is too old?** Choose **Update and link**. It waits for running turns there to finish. **Stop waiting** ends the wait; the update goes on, and you link again after it. If P9 there is on Temporary, this installs the one that runs all the time (Always on).
+- **Says it is linked already?** That machine gives the id of one in your list, at another address. If it is the same machine, choose **Unlink** there first, then **Try again**. If it is a copy of that machine's disk, it can't be linked beside it.
+- **Not in the list?** Enter its name or full https address below the list. For a name (`my-server`), P9 shows the address it will link to first, for example `https://my-server.tail1234.ts.net`.
+
+**With a code instead.** When P9 can't log in over SSH, it asks with a 6-digit code. The other machine needs its **Private https address** on first. Keep this page open; on the other machine, in the same place under **Waiting to link**, check the code matches and choose **Approve**. The request lasts 10 minutes. To link both ways, this machine needs its Private https address on too; without it the other machine cannot reach back.
+
+**From a phone.** The same page on a phone links the machine it is signed in to, always with a code: the list and linking over SSH are in the desktop app. A phone can approve a waiting request too.
+
+**Unlink** on either machine ends the link.
 
 ## Phone
 

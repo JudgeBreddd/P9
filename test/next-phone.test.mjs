@@ -922,6 +922,27 @@ test('a phone\'s /next Files makes, renames and deletes files and folders throug
   await view.locator('[data-file="box/renamed.txt"]').waitFor();
   assert.equal(await on('box/renamed.txt'), '');
   assert.equal(await on('box/made.txt'), null);
+  // Move to: a press opens a folder, its own folder cannot be picked, a taken name is refused, and a free one moves the file.
+  await mkdir(path.join(server.workspace, 'away', 'deep'), { recursive: true });
+  await writeFile(path.join(server.workspace, 'away', 'renamed.txt'), 'keep me too\n');
+  await menu('box/renamed.txt', 'Move to…');
+  const move = page.locator('[data-slot="file-move"]'), here = move.getByRole('button', { name: 'Move here' });
+  await move.getByText('To box.').waitFor();
+  assert.equal(await here.isDisabled(), true);
+  await move.getByRole('button', { name: 'Up to the top folder' }).click();
+  await move.locator('[data-into="away"]').click();
+  await move.getByText('To away.').waitFor();
+  await shot(page, 'phone-next-files-move');
+  await here.click();
+  await move.getByText('Not moved: that name is taken.').waitFor();
+  assert.equal(await on('away/renamed.txt'), 'keep me too\n');
+  await move.locator('[data-into="deep"]').click();
+  await move.getByText('No folders in it').waitFor();
+  await here.click();
+  await move.waitFor({ state: 'detached' });
+  await view.locator('[data-file="box/renamed.txt"]').waitFor({ state: 'detached' });
+  assert.equal(await on('away/deep/renamed.txt'), '');
+  assert.equal(await on('box/renamed.txt'), null);
   // Delete asks first (it offers Delete permanently too), then the file goes to the system trash and a toast says so.
   await menu('readme.md', 'Delete…');
   await del.getByText(/readme\.md/).first().waitFor();
@@ -972,7 +993,7 @@ test('a phone\'s /next Files makes, renames and deletes files and folders throug
   await note.getByText(/^Not made: .*sign in again/).waitFor();
   assert.doesNotMatch(await note.innerText(), /locked/);
   assert.equal(await readFile(path.join(outside, 'late.txt'), 'utf8').catch(() => null), null);
-  assert.deepEqual(refused, ['400 POST /files', '409 PATCH /files', '403 POST /files'], 'only the locked name, the taken name and the stale token are refused');
+  assert.deepEqual(refused, ['400 POST /files', '409 PATCH /files', '409 PATCH /files', '403 POST /files'], 'only the locked name, the taken names (a rename, a move) and the stale token are refused');
   assert.deepEqual(errors, []);
 });
 
@@ -986,6 +1007,10 @@ test('a phone\'s /next Files makes a scratch file, runs it, answers what it asks
   const shows = (text) => page.waitForFunction((x) => document.querySelector('[data-slot="file-run"] .xterm-rows')?.textContent.includes(x), text, { timeout: 20000 });
   const running = async () => (await server.desk('/terminals')).body.terminals.filter((x) => x.state === 'running').length;
   await view.locator('[data-file="note.txt"]').waitFor({ timeout: 30000 });
+  // Before the first scratch file there is no folder to open, and the real daemon's answer is said so.
+  await scratch.click();
+  await page.getByRole('menuitem', { name: 'Open scratch folder' }).click();
+  await page.locator('[data-slot="toast"]').getByText('There is no scratch folder yet. A new scratch file makes it.').first().waitFor();
   await scratch.click();
   await shot(page, 'phone-next-files-scratch');
   await page.getByRole('menuitem', { name: 'Python', exact: true }).click();
@@ -1042,7 +1067,7 @@ test('a phone\'s /next Files makes a scratch file, runs it, answers what it asks
   // The scratch folder is picked in the same menu; one that cannot be used is refused in words.
   const ask = page.locator('[data-slot="file-name-ask"]'), folder = ask.getByRole('textbox', { name: 'Folder' });
   await scratch.click();
-  await page.getByRole('menuitem', { name: 'Scratch folder…' }).click();
+  await page.getByRole('menuitem', { name: 'Change scratch folder…' }).click();
   await folder.waitFor();
   assert.equal(await folder.inputValue(), 'scratch');
   await folder.fill('.git');
@@ -1054,6 +1079,16 @@ test('a phone\'s /next Files makes a scratch file, runs it, answers what it asks
   await scratch.click();
   await page.getByRole('menuitem', { name: 'Markdown', exact: true }).click();
   await ed.getByRole('heading', { name: /^tries\/scratch-.*\.md$/ }).waitFor();
+  // Open scratch folder shows that folder and its files in the list.
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'detached' });
+  await view.locator('[data-dir="tries"]').click();
+  const search = view.getByRole('textbox', { name: 'Search files' });
+  await search.fill('nothing has this name');
+  await scratch.click();
+  await page.getByRole('menuitem', { name: 'Open scratch folder' }).click();
+  await view.locator('[data-file^="tries/scratch-"]').waitFor();
+  assert.equal(await search.inputValue(), '', 'a search left there would hide the folder\'s files');
   assert.deepEqual(errors, []);
 });
 
@@ -2086,6 +2121,10 @@ test('a phone\'s /next lists, sets, changes, pauses and removes the chat\'s sche
   assert.deepEqual([pulls.status, pulls.body?.error], [409, 'github-not-linked'], 'the phone reaches the PR list');
   const reference = await server.remote(`/chat/${chat}/github/12`, { session });
   assert.deepEqual([reference.status, reference.body?.error], [409, 'github-not-linked'], 'and a GitHub reference');
+  for (const route of ['artifacts', 'artifacts/1/0']) {
+    const artifacts = await server.remote(`/chat/${chat}/github/12/${route}`, { session });
+    assert.deepEqual([artifacts.status, artifacts.body?.error], [409, 'github-not-linked'], 'and its ' + route);
+  }
   const merge = await server.remote(`/chat/${chat}/github/12/merge`, { method: 'POST', session, body: { repo: 'example/shop', prHead: 'a'.repeat(40) }, headers: op() });
   assert.deepEqual([merge.status, merge.body?.error], [409, 'github-link-changed'], 'and its Merge (no link: not the repo it names)');
   const sid = (await server.desk(`/chat/${chat}/schedules`, 'POST', { text: 'Check the nightly and say what broke', at })).body.id;

@@ -34,12 +34,14 @@ async function open(t, { width = 1440, height = 900, touch = false, dark = true 
       },
       mission: async (action, body) => {
         if (action === 'read') return { status: 200, body: { content: disk[body.path], hash: 'h' } };
+        if (action === 'list' && window.folders) return window.folders[body.path] ? { status: 200, body: { entries: window.folders[body.path] } } : { status: 404, body: { error: 'not-found' } };
         if (action === 'list') return { status: 200, body: { entries: Object.keys(disk).map((name) => ({ name })) } };
         if (action === 'projectList') return { status: 200, body: { entries: [{ name: 'notes.py' }] } };
         if (action === 'projectRead') return { status: 200, body: { content: 'x = 1\n', hash: 'p' } };
         if (action === 'save') { window.saves.push(body); return window.saveAnswer ?? { status: 200, body: { hash: 'h2' } }; }
         if (action === 'fileRun') { window.runs.push(body); return window.runAnswer ?? { status: 201, body: { terminal: 't' + window.runs.length } }; }
         if (action === 'scratch') return window.scratchAnswer;
+        if (action === 'fileRename' && window.moveAnswer) return window.moveAnswer;
         if (action === 'fileRename') { disk[body.to] = disk[body.path]; delete disk[body.path]; return { status: 200, body: { kind: 'moved' } }; }
         if (action === 'fileMake') { disk[body.path] = ''; return { status: 201, body: { kind: 'created' } }; }
         return new Promise(() => {});
@@ -496,10 +498,46 @@ test('/next Files: a renamed file takes its run with it, and a new file under th
   assert.deepEqual(errors, []);
 });
 
+test('/next Files: Move to takes a file\'s unsaved edits and its run to the new folder, waits for its answer, and a refusal moves nothing', { timeout: 60000 }, async (t) => {
+  const { page, ed, text, errors, close } = await open(t);
+  await page.evaluate(() => { window.folders = { '': [{ name: 'box', dir: true }, { name: 'small.py' }], box: [{ name: 'deep', dir: true }] }; });
+  await filesPane(page);
+  const files = page.locator('[data-slot="files-panel"]'), file = (p) => files.locator(`[data-file="${p}"]`), move = page.locator('[data-slot="file-move"]');
+  const here = move.getByRole('button', { name: 'Move here' }), pane = ed.locator('[data-slot="file-run"]'), box = move.locator('[data-into="box"]'), up = move.locator('[data-up]');
+  if (!await file('small.py').isVisible()) await files.getByRole('button', { name: 'Workspace' }).click();
+  await file('small.py').click();
+  await ed.getByRole('button', { name: 'Run', exact: true }).click();
+  await pane.waitFor();
+  await text.click();
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.type('unsaved = 7 ');
+  await close();
+  await file('small.py').hover();
+  await files.getByRole('button', { name: 'More for small.py' }).click();
+  await page.getByRole('menuitem', { name: 'Move to…' }).click();
+  await box.click();
+  // The answer is held: no other folder can be shown under it.
+  await page.evaluate(() => { window.moveAnswer = new Promise((r) => { window.refuse = () => r({ status: 409, body: { error: 'other-drive' } }); }); });
+  await here.click();
+  assert.deepEqual([await up.isDisabled(), await move.locator('[data-into="deep"]').isDisabled()], [true, true]);
+  await page.evaluate(() => window.refuse());
+  await move.getByText('Not moved: that folder is on another drive; use the terminal.').waitFor();
+  assert.equal(await up.isDisabled(), false);
+  await page.evaluate(() => { delete window.moveAnswer; window.folders[''].pop(); window.folders.box.push({ name: 'small.py' }); });
+  await here.click();
+  await move.waitFor({ state: 'detached' });
+  await file('small.py').waitFor({ state: 'detached' });
+  if (!await file('box/small.py').isVisible()) await files.locator('[data-dir="box"]').click();
+  await file('box/small.py').click();
+  await pane.waitFor();
+  assert.match(await text.innerText(), /^unsaved = 7 /, 'the unsaved text came along');
+  assert.deepEqual(errors, []);
+});
+
 test('/next Files: a scratch folder that cannot be read says why, and its box stays shut', { timeout: 60000 }, async (t) => {
   const { page, errors } = await open(t);
   await filesPane(page);
-  const files = page.locator('[data-slot="files-panel"]'), pick = async () => { await files.getByRole('button', { name: 'New scratch file' }).click(); await page.getByRole('menuitem', { name: 'Scratch folder…' }).click(); };
+  const files = page.locator('[data-slot="files-panel"]'), pick = async () => { await files.getByRole('button', { name: 'New scratch file' }).click(); await page.getByRole('menuitem', { name: 'Change scratch folder…' }).click(); };
   if (!await files.getByText('small.py').isVisible()) await files.getByRole('button', { name: 'Workspace' }).click();
   await page.evaluate(() => { window.scratchAnswer = { status: 503, body: { error: 'daemon-unavailable' } }; });
   await pick();
@@ -510,6 +548,31 @@ test('/next Files: a scratch folder that cannot be read says why, and its box st
   const folder = page.locator('[data-slot="file-name-ask"]').getByRole('textbox', { name: 'Folder' });
   await folder.waitFor();
   assert.equal(await folder.inputValue(), 'tries');
+  assert.deepEqual(errors, []);
+});
+
+test('/next Files: Open scratch folder shows it in the workspace tree, from Current project too, again after a switch away, and says so when there is none', { timeout: 60000 }, async (t) => {
+  const { page, errors, shot, settled } = await open(t);
+  await page.evaluate(() => {
+    window.scratchAnswer = { status: 200, body: { folder: 'code/tries' } };
+    window.folders = { '': [{ name: 'code', dir: true }, { name: 'small.py' }], code: [{ name: 'other.py' }] };
+  });
+  await filesPane(page);
+  const files = page.locator('[data-slot="files-panel"]'), project = files.getByRole('button', { name: 'Current project' });
+  const pick = async () => { await files.getByRole('button', { name: 'New scratch file' }).click(); await page.getByRole('menuitem', { name: 'Open scratch folder' }).click(); };
+  await project.click();
+  await pick();
+  await page.locator('[data-slot="toast"]').getByText('There is no code/tries folder yet. A new scratch file makes it.').first().waitFor({ timeout: 5000 });
+  assert.equal(await project.getAttribute('aria-pressed'), 'true', 'the panel stays where it was');
+  await page.evaluate(() => { window.folders.code.push({ name: 'tries', dir: true }); window.folders['code/tries'] = [{ name: 'scratch-1.py' }]; });
+  await pick();
+  await files.locator('[data-file="code/tries/scratch-1.py"]').waitFor({ timeout: 5000 });
+  await settled();
+  await shot('next-files-scratch-folder');
+  await project.click();
+  await files.locator('[data-dir="code"]').waitFor({ state: 'detached' });
+  await pick();
+  await files.locator('[data-file="code/tries/scratch-1.py"]').waitFor({ timeout: 5000 });
   assert.deepEqual(errors, []);
 });
 
