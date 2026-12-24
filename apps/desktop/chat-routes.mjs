@@ -25,6 +25,7 @@ export const NEXT_ACTIONS = [
   'machine',
   'machineLink',
   'machinePeer',
+  'moveState', 'moveAway', 'movePart', 'moveDone', 'movePut', 'moveCancel', 'moveLand',
   'handoff',
   'asks',
   'answerAsk',

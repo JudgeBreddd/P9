@@ -1,6 +1,6 @@
 [
   {
-    "file": "test/next-live-2.test.mjs",
+    "file": "test/next-live-3.test.mjs",
     "name": "/next: the PR row readies, fixes into the box, merges after its ask, views and opens a PR",
     "row": "O583",
     "since": "2026-12-24"
@@ -12,13 +12,7 @@
     "since": "2026-12-24"
   },
   {
-    "file": "test/machine-links.test.mjs",
-    "name": "a name this system's DNS does not know: P9 asks tailscale for the address, and still checks the certificate against the name",
-    "row": "O610",
-    "since": "2026-12-24"
-  },
-  {
-    "file": "test/next-live-2.test.mjs",
+    "file": "test/next-live-3.test.mjs",
     "name": "/next: Settings New chats saves go one at a time, a thrown save does not hold the next, an older answer is not shown, and reopening reads what another window saved",
     "row": "O613",
     "since": "2026-12-24"
