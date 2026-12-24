@@ -254,7 +254,8 @@ const roomOf = (r) => { const used = r && !r.stale ? [r.fiveHour, r.sevenDay].fi
 const ghPr = (repo, number) => git('gh', ['api', `repos/${repo}/pulls/${number}`, '--jq', 'if .merged then "merged" else .state end'], { timeout: 20_000, windowsHide: true, env: { ...childEnv(), GH_PROMPT_DISABLED: '1' } })
   .then((r) => r.stdout.trim(), () => null);
 // P9_PR_EVERY_MS is honoured only under the test home, as P9_WAKE_AFTER_MS is.
-const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/, PR_EVERY_MS = process.env.P9_TEST_HOME && Number(process.env.P9_PR_EVERY_MS) > 0 ? Number(process.env.P9_PR_EVERY_MS) : 2 * 60_000;
+const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/;
+export const PR_EVERY_MS = process.env.P9_TEST_HOME && Number(process.env.P9_PR_EVERY_MS) > 0 ? Number(process.env.P9_PR_EVERY_MS) : 2 * 60_000;
 export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   const readyTurns = new Map();
   const waiting = new Map(); // 'caller:chat' -> how many wait_chat calls that caller has open on that chat

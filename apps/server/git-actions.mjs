@@ -170,7 +170,7 @@ async function assetPicture(asset, fetch) {
   } catch { return gone; }
 }
 
-export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
+export function createGit({ link, writer = null, fetch = globalThis.fetch, wakeStopped = null }) {
   // Repositories with an action running, one at a time each: keyed by git's common folder, which every worktree of a
   // repository shares with its refs and origin, so two worktrees' fetch and push never race for the same ref lock.
   const busy = new Set();
@@ -926,7 +926,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
         number: p.number, title: String(p.title ?? '').slice(0, 300), draft: !!p.isDraft, branch: String(p.headRefName ?? '').slice(0, 255),
         author: String(p.author?.login ?? '').slice(0, 100), checks: word(p.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state),
         ...(wide && { ...wideRow(p), mergeable: word(p.mergeable), additions: count(p.additions), deletions: count(p.deletions),
-          chats: p.isCrossRepository ? [] : chats.filter(c => c.branch === p.headRefName).map(c => c.id) }) }));
+          chats: p.isCrossRepository ? [] : chats.filter(c => c.branch === p.headRefName).map(c => c.id), ...(wakeStopped?.(repo, p.number) && { wakeStopped: true }) }) }));
       const open = (issues?.nodes ?? []).filter(i => validNumber(String(i?.number))).map(i => ({ number: i.number, title: String(i.title ?? '').slice(0, 300),
         ...(wide && { ...wideRow(i), author: String(i.author?.login ?? '').slice(0, 100), comments: count(i.comments?.totalCount) }) }));
       return { status: 200, body: { repo, pulls: list, issues: open, ...(wide && { me: String(viewer?.login ?? '').slice(0, 100),

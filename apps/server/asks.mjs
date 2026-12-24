@@ -63,8 +63,11 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   const close = (id, set, values) => db.prepare(`UPDATE asks SET ${set}, closed = ? WHERE id = ? AND state IN ('open', 'held')`).run(...values, now(), id).changes === 1;
   const on = () => db.prepare("SELECT value FROM prefs WHERE key = 'asks'").get()?.value === 'on';
   // held is every reason P9 may not start a turn there by itself (the timer's own checks below).
-  // Only asked, never started: a stopped worker's place under Workers per chat, which wake() takes, is given straight back.
-  const warm = createKeepWarm({ chat, now, asksOn: on, held: (id) => { const place = wake(id); place?.release?.(); return Boolean(asleep(id) || chat.halted?.(id) || place?.error); } });
+  // gate: may P9 start a turn there now; { release } (a stopped worker's place under Workers per chat, which wake()
+  // takes) or null. Keep-warm only asks, and gives the place straight back.
+  const gate = (id) => { const place = wake(id); if (asleep(id) || chat.halted?.(id) || place?.error) { place?.release?.(); return null; } return { release: () => place?.release?.() }; };
+  const warm = createKeepWarm({ chat, now, asksOn: on, held: (id) => { const place = gate(id); place?.release(); return !place; } });
+  const answered = []; // told the chat once its answer is delivered (server.mjs: pr-wake.mjs's held news goes along)
 
   // perms (internal, hands_off): the key whose permissions list this Ask's answer becomes. held: a front chat worker's Ask,
   // kept from the user (no list, no bell) until the front chat's back lane answers it or shows it (release).
@@ -242,6 +245,7 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
       return { status: delivered.status ?? 409, error: delivered.error };
     }
     db.prepare("UPDATE asks SET state = 'answered' WHERE id = ?").run(id);
+    for (const hook of answered) void Promise.resolve(hook(delivered.chat)).catch(() => {});
     // The answer's lines replace the options the Ask offered: the ticked ones (the Ask's Send), or the user's own words;
     // None of these is none of them. What the list had that the Ask could not offer (too long, or past the cap) stays.
     if (r.perms !== null) { const offered = JSON.parse(r.options ?? '[]'), kept = perms(r.perms).filter((p) => !offered.includes(p));
@@ -273,5 +277,5 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   const openOf = (one) => db.prepare("SELECT id, question FROM asks WHERE chat = ? AND state = 'open' ORDER BY at LIMIT 1").get(one) ?? null;
   const perms = (key) => JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('perms:' + key)?.value ?? '[]');
   arm();
-  return { ask, raise, raised, lower, chose, withdraw, answer, list, setOn, perms, held, release, closeAll, openOf, warm, stop: () => clearTimeout(timer) };
+  return { ask, raise, raised, lower, chose, withdraw, answer, list, setOn, perms, held, release, closeAll, openOf, warm, gate, onAnswered: (hook) => answered.push(hook), stop: () => clearTimeout(timer) };
 }

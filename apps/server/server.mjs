@@ -37,6 +37,8 @@ import { createMacros, attachLine } from './macros.mjs';
 import { createProcessRunner } from './macro-process.mjs';
 import { createGit, githubCheckout } from './git-actions.mjs';
 import { createPrReview } from './pr-review.mjs';
+import { createPrWake } from './pr-wake.mjs';
+import { PR_EVERY_MS } from './delegate.mjs';
 import { previewSock } from './preview-sock.mjs';
 import { createAuth, SESSION_MS } from './auth.mjs';
 import { createAddress } from './address.mjs';
@@ -179,7 +181,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     get STARTER_AGENTS() { return STARTER_AGENTS; }, get STARTER_SETTINGS() { return STARTER_SETTINGS; },
     get STARTER_WAITING() { return STARTER_WAITING; }, get WIZARD_KEYS() { return WIZARD_KEYS; },
     get allowed() { return allowed; }, get lastRuns() { return lastRuns; },
-    get api() { return api; }, get app() { return app; }, get autoArchive() { return autoArchive; }, get deleteArchived() { return deleteArchived; }, get idleStop() { return idleStop; }, get chat() { return chat; }, get drafts() { return drafts; },
+    get api() { return api; }, get app() { return app; }, get autoArchive() { return autoArchive; }, get deleteArchived() { return deleteArchived; }, get idleStop() { return idleStop; }, get chat() { return chat; }, get drafts() { return drafts; }, get prWake() { return prWake; },
     get existing() { return existing; }, get greeting() { return greeting; }, get telemetryTab() { return telemetryTab; }, get instance() { return instance; }, get json() { return json; },
     get ledger() { return ledger; }, get lifecycle() { return lifecycle; }, get loose() { return loose; },
     get mcp() { return mcp; }, get mission() { return mission; }, set mission(v) { mission = v; }, get planFor() { return planFor; }, get present() { return present; },
@@ -252,7 +254,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const macros = createMacros({ db: ledger.db, home: (ownership || state) && path.join(ownership || state, 'projects'), record: chat.projects.record,
     link: chat.macroLink, lifecycle, tmux: terminals.tmux, proc: process.platform !== 'linux' ? createProcessRunner() : null, ensureServer: terminals.ensureServer, serverState: terminals.serverState });
   chat.macroHooks(macros.hooks); // U11 hooks: settle
-  const git = createGit({ link: chat.macroLink, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
+  const git = createGit({ link: chat.macroLink, writer: { who: chat.gitWriterFor, write: chat.writeOnce }, wakeStopped: (repo, number) => prWake.stopped(repo, number) }); // Git actions (SECURITY.md § Git actions)
   const prReview = createPrReview({ db: ledger.db, chat, link: chat.macroLink, linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request review
   const machine = createMachine({ db: ledger.db, version: VERSION });
   let links = null;
@@ -372,6 +374,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return turn;
   };
   const mcp = createMcp({ workspace, recovery, state, settingsFile, settings: () => settings, mission: () => mission, chat, readOnly, protection, useSpace, changeSettings: (change) => changeSettings(change), usage: async () => ({ ...await usageNow(), planSizes: sizes?.() }), macros, community });
+  // SECURITY.md § A pull request's news. An answered Ask takes the news held for it along.
+  const prWake = createPrWake({ db: ledger.db, chat, link: chat.macroLink, find: prReview.find, gate: (id) => mcp.ownerAsks?.gate(id) ?? null, askOpen: (id) => Boolean(mcp.ownerAsks?.openOf(id)) });
+  mcp.ownerAsks?.onAnswered((id) => prWake.along(id));
   // Dev Focus's second root (threat model row 41): a folder outside the workspace, set only by the desktop (POST /dev/root),
   // kept in memory only, and checked again on every use, as notes roots are. A save names it by the path main set, so a save from
   // the page of a folder Dev Focus has since left is refused, never written into the new one.
@@ -888,6 +893,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat/:id/goal', async (c) => reply(c, await chat.setGoal(c.req.param('id'), await json(c)))); // O265: the goal line's Set again and Clear
   // Peer help: the user opens a chat to questions from other chats in its project.
   api.post('/chat/:id/askable', async (c) => reply(c, chat.setAskable(c.req.param('id'), await json(c))));
+  api.post('/chat/:id/pr-wake', async (c) => reply(c, chat.setPrWake(c.req.param('id'), await json(c)))); // the chat menu: a PR's news may wake it
   api.post('/chat/:id/unlink', async (c) => reply(c, chat.unlink(c.req.param('id'), await json(c)))); // made by a message's links (prompt)
   api.post('/chat/:id/pin', async (c) => reply(c, chat.setPinned(c.req.param('id'), await json(c))));
   api.post('/chat/:id/repo', async (c) => reply(c, await chat.setRepo(c.req.param('id'), await json(c)))); // the chat's git repository folder
@@ -1313,6 +1319,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   archiveTimers.push(setInterval(() => { try { idleStop(); } catch { /* the next check tries again */ } }, P9_IDLE_CHECK_MS));
   // the keep-warm message to a long chat waiting on an Ask, when its cache hour is nearly up.
   archiveTimers.push(setInterval(() => { mcp.ownerAsks?.warm.tick(subagentAtWork).catch(() => { /* the next check tries again */ }); }, P9_KEEP_WARM_MS));
+  // A PR's news wakes its chat (pr-wake.mjs). A failed read is not news: the next one tries again.
+  archiveTimers.push(setInterval(() => { prWake.tick().catch(() => { /* the next read */ }); }, PR_EVERY_MS));
   // Deleted items past their keep time: at start, then every 15 minutes.
   if (recovery) { void pruneDeleted(recovery); archiveTimers.push(setInterval(() => void pruneDeleted(recovery), 15 * 60_000)); }
   // Linked machines: the device lists both ways shortly after the start, then every 5 minutes, so a revoke made while

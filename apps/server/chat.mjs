@@ -953,10 +953,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // senders: no client can set it.
   const titles = new WeakMap();
   const titleOf = (from) => (ID.test(from ?? '') ? row(from)?.title ?? null : null);
+  // A PR's news (pr-wake.mjs): the one line the chat shows for P9's message. Server-side only, like senders.
+  const wokenBy = new WeakMap();
   const sender = (body) => {
     if (!senders.has(body)) return {};
-    const title = titles.get(body);
-    return { from: senders.get(body), ...(typeof title === 'string' && title && { fromTitle: title }) };
+    const title = titles.get(body), woken = wokenBy.get(body);
+    return { from: senders.get(body), ...(typeof title === 'string' && title && { fromTitle: title }), ...(woken && { woken }) };
   };
   // A reply sent a second time (seen on the server 2026-11-09 to 11, 9 times in 3 days, Claude chats only): after a
   // compaction, or after a message that joined work the agent had begun by itself, the adapter sends a whole reply
@@ -3005,7 +3007,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
       links.drop(id)();
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id, 'came-back:' + id); // every pref keyed by the chat, so none outlives it
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pr-wake-off:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id, 'came-back:' + id); // every pref keyed by the chat, so none outlives it
       const lane = api.backLane(id); // a deleted front chat's back lane goes with it, after this delete
       if (lane) Promise.resolve().then(() => projects.chats.delete(lane)).catch(() => {});
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id); // the back lane's own rows
@@ -3169,6 +3171,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           ...(session?.tasks?.size && { tasks: session.tasks.size, taskList: taskList(session) }),
           preview: meta.preview,
           askable: prefMap.get('askable:' + c.id) === 'on',
+          ...(prefMap.has('pr-wake-off:' + c.id) && { prWake: false }),
           ...(linkMap.has(c.id) && { links: linkMap.get(c.id) }),
           ...(prefMap.get('prime:' + c.id) === 'on' && { front: true }),
           ...(prefMap.get('pinned:' + c.id) === 'on' && { pinned: true }),
@@ -4051,6 +4054,33 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     relay(id, body) { relayed.add(body); return api.prompt(id, body); },
     // P9's line into the running turn; refused, never held for the turn's end, by an agent that takes none (asks.mjs's timer).
     steerIn(id, text) { const body = { text, when: 'steer' }; steerOnly.add(body); return api.prompt(id, body, undefined, 'p9'); },
+    // A PR's news (pr-wake.mjs): P9's message, shown as one line. Only into an idle or stopped chat, so it never
+    // joins a turn, except (along) into the turn the user's answer to an Ask just started.
+    woken(id, text, line, along) { const body = { text, when: along ? 'steer' : 'idle' }; if (along) steerOnly.add(body); wokenBy.set(body, line); return api.prompt(id, body, undefined, 'p9'); },
+    wakeLine: (id, text) => emit(id, 'woken', { text }),
+    // Whether that news may wake the chat: 'never' (archived, moved, handed off, turned off for it, stopped on purpose or
+    // for memory), 'busy' (a turn or something waiting on it), 'own' (it hears by itself) or 'ready'.
+    wakeable(id) {
+      const c = ID.test(id ?? '') && row(id);
+      if (!c || c.archived || ['moving', 'moved'].includes(c.state) || api.laneOf(id) || handedOff(id) || !api.prWake(id)) return 'never';
+      const session = live.get(id);
+      if (['turn', 'stopping'].includes(c.state) || session?.turn || unpromptedOn(id) || session?.compacting || session?.held.length || session?.queued.length || session?.pending.size) return 'busy';
+      const end = db.prepare("SELECT data ->> '$.by' AS by FROM events WHERE conversation = ? AND type IN ('turn-end', 'interrupted', 'exited', 'stopped') AND json_valid(data) AND data ->> '$.quit' IS NULL ORDER BY cursor DESC LIMIT 1").get(id);
+      if (api.halted(id) || end?.by === 'memory') return 'never';
+      return session?.tasks?.size || db.prepare('SELECT 1 FROM schedules WHERE paused = 0 AND (chat = ?1 OR owner = ?1)').get(id) ? 'own' : 'ready';
+    },
+    // The chat menu's switch for that chat, kept in prefs under pr-wake-off:<chat>; on unless turned off.
+    prWake: (id) => db.prepare('SELECT 1 FROM prefs WHERE key = ?').get('pr-wake-off:' + id) === undefined,
+    setPrWake(id, body) {
+      if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
+      if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'on' || typeof body.on !== 'boolean') return refused(400, 'request-refused');
+      if (body.on) db.prepare('DELETE FROM prefs WHERE key = ?').run('pr-wake-off:' + id);
+      else db.prepare("INSERT OR REPLACE INTO prefs (key, value) VALUES (?, 'off')").run('pr-wake-off:' + id);
+      emit(id, 'pr-wake', { on: body.on });
+      return { status: 200, on: body.on };
+    },
+    // When the user last wrote in the chat (never P9 or another chat).
+    lastWord: (id) => db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL ORDER BY cursor DESC LIMIT 1").get(id)?.at ?? 0,
     // Open to questions: the user's mark on a chat, kept in prefs under askable:<chat>.
     askable: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('askable:' + id)?.value === 'on',
     // The front chat (CAPCOM-PLAN phase 3): the user's master chat, marked once at create (prefs prime:<chat>, v0.1.9's key).
@@ -4262,7 +4292,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     // A P9 tool called during that message is refused (mcp.mjs), and ends it for the chat's Asks.
     warmTool: (id) => { const warm = live.get(id)?.warm; if (warm) warm.tool = true; return Boolean(warm); },
-    overLimit: (id) => (limited().get(live.get(id)?.account ?? '') ?? 0) > Date.now(),
+    // A stopped chat's account is the one it would start on; a local profile spends no plan.
+    overLimit: (id) => { const session = live.get(id), account = session ? session.account ?? '' : profileOf(id) ? '' : row(id)?.provider ?? ''; return (limited().get(account) ?? 0) > Date.now(); },
     contextUsed: (id) => gauge(id).context?.used ?? 0,
     // When the chat last asked its model: a turn's or a run's end, or a count of its tokens.
     lastRequest: (id) => db.prepare(`SELECT at FROM events WHERE conversation = ? AND (type IN ('turn-end', 'usage') OR (type = 'update' AND instr(data, '"usage_update"') > 0)) ORDER BY cursor DESC LIMIT 1`).get(id)?.at ?? 0,

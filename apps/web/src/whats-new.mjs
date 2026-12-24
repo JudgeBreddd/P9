@@ -24,5 +24,6 @@ export const WHATS_NEW = {
     "A #number in an Ask now opens that pull request or issue in P9, on the phone too.",
     "Claude's guess at your next message shows in grey in the empty box: Tab, or a tap on the phone, puts it in.",
     "Blue is running, amber waits on you, a chat's Stop reddens when pointed at, and the Updates arrow fills as P9 downloads.",
+    "A pull request's news wakes its chat: checks finished, a conflict or a review. Turn it off in Settings > Chat Focus.",
   ],
 };

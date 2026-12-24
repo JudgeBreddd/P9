@@ -307,6 +307,14 @@ export function setupRoutes(outer) {
     try { stopped = outer.idleStop().length; } catch { /* saved all the same: the next check tries again */ }
     return c.json({ minutes, choices: STOP_MINUTES, stopped });
   });
+  // Settings > Chats: "Wake a chat when its PR has news" (pr-wake.mjs), on unless turned off.
+  outer.api.get('/pr-wake', (c) => c.json({ on: outer.prWake.on() }));
+  outer.api.post('/pr-wake', async (c) => {
+    const body = await outer.json(c);
+    if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'on') return c.json({ error: 'bad-request' }, 400);
+    const r = outer.prWake.setOn(body.on);
+    return r.error ? c.json({ error: 'bad-request' }, 400) : c.json(r);
+  });
   // Desktop only (SECURITY.md § Worker folders, "Who cleans up"): one sprint's worker folders, by the store's own rules
   // (worker-folders.mjs clean). Refused while a worker the lead started is not stopped, and while the lead is in a turn or
   // has a message waiting: it may be making a worker folder, which has nothing of its own yet and would read as merged.

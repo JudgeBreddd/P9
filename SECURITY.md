@@ -1859,6 +1859,35 @@ sprint spec H2 and K1).
   hold the lead's git or GitHub sign-in back: a lead that merges without asking is not stopped by this switch. The
   merge buttons on the card (spec A8) will check it themselves.
 
+## A pull request's news
+
+P9 can start a turn in a chat with nobody there, when the chat's pull request has news. It is on by default.
+
+- **Who sets it.** Only you: "Wake a chat when its PR has news" in Settings > Chat Focus, and "Don't wake on PR news"
+  in one chat's menu. They go through your own desktop and phone routes. No agent tool sets either, and an agent's P9
+  token is refused on those routes.
+- **What is read.** About every two minutes, one query per repository with your own `gh` sign-in: the 50 open pull
+  requests updated last, and the state of the ones P9 is watching. A repository is read only while a chat that could be
+  woken is recorded on one of its pull requests, or is on a branch of its own in a project linked to it. A commenter's
+  write access is asked at most once an hour.
+- **What counts.** All checks finished (read twice, so a late check makes no second wake), a new merge conflict, or a
+  review or comment by an account with write access that is not the one P9 reads with. Never a bot's or a stranger's.
+  Merged or closed adds a note and starts no turn.
+- **What the chat gets.** P9's message: the number, link and commit, the names of failed checks and the reviewer's
+  account, each quoted on one line so it cannot pass as P9's words, and never the text of a review or comment. It says
+  it is not your approval. You see one line, "Woken: ...".
+- **Which chat.** The one chat P9 can tell the pull request belongs to (recorded, or alone on its branch), idle, or
+  stopped by P9 for sitting idle or by P9 quitting. Never one you stopped, one stopped for memory, or one archived,
+  moved, handed off or in a closed sprint, and none while Agent lock is on. A working chat's news waits for its turn
+  to end, a paused sprint's for Resume, one at its plan limit until it is under. A chat with its own background task or
+  schedule is left to hear for itself. While it waits on your Ask, passed checks wait; failures, conflicts and reviews
+  do not.
+- **The limit.** Six wakes for one pull request in 24 hours without a message from you, then one line in the chat and
+  on the pull request's row on the GitHub page, and no more until you write.
+- **What it cannot hold back.** The woken turn runs in the chat's own mode with its own tools, so a chat in a mode
+  that does not ask acts on the news without you. Check names are chosen by whoever can change the pull request's
+  workflows.
+
 ## Agent modes
 
 A new install starts every chat in the agent's own default: Claude Auto, Codex Auto review (Codex's
@@ -2617,6 +2646,8 @@ in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28,
   preview can use a one-time link. The daemon follows up to three redirects, reads
   up to 64 KiB of HTML, and uses a three-second total deadline. It caches the page
   title and site in memory. Rendering the message by itself sends no request.
+- **A pull request's news.** While a chat could be woken by it, the daemon asks GitHub through your `gh` sign-in
+  about every two minutes. See [A pull request's news](#a-pull-requests-news).
 - **Pets (petdex).** Settings > Pets fetches petdex.dev's manifest (https only, capped) and,
   for a pet found there, its `pet.json` and spritesheet from `https://assets.petdex.dev` only;
   nothing downloaded is ever run.

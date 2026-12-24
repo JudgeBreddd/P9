@@ -13,7 +13,7 @@ type Label = { name: string; color: string | null; needs: boolean }
 type Item = {
   number: number; title: string; author: string; bot: boolean; opened: string; updated: string; labels: Label[]; assignees: string[]
   repo: string; needs: boolean
-  draft?: boolean; branch?: string; checks?: string | null; mergeable?: string; additions?: number; deletions?: number; chats?: string[]; comments?: number
+  draft?: boolean; branch?: string; checks?: string | null; mergeable?: string; additions?: number; deletions?: number; chats?: string[]; comments?: number; wakeStopped?: boolean
 }
 type Data = { me: string; totals: { pulls: number; issues: number }; main: object | null; pulls: Item[]; issues: Item[] }
 type Reading = { data?: Data; at?: number; error?: string; id?: string } // id: the project that answered
@@ -74,6 +74,7 @@ function Row({ x, now, many, chat, onOpen, onChat }: { x: Item; now: number; man
           <span>{x.author || "deleted account"}</span>
           {x.draft && <span>Draft</span>}
           {x.mergeable === "CONFLICTING" && <span>Conflicts</span>}
+          {x.wakeStopped && <span className="text-(--status-amber)">P9 stopped waking its chat</span>}
           {!!x.comments && <span>{count(x.comments, "comment")}</span>}
           {!!x.assignees.length && <span>Assigned to {x.assignees.join(", ")}</span>}
           <span>Changed {span(now - Date.parse(x.updated))} ago</span>

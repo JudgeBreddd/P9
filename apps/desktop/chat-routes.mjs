@@ -87,6 +87,7 @@ export const NEXT_ACTIONS = [
   'repoChat',
   'archiveChat',
   'askableChat',
+  'prWakeChat',
   'unlinkChat',
   'gitAct',
   'saveMacro',
@@ -104,6 +105,7 @@ export const NEXT_ACTIONS = [
   'notices',
   'autoArchive',
   'idleStop',
+  'prWake',
   'gitWriter',
   'profileSave',
   'profileRemove',
@@ -267,5 +269,6 @@ export const chatRoutes = (AGENT_IDS) => {
     // Suggest my next message: {} reads it, anything else saves it (the daemon checks the shape).
     nextMessage: body => !Object.keys(body).length ? ['GET', '/next-message'] : ['POST', '/next-message', body],
     idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],
+    prWake: body => !Object.keys(body).length ? ['GET', '/pr-wake'] : ['POST', '/pr-wake', body],
   };
 };

@@ -81,11 +81,13 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
   function find(repo, number, branch) {
     const key = 'pr-chat:' + at(repo, number), kept = get(key), had = kept?.chat && rows([kept.chat])[0];
     if (kept?.by === 'you' && (kept.chat === null || had)) return { chat: had || null, how: 'you' };
-    const on = (archived) => { const ids = branch ? new Set(chatsOf(repo, archived)) : null; return ids?.size ? rows(link.chatsAt((id) => ids.has(id), archived).filter((c) => c.branch === branch).map((c) => c.id))[0] : null; };
+    const onBranch = (archived) => { const ids = branch ? new Set(chatsOf(repo, archived)) : null; return ids?.size ? rows(link.chatsAt((id) => ids.has(id), archived).filter((c) => c.branch === branch).map((c) => c.id)) : []; };
+    const on = (archived) => onBranch(archived)[0] ?? null;
     const worker = rows(workersOn(repo, number)).sort((a, b) => a.archived - b.archived)[0];
     const [found, how] = worker ? [worker, 'worker'] : had && (kept.by === 'opened' || !had.archived) ? [had, kept.by] : [on(false) ?? had ?? on(true) ?? null, 'branch'];
     if (found && found.id !== kept?.chat) put(key, { chat: found.id, by: how });
-    return { chat: found, how: found ? how : null };
+    // unsure: only a branch says so, and more than one chat is on it. A PR's news wakes none of them (pr-wake.mjs).
+    return { chat: found, how: found ? how : null, ...(found && how === 'branch' && onBranch(false).length > 1 && { unsure: true }) };
   }
   const brief = (c) => ({ id: c.id, title: c.title, archived: c.archived });
   const projectOf = (id) => link.row(id)?.project ?? id;
@@ -268,6 +270,7 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
   if (every) setInterval(() => void watch().catch(() => {}), every).unref?.();
 
   return {
+    find,
     read: async (id, number) => { const s = await look(id, number); return s.view ?? s; },
     act, watch,
     // A pull request P9 opened from this chat (Open PR). The user's own pick stands.
