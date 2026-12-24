@@ -968,7 +968,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     for (const e of ["p9:machine-names", "p9:remote-up"]) addEventListener(e, readMachine)
     return () => { for (const e of ["p9:machine-names", "p9:remote-up"]) removeEventListener(e, readMachine) }
   }, [readMachine])
-  // O600: a Mac with no P9 of its own and no machine picked: the welcome covers the window, and no shortcut works behind it.
+  // A Mac with no P9 of its own and no machine picked: the welcome covers the window, and no shortcut works behind it.
   const noMachine = !pane && !!machine && !machine.host && noLocal()
   const noMachineRef = React.useRef(false)
   noMachineRef.current = noMachine

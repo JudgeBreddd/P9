@@ -1,4 +1,4 @@
-// O600: a Mac with no P9 of its own and no machine picked yet. The window has nothing to show until one is, so this covers
+// A Mac with no P9 of its own and no machine picked yet. The window has nothing to show until one is, so this covers
 // it. The rows are Settings > Remote Connect's; Connect there loads the window again on that machine.
 import * as React from "react"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"

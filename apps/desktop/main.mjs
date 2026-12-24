@@ -247,7 +247,7 @@ export async function createDesktop({ state, open } = {}) {
   // Server mode (remote.mjs, threat model row 50): while a host is chosen, state is that server's forward, else this machine's
   // daemon. Both daemons keep running; switching reloads the window onto the other. The choice is kept in p9-server.json.
   const localState = state;
-  // noLocal: a Mac has no P9 of its own yet (O600 step 2), so its window only works on a remote and never offers this computer.
+  // noLocal: a Mac has no P9 of its own, so its window only works on a remote and never offers this computer.
   const mac = isMac({ packaged: app.isPackaged }), noLocal = mac && !localState;
   const sshCommand = (!app.isPackaged && process.env.P9_SSH) || 'ssh'; // P9_SSH: the tests' stand-in, source checkouts only
   if (app.isPackaged) delete process.env.P9_SSH_NO_MASTER; // the same for remote.mjs noMaster's test switch

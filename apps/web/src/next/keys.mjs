@@ -1,4 +1,4 @@
-// O600: a Mac's window uses Cmd where the others use Ctrl. Shortcuts are written once, with Ctrl; a Mac's key press is read
+// A Mac's window uses Cmd where the others use Ctrl. Shortcuts are written once, with Ctrl; a Mac's key press is read
 // as if Cmd were Ctrl, and a label's Ctrl is drawn as ⌘. Tab and ` keep the real Ctrl: macOS has Cmd Tab and Cmd ` itself.
 export const onMac = () => !!globalThis.window?.p9?.mac;
 // True where this computer has no P9 of its own: the window only works on a remote, and never offers this computer.
