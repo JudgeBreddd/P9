@@ -49,6 +49,13 @@ test('the live store gives the open chat\'s guess only with the setting on, and 
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(shown(last.getState()), null);
   last.stop();
+  // A chat whose provider profile was removed can only be read: none.
+  const list = LIST.map((c) => c.id === A ? { ...c, profile: { id: 'pr1', name: 'GLM', model: 'glm-5.3', gone: true } } : c);
+  const gone = bridge({ act, list, history: [...HISTORY, guess(9, 'run the tests')] }), read = await opened(gone);
+  await until(read, () => gone.calls.some(([a]) => a === 'nextMessage'));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(shown(read.getState()), null);
+  read.stop();
 });
 
 test('/next: the guess shows grey in the empty box; Tab fills it and sends nothing, Enter then sends it once; typing hides it, Esc drops it, a turn and an open list keep Tab', { timeout: 120000 }, async (t) => {

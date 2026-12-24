@@ -463,8 +463,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     messages: s.id === active && s.loaded ? keep([...toMessages(s, id => chats.get(id)?.title, reportLine(s, reportOf(s))), ...phoneQueue(s.id), ...workerAsks(s)].map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m.userAsk ? { ...m, userAsk: askOf(m.userAsk) } : m)) : [], loading: s.id === active && !s.loaded,
     // The user's own prompts, oldest first, for Up and Down in the box: not another chat's, a note, an answer or one joined from several senders.
     prompts: s.id === active ? ownPrompts(s.events) : [],
-    // The agent's guess at the next message, for the empty box; not one the user dismissed (dropGuess), nor behind a send on its way.
-    guess: s.id === active && guesses && s.guess && s.guess.cur !== s.noGuess && !sending.get(s.id) ? s.guess.text : null,
+    // The agent's guess at the next message, for the empty box; not one the user dismissed (dropGuess), nor behind a send on its way, nor where nothing can be sent.
+    guess: s.id === active && guesses && s.guess && s.guess.cur !== s.noGuess && !sending.get(s.id) && !s.profile?.gone ? s.guess.text : null,
     loadError: s.id === active ? s.loadError ?? null : null, more: s.id === active && !!s.loaded && s.more !== undefined,
     earlierError: s.id === active ? s.earlierError ?? null : null, pages: s.pages ?? 0, // pages: Show earlier pages put in front
     sending: !!sending.get(s.id), sendShare: shares.get(s.id) ?? null, sendError: refused.get(s.id) ?? null, handedOff: handed.has(s.id) && !taking.has(s.id), takingBack: taking.has(s.id),
