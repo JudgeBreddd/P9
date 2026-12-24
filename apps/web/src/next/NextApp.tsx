@@ -46,6 +46,7 @@ import {
 import { cn } from "@/lib/utils"
 import { AskCard } from "@/components/ui/ask-card"
 import type { QuestionField } from "./question-form"
+import type { ArtNotes, Artifact } from "./artifact-view"
 const QuestionForm = lazy(() => import("./question-form").then((m) => ({ default: m.QuestionForm })))
 const QUEUED_HINT = "A message sent now waits on this phone and goes once you answer this."
 import { Button } from "@/components/ui/button"
@@ -188,6 +189,7 @@ const DevFocus = lazy(() => import("./dev").then((m) => ({ default: m.DevFocus }
 const loadFiles = () => import("./files")
 const LiveFiles = lazy(() => loadFiles().then((m) => ({ default: m.LiveFiles })))
 const PhoneFiles = lazy(() => loadFiles().then((m) => ({ default: m.PhoneFiles })))
+const ArtifactView = lazy(() => import("./artifact-view").then((m) => ({ default: m.ArtifactView })))
 const Terminal = lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
 // Draws nothing, so a load that failed shows nothing either: the next opening tries again.
 const Alerts = React.lazy(() => import("./alerts").then((m) => ({ default: m.Alerts }), () => ({ default: () => null })))
@@ -227,88 +229,8 @@ type FileNode = {
   children?: FileNode[]
 }
 
-type Artifact = { kind: string; lang: string; mode: string; title: string; src: string }
 // A file this chat changed (live-card.mjs changesOf): one row per file, at its newest write.
 type Change = { id: string; path: string; name: string; kind: string; add: number; del: number; line: number; deleted: boolean; from?: string; diffs: unknown[] }
-
-// An artifact in the old screen's sandboxed frame, with P9's theme put in (artifact-frame.mjs mountVisual, loaded when one first opens: scripts only, no same-origin, its own page:
-// p9://frame/ in the window, the server's /frame/ in a browser). It runs nothing in this page; an error it reports shows below it.
-function ArtifactFrame({ artifact, onSelection }: { artifact: Artifact; onSelection: (text: string) => void }) {
-  const box = React.useRef<HTMLDivElement>(null)
-  const pick = React.useRef(onSelection)
-  pick.current = onSelection
-  const [error, setError] = React.useState("")
-  React.useEffect(() => {
-    const el = box.current
-    if (!el) return
-    setError("")
-    const page = location.protocol === "p9:" ? "p9://frame/" : "/frame/"
-    let frame: HTMLIFrameElement | undefined, gone = false
-    import("../artifact-frame.mjs").then(({ mountVisual }) => {
-      if (gone) return
-      frame = mountVisual(el, artifact, { page, base: new URL("/frame/", location.href).href, onSelection: (text: string) => pick.current(text), onHeight: undefined, onOpen: undefined, onState: (kind: string, text: string) => setError(kind === "error" ? text || "The artifact could not be drawn." : "") })
-      frame.className = "h-full w-full rounded-md border border-border bg-background"
-    }, () => setError("The artifact could not be drawn."))
-    return () => { gone = true; frame?.remove() }
-  }, [artifact])
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2">
-      <div ref={box} className="min-h-0 flex-1" />
-      {error && <p role="alert" className="text-[12px] text-destructive">{error}</p>}
-    </div>
-  )
-}
-
-// Comments on an artifact, as the old screen's artifact view takes them: select text in the frame, write a comment, Add;
-// collect several; Send comments sends them as one ordinary message to the artifact's chat, each under its quote. Cancel
-// clears them. They stay while the dialog is closed and opened again, until sent or cancelled, or another artifact opens.
-type ArtNotes = { key: string; comments: { quote: string; text: string }[]; sel: string; draft: string; say: string; sent?: boolean }
-function ArtifactNotes({ notes, set, onSend }: { notes: ArtNotes; set: (f: (n: ArtNotes) => ArtNotes) => void; onSend: () => void }) {
-  const field = React.useRef<HTMLTextAreaElement>(null)
-  const add = () => {
-    const text = notes.draft.trim()
-    if (!text) return field.current?.focus()
-    set((n) => ({ ...n, comments: [...n.comments, { quote: n.sel, text }], sel: "", draft: "", say: "" }))
-  }
-  const count = notes.comments.length
-  return (
-    <form data-slot="artifact-notes" className="flex shrink-0 flex-col gap-2" onSubmit={(e) => { e.preventDefault(); add() }}>
-      {notes.sel && <blockquote data-slot="artifact-pick" className="max-h-16 overflow-auto border-l-2 border-ring pl-2 text-[12px] whitespace-pre-wrap text-muted-foreground">{notes.sel}</blockquote>}
-      <Textarea
-        ref={field}
-        rows={2}
-        value={notes.draft}
-        aria-label="Comment"
-        placeholder="Select text above, then comment on it"
-        onChange={(e) => { const draft = e.target.value; set((n) => ({ ...n, draft })) }}
-        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); add() } }}
-        className="min-h-0 resize-none text-[13px]"
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" variant="secondary" size="sm">Add comment</Button>
-        {notes.say && <p role={notes.sent ? "status" : "alert"} className={cn("min-w-0 truncate text-[12px]", notes.sent ? "text-muted-foreground" : "text-destructive")}>{notes.say}</p>}
-        <span className="flex-1" />
-        <Button type="button" variant="ghost" size="sm" disabled={!count} onClick={() => set((n) => ({ ...n, comments: [], sel: "", draft: "", say: "" }))}>Cancel</Button>
-        <Button type="button" size="sm" disabled={!count} onClick={onSend}>{count > 1 ? `Send ${count} comments` : "Send comments"}</Button>
-      </div>
-      {count > 0 && (
-        <ol className="flex max-h-32 flex-col gap-1 overflow-auto">
-          {notes.comments.map((c, i) => (
-            <li key={i} className="flex items-start gap-2 rounded-md border border-border px-2 py-1 text-[12.5px]">
-              <div className="min-w-0 flex-1">
-                {c.quote && <blockquote className="truncate border-l-2 border-ring pl-2 text-muted-foreground">{c.quote}</blockquote>}
-                <p className="whitespace-pre-wrap">{c.text}</p>
-              </div>
-              <Button type="button" variant="ghost" size="icon-xs" aria-label="Remove this comment" title="Remove this comment" onClick={() => set((n) => ({ ...n, comments: n.comments.filter((_, k) => k !== i) }))}>
-                <XIcon />
-              </Button>
-            </li>
-          ))}
-        </ol>
-      )}
-    </form>
-  )
-}
 
 type ChatMessage = {
   id: string
@@ -2915,8 +2837,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           <div className={wrapClass}>
             <Panel data-slot="artifact-pinned" title={artifact.a.title} actions={artifactModes(true)} onClose={() => setArtifact({ ...artifact, open: false, pinned: false })} className={panelClass}>
               <div className="flex h-[60svh] flex-col gap-2 px-3 pb-3">
-                <ArtifactFrame artifact={artifact.a} onSelection={(text) => { if (text.trim()) setNote((n) => ({ ...n, sel: text.trim() })) }} />
-                {notes && <ArtifactNotes notes={notes} set={setNote} onSend={sendNotes} />}
+                <React.Suspense fallback={null}><ArtifactView artifact={artifact.a} notes={notes} set={setNote} onSend={sendNotes} /></React.Suspense>
               </div>
             </Panel>
           </div>
@@ -4356,8 +4277,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               {artifactModes(false)}
             </div>
             <DialogDescription className="sr-only">The artifact, drawn in its own sandboxed frame. Select text in it to comment on it.</DialogDescription>
-            {artifact && <ArtifactFrame artifact={artifact.a} onSelection={(text) => { if (text.trim()) setNote((n) => ({ ...n, sel: text.trim() })) }} />}
-            {artifact && notes && <ArtifactNotes notes={notes} set={setNote} onSend={sendNotes} />}
+            {artifact && <React.Suspense fallback={null}><ArtifactView artifact={artifact.a} notes={notes} set={setNote} onSend={sendNotes} /></React.Suspense>}
           </DialogContent>
         </Dialog>
         {/* The row menu's Rename and Delete, in the old screen's words. */}
