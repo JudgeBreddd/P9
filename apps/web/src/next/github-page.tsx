@@ -124,19 +124,23 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
     last.current = { at: Date.now(), busy: true }
     await Promise.all(repos.map(async (r) => {
       // A repository two projects link may be on two machines: the next one is asked when the first cannot read it,
-      // or has only what it kept. The first answer stays when none is better.
+      // or has only what it kept. The first answer shows meanwhile, and stays when none is better.
       const ask = { wide: true, ...(fresh && { fresh }) }
       let a = await call("githubPulls", { id: r.id, ...ask }), id = r.id
+      const show = () => {
+        if (mine !== seq.current) return
+        const { status, body } = a, got = body as unknown as Data, now = Date.now(), at = now - (got?.age ?? 0), from = id
+        setNow(now)
+        setReads((was) => ({ ...was, [r.repo]: status === 200 ? { data: got, at, id: from, error: got.problem } : { ...was[r.repo], error: body?.error ?? "none" } }))
+      }
       const good = (x: typeof a) => x.status !== 200 ? 0 : (x.body as unknown as Data)?.problem ? 1 : 2
       for (const next of r.projects.slice(1)) {
         if (good(a) === 2) break
+        if (good(a)) show()
         const b = await call("githubPulls", { id: next, ...ask })
         if (good(b) > good(a)) { a = b; id = next }
       }
-      if (mine !== seq.current) return
-      const got = a.body as unknown as Data, now = Date.now(), at = now - (got?.age ?? 0)
-      setNow(now)
-      setReads((was) => ({ ...was, [r.repo]: a.status === 200 ? { data: got, at, id, error: got.problem } : { ...was[r.repo], error: a.body?.error ?? "none" } }))
+      show()
     }))
     if (mine === seq.current) { last.current.busy = false; setBusy(false) }
   }, [key]) // eslint-disable-line react-hooks/exhaustive-deps

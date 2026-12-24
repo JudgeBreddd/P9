@@ -127,6 +127,8 @@ test('with more open than are read, one that leaves the list is no longer said t
   hub.repos[SHOP] = many([pull(1)], [issue(6)]);
   assert.deepEqual(open(await cache.list(SHOP, { fresh: true })), [1, 6]);
   assert.equal(cache.branch(SHOP, 'b2'), null, 'and the Git card asks GitHub for its branch');
+  cache.keep(SHOP, 2, { repo: SHOP, number: 2, kind: 'pull', title: 'PR 2', state: 'OPEN', draft: false });
+  assert.deepEqual([open(await cache.list(SHOP)), cache.kept(SHOP, 2).state], [[1, 6], 'OPEN'], 'opening it does not put it back in the lists');
   hub.repos[SHOP] = { ...many([pull(1)], []), issues: null };
   assert.deepEqual(open(await cache.list(SHOP, { fresh: true })), [1, 6], 'a list GitHub did not return says nothing');
 });

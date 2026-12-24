@@ -226,11 +226,12 @@ export function createGithubCache({ db, gh, why, changed = () => {}, now = () =>
       const { title, state, draft } = parse(row.data) ?? {};
       return { ...view, ...(state && { title: title || view.title, state, draft: !!draft }), age: Math.max(0, now() - row.opened) };
     },
-    // Opened: view is what GitHub said, kept unless it is too big, and the newest word on its row.
+    // Opened: view is what GitHub said, kept unless it is too big, and the newest word on its row. Only the reader lists
+    // one as open: an open one it does not list may be past the newest OPEN, and would be in the lists until its next read.
     keep(repo, number, view) {
       if (!linked().has(lc(repo))) return;
       const key = lc(repo), n = Number(number), old = parse(sql.one.get(key, n)?.data), said = JSON.stringify(view);
-      const row = { ...(old ?? { number: n, kind: view.kind, author: view.author, opened: view.opened, updated: view.updated, labels: [], assignees: [] }), title: view.title.slice(0, 300), state: view.state,
+      const row = { ...(old ?? { number: n, kind: view.kind, author: view.author, opened: view.opened, updated: view.updated, labels: [], assignees: [] }), title: view.title.slice(0, 300), state: view.state === 'OPEN' && old?.state !== 'OPEN' ? null : view.state,
         ...(view.kind === 'pull' && { draft: view.draft, head: view.head ?? old?.head ?? null }) };
       const differs = JSON.stringify(row) !== JSON.stringify(old);
       openedFrom.set(key + '#' + n, ++asked);

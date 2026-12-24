@@ -160,6 +160,7 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
           if (pathname.startsWith('/_astro/')) return real(url, init);
           if (at && searchParams.get('kept') === '1') return Promise.resolve(Response.json({ error: 'not-kept' }, { status: 404 }));
           if (at) window.reads.push([at[1], at[2] ? 'view' : searchParams.get('wide') === '1' ? 'wide' : 'list']);
+          if (at && window.hang === at[1]) return new Promise(() => {});
           if (at && searchParams.get('fresh') === '1') window.fresh++;
           if (at) { const a = at[2] ? { status: 200, body: view } : window.wide[at[1]]; return Promise.resolve(Response.json(a.body, { status: a.status })); }
           if (pathname === '/chat') return Promise.resolve(Response.json({ conversations: list, lists: {} }));
@@ -177,7 +178,7 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
         if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects } };
         if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter((e) => body.only.includes(e.conversation)), cursor: 8 } };
-        if (action === 'githubPulls') { window.reads.push([body.id, body.wide ? 'wide' : 'list']); if (body.fresh) window.fresh++; return window.wide[body.id]; }
+        if (action === 'githubPulls') { window.reads.push([body.id, body.wide ? 'wide' : 'list']); if (body.fresh) window.fresh++; return window.hang === body.id ? new Promise(() => {}) : window.wide[body.id]; }
         if (action === 'githubReference' && body.kept) return { status: 404, body: { error: 'not-kept' } };
         if (action === 'githubReference') { window.reads.push([body.id, 'view']); return { status: 200, body: view }; }
         return new Promise(() => {});
@@ -225,6 +226,10 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     await hub.getByRole('button', { name: /^Read there/ }).waitFor();
     await answers(named('Kept here', signedOut), named('Kept there', signedOut));
     await hub.getByRole('button', { name: /^Kept here/ }).waitFor();
+    await page.evaluate((id) => { window.hang = id; }, P4);
+    await answers(named('Kept meanwhile', signedOut), named('Never sent'));
+    await hub.getByRole('button', { name: /^Kept meanwhile/ }).waitFor();
+    await page.evaluate(() => { window.hang = null; });
     await answers(wide[P2], undefined);
     await page.evaluate(() => { window.reads = []; });
     await hub.getByRole('button', { name: /^A tool for labels/ }).waitFor();
