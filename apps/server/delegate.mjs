@@ -1541,11 +1541,11 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     return { guidance: CROSS_CHAT, chat: args.chat, ...(goal && { goal }), messages: messages.filter((m) => m.role !== 'break'), next, more: more || page.events.length >= 500 };
   }
 
-  async function saveReply(caller, { chat: target, file }) {
+  async function saveReply(caller, conversation, { chat: target, file }) {
     if (!near(caller, target)) return { error: 'chat-not-found' };
     if (typeof file !== 'string' || !file || file.split(/[/\\]/).includes('..')) return { error: 'unsafe-path' };
     const absolute = path.isAbsolute(file);
-    const temp = absolute ? chat.tempFolder(caller) : null;
+    const temp = absolute ? chat.tempFolder(conversation) : null;
     const inTemp = temp && path.relative(temp, file);
     const insideTemp = inTemp && !inTemp.startsWith('..' + path.sep) && inTemp !== '..' && !path.isAbsolute(inTemp);
     const destination = insideTemp ? { root: temp, privateRoot: true } : await chat.startTarget(caller);
@@ -2170,7 +2170,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     remove_schedule: (args, caller) => (chat.lock(caller).on ? { error: 'agent-lock-on' } : schedules ? schedules.remove(caller, args.id) : NO_SCHEDULES),
     wait_chat: (args, caller, signal) => waitChat(caller, args, signal),
     read_chat: (args, caller) => readChat(caller, args),
-    save_reply: (args, caller) => saveReply(caller, args),
+    save_reply: (args, caller, _signal, conversation) => saveReply(caller, conversation, args),
     stop_chat: (args, caller) => stopChat(caller, args),
     archive_chat: (args, caller) => archiveChat(caller, args),
     ledger: (args, caller) => ledgerTool(caller, args),

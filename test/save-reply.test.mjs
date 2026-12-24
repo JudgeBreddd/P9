@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { agent, call, start, until } from './delegate-helpers.mjs';
+import { agent, call, connect, start, until } from './delegate-helpers.mjs';
 import { ledgerPath } from './helpers.mjs';
 
 async function openReviewer(instance, caller, text) {
@@ -62,17 +63,55 @@ test('save_reply copies the newest finished reply to a new file in the caller’
   assert.ok((await save('link/escape.md')).error);
   assert.equal(fs.existsSync(outside), false);
 
-  await caller.tool('send_chat', { chat, text: 'drip 350 0' });
+  await caller.tool('send_chat', { chat, text: 'split warning and long' });
   await caller.done(chat);
-  const chunks = Array.from({ length: 350 }, (_, index) => {
-    const i = index + 1;
-    return 'Chunk ' + i + ' of the reply, with **some** markdown and `code` in it. ' + (i % 5 ? '' : '\n\n');
-  });
-  const longReply = Buffer.from(chunks.join(''));
+  const longReply = Buffer.from('a'.repeat(12_000) + 'b'.repeat(12_000));
   assert.ok(longReply.length > 20_000);
   const longFile = path.join(folder, 'long.md');
   assert.deepEqual(await save(longFile), { path: longFile, size: longReply.length });
   assert.deepEqual(fs.readFileSync(longFile), longReply);
+
+  await caller.tool('send_chat', { chat, text: 'codex warning' });
+  await caller.done(chat);
+  const warningFile = path.join(folder, 'warning.md');
+  const afterWarning = 'Glad she turned out just how you wanted!';
+  assert.deepEqual(await save(warningFile), { path: warningFile, size: afterWarning.length });
+  assert.equal(fs.readFileSync(warningFile, 'utf8'), afterWarning);
+});
+
+test('save_reply writes to a worker worktree and a back lane’s own temp folder', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const repo = path.join(instance.workspace, 'repo');
+  fs.mkdirSync(repo);
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { cwd: repo });
+  git('init', '-q', '-b', 'main');
+  git('commit', '-qm', 'Initial commit', '--allow-empty');
+
+  const front = await agent(t, instance, { front: true });
+  const worker = await front.tool('open_chat', { text: 'prepare', folder: 'repo', worktree: true, key: 'builder' });
+  assert.ok(worker.chat, JSON.stringify(worker));
+  await front.done(worker.chat);
+  assert.equal((await call(instance, `/chat/${worker.chat}/prompt`, 'POST', { text: 'mcp' })).status, 202);
+  const builder = await connect(t, instance, worker.chat);
+  const reviewer = await builder.tool('open_chat', { text: 'prepare' });
+  assert.ok(reviewer.chat, JSON.stringify(reviewer));
+  await builder.done(reviewer.chat);
+  await builder.tool('send_chat', { chat: reviewer.chat, text: 'ready' });
+  await builder.done(reviewer.chat);
+  const workerFile = path.join(worker.folder, 'reply.md');
+  assert.deepEqual(await builder.tool('save_reply', { chat: reviewer.chat, file: 'reply.md' }), { path: workerFile, size: 10 });
+  assert.equal(fs.readFileSync(workerFile, 'utf8'), 'echo:ready');
+
+  const first = await until(instance, (e) => e.conversation === front.conversation && e.type === 'lane', front.cursor);
+  const lane = first.hit.data.lane;
+  await call(instance, `/chat/${lane}/prompt`, 'POST', { text: 'mcp' });
+  const back = await connect(t, instance, lane, first.cursor);
+  await call(instance, `/chat/${lane}/prompt`, 'POST', { text: 'tmp' });
+  const { hit } = await until(instance, (e) => e.conversation === lane && e.data?.content?.text?.startsWith('tmp:'), back.cursor);
+  const tempFile = path.join(JSON.parse(hit.data.content.text.slice(4)).tmpdir, 'reply.md');
+  assert.deepEqual(await back.tool('save_reply', { chat: reviewer.chat, file: tempFile }), { path: tempFile, size: 10 });
+  assert.equal(fs.readFileSync(tempFile, 'utf8'), 'echo:ready');
 });
 
 test('save_reply works in a project’s own files and waits for a finished reply', { timeout: 120000 }, async (t) => {

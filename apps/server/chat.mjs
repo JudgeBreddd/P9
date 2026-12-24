@@ -440,8 +440,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // An agent warning's start. SQLite's LIKE ignores ASCII case, so warns() does too: the batching join (emit) and these
   // queries agree on which text is a warning.
   const WARN = 'Warning: ', warns = (text) => text.slice(0, WARN.length).toLowerCase() === WARN.toLowerCase();
-  const said = db.prepare(`SELECT cursor, type, data FROM events WHERE conversation = ? AND (type = 'user' OR (type = 'update'
-    AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk' AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%'))
+  const replyChunk = `type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
+    AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%'`;
+  const said = db.prepare(`SELECT cursor, type, data FROM events WHERE conversation = ? AND (type = 'user' OR (${replyChunk}))
     ORDER BY cursor DESC LIMIT 1`);
   const runFrom = db.prepare(`SELECT cursor FROM events WHERE conversation = ? AND cursor < ? AND (type = 'user' OR (type = 'update'
     AND json_extract(${valid}, '$.sessionUpdate') = 'tool_call')) ORDER BY cursor DESC LIMIT 1`);
@@ -504,9 +505,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     AND json_extract(${valid}, '$.stopReason') <> 'cancelled' ORDER BY cursor DESC LIMIT 1`);
   const replyStart = db.prepare(`SELECT cursor FROM events WHERE conversation = ? AND cursor < ? AND (type IN ('user', ${ENDS})
     AND (type <> 'error' OR json_extract(${valid}, '$.ends'))) ORDER BY cursor DESC LIMIT 1`);
+  const lastReplyPiece = db.prepare(`SELECT cursor FROM events WHERE conversation = ? AND cursor > ? AND cursor < ?
+    AND ${replyChunk} ORDER BY cursor DESC LIMIT 1`);
   const finishedPieces = db.prepare(`SELECT ${valid} -> '$.content.text' AS text FROM events
-    WHERE conversation = ? AND cursor > ? AND cursor < ? AND type = 'update'
-    AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
+    WHERE conversation = ? AND cursor > ? AND cursor <= ? AND ${replyChunk}
     AND json_type(${valid}, '$.content.text') = 'text' ORDER BY cursor`);
   // A prompt comes whole (data: who sent it as well as its text); a warning chunk is not a hit, the chat draws it as a notice.
   const sayings = db.prepare(`SELECT cursor, conversation AS id, type, CASE type WHEN 'user' THEN ${valid} END AS data,
@@ -1714,7 +1716,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (conversation.folder === WORKER) {
       const root = await workers.where(conversation.parent, conversation.key);
       if (!root) throw new Error('unsafe-path');
-      return { root };
+      return { root, privateRoot: true };
     }
     await folderCheck(conversation.folder ?? '');
     return { root: folderPath(conversation.folder) };
@@ -4224,9 +4226,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       let before = Number.MAX_SAFE_INTEGER, end;
       while ((end = completedTurn.get(id, before))) {
         const start = replyStart.get(id, end.cursor)?.cursor ?? 0;
-        // Keep the JSON string until JS decodes it so SQLite text reads preserve embedded NULs.
-        const parts = finishedPieces.all(id, start, end.cursor);
-        if (parts.length) return parts.map(({ text }) => JSON.parse(text)).join('');
+        const last = lastReplyPiece.get(id, start, end.cursor);
+        if (last) {
+          const from = Math.max(start, runFrom.get(id, last.cursor)?.cursor ?? 0);
+          // Keep the JSON string until JS decodes it so SQLite text reads preserve embedded NULs.
+          return finishedPieces.all(id, from, last.cursor).map(({ text }) => JSON.parse(text)).join('');
+        }
         before = end.cursor;
       }
       return null;
