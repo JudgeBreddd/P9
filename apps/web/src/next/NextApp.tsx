@@ -4062,7 +4062,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     </Button>
                   )}
                   {draftsN > 0 && (
-                    <Button type="button" variant="ghost" size="xs" data-slot="drafts-button" title={keyText("Saved drafts (Ctrl+S in the box saves one)")} disabled={!activeChat || !!activeChat.loading} onClick={openDrafts} className="h-7 px-2 text-[12px] text-muted-foreground hover:text-foreground">
+                    <Button type="button" variant="ghost" size="xs" data-slot="drafts-button" title={keyText("Saved drafts (Ctrl+S in the box saves one)")} disabled={!activeChat || !!activeChat.loading} onClick={openDrafts} className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground">
                       Drafts {draftsN}
                     </Button>
                   )}
