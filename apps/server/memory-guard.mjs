@@ -8,8 +8,10 @@
 // through the chat event feed (state(), server.mjs puts it on /chat/events: the app, /next and the phone all read it)
 // and writes a P9_MEMORY line to the service log with the pressure, what ran and the event loop's delay.
 // It keeps a once-a-minute history of the same figures, the last 24 h (history(),
-// GET /memory), so a stall that has passed can still be read. No slice (not under systemd, Windows, macOS): it
-// watches only the event loop.
+// GET /memory), so a stall that has passed can still be read. Windows and macOS have no slice: the reading is
+// the sum of P9's own programs (own-programs.mjs) with no cap, no cache and no swap to push to, so of all below only the
+// stop of idle chats for the machine and the named cause act there. No reading (Linux, not under systemd): it watches
+// only the event loop.
 // health(): every reading that is wrong, for the screens to say once when it goes wrong and once when it is back
 // (/chat/events carries it as health): the working set past NEAR (the notice above), the total with its cache at AT of
 // the cap (the kernel throttles P9 while it reclaims; only the stop rule above counts the working set), and the event
@@ -39,12 +41,12 @@ import { constants } from 'node:fs';
 import path from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { failures } from './failures.mjs';
-import { reserveOf, shareOf } from './memory-limit.mjs';
+import { AUTOMATIC, reserveOf, shareOf } from './memory-limit.mjs';
 
 export const NEAR = 0.8, AT = 0.95, RECLAIM = 0.85, SHED = 0.7, RING = 1440, MINUTE = 60_000, SLOW = 1000;
 // Notices end a little below where they start, so a reading on the line says nothing twice.
 const NEAR_END = 0.75, AT_END = 0.9;
-// Checks: every FAST ms while P9 is over TIGHT of its cap or the machine is within half a reserve of its own.
+// Checks: every FAST ms while P9 is over TIGHT of its cap (with none, of the automatic one) or the machine is within half a reserve of its own.
 export const FAST = 2000, TIGHT = 0.6;
 export const PRESSED = 10; // percent of the last 10 s some program waited for memory
 const MB = 2 ** 20, LEAST_ASK = 64 * MB, CHUNK = 128 * MB, PUSH_MS = 1500, WINDOW = 60_000, GROWTH = 256 * MB;
@@ -94,9 +96,10 @@ export async function writeReclaim(dir, bytes, keyed, swappiness = 0) {
 // reclaim(bytes, keyed): writeReclaim on the slice; a test passes its own. push(folder, bytes, keyed): the same on one chat's
 // scope, its program memory first (swappiness=200).
 // machine(): readMachine, or null to watch only P9's own cap. scopes(): the live chats, [{ id, title, unit }]. idle(): the ids
-// that may be stopped, oldest first. command(folder): a scope's biggest command, { pid, start, text, bytes } or null.
+// that may be stopped, oldest first. whole() and part(folder): what P9 and one chat hold, shaped as readSlice; with no slice a
+// chat's unit stands for its folder. command(folder): a chat's biggest command, { pid, start, text, bytes } or null.
 // tell(id, text): a line for that chat's agent. settleMs: the wait after a stop, for its memory to come back before the next.
-export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, log = (line) => console.error(JSON.stringify(line)), lag,
+export function startMemoryGuard({ dir, whole = async () => (dir ? readSlice(dir) : null), part = readSlice, act, everyMs = 15_000, now = Date.now, log = (line) => console.error(JSON.stringify(line)), lag,
   reclaim = (bytes, keyed) => writeReclaim(dir, bytes, keyed), push = (folder, bytes, keyed) => writeReclaim(folder, bytes, keyed, 200),
   machine = async () => null, scopes = () => [], idle = () => [], command = async () => null, tell = () => {}, settleMs = everyMs > 0 ? 4000 : 0 }) {
   const ring = [], health = {};
@@ -124,7 +127,7 @@ export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, l
     busy = true;
     try {
       const at = now();
-      let [r, m] = await Promise.all([dir ? readSlice(dir) : null, machine()]), reclaimed = null;
+      let [r, m] = await Promise.all([whole(), machine()]), reclaimed = null;
       const free = m ? reserveOf(m.total) : 0;
       const short = () => (m ? Math.max(0, free - m.available) : 0);
       const pressed = !!m && !short() && m.pressure >= PRESSED && m.available < 2 * free && at - asked >= 15_000;
@@ -147,7 +150,7 @@ export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, l
         // EAGAIN: it dropped less than asked. ENOENT: no memory.reclaim, off quietly. Anything else: off, logged once.
         if (error && error !== 'EAGAIN') reclaimOff = true;
         if (error !== 'ENOENT' && (bytes > 0 || reclaimOff)) {
-          r = (await readSlice(dir)) ?? r; m = (m && await machine()) ?? m;
+          r = (await whole()) ?? r; m = (m && await machine()) ?? m;
           reclaimed = { reclaimed: before - r.current, reclaimAsked: bytes, ...(!keyed && { reclaimKeyed: false }), ...(reclaimOff && { reclaimError: error }) };
         }
       }
@@ -163,10 +166,10 @@ export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, l
       episode('loop', slow >= 2, quick >= 2, () => ({ at, kind: 'P9', level: 'warn',
         txt: `P9 is answering slowly: it fell up to ${(delay / 1000).toFixed(1)} s behind. Screens and chats lag. Stop chats you are not using; if it goes on, restart P9 (Settings > Maintenance > Restart daemon).`, restart: true }),
       () => ({ at, kind: 'P9', level: 'ok', txt: 'P9 is answering at normal speed again.' }));
-      // Memory only where P9 has its own slice with a cap. Without one there is no P9_MEMORY line, so the service log gets
+      // Memory only where P9's own use can be read. Where it cannot there is no P9_MEMORY line, so the service log gets
       // one P9_SLOW line when the slow notice is made and one when it is back.
       if (!r) { if (health.loop !== loopWas && !health.loop?.quiet) log({ event: 'P9_SLOW', back: !!health.loop?.back, loopDelayMs: delay }); return; }
-      const chats = (await Promise.all(scopes().map(async (c) => { const folder = path.join(dir, c.unit + '.scope'), size = await readSlice(folder); return size && { ...c, folder, anon: size.anon, bytes: size.anon + size.swap }; }))).filter(Boolean);
+      const chats = (await Promise.all(scopes().map(async (c) => { const folder = dir ? path.join(dir, c.unit + '.scope') : c.unit, size = await part(folder); return size && { ...c, folder, anon: size.anon, bytes: size.anon + size.swap }; }))).filter(Boolean);
       for (const map of [seen, spent]) for (const key of map.keys()) if (key && key !== 'machine' && !chats.some((c) => c.unit === key)) map.delete(key);
       const inNeed = () => levelOf(r) !== 'fine' || lacking() > 0;
       const all = grew('', at, r.working + r.swap), lost = m ? grew('machine', at, m.total - m.available) : 0;
@@ -189,10 +192,10 @@ export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, l
         let failed = false;
         try { await push(c.folder, bytes, pushKeyed); }
         catch (e) { if (e.code === 'EINVAL' && pushKeyed) { pushKeyed = false; continue; } failed = true; }
-        c.anon = (await readSlice(c.folder))?.anon ?? 0;
+        c.anon = (await part(c.folder))?.anon ?? 0;
         pushed += Math.max(0, before - c.anon);
         if (failed || before - c.anon < bytes / 4) spent.set(c.unit, c.anon);
-        [r, m] = [(await readSlice(dir)) ?? r, (await machine()) ?? m];
+        [r, m] = [(await whole()) ?? r, (await machine()) ?? m];
       }
       // 3. Stop one idle chat: near P9's own cap, or for the machine while P9 is over its normal share. Not while a push can
       // still free memory, and not when one chat's growth is more than the idle chats hold, except as the last step.
@@ -202,7 +205,8 @@ export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, l
       const may = (near !== 'fine' || hungry) && (last || (!spare && !beyond)) && at - stoppedAt >= settleMs;
       const { stopped = [], live = [] } = !may ? {} : (() => { try { return act(last ? 'at' : 'near', cause?.command ? cause.id : null); } catch { return {}; } })();
       if (stopped.length) stoppedAt = at;
-      tight = (!!r.cap && r.current >= TIGHT * r.cap) || (!!m && m.available < 1.5 * free);
+      const top = r.cap ?? (m ? (AUTOMATIC / 100) * m.total : null);
+      tight = (!!top && r.current >= TIGHT * top) || (!!m && m.available < 1.5 * free);
       const was = level;
       level = levelOf(r, was);
       const newCause = !!cause && !told.has(cause.unit);

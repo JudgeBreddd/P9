@@ -255,7 +255,7 @@ function Chats() {
         <Pick label="Stop idle chats after" value={String(idle?.minutes ?? 61)} off={!idle}
           choices={(idle?.choices ?? [61]).map((m) => [String(m), minutesText(m)] as [string, string])} change={(v) => minutes(Number(v))} />
       </Row>
-      <Row title="Memory P9 may use" note={fixed ? `${CHATS.memory} ${fixed}` : CHATS.memory}>
+      <Row title="Memory P9 may use" note={limit?.kind === "none" ? fixed : fixed ? `${CHATS.memory} ${fixed}` : CHATS.memory}>
         <Pick label="Memory P9 may use" value={String(limit && !fixed ? limit.percent : 0)} off={!limit || !!fixed}
           choices={limitChoices(limit)} change={(v) => memory(Number(v))} />
       </Row>
