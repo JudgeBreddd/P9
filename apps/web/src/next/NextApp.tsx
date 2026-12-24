@@ -123,7 +123,7 @@ import { DEV_WHY } from "../dev-why.mjs"
 import { artSig, changeDiff, turnEnded } from "./live-card.mjs"
 import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
-import { readDrafts, draftsMenu } from "../drafts.mjs"
+import { readDrafts } from "../draft-list.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 const CodeView = lazy(() => import("@/components/ui/code-view"), "CodeView")
 import { KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
@@ -1693,10 +1693,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     setAttachSay(filesStay(d))
   }
   // Bound to the chat it was opened from: nothing is taken once another chat shows.
-  const openDrafts = () => {
-    const root = chatMainRef.current ?? document, id = activeId, at = root.querySelector('[data-slot="drafts-button"]') ?? root.querySelector('[data-slot="chat-dock"] [aria-label="Attach file"]')
+  const openDrafts = async () => {
+    const id = activeId, menu = await import("../drafts.mjs").catch(() => null)
+    if (activeIdRef.current !== id) return // they went to another chat while the menu's code loaded
+    if (!menu) return setAttachSay("Could not load the saved drafts. Try again.")
+    const root = chatMainRef.current ?? document, at = root.querySelector('[data-slot="drafts-button"]') ?? root.querySelector('[data-slot="chat-dock"] [aria-label="Attach file"]')
     if (!at || !activeChat || activeChat.loading) return // as the button: nothing is taken into a chat still loading
-    draftsMenu({
+    menu.draftsMenu({
       // drafts.mjs lines the menu's right edge up with rect.right (the old button sat by Send); here the button is at the
       // left, so the menu starts at it: its width past the button's left edge.
       rect: (({ top, left }) => ({ top, right: left + Math.min(360, innerWidth - 16) }))(at.getBoundingClientRect()), key: DRAFTS, alive: () => activeIdRef.current === id && !!composerBox(),
