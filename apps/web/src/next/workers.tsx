@@ -1,3 +1,6 @@
+// React stays imported though no line names it: a file that needs nothing the page has not loaded gets no preload from Vite,
+// so its code is asked for only after the card is drawn and the rows come late.
+import * as React from "react"
 import { XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { StatusGlyph } from "@/components/ui/status-glyph"
