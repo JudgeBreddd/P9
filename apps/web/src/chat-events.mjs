@@ -179,8 +179,9 @@ export function applyEvent(s, ev, into, on = {}) {
     // The boundary between a moved chat's imported history and this computer: the daemon takes it in stopped, in no project
     // and not archived (move.mjs), so a project or archive from the other computer's history ends here; later events apply.
     case 'moved-in': s.state = 'stopped'; s.project = null; s.archived = false; notice('Moved here from another computer. Send a message to carry on where it left off.'); break;
-    // A fork's first line: where it came from (origin opens that chat) and that the two share their files.
-    case 'forked': s.events.push({ t: 'notice', origin: d.from, text: 'Forked from "' + String(d.title ?? '') + '". The files are not copied: both chats work in the same folder.' + (d.working ? ' The original chat is still working in this folder, so both could change the same files.' : '') }); break;
+    // A fork's first line: where it came from. origin: that chat, and whether it was working then (msg-fork.tsx says the
+    // rest: the files are shared, and the way back).
+    case 'forked': s.events.push({ t: 'notice', text: 'Forked from "' + String(d.title ?? '') + '".', origin: { id: d.from, working: !!d.working } }); break;
     case 'handed-off': notice('Handed off: press Enter in the terminal to start Claude Code Remote Control, then open this session in claude.ai or the Claude app. Resume here only after you end it there.'); break;
     case 'card': case 'unpin': applyCard(s, ev.type, d); if (ev.type === 'card' && isReport(String(d.id))) s.events.push({ t: 'report', id: String(d.id), text: String(d.text ?? ''), at: ev.at }); break; // pin_card and unpin_card, pinned above the composer
     // The agent's own mode list changed (agy, chat.mjs configOf): GET /agents again, which offers only those.

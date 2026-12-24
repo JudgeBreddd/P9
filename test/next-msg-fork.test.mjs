@@ -75,7 +75,7 @@ test('/next Fork: under the replies a fork can be cut at, opens the new chat wit
   await forkIn(page, 'It is 4b33af2a.').click();
   const line = page.locator('[data-slot="chat-notice"]').filter({ hasText: 'Forked from' });
   await line.waitFor();
-  assert.deepEqual(await page.evaluate(() => window.__forks.at(-1)), { id: A, at: 3 });
+  assert.deepEqual(await page.evaluate(() => (({ id, at }) => ({ id, at }))(window.__forks.at(-1))), { id: A, at: 3 });
   assert.equal((await line.textContent()).replace('Open the original', ''), 'Forked from "Deploy check". The files are not copied: both chats work in the same folder.');
   assert.equal(await page.getByText('Before it: 91c0de17.').count(), 0, 'the new chat is the one shown, cut at that reply');
   await shot(page, 'msg-fork-first-line');
@@ -86,7 +86,7 @@ test('/next Fork: under the replies a fork can be cut at, opens the new chat wit
   await page.evaluate((a) => window.__answers.push(a), made(G, 30, true));
   await forkIn(page, 'Before it: 91c0de17.').click();
   await page.locator('[data-slot="chat-notice"]').filter({ hasText: 'The original chat is still working in this folder, so both could change the same files.' }).waitFor();
-  assert.deepEqual(await page.evaluate(() => window.__forks.at(-1)), { id: A, at: 10 });
+  assert.deepEqual(await page.evaluate(() => (({ id, at }) => ({ id, at }))(window.__forks.at(-1))), { id: A, at: 10 });
   await shot(page, 'msg-fork-first-line-working');
   assert.deepEqual(errors, []);
 

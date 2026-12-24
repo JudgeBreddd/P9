@@ -183,7 +183,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
   // The back lane's line sits directly above the newest front reply (none yet: at the end) and holds the newest 10 turns.
   if (lane.length) out.splice(front ? out.indexOf(front) : out.length, 0, { id: `${s.id}:lane`, role: 'lane', events: lane.slice(-10), dropped: lane.length > 10 });
   // Fork is offered on the newest reply of a chat at rest whose agent can fork, and on each older reply its agent gave a point for.
-  if (newest?.cur != null && s.forks && !s.working && !s.pending && !['moving', 'moved'].includes(s.state)) newest.fork = true;
+  if (newest?.cur != null && s.forks && !s.working && !s.pending) newest.fork = true;
   // The reply still being written has no controls (NextApp's row under a message).
   if (s.working && last) last.writing = true;
   // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).
@@ -1413,14 +1413,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const r = await call('handoff', { id: chatId });
       return r?.status === 200 ? r.body ?? {} : { ...r?.body, error: r?.body?.error ?? String(r?.status ?? 'no-answer') };
     },
-    // Fork: a new chat holding this one up to the reply whose first event is at, opened when the daemon made it. Resolves
-    // to null, or to why not in words.
-    async fork(chatId, at) {
-      const r = await call('fork', { id: chatId, at }), id = r?.status === 201 && r.body?.conversation, s = chats.get(chatId);
-      if (!id) return r?.body?.error === 'fork-unavailable' ? 'This reply cannot be forked now.' : 'Could not fork: ' + String(r?.body?.detail ?? r?.body?.error ?? r?.status ?? 'no answer from P9').replace(/\.?$/, '.');
-      if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: s?.agent, project: s?.project, folder: s?.folder, created: Date.now() }), loaded: true });
-      openChat(id); return null;
-    },
+    // Fork: a new chat holding this one up to the reply whose first event is at (msg-fork.tsx opens it).
+    fork: (id, at) => call('fork', { id, at }),
     // reason: what sent the stop, written on the turn's end and said in the chat (helpers.mjs stopSaid): Escape says so.
     toggleThreadState(chatId, reason = 'next-stop') {
       const s = chats.get(chatId);

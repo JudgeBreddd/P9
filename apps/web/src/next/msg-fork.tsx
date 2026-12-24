@@ -1,19 +1,32 @@
 // Fork under a reply: a new chat that holds this one up to and including that reply, opened when it is made. A fork
-// that could not be made shows a cross that says why. ForkOrigin is the button on a fork's first line: back to the
-// chat it came from, or the word that it is gone.
+// that could not be made shows a cross that says why. With from, it is the rest of a fork's first line instead: that
+// the files are shared, and the way back to the chat it came from.
 import * as React from "react"
 import { GitForkIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
-type Store = { fork?: (chat: string, at: number) => Promise<string | null>; selectChat: (id: string) => boolean }
+type Answer = { status?: number; body?: { conversation?: string; error?: string; detail?: string } }
+type Store = { fork?: (chat: string, at: number) => Promise<Answer>; selectChat: (id: string) => boolean }
 
-export default function MsgFork({ store, chat, at }: { store: unknown; chat: string; at?: number }) {
+export default function MsgFork({ store, chat, at, from }: { store: unknown; chat?: string; at?: number; from?: { id: string; working: boolean } }) {
+  const s = store as Store
   const [said, setSaid] = React.useState("")
   const [busy, setBusy] = React.useState(false)
+  if (from) return (<>
+    {" The files are not copied: both chats work in the same folder."}
+    {from.working && " The original chat is still working in this folder, so both could change the same files."}
+    {said
+      ? <span className="ms-2" data-slot="fork-origin-gone">{said}</span>
+      : <Button type="button" variant="outline" size="xs" className="ms-2" data-slot="fork-origin" onClick={() => { if (!s.selectChat(from.id)) setSaid("That chat is gone.") }}>Open the original</Button>}
+  </>)
   const go = async () => {
     setBusy(true); setSaid("")
-    const why = await (store as Store).fork?.(chat, at as number).catch((e) => `Could not fork: ${e?.message || e}`)
-    setBusy(false); setSaid(why ?? "")
+    const r: Answer = await Promise.resolve(s.fork?.(chat as string, at as number)).catch((e) => ({ body: { detail: String(e?.message || e) } })) ?? {}
+    const id = r.status === 201 && r.body?.conversation
+    // The new chat reaches the list as the daemon's own event, a moment after the answer.
+    for (let i = 0; id && i < 50 && !s.selectChat(id); i++) await new Promise((done) => setTimeout(done, 100))
+    setBusy(false)
+    if (!id) setSaid(r.body?.error === "fork-unavailable" ? "This reply cannot be forked now." : `Could not fork: ${String(r.body?.detail ?? r.body?.error ?? r.status ?? "no answer from P9").replace(/\.?$/, ".")}`)
   }
   return (<>
     <Button type="button" variant="ghost" size="icon-xs" data-slot="msg-fork" aria-label="Fork from this reply" title={said || "Fork: a new chat up to this reply"} disabled={busy} onClick={() => void go()}>
@@ -21,10 +34,4 @@ export default function MsgFork({ store, chat, at }: { store: unknown; chat: str
     </Button>
     <span className="sr-only" aria-live="polite">{said}</span>
   </>)
-}
-
-export function ForkOrigin({ store, id }: { store: unknown; id: string }) {
-  const [gone, setGone] = React.useState(false)
-  if (gone) return <span className="ms-2" data-slot="fork-origin-gone">That chat is gone.</span>
-  return <Button type="button" variant="outline" size="xs" className="ms-2" data-slot="fork-origin" onClick={() => setGone(!(store as Store).selectChat(id))}>Open the original</Button>
 }
