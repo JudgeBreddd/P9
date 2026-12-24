@@ -79,7 +79,7 @@ const ALLOW = {
   'apps/web/src/phone-errors.ts': 1,
   'apps/web/src/pinned.mjs': 1,
   'apps/web/src/terminal.mjs': 2,
-  'packages/files/index.mjs': 2,
+  'packages/files/index.mjs': 1,
   'packages/files/win32.mjs': 13,
   'scripts/gate.mjs': 7,
   'scripts/launch-diag.mjs': 1,

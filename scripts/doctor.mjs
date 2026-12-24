@@ -12,6 +12,7 @@ import { ran, powershell, health, daemonRequest, windowsTask, restartLinuxServic
 import { shareRoot, readState, writeState, rolledBack, launcherCommand, sanitize } from '../apps/desktop/rollback.mjs';
 import { issueLink } from '../apps/server/anymouse.mjs';
 import { unitOf, windowsTaskName, windowsStateRoot } from '../apps/server/windows.mjs';
+import { LABEL, installedPlist, macPlaces, macStatus } from '../apps/server/launchd.mjs';
 import { CATALOG } from '../apps/server/agents.mjs';
 import { older } from '../apps/server/deps.mjs';
 import { SCHEMA } from '../apps/server/ledger.mjs';
@@ -48,13 +49,14 @@ const when = (ms) => new Date(ms).toLocaleString('sv-SE').slice(0, 16);
 const arg = (line, name) => { const m = new RegExp(`--${name} (?:"([^"]*)"|(\\S+))`).exec(line); return m ? m[1] ?? m[2] : undefined; };
 
 // The P9 daemons installed here: Linux user units whose ExecStart runs P9's server (other p9-* units on a machine are
-// timers and scripts), Windows scheduled tasks named P9*. A drop-in's ExecStart wins over the unit's, as in systemd.
+// timers and scripts), Windows scheduled tasks named P9*, a Mac's one LaunchAgent (launchd.mjs). A drop-in's ExecStart wins over the unit's, as in systemd.
 function installedUnits(platform, env) {
   const run = (file, args) => sh(file, args, { timeout: 15000 });
   if (platform === 'win32') {
     return powershell(['-Command', "Get-ScheduledTask -TaskName 'P9*' -ErrorAction SilentlyContinue | ForEach-Object { $_.TaskName }"], { timeout: 15000 }, env)
       .then((done) => printed(done).split(/\r?\n/).map((name) => name.trim()).filter(Boolean).map((unit) => ({ unit })));
   }
+  if (platform === 'darwin') return installedPlist().then((plist) => (plist ? [{ unit: LABEL, workspace: plist.workspace, state: macPlaces().state }] : []));
   return run('systemctl', ['--user', 'list-unit-files', 'p9-*.service', '--no-legend']).then(async (list) => {
     const names = list.split('\n').map((line) => line.split(/\s+/)[0]).filter((name) => /^p9-[a-z0-9-]+\.service$/.test(name));
     if (!names.length) return [];
@@ -72,7 +74,7 @@ function installedUnits(platform, env) {
 
 // The app's profile folders: the installed app's, then a source run's (Electron's own name).
 export function profiles(platform = process.platform, env = process.env, home = os.homedir()) {
-  const base = platform === 'win32' ? env.APPDATA || path.join(home, 'AppData', 'Roaming') : env.XDG_CONFIG_HOME || path.join(home, '.config');
+  const base = platform === 'win32' ? env.APPDATA || path.join(home, 'AppData', 'Roaming') : platform === 'darwin' ? path.join(home, 'Library', 'Application Support') : env.XDG_CONFIG_HOME || path.join(home, '.config');
   return [path.join(base, 'P9 Event Horizon'), path.join(base, 'Electron')];
 }
 
@@ -88,7 +90,7 @@ export function computer({ state, from = 'the default', platform = process.platf
     // The copy of P9 this doctor runs from, and its node: the server's /health names the copy it runs (from), so the two compare.
     root: fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, ''), nodeVersion: process.version,
     write: (file, text) => writeWhole(file, text),
-    unit: platform === 'win32' ? windowsTaskName(unitOf(state)) : unitFor(state),
+    unit: platform === 'win32' ? windowsTaskName(unitOf(state)) : platform === 'darwin' ? LABEL : unitFor(state),
     units: () => installedUnits(platform, env),
     // What the install fix runs: this node and the install-service.mjs beside this file (P9's copy ships both).
     node: process.execPath, installer: fileURLToPath(new URL('./install-service.mjs', import.meta.url)),
@@ -110,6 +112,7 @@ export function computer({ state, from = 'the default', platform = process.platf
         const task = await windowsTask(state);
         return { name: `the scheduled task ${windowsTaskName(unitOf(state))}`, installed: !!task, running: task?.state === 'Running', detail: task ? String(task.state).toLowerCase() : 'missing' };
       }
+      if (platform === 'darwin') return { name: 'the login item ' + LABEL, ...await macStatus() };
       const unit = await showUnit(unitFor(state), 'LoadState,ActiveState,SubState,Result');
       return { name: 'the user service ' + unitFor(state), installed: unit.LoadState === 'loaded', running: unit.ActiveState === 'active',
         detail: [unit.ActiveState, unit.SubState, unit.Result].filter(Boolean).join(', ') || 'unknown' };
@@ -137,7 +140,7 @@ export function computer({ state, from = 'the default', platform = process.platf
         linger: /Linger=yes/.test(await sh('loginctl', ['show-user', os.userInfo().username, '-p', 'Linger'])),
         lock: holder ? { pid: holder, name: firstLine(await read(`/proc/${holder}/comm`)) || 'unknown' } : null, owners, disk, previous };
     },
-    journal: (n) => platform !== 'linux' ? Promise.resolve('') : sh('journalctl', ['--user', '-u', unitFor(state), '-n', String(n), '--no-pager', '-o', 'cat']).then((text) => text.trimEnd()),
+    journal: (n) => platform === 'darwin' ? read(macPlaces().log).then((text) => text.trimEnd().split('\n').slice(-n).join('\n')) : platform !== 'linux' ? Promise.resolve('') : sh('journalctl', ['--user', '-u', unitFor(state), '-n', String(n), '--no-pager', '-o', 'cat']).then((text) => text.trimEnd()),
     // The server's own setup check (workspace, settings, sign-ins, programs): the doctor reads it instead of redoing it.
     setup: () => ask('/setup', 8000).then((r) => r.body?.workspace ? r.body : null, () => null),
     // The agents' own programs (Claude Code, Codex), as the Updates popover reads them: version, npm's newest, the commands.
@@ -183,8 +186,8 @@ export function computer({ state, from = 'the default', platform = process.platf
         limit: await readLimit({ file: sliceFile(home) }).catch(() => null),
         slice: await sliceEvidence(slice.ControlGroup ? path.join('/sys/fs/cgroup', slice.ControlGroup) : null) };
     },
-    // The daemon's own log: daemon.log beside the state folder on Windows (install-windows.ps1), the journal on Linux.
-    daemonLog: platform === 'win32' ? path.join(path.dirname(state), 'daemon.log') : `journalctl --user -u ${unitFor(state)}`,
+    // The daemon's own log: daemon.log beside the state folder on Windows (install-windows.ps1) and a Mac, the journal on Linux.
+    daemonLog: platform !== 'linux' ? path.join(path.dirname(state), 'daemon.log') : `journalctl --user -u ${unitFor(state)}`,
     // An app still running would hold its files while an older installer replaces them.
     appRunning: () => platform !== 'win32' ? Promise.resolve(false) : sh('tasklist', ['/FI', 'IMAGENAME eq P9 Event Horizon.exe', '/NH']).then((text) => text.includes('P9 Event Horizon.exe')),
     fixes: {
@@ -404,7 +407,7 @@ function copiesLine(c, answer) {
   if (newer(answer.version, c.version)) return bad(base + ' The p9 command runs an older copy than the service.', `A restart does not help: the service already runs the newer copy. Check with it: ${theirDoctor}. To make p9 run it, point the p9 command at ${path.join(theirs, 'scripts', 'p9.mjs')}`
       + (c.platform === 'win32' ? '' : ` (~/.local/bin/p9; scripts/install.sh run from ${theirs} writes it)`) + `, then remove ${ours} if nothing uses it.` + confirm, { key: 'copies' });
   return bad(base + ' The service runs an older copy than this doctor.', `A restart does not help: it starts ${theirs} again. If ${ours} is the copy you want, install the service from it`
-      + (c.platform === 'win32' ? ' (run its installer)' : ` (${quote(c.node)} ${quote(c.installer)} followed by your workspace folder)`) + `; otherwise check with the service's copy: ${theirDoctor}.` + confirm, { key: 'copies' });
+      + (c.platform === 'win32' ? ' (run its installer)' : c.platform === 'darwin' ? ' (open that P9 app)' : ` (${quote(c.node)} ${quote(c.installer)} followed by your workspace folder)`) + `; otherwise check with the service's copy: ${theirDoctor}.` + confirm, { key: 'copies' });
 }
 
 // One line per check: { ok, text, fix?, act?, log? }. act names a fix the doctor can make (restart, repair, rollback).
@@ -417,17 +420,17 @@ export async function diagnose(c) {
   const service = await c.service(), units = await c.units();
   const mine = units.find((u) => u.unit === c.unit), others = units.filter((u) => u.unit !== c.unit);
   // The daemon's log, only where there is one: the journal of an installed unit, daemon.log once written.
-  const daemonLog = c.platform === 'win32' ? ((await c.exists(c.daemonLog)) ? c.daemonLog : undefined) : service.installed ? c.daemonLog : undefined;
+  const daemonLog = c.platform !== 'linux' ? ((await c.exists(c.daemonLog)) ? c.daemonLog : undefined) : service.installed ? c.daemonLog : undefined;
   if (!service.installed && others.length) {
     // Asked about a name that is not installed while P9 is, under another: no install fix, which would make a second P9.
     const states = others.filter((u) => u.state).map((u) => `p9 doctor --state ${quote(u.state)}`);
     lines.push(bad(`P9 is installed as ${others.map((u) => u.unit).join(' and ')}; the doctor checked ${c.unit} (${c.from}).`,
       states.length && `To check ${states.length > 1 ? 'one of them' : 'it'}: ` + states.join(' or ')));
   } else if (!service.installed) {
-    const name = unitOf(c.state), workspace = c.platform === 'win32' ? null : await c.workspace(), here = c.platform !== 'win32' && await c.exists(c.installer);
+    const name = unitOf(c.state), workspace = c.platform === 'linux' ? await c.workspace() : null, here = c.platform === 'linux' && await c.exists(c.installer);
     const command = here && [quote(c.node), quote(c.installer), ...(name !== 'p9-foundation' ? ['--unit', name] : [])].join(' ');
-    lines.push({ ok: false, key: 'service', text: `P9's background service is not installed (${service.name}).`, ...(c.platform === 'win32'
-      ? { act: 'repair', fix: 'Repair it: P9 registers its scheduled task again and starts it.' + answers(c.version) }
+    lines.push({ ok: false, key: 'service', text: `P9's background service is not installed (${service.name}).`, ...(c.platform !== 'linux'
+      ? { act: 'repair', fix: `Repair it: P9 ${c.platform === 'win32' ? 'registers its scheduled task' : 'sets up its login item'} again and starts it.` + answers(c.version) }
       : { fix: (!command ? 'Run P9\'s installer again.' : workspace ? `Install it: ${command} ${quote(workspace)}`
         : `P9 did not record which workspace folder this install used. Install it with ${command} followed by your workspace folder, or run P9's installer again.`),
         confirm: `p9 doctor shows "The server answers: P9 ${c.version}."` }) });

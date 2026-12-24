@@ -13,6 +13,7 @@ import { card } from './artifacts.mjs';
 import { WORKER } from './worker-folders.mjs';
 import { LINK_ROUNDS } from './links.mjs';
 import { createAsks, NONE, QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, WHY_MAX, OPEN_MAX, CHOICE_MAX, MINUTES, MINUTES_MAX } from './asks.mjs';
+import { createLimitResume } from './limit-resume.mjs';
 import { quote, TOO_LONG } from './macro-tools.mjs';
 import { decide } from './carry.mjs';
 import { usageReport } from './limits.mjs';
@@ -1306,6 +1307,13 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   const userAsks = chat.db ? createAsks({ chat, asleep, acts: { loop: pairAnswer, wake: wakeAnswer }, wake: (id) => (onHold(id) ? { error: 'paused' } : mayStart(id)), told: (kind, r) => { const front = frontOf(r.chat); if (!front) return;
     chat.planBar(front);
     if (kind === 'answered') notify(front, 'answered', `[p9] The user answered ${chat.info(r.chat)?.title ?? r.chat}'s Ask "${r.question.slice(0, 200)}": ${String(r.answer ?? '').slice(0, 600)}`, r.chat + ':answered:' + r.id); } }) : null, NO_ASKS = { error: 'asks-unavailable' };
+  const limitResume = chat.db && usage ? createLimitResume({ chat, usage, gate: (id) => {
+    const shut = asleep(id);
+    if (shut) return shut.again ? { hold: shut.error } : { drop: 'closed' };
+    if (onHold(id)) return { hold: 'sprint-paused' };
+    const place = mayStart(id);
+    return place?.error ? { hold: place.error } : place;
+  } }) : null;
   function askUser(caller, args) {
     if (!userAsks) return NO_ASKS;
     const front = frontOf(caller);
@@ -2197,6 +2205,8 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     jobs,
     // Not tools: the Asks list's answer, dismiss and Settings switch (server.mjs /asks).
     ownerAsks: userAsks,
+    // Not tools: the chats a usage limit stopped, their row's buttons and the Settings switch (server.mjs /limit-resume).
+    limitResume,
     prWatch,
     ownerResume: (sprint) => press(() => resumeSprint(sprint, true)),
     // Not a tool: the page's Start button (setup-routes.mjs), the owner's press.

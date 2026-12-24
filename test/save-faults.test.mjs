@@ -6,6 +6,8 @@ import path from 'node:path';
 import { guardedSave, hash } from '../packages/files/index.mjs';
 import { fixture, root } from './helpers.mjs';
 
+const linuxMount = { skip: process.platform === 'linux' ? false : 'mounts its own small disk with unshare' };
+
 test('initial target I/O and descriptor errors retain recovery with API 500 or 507', async () => {
   // Expected failures keep their own code (busy, read-only disk); anything unlisted becomes INTERNAL_FAILURE.
   for (const [code, status, reported] of [['EIO', 500, 'EIO'], ['EMFILE', 500, 'INTERNAL_FAILURE'], ['ENOSPC', 507, 'ENOSPC'],
@@ -77,7 +79,7 @@ test('draft cleanup failure after synced replacement reports saved with retained
   assert.equal(JSON.parse(await readFile(path.join(recovery, result.conflict), 'utf8')).reason, 'saved');
 });
 
-test('actual shared full filesystem returns API 507 with original intact and no claimed draft', async () => {
+test('actual shared full filesystem returns API 507 with original intact and no claimed draft', linuxMount, async () => {
   const { workspace, recovery } = await fixture();
   const child = spawnSync('unshare', ['--user', '--map-root-user', '--mount', '--', process.execPath,
     'test/save-worker.mjs', workspace, recovery, 'real-full-shared'], { cwd: root, encoding: 'utf8', timeout: 5000 });
@@ -145,7 +147,7 @@ test('new hardlinks and deleted targets become path conflicts with recoverable d
   }
 });
 
-test('actual full isolated filesystem refuses replacement and retains draft on separate storage', async () => {
+test('actual full isolated filesystem refuses replacement and retains draft on separate storage', linuxMount, async () => {
   const { workspace, recovery } = await fixture();
   const child = spawnSync('unshare', ['--user', '--map-root-user', '--mount', '--', process.execPath,
     'test/save-worker.mjs', workspace, recovery, 'real-full'], { cwd: root, encoding: 'utf8', timeout: 5000 });

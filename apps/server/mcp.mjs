@@ -764,7 +764,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
   }
 
   // owner: what the user's own clicks and P9 itself call (not tools).
-  const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, scriptSay, ...delegateCalls } = createDelegate({ chat, allowed, usage });
+  const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, limitResume, scriptSay, ...delegateCalls } = createDelegate({ chat, allowed, usage });
   // The tools that act for the chat calling.
   const forChat = (tool) => (args, conversation, signal) => tool(conversation, args, signal);
   const calls = {
@@ -844,8 +844,8 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       return pretty({ path: ofRegistry ? settings.registry : at, hash: file.hash, text: file.content, invalid });
     }
     if (uri === 'p9://daemon-log') {
-      // Windows: the task's daemon.log, next to the state folder (install-windows.ps1). Linux: the unit's journal.
-      if (process.platform === 'win32') return (await readText(path.join(state, '..', 'daemon.log'), 'utf8').catch(() => '')).split('\n').slice(-101).join('\n');
+      // Windows: the task's daemon.log, next to the state folder (install-windows.ps1). A Mac: the same file (launchd.mjs). Linux: the unit's journal.
+      if (process.platform !== 'linux') return (await readText(path.join(state, '..', 'daemon.log'), 'utf8').catch(() => '')).split('\n').slice(-101).join('\n');
       try { return (await run('journalctl', ['--user', '-u', 'p9-foundation.service', '-n', '100', '-o', 'cat', '--no-pager'], { env: childEnv(), timeout: 5000 })).stdout; }
       catch { return ''; }
     }
@@ -924,5 +924,5 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         + (frame ? ' It draws in a box under its title.' : ' frame is false, so it draws with no box or title of its own.'),
       document: head + html };
   }
-  return { handle, saveBoard, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, scriptSay };
+  return { handle, saveBoard, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, limitResume, scriptSay };
 }

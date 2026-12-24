@@ -27,8 +27,9 @@ import { deleteOld } from './retention.mjs';
 import { chatSlice, idleStop as stopUnused, subagentAtWork } from './idle-stop.mjs';
 import { readMachine, readSlice, startMemoryGuard } from './memory-guard.mjs';
 import { biggestCommand, stopCommand } from './chat-command.mjs';
-// How often three checks run; the tests run them sooner.
-const P9_IDLE_CHECK_MS = testMs('P9_IDLE_CHECK_MS', 300_000), P9_LINK_SYNC_MS = testMs('P9_LINK_SYNC_MS', 300_000), P9_KEEP_WARM_MS = testMs('P9_KEEP_WARM_MS', 60_000);
+// How often four checks run; the tests run them sooner.
+const P9_IDLE_CHECK_MS = testMs('P9_IDLE_CHECK_MS', 300_000), P9_LINK_SYNC_MS = testMs('P9_LINK_SYNC_MS', 300_000), P9_KEEP_WARM_MS = testMs('P9_KEEP_WARM_MS', 60_000),
+  P9_LIMIT_CHECK_MS = testMs('P9_LIMIT_CHECK_MS', 30_000);
 import { createMcp } from './mcp.mjs';
 import { createLifecycle } from './lifecycle.mjs';
 import { createTerminals } from './terminals.mjs';
@@ -893,6 +894,16 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/asks/setting', asks('setOn', async (c) => (await soft(c))?.on, async (c) => (await soft(c))?.warm));
   api.post('/asks/:id/answer', asks('answer', id, soft));
   api.post('/asks/:id/withdraw', asks('withdraw', id, () => 'user'));
+  // A chat a usage limit stopped: the Settings switch, and each chat's own row and buttons; no MCP tool.
+  const only = (key) => async (c) => { const body = await soft(c); return body && typeof body === 'object' && Object.keys(body).join() === key ? body[key] : undefined; };
+  const limits = (ok, act) => (...given) => (!ok(given.at(-1)) ? { error: 'request-refused' } : mcp.limitResume ? act(...given) : { error: 'limit-resume-unavailable' });
+  api.get('/limit-resume', planned(limits(() => true, () => ({ on: mcp.limitResume.on() }))));
+  api.post('/limit-resume', planned(limits((on) => typeof on === 'boolean', (on) => ({ on: mcp.limitResume.setOn(on) })), only('on')));
+  api.get('/chat/:id/limit', planned((chatId) => ({ limit: mcp.limitResume?.view(chatId) ?? null }), id));
+  api.post('/chat/:id/limit', planned(limits((action) => ['at-reset', 'now', 'cancel'].includes(action), async (chatId, action) => {
+    const done = await mcp.limitResume.act(chatId, action);
+    return done.error ? done : { limit: mcp.limitResume.view(chatId) };
+  }), id, only('action')));
   // Git actions (SECURITY.md § Git actions): the chat folder's status, commit, push and the rest, and the linked repo's PRs
   // and issues; no MCP tool.
   const number = param('number'), yesIn = (name) => (c) => c.req.query(name) === '1';
@@ -1240,11 +1251,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   server.on('close', () => { void accountUsage.close(); });
   server.on('close', github.stop);
   // Saving one of these settings runs its check too. Unused chats: a minute after the start, then hourly. Archived chats past
-  // their days: five minutes after the start, then daily. Idle chats: every 5 minutes. The keep-warm message to a
-  // long chat waiting on an Ask: each minute. Deleted items: at the start, then every 15.
+  // their days: five minutes after the start, then daily. Idle chats: every 5 minutes. The keep-warm message to a long chat
+  // waiting on an Ask: each minute. Chats a usage limit stopped, whose usage has reset: every 30 seconds. Deleted items: at
+  // the start, then every 15 minutes.
   const archiveTimers = [setTimeout(quietly(autoArchive), 60_000), setInterval(quietly(autoArchive), 3600_000),
     setTimeout(deleteArchived, 300_000), setInterval(deleteArchived, 24 * 3600_000), setInterval(quietly(() => idleStop()), P9_IDLE_CHECK_MS),
-    setInterval(() => { mcp.ownerAsks?.warm.tick(subagentAtWork).catch(() => { /* the next check tries again */ }); }, P9_KEEP_WARM_MS)];
+    setInterval(() => { mcp.ownerAsks?.warm.tick(subagentAtWork).catch(() => { /* the next check tries again */ }); }, P9_KEEP_WARM_MS),
+    setInterval(() => { mcp.limitResume?.tick().catch(() => { /* the next check tries again */ }); }, P9_LIMIT_CHECK_MS)];
   if (recovery) { void pruneDeleted(recovery); archiveTimers.push(setInterval(() => void pruneDeleted(recovery), 15 * 60_000)); }
   // The device lists both ways, so a revoke made while a machine was off still arrives. A change here also pushes at once.
   const linkSync = () => { void links?.broadcastSync().catch(() => { /* the next round tries again */ }); };

@@ -9,6 +9,14 @@ export { openTrash, intoTrash, trashFor, topdirOf } from './trash.mjs';
 // Windows has no /proc/self/fd or O_NOFOLLOW; win32.mjs gives the same walk on NT handles. Linux never loads it.
 // Loading node:ffi warns "FFI is an experimental feature" on every daemon start (W4); only that warning is dropped.
 const win = process.platform === 'win32' ? await quietFfi(() => import('./win32.mjs')) : null;
+// A Mac has O_NOFOLLOW but no /proc/self/fd; darwin.mjs opens each name inside its folder's handle instead.
+const mac = process.platform === 'darwin' ? await quietFfi(() => import('./darwin.mjs')) : null;
+const io = mac?.calls ?? { open: (...args) => open(...args), lstat: (...args) => lstat(...args), mkdir: (...args) => mkdir(...args),
+  link: (...args) => link(...args), unlink: (...args) => unlink(...args), rename: (...args) => rename(...args) };
+// A name inside an open folder (what io's calls take), an open handle's real path now, and an open folder's names.
+const at = mac?.at ?? ((folder, name) => `/proc/self/fd/${folder.fd}/${name}`);
+const where = mac?.where ?? ((handle) => realpath(`/proc/self/fd/${handle.fd}`));
+const list = mac?.list ?? ((folder) => readdir(`/proc/self/fd/${folder.fd}`));
 
 export async function quietFfi(load) {
   const emitWarning = process.emitWarning;
@@ -91,20 +99,21 @@ export const HEAVY = Object.freeze(['node_modules', '.venv', 'venv', '__pycache_
 export const WALK_SKIP = Object.freeze([...HEAVY, '_archive', '_private', '_intake', '_templates', 'templates', 'recommended-delete', 'agent_skills']);
 
 const FOLDER = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
-// The path of an open folder, or of a name in it: it stays on that folder's inode, whatever its path leads to now.
-const held = (folder, name) => `/proc/self/fd/${folder.fd}${name === undefined ? '' : `/${name}`}`;
 const closeAll = (handles) => Promise.all(handles.map((handle) => handle.close()));
-// Opens root and each folder of parts below it, following no link, adds them to handles and returns the last one.
-// create: a folder that is missing is made.
-async function descend(handles, root, parts, create = false) {
+// The folders from root down, each opened inside the one before and none through a link; the last is returned. handles gets
+// every one, for the caller to close. create: a missing folder is made on the way.
+async function walk(root, parts, handles, create = false) {
   let parent = await open(root, FOLDER);
   handles.push(parent);
-  if (await realpath(held(parent)) !== root) throw new Error('path-changed');
-  for (const part of parts) {
-    const next = held(parent, part);
-    if (create) await mkdir(next, 0o755).catch((error) => { if (error.code !== 'EEXIST') throw error; });
-    parent = await open(next, FOLDER);
+  if (await where(parent) !== root) throw new Error('path-changed');
+  for (const [i, part] of parts.entries()) {
+    const next = at(parent, part);
+    if (create) await io.mkdir(next, 0o755).catch((error) => { if (error.code !== 'EEXIST') throw error; });
+    parent = await io.open(next, FOLDER);
     handles.push(parent);
+    // A Mac's disk opens "Docs" for "docs": only the folder's own spelling passes, so P9's folders and the locked names
+    // are not reached under another one.
+    if (mac && await where(parent) !== path.join(root, ...parts.slice(0, i + 1))) throw new Error('path-changed');
   }
   return parent;
 }
@@ -115,14 +124,12 @@ async function resolveSafe(root, relative, maxBytes = MAX_BYTES, isLocked = lock
   if (win) return win.resolveSafe(root, parts, maxBytes);
   const handles = [];
   try {
-    const parent = await descend(handles, root, parts.slice(0, -1));
-    const anchored = held(parent, parts.at(-1));
-    const file = await open(anchored, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | (folder ? constants.O_DIRECTORY : 0));
+    const parent = await walk(root, parts.slice(0, -1), handles), anchored = at(parent, parts.at(-1));
+    const file = await io.open(anchored, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | (folder ? constants.O_DIRECTORY : 0));
     handles.push(file);
     const stat = await file.stat();
     if (folder ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1 || stat.size > maxBytes) throw new Error('unsafe-file');
-    const actual = await realpath(anchored);
-    if (actual !== path.join(root, ...parts)) throw new Error('path-changed');
+    if (await (mac ? where(file) : realpath(anchored)) !== path.join(root, ...parts)) throw new Error('path-changed');
     return { file, parent, stat, anchored, close: () => closeAll(handles) };
   } catch (error) {
     await closeAll(handles);
@@ -198,11 +205,11 @@ export async function listDirectory(root, relative, { space = false, privateRoot
   if (win) return win.listDirectory(root, parts, isLocked);
   const handles = [];
   try {
-    const parent = await descend(handles, root, parts);
+    const parent = await walk(root, parts, handles);
     // 64 lstat calls at a time, not one by one (finding 17); the sort below gives the same order.
-    const entries = [], names = (await readdir(held(parent))).filter((name) => !isLocked(name));
+    const entries = [], names = (await list(parent)).filter((name) => !isLocked(name));
     for (let i = 0; i < names.length; i += 64) {
-      const stats = await Promise.all(names.slice(i, i + 64).map((name) => lstat(held(parent, name)).then((stat) => [name, stat], () => [name, null])));
+      const stats = await Promise.all(names.slice(i, i + 64).map((name) => io.lstat(at(parent, name)).then((stat) => [name, stat], () => [name, null])));
       for (const [name, stat] of stats) {
         if (stat?.isFile()) entries.push({ name, mtimeMs: stat.mtimeMs });
         else if (stat?.isDirectory()) entries.push({ name, mtimeMs: stat.mtimeMs, dir: true });
@@ -216,28 +223,28 @@ async function preserveDraft(root, recovery, record) {
   const directory = win ? win.openRecovery(recovery)
     : await open(recovery, FOLDER);
   const name = `.p9-conflict-${randomUUID()}`;
-  const target = win ? name : held(directory, name);
+  const target = win ? name : at(directory, name);
   async function update(fields) {
     const next = { ...record, ...fields };
     let temporary, copy;
     try {
       if (win) ({ name: temporary, file: copy } = win.createExclusive(directory, '.p9-record-'));
       else {
-        temporary = held(directory, `.p9-record-${randomUUID()}`);
-        copy = await open(temporary,
+        temporary = at(directory, `.p9-record-${randomUUID()}`);
+        copy = await io.open(temporary,
           constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
       }
       try { await copy.writeFile(JSON.stringify(next)); await copy.sync(); }
       finally { await copy.close(); }
-      await (win ? win.renameAt(directory, temporary, target) : rename(temporary, target));
+      await (win ? win.renameAt(directory, temporary, target) : io.rename(temporary, target));
       temporary = undefined; // the name is vacant now; deleting it could remove someone else's file
       await directory.sync();
       record = next;
-    } finally { if (temporary) await (win ? win.unlinkAt(directory, temporary) : unlink(temporary)).catch(() => {}); }
+    } finally { if (temporary) await (win ? win.unlinkAt(directory, temporary) : io.unlink(temporary)).catch(() => {}); }
   }
   try {
     const stat = await directory.stat();
-    const actual = win ? win.canonical(directory) : await realpath(held(directory));
+    const actual = win ? win.canonical(directory) : await where(directory);
     // v0.1.6 U1/U5: a root may hold the recovery folder (Unrestricted mode's home or drive root); the save may not land in it.
     // ponytail: no uid or mode bits on Windows; main.mjs leaves the private directories' ACLs to the installer there.
     // The daemon passes the recovery folder's realpath from startup; a parent swapped for a link since then lands elsewhere.
@@ -246,7 +253,7 @@ async function preserveDraft(root, recovery, record) {
       throw new Error('unsafe-recovery-directory');
     }
     await update({});
-    return { name, update, remove: () => (win ? win.unlinkAt(directory, name) : unlink(target)), close: () => directory.close() };
+    return { name, update, remove: () => (win ? win.unlinkAt(directory, name) : io.unlink(target)), close: () => directory.close() };
   } catch (error) {
     await directory.close();
     throw error;
@@ -277,23 +284,23 @@ export async function createFile(root, relative, content, { privateRoot = false,
       return { kind: 'created', hash: hash(content) };
     } finally { await created.close(); }
   }
-  // Linux has no delete-by-handle: write a .p9-new- temp, then link() it to the name, which fails with EEXIST rather
+  // Linux and macOS have no delete-by-handle: write a .p9-new- temp, then link() it to the name, which fails with EEXIST rather
   // than replacing. A failed write deletes only the temp, never a name someone else may have filled meanwhile.
   const handles = [];
   let temporary;
   try {
-    const parent = await descend(handles, canonicalRoot, parts.slice(0, -1));
-    temporary = held(parent, `.p9-new-${randomUUID()}`);
-    const file = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
+    const parent = await walk(canonicalRoot, parts.slice(0, -1), handles);
+    temporary = at(parent, `.p9-new-${randomUUID()}`);
+    const file = await io.open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
     try { await file.writeFile(content); await file.sync(); }
     finally { await file.close(); }
-    await link(temporary, held(parent, parts.at(-1)));
-    await unlink(temporary);
+    await io.link(temporary, at(parent, parts.at(-1)));
+    await io.unlink(temporary);
     temporary = undefined;
     await parent.sync();
     return { kind: 'created', hash: hash(content) };
   } finally {
-    if (temporary) await unlink(temporary).catch(() => {});
+    if (temporary) await io.unlink(temporary).catch(() => {});
     await closeAll(handles);
   }
 }
@@ -305,8 +312,8 @@ export async function createDirectory(root, relative, { privateRoot = false, ope
   if (win) return win.createDirectory(canonicalRoot, parts);
   const handles = [];
   try {
-    const parent = await descend(handles, canonicalRoot, parts.slice(0, -1));
-    await mkdir(held(parent, parts.at(-1)), 0o755);
+    const parent = await walk(canonicalRoot, parts.slice(0, -1), handles);
+    await io.mkdir(at(parent, parts.at(-1)), 0o755);
     await parent.sync();
   } finally { await closeAll(handles); }
 }
@@ -320,21 +327,22 @@ export async function renameFile(root, relative, name) {
   if (win) return win.renameNamed(root, parts, name);
   const safe = await resolveSafe(root, relative);
   try {
-    const target = held(safe.parent, name);
+    const target = at(safe.parent, name);
     // ponytail: a same-user process can swap the old name between these checks and the link or unlink, as it can race
     // guardedSave's final check; no rename-by-handle syscall exists. Each step checks the inode it opened.
-    if ((await lstat(safe.anchored)).ino !== safe.stat.ino) throw new Error('path-changed');
-    await link(safe.anchored, target);
-    if ((await lstat(target)).ino !== safe.stat.ino) throw new Error('path-changed');
-    await unlink(safe.anchored);
+    if ((await io.lstat(safe.anchored)).ino !== safe.stat.ino) throw new Error('path-changed');
+    await io.link(safe.anchored, target);
+    if ((await io.lstat(target)).ino !== safe.stat.ino) throw new Error('path-changed');
+    await io.unlink(safe.anchored);
     await safe.parent.sync();
   } finally { await safe.close(); }
 }
 
-// Linux's renameat2 with RENAME_NOREPLACE (review #659 1): one atomic move between two open folders that fails with EEXIST
+// Linux's renameat2 with RENAME_NOREPLACE (a Mac's renameatx_np with RENAME_EXCL): one atomic move between two open folders that fails with EEXIST
 // rather than replace a name. Loaded on first use through node:ffi, as win32.mjs loads its calls (glibc's libc.so.6).
 let libc;
 async function renameNoReplace(fromFolder, from, toFolder, to) {
+  if (mac) return mac.renameNoReplace(fromFolder, from, toFolder, to);
   libc ??= await quietFfi(async () => process.getBuiltinModule('node:ffi').dlopen('libc.so.6', {
     renameat2: { return: 'int32', arguments: ['int32', 'buffer', 'int32', 'buffer', 'uint32'] },
     __errno_location: { return: 'pointer', arguments: [] },
@@ -380,12 +388,12 @@ export async function moveFile(root, relative, to, { privateRoot = false, opened
   // A move reads no bytes, so any size moves (Windows' renameNamed has no limit either); the link and nlink checks stay.
   const safe = await resolveSafe(root, relative, Infinity, lock, privateRoot, folder), handles = [];
   try {
-    const parent = await descend(handles, recovery ? into : canonicalRoot, toParts.slice(0, -1));
+    const parent = await walk(recovery ? into : canonicalRoot, toParts.slice(0, -1), handles);
     // Both opened folders are still where the walk says, inside the root (a folder moved away after it was opened is refused).
-    const inPlace = async () => await realpath(held(safe.parent)) === path.join(canonicalRoot, ...parts.slice(0, -1))
-      && await realpath(held(parent)) === into;
+    const inPlace = async () => await where(safe.parent) === path.join(canonicalRoot, ...parts.slice(0, -1))
+      && await where(parent) === into;
     if (!await inPlace()) throw new Error('path-changed');
-    if ((await lstat(safe.anchored)).ino !== safe.stat.ino) throw new Error('path-changed');
+    if ((await io.lstat(safe.anchored)).ino !== safe.stat.ino) throw new Error('path-changed');
     await moveRace.beforeMove?.();
     const name = parts.at(-1), dest = toParts.at(-1);
     await renameNoReplace(safe.parent, name, parent, dest);
@@ -393,7 +401,7 @@ export async function moveFile(root, relative, to, { privateRoot = false, opened
     // old name, or a folder moved meanwhile (the file landing outside the root), sends it back and refuses the move. Any
     // error from here on (a folder deleted, a name taken) still tries the undo and always ends in path-changed.
     let moved = false, back;
-    try { moved = (await lstat(held(parent, dest))).ino === safe.stat.ino && await inPlace(); } catch {}
+    try { moved = (await io.lstat(at(parent, dest))).ino === safe.stat.ino && await inPlace(); } catch {}
     if (!moved) {
       try {
         await moveRace.beforeUndo?.();
@@ -470,8 +478,8 @@ async function save(root, relative, expectedHash, content, recovery, privateRoot
     let file;
     if (win) ({ name: temporary, file } = win.createExclusive(safe.parent, '.p9-save-', safe.file));
     else {
-      temporary = held(safe.parent, `.p9-save-${randomUUID()}`);
-      file = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+      temporary = at(safe.parent, `.p9-save-${randomUUID()}`);
+      file = await io.open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     }
     try {
       await file.writeFile(content);
@@ -494,7 +502,7 @@ async function save(root, relative, expectedHash, content, recovery, privateRoot
       if (win && !win.matchSecurity(file, latest.file)) return await conflict('path-conflict');
       // shortcut: independent same-user writers can race this final check; no hash-CAS syscall exists.
       replacing = true;
-      await (win ? win.renameAt(safe.parent, temporary, safe.anchored) : rename(temporary, safe.anchored));
+      await (win ? win.renameAt(safe.parent, temporary, safe.anchored) : io.rename(temporary, safe.anchored));
       replaced = true;
       await safe.parent.sync();
       durable = true;
@@ -512,7 +520,7 @@ async function save(root, relative, expectedHash, content, recovery, privateRoot
     }
     throw error;
   } finally {
-    if (temporary && !replaced) await (win ? win.unlinkAt(safe.parent, temporary) : unlink(temporary)).catch(() => {});
+    if (temporary && !replaced) await (win ? win.unlinkAt(safe.parent, temporary) : io.unlink(temporary)).catch(() => {});
     await draft?.close();
     await safe?.close();
   }
@@ -526,16 +534,15 @@ async function anchored(root, relative, create, privateRoot = false, lock = lock
   const parts = partsFor(relative, root, lock, privateRoot), canonicalRoot = path.resolve(root), handles = [];
   if (win) return win.anchored(canonicalRoot, parts, create);
   try {
-    const parent = await descend(handles, canonicalRoot, parts.slice(0, -1), create);
-    const name = held(parent, parts.at(-1));
-    const file = await open(name, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error) => {
+    const parent = await walk(canonicalRoot, parts.slice(0, -1), handles, create), name = at(parent, parts.at(-1));
+    const file = await io.open(name, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error) => {
       if (error.code === 'ENOENT') return null;
       throw error;
     });
     if (file) handles.push(file);
     const stat = file && await file.stat();
     if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('unsafe-file');
-    if (stat && await realpath(name) !== path.join(canonicalRoot, ...parts)) throw new Error('path-changed');
+    if (stat && await (mac ? where(file) : realpath(name)) !== path.join(canonicalRoot, ...parts)) throw new Error('path-changed');
     return { parent, file, stat, name, close: () => closeAll(handles) };
   } catch (error) {
     await closeAll(handles);
@@ -584,7 +591,7 @@ async function keepCopy(recovery, tag, relative, file) {
 // The name still holds the inode the walk opened (or still nothing).
 const unchanged = async (safe) => {
   if (win) return win.unchanged(safe);
-  const now = await lstat(safe.name).catch(() => null);
+  const now = await io.lstat(safe.name).catch(() => null);
   return safe.stat ? now?.ino === safe.stat.ino && now.dev === safe.stat.dev : !now;
 };
 
@@ -604,9 +611,15 @@ export async function replaceFile(root, relative, staged, expect, recovery, tag)
       await copy.sync();
       if (safe.file && !win.matchSecurity(copy, safe.file)) return { kind: 'changed', ...(kept && { recovery: kept }) };
     } else {
-      temporary = held(safe.parent, `.p9-xfer-${randomUUID()}`);
-      await copyFile(staged, temporary, constants.COPYFILE_EXCL);
-      const file = await open(temporary, constants.O_RDONLY | constants.O_NOFOLLOW);
+      temporary = at(safe.parent, `.p9-xfer-${randomUUID()}`);
+      if (mac) {
+        const from = await open(staged, 'r');
+        try {
+          const copy = await io.open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+          try { await copyThrough(from, copy); } finally { await copy.close(); }
+        } finally { await from.close(); }
+      } else await copyFile(staged, temporary, constants.COPYFILE_EXCL);
+      const file = await io.open(temporary, constants.O_RDONLY | constants.O_NOFOLLOW);
       try { await file.chmod(safe.stat ? safe.stat.mode & 0o777 : 0o644); await file.sync(); }
       finally { await file.close(); }
     }
@@ -618,16 +631,16 @@ export async function replaceFile(root, relative, staged, expect, recovery, tag)
     if (win) {
       try { await win.renameAt(safe.parent, temporary, safe.name, Boolean(safe.file)); }
       catch (error) { if (!safe.file && error.code === 'EEXIST') return { kind: 'changed' }; throw error; }
-    } else if (safe.file) await rename(temporary, safe.name);
+    } else if (safe.file) await io.rename(temporary, safe.name);
     else {
-      try { await link(temporary, safe.name); } catch (error) { if (error.code === 'EEXIST') return { kind: 'changed' }; throw error; }
-      await unlink(temporary);
+      try { await io.link(temporary, safe.name); } catch (error) { if (error.code === 'EEXIST') return { kind: 'changed' }; throw error; }
+      await io.unlink(temporary);
     }
     temporary = undefined;
     await safe.parent.sync();
     return { kind: 'written', ...(kept && { recovery: kept }) };
   } finally {
-    if (temporary) await (win ? win.unlinkAt(safe.parent, temporary) : unlink(temporary)).catch(() => {});
+    if (temporary) await (win ? win.unlinkAt(safe.parent, temporary) : io.unlink(temporary)).catch(() => {});
     await safe.close();
   }
 }
@@ -650,7 +663,7 @@ export async function removeFile(root, relative, expect, recovery, tag, { privat
     if (moved) return { kind: 'removed', ...moved };
     const kept = keep ? await keepCopy(recovery, tag, relative, safe.file) : undefined;
     if (!await unchanged(safe)) return { kind: 'changed', ...(kept && { recovery: kept }) };
-    if (win) win.deleteHeld(safe.file); else await unlink(safe.name);
+    if (win) win.deleteHeld(safe.file); else await io.unlink(safe.name);
     await safe.parent.sync();
     return { kind: 'removed', ...(kept && { recovery: kept }) };
   } finally { await safe.close(); }
