@@ -48,6 +48,13 @@ const bar = page => page.evaluate(() => {
 // A Tailwind colour with its opacity, as this page resolves it.
 const mix = (page, token, share) => page.evaluate(([n, s]) => { const i = document.body.appendChild(document.createElement('i')); i.style.color = `color-mix(in oklab, var(${n}) ${s}%, transparent)`; const c = getComputedStyle(i).color; i.remove(); return c; }, [token, share]);
 const today = async page => ({ card: await mix(page, '--card', 45), time: await mix(page, '--muted-foreground', 80), archived: 'rgb(154, 162, 178)', position: 'static', isolation: 'auto' });
+// The bar as it was, once the cards' own colour fade has ended.
+const plain = async (page, why) => {
+  const want = await today(page);
+  let now;
+  for (let i = 0; i < 100 && JSON.stringify(now = await bar(page)) !== JSON.stringify(want); i += 1) await page.waitForTimeout(100);
+  assert.deepEqual(now, want, why);
+};
 
 test('/next space art: on at first; the switch turns it off at once and back on, and off stays off after a reload with neither picture asked for', { timeout: 60000 }, async (t) => {
   const { page, errors, asked, go, art } = await open(t);
@@ -70,8 +77,7 @@ test('/next space art: on at first; the switch turns it off at once and back on,
   await shot(page, 'art-settings');
   await box.click();
   await art.waitFor({ state: 'detached' });
-  await page.waitForTimeout(400); // the cards' own colour fade
-  assert.deepEqual(await bar(page), await today(page), 'off is the bar as it was');
+  await plain(page, 'off is the bar as it was');
   await box.click();
   await art.waitFor({ state: 'attached' });
   await box.click();
@@ -82,7 +88,7 @@ test('/next space art: on at first; the switch turns it off at once and back on,
   await page.waitForTimeout(500);
   assert.equal(await art.count(), 0, 'off is remembered');
   assert.deepEqual(asked, [], 'off asks for no picture');
-  assert.deepEqual(await bar(page), await today(page));
+  await plain(page, 'off after a reload');
   assert.deepEqual(errors, []);
 });
 
@@ -125,8 +131,7 @@ test('/next space art: the glow moves, reduced motion keeps the still picture al
   assert.deepEqual(await glow(calm.page), { running: 0, opacity: 0 });
   const none = await open(t, { missing: true });
   await none.art.waitFor({ state: 'detached' });
-  await none.page.waitForTimeout(400);
-  assert.deepEqual(await bar(none.page), await today(none.page));
+  await plain(none.page, 'a missing file');
   assert.deepEqual([...moving.errors, ...calm.errors, ...none.errors], []);
 });
 
