@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 import GitActions, { gitCall, type GitAnswer, type GitStatus, type TreeChat, type Worktree } from "./git-actions"
-import { CHECKS, type Pull } from "./github-reference-dialog"
+import { CHECKS, onGithub, type Pull } from "./github-reference-dialog"
 
 const ROW_ACTIONS = ["commit", "push", "pull"]
 const tail = (folder: string) => folder.split(/[\\/]/).filter(Boolean).pop() ?? folder
@@ -18,7 +18,12 @@ export default function WorktreeList({ chatId, list, chats, openChat, github, re
 }) {
   // The linked repository's open PRs, matched to a row by its branch.
   const [pulls, setPulls] = React.useState<Pull[]>([])
-  React.useEffect(() => { if (github) void gitCall("githubPulls", { id: chatId }).then((r) => r?.status === 200 && setPulls(r.body.pulls)) }, [chatId, github])
+  React.useEffect(() => {
+    if (!github) return
+    const read = () => { void gitCall("githubPulls", { id: chatId }).then((r) => r?.status === 200 && setPulls(r.body.pulls)) }
+    read()
+    return onGithub(read)
+  }, [chatId, github])
   const agents = new Set(list.worktrees.flatMap((w) => w.chats).filter((id) => chats.some((c) => c.id === id))).size
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>

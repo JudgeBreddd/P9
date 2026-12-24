@@ -361,13 +361,19 @@ test('a phone\'s Settings has every page but Dev Focus, with what a phone can us
   assert.equal((await server.desk('/asks')).body.warm, undefined, 'and on again');
   if (!was) { await asks.click(); await reaches(false); }
   // Suggest my next message, the same way.
-  const guess = win.getByRole('checkbox', { name: 'Suggest my next message' });
+  const guess = win.getByRole('checkbox', { name: 'Suggest my next message', exact: true });
   assert.equal(await guess.isChecked(), true, 'on by default');
   await guess.scrollIntoViewIfNeeded();
   await guess.click();
   for (let i = 0; i < 50 && (await server.desk('/next-message')).body.on; i++) await new Promise((r) => setTimeout(r, 200));
   assert.equal((await server.desk('/next-message')).body.on, false, 'the phone turned it off');
   await win.getByText('Suggest my next message', { exact: true }).scrollIntoViewIfNeeded();
+  // Codex's own switch: off until turned on, and neither changes the other.
+  const codex = win.getByRole('checkbox', { name: 'Suggest my next message in Codex chats' });
+  assert.equal(await codex.isChecked(), false, 'off by default');
+  await codex.click();
+  for (let i = 0; i < 50 && !(await server.desk('/next-message')).body.codex; i++) await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual((await server.desk('/next-message')).body, { on: false, codex: true }, 'the phone turned it on');
   await shot(page, 'phone-next-settings-guess');
   assert.deepEqual(refused, [], 'Settings asked nothing the daemon refuses a phone');
   assert.deepEqual(errors, []);
@@ -1182,12 +1188,10 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
   assert.deepEqual(errors, []);
 });
 
-test('a phone\'s /next folds the pinned cards, asks for a sprint from the project page, and starts an empty chat in a picked folder', { timeout: 120000 }, async (t) => {
-  let workspace;
-  const server = await remoteDaemon(t, { setup: async (paths) => { workspace = paths.workspace; await mkdir(path.join(paths.workspace, 'site', 'web'), { recursive: true }); return setup(paths); } });
+test('a phone\'s /next folds the pinned cards, shows a project\'s sprints with their controls, and starts an empty chat in a picked folder', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup: async (paths) => { await mkdir(path.join(paths.workspace, 'site', 'web'), { recursive: true }); return setup(paths); } });
   const project = (await server.desk('/projects', 'POST', { name: 'Shop', work: { kind: 'new', parent: '', name: 'shop' } })).body.project.id;
   assert.equal((await server.desk('/projects/' + project + '/sprints', 'POST', { title: 'Ship' })).status, 201);
-  const lead = (await server.desk('/projects/' + project)).body.project.sprints[0].lead;
   // A chat of the project whose agent pins a card (the fake agent answers "mcp" with its MCP entry).
   const chat = (await server.desk('/chat', 'POST', { provider: 'claude', project })).body.conversation;
   assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'mcp' })).status, 202);
@@ -1219,27 +1223,12 @@ test('a phone\'s /next folds the pinned cards, asks for a sprint from the projec
   await fold.click();
   await card.getByText('pack the boxes').waitFor();
   await shot(page, 'phone-next-pinned-open');
-  // Project: its page lists the sprint with the old sheet's ask; the ask is added under the project chat's own draft.
-  const box = page.locator('[data-slot="chat-dock"] textarea').first();
-  await box.fill('first this');
+  // Project: its page lists the sprint and has what the desktop's has: New sprint, its scripts and the sprint settings.
   await page.getByRole('button', { name: 'Shop', exact: true }).click();
-  const ask = page.getByRole('button', { name: 'Ask to start', exact: true });
-  await ask.waitFor({ timeout: 10000 });
-  await shot(page, 'phone-next-project-sprint');
-  assert.equal(await page.getByRole('button', { name: 'New sprint' }).count(), 0, 'sprints are made on the desktop');
-  assert.equal(await page.locator('[data-slot="project-sprint-settings"]').count(), 0, 'Clone from and Setup command are set on the desktop');
-  await ask.click();
-  await page.waitForFunction((want) => document.querySelector('[data-slot="chat-dock"] textarea')?.value === want, `first this\nStart the sprint "Ship" (sprint ${lead}) with start_sprint.`, { timeout: 10000 });
-  assert.equal(await page.locator('[data-slot="pinned-fold"]').count(), 1, 'back in the chat that pinned the card');
-  await box.fill('');
-  // With no chat to type into and the new one refused, the page closes so the reason above the box shows.
-  assert.equal((await server.desk('/chat/' + chat + '/archive', 'POST', { archived: true })).status, 200);
-  await rename(path.join(workspace, 'shop'), path.join(workspace, 'shop-away'));
-  await page.getByRole('button', { name: 'Shop', exact: true }).click();
-  await ask.click();
-  await ask.waitFor({ state: 'detached', timeout: 10000 });
-  await page.getByText('This project\'s folder is not there now', { exact: false }).waitFor({ timeout: 10000 });
-  await rename(path.join(workspace, 'shop-away'), path.join(workspace, 'shop'));
+  await page.locator('[data-slot="project-sprint"]', { hasText: 'Ship' }).waitFor({ timeout: 10000 });
+  for (const name of ['New sprint', 'Sprint scripts']) assert.equal(await page.getByRole('button', { name, exact: true }).count(), 1, name);
+  assert.equal(await page.locator('[data-slot="project-sprint-settings"]').count(), 1);
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
   // Start chat in: an empty chat's folder button opens the server folder walk; a pick starts the chat there.
   await page.getByRole('button', { name: 'Open threads sidebar' }).click();
   await page.getByRole('button', { name: 'New chat', exact: true }).click();

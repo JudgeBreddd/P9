@@ -303,7 +303,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const stops = new Map(), ours = new Map(), later = new Map(), STOP_WAIT = 20000, halts = new Set();
   const behind = (id, force) => { const l = later.get(id); if (!l || !force && (ours.get(id)?.size || [...parked.values()].some(p => p.chat === id))) return; later.delete(id); clearTimeout(l.t); if (!stopped) for (const b of l.backs) b(); };
   const flush = (id, all) => { for (const [h, p] of parked) if (p.chat === id) { if (!all && !p.files) break; parked.delete(h); if (!stopped) back(id, p.text, p.files ?? [], p.keep); } behind(id); };
-  let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null, projectsAgain = false, projectsSeen, notesSeen, noteStamp = 0, heard = {};
+  let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null, projectsAgain = false, projectsSeen, githubSeen = -1, notesSeen, noteStamp = 0, heard = {};
   // Split view's right pane (view): its calls and its state run as if its chat were the open one, and the open chat stays.
   // lent: the open chat while a pane's call runs, so what it emits still draws the open chat in the main pane.
   let lent = null;
@@ -331,8 +331,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let front = null;
   const readFront = () => call('front', {}).then(r => { if (!stopped && r?.status === 200 && r.body) { front = r.body; emit(); } }, () => {});
   // Suggest my next message (GET /next-message), read as the front chat's is; off until read, or on a P9 without it.
-  let guesses = false;
-  const readGuesses = () => call('nextMessage', {}).then(r => { if (!stopped && r?.status === 200) { guesses = r.body?.on === true; emit(); } }, () => {});
+  // { on, codex }: an agent with a switch of its own goes by it, any other by on.
+  let guesses = {};
+  const readGuesses = () => call('nextMessage', {}).then(r => { if (!stopped && r?.status === 200) { guesses = r.body ?? {}; emit(); } }, () => {});
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
   const sure = p => p.then(r => r?.status ? r : { status: 503, body: { error: 'daemon-unavailable' } });
   // A retry's wait ends early when a remote first answers (p9:remote-up), so the chats load as the connecting layer closes.
@@ -464,7 +465,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The user's own prompts, oldest first, for Up and Down in the box: not another chat's, a note, an answer or one joined from several senders.
     prompts: s.id === active ? ownPrompts(s.events) : [],
     // The agent's guess at the next message, for the empty box; not one the user dismissed (dropGuess), nor behind a send on its way, nor where nothing can be sent.
-    guess: s.id === active && guesses && s.guess && s.guess.cur !== s.noGuess && !sending.get(s.id) && !s.profile?.gone ? s.guess.text : null,
+    guess: s.id === active && (guesses[s.agent] ?? guesses.on) === true && s.guess && s.guess.cur !== s.noGuess && !sending.get(s.id) && !s.profile?.gone ? s.guess.text : null,
     loadError: s.id === active ? s.loadError ?? null : null, more: s.id === active && !!s.loaded && s.more !== undefined,
     earlierError: s.id === active ? s.earlierError ?? null : null, pages: s.pages ?? 0, // pages: Show earlier pages put in front
     sending: !!sending.get(s.id), sendShare: shares.get(s.id) ?? null, sendError: refused.get(s.id) ?? null, handedOff: handed.has(s.id) && !taking.has(s.id), takingBack: taking.has(s.id),
@@ -1039,7 +1040,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // The daemon holds it up to 8 s: one with no answer after 20 (a link a phone's sleep cut) is dropped and asked again, and
       // the page shown again or back online asks again at once. One that answers after a catch-up (era) is from the old cursor.
       const was0 = era;
-      let late; const r = await Promise.race([call('events', { after: cursor, wait: 8000 }), new Promise(res => { wake = res; late = setTimeout(res, 20000, {}); })]);
+      let late; const r = await Promise.race([call('events', { after: cursor, wait: 8000, ...(!globalThis.document?.hidden && { github: githubSeen }) }), new Promise(res => { wake = res; late = setTimeout(res, 20000, {}); })]);
       wake = null; clearTimeout(late);
       if (stopped) return;
       if (r === WOKE || was0 !== era || catching) { await catching; continue; }
@@ -1065,6 +1066,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // first reply reads once too: a change between the first read and it has no other sign.
       if (r.body.projects !== projectsSeen) loadProjects();
       projectsSeen = r.body.projects;
+      // Something P9 keeps of GitHub changed (server github-cache.mjs): the card asks for its PR again, and an open list or the
+      // GitHub page reads again on the event. The poll says this page is on screen by asking (github), which is what keeps
+      // P9 reading GitHub; a hidden page asks nothing and hears of it when it is shown.
+      if (r.body.github !== undefined && r.body.github !== githubSeen && !globalThis.document?.hidden) {
+        githubSeen = r.body.github;
+        if (githubSeen) { card.githubMoved(); globalThis.dispatchEvent?.(new Event('p9-github-seen')); }
+      }
       // Some note was saved, here or on another device (or the daemon restarted): an open note box reads again.
       if (r.body.quickNotes !== notesSeen || again) { notesSeen = r.body.quickNotes; noteStamp++; emit(); }
       // P9's health readings (server memory-guard.mjs health(): memory, total memory, a slow P9): each notice is said once,
@@ -1289,7 +1297,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     listChats: rows,
     listProjects: () => projects.map(p => ({ ...p })),
     readProject: id => call('project', { id }),
-    // Desktop only (the daemon serves these to the desktop alone): a new sprint to prepare, and every sprint's settings.
+    // A new sprint to prepare, and every sprint's settings.
     newSprint: (id, title) => call('newSprint', { id, title }),
     sprintSettings: (id, source, setup) => call('sprintSettings', { id, source, setup }),
     linkPreview: (_id, url) => chat('linkPreview', { url }).then(r => r.status === 200 ? r.body : null, () => null),

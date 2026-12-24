@@ -1,8 +1,9 @@
 # Tests that need a real systemd user manager
 
-CI and the dev space have no systemd user manager, so these tests skip there or are not run at all. They cover P9's
-process-kill safety: what stops an agent and everything it started, and the one case (a server update) that keeps it.
-**Run them by hand before merging any change that touches:**
+CI's Linux job has a systemd user manager and runs the 5 `chat.test.mjs` tests below, but not `survive-update.mjs`.
+The maintainers' dev space runs both, in a container with a user manager, when you name the files (`all` leaves
+`survive-update.mjs` out). They cover P9's process-kill safety: what stops an agent and everything it started, and the
+one case (a server update) that keeps it. **Run them before merging any change that touches:**
 
 - `scripts/chat-holder.mjs`, `apps/server/holders.mjs`
 - `apps/server/chat.mjs`: `reattach`, `detach`, `connect`'s held branch, `shutdown`, `stopAll`, the startup sweep
@@ -12,9 +13,10 @@ process-kill safety: what stops an agent and everything it started, and the one 
 
 ## Where
 
-A Linux machine where `ls $XDG_RUNTIME_DIR/systemd/private` exists and `systemctl --user show-environment` works:
-a normal desktop or server login. The tests start throwaway P9 daemons in throwaway homes. Their scopes carry their
-own instance name, so a P9 already running on the machine keeps its chats. Running them from inside a P9 chat is fine.
+The dev space (maintainers), or a Linux machine where `ls $XDG_RUNTIME_DIR/systemd/private` exists and
+`systemctl --user show-environment` works: a normal desktop or server login. The tests start throwaway P9 daemons in
+throwaway homes. Their scopes carry their own instance name, so a P9 already running on the machine keeps its chats.
+Running them from inside a P9 chat is fine.
 
 ## How (about 2 minutes)
 

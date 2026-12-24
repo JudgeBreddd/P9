@@ -35,7 +35,9 @@ import { createLifecycle } from './lifecycle.mjs';
 import { createTerminals } from './terminals.mjs';
 import { createMacros, attachLine } from './macros.mjs';
 import { createProcessRunner } from './macro-process.mjs';
-import { createGit, githubCheckout } from './git-actions.mjs';
+import { createGit, ghApi, ghWhy, githubCheckout } from './git-actions.mjs';
+import { createGithubCache } from './github-cache.mjs';
+import { createPrComments } from './pr-comments.mjs';
 import { createPrReview } from './pr-review.mjs';
 import { previewSock } from './preview-sock.mjs';
 import { createAuth, SESSION_MS } from './auth.mjs';
@@ -264,7 +266,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const macros = createMacros({ db: ledger.db, home: (ownership || state) && path.join(ownership || state, 'projects'), record: chat.projects.record,
     link: chat.macroLink, lifecycle, tmux: terminals.tmux, proc: process.platform !== 'linux' ? createProcessRunner() : null, ensureServer: terminals.ensureServer, serverState: terminals.serverState });
   chat.macroHooks(macros.hooks); // U11 hooks: settle
-  const git = createGit({ link: chat.macroLink, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
+  // The one GitHub reader: a change in what it keeps wakes the live poll, and a changed link drops or reads a repository.
+  const github = createGithubCache({ db: ledger.db, gh: ghApi, why: ghWhy, changed: chat.wakeAll });
+  chat.projectsChanged(github.relinked);
+  const git = createGit({ link: chat.macroLink, cache: github, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
+  const prComments = createPrComments({ linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request comments
   const prReview = createPrReview({ db: ledger.db, chat, link: chat.macroLink, linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request review
   const machine = createMachine({ db: ledger.db, version: VERSION });
   let links = null;
@@ -750,17 +756,21 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Or whether it may wake stopped chats: { wake }.
   api.post('/front/setting', async (c) => { const b = await json(c).catch(() => null);
     return reply(c, { status: 200, ...(b && Object.hasOwn(b, 'prompt') ? chat.setPrompt(b.prompt, b.text) : b && Object.hasOwn(b, 'wake') ? chat.setFrontWakes(b.wake) : chat.setFrontOn(b?.on)) }); });
-  // Suggest my next message (chat.mjs nextMessage): { on }.
+  // Suggest my next message (chat.mjs nextMessage): { on }, or { codex } for Codex chats.
   api.get('/next-message', (c) => c.json(chat.nextMessage()));
-  api.post('/next-message', async (c) => reply(c, { status: 200, ...chat.setNextMessage((await json(c).catch(() => null))?.on) }));
+  api.post('/next-message', async (c) => { const b = await json(c).catch(() => null);
+    return reply(c, { status: 200, ...(b?.codex !== undefined ? chat.setCodexGuess(b.codex) : chat.setNextMessage(b?.on)) }); });
   api.post('/chat', async (c) => reply(c, await chat.create(await json(c), c.req.header('x-p9-op'))));
   api.get('/chat/events', async (c) => { const only = c.req.query('only'), until = c.req.query('until'), tail = c.req.query('tail');
-    const read = await chat.events(Number(c.req.query('after') ?? 0), Number(c.req.query('wait') ?? 0), only === undefined ? undefined : only.split(',').filter(Boolean), until === undefined ? undefined : Number(until), tail === undefined ? undefined : Number(tail), c.req.query('shots') === '1');
+    // github (sent only while the page is on screen): the count of GitHub changes it last heard. The reply carries the count
+    // now, at once when it is another; the page then reads again what it shows of them.
+    const heard = c.req.query('github'); if (heard !== undefined) github.seen();
+    const read = await chat.events(Number(c.req.query('after') ?? 0), heard !== undefined && Number(heard) !== github.changes() ? 0 : Number(c.req.query('wait') ?? 0), only === undefined ? undefined : only.split(',').filter(Boolean), until === undefined ? undefined : Number(until), tail === undefined ? undefined : Number(tail), c.req.query('shots') === '1');
     // Near its memory cap, every screen's feed carries what P9 says about it (memory-guard.mjs). boot: this daemon's start,
     // so a screen whose feed now names another knows P9 restarted. health: every reading that went wrong or came back,
     // by name, for /next to say each once (memory-guard.mjs health()).
     const health = memory.health();
-    return reply(c, read.status === 200 ? { ...read, boot: boot.started, ...(memory.state() && { memory: memory.state() }), ...(health && { health }) } : read); });
+    return reply(c, read.status === 200 ? { ...read, boot: boot.started, github: github.changes(), ...(memory.state() && { memory: memory.state() }), ...(health && { health }) } : read); });
   // The slice's memory now and its last 24 h, a reading a minute (memory-guard.mjs), for p9 doctor and a report.
   api.get('/memory', (c) => c.json({ state: memory.state(), history: memory.history() }));
   // P8: a signed-out Codex has no plan figure (its old sessions would show one months old) and is named signed out. Claude
@@ -958,9 +968,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/github/:number/review', async (c) => reply(c, await prReview.read(c.req.param('id'), c.req.param('number'))));
   api.post('/chat/:id/github/:number/review', async (c) => reply(c,
     await prReview.act(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
-  api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'), c.req.query('wide') === '1')));
+  // Its review threads and comments, and the user's Reply, Resolve, Comment and 👍 (SECURITY.md § Pull request comments).
+  api.get('/chat/:id/github/:number/comments', async (c) => reply(c, await prComments.read(c.req.param('id'), c.req.param('number'))));
+  api.post('/chat/:id/github/:number/comments', async (c) => reply(c,
+    await prComments.act(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
+  api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'), c.req.query('wide') === '1', c.req.query('fresh') === '1')));
   api.get('/chat/:id/github/:number', async (c) => reply(c,
-    await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1')));
+    await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1', c.req.query('kept') === '1')));
   api.get('/chat/:id/github/:number/artifacts', async (c) => reply(c, await git.artifacts(c.req.param('id'), c.req.param('number'))));
   api.get('/chat/:id/github/:number/artifacts/:artifact/:picture', async (c) => reply(c,
     await git.artifactPicture(c.req.param('id'), c.req.param('number'), c.req.param('artifact'), c.req.param('picture'))));
@@ -1278,16 +1292,19 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // claimHash is for the check link-over-ssh.mjs makes through the desktop socket; no other caller gets it.
   api.get('/machines/links', (c) => {
     const all = links.list(), device = c.get('device');
-    return c.json(device ? { ...all, requests: all.requests.map(({ claimHash, ...request }) => request), self: device } : all);
+    if (!device) return c.json(all);
+    // A linked machine's window can neither finish nor cancel a request made here, so it hears of none.
+    return c.json({ ...all, requests: all.requests.map(({ claimHash, ...request }) => request), outbound: device.startsWith('link:') ? [] : all.outbound, self: device });
   });
   api.get('/machines/tailnet', async (c) => c.json({ suffix: (await tailnet()).suffix }));
   api.post('/machines/links/request', async (c) => {
-    const { claimHash, ...asked } = await links.startRequest((await json(c))?.origin);
+    const { claimHash, ...asked } = await links.askToLink((await json(c))?.origin, actor(c));
     return reply(c, asked);
   });
   api.post('/machines/links/complete', async (c) => reply(c, await links.finishRequest((await json(c))?.requestId, actor(c))));
   api.post('/machines/links/requests/:id/approve', (c) => reply(c, links.approveRequest(c.req.param('id'), actor(c))));
   api.post('/machines/links/requests/:id/refuse', (c) => reply(c, links.refuseRequest(c.req.param('id'), actor(c))));
+  api.post('/machines/links/requests/:id/cancel', async (c) => reply(c, await links.cancelRequest(c.req.param('id'))));
   api.post('/machines/links/:id/unlink', async (c) => reply(c, await links.removeLink(c.req.param('id'), actor(c))));
   api.post('/machines/links/sync', async (c) => { await links.broadcastSync(); return c.json({ ok: true }); });
   app.route('/', api);
@@ -1322,6 +1339,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   if (history) server.on('close', () => history.close());
   server.closeAccountUsage = () => accountUsage.close();
   server.on('close', () => { void accountUsage.close(); });
+  server.on('close', github.stop);
   // O302: the unused-chats check, each hour and a minute after the daemon starts; saving its setting runs it too (/auto-archive).
   const archiveTimers = [setTimeout(() => { try { autoArchive(); } catch { /* the hourly check tries again */ } }, 60_000),
     setInterval(() => { try { autoArchive(); } catch { /* the next hour tries again */ } }, 3600_000)];
@@ -1361,6 +1379,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   if (remote) openRemote(remote);
   server.linkOverSsh = createLinkOverSsh({ links, machine, address: server.phoneAddress, root: updateRoot, version: VERSION });
   server.on('close', () => server.linkOverSsh.close());
+  server.linksWaiting = () => links.waiting();
   // O316: the MCP listener on 127.0.0.1 (main.mjs binds a free port and hands the URL to chat.mcpUrl). /mcp only, a chat's
   // token only. A request with an Origin is a web page, never an agent: refused, so a browser cannot probe it. Answers
   // are plain JSON (MCP streamable HTTP allows it); P9 never opens a stream to the agent, so GET is 405.
@@ -1495,7 +1514,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       // Handlers call stillAuthorized() before a side effect that follows an await; this is the check they run.
       // Counted until the response has gone out, not just until the handler returns: queued bytes stay cuttable.
       c.env.outgoing.once('close', () => running.set(device, running.get(device) - 1));
-      await authority.run(() => auth.session(token).status === 0, next);
+      await authority.run(() => auth.session(token, false).status === 0, next);
       if (linkedOrigin) setCors(c, headers.origin);
       // A renewed session gets its cookie again with the new end, so the browser keeps it as long as the daemon does.
       if (result.renewed) c.header('Set-Cookie', cookie(token, result.expires - Date.now()), { append: true });

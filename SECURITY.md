@@ -324,7 +324,7 @@ enrollment mutation; a missing or different Origin is 403.
   refused, even when the device has been unlocked since (`test/auth-races.test.mjs`). A request
   already admitted is disconnected, and it re-checks its session after its body arrives and
   right before these side effects: creating a terminal, a chat prompt, running a script,
-  starting or finishing a machine link (after the other machine answers), opening an app or page (including a URL opened later, after the app prints it or after its
+  starting or finishing a machine link (after the other machine answers; finishing is checked against the phone that asked, whichever page finishes it), opening an app or page (including a URL opened later, after the app prints it or after its
   delay), answering a waiting item, each git and GitHub write (below, "Phone"), adding a skill, linking a project's
   GitHub checkout and setting a chat's git folder. Not re-checked: a file write already under way, and a
   Stop All already admitted, which finishes stopping everything (it only stops work). A request
@@ -351,6 +351,17 @@ enrollment mutation; a missing or different Origin is 403.
   same phone can already open, but it stays after the phone is revoked: after losing a phone, look through Settings
   too. A window signed in through a linked machine can change these as well (one trust zone, below). Dev Focus shows no
   page on a phone: it holds that computer's own switches.
+- **Sprints.** A signed-in phone does with a sprint what the desktop does: makes one, edits its files, starts, pauses,
+  resumes and closes it, approves and runs its scripts, turns standing merge on or off, cleans up its worker folders,
+  sets the project's clone address and setup command, and says the yes that writes a folder sprint's change into your
+  folder. Each goes through the session, Origin check, CSRF check and operation ledger, and through the desktop's own
+  checks; a script or a change is still approved by the hash of what the page showed. So anyone holding your unlocked,
+  signed-in phone can approve a script or save a setup command, which P9 then runs as you. That is no more than the
+  terminal the same phone can already open, but it stays after the phone is revoked: after losing a phone, look through
+  each open sprint's scripts, your script library and each project's setup command too. A phone signed out before Start,
+  Run now, Close or the folder's yes has begun its work does nothing; one signed out after finishes it, so no sprint is
+  left half started or half applied. A window signed in through a linked machine can do all of this as well (one trust
+  zone, below).
 - **Desktop only.** `/setup` (it names the workspace and settings file), `/machines/address` (the Private https
   address switch: turned off from a phone it would cut that phone off with no way back) and `/machines/links/ssh` (linking
   over ssh, below) exist only on the Unix socket; on TCP they are 404 (a linked machine's window, which may change no
@@ -404,6 +415,12 @@ enrollment mutation; a missing or different Origin is 403.
   only `Authorization: Bearer` with a link token (after approval) and refuse any request carrying `Origin`. Linking
   makes the machines one trust zone: code running as you on one can get a session on the other. Unlink on either side
   ends the link both ways and closes that peer's desktop sessions at once.
+  The machine that asked keeps the request's secret in memory only, for 10 minutes or until its P9 restarts, and asks the
+  other every 2 seconds whether it was approved, so the link is made with the page that asked closed. **Cancel** there drops
+  the secret. When the phone that asked is signed out, P9 stops asking and no page shows or finishes that request.
+  When this system's DNS does not know a linked machine's name, or one being linked, P9 takes its address from
+  `tailscale status --json`, only for a name on this tailnet, and connects there; the https certificate is still checked
+  against the name, so the address alone proves nothing.
   A linked machine says its own https address at each sync. A new one replaces the old only for a link that already had an
   address, only within the same tailnet, and never with this machine's or another linked machine's address.
 - **Linking over ssh.** **Link** on a machine starts it, and the route is on the owner-only desktop socket: a phone, a
@@ -445,7 +462,9 @@ enrollment mutation; a missing or different Origin is 403.
   starts) and keeps the tailnet's DNS suffix and, for your own computers on it, the name, address, system, and whether
   it is online. Machines of other people and shared ones are left out. That list is for the desktop socket only: a
   signed-in session gets the DNS suffix and nothing else. A bare name typed in the form becomes an https address, shown
-  before linking.
+  before linking. When it names no port, the daemon looks for P9 there on 443, 8443 to 8450, 9443 and 10443: one `GET` of the
+  link route each (3 s cap, no redirects, nothing about this machine in it). Only the first that answers as P9 is sent the
+  link request; when none does, it goes to the address as shown.
 - **One passkey for a tailnet.** On a `*.ts.net` origin (outside `*.c.ts.net`), a new passkey's RP ID is the tailnet
   name (a registrable domain: `ts.net` is a public suffix), so it verifies on every machine of that tailnet; logins also
   accept the old per-host RP ID for devices enrolled before the change. Other origins keep the exact host.
@@ -1333,10 +1352,10 @@ A chat that starts a worker with `open_chat` may ask for the worker to get its o
   your own git sign-in. If the folder has no `origin`, the clone's `origin` stays your folder. A sprint has one
   repository: once its clone exists, a worker asked from a folder whose `origin` (or, with none, whose own path) is not
   the clone's is refused (`other-repository`), never given the clone of the first.
-- **A sprint from an address.** A project can name a repository address as its sprint source (the project page, on the
-  desktop). A lead chat in that project then gets its sprint clone straight from the address, and your folder is not
-  read at all. Only you set it, and only from the desktop window: no agent tool, no file in the repository and no
-  phone request can set or change it. P9 takes three forms only: `https://…`, `ssh://…` and `user@host:path`, with
+- **A sprint from an address.** A project can name a repository address as its sprint source (the project page).
+  A lead chat in that project then gets its sprint clone straight from the address, and your folder is not
+  read at all. Only you set it, on the desktop or a signed-in phone: no agent tool and no file in the repository can
+  set or change it. P9 takes three forms only: `https://…`, `ssh://…` and `user@host:path`, with
   no spaces or control characters, and no address, user name, host or `user@host:` path that starts with `-`; anything else is refused when you save it and
   again before git runs. For that clone git is also told to use no transport but https and ssh
   (`protocol.allow=never` with those two allowed), so an address form that would run a command (`ext::`) or read a
@@ -1370,10 +1389,10 @@ A chat that starts a worker with `open_chat` may ask for the worker to get its o
   changed against the main line, whether anything is unsaved, and whether a commit is in the main line. It reads; it
   never fetches on its own except when it cleans up (below), and a fetch uses your git sign-in like a push.
 - **The setup command.** One command you type, run in each new worker folder before its worker starts (for example
-  installing packages). It is the project's (the project page, on the desktop: the same desktop-only route
+  installing packages). It is the project's (the project page: the same route
   as its sprint source); a lead chat in a project without one, or in no project, gets none, and `/delegation`
-  keeps none (O226; one an older version sent there is never run). Only you set it: no agent tool, no file in the
-  repository and no phone request can set or change it, and an empty field runs nothing. It runs through your shell, in that folder, with the allow-listed
+  keeps none (O226; one an older version sent there is never run). Only you set it, on the desktop or a signed-in phone: no agent tool and no file in the
+  repository can set or change it, and an empty field runs nothing. It runs through your shell, in that folder, with the allow-listed
   environment, for at most 15 minutes, as a process tree P9 owns (Windows: a kill-on-close Job Object, which also ends
   what the shell leaves running when it exits; elsewhere a process group). At that limit the whole tree is stopped and
   P9 waits, briefly, for the stop to be confirmed before it answers or starts anything else in that sprint; a stop it
@@ -1400,9 +1419,9 @@ A chat that starts a worker with `open_chat` may ask for the worker to get its o
   deleted with it, and only if the branch has not moved since that check. A folder switched to another branch or
   detached is kept with its branch. Clean-up waits for any worker folder being made in the same sprint. Anything else is kept and listed with its size and why it was kept.
   P9 never deletes a branch that is not in the main line, and never removes the clone while a worker folder is in it.
-- **Who cleans up, and from where.** Only you, from the desktop window: "Clean up worker folders" on the sprint's
-  section of its project page. It is a desktop-only route; the phone, a signed-in phone session and agents have no way
-  to call it, and P9 never runs it on its own. It refuses while any worker the sprint's lead started is still running
+- **Who cleans up, and from where.** Only you, from the desktop or a signed-in phone: "Clean up worker folders" on the sprint's
+  page. Agents have no way to call it, and P9 never runs it on its own. A phone signed out while it runs removes no
+  further folder; the one begun is finished. It refuses while any worker the sprint's lead started is still running
   (anything but stopped, or moved to another computer), and while the lead is in a turn or has a message waiting, since it may be making a worker
   folder that moment (a new folder has nothing of its own yet, so it would read as merged). It removes only what the
   rule above allows (on a closed sprint, unmerged saved work too, once bundled: § Close sprint), and answers with each folder removed and each folder kept, with why and its size. Written before
@@ -1459,7 +1478,7 @@ clone (above) cannot serve: `git clone` needs a repository of its own. Written b
     of your files change; if the final result cannot be written, the close view reads it as unknown, says to check your
     files, and blocks another apply. The close view's sentences are derived from those three lists. The backup stays in
     the apply record until the sprint closes, so every file P9 touched can be recovered by hand from it.
-  - **The route refuses without the yes.** `POST /sprints/:id/apply` (desktop socket only) accepts exactly `{yes, shown}` with
+  - **The route refuses without the yes.** `POST /sprints/:id/apply` (the desktop or a signed-in phone) accepts exactly `{yes, shown}` with
     `yes: true`; any other body is refused by the route before the worker runs. `shown` is the digest of the change the owner
     was shown, and apply refuses if the change now differs. The copy is kept after a partial or conflicted apply, so
     clean-up cannot remove the only backup. Retry after a partial apply: not built.
@@ -1470,7 +1489,7 @@ clone (above) cannot serve: `git clone` needs a repository of its own. Written b
   starts; that snapshot is not updated during the sprint. The apply, at close, rereads your folder against the baseline,
   so it sees the folder as it is then. P9 reads it as a folder the lead chat may use (the same check as a worker folder). A folder inside the sprint's own state,
   or one that holds the workspace, P9's state or the home folder, is refused before anything is copied.
-- **A sprint's copy is kept until clean-up.** Like a clone, it is removed only by clean-up, from the desktop, with the rule
+- **A sprint's copy is kept until clean-up.** Like a clone, it is removed only by clean-up, with the rule
   for worker folders, and for the copy only when its apply is recorded clean and the copy holds nothing but the applied
   commit: every file, link and folder in it is in that commit's tree with the same bytes, nothing in the tree is missing,
   every ref is that commit or older, and the index matches it. Anything else (an untracked or ignored file, a changed file,
@@ -1549,7 +1568,7 @@ Written before the code (sprint spec D1, D3, D4).
   files) "Written by <writer> · not seen" until you have seen that text. The writer is what P9 recorded at its last
   write through P9's tools: the calling chat's agent, or you. Text P9 did not write reads as "someone outside P9's
   Setup tools". Seen means your own save, the files New sprint makes, Start's approval of the text, or your Seen press:
-  a desktop-only route (`POST /sprints/:id/seen`, no phone route, no agent tool) that names the text's hash, so a file
+  `POST /sprints/:id/seen`, on the desktop or a signed-in phone (no agent tool), that names the text's hash, so a file
   changed after the page drew it is refused and stays marked. The records are in P9's ledger, not in the folder. The
   mark is a label, not a lock: an agent's own file tools can still write these files.
 
@@ -1558,13 +1577,13 @@ Written before the code (sprint spec D1, D3, D4).
 You prepare a sprint before any of its chats exists, then one press starts it. Written before the code (0.1.9 phase
 4.5, daemon-1).
 
-- **A prep.** "New sprint" on the project page (desktop only), or an agent's `new_sprint` from a chat in that project,
+- **A prep.** "New sprint" on the project page, or an agent's `new_sprint` from a chat in that project,
   makes a sprint folder `sprints/<sprint id>/` with an outline of `sprint.md`, `roles.json` and empty role files for
   the lead and the reviewer. P9 keeps which project it belongs to and its title in its own database, never in a file an
   agent can edit. Its files follow § Sprint files: the same names, the same writes, and the project page edits them.
   `roles.json` names each chat the sprint will make: its key, its agent (`claude`, `codex` or a provider profile), its
   model, its effort and optionally its mode.
-- **Who can start it.** You, with the Start press on the desktop (a desktop-only route; the phone has none), or an
+- **Who can start it.** You, with the Start press on the desktop or a signed-in phone, or an
   agent's `start_sprint` from a chat in the same project. For the agent's call P9 asks you first in that chat, in every
   mode, Unrestricted included. Your yes or your press is the approval record: P9 stores the time, who started it (you,
   or that chat with your yes) and a SHA-256 of `sprint.md` and `roles.json` as they were. It also stores the sprint's
@@ -1616,8 +1635,8 @@ You prepare a sprint before any of its chats exists, then one press starts it. W
 One action ends a started sprint: it stops the sprint's chats, keeps its record and turns its scripts off. Written
 before the tests (sprint spec S16; 0.1.9 phase 4.5).
 
-- **Who can close it.** You, with the Close sprint button on the desktop's Sprint View (a desktop-only route,
-  `POST /sprints/:id/close`; a phone session gets 404), after a confirm. Or an agent's `close_sprint` from the sprint's
+- **Who can close it.** You, with the Close sprint button on the Sprint View (`POST /sprints/:id/close`, on the
+  desktop or a signed-in phone), after a confirm. Or an agent's `close_sprint` from the sprint's
   lead, one of its workers, or a chat in the same project. For the agent's call P9 asks you first in that chat, in
   every mode, Unrestricted included, and reads the sprint again after your yes. The agent lock refuses the tool. A
   sprint from another project does not exist to that agent. Only a started sprint is closed, and only once.
@@ -1647,7 +1666,7 @@ before the tests (sprint spec S16; 0.1.9 phase 4.5).
   start again is an ordinary chat: Delegate's rules still apply to it, the sprint's scripts do not run for it.
 - **Your own items (O164).** A plan line whose id ends in `v` after its number (`O159v`) is yours, whatever role it
   names: it is in no worker's queue or ring and in no merged count. It closes only with your Close on that line in the
-  Sprint View (a desktop-only route, `POST /sprints/:id/owner-done`; no agent tool does it). P9 records the click on
+  Sprint View (`POST /sprints/:id/owner-done`; no agent tool does it). P9 records the click on
   the lead's sprint state; the plan's box is not changed, and no merge or review is involved.
 
 ## Sprint scripts
@@ -1704,7 +1723,7 @@ worker folder is made. Written before the code (sprint spec S18 to S20; threat m
 - **What an agent can read.** `sprint_scripts` gives an agent in the sprint's project the points, the approved
   scripts, what `hooks.json` holds now (or why it is refused), whether the two differ, and the last log lines. It
   changes nothing. No agent tool approves a script. `sprint_status` gives the same agent where the sprint stands,
-  the answer the desktop's Sprint View page reads (`GET /sprints/<id>/status`, desktop only, no phone route): what
+  the answer the Sprint View page reads (`GET /sprints/<id>/status`): what
   a script is told, without the parts about one script run, plus the counts the page draws. Nothing in it is more
   than the project page and `list_chats` already show for that sprint, and it changes nothing.
 - **A script can reach its own sprint's chats (O189).** For each run P9 makes a new random token (32 bytes) and puts
@@ -1741,7 +1760,7 @@ worker folder is made. Written before the code (sprint spec S18 to S20; threat m
   the library gains what it had by writing `hooks.json`: a line you see, whole, beside the Start button before it can
   run. Read the command each time; the name is the agent's to choose.
 - **Run now.** One approved script can be run on request, outside its point: the Run now button in the window (your
-  own press, on the desktop only), or the agent's `run_sprint_script`, which asks you first with the whole command in
+  own press, on the desktop or a signed-in phone), or the agent's `run_sprint_script`, which asks you first with the whole command in
   the question, except in Unrestricted mode (agent lock and File protection both off), where it runs without asking,
   as `run_script` does. Either way only the copy approved at Start runs, found by name; a row that is only in
   `hooks.json` or only in the library is refused, with the reason. If the approved copy changed while you were
@@ -1784,8 +1803,8 @@ worker folder is made. Written before the code (sprint spec S18 to S20; threat m
   which keeps its last 100, so a row every 10 minutes fills it in about 17 hours and older lines of other points
   scroll out.
 - **Where the owner's routes are.** `GET` and `POST /sprint-scripts`, `POST /sprints/:id/run-script`,
-  `POST /sprint-scripts/allow` (the switch) and `POST /sprints/:id/approve-scripts` exist on the desktop's connection
-  only: a phone session gets 404, as for Start.
+  `POST /sprint-scripts/allow` (the switch) and `POST /sprints/:id/approve-scripts` answer the desktop and a signed-in
+  phone, as Start does. No agent tool reaches them.
 - **Every point runs (O202).** `before-close` and `after-close` run at Close sprint (§ Close sprint). `pause` and
   `resume` run when Pause or Resume (yours, or the lead's `pause_sprint` and `resume_sprint`) changes the sprint; a
   press on a sprint already paused or already running runs nothing. Their runs go one after the other per sprint, each
@@ -1806,8 +1825,8 @@ worker folder is made. Written before the code (sprint spec S18 to S20; threat m
 Pause stops a sprint from starting new work; Resume lets it go on. Written before the code (0.1.9 phase 4.5, phone;
 migration spec S13).
 
-- **Who can press it.** You, with Pause and Resume on the project page's sprint row (a desktop-only route; the phone
-  has none), or the sprint's lead with `pause_sprint` and `resume_sprint`. A worker, a reviewer or a chat outside the
+- **Who can press it.** You, with Pause and Resume on the project page's sprint row, on the desktop or a signed-in
+  phone, or the sprint's lead with `pause_sprint` and `resume_sprint`. A worker, a reviewer or a chat outside the
   sprint is refused, and so is the lead's call while the agent lock is on (`agent-lock-on`; your press still works).
   Neither asks you first: Pause only holds work back, and Resume sends only what agents and P9 had already sent.
 - **What Pause holds.** While a sprint is paused, every message an agent or P9 sends one of the lead's chats (the
@@ -1846,8 +1865,8 @@ migration spec S13).
 Whether a sprint's lead may merge a PR that passed review, or the merge is yours. Written before the code (0.1.9,
 sprint spec H2 and K1).
 
-- **Who sets it.** Only you: the "Standing merge" switch on the sprint's Sprint Setup (a desktop-only route; the phone
-  has none). No agent tool sets it, and it is kept in P9's ledger, never in a sprint file an agent can edit.
+- **Who sets it.** Only you: the "Standing merge" switch on the sprint's Sprint Setup (on the desktop or a
+  signed-in phone). No agent tool sets it, and it is kept in P9's ledger, never in a sprint file an agent can edit.
   `sprint_status` and `sprint_setup` show it to the lead as `standing_merge`.
 - **Where it starts.** A sprint made from this version on starts with it off. Every sprint that exists the first time
   this version runs keeps merge on, as it had it before: P9 records each of them once at that start, then never adds
@@ -2304,7 +2323,20 @@ answers whichever screen the window loaded (https or http only).
 - **GitHub references.** `GET /chat/:id/github/:number` (desktop and phone) reads issues, pull requests, check results,
   comments and, on demand, the patch from the chat's linked repository. The request supplies a number only. P9
   uses fixed GitHub endpoints and method, checks the link again before answering and returns bounded fields.
-  P9 displays reply and comment text without executing it. The route has no agent tool.
+  P9 displays reply and comment text without executing it. The route has no agent tool. `?kept=1` answers from the
+  GitHub cache (below) without asking GitHub, and never offers a merge.
+- **GitHub cache.** One reader in the daemon (`github-cache.mjs`) asks GitHub for every linked repository's open pull
+  requests and issues (the newest 100 of each), its 20 newest merged and 10 newest closed pull requests, and the
+  repository's allowed merge methods, with fixed GraphQL queries, the names as variables, through the same `gh` login.
+  It reads every 15 seconds while a P9 page is on screen (the page's live poll says so), never with none, and also when a
+  list or a view opens on data older than 5 seconds and after P9 pushes, or opens, readies or merges a pull request. It shares the login's hourly limit:
+  under 1,000 points left it reads once a minute, under 300 it stops until the limit resets, and it waits as long as
+  GitHub tells it to. The answers are kept in `p9.db`, in this user's own files like the chats, so they show at once
+  after a restart: a list row per pull request and issue, and for one somebody opened, its text, comments and diff as last
+  read (each only up to 500,000 characters; the diff is used again only for the same head commit). A pull request or
+  issue that is in none of the lists goes 30 days after it was last opened or changed; an unlinked repository's rows go at once. When the last read failed, is over two
+  minutes old, or waits for the limit, the Git card asks GitHub itself instead. The cache is for
+  showing only: merge, ready, Open PR and Work on PR read GitHub themselves and stay pinned to the head commit.
 - **What the PR view sends to the agent.** Explain this PR and Fix findings (desktop and phone) each send one message to
   the open chat, as if the user had typed it, only on a click. It goes through the normal send route with the chat's own
   mode, so it allows the agent nothing new, and always with `when: queue`: it waits behind a running turn and never
@@ -2319,9 +2351,9 @@ answers whichever screen the window loaded (https or http only).
   rewritten so it cannot pass as P9's own line, `@name` is split so no agent attaches a file or chat, and the fence is
   longer than any run of backticks inside. Quoting lowers the risk and does not remove it: the agent still reads the
   pull request with its own tools, and its mode and approvals are what limit it.
-- **PR list.** `GET /chat/:id/github` (desktop and phone) reads the linked repository's open pull requests (at most 50:
-  number, title, draft, head branch name, author login, head check state) and open issues (at most 50: number and
-  title) with one fixed GraphQL query, the repository passed as variables. The request supplies the chat id only. The
+- **PR list.** `GET /chat/:id/github` (desktop and phone) answers the linked repository's open pull requests (at most 100:
+  number, title, draft, head branch name, author login, head check state) and open issues (at most 100: number and
+  title) from the GitHub cache, with how old that is. The request supplies the chat id only. The
   PR list and the message box's `#` picker read it. The route has no agent tool.
 - **GitHub page.** The same route with `?wide=1` answers up to 100 of each with how many are open in all, and adds: opened and
   updated times, whether the author is a bot, label names and colours, assignee logins, an issue's author and comment
@@ -2329,8 +2361,8 @@ answers whichever screen the window loaded (https or http only).
   branch, the signed-in `gh` login, and the default branch's name, check state, failing check names and how long it has
   failed. Its queries are fixed too. The page reads by project ID, so a linked project with no chat is
   read, and a numbered reference and a pull request's artifacts take one as well; all still reach only that project's
-  linked repository. The page reads
-  each linked repository when it opens, on Refresh and each minute while it shows; it writes nothing to GitHub.
+  linked repository. These wider fields are read
+  when the page opens or shows and they are over 50 seconds old, and on Refresh (`&fresh=1`); it writes nothing to GitHub.
   `needsLabel` on a project (`POST /projects/:id`, at most 50 characters) is only compared with label names here.
 - **Pull request artifacts.** `GET /chat/:id/github/:number/artifacts` (desktop and phone) reads what GitHub holds beside a
   pull request (screenshots, notes) from the linked repository: at most 30, the first 100,000 characters of each. Anyone
@@ -2382,6 +2414,16 @@ answers whichever screen the window loaded (https or http only).
     approvals closes that gap. Turn off is always there, and Request changes turns it off first.
   - *Its limit:* an agent with a terminal can run this computer's `gh` itself, so a review on GitHub alone does not
     prove you pressed it. The message in the chat does.
+- **Pull request comments.** `GET /chat/:id/github/:number/comments` reads a pull request's review threads, reviews and
+  comments, or an issue's comments, and `POST` carries your Reply, Resolve or Unresolve, Comment and 👍 (desktop and
+  phone), as the signed-in `gh` account. No agent tool reaches the route and a chat's own token does not open it.
+  - *Only in the one you opened.* Each act names the account and repository the view showed, and stops if either has
+    changed. A thread's or comment's ID is looked up on GitHub first and refused unless it belongs to that pull request
+    or issue in the linked repository.
+  - *Once.* A double press posts once. An answer that never came is read back, and said to be unknown if it still is
+    not clear; your words stay in the box until they are posted.
+  - *A 👍 is not an approval.* It and Resolve reach no chat, wake no agent and change no review or merge choice.
+    Agents that use this computer's `gh` post as the same account, so a 👍 on GitHub does not prove you pressed it.
 - **Reads run no repository code.** Every read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,
   `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, `protocol.allow=never` and an empty `GIT_ALLOW_PROTOCOL` (no transport,
   whatever per-protocol setting the repository has; a partial clone missing a blob fails the read instead of fetching),
@@ -2528,6 +2570,10 @@ answers whichever screen the window loaded (https or http only).
   decision, whether it merges cleanly) is one more `gh api --hostname github.com graphql` call with the repository and
   number as variables, never pasted into the query; a failed or odd answer leaves it out. The side panel shows the
   number on that chat's row with those words on hover, and never opens anything.
+  For a branch pushed to a linked repository the card's answer comes from the GitHub cache instead, without asking GitHub:
+  the open pull request from that branch of the repository itself, never a fork's branch of the same name. Only the
+  names of failing checks are then asked for, at most once a minute for one head commit. The checks of the folder,
+  remote and branch before and after are the same, and View PR's link is still made from the repository's name and the number.
 - **Merge and Ready act on the PR the card showed, at the head it showed.** The same GraphQL read also returns the
   PR's node id, draft flag, head commit, base branch, the names and links of failing checks (at most 20, `https` links
   only) and the repository's allowed merge methods; the card's PR row shows the checks and one action. Fix and Resolve

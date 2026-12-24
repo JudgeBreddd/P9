@@ -185,10 +185,13 @@ export function setupRoutes(outer) {
   // and its official install and update commands. Update runs the program's own update command (one at a time per agent)
   // and answers the version it reads afterwards. On api, so the phone has them too (unlike the rest of /setup; SECURITY.md).
   // The phone gets no file paths (as /setup/settings): its messages drop " at <path>" and an update's output is left out.
+  // A too-old program's message is only its version and what P9 needs: the row's Update button does the rest.
   // ?latest=0 (the sidebar arrow, read on every page load): npm is not asked and latest is null.
   const program = async (agent, phone, ask) => {
     const [cli, latest] = await Promise.all([agentCli(agent), ask ? latestCli(agent) : null]);
-    return { id: agent, name: CATALOG.find((a) => a.id === agent).name, version: cli.version ?? null, latest, error: cli.error ?? null, message: phone ? pathless(cli) : cli.message ?? null,
+    const name = CATALOG.find((a) => a.id === agent).name;
+    const message = cli.short ?? (phone ? pathless(cli) : cli.message ?? null);
+    return { id: agent, name, version: cli.version ?? null, latest, error: cli.error ?? null, message,
       install: process.platform === 'win32' ? CLI_OF[agent].installWindows : CLI_OF[agent].install, update: CLI_OF[agent].update };
   };
   outer.api.get('/setup/programs', async (c) => outer.reply(c, { status: 200, programs: await Promise.all(AGENTS.filter((agent) => CLI_OF[agent]).map((agent) => program(agent, !!c.get('device'), c.req.query('latest') !== '0'))) }));
@@ -203,7 +206,7 @@ export function setupRoutes(outer) {
       const phone = !!c.get('device'), program_ = await program(body.agent, phone, true);
       if (done.error === 'not-installed' || done.error === 'no-version') return outer.reply(c, { status: 409, error: 'agent-not-installed', detail: phone ? pathless(done) : done.message });
       const { path: _, ...answer } = done;
-      return outer.reply(c, { status: 200, ...answer, message: phone ? pathless(done) : done.message ?? null, ...(phone ? { output: undefined } : {}), program: program_ });
+      return outer.reply(c, { status: 200, ...answer, message: program_.message, ...(phone ? { output: undefined } : {}), program: program_ });
     } finally { updating.delete(body.agent); }
   });
   // Item 15 (threat model row 61): a system package P9 cannot carry, installed with the admin password. The command comes
@@ -316,7 +319,8 @@ export function setupRoutes(outer) {
     const room = await outer.memoryRoom(), { error } = await setLimit(body.percent, room);
     return error ? c.json({ error }, error === 'bad-request' ? 400 : error === 'limit-not-applied' ? 500 : 409) : c.json(await describeLimit(room));
   });
-  // Desktop only (SECURITY.md § Worker folders, "Who cleans up"): one sprint's worker folders, by the store's own rules
+  // The sprint routes below are the user's own, on a signed-in phone as on the desktop; no agent tool calls any of them.
+  // SECURITY.md § Worker folders, "Who cleans up": one sprint's worker folders, by the store's own rules
   // (worker-folders.mjs clean). Refused while a worker the lead started is not stopped, and while the lead is in a turn or
   // has a message waiting: it may be making a worker folder, which has nothing of its own yet and would read as merged.
   // Same refusal for apply (SECURITY.md § Sprint from a folder with no remote): nothing runs while a worker or the lead is busy.
@@ -328,22 +332,22 @@ export function setupRoutes(outer) {
     }
     return null;
   };
-  outer.app.post('/sprints/:id/clean', async (c) => {
+  outer.api.post('/sprints/:id/clean', async (c) => {
     const id = c.req.param('id'), busy = idle(id);
     if (busy) return c.json(busy, 409);
     // Close bundles: a closed sprint's Clean up (a chat of it closed it, so Close cleaned nothing) bundles as Close does.
     const result = await outer.chat.workers.clean(id, { bundle: Boolean(outer.chat.projects?.closed?.(id)) });
     return c.json(result, result.error === 'request-refused' ? 400 : result.error ? 500 : 200);
   });
-  // Desktop only (SECURITY.md § Sprint from a folder with no remote, "Applying to your folder is a yes"): the change the
-  // owner is shown, then the owner's yes for exactly that change. Not on the phone routes, and no agent tool calls these.
-  outer.app.get('/sprints/:id/apply', async (c) => c.json(await outer.chat.workers.preview(c.req.param('id'))));
-  outer.app.get('/sprints', async (c) => c.json(await outer.chat.workers.copies()));
-  outer.app.get('/sprints/:id/close', async (c) => {
+  // SECURITY.md § Sprint from a folder with no remote, "Applying to your folder is a yes": the change shown, then the
+  // user's yes for exactly that change.
+  outer.api.get('/sprints/:id/apply', async (c) => c.json(await outer.chat.workers.preview(c.req.param('id'))));
+  outer.api.get('/sprints', async (c) => c.json(await outer.chat.workers.copies()));
+  outer.api.get('/sprints/:id/close', async (c) => {
     const result = await outer.chat.workers.close(c.req.param('id'));
     return c.json(result, result.error === 'request-refused' ? 400 : result.error === 'not-applied' ? 404 : 200);
   });
-  outer.app.post('/sprints/:id/apply', async (c) => {
+  outer.api.post('/sprints/:id/apply', async (c) => {
     const id = c.req.param('id'), body = await outer.json(c);
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).sort().join() !== 'shown,yes' || body.yes !== true || typeof body.shown !== 'string') {
       return c.json({ error: 'request-refused' }, 400);
@@ -355,10 +359,10 @@ export function setupRoutes(outer) {
     const status = result.recordError ? 500 : !result.refused ? 200 : result.refused === 'no-owner-yes' ? 400 : result.refused === 'already-applied' || result.refused === 'changed-since-shown' ? 409 : result.refused === 'no-copy' ? 404 : 422;
     return c.json(result, status);
   });
-  // Desktop only (SECURITY.md § Start sprint): a sprint to prepare, and the owner's Start press, which is the approval
-  // record of its plan. No phone route and no agent reaches these; an agent's start_sprint asks the user in its chat.
-  outer.app.post('/projects/:id/sprints', async (c) => outer.reply(c, await outer.chat.projects.newSprint(c.req.param('id'), await outer.json(c))));
-  outer.app.post('/sprints/:id/start', async (c) => {
+  // SECURITY.md § Start sprint: a sprint to prepare, and the user's Start press, which is the approval record of its
+  // plan. An agent's start_sprint asks the user in its chat.
+  outer.api.post('/projects/:id/sprints', async (c) => outer.reply(c, await outer.chat.projects.newSprint(c.req.param('id'), await outer.json(c))));
+  outer.api.post('/sprints/:id/start', async (c) => {
     const body = await outer.json(c);
     // hooks: the SHA-256 of the hooks.json the page showed (SECURITY.md § Sprint scripts); nothing else is taken.
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => k !== 'hooks') || (body.hooks !== undefined && !/^[0-9a-f]{64}$/.test(body.hooks))) return c.json({ error: 'request-refused' }, 400);
@@ -367,43 +371,42 @@ export function setupRoutes(outer) {
       : ['role-refused', 'too-many-roles', 'request-refused', 'delegate-off', 'scripts-refused', 'script-refused'].includes(result.error) ? 400 : 500;
     return c.json(result, status);
   });
-  // Desktop only (SECURITY.md § Close sprint): the Sprint View's Close sprint button, the owner's press. An agent's
-  // close_sprint asks the user in its chat. No phone route.
-  outer.app.post('/sprints/:id/close', async (c) => {
+  // SECURITY.md § Close sprint: the Sprint View's Close sprint button. An agent's close_sprint asks the user in its chat.
+  outer.api.post('/sprints/:id/close', async (c) => {
     const body = await outer.json(c);
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) return c.json({ error: 'request-refused' }, 400);
     const result = await outer.mcp.ownerClose(c.req.param('id'));
     return c.json(result, !result.error ? 200 : result.error === 'unknown-sprint' ? 404 : ['sprint-closed', 'sprint-not-started', 'sprint-starting'].includes(result.error) ? 409 : ['request-refused', 'script-refused'].includes(result.error) ? 400 : 500);
   });
-  // Desktop only (O164 part (3), Role: owner on a v line): the Sprint View's click that closes the owner's own item.
+  // Role: owner on a plan line: the Sprint View's click that closes the owner's own item.
   // No merge is involved and no agent tool does this — it is the owner's own call, recorded by P9.
-  outer.app.post('/sprints/:id/owner-done', async (c) => {
+  outer.api.post('/sprints/:id/owner-done', async (c) => {
     const body = await outer.json(c);
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).join() !== 'item' || typeof body.item !== 'string') return c.json({ error: 'request-refused' }, 400);
     const result = outer.mcp.ownerDone(c.req.param('id'), body.item);
     return c.json(result, !result.error ? 200 : result.error === 'unknown-sprint' ? 404 : ['sprint-not-started', 'sprint-closed'].includes(result.error) ? 409 : result.error === 'not-the-owners' ? 422 : 400);
   });
-  // Desktop only (SECURITY.md § Sprint scripts, "The library"): the owner's script library and a run of one approved
-  // script. No phone route. An agent has the tools instead (sprint_script_save, _remove, _add, run_sprint_script).
+  // SECURITY.md § Sprint scripts, "The library": the user's script library and a run of one approved script. An
+  // agent has the tools instead (sprint_script_save, _remove, _add, run_sprint_script).
   const scriptStatus = (r) => (!r.error ? 200 : r.error === 'unknown-sprint' || r.error === 'unknown-script' ? 404 : ['script-not-approved', 'sprint-file-changed', 'scripts-changed', 'sprint-not-started', 'too-many-scripts'].includes(r.error) ? 409 : r.error === 'not-saved' ? 500 : 400);
-  // Sprint View's numbers, desktop only: the answer the sprint_status tool gives an agent.
+  // Sprint View's numbers: the answer the sprint_status tool gives an agent.
   // A closed sprint's page also gets its copy's change and the yes's digest; the tool's answer does not.
-  outer.app.get('/sprints/:id/status', async (c) => { const id = c.req.param('id'), result = await outer.mcp.ownerScripts.status(id);
+  outer.api.get('/sprints/:id/status', async (c) => { const id = c.req.param('id'), result = await outer.mcp.ownerScripts.status(id);
     if (result?.closed) result.copy = await outer.chat.workers.change(id, (result.items ?? []).map((i) => i.review?.commit)).catch(() => ({ applied: false, refused: 'copy-unreadable' }));
     return c.json(result, scriptStatus(result)); });
-  outer.app.get('/sprint-scripts', (c) => c.json(outer.mcp.ownerScripts.library(c.req.query('sprint'))));
-  // The owner's switch and Approve (S20, "Scripts added after Start"): desktop only, and no agent tool does either.
-  outer.app.post('/sprint-scripts/allow', async (c) => {
+  outer.api.get('/sprint-scripts', (c) => c.json(outer.mcp.ownerScripts.library(c.req.query('sprint'))));
+  // The owner's switch and Approve ("Scripts added after Start"): no agent tool does either.
+  outer.api.post('/sprint-scripts/allow', async (c) => {
     const body = await outer.json(c), result = body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).join() === 'on' ? outer.mcp.ownerScripts.allow(body.on) : { error: 'request-refused' };
     return c.json(result, scriptStatus(result));
   });
-  outer.app.post('/sprints/:id/approve-scripts', async (c) => {
+  outer.api.post('/sprints/:id/approve-scripts', async (c) => {
     const body = await outer.json(c), ok = body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).every((k) => ['hash', 'names'].includes(k))
       && (body.names === undefined || (Array.isArray(body.names) && body.names.length > 0 && body.names.every((n) => typeof n === 'string')));
     const result = ok ? outer.mcp.ownerScripts.approve(c.req.param('id'), body.hash, body.names) : { error: 'request-refused' };
     return c.json(result, scriptStatus(result));
   });
-  outer.app.post('/sprint-scripts', async (c) => {
+  outer.api.post('/sprint-scripts', async (c) => {
     // One of save (a row), remove (a name) or add (a library name, into a sprint); sprint: that sprint's hooks.json instead of the library.
     const body = await outer.json(c), { sprint, ...rest } = body && typeof body === 'object' && !Array.isArray(body) ? body : {}, keys = Object.keys(rest).join();
     const result = sprint !== undefined && typeof sprint !== 'string' ? { error: 'request-refused' }
@@ -412,27 +415,25 @@ export function setupRoutes(outer) {
       : keys === 'add' && typeof rest.add === 'string' && sprint !== undefined ? outer.mcp.ownerScripts.add(rest.add, sprint) : { error: 'request-refused' };
     return c.json(result, scriptStatus(result));
   });
-  outer.app.post('/sprints/:id/run-script', async (c) => {
+  outer.api.post('/sprints/:id/run-script', async (c) => {
     const body = await outer.json(c);
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).join() !== 'name' || typeof body.name !== 'string') return c.json({ error: 'request-refused' }, 400);
     const result = await outer.mcp.ownerScripts.run(c.req.param('id'), body.name);
     return c.json(result, scriptStatus(result));
   });
-  // Desktop only (SECURITY.md § Pause sprint): the project page's Pause and Resume, the owner's press. No body.
-  for (const [verb, call] of [['pause', 'ownerPause'], ['resume', 'ownerResume']]) outer.app.post(`/sprints/:id/${verb}`, async (c) => {
+  // SECURITY.md § Pause sprint: the project page's Pause and Resume, the owner's press. No body.
+  for (const [verb, call] of [['pause', 'ownerPause'], ['resume', 'ownerResume']]) outer.api.post(`/sprints/:id/${verb}`, async (c) => {
     const body = await outer.json(c);
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) return c.json({ error: 'request-refused' }, 400);
     const result = await outer.mcp[call](c.req.param('id'));
     return c.json(result, result.error ? 404 : 200);
   });
-  // Desktop only (SECURITY.md § Standing merge): the owner's standing-merge switch on Sprint Setup. No phone route and no
-  // agent tool sets it.
-  outer.app.post('/sprints/:id/merge', async (c) => { const body = await outer.json(c);
+  // SECURITY.md § Standing merge: the user's standing-merge switch on Sprint Setup.
+  outer.api.post('/sprints/:id/merge', async (c) => { const body = await outer.json(c);
     return outer.reply(c, !body || typeof body !== 'object' || Object.keys(body).join() !== 'on' ? { status: 400, error: 'request-refused' } : outer.chat.projects.setMerge(c.req.param('id'), body.on)); });
-  // Desktop only, the project page: a project's sprint source (an address) and its own setup command. Never on the
-  // routes the phone reaches, and no agent tool calls it (SECURITY.md § Worker folders).
-  // Desktop only (H2): the owner's Seen press on a Setup file an agent wrote. No phone route and no agent tool does it.
-  outer.app.post('/sprints/:id/seen', async (c) => outer.reply(c, outer.chat.projects.seen(c.req.param('id'), await outer.json(c))));
-  outer.app.post('/projects/:id/sprint-settings', async (c) => outer.reply(c, await outer.chat.projects.setSprintSet(c.req.param('id'), await outer.json(c))));
+  // The user's Seen press on a Setup file an agent wrote.
+  outer.api.post('/sprints/:id/seen', async (c) => outer.reply(c, outer.chat.projects.seen(c.req.param('id'), await outer.json(c))));
+  // The project page: a project's sprint source (an address) and its own setup command (SECURITY.md § Worker folders).
+  outer.api.post('/projects/:id/sprint-settings', async (c) => outer.reply(c, await outer.chat.projects.setSprintSet(c.req.param('id'), await outer.json(c))));
   return { signedIn };
 }

@@ -1,9 +1,10 @@
 import * as React from "react"
 import { GIT_WHY, METHOD, failText } from "../git-state.mjs"
 import { Artifacts, usePictures, type Artifact } from "./github-artifacts"
+import { GithubComments, type CommentsAnswer } from "./github-comments"
 import { GithubReview, type ReviewAnswer } from "./github-review"
 import { shownChat } from "./phone-chat.mjs"
-import { CHECKS } from "./github-rows.mjs"
+import { CHECKS, span } from "./github-rows.mjs"
 import { CircleCheck, CircleMinus, CircleX, ExternalLink, LoaderCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -13,6 +14,8 @@ import { codeLanguage } from "@/lib/code-languages"
 import { cn } from "@/lib/utils"
 
 export type ReferenceResult = {
+  /** As P9 kept it when it was last opened, age ms ago; the fresh read is still out, or failed with this word. */
+  kept?: boolean; age?: number; failed?: string
   repo: string
   number: number
   kind: "issue" | "pull"
@@ -47,6 +50,7 @@ export type GithubAnswer = { status?: number; body?: Partial<ReferenceResult> & 
 
 export const messages: Record<string, string> = {
   "github-reference-unavailable": "GitHub could not find this reference or the current login cannot read it.",
+  "gh-limit": "GitHub’s limit for this login is used up or near it, so P9 waits before it reads again.",
   "gh-missing": "Install the GitHub CLI (gh) on the machine running P9, then run gh auth login there.",
   "gh-signed-out": "Sign in to GitHub on the machine running P9: run gh auth login in a terminal there.",
   "picture-too-big": "This picture is over 6 MB.",
@@ -55,6 +59,9 @@ export const messages: Record<string, string> = {
   "github-not-linked": "This project has no linked GitHub repository.",
   "github-link-changed": "The project’s GitHub link changed. Reopen the reference to see the current repository.",
 }
+
+// fn at each change P9 heard of on GitHub (live-store.mjs); the answer ends it.
+export const onGithub = (fn: () => void) => { window.addEventListener("p9-github-seen", fn); return () => window.removeEventListener("p9-github-seen", fn) }
 
 export type Pull = { number: number; title: string; draft: boolean; branch: string; author: string; checks: string | null }
 // #N in P9's blue (the kit's, apps/web/src/k9/kit.mjs: the light theme's --ring is grey). The head's checks as a word and its colour: green passed, red failing, plain while running or with none.
@@ -65,8 +72,14 @@ export { CHECKS }
 function PullList({ read, pick, close }: { read: () => Promise<GithubAnswer>; pick: (n: number) => void; close: () => void }) {
   const [answer, setAnswer] = React.useState<GithubAnswer | null>(null)
   const [attempt, setAttempt] = React.useState(0)
-  React.useEffect(() => { let on = true; read().then((r) => { if (on) setAnswer(r) }); return () => { on = false } }, [attempt]) // eslint-disable-line react-hooks/exhaustive-deps
-  const list = answer?.status === 200 ? (answer.body as unknown as { repo: string; pulls: Pull[] }) : null
+  React.useEffect(() => {
+    let on = true
+    const ask = () => { void read().then((r) => { if (on) setAnswer((was) => r.status !== 200 && r.status !== 409 && was?.status === 200 ? was : r) }) }
+    ask()
+    const off = onGithub(ask)
+    return () => { on = false; off() }
+  }, [attempt]) // eslint-disable-line react-hooks/exhaustive-deps
+  const list = answer?.status === 200 ? (answer.body as unknown as { repo: string; pulls: Pull[]; age?: number; problem?: string }) : null
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
       <DialogContent data-slot="github-pulls" className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
@@ -79,6 +92,7 @@ function PullList({ read, pick, close }: { read: () => Promise<GithubAnswer>; pi
           <p role="alert" className="text-sm text-destructive">{messages[answer.body?.error ?? ""] ?? "GitHub did not answer."}</p>
           <Button type="button" variant="outline" size="sm" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button>
         </div>}
+        {list?.problem && <p role="status" className="text-sm text-muted-foreground">Read {span(list.age ?? 0)} ago. {messages[list.problem] ?? "GitHub did not answer."}</p>}
         {list && !list.pulls.length && <p className="text-sm text-muted-foreground">No open pull requests.</p>}
         {list && <ul className="flex flex-col">{list.pulls.map((p) => {
           const [word, tone] = CHECKS[p.checks ?? ""] ?? ["no checks", ""]
@@ -131,7 +145,7 @@ const outcomes = (later: Comment[]) => {
 }
 // One finding's own outcome, or a later comment's; undefined while it is open.
 const settled = (f: Finding, said?: Map<number, string> | null) => f.outcome ? outcomeWord(f.outcome) : said?.get(f.n)
-type Comment = ReferenceResult["comments"][number]
+type Comment = Omit<ReferenceResult["comments"][number], "id">
 
 // Fix findings: the newest findings block, less what later comments settled (outcomes, as the Comments tab shows it).
 // Only a block by someone GitHub ties to the repository counts: anyone can comment on a public one, and this text goes to
@@ -166,7 +180,7 @@ ${block}
 ${fence}`
 }
 
-function CommentCard({ c, later, jump, Markdown }: { c: Comment; later: Comment[]; jump?: (file: string) => void; Markdown: MarkdownView }) {
+function CommentCard({ c, later, jump, Markdown, end }: { c: Comment; later: Comment[]; jump?: (file: string) => void; Markdown: MarkdownView; end?: React.ReactNode }) {
   const [raw, setRaw] = React.useState(false)
   const findings = React.useMemo(() => findingsOf(c.body), [c.body])
   const said = React.useMemo(() => findings ? outcomes(later) : null, [findings, later])
@@ -174,7 +188,7 @@ function CommentCard({ c, later, jump, Markdown }: { c: Comment; later: Comment[
     <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
       <b className="font-medium text-foreground">{c.author || "GitHub user"}</b>{c.at && <span>{day(c.at)}</span>}
       {c.path && <span className="truncate font-mono">{c.path}</span>}
-      {findings && <Button type="button" variant="ghost" size="xs" className="ml-auto" onClick={() => setRaw(!raw)}>{raw ? "Hide raw" : "Show raw"}</Button>}
+      <span className="ml-auto flex items-center gap-1">{findings && <Button type="button" variant="ghost" size="xs" onClick={() => setRaw(!raw)}>{raw ? "Hide raw" : "Show raw"}</Button>}{end}</span>
     </p>
     {raw || !findings ? (raw ? <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs">{c.body}</pre> : <Markdown text={c.body} github />) : <>
       <Markdown text={c.body.split(/\n\s*\n/)[0]} github />
@@ -248,7 +262,7 @@ const WORK_WHY: Record<string, string> = {
   "github-reference-unavailable": "GitHub did not find this pull request.",
 }
 
-function GithubReferenceDialog({ number, chat, review, unarchive, openChat, read, artifacts, merge, work, say, ask, pane, close, back, openLink, Markdown }: {
+function GithubReferenceDialog({ number, chat, review, comments, unarchive, openChat, read, artifacts, merge, work, say, ask, pane, close, back, openLink, Markdown }: {
   number: number
   /** The chat (or, on the GitHub page, maybe the project) the view was opened from. */
   chat: string
@@ -265,9 +279,11 @@ function GithubReferenceDialog({ number, chat, review, unarchive, openChat, read
   pane?: boolean | "page"
   /** Opened from the PR list: a way back to it. */
   back?: () => void
-  read: (diff?: true) => Promise<GithubAnswer>
+  read: (diff?: boolean, kept?: boolean) => Promise<GithubAnswer>
   /** The pull request's artifacts, or one picture of one. */
   artifacts: (artifact?: number, picture?: number) => Promise<GithubAnswer>
+  /** The Comments tab: its read, or one act. */
+  comments: (act?: object) => Promise<CommentsAnswer>
   merge: (action: GithubMerge) => Promise<GithubAnswer>
   /** Work on PR: makes or finds the worktree and opens a chat there; what went wrong, or null. */
   work: (anyway: boolean) => Promise<string | { note: string } | null>
@@ -293,13 +309,21 @@ function GithubReferenceDialog({ number, chat, review, unarchive, openChat, read
   const [attempt, setAttempt] = React.useState(0)
   const [sameChat, setSameChat] = React.useState(false) // the review's Ask goes to this chat too: one Ask is enough
   const [tab, setTab] = React.useState<Tab>("overview")
+  const [talk, setTalk] = React.useState(false) // the Comments tab was opened: read then, and kept
+  const [said, setSaid] = React.useState<number | null>(null) // how many that read found
   const [target, setTarget] = React.useState<{ file: string; line: number } | null>(null)
   const panel = React.useRef<HTMLDivElement>(null)
   React.useEffect(() => {
-    let current = true
-    readRef.current().then((reply) => { if (current) setAnswer(reply) })
+    // What P9 kept from the last time it was opened is drawn while GitHub is read; a failed read leaves it, and says so.
+    let current = true, read = false
+    if (!answer) void readRef.current(false, true).then((reply) => { if (current && !read && reply.status === 200) setAnswer(reply) })
+    void readRef.current().then((reply) => {
+      if (!current) return
+      read = true
+      setAnswer((was) => (reply.status ?? 503) >= 500 && was?.status === 200 ? { ...was, body: { ...was.body, failed: reply.body?.error ?? "none" } as GithubAnswer["body"] } : reply)
+    })
     return () => { current = false }
-  }, [attempt])
+  }, [attempt]) // eslint-disable-line react-hooks/exhaustive-deps
   const item = answer?.status === 200 ? answer.body as ReferenceResult : null
   const error = answer?.body?.error
   const toFix = React.useMemo(() => item?.kind === "pull" && item.state === "OPEN" ? openFindings(item.comments) : [], [item]) // null: there are some, unreadable
@@ -331,12 +355,14 @@ function GithubReferenceDialog({ number, chat, review, unarchive, openChat, read
     return () => { current = false }
   }, [artFor, artAttempt])
   const artList = art?.status === 200 ? (art.body as { artifacts: Artifact[] }).artifacts : null
+  const patchOf = React.useRef<string | undefined>(undefined) // the head commit on screen when the diff was asked for
   const loadDiff = async () => {
+    patchOf.current = item?.head
     setLoadingDiff(true)
     setPatch(await readRef.current(true))
     setLoadingDiff(false)
   }
-  React.useEffect(() => { if (tab === "diff" && !patch && !loadingDiff) void loadDiff() }, [tab]) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { if (tab === "diff" && !loadingDiff && (!patch || patchOf.current !== item?.head)) void loadDiff() }, [tab, item?.head, loadingDiff]) // eslint-disable-line react-hooks/exhaustive-deps
   const files = React.useMemo(() => patch?.status === 200 ? filesOf(patch.body?.diff ?? "") : null, [patch])
   // A finding's file:line: the Diff tab, scrolled to that line once it is drawn.
   // A file-only finding, or a line outside the hunks, scrolls to the file instead.
@@ -378,9 +404,9 @@ function GithubReferenceDialog({ number, chat, review, unarchive, openChat, read
   // A P9 too old for this read has no such route: a linked machine's, or a phone's, answers a 404 with no word for it.
   const tooOld = art?.body?.error === "daemon-outdated" || (art?.status === 404 && !art.body?.error)
   const tabs: [Tab, string, number?][] = pull
-    ? [["overview", "Overview"], ["diff", "Diff"], ["checks", "Checks", item.checks?.length], ["comments", "Comments", item.comments.length], ["commits", "Commits", item.commits?.length],
+    ? [["overview", "Overview"], ["diff", "Diff"], ["checks", "Checks", item.checks?.length], ["comments", "Comments", said ?? item.comments.length], ["commits", "Commits", item.commits?.length],
       ...(art && !tooOld && (!artList || artList.length || tab === "artifacts") ? [["artifacts", "Artifacts", artList?.length] as [Tab, string, number?]] : [])]
-    : [["overview", "Overview"], ["comments", "Comments", item?.comments.length]]
+    : [["overview", "Overview"], ["comments", "Comments", said ?? item?.comments.length]]
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
       <DialogContent data-slot="github-reference" data-github-pane={pane} className="flex max-h-dvh flex-col gap-3 max-sm:h-dvh max-sm:max-w-none max-sm:rounded-none sm:h-5/6 sm:max-w-5xl">
@@ -413,17 +439,22 @@ function GithubReferenceDialog({ number, chat, review, unarchive, openChat, read
               onClick={() => { setWorking(true); setWorkError(""); void work(workNote !== "").catch(() => "P9 did not answer.").then((why) => {
                 setWorking(false); setWorkError(typeof why === "string" ? why : ""); setWorkNote(typeof why === "object" && why ? why.note : "") }) }}>
               {working ? "Making the folder…" : workNote ? "Start the chat there" : "Work on PR"}</Button>}
-            {item.canMerge && !mergeAsk && !merged && <Button type="button" variant="outline" size="sm" disabled={merging}
+            {(item.canMerge || (item.kept && pull && item.state === "OPEN" && !item.draft)) && !mergeAsk && !merged && <Button type="button" variant="outline" size="sm" disabled={merging || item.kept}
               onClick={() => void sendMerge()}>{merging ? "Checking merge…" : "Merge pull request…"}</Button>}
             {pull && say && <>
               <Button type="button" variant="outline" size="sm" data-slot="pr-explain" disabled={!!saying} onClick={() => send("explain", explainText(item))}>
                 {saying === "explain" ? "Sending…" : "Explain this PR"}</Button>
               {!sameChat && <Button type="button" variant="outline" size="sm" data-slot="pr-ask" onClick={ask}>Ask a question</Button>}
-              {!!toFix?.length && <Button type="button" variant="outline" size="sm" data-slot="pr-fix" disabled={!!saying} onClick={() => send("fix", fixText(item, toFix))}>
+              {!!toFix?.length && <Button type="button" variant="outline" size="sm" data-slot="pr-fix" disabled={!!saying || item.kept} onClick={() => send("fix", fixText(item, toFix))}>
                 {saying === "fix" ? "Sending…" : `Fix findings (${toFix.length})`}</Button>}
             </>}
           </div>
-          {pull && item.head && <GithubReview number={number} repo={item.repo} head={item.head} open={item.state === "OPEN"} author={item.author} chatId={chat} call={review} unarchive={unarchive}
+          {(item.kept || item.failed) && <div data-slot="pr-kept" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            <p role="status">{item.kept && `As read ${span(item.age ?? 0)} ago. `}{!item.failed ? "Reading GitHub…" : `Not read again: ${messages[item.failed] ?? "GitHub did not answer."}`}</p>
+            {item.failed && <Button type="button" variant="outline" size="xs" onClick={() => { setAnswer((was) => was && { ...was, body: { ...was.body, failed: undefined } as GithubAnswer["body"] }); setAttempt((n) => n + 1) }}>Retry</Button>}
+          </div>}
+          {/* As Merge: only on what GitHub says now. */}
+          {pull && item.head && !item.kept && <GithubReview number={number} repo={item.repo} head={item.head} open={item.state === "OPEN"} author={item.author} chatId={chat} call={review} unarchive={unarchive}
             openChat={openChat} refresh={() => setAttempt((n) => n + 1)} found={setSameChat} />}
           {say && !toFix && <p role="status" data-slot="pr-fix-unread" className="text-sm text-muted-foreground">The newest review’s findings could not be read here, so there is no Fix findings. Open on GitHub shows them.</p>}
           {sayError && <p role="alert" data-slot="pr-say-error" className="text-sm text-destructive">{sayError}</p>}
@@ -440,7 +471,7 @@ function GithubReferenceDialog({ number, chat, review, unarchive, openChat, read
           {mergeError && <p role="alert" className="text-sm text-destructive">{mergeError}</p>}
           {merged && <p role="status" className="text-sm">Merged pull request #{number}.</p>}
           <div role="tablist" aria-label={pull ? "Pull request" : "Issue"} className="flex shrink-0 gap-1 overflow-x-auto border-b border-border max-sm:gap-0">
-            {tabs.map(([k, label, n]) => <Button key={k} type="button" variant="ghost" size="sm" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+            {tabs.map(([k, label, n]) => <Button key={k} type="button" variant="ghost" size="sm" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); if (k === "comments") setTalk(true) }}
               className="rounded-b-none border-0 border-b-2 border-transparent text-muted-foreground max-sm:px-1.5 aria-selected:border-b-link aria-selected:text-foreground">
               {label}{n != null && <span className="text-xs tabular-nums text-muted-foreground">{n}</span>}
             </Button>)}
@@ -454,11 +485,13 @@ function GithubReferenceDialog({ number, chat, review, unarchive, openChat, read
                 <span className="font-mono text-xs tabular-nums text-muted-foreground">{took(c.seconds)}</span>
                 {c.url && <Button type="button" variant="ghost" size="xs" onClick={() => openLink(c.url!)}>Log<ExternalLink /></Button>}
               </li>)}</ul>)}
-            {tab === "comments" && <div className="flex flex-col gap-2">
+            {talk && <div hidden={tab !== "comments"}><GithubComments where={`${item.repo}#${number}`} count={setSaid} pull={pull} call={comments} stamp={attempt} jump={pull ? jump : undefined}
+              refresh={() => void readRef.current().then((r) => { if (up.current && r.status === 200) setAnswer(r) })}
+              card={(c, later, end) => <CommentCard c={c} later={later} jump={pull ? jump : undefined} Markdown={Markdown} end={end} />} flat={<div className="flex flex-col gap-2">
               {item.commentsIncomplete && <p className="text-xs text-muted-foreground">Some comments may be missing.</p>}
               {item.comments.length === 0 && !item.commentsIncomplete && <p className="text-muted-foreground">No comments.</p>}
               {item.comments.map((c, i) => <CommentCard key={`${c.path ? "inline" : "thread"}-${c.id}`} c={c} later={item.comments.slice(i + 1)} jump={pull ? jump : undefined} Markdown={Markdown} />)}
-            </div>}
+            </div>} /></div>}
             {tab === "diff" && (patch?.status === 200 ? <div data-slot="pr-diff" className="flex flex-col gap-3">
               {files?.length ? files.map((f) => <FileDiff key={f.path} file={f} target={target?.file === f.path ? target.line : null} />) : <p className="text-muted-foreground">No diff.</p>}
               {patch.body?.truncated && <p className="text-xs text-muted-foreground">Showing the first part of the diff.</p>}
@@ -512,10 +545,11 @@ export default function GithubReferences({ chat, project, store, say, ask, onCha
   if (number === 0) return <PullList read={() => call("githubPulls", { id: chat })} pick={(n) => show(n, true)} close={() => show(null)} />
   return number ? <GithubReferenceDialog key={number} number={number} chat={chat} openChat={onChat && ((id) => { show(null); if (id !== chat || pane === "page") onChat(id) })}
     review={(act) => call("githubReview", { id: chat, number, ...(act && { act }) }) as Promise<ReviewAnswer>}
+    comments={(act) => call("githubComments", { id: chat, number, ...(act && { act }) }) as Promise<CommentsAnswer>}
     // Asked of the machine this view's chat is on: the pull request's chat is there too.
     unarchive={async (id) => (await shownChat.call?.(chat, "archiveChat", { id, archived: false })) ?? {}}
     close={() => show(null)} back={fromList ? () => show(0) : undefined}
-    read={(diff) => call("githubReference", { id: chat, number, ...(diff && { diff: true }) })}
+    read={(diff, kept) => call("githubReference", { id: chat, number, ...(diff && { diff: true }), ...(kept && { kept: true }) })}
     artifacts={(artifact, picture) => call("githubArtifacts", { id: chat, number, ...(artifact !== undefined && { artifact, picture }) })}
     merge={(merge) => call("githubReference", { id: chat, number, merge }).then(r => { if (r.status === 200) (store as { gitPr: () => void }).gitPr(); return r })}
     // Work on PR: the daemon makes a worktree on the PR's branch, then a new chat there in this chat's project.

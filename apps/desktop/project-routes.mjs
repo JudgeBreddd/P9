@@ -13,7 +13,7 @@ export const projectRoutes = (uuid) => {
     deleteProject: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['POST', '/projects/' + id + '/delete', {}],
     addProjectFile: ({ id, name, data, ...rest }) => uuid(id) && typeof name === 'string' && typeof data === 'string' && !Object.keys(rest).length && ['POST', '/projects/' + id + '/files', { name, data }],
     sprintFile: ({ id, lead, name, text, hash, ...rest }) => uuid(id) && uuid(lead) && typeof name === 'string' && typeof text === 'string' && typeof hash === 'string' && !Object.keys(rest).length && ['POST', '/projects/' + id + '/sprint-file', { lead, name, text, hash }],
-    // SECURITY.md § Worker folders, "Who cleans up": a desktop-only daemon route; lead is the sprint's lead chat.
+    // SECURITY.md § Worker folders, "Who cleans up": lead is the sprint's lead chat.
     cleanSprint: ({ lead, ...rest }) => uuid(lead) && !Object.keys(rest).length && ['POST', '/sprints/' + lead + '/clean', {}],
     // SECURITY.md § Start sprint: a sprint to prepare, and the owner's Start press (the approval record of its plan).
     newSprint: ({ id, title, ...rest }) => uuid(id) && typeof title === 'string' && !Object.keys(rest).length && ['POST', '/projects/' + id + '/sprints', { title }],
@@ -25,6 +25,12 @@ export const projectRoutes = (uuid) => {
     sprintStatus: ({ sprint, ...rest }) => uuid(sprint) && !Object.keys(rest).length && ['GET', '/sprints/' + sprint + '/status'],
     // Sprint View's Close sprint button (what close_sprint does for an agent, after asking you).
     closeSprint: ({ sprint, ...rest }) => uuid(sprint) && !Object.keys(rest).length && ['POST', '/sprints/' + sprint + '/close', {}],
+    // Folder sprints (SECURITY.md "Applying to your folder is a yes"): the copies, one copy's change to show, its close view, and
+    // the user's yes for exactly the change shown (the daemon checks the yes and the digest again).
+    sprintCopies: (rest) => !Object.keys(rest).length && ['GET', '/sprints'],
+    sprintPreview: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', '/sprints/' + id + '/apply'],
+    sprintClose: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', '/sprints/' + id + '/close'],
+    sprintApply: ({ id, shown, ...rest }) => uuid(id) && typeof shown === 'string' && !Object.keys(rest).length && ['POST', '/sprints/' + id + '/apply', { yes: true, shown }],
     // O164 part (3): the Sprint View's click on a v line (Role: owner), closing the owner's own item. No merge involved.
     ownerDone: ({ sprint, item, ...rest }) => uuid(sprint) && typeof item === 'string' && !Object.keys(rest).length && ['POST', '/sprints/' + sprint + '/owner-done', { item }],
     // SECURITY.md § Sprint scripts, "The library": the owner's saved scripts, and a run of one approved script of a sprint.
@@ -81,19 +87,22 @@ export const projectRoutes = (uuid) => {
     // One changed file's diff; the server takes only a path its own status lists.
     gitDiff: ({ id, file, ...rest }) => uuid(id) && typeof file === 'string' && file.length <= 4096 && !Object.keys(rest).length && ['GET', `/chat/${id}/git/diff?file=${encodeURIComponent(file)}`],
     // merge: { repo, prHead, confirm? } posts the merge instead, checked by the server (git-actions.mjs mergeReference),
-    // as gitAct's act is.
-    githubReference: ({ id, number, diff, merge, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (diff === undefined || diff === true)
-      && (merge === undefined || !diff && body(merge)) && !Object.keys(rest).length
-      && [merge ? 'POST' : 'GET', `/chat/${id}/github/${number}${merge ? '/merge' : diff ? '?diff=1' : ''}`, merge],
+    // as gitAct's act is. kept: as it was last opened, at once.
+    githubReference: ({ id, number, diff, merge, kept, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (diff === undefined || diff === true)
+      && (kept === undefined || kept === true && !diff && !merge) && (merge === undefined || !diff && body(merge)) && !Object.keys(rest).length
+      && [merge ? 'POST' : 'GET', `/chat/${id}/github/${number}${merge ? '/merge' : diff ? '?diff=1' : kept ? '?kept=1' : ''}`, merge],
     // act: { act: 'pick' | 'send' | 'auto-off', ... } posts it, checked by the server (pr-review.mjs); without one, the read.
     githubReview: ({ id, number, act, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (act === undefined || body(act)) && !Object.keys(rest).length
       && [act ? 'POST' : 'GET', `/chat/${id}/github/${number}/review`, act],
+    // The same shape for the Comments tab (pr-comments.mjs): 'reply', 'comment', 'resolve' or 'like', or its read.
+    githubComments: ({ id, number, act, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (act === undefined || body(act)) && !Object.keys(rest).length
+      && [act ? 'POST' : 'GET', `/chat/${id}/github/${number}/comments`, act],
     // artifact and picture (its place in the artifact's text): that one picture instead of the list.
     githubArtifacts: ({ id, number, artifact, picture, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && !Object.keys(rest).length
       && (artifact === undefined ? picture === undefined : Number.isSafeInteger(artifact) && artifact > 0 && Number.isSafeInteger(picture) && picture >= 0)
       && ['GET', `/chat/${id}/github/${number}/artifacts${artifact === undefined ? '' : `/${artifact}/${picture}`}`],
-    // wide: what the GitHub page's rows show. id may be a project's own there, as githubReference's may.
-    githubPulls: ({ id, wide, ...rest }) => uuid(id) && (wide === undefined || wide === true) && !Object.keys(rest).length && ['GET', `/chat/${id}/github${wide ? '?wide=1' : ''}`],
+    // wide: what the GitHub page's rows show. id may be a project's own there, as githubReference's may. fresh: GitHub is read first (Refresh).
+    githubPulls: ({ id, wide, fresh, ...rest }) => uuid(id) && (wide === undefined || wide === true) && (fresh === undefined || fresh === true) && !Object.keys(rest).length && ['GET', `/chat/${id}/github${wide ? '?wide=1' : ''}${fresh ? (wide ? '&' : '?') + 'fresh=1' : ''}`],
     gitPr: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/git/pr`],
     gitAct: ({ id, act, ...rest }) => uuid(id) && body(act) && !Object.keys(rest).length && ['POST', `/chat/${id}/git`, act],
     moveChat: ({ id, project, ...rest }) => uuid(id) && (project === null || uuid(project)) && !Object.keys(rest).length && ['POST', `/chat/${id}/project`, { project }],
