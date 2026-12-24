@@ -1,6 +1,7 @@
 // Abandoned move uploads (item 6, threat model row 51, specs/move-progress-events.md check 5): the receiving daemon's sweep.
 // The stream's own checks (1-3) and Cancel are in send-to-server.test.mjs, which has the two-daemon stage.
-// createMove alone, on a throwaway folder: the sweep reads only the folder and row(), so no daemon is needed.
+// createMove alone, on a throwaway folder: the sweep reads only the folder and row(), so no daemon is needed, and db only
+// answers that nothing is kept.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -19,7 +20,7 @@ test('Move sweep: an abandoned upload older than 6 h goes; a young one, one bein
   const moves = path.join(ownership, 'moves'), xfer = path.join(ownership, 'xfer');
   await mkdir(moves); await mkdir(xfer);
   const rows = new Map();
-  const move = createMove({ db: null, workspace: ownership, ownership, row: (id) => rows.get(id), emit: () => {}, stopConversation: null, recovered: new Promise(() => {}) });
+  const move = createMove({ db: { prepare: () => ({ get: () => undefined }) }, workspace: ownership, ownership, row: (id) => rows.get(id), emit: () => {}, stopConversation: null, recovered: new Promise(() => {}) });
   const old = (Date.now() - ABANDONED - 60_000) / 1000, young = (Date.now() - ABANDONED + 3600_000) / 1000;
   const put = async (name, when, text = 'x') => { await writeFile(path.join(moves, name), text); await utimes(path.join(moves, name), when, when); };
   const [abandoned, fresh, appending, landed, moving, done, sending] = Array.from({ length: 7 }, () => randomUUID());

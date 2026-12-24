@@ -38,7 +38,7 @@ const priceList = JSON.stringify({ data: [{ id: 'moonshot/kimi-k3', pricing: { p
 
 // The Tokens and Cost figures the Usage page draws, from the daemon's own answers: GET /usage/turns by range, its stored
 // OpenRouter key spend, and the telemetry-tab switch. How /next draws them, and hides Tokens and Cost when the switch
-// is off: next-live-2's "the Usage page shows each plan's windows"; main's refusal of a bad range: its "/next in the desktop app".
+// is off: next-live-3's "the Usage page shows each plan's windows"; main's refusal of a bad range: next-live-2's "/next in the desktop app".
 const turnsOf = (page) => (page.rows ?? []).reduce((n, r) => n + r.turns, 0);
 const sum = (page, key) => (page.rows ?? []).reduce((n, r) => n + (r[key] ?? 0), 0);
 const near = (a, b, what) => assert.ok(Math.abs(a - b) < 0.0005, `${what}: ${a} is not ${b}`);
