@@ -109,12 +109,13 @@ async function carryOn({ from, to, id, target, tell = () => {}, signal, syncWait
   const away = await ask(from, 'moveAway', { id, to: { machineId: target.id, name } }, pause);
   if (unanswered(away)) return { paused: true, message: 'The machine this chat is on did not answer.' };
   if (away.body?.error === 'move-stage-failed') return { paused: true, message: 'The machine this chat is on could not get it ready to send. Its disk may be full.' };
+  const ended = { ended: /** @type {true} */ (true) };
+  if (away.body?.error === 'not-moving') return ended; // another page kept the chat here meanwhile
   if (away.status !== 200) return no(away.body?.message || 'Not sent: ' + (away.body?.error || 'refused') + '.');
   const { status: _, ...manifest } = away.body, { move, parts } = manifest;
   const total = parts.transcript.bytes + parts.events.bytes;
   hold(move);
   const giveUp = (/** @type {string} */ message) => keepHere({ from, to, id, move, name, message, pause });
-  const ended = { ended: /** @type {true} */ (true) };
 
   // The commit, and the same question before any piece goes out (check). Files still on their way there are waited for.
   const land = async (/** @type {boolean} */ check) => {

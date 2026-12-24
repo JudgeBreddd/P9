@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { appendFile, copyFile, readFile, readdir, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, readFile, readdir, truncate, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { chromium } from '@playwright/test';
@@ -210,6 +210,9 @@ test('what another machine says counts only for this move, and a chat gone on fr
     assert.equal((await there.call('moveDone', { id, move: on.body.move, ok: true })).status, 200);
     assert.deepEqual(await finish(id), { moved: true });
     assert.equal((await listed(here, id)).state, 'moved');
+    // What it left on the machine in the middle cannot be deleted, so that machine always knows the move.
+    const middle = await there.desk(`/chat/${id}/delete`, 'POST', {});
+    assert.deepEqual([middle.status, middle.body.error], [409, 'moved']);
   }
 
   // Paused on its way to one machine, sent to another from a dialog left open: that one's word ends nothing.
@@ -266,6 +269,23 @@ test('a slow link gets smaller pieces, other pages see the move is held, and Can
   there.call.between = null;
   here.call.between = async (action, send) => { const r = await send(); return action === 'moveAway' ? { status: 500, body: { error: 'move-stage-failed' } } : r; };
   assert.equal((await move(hung)).paused, true);
+
+  // Another page keeps the chat while a long history is still being read: the first page's move has ended, and no disk is blamed.
+  const long = await newChat(here, 'hello');
+  await truncate(await transcript(here, long), 400 * 1024 * 1024);
+  let away;
+  here.call.between = async (action, send) => {
+    if (action !== 'moveAway') return send();
+    let answered = false;
+    const sent = send().then((r) => { answered = true; return r; });
+    let at;
+    do at = (await here.desk(`/chat/${long}/move`)).body; while (at.state !== 'moving');
+    assert.equal((await here.desk(`/chat/${long}/moved`, 'POST', { ok: false, dead: true, move: at.move })).status, 200);
+    assert.equal(answered, false, 'kept while it was still being read');
+    return away = await sent;
+  };
+  assert.deepEqual(await move(long), { ended: true });
+  assert.deepEqual([away.status, away.body.error, (await listed(here, long)).state], [409, 'not-moving', 'stopped']);
 });
 
 const shot = async (page, name) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot({ type: 'png' })).toString('base64')); };

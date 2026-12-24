@@ -209,6 +209,8 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
         emit(id, 'moving', to && { host: to.name, machine: to.machineId });
       } else if (!paused.move) keepMove(id, { move: randomUUID(), to: null });
       lastPiece.set(id, Date.now());
+      // Another page may keep the chat here while this is read; its staged file goes with that.
+      const { move } = moveOf(id), given = () => moveOf(id)?.move !== move;
       try {
         // U4: a chat outside the workspace names its files from its own folder; the desktop says where they land.
         const files = await edited(id, path.isAbsolute(conversation.folder ?? '') ? cwdOf(conversation) : workspace);
@@ -226,9 +228,14 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
         const rollout = conversation.provider === 'codex' ? path.relative(codexSessions(), transcript).split(path.sep).join('/') : undefined;
         // The quick note is not an event, so it travels beside them.
         const note = ledger.quickNote(id).text;
-        return { status: 200, move: moveOf(id).move, provider: conversation.provider, ...(note && { note }), ...(rollout && { rollout }), session: conversation.session, title: conversation.title, folder: conversation.folder, created: conversation.created, from: cwdOf(conversation),
-          parts: { transcript: await part(transcript), events: await part(staged(id + '.events')) }, ...files };
-      } catch (error) { console.error(JSON.stringify({ event: 'P9_MOVE_STAGE_FAILED', code: error.code })); return refused(500, 'move-stage-failed'); }
+        const parts = { transcript: await part(transcript), events: await part(staged(id + '.events')) };
+        // A move begun since then has its own staged file.
+        if (given()) {
+          if (row(id)?.state !== 'moving') await rm(staged(id + '.events'), { force: true });
+          return refused(409, 'not-moving');
+        }
+        return { status: 200, move, provider: conversation.provider, ...(note && { note }), ...(rollout && { rollout }), session: conversation.session, title: conversation.title, folder: conversation.folder, created: conversation.created, from: cwdOf(conversation), parts, ...files };
+      } catch (error) { if (given()) return refused(409, 'not-moving'); console.error(JSON.stringify({ event: 'P9_MOVE_STAGE_FAILED', code: error.code })); return refused(500, 'move-stage-failed'); }
     },
     // One piece of a frozen chat's transcript or history, base64.
     // size: how much at most; a page on a slow link asks for less than PIECE.
