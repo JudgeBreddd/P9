@@ -2561,6 +2561,11 @@ test('/next saved drafts: Ctrl+S saves the box aside, the menu takes one back or
   assert.ok(errors.splice(0).every(e => e.includes('Failed to load resource')), 'nothing but the failed load is logged');
   // Ctrl+S in the empty box opens the menu; the one picked comes back with its chip, which still finds its reply.
   await box.press('Control+s');
+  await page.locator('.drafts-menu .draft-take:focus').waitFor(); // the keyboard goes into the menu, and Esc puts it back in the box
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.drafts-menu').count(), 0);
+  assert.ok(await box.evaluate(e => e === document.activeElement), 'Esc goes back to the box');
+  await box.press('Control+s');
   await page.locator('.drafts-menu').waitFor();
   const r = await rows();
   assert.equal(r.length, 2);
