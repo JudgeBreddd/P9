@@ -881,7 +881,8 @@ test('/next shows Copy and Quote under a reply when the pointer or keyboard is o
   const rows = page.locator('[data-slot="msg-controls"]');
   const reply = page.locator('[data-msg]').filter({ hasText: 'Live commit' }), row = reply.locator('[data-slot="msg-controls"]');
   const seen = (r) => r.evaluate(e => new Promise(done => setTimeout(() => done(getComputedStyle(e).opacity), 300)));
-  // One row under each reply and under the sent message; none on the approval.
+  // One row under each reply and under the sent message; none on the approval. Copy's code loads with the first message.
+  await row.getByRole('button', { name: 'Copy this message' }).waitFor();
   assert.equal(await rows.count(), 3, 'the two replies and the sent message');
   assert.deepEqual(await row.getByRole('button').evaluateAll(a => a.map(b => [b.getAttribute('aria-label'), b.title, b.textContent])), [['Copy this message', 'Copy', ''], ['Quote this reply', 'Quote', '']], 'icons with tooltips, Copy then Quote');
   assert.equal(await row.evaluate(e => e.getBoundingClientRect().top >= e.closest('[data-msg]').querySelector('[data-reply]').getBoundingClientRect().bottom), true, 'under the reply');
@@ -3514,6 +3515,8 @@ test('/next: an idle chat stays still while its running PR checks are read again
     const row = page.locator('[data-slot="git-pr"]');
     if (name === 'desk') await row.filter({ hasText: '3 running' }).waitFor();
     await page.getByText('Answer 29:').waitFor();
+    // A message's Copy loads after the thread is drawn and is shown on a timer: let it in before the thread is watched.
+    for (const copy = page.getByRole('button', { name: 'Copy this message' }); !(await copy.count());) await page.clock.runFor(500);
     await page.locator('[data-slot="thread-scroll"]').evaluate(e => { e.scrollTop = Math.round((e.scrollHeight - e.clientHeight) / 2); });
     const watch = () => page.evaluate(() => {
       const thread = document.querySelector('[data-slot="thread-scroll"]'), card = document.querySelector('[data-slot="git-actions"]');
