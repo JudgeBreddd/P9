@@ -2684,6 +2684,9 @@ The switch is kept in `update-channel.json` in the profile folder; anything but 
   open until Update now. Quitting P9 never
   installs anything: an installer running on the way out could end a window opened meanwhile. Installing restarts the background service on the new version, which ends a chat turn in
   progress; on Linux the restart happens the next time the AppImage starts.
+- **What the window is told.** So the sidebar's arrow can fill as a download runs, the app sends its window the status
+  the page can already ask for (state, the two version numbers, the Nightly switch, the whole percent downloaded) at each
+  change, over one event, `p9:update-state`. It has no reply, and nothing installs from it.
 - **The list in the box.** The list items of the release's notes before their first heading, as plain text (tags
   removed, at most 12 lines of 240 characters) in a native box with two buttons: nothing in it is a link, an image
   or HTML, and nothing in it runs. Whoever controls a release controls this text, as they control the release itself.

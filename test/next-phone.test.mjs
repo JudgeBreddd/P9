@@ -2627,6 +2627,8 @@ test('a phone\'s /next shows the running turn\'s latest step over the box, where
   assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'long step' })).status, 202);
   await now.waitFor({ timeout: 30000 });
   assert.equal(await now.innerText(), 'Building the app');
+  // Blue, as everything running is (--ring).
+  assert.equal(await now.evaluate((el) => { const i = el.appendChild(document.createElement('i')); i.style.color = 'var(--ring)'; const same = getComputedStyle(i).color === getComputedStyle(el).color; i.remove(); return same; }), true);
   await page.locator('[data-slot="thread-scroll"]').evaluate((el) => { el.scrollTop = 0; });
   assert.ok(await now.isVisible(), 'still in view scrolled up');
   await shot(page, 'phone-next-now-step');

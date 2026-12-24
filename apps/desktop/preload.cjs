@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('p9', Object.freeze({
   openUpdates: () => ipcRenderer.invoke('p9:open-updates'),
   whatsNew: () => ipcRenderer.invoke('p9:whats-new'),
   updates: (ask) => ipcRenderer.invoke('p9:updates', ...(ask === undefined ? [] : [ask])),
+  onUpdates: (callback) => { ipcRenderer.on('p9:update-state', (_event, state) => callback(state)); },
   openPetdex: () => ipcRenderer.invoke('p9:open-petdex'),
   openLink: (href) => ipcRenderer.invoke('p9:open-link', href),
   openFound: (chat, text) => ipcRenderer.invoke('p9:open-found', chat, text),
