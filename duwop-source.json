@@ -84,7 +84,7 @@
       "source": "_engine/registry/ui/ask-card.tsx",
       "target": "src/components/ui/ask-card.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "a04ff349e04c2fd220b80552af41ff9f3f4d562eda704bb077635b27431c40d3",
+      "sha256": "609d36c89348d8b3dbf87ee33e44300b51d5de8165ca6334b0cee655ba92cba2",
       "origin": "deeplethe/solid-glass/ask-card",
       "customizations": "No longer matches source at commit: the answers are Button parts, with an outline on keyboard focus. Not in DUWOP yet; carry over."
     },
@@ -215,7 +215,7 @@
       "source": "_engine/registry/ui/focus-switcher.tsx",
       "target": "src/components/ui/focus-switcher.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "74f47729bd7259c2f4c7ebca8b8ec0aa648af44b95974e75ef7ed5a48990a297",
+      "sha256": "a3c74d14ef47a199e1fd70a11b1f2149a388bac35175e95826b668e96e1d22d6",
       "origin": "p9/composed/focus-switcher",
       "customizations": "No longer matches source at commit: the switch is the ToggleGroup part. Not in DUWOP yet; carry over."
     },

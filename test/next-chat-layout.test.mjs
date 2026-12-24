@@ -719,6 +719,14 @@ test('Ctrl or Alt 1-3 switch focus and Ctrl Tab goes back to the chat before; ma
     await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: focus }).waitFor({ timeout: 5000 });
   }
   assert.match(await page.locator('[data-slot="focus-switcher"] button', { hasText: 'Bento' }).getAttribute('title'), /Ctrl 3/, 'Bento says its key');
+  // Its one Tab stop is the mode shown, also when a key switched to it and the switch was never focused.
+  const stops = () => page.locator('[data-slot="focus-switcher"] button').evaluateAll((all) => all.filter((b) => b.tabIndex === 0).map((b) => b.textContent));
+  await page.keyboard.press('Control+Digit2');
+  await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: 'Dev' }).waitFor({ timeout: 5000 });
+  assert.deepEqual(await stops(), ['Dev'], 'Tab lands on the mode shown');
+  await page.keyboard.press('Control+Digit1');
+  await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: 'Chat' }).waitFor({ timeout: 5000 });
+  assert.deepEqual(await stops(), ['Chat'], 'and follows it back');
   // The switch is one Tab stop: an arrow only moves the keyboard, so passing over Dev does not open it; Enter switches.
   await page.locator('[data-slot="focus-switcher"] button', { hasText: 'Chat' }).focus();
   await page.keyboard.press('ArrowRight');
