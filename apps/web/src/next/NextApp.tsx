@@ -2411,7 +2411,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         <DropdownMenuItem onClick={() => chatAct(t, "askable", !t.askable, { text: !t.askable ? `${t.title} is open to questions from other chats in its project. It answers them read-only.` : `${t.title} no longer takes questions from other chats.` })}>
           <MessageCircleQuestionIcon />{t.askable ? "Close to questions" : "Open to questions"}
         </DropdownMenuItem>
-        {githubOf(t) && <DropdownMenuItem data-slot="chat-pr-wake" onClick={() => chatAct(t, "prWake", t.prWake === false, { text: `PR news ${t.prWake === false ? "wakes" : "no longer wakes"} ${t.title}.` })}>
+        {githubOf(t) && <DropdownMenuItem data-slot="chat-pr-wake" onClick={() => chatAct(t, "prWake", t.prWake === false)}>
           <ZapIcon />{t.prWake === false ? "Wake on PR news" : "Don't wake on PR news"}
         </DropdownMenuItem>}
         <DropdownMenuItem variant="destructive" onClick={() => setDeleting(t)}><Trash2Icon />Delete…</DropdownMenuItem>

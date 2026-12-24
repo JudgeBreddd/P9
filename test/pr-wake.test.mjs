@@ -160,9 +160,9 @@ test('never: stopped, archived or turned off drops the news, and the chat starts
   assert.equal(s.sent.length, 0);
   // With nothing waiting when it was stopped, too.
   s.state = 'never'; await s.read();
-  s.says('reviews', 'R3');
-  s.now += 5 * MIN; s.ran = s.now; s.state = 'ready';
-  await s.read(); await s.read();
+  s.says('reviews', 'R3'); await s.read();
+  s.state = 'busy'; await s.read(); // the user's first turn back: no turn has ended since before the stop
+  s.state = 'ready'; await s.read(); await s.read();
   assert.equal(s.sent.length, 0);
 });
 
@@ -337,8 +337,9 @@ test('the daemon wakes the chat on the branch, idle or stopped by a quit, never 
   await says('b', true);
   await pause(1500); // nobody to wake, so GitHub may not be read at all
   assert.equal((await wakes()).length, 1, 'the user stopped it');
+  const before = (await events(instance, chat)).at(-1);
   assert.equal((await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'carry on' })).status, 202);
-  await ended(first);
+  await ended(before);
   await more(3);
   assert.equal((await wakes()).length, 1);
   await says('c', true);
