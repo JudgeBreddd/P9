@@ -1943,18 +1943,18 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     return line ? line.offsetHeight + (parseFloat(getComputedStyle(threadColRef.current!).rowGap) || 0) : 0
   }
   // The chat's text: the column without the back lane's line (an older page can add to it) and without a kept blank.
-  const textHeight = (el: HTMLElement) => (threadColRef.current ? columnHeight(el, threadColRef.current) : 0) - laneHeight(el)
+  const textHeight = (el: HTMLElement) => columnHeight(el, threadColRef.current!) - laneHeight(el)
   const textRef = React.useRef(0) // its height when the view was last placed on a blank
   // Show earlier pressed: how far the view's top was from the chat's last line, kept until the older page is drawn.
   const earlierRef = React.useRef<{ below: number; pages?: number } | null>(null)
   // Show earlier's page went in above (the store counted one more page): the reader stays where they were (the old screen's
   // rule), not at the top. A live event or a failed read meanwhile leaves it waiting for the page.
   const landEarlier = (el: HTMLElement) => {
-    const pressed = earlierRef.current, column = threadColRef.current
-    if (!column || !pressed || activeChat?.pages === pressed.pages) return false
+    const pressed = earlierRef.current
+    if (!pressed || activeChat?.pages === pressed.pages) return false
     earlierRef.current = null
     textRef.current = textHeight(el)
-    readTopRef.current = readAt(el, column, textRef.current - pressed.below)
+    readTopRef.current = readAt(el, threadColRef.current!, textRef.current - pressed.below)
     return true
   }
   // Where the scroller was last seen at rest: set by the reader's scroll (onScroll) and by each scroll made here, so a scroll
@@ -1965,6 +1965,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The scroller shows the chat: Chat Focus, or Dev with the chat beside the editor. Mission (and a phone's Dev) draw their
   // page in it, and Dev without the chat hides it; either way the reader's place waits for the chat to show again.
   const chatShown = snap.focus === "dev" && !isPhone ? devChat : snap.focus === "chat"
+  const threadShown = chatShown && !page && !projectPage // a page drawn in the scroller keeps its own place
   React.useLayoutEffect(() => {
     followRef.current = true
     setFarUp(false)
@@ -1973,13 +1974,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     blank(threadColRef.current) // nor does the blank kept under it
   }, [activeChat?.id])
   React.useLayoutEffect(() => {
-    const el = threadScrollRef.current, column = threadColRef.current
-    if (!el || page || projectPage || !chatShown || landEarlier(el)) return // a page drawn in this scroller keeps its own place
+    const el = threadScrollRef.current, column = threadColRef.current!
+    if (!el || !threadShown || landEarlier(el)) return
     if (followRef.current) {
       if (movedUp(el)) followRef.current = false
       else {
         // The blank never outlasts the place it keeps: shorter text (a reload, steps hidden) brings the view up with its last line.
-        if (column?.style.minHeight) { const less = Math.max(0, textRef.current - textHeight(el)); textRef.current -= less; readAt(el, column, restTop(el) - less) }
+        if (column.style.minHeight) { const less = Math.max(0, textRef.current - textHeight(el)); textRef.current -= less; readAt(el, column, restTop(el) - less) }
         readTopRef.current = follow(el)
       }
     }
@@ -1989,22 +1990,22 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // again puts the reader back where they were, or at the bottom when they were following.
   React.useLayoutEffect(() => {
     const el = threadScrollRef.current
-    if (page || projectPage || !chatShown) blank(threadColRef.current) // a page drawn here has no blank under it
-    if (el && !page && !projectPage && chatShown && !landEarlier(el)) { if (followRef.current) readTopRef.current = follow(el); else { el.scrollTop = readTopRef.current; readTopRef.current = restTop(el) } }
-  }, [page, projectPage, chatShown])
+    if (!threadShown) blank(threadColRef.current) // a page drawn here has no blank under it
+    else if (el && !landEarlier(el)) { if (followRef.current) readTopRef.current = follow(el); else { el.scrollTop = readTopRef.current; readTopRef.current = restTop(el) } }
+  }, [threadShown])
   // The scroller itself got shorter (a phone's pinned cards opened above the box, the box grew): no redraw runs the follow
   // above, so a reader at the end would sit short of the last line until the next event.
   React.useEffect(() => {
     const el = scrollEl
     if (!el || typeof ResizeObserver === "undefined") return
     // A scroller drawn anew starts at its top: a reader who was following starts at the end (the old one's place means nothing here).
-    if (followRef.current && !page && !projectPage && chatShown) readTopRef.current = follow(el)
+    if (followRef.current && threadShown) readTopRef.current = follow(el)
     const ro = new ResizeObserver(() => {
-      if (followRef.current && !page && !projectPage && chatShown && !movedUp(el)) readTopRef.current = follow(el)
+      if (followRef.current && threadShown && !movedUp(el)) readTopRef.current = follow(el)
     })
     ro.observe(el, { box: "border-box" }) // its own size; its content is the follow above's
     return () => ro.disconnect()
-  }, [page, projectPage, chatShown, scrollEl]) // the scroller mounted now: a phone's first chat, or a window crossing 48rem
+  }, [threadShown, scrollEl]) // the scroller mounted now: a phone's first chat, or a window crossing 48rem
 
   // Keep the 760px reading column anchored to the viewport centre; the sidebar width changes its x only when free space is too small.
   // When a floating right panel overlaps it, pull ONLY the right edge in. Width animates only on panel open/close, never during a drag.
@@ -3374,11 +3375,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               // the follow makes after a send must not drop it while the words are still selected.
               if (!boxOpenRef.current) readSel()
               const el = e.currentTarget
-              if (page || projectPage || !chatShown) return // the page's own scroll is not where the chat was read
+              if (!threadShown) return // the page's own scroll is not where the chat was read
               // The reader wins over the follow: any move up stops it (else the next line pulls the view back down mid-scroll and
               // it jumps), and only the end itself starts it again: a redraw that shifts a view short of the end down a little
               // is not the reader going back. A move up that only shrinking content made sits at the bottom, so it does not count.
-              if (threadColRef.current && restTop(el) < readTopRef.current) trim(el, threadColRef.current)
+              if (restTop(el) < readTopRef.current) trim(el, threadColRef.current!)
               if (movedUp(el)) followRef.current = false
               else if (atEnd(el)) followRef.current = true
               readTopRef.current = restTop(el)
@@ -3739,7 +3740,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             aria-hidden="true"
             className="next-fade-edge-b pointer-events-none absolute inset-x-0 bottom-0 z-10 h-7"
           />
-          {isPhone && farUp && chatShown && !page && !projectPage && (
+          {isPhone && farUp && threadShown && (
             <Button
               type="button"
               variant="secondary"
