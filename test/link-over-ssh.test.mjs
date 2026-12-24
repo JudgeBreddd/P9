@@ -404,7 +404,9 @@ test('An ssh that cannot start ends the request to a Windows machine, not P9', {
   const tunnel = await connectWindows({ host: 'windows-b', ssh: program, folder });
   t.after(() => tunnel.close());
   await rename(program, program + '-gone');
-  await assert.rejects(tunnel.check(5000), (error) => !/timeout/i.test(error.message)); // an uncaught error would fail this test
+  // A new connection (a request may use one that is open already). An uncaught error would fail this test.
+  const client = connect(path.join(folder, 'daemon.sock')); client.on('error', () => {});
+  await new Promise((resolve) => client.once('close', resolve).resume());
 });
 
 test('Link over ssh to a Windows P9 from before private addresses says to update it there', { timeout: 60000, skip }, async (t) => {
