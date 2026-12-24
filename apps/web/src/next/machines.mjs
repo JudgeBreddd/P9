@@ -39,20 +39,22 @@ export function normalizeAddress(raw) {
 }
 
 // What the link form takes beyond a full address: a bare MagicDNS name (with the tailnet suffix this machine's tailscale
-// reports) or a *.ts.net name with no scheme. Both become https, and everything still goes through normalizeAddress.
+// reports) or a *.ts.net name with no scheme, either with a port after it. Both become https, and everything still goes through normalizeAddress.
 const LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
 const BARE = new RegExp(`^${LABEL}$`, 'i');
 const SUFFIX = new RegExp(`^(?:${LABEL}\\.)+${LABEL}$`, 'i');
-const TS_NAME = new RegExp(`^((?:${LABEL}\\.)+ts\\.net)\\.?/?$`, 'i');
-export const bareName = (raw) => BARE.test(raw.trim());
+const TS_NAME = new RegExp(`^((?:${LABEL}\\.)+ts\\.net)\\.?(:\\d{1,5})?/?$`, 'i');
+const PORT = /:\d{1,5}$/;
+export const bareName = (raw) => BARE.test(raw.trim().replace(PORT, ''));
 
 export function expandAddress(raw, suffix) {
   if (typeof raw !== 'string') return null;
   const typed = raw.trim();
   const named = TS_NAME.exec(typed);
-  if (named) return normalizeAddress('https://' + named[1]);
+  if (named) return normalizeAddress('https://' + named[1] + (named[2] ?? ''));
   if (!bareName(typed)) return normalizeAddress(typed);
-  return suffix && SUFFIX.test(suffix) ? normalizeAddress(`https://${typed}.${suffix}`) : null;
+  const [name, port] = typed.split(':');
+  return suffix && SUFFIX.test(suffix) ? normalizeAddress(`https://${name}.${suffix}${port ? ':' + port : ''}`) : null;
 }
 
 const safeRead = (storage) => {
