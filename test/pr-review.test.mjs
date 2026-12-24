@@ -66,7 +66,7 @@ async function setup(t, prs) {
     note: async (id, text, from, title) => { if (w.answer.status < 300) w.sent.push({ to: id, note: text, from, title }); return w.answer; },
   };
   const link = { row, projectGithub: (id) => id === P && w.repo ? { repo: w.repo } : undefined,
-    chatsAt: (of, archived = false) => db.prepare('SELECT id, branch FROM conversations WHERE archived = ?').all(archived ? 1 : 0).filter((c) => of(c.id)).map((c) => ({ id: c.id, folder: w.folders[c.id] ?? '/x', branch: c.branch })) };
+    chatsAt: (of = () => true, archived = false) => db.prepare('SELECT id, branch FROM conversations WHERE archived = ?').all(archived ? 1 : 0).filter((c) => of(c.id)).map((c) => ({ id: c.id, folder: w.folders[c.id] ?? '/x', branch: c.branch })) };
   const linkedRepo = (id) => row(id) ? link.projectGithub(row(id).project)?.repo ?? null : link.projectGithub(id)?.repo;
   const review = createPrReview({ db, chat, link, linkedRepo, every: 0 });
   const read = (n = '13', id = P) => review.read(id, n), act = (body, n = '13') => review.act(P, n, body);
