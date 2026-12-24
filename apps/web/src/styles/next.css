@@ -296,16 +296,25 @@ body {
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
 }
 
-/* While running, the composer's stop button becomes a round red stop button. */
+/* While running, the composer's send button is a round Stop: grey, and red only under the pointer, on keyboard focus
+   and while pressed. A phone keeps :hover after a tap, so hover counts only where there is one. */
 [data-slot="composer"] button[aria-label="Stop"] {
   border-radius: 9999px;
-  background-color: var(--destructive);
-  color: var(--ink-pure);
+  background-color: var(--secondary);
+  color: var(--foreground);
 }
 
-[data-slot="composer"] button[aria-label="Stop"]:hover {
-  background-color: color-mix(in srgb, var(--destructive) 85%, white);
-  color: var(--ink-pure);
+[data-slot="composer"] button[aria-label="Stop"]:focus-visible,
+[data-slot="composer"] button[aria-label="Stop"]:active {
+  background-color: var(--destructive);
+  color: var(--background);
+}
+
+@media (hover: hover) {
+  [data-slot="composer"] button[aria-label="Stop"]:hover {
+    background-color: var(--destructive);
+    color: var(--background);
+  }
 }
 
 /* A quote chip clicked: its text in the reply flashes for about a second (NextApp jumpTo, CSS highlights). */

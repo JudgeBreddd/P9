@@ -7,6 +7,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CircleArrowUpIcon,
+  CircleIcon,
   Columns2Icon,
   Loader2Icon,
   SettingsIcon,
@@ -123,7 +124,7 @@ function ThreadCard({
         <span className="inline-flex shrink-0 items-center gap-1.5">
           {thread.machineIcon && <span data-slot="thread-machine" className="inline-flex shrink-0 text-muted-foreground/80 [&_svg]:size-3">{thread.machineIcon}</span>}
           {!!thread.asks && (
-            <span data-slot="thread-asks" className="rounded-full border border-ring/50 px-1.5 py-0.5 font-medium text-ring tabular-nums">
+            <span data-slot="thread-asks" className="rounded-full border border-(--status-amber)/50 px-1.5 py-0.5 font-medium text-(--status-amber) tabular-nums">
               {thread.asks === 1 ? "1 Ask" : `${thread.asks} Asks`}
             </span>
           )}
@@ -143,7 +144,7 @@ function ThreadCard({
             <WorkingFor since={thread.since} fixed={thread.elapsed} />
           </span>
         ) : thread.state === "needs-review" ? (
-          <span data-slot="thread-needs" className="shrink-0 text-[11px] font-medium text-ring">Needs you</span>
+          <span data-slot="thread-needs" className="shrink-0 text-[11px] font-medium text-(--status-amber)">Needs you</span>
         ) : (
           <span className="inline-flex shrink-0 items-center gap-1">
             {thread.pr && (
@@ -329,6 +330,10 @@ const FOOTER_ITEMS: { id: SidebarFooterAction; label: string; Icon: React.Compon
   { id: "settings", label: "Settings", Icon: SettingsIcon },
 ]
 
+// What the Updates arrow says when it is not grey. downloading: the arrow fills from the bottom with percent, or its ring
+// pulses while percent is unknown or too small to see. label names the state and not the number, so a screen reader hears it once.
+export type UpdateArrow = { tone: "downloading" | "ready" | "waiting"; label: string; percent?: number | null }
+
 export function SidebarFooter({
   active,
   onAction,
@@ -337,8 +342,8 @@ export function SidebarFooter({
 }: {
   active?: SidebarFooterAction | null
   onAction: (action: SidebarFooterAction) => void
-  // The Updates arrow: undefined hides it (a window with no updater), true colors it (an update waits).
-  update?: boolean
+  // The Updates arrow: undefined hides it (a window with no updater), null leaves it grey.
+  update?: UpdateArrow | null
   className?: string
 }) {
   return (
@@ -346,34 +351,49 @@ export function SidebarFooter({
       data-slot="sidebar-footer"
       className={cn("flex shrink-0 items-center gap-0.5 border-t border-border pt-2.5", className)}
     >
-      {FOOTER_ITEMS.filter(({ id }) => id !== "updates" || update !== undefined).map(({ id, label, Icon }) => (
-        <Tooltip key={id}>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                data-slot={`sidebar-footer-${id}`}
-                aria-label={id === "updates" && update ? "Update available" : label}
-                aria-pressed={active === id}
-                onClick={() => onAction(id)}
-                className={cn(
-                  "h-8 w-8 min-w-0 shrink rounded-lg",
-                  id === "updates" && update
-                    ? "text-(--status-green) hover:bg-accent/60"
-                    : active === id
-                    ? "bg-accent text-foreground"
-                    : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-                )}
-              />
-            }
-          >
-            <Icon className="size-4" />
-          </TooltipTrigger>
-          <TooltipContent side="top">{id === "updates" && update ? "Update available" : label}</TooltipContent>
-        </Tooltip>
-      ))}
+      {FOOTER_ITEMS.filter(({ id }) => id !== "updates" || update !== undefined).map(({ id, label, Icon }) => {
+        const arrow = id === "updates" ? update : null
+        const name = arrow?.label ?? label
+        const filled = arrow?.tone === "downloading" ? arrow.percent : undefined
+        return (
+          <Tooltip key={id}>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  data-slot={`sidebar-footer-${id}`}
+                  data-update={arrow?.tone}
+                  aria-label={name}
+                  aria-pressed={active === id}
+                  onClick={() => onAction(id)}
+                  className={cn(
+                    "h-8 w-8 min-w-0 shrink rounded-lg",
+                    // A state's colour stays under the pointer, where its hover text is read.
+                    arrow?.tone === "ready" ? "text-(--status-green) hover:bg-accent/60 hover:text-(--status-green)"
+                      : arrow?.tone === "waiting" ? "text-(--status-amber) hover:bg-accent/60 hover:text-(--status-amber)"
+                      : arrow?.tone === "downloading" ? "text-muted-foreground hover:bg-accent/60 hover:text-muted-foreground"
+                      : active === id ? "bg-accent text-foreground"
+                      : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+                  )}
+                />
+              }
+            >
+              {arrow?.tone === "downloading" ? (
+                <span className="relative inline-flex">
+                  <Icon className="size-4" />
+                  {filled == null || filled < 10 // under that the fill cannot be seen
+                    ? <CircleIcon data-slot="update-pulse" className="absolute inset-0 size-4 animate-pulse text-ring motion-reduce:animate-none" />
+                    : <CircleArrowUpIcon data-slot="update-fill" className="absolute inset-0 size-4 text-ring transition-[clip-path] duration-500 motion-reduce:transition-none"
+                        style={{ clipPath: `inset(${100 - filled}% 0 0 0)` }} />}
+                </span>
+              ) : <Icon className="size-4" />}
+            </TooltipTrigger>
+            <TooltipContent side="top">{filled == null ? name : `${name}: ${filled}%`}</TooltipContent>
+          </Tooltip>
+        )
+      })}
     </div>
   )
 }

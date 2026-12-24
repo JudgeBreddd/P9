@@ -152,6 +152,13 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'held': if (mine(d) && !d.again) s.said = Math.max(s.said || 0, ev.at); (s.held ||= []).push({ id: d.id, text: d.text, when: d.when, at: ev.at, ...(d.info && { info: true }), ...(d.fixed && { fixed: true }), ...(d.from && { from: d.from }) }); break;
     case 'macro': if (d?.run?.id) { mergeRun(s, d.run); if (d.run.state === 'running') on.macroList?.(s); } break; // a macro run's start and its end (the card's rows); running marks the last run
     case 'held-text': for (const h of s.held || []) if (h.id === d.id) { h.text = d.text; if (d.when) h.when = d.when; } break;
+    // P9's keep-warm message restarted the cache's hour; one line, updated in place.
+    case 'warm': {
+      s.lastEnd = ev.at;
+      const line = { t: 'notice', warm: true, text: 'Kept warm ' + (d.n === 1 ? 'once' : d.n + ' times') + ' while waiting' };
+      if (last?.warm) s.events[s.events.length - 1] = line; else s.events.push(line);
+      break;
+    }
     // A front chat's back-lane turn: the worker events it took and its reply, a row of the back lane's line.
     case 'lane': s.events.push({ t: 'lane', events: Array.isArray(d.events) ? d.events : [], reply: d.reply ?? '', at: ev.at }); break;
     // A note from another chat that waits for this chat's next message: shown where it arrived; it started nothing.
@@ -187,7 +194,7 @@ export function applyEvent(s, ev, into, on = {}) {
       // already going when the list came by the list's turnAt; only a real end clears it (settle, this costed usage, a no-turn Stop).
       // A prompt sent into a running unprompted run starts the count again from the prompt (case 'user').
       // The list's server turnAt (chat.mjs, list) follows this same rule. Change both together.
-      if (s.state === 'running' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(d.sessionUpdate)) { s.turnAt ??= ev.at; s.working = true; }
+      if (s.state === 'running' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(d.sessionUpdate) && !d._meta?.['p9/ledger']) { s.turnAt ??= ev.at; s.working = true; }
       else if (d.sessionUpdate === 'usage_update' && d.cost && !s.prompted) s.working = false, s.turnAt = null;
       // Every agent request reads and re-warms the prompt cache, so the cache clock starts again from any agent output: a
       // turn nobody prompted (a background task's wake-up left the clock at 57 min) and a long prompted

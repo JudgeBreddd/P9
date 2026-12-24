@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { FRONT_NAME, SHORT } from './agents.mjs';
 import { authority } from './authority.mjs';
+import { createKeepWarm } from './keep-warm.mjs';
 
 export const QUESTION_MAX = 500, OPTION_MAX = 120, OPTIONS_MAX = 6, WHY_MAX = 500, OPEN_MAX = 10, ANSWER_MAX = 10_000;
 export const CHOICE_MAX = 800, MINUTES = 10, MINUTES_MAX = 7 * 24 * 60; // CHOICE_MAX fits every option of a tick-some Ask, one a line
@@ -35,7 +36,7 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   // What the agent goes with when no answer comes. fallback and minutes: its ifNoAnswer (null: wait). due: when P9 goes
   // with fallback; set while the timer runs, and until the agent was told, so a restart in between tells it again. chosen: what
   // the agent went with, by P9's timer or chose_ask (chosenBy), with why and when. The Ask stays open: the user can still answer.
-  for (const [column, type] of Object.entries({ ticked: 'TEXT', perms: 'TEXT', fallback: 'TEXT', minutes: 'INTEGER', due: 'INTEGER', chosen: 'TEXT', chosenWhy: 'TEXT', chosenAt: 'INTEGER', chosenBy: 'TEXT', act: 'TEXT' }))
+  for (const [column, type] of Object.entries({ ticked: 'TEXT', perms: 'TEXT', fallback: 'TEXT', minutes: 'INTEGER', due: 'INTEGER', chosen: 'TEXT', chosenWhy: 'TEXT', chosenAt: 'INTEGER', chosenBy: 'TEXT', act: 'TEXT', warmOff: 'TEXT' }))
     if (!db.prepare('PRAGMA table_info(asks)').all().some((c) => c.name === column)) db.exec(`ALTER TABLE asks ADD COLUMN ${column} ${type}`);
   // An answer is 'delivering' between its claim and the chat taking it. A restart in that gap leaves the answer unknown:
   // open again, so the user can answer once more (at worst the chat gets it twice; never not at all).
@@ -61,6 +62,9 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   // A held Ask (a front chat worker's, held: ask) is closed as an open one is: the front chat answers it, or it is withdrawn.
   const close = (id, set, values) => db.prepare(`UPDATE asks SET ${set}, closed = ? WHERE id = ? AND state IN ('open', 'held')`).run(...values, now(), id).changes === 1;
   const on = () => db.prepare("SELECT value FROM prefs WHERE key = 'asks'").get()?.value === 'on';
+  // held is every reason P9 may not start a turn there by itself (the timer's own checks below).
+  // Only asked, never started: a stopped worker's place under Workers per chat, which wake() takes, is given straight back.
+  const warm = createKeepWarm({ chat, now, asksOn: on, held: (id) => { const place = wake(id); place?.release?.(); return Boolean(asleep(id) || chat.halted?.(id) || place?.error); } });
 
   // perms (internal, hands_off): the key whose permissions list this Ask's answer becomes. held: a front chat worker's Ask,
   // kept from the user (no list, no bell) until the front chat's back lane answers it or shows it (release).
@@ -252,12 +256,14 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   function list({ chat: one, all } = {}) {
     prune();
     const rows = db.prepare(`SELECT * FROM asks WHERE (? IS NULL OR chat = ?) AND ((? AND state <> 'held') OR ${OPEN}) ORDER BY at`).all(one ?? null, one ?? null, all ? 1 : 0);
-    return { on: on(), asks: rows.map((r) => ({ ...shown(r), title: chat.info(r.chat)?.title ?? null, age: now() - r.at })) };
+    return { on: on(), ...(!warm.on() && { warm: false }), asks: rows.map((r) => ({ ...shown(r), title: chat.info(r.chat)?.title ?? null, age: now() - r.at })) };
   }
-  const setOn = (value) => {
-    if (typeof value !== 'boolean') return { status: 400, error: 'request-refused' };
-    db.prepare("INSERT INTO prefs (key, value) VALUES ('asks', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(value ? 'on' : 'off');
-    return { on: on() };
+  // The Settings switches: Asks (value), or keeping waiting chats warm (keep), one a call.
+  const setOn = (value, keep) => {
+    const [key, set] = keep === undefined ? ['asks', value] : ['keep-warm', keep];
+    if (typeof set !== 'boolean' || (keep !== undefined && value !== undefined)) return { status: 400, error: 'request-refused' };
+    db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, set ? 'on' : 'off');
+    return key === 'asks' ? { on: on() } : { warm: warm.on() };
   };
   // A held Ask, shown to the user (the front chat's lane could not answer it). held(id): its row while held, else null.
   const held = (id) => { const r = get(id); return r?.state === 'held' ? r : null; };
@@ -267,5 +273,5 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   const openOf = (one) => db.prepare("SELECT id, question FROM asks WHERE chat = ? AND state = 'open' ORDER BY at LIMIT 1").get(one) ?? null;
   const perms = (key) => JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('perms:' + key)?.value ?? '[]');
   arm();
-  return { ask, raise, raised, lower, chose, withdraw, answer, list, setOn, perms, held, release, closeAll, openOf, stop: () => clearTimeout(timer) };
+  return { ask, raise, raised, lower, chose, withdraw, answer, list, setOn, perms, held, release, closeAll, openOf, warm, stop: () => clearTimeout(timer) };
 }

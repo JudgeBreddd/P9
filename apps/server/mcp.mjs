@@ -973,11 +973,15 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       const args = object(params.arguments) ? params.arguments : {};
       let result;
       // A refusal is the tool's answer (isError), never a protocol error, so the agent reads its reason.
-      const call = () => calls[params.name](args, as, signal);
+      const call = () => calls[params.name](args, as, signal, conversation);
       // Peer help (SECURITY.md § Delegate): while this chat's turn answers another chat's question, only the tools
       // that read run. A list of what may run, so a tool added later is refused until someone puts it here.
       if (chat.answering(conversation) && !ANSWERING.has(params.name)) {
         return { content: [{ type: 'text', text: JSON.stringify({ error: 'answer-only', detail: 'This turn answers another chat\'s question and is read-only: answer in your reply.' }, null, 2) }], isError: true };
+      }
+      // P9's keep-warm message asks for no tool; one called anyway does nothing.
+      if (chat.warmTool?.(conversation)) {
+        return { content: [{ type: 'text', text: JSON.stringify({ error: 'keep-warm', detail: 'This is P9\'s keep-warm message: use no tools, reply only: ok.' }, null, 2) }], isError: true };
       }
       try {
         if (args.space === undefined || !SPACE_TOOLS.has(params.name)) result = await call();

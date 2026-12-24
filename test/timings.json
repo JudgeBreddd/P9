@@ -158,6 +158,7 @@
   "next-asks.test.mjs": 3,
   "next-bundle.test.mjs": 3,
   "next-chat-layout.test.mjs": 35,
+  "next-colour-touches.test.mjs": 30,
   "next-chat-search.test.mjs": 11,
   "next-chats-daemon.test.mjs": 237,
   "next-code-colours.test.mjs": 13,

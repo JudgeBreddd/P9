@@ -19,7 +19,7 @@ const UPDATE_TEXT = {
   off: u => 'Automatic updates are off' + (u.reason ? ': ' + u.reason : '') + '.',
   idle: u => u.available ? 'P9 ' + u.available + ' is out.' : 'You have the newest P9.',
   checking: () => 'Checking for a newer P9…',
-  downloading: u => 'Downloading P9 ' + (u.available || '') + '…',
+  downloading: u => 'Downloading P9 ' + (u.available || '') + (typeof u.percent === 'number' ? ': ' + u.percent + '%' : '…'),
   ready: u => 'P9 ' + (u.available || '') + ' is downloaded. Restart to update, or P9 asks again the next time it opens.',
   error: u => 'The last check failed' + (u.reason ? ': ' + u.reason : '') + '.',
 };
