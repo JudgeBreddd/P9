@@ -261,9 +261,7 @@ test('chat-events: the reply still being written is the working agent\'s newest 
   const written = () => toMessages(s).filter((m) => m.writing).map((m) => m.text);
   applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'hi' }, at: 1 });
   text('One', 'm1');
-  assert.deepEqual(written(), [], 'not working: nothing is being written');
-  s.working = true;
-  assert.deepEqual(written(), ['One']);
+  assert.deepEqual(written(), ['One'], 'the agent\'s output marks the chat working');
   // An approval a subagent opened leaves the agent writing; a notice or a worker report after the reply is not its end.
   s.pending = 'approval';
   applyEvent(s, { conversation: 'c1', type: 'error', data: { message: 'Something failed.' }, at: 2 });
