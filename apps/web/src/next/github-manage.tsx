@@ -56,8 +56,8 @@ function Many({ label, now, all, off, set }: { label: string; now: string[]; all
     <DropdownMenuTrigger render={<Button type="button" variant="outline" size="sm" className="max-w-full min-w-0 pointer-coarse:h-11" />}>
       <span className="shrink-0 text-muted-foreground">{label}</span><span className="truncate">{now.join(", ") || "None"}</span><ChevronDown aria-hidden="true" />
     </DropdownMenuTrigger>
-    <DropdownMenuContent align="start" className="max-h-72 max-w-80 min-w-44 overflow-y-auto">
-      {listed.length ? listed.map((l) => <DropdownMenuCheckboxItem key={l.name} checked={now.includes(l.name)} disabled={off} closeOnClick onCheckedChange={(on) => set(l.name, on)}>
+    <DropdownMenuContent align="start" className="max-h-72 max-w-80 min-w-44 overflow-y-auto bg-popover">
+      {listed.length ? listed.map((l) => <DropdownMenuCheckboxItem key={l.name} checked={now.includes(l.name)} disabled={off} closeOnClick className="pointer-coarse:min-h-11" onCheckedChange={(on) => set(l.name, on)}>
         {l.color && <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ background: `#${l.color}` }} />}<span className="truncate">{l.name}</span>
       </DropdownMenuCheckboxItem>) : <p className="px-2 py-1.5 text-sm text-muted-foreground">The repository has none.</p>}
     </DropdownMenuContent>
@@ -131,8 +131,8 @@ export function GithubManage({ repo, head, state, carryOn, call, unarchive, open
   const people = v.choices.people.map((name) => ({ name, color: null }))
 
   return <section aria-label="Manage" data-slot="pr-manage" className="flex flex-col gap-2">
-    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground pointer-coarse:[&>button]:h-11">
-      {open && v.behind !== null && <span data-slot="pr-behind">{!v.behind ? `Up to date with ${v.base}` : `${commits(v.behind)} behind ${v.base}`}{v.conflicts && (v.behind ? ". It has conflicts, so it can’t be updated here" : ". It has conflicts")}</span>}
+    <div className="flex flex-wrap items-center gap-2 text-xs pointer-coarse:[&>button]:h-11">
+      {open && v.behind !== null && <span data-slot="pr-behind" className="text-muted-foreground">{!v.behind ? `Up to date with ${v.base}` : `${commits(v.behind)} behind ${v.base}`}{v.conflicts && (v.behind ? ". It has conflicts, so it can’t be updated here" : ". It has conflicts")}</span>}
       {open && !!v.behind && !v.conflicts && v.can.branch && <>
         <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void run(update("MERGE"))}>Update branch…</Button>
         <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void run(update("REBASE"))}>Update with rebase…</Button>

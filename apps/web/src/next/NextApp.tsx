@@ -115,7 +115,7 @@ import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs
 import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { askingChat } from "../phone-projects.mjs"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
@@ -163,7 +163,7 @@ import { MODAL } from "./over-view"
 import { Bell, restart as restartP9 } from "./bell"
 import { wireRemoteNotices } from "./remote-notices"
 import { ChatSearch, type SearchHit } from "./chat-search"
-import { Box, focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
+import { focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
 const SettingsWindow = lazy(() => import("./settings").then((m) => ({ default: m.SettingsWindow })))
 import { tellMode } from "./session-mode"
 import { oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
@@ -195,6 +195,7 @@ const ReplyFile = lazy(() => loadFiles().then((m) => ({ default: m.ReplyFile }))
 const Anymouse = lazy(() => import("./anymouse"))
 const CommandListDialog = lazy(() => import("./command-list"))
 const GithubPage = lazy(() => import("./github-page"))
+const WhatsNew = lazy(() => import("./whats-new-window"))
 const UsagePage = lazy(() => import("./usage-page").then((m) => ({ default: m.UsagePage })))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
@@ -1427,10 +1428,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
   // After an update, the old screen's What's new: main answers once per start, so a reload does not show it again. The list
   // ships with the app (only when it is this version's); Full list of changes opens the release's page.
-  const [news, setNews] = React.useState<{ version: string; from: string | null; link: string; ping?: boolean; changes: string[] } | null>(null)
-  const [newsPing, setNewsPing] = React.useState(true) // the usage ping, asked once in What's new, ticked: closing keeps it on
-  // The list is loaded only when there is news: a kilobyte or more of sentences, out of what every start parses.
-  React.useEffect(() => { if (!pane) (window as any).p9?.whatsNew?.().then(async (w: any) => { if (!w) return; const { WHATS_NEW } = await import("../whats-new.mjs"); setNews({ ...w, changes: WHATS_NEW.version === w.version ? WHATS_NEW.changes : [] }) }).catch(() => {}) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const [news, setNews] = React.useState<React.ComponentProps<typeof WhatsNew>["news"] | null>(null)
+  React.useEffect(() => { if (!pane) (window as any).p9?.whatsNew?.().then(setNews).catch(() => {}) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => pane ? undefined : wireRemoteNotices(), []) // eslint-disable-line react-hooks/exhaustive-deps -- a remote's update steps, its dropped connection and missing setup, in the bell
   // Split view's pane leaves these to the main pane's: one listener per window, or a click would copy or ask twice.
   React.useEffect(() => {
@@ -4285,23 +4284,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               </DialogContent>
             </Dialog>
           ) })()}
-        <Dialog open={!!news} onOpenChange={(open) => { if (!open) setNews(null) }}>
-          <DialogContent data-slot="whats-new" showCloseButton={false} className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-md">
-            <DialogTitle>Updated to {news?.version}</DialogTitle>
-            {news && ((changes) => <DialogDescription render={<div />} className="min-h-0 overflow-y-auto text-sm text-foreground">
-              <p>P9 went from {news.from || "an earlier version"} to {news.version}.{changes.length ? " What changed:" : ""}</p>
-              {changes.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5">{changes.map((c, i) => <li key={i}>{c}</li>)}</ul>}
-            </DialogDescription>)(news.changes)}
-            {news?.ping && <p data-slot="ping-ask" className="text-sm">The usage ping is on. Untick it to turn it off; Settings → Privacy changes it later.{" "}
-              <Button variant="link" className="h-auto p-0" onClick={() => openLink("https://github.com/JudgeBreddd/P9/blob/main/SECURITY.md#usage-ping")}>What is sent</Button></p>}
-            {news?.ping && <Box title="Send a usage ping" on={newsPing} busy={false} note={PING_NOTE}
-              change={(on) => (window as any).p9.ping(on).then((p: { on: boolean }) => setNewsPing(p.on), () => {})} />}
-            <DialogFooter>
-              <Button variant="outline" onClick={() => news && openLink(news.link)}>Full list of changes</Button>
-              <Button variant="outline" autoFocus onClick={() => setNews(null)}>Close</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        {news && <React.Suspense fallback={null}><WhatsNew news={news} openLink={openLink} close={() => setNews(null)} /></React.Suspense>}
         <Dialog open={!!linkAsk} onOpenChange={(open) => { if (!open) answerLink("no") }}>
           <DialogContent data-slot="link-ask" showCloseButton={false} className="sm:max-w-md">
             <DialogTitle>Open this link in your browser?</DialogTitle>

@@ -265,6 +265,10 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     await hub.locator('[data-row="example/shop#19"]').getByText('Nothing for 3 h: its chat is stopped, checks passed').waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing hangs past the edge: ' + say);
     await shot('github-page-stalled');
+    await page.evaluate(() => document.documentElement.classList.remove('dark'));
+    await page.waitForTimeout(500);
+    await shot('github-page-stalled-light');
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
     // Continue opens the PR view with its words ready.
     if (!phone) {
       await page.evaluate(() => { window.owner = true; });

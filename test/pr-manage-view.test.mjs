@@ -38,7 +38,16 @@ async function openPr(t, { server, browser }, { manage = {}, phone = false } = {
     try { await dialog.getByText('Cards keep their cents.').waitFor({ timeout: 3000 }); break; } catch (e) { if (!left) throw e; }
   }
   const box = (name) => dialog.getByRole('region', { name, exact: true }), button = (name) => slot('pr-manage').getByRole('button', { name, exact: true });
-  const shot = async (name) => { await page.waitForTimeout(700); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
+  // Dark, then light: the colours fade, so each waits.
+  const shot = async (name) => {
+    if (process.env.GITHUB_ACTIONS) return;
+    for (const theme of ['', '-light']) {
+      await page.evaluate((light) => document.documentElement.classList.toggle('dark', !light), !!theme);
+      await page.waitForTimeout(700);
+      console.log(`P9_SHOT ${name}${theme} ` + (await page.screenshot()).toString('base64'));
+    }
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+  };
   return { page, errors, dialog, slot, box, button, shot, acts: () => page.evaluate(() => window.acts), replies: (...r) => page.evaluate((r) => window.replies.push(...r), r),
     now: (over) => page.evaluate((over) => { window.manage = { ...window.manage, ...over }; }, over) };
 }
@@ -111,6 +120,7 @@ test('labels, people, draft and close on a phone: one act each, close asks first
   await p.shot('pr-manage-labels-phone');
   await p.page.getByRole('menuitemcheckbox', { name: 'checkout' }).click();
   await more.getByRole('button', { name: /^Reviewers/ }).click();
+  await p.page.getByRole('menuitemcheckbox', { name: 'ann' }).waitFor();
   assert.deepEqual(await p.page.getByRole('menuitemcheckbox').allInnerTexts(), ['ann'], 'its author is not offered');
   await p.page.getByRole('menuitemcheckbox', { name: 'ann' }).click();
   await more.getByRole('button', { name: 'Make it a draft' }).click();
