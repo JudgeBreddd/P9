@@ -141,9 +141,9 @@ function compact(db, file) {
   }
 }
 
-// The longest quick note, in UTF-16 units, as a textarea's maxLength counts them.
 // SQL that is true of an event a fork did not copy (copy, below). JSON text never holds this unescaped inside a string.
 export const NOT_COPIED = `instr(data, '"p9/fork":true') = 0`;
+// The longest quick note, in UTF-16 units, as a textarea's maxLength counts them.
 export const NOTE_MAX = 20000;
 
 export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
@@ -367,7 +367,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     },
     // A fork's history: one chat's shown events up to a cursor, written again under another chat with their own times.
     // What it leaves out is what must not be there twice or belongs to the first chat's session: what was spent (usage
-    // rows, a turn's usage), its fork points and its session's title. Each copy is marked (COPIED), so a reader that
+    // rows, a turn's usage), its fork points and its session's title. Each copy is marked (NOT_COPIED), so a reader that
     // counts turns or learns from them (telemetry.mjs, memory.mjs) passes it by.
     copy(from, to, through) {
       return Number(statements.copy.run(to, from, through).changes);
