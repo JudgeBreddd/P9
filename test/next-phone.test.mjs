@@ -581,6 +581,8 @@ test('a phone\'s /next draws the server\'s update on the Updates arrow: green wh
   answer = job('building');
   await shows('downloading', `Building P9 ${TO}`, 'inset(50% 0px 0px)');
   await shot(page, 'phone-arrow-half');
+  const dark = (on) => page.evaluate((d) => document.documentElement.classList.toggle('dark', d), on);
+  await dark(false); await shot(page, 'phone-arrow-half-light'); await dark(true);
   answer = job('waiting-turns', 2);
   await shows('downloading', 'Waiting for 2 chats to finish', 'inset(25% 0px 0px)');
   answer = job('restarting');
@@ -616,6 +618,10 @@ test('a phone\'s /next draws the server\'s update on the Updates arrow: green wh
   await page.reload(); await open();
   await shows('ready', `P9 ${TO} is out. Tap to update`);
   await shot(page, 'phone-arrow-green-night');
+  await page.evaluate(() => localStorage.removeItem('p9-next-theme'));
+  await page.reload(); await open();
+  await shows('ready', `P9 ${TO} is out. Tap to update`);
+  await dark(false); await shot(page, 'phone-arrow-green-light');
   assert.deepEqual(errors, []);
 });
 
