@@ -62,8 +62,10 @@ test('/next space art: on at first; the switch turns it off at once and back on,
   await page.waitForFunction(() => [...document.querySelectorAll('[data-slot="space-art"] img')].every(i => i.naturalWidth === 778));
   assert.equal(new Set(asked).size, 2, 'the picture and its glow');
   assert.equal(await art.getAttribute('aria-hidden'), 'true');
+  const thin = await mix(page, '--card', 30);
+  for (let i = 0; i < 100 && (await bar(page)).card !== thin; i += 1) await page.waitForTimeout(100); // the same fade, coming in
   const on = await bar(page);
-  assert.equal(on.card, await mix(page, '--card', 30));
+  assert.equal(on.card, thin);
   assert.equal(on.archived, 'rgb(179, 186, 200)');
   assert.equal(await page.locator('[data-slot="thread-updated"]').first().evaluate(e => { const c = document.createElement('canvas').getContext('2d'); c.fillStyle = getComputedStyle(e).color; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].join(); }), '179,186,200,255', 'the time has no fade');
   // It takes no clicks, and the rest of P9 keeps its grey.
