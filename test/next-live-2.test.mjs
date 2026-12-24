@@ -915,7 +915,7 @@ test('/next shows Copy and Quote under a reply when the pointer or keyboard is o
   await page.evaluate(() => { window.__noCopy = true; });
   await row.getByRole('button', { name: 'Copy this message' }).click();
   await row.locator('[data-slot="copy-failed"]').waitFor();
-  assert.deepEqual(await row.getByRole('button', { name: 'Copy this message' }).evaluate(b => [b.title, b.querySelector('[aria-live]').textContent]), ['Copy failed: denied', 'Copy failed: denied']);
+  assert.deepEqual([await row.getByRole('button', { name: 'Copy this message' }).getAttribute('title'), await row.locator(':scope > [aria-live]').textContent()], ['Copy failed: denied', 'Copy failed: denied'], 'said beside the button, where a screen reader hears it');
   await page.evaluate(() => { window.__noCopy = false; });
   // The sent message has Copy.
   const mine = rows.first();

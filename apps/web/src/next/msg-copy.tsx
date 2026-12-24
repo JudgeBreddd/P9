@@ -8,11 +8,11 @@ export default function MsgCopy({ text, className }: { text: string; className?:
   const [said, setSaid] = React.useState("")
   const timer = React.useRef(0)
   const say = (s: string) => { setSaid(s); clearTimeout(timer.current); timer.current = window.setTimeout(() => setSaid(""), 2000) }
-  return (
+  return (<>
     <Button type="button" variant="ghost" size="icon-xs" aria-label="Copy this message" title={said || "Copy"} className={className}
       onClick={() => void navigator.clipboard.writeText(text).then(() => say("Copied"), (e) => say(`Copy failed: ${e?.message || e}`))}>
       {said === "Copied" ? <CheckIcon data-slot="copied" /> : said ? <XIcon data-slot="copy-failed" className="text-destructive" /> : <CopyIcon />}
-      <span className="sr-only" aria-live="polite">{said}</span>
     </Button>
-  )
+    <span className="sr-only" aria-live="polite">{said}</span>
+  </>)
 }

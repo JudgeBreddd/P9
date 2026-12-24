@@ -262,16 +262,21 @@ test('chat-events: the reply still being written is the working agent\'s newest 
   applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'hi' }, at: 1 });
   text('One', 'm1');
   assert.deepEqual(written(), ['One'], 'the agent\'s output marks the chat working');
-  // An approval a subagent opened leaves the agent writing; a notice or a worker report after the reply is not its end.
+  // An approval a subagent opened leaves the agent writing, and so does a subagent's row: later text joins the reply.
   s.pending = 'approval';
-  applyEvent(s, { conversation: 'c1', type: 'error', data: { message: 'Something failed.' }, at: 2 });
-  s.events.push({ t: 'report', text: 'A worker is done.' });
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 's1', title: 'Run ls', kind: 'execute', status: 'in_progress', _meta: { claudeCode: { parentToolUseId: 'a1' } } }));
+  assert.deepEqual(written(), ['One']);
   text(' more', 'm1');
-  assert.deepEqual(written(), ['One more'], 'the agent\'s reply, not the last row');
-  assert.equal(toMessages(s).find((m) => m.author === 'Worker report').writing, undefined);
+  assert.deepEqual(written(), ['One more']);
   s.pending = null;
+  // A worker report ends the block: text after it is a new reply, and the report is never the one being written.
+  s.events.push({ t: 'report', text: 'A worker is done.' });
+  assert.deepEqual(written(), [], 'nothing more can join the reply before the report');
+  text('Next', 'm1');
+  assert.deepEqual(written(), ['Next']);
+  assert.equal(toMessages(s).find((m) => m.author === 'Worker report').writing, undefined);
   applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Run ls', kind: 'execute', status: 'in_progress' }));
-  assert.deepEqual(written(), [], 'a tool call after it: that reply is whole');
+  assert.deepEqual(written(), [], 'the agent\'s own tool call after it: that reply is whole');
   text('Two', 'm2');
   assert.deepEqual(written(), ['Two']);
   s.working = false;
