@@ -975,7 +975,7 @@ async function openComposerPrPage(t) {
     { id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } },
     { id: 'p2', name: 'Second repo', github: { repo: 'example/other', folder: 'other' } },
   ];
-  const chats = LIST.map((c, i) => (i === 1 ? { ...c, projectId: 'p2', projectName: 'Second repo' } : c));
+  const chats = LIST.map((c, i) => (i === 1 ? { ...c, project: 'p2' } : c));
   const nowIso = new Date(Date.now() - 2 * 3_600_000).toISOString();
   const initialRefs = {
     repo: 'example/shop', age: 0,
