@@ -1,4 +1,4 @@
-// Shared by next-live.test.mjs and next-live-2.test.mjs (one file ran past CI's 600 s per-file limit):
+// Shared by next-live.test.mjs, next-live-2.test.mjs and next-live-3.test.mjs (one file ran past CI's per-file time limit):
 // the fixtures, the test bridge and the helpers both halves use. A helper, not a test file.
 import assert from 'node:assert/strict';
 import http from 'node:http';

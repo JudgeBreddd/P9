@@ -55,7 +55,7 @@ export type SidebarThread = {
   /** Steps in under the chat that started it: the row is indented, at most three steps on screen. */
   depth?: number
   /** The branch's open pull request, where the screen knows it: its number, draft, checks and hover lines. */
-  pr?: { number: number; draft: boolean; checks: string | null; title: string } | null
+  pr?: { number: number; draft: boolean; checks: string | null; tone?: string; title: string } | null
   /** Its agent's open Asks, waiting on the user's answer while it works: a count beside the age. */
   asks?: number
   /** What a pointer resting on the row shows in a card beside it (the app fills it); read only while the card is open. */
@@ -114,7 +114,7 @@ function ThreadCard({
         "h-auto w-full flex-col items-stretch gap-1 rounded-xl border px-2.5 py-2 text-left transition-colors",
         active
           ? "border-ring/45 bg-accent/85 text-foreground hover:bg-accent"
-          : "border-border/60 bg-card/45 text-foreground hover:border-border hover:bg-accent/45"
+          : "border-border/60 bg-card/[var(--thread-card,45%)] text-foreground hover:border-border hover:bg-accent/45"
       )}
     >
       {/* Line 1: muted project name + age on right. Without a mouse the ⋯ button always shows in the top-right
@@ -128,7 +128,7 @@ function ThreadCard({
               {thread.asks === 1 ? "1 Ask" : `${thread.asks} Asks`}
             </span>
           )}
-          {thread.updated && <span data-slot="thread-updated" className="tabular-nums text-muted-foreground/80">{thread.updated}</span>}
+          {thread.updated && <span data-slot="thread-updated" className="tabular-nums text-muted-foreground/[var(--thread-time,80%)]">{thread.updated}</span>}
         </span>
       </div>
 
@@ -148,9 +148,9 @@ function ThreadCard({
         ) : (
           <span className="inline-flex shrink-0 items-center gap-1">
             {thread.pr && (
-              <span data-slot="thread-pr" data-draft={thread.pr.draft || undefined} data-checks={thread.pr.checks ?? undefined} title={thread.pr.title}
-                onClick={onPr && ((e) => { e.stopPropagation(); onPr(thread) })}
-                className={cn("text-[11px] tabular-nums", onPr && "hover:underline", thread.pr.checks === "FAILURE" || thread.pr.checks === "ERROR" ? "text-destructive" : "text-muted-foreground", thread.pr.draft && "opacity-70")}>
+              <span data-slot="thread-pr" data-draft={thread.pr.draft || undefined} data-checks={thread.pr.checks ?? undefined} data-pr-tone={thread.pr.tone ?? "blue"}
+                title={thread.pr.title} onClick={onPr && ((e) => { e.stopPropagation(); onPr(thread) })}
+                className={cn("text-[11px] tabular-nums", onPr && "hover:underline")}>
                 #{thread.pr.number}
               </span>
             )}
@@ -244,7 +244,7 @@ export function SidebarNav({
     >
       {/* The chats, one list (first 10, the rest of a group they cut, and any running or waiting on you, then Show N more) */}
       <section data-slot="sidebar-chats" aria-label="Chats" className="flex flex-col gap-1.5">
-        {!threads.length && <div className="px-1 text-[11.5px] text-muted-foreground/70">No chats</div>}
+        {!threads.length && <div className="px-1 text-[11.5px] text-muted-foreground/[var(--thread-time,70%)]">No chats</div>}
         {shown.map((t) => (
           <ThreadCard
             key={t.id}

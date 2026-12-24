@@ -26,9 +26,18 @@
   --status-green: color-mix(in srgb, var(--success) 80%, black);
   --status-red: color-mix(in srgb, var(--destructive) 90%, black);
   --status-amber: color-mix(in srgb, var(--status-interrupted) 64%, black);
+  --status-purple: #7e22ce;
   --status-amber-bg: color-mix(in oklch, var(--status-interrupted) 14%, transparent);
   --status-amber-line: color-mix(in oklch, var(--status-interrupted) 45%, transparent);
 }
+
+/* PR and issue #N link colours by state (data-pr-tone), updated in place without re-parsing replies. */
+[data-github-reference] { color: var(--link); }
+[data-pr-tone="purple"] { color: var(--status-purple); }
+[data-pr-tone="red"] { color: var(--status-red); }
+[data-pr-tone="green"] { color: var(--status-green); }
+[data-pr-tone="grey"] { color: var(--muted-foreground); }
+[data-pr-tone="blue"] { color: var(--link); }
 
 /* P9 Full-Black Monochrome + Starlight tokens mapped onto Solid Glass CSS variables. */
 .dark {
@@ -48,10 +57,12 @@
   --ink-1: #f2f4f8;
   --ink-2: #9aa2b2;
   --ink-3: #667085;
+  --ink-on-art: #b3bac8;
   --ink-dark: #000000;
 
   --status-green: #34d399;
   --status-amber: #fbbf24;
+  --status-purple: #c084fc;
   --status-amber-bg: #231b0e;
   --status-amber-line: #5a4319;
   --status-red: #f87171;
@@ -369,6 +380,16 @@ body.kbd .next-phone-nav { display: none; }
 }
 [data-slot="chat-dock"] :is([data-slot="goal-bar"], [data-slot="pinned-card"], [data-slot="pinned-fold"] > summary, [data-slot="worker-report"]) {
   background: linear-gradient(var(--panel), var(--panel)), var(--background);
+}
+
+/* The space art behind the left bar (space-art.tsx). While it is there the bar's small grey text is lighter, and its resting
+   cards are thinner so the picture shows through; without it none of this applies. */
+[data-slot="next-sidebar-surface"]:has(> [data-slot="space-art"]) {
+  --muted-foreground: var(--ink-on-art);
+  --thread-card: 30%;
+  --thread-time: 100%;
+  position: relative;
+  isolation: isolate;
 }
 
 /* Notices rise above an open dialog, as the old screen's toasts do (both sit at z-50; a dialog's portal comes later). */
