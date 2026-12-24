@@ -72,7 +72,6 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
   return (
     <>
       <Button
-        type="button"
         variant="ghost"
         size="icon-sm"
         data-slot="bell"

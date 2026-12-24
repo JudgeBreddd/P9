@@ -132,7 +132,7 @@ function KeyRow({ editor }: { editor: React.RefObject<EditorView | null> }) {
     <div role="toolbar" aria-label="Editing keys" data-slot="editor-keys" onMouseDown={(e) => e.preventDefault()} onContextMenu={(e) => e.preventDefault()}
       className="hidden touch-manipulation gap-1 px-1 pb-1 select-none [-webkit-touch-callout:none] pointer-coarse:[.kbd_&]:flex">
       {KEYS.map((key) => (
-        <Button key={key.name} type="button" variant="secondary" tabIndex={-1} aria-label={key.name} className={"h-10 min-w-0 flex-1 px-0 text-base" + (key.name === "Tab" ? " grow-[1.4] text-xs" : " font-mono")}
+        <Button key={key.name} variant="secondary" tabIndex={-1} aria-label={key.name} className={"h-10 min-w-0 flex-1 px-0 text-base" + (key.name === "Tab" ? " grow-[1.4] text-xs" : " font-mono")}
           onPointerDown={() => { stop(); held.current = false; if (key.hold) repeat(key, 350) }} onPointerUp={stop} onPointerCancel={stop} onPointerLeave={stop}
           onClick={() => { stop(); if (!held.current) press(key); held.current = false }}>{key.face}</Button>
       ))}

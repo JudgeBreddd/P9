@@ -87,7 +87,7 @@ export function AskBlock({ ask, onAnswer, onJump, prose = (s) => s }: { ask: Use
       actions={
         <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
           {onJump && (
-            <Button type="button" variant="link" size="xs" onClick={onJump}>
+            <Button variant="link" size="xs" onClick={onJump}>
               Show in chat
             </Button>
           )}
@@ -104,7 +104,7 @@ export function AskBlock({ ask, onAnswer, onJump, prose = (s) => s }: { ask: Use
               {agent} went with {prose(chose.choice.replaceAll("\n", ", "))}
             </p>
             {(chose.why || chose.by === "timer") && <p className="max-w-full text-xs whitespace-pre-wrap break-words text-muted-foreground">{prose(chose.why ?? "No answer came in time.")}</p>}
-            <Button type="button" disabled={busy} className={choice} onClick={() => onAnswer(chose.choice)}>
+            <Button disabled={busy} className={choice} onClick={() => onAnswer(chose.choice)}>
               Keep it
             </Button>
           </div>
@@ -126,23 +126,23 @@ export function AskBlock({ ask, onAnswer, onJump, prose = (s) => s }: { ask: Use
                 <span className="min-w-0 break-words">{prose(o)}</span>
               </label>
             ))}
-            <Button type="button" variant={chose ? "outline" : "default"} disabled={busy || !picked.length} className={choice + " self-start"} onClick={() => onAnswer(picked.join("\n"))}>
+            <Button variant={chose ? "outline" : "default"} disabled={busy || !picked.length} className={choice + " self-start"} onClick={() => onAnswer(picked.join("\n"))}>
               Send {picked.length} ticked
             </Button>
           </div>
         )}
         <div className="flex min-w-0 flex-wrap gap-1.5">
           {!some && !chose && ask.recommended && (
-            <Button type="button" disabled={busy} className={choice} title="Recommended" onClick={() => onAnswer(ask.recommended!)}>
+            <Button disabled={busy} className={choice} title="Recommended" onClick={() => onAnswer(ask.recommended!)}>
               {ask.recommended}
             </Button>
           )}
           {!some && others.map((o) => (
-            <Button key={o} type="button" variant="outline" disabled={busy} className={choice} onClick={() => onAnswer(o)}>
+            <Button key={o} variant="outline" disabled={busy} className={choice} onClick={() => onAnswer(o)}>
               {o}
             </Button>
           ))}
-          <Button type="button" variant="ghost" disabled={busy} className={choice} onClick={() => onAnswer(NONE)}>
+          <Button variant="ghost" disabled={busy} className={choice} onClick={() => onAnswer(NONE)}>
             {NONE}
           </Button>
         </div>

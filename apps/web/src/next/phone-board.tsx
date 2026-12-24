@@ -71,8 +71,8 @@ export function DeskBento({ openChat, openFolder, startChat }: { openChat: (id: 
           <DialogDescription className="sr-only">A file in this card's folder</DialogDescription>
           <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-3 font-mono text-xs">{file?.text ?? "Loading…"}</pre>
           <div className="flex justify-end gap-2">
-            {file?.fix && <Button type="button" size="sm" onClick={fix}>Fix with Claude</Button>}
-            <Button type="button" size="sm" variant="outline" disabled={file?.text == null} onClick={() => void navigator.clipboard.writeText(file?.text ?? "")}>Copy</Button>
+            {file?.fix && <Button size="sm" onClick={fix}>Fix with Claude</Button>}
+            <Button size="sm" variant="outline" disabled={file?.text == null} onClick={() => void navigator.clipboard.writeText(file?.text ?? "")}>Copy</Button>
           </div>
         </DialogContent>
       </Dialog>

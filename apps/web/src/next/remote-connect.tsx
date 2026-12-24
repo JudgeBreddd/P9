@@ -141,7 +141,7 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
       {line && (
         <span data-slot="keep-note" className="inline-flex min-w-0 shrink items-center gap-1.5 before:size-1.5 before:shrink-0 before:rounded-full before:bg-primary/70">
           <span role="status" title={line[0]} className="truncate">{line[0]}</span>
-          {line[1] && !noteBusy && <Button type="button" variant="ghost" size="xs" onClick={noteClick}>{line[1]}</Button>}
+          {line[1] && !noteBusy && <Button variant="ghost" size="xs" onClick={noteClick}>{line[1]}</Button>}
         </span>
       )}
       {/* The connecting layer: the black hole, one plain line and the progress; only Try again and the admin step need the person.
@@ -161,8 +161,8 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
           )}
           {(phase === "admin" && !!i?.command && !!p9?.remoteAdmin || retry) && (
             <div className="mt-3 flex gap-2.5">
-              {phase === "admin" && !!i?.command && !!p9?.remoteAdmin && <Button type="button" className="min-w-[16ch]" onClick={openInstallAdmin}>Continue</Button>}
-              {retry && <Button type="button" disabled={retrying} onClick={() => { setRetrying(true); void p9?.server?.(host) }}>Try again</Button>}
+              {phase === "admin" && !!i?.command && !!p9?.remoteAdmin && <Button className="min-w-[16ch]" onClick={openInstallAdmin}>Continue</Button>}
+              {retry && <Button disabled={retrying} onClick={() => { setRetrying(true); void p9?.server?.(host) }}>Try again</Button>}
             </div>
           )}
           {busy && (
@@ -177,7 +177,7 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
               {i.tail.split("\n").filter((l) => !l.startsWith("P9_")).join("\n")}
             </pre>
           )}
-          <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => void p9?.server?.(null)}>Use this computer instead</Button>
+          <Button variant="outline" size="sm" className="mt-3" onClick={() => void p9?.server?.(null)}>Use this computer instead</Button>
         </DialogContent>
       </Dialog>
       {/* Row 78: ssh's password for a remote with no key set up. */}
@@ -192,7 +192,7 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
             {ssh?.again && <p role="alert" className="text-xs text-destructive">{WRONG}</p>}
             <p className="text-xs text-muted-foreground">Used once to log in over ssh. Never saved, never shown in any log.</p>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => answerSsh(false)}>Cancel</Button>
+              <Button variant="outline" onClick={() => answerSsh(false)}>Cancel</Button>
               <Button type="submit">Connect</Button>
             </DialogFooter>
           </form>
@@ -217,7 +217,7 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
             {admin?.error && <p role="alert" className="text-xs text-destructive">{admin.error}</p>}
             <p className="text-xs text-muted-foreground">Sent once over your ssh connection to sudo there. Never saved, never shown in any log.</p>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => answerAdmin(false)}>Cancel</Button>
+              <Button variant="outline" onClick={() => answerAdmin(false)}>Cancel</Button>
               <Button type="submit">{admin?.ok}</Button>
             </DialogFooter>
           </form>
@@ -238,9 +238,9 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
           {keep?.offer && <label className="flex items-center gap-2 text-xs"><Checkbox checked={boxes.key} onCheckedChange={(v) => setBoxes({ ...boxes, key: v })} /> Log in without a password next time</label>}
           <DialogFooter>
             {keep?.keep ? <>
-              <Button type="button" variant="outline" onClick={() => answerKeep("no")}>Temporary</Button>
-              <Button type="button" autoFocus onClick={() => answerKeep("yes")}>Always on</Button>
-            </> : <Button type="button" autoFocus onClick={() => answerKeep("done")}>Done</Button>}
+              <Button variant="outline" onClick={() => answerKeep("no")}>Temporary</Button>
+              <Button autoFocus onClick={() => answerKeep("yes")}>Always on</Button>
+            </> : <Button autoFocus onClick={() => answerKeep("done")}>Done</Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>

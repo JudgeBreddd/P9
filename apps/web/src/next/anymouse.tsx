@@ -54,7 +54,7 @@ export default function Anymouse({ open, close, page }: { open: boolean; close: 
           <DialogDescription>An idea, a bug or a gripe. It becomes an issue on P9's GitHub. A bug also carries P9's doctor check, names and keys taken out.</DialogDescription>
           <div role="radiogroup" aria-label="Kind" className="grid grid-cols-3 gap-2">
             {KINDS.map(([k, label]) => (
-              <Button key={k} type="button" role="radio" aria-checked={kind === k} variant={kind === k ? "default" : "outline"} onClick={() => { kept.kind = k; setKind(k) }}>{label}</Button>
+              <Button key={k} role="radio" aria-checked={kind === k} variant={kind === k ? "default" : "outline"} onClick={() => { kept.kind = k; setKind(k) }}>{label}</Button>
             ))}
           </div>
           <Textarea aria-label="Your note" placeholder="What should we know?" rows={6} className="max-h-60" value={text} aria-invalid={over} onChange={(e) => put(e.currentTarget.value)} autoFocus />
@@ -63,8 +63,8 @@ export default function Anymouse({ open, close, page }: { open: boolean; close: 
           </p>
           {note && <p role="status" className="text-xs text-muted-foreground">{note}</p>}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={close}>Close</Button>
-            {web && <Button type="button" variant="outline" disabled={busy} onClick={() => send(true)}>Open on GitHub</Button>}
+            <Button variant="outline" onClick={close}>Close</Button>
+            {web && <Button variant="outline" disabled={busy} onClick={() => send(true)}>Open on GitHub</Button>}
             <Button type="submit" disabled={!n || over || busy}>Send</Button>
           </DialogFooter>
         </form>

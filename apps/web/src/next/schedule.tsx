@@ -57,9 +57,9 @@ function SchedRows({ chatId, calls, busy, edit, s }: { chatId: string; calls: Sc
             {x.last && <span className="truncate text-xs text-muted-foreground" title={x.last}>Last: {x.last.replace(/^\S+ /, "")}</span>}
           </span>
           <span className="flex shrink-0 gap-0.5">
-            {x.by === "you" && <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => edit(x)}>Edit</Button>}
-            <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => act(x.id, () => calls.saveSchedule(chatId, { id: x.id, by: x.by, paused: !x.paused }), "Not changed")}>{x.paused ? "Resume" : "Pause"}</Button>
-            <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => act(x.id, () => calls.removeSchedule(chatId, x.id, x.by), "Not removed")}>Remove</Button>
+            {x.by === "you" && <Button variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => edit(x)}>Edit</Button>}
+            <Button variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => act(x.id, () => calls.saveSchedule(chatId, { id: x.id, by: x.by, paused: !x.paused }), "Not changed")}>{x.paused ? "Resume" : "Pause"}</Button>
+            <Button variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => act(x.id, () => calls.removeSchedule(chatId, x.id, x.by), "Not removed")}>Remove</Button>
           </span>
         </li>
       ))}
@@ -81,7 +81,7 @@ export function ScheduledSection({ chatId, calls, stamp, edit, add, pending, cla
   return (
     <section aria-label="Scheduled" data-slot="workspace-scheduled" className={`flex flex-col gap-1.5 ${className ?? ""}`}>
       <span className="flex items-center justify-between px-0.5 text-xs font-medium uppercase tracking-wider text-muted-foreground">Scheduled
-        {add && <Button type="button" variant="ghost" size="xs" className="normal-case tracking-normal" onClick={add}>Schedule a prompt</Button>}
+        {add && <Button variant="ghost" size="xs" className="normal-case tracking-normal" onClick={add}>Schedule a prompt</Button>}
       </span>
       <SchedRows chatId={chatId} calls={calls} edit={(x) => edit(x.id)} s={s} />
     </section>
@@ -194,7 +194,7 @@ export default function ScheduleDialog({ chatId, start, calls, close, editing }:
           </fieldset>
           <DialogFooter className="items-center">
             <p role="alert" className="mr-auto text-xs text-destructive">{err}</p>
-            <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => (edit ? pick(null) : close(false))}>Cancel</Button>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => (edit ? pick(null) : close(false))}>Cancel</Button>
             <Button type="submit" size="sm" disabled={busy}>{edit ? "Save" : "Schedule"}</Button>
           </DialogFooter>
         </form>

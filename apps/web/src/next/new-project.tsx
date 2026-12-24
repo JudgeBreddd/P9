@@ -99,7 +99,7 @@ export default function NewProject({ store, projects, chats, made, close }: {
               <legend className="mb-1 text-sm">Where does the work happen?</legend>
               {PLACES.map(([k, title, line]) => (
                 <div key={k} className="flex min-w-0 flex-col gap-1 rounded-lg border border-border p-2.5">
-                  <Button type="button" variant="ghost" role="radio" aria-checked={w === k} aria-label={title} onClick={() => { setW(k); setErr("") }}
+                  <Button variant="ghost" role="radio" aria-checked={w === k} aria-label={title} onClick={() => { setW(k); setErr("") }}
                     className="h-auto justify-start gap-2 whitespace-normal p-0 text-left hover:bg-transparent">
                     <span aria-hidden="true" className={"mt-1 size-3.5 shrink-0 self-start rounded-full border " + (w === k ? "border-4 border-primary" : "border-input")} />
                     <span className="flex flex-col"><b className="text-sm font-medium">{title}</b><small className="text-xs font-normal text-muted-foreground">{line}</small></span>
@@ -108,7 +108,7 @@ export default function NewProject({ store, projects, chats, made, close }: {
                     <div className="flex min-w-0 flex-col gap-1.5 pl-6 text-xs text-muted-foreground">
                       <span className="flex min-w-0 items-center gap-2">
                         <span data-show={k} className="min-w-0 truncate font-mono">{k === "linked" ? (linked === undefined ? "" : whereOf(linked)) : (parent ? parent + "/" : "") + slug(name)}</span>
-                        <Button ref={k === "linked" ? browseRef : undefined} type="button" variant="outline" size="sm" className="ml-auto shrink-0" onClick={() => void (k === "linked" ? pickLinked() : pickParent())}>
+                        <Button ref={k === "linked" ? browseRef : undefined} variant="outline" size="sm" className="ml-auto shrink-0" onClick={() => void (k === "linked" ? pickLinked() : pickParent())}>
                           {k === "linked" ? "Browse…" : "Change parent…"}
                         </Button>
                       </span>
@@ -124,7 +124,7 @@ export default function NewProject({ store, projects, chats, made, close }: {
             </fieldset>
             {err && <p role="alert" className="text-sm text-destructive">{err}</p>}
             <DialogFooter>
-              <Button type="button" variant="ghost" onClick={close}>Cancel</Button>
+              <Button variant="ghost" onClick={close}>Cancel</Button>
               <Button type="submit">{done ? "Open the project" : "Create project"}</Button>
             </DialogFooter>
           </fieldset>

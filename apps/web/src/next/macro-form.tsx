@@ -1,7 +1,7 @@
 // The add/edit macro form on /next. NextApp loads it lazily, on the
 // first New or edit. The rules, words and fields are macro-rules.mjs's, shared with the old form; the daemon checks again.
 import * as React from "react"
-import { lazy } from "./lazy"
+import { part } from "./lazy"
 import {
   BoltIcon, CheckIcon, CopyIcon, ExternalLinkIcon, FilesIcon, HistoryIcon, PencilIcon, PlayIcon, SearchIcon, SendIcon,
   SettingsIcon, TerminalIcon,
@@ -98,11 +98,11 @@ export default function MacroForm({ project, macro, save, remove, run, close }: 
             <DialogTitle>{macro ? "Edit macro" : "Add macro"}</DialogTitle>
             <DialogDescription>A command or prompt for every chat in <b>{project.name}</b>.</DialogDescription>
             <div className="flex items-center gap-2">
-              <Button type="button" variant="outline" size="icon-sm" aria-label="Icon" title="Icon" aria-expanded={icons} onClick={() => setIcons((v) => !v)}>
+              <Button variant="outline" size="icon-sm" aria-label="Icon" title="Icon" aria-expanded={icons} onClick={() => setIcons((v) => !v)}>
                 <Ico className="size-4" />
               </Button>
               <Input name="name" maxLength={60} placeholder="Name" aria-label="Name" autoComplete="off" autoFocus value={name} onChange={(e) => edit(setName)(e.target.value)} />
-              <Button type="button" variant="outline" size="sm" data-slot="macro-save-run" title="Save and run it in this chat" disabled={over}
+              <Button variant="outline" size="sm" data-slot="macro-save-run" title="Save and run it in this chat" disabled={over}
                 onClick={async () => { const s = await doSave(); if (s) run(s) }}>
                 <PlayIcon className="size-3.5" />Save and run
               </Button>
@@ -157,13 +157,13 @@ export default function MacroForm({ project, macro, save, remove, run, close }: 
               {asking ? (
                 <>
                   <span className="mr-auto self-center text-sm">Delete “{m.name}”? It goes from every chat in this project.</span>
-                  <Button type="button" variant="ghost" size="sm" autoFocus onClick={() => setAsking(false)}>Keep it</Button>
-                  <Button type="button" variant="destructive" size="sm" onClick={doDelete}>Delete macro</Button>
+                  <Button variant="ghost" size="sm" autoFocus onClick={() => setAsking(false)}>Keep it</Button>
+                  <Button variant="destructive" size="sm" onClick={doDelete}>Delete macro</Button>
                 </>
               ) : (
                 <>
-                  {macro && <Button type="button" variant="ghost" size="sm" className="mr-auto text-destructive" onClick={() => setAsking(true)}>Delete</Button>}
-                  <Button type="button" variant="ghost" size="sm" onClick={close}>Cancel</Button>
+                  {macro && <Button variant="ghost" size="sm" className="mr-auto text-destructive" onClick={() => setAsking(true)}>Delete</Button>}
+                  <Button variant="ghost" size="sm" onClick={close}>Cancel</Button>
                   <Button type="submit" size="sm" disabled={over}>Save</Button>
                 </>
               )}
@@ -178,7 +178,7 @@ export default function MacroForm({ project, macro, save, remove, run, close }: 
 // A row's Output (live-store macroOutput): an ended run shows the end of its output the daemon kept (its last 40 lines);
 // a running one its own terminal, live; else why it cannot show. phone: the terminal in its phone form.
 export type MacroOut = { name: string; run?: { state: string; code?: number | null; why?: string; tail?: string | null }; terminal?: string; say?: string }
-const Terminal = lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
+const Terminal = part(() => import("./dev"), "TerminalDrawer")
 export function MacroOutput({ out, phone, close }: { out: MacroOut; phone: boolean; close: () => void }) {
   const r = out.run
   const line = r && (RUN_LABEL[r.state as keyof typeof RUN_LABEL] ?? r.state) + (r.code != null ? " · exit " + r.code : "")
@@ -195,7 +195,7 @@ export function MacroOutput({ out, phone, close }: { out: MacroOut; phone: boole
         {out.terminal && (
           // The desktop terminal keeps its own height (its grip drags it) and its X closes the view; a phone's fills a box.
           <div className={phone ? "flex h-[60dvh] min-h-0 flex-col" : "flex min-h-0 flex-col"}>
-            <React.Suspense fallback={null}><Terminal target={out.terminal} inDialog onHide={phone ? undefined : close} /></React.Suspense>
+            <Terminal target={out.terminal} inDialog onHide={phone ? undefined : close} />
           </div>
         )}
       </DialogContent>
@@ -226,7 +226,7 @@ export function MacroInputs({ macro, done }: { macro: { name: string; args: Macr
             </div>
           ))}
           <DialogFooter>
-            <Button type="button" variant="ghost" size="sm" onClick={() => done(null)}>Cancel</Button>
+            <Button variant="ghost" size="sm" onClick={() => done(null)}>Cancel</Button>
             <Button type="submit" size="sm"><PlayIcon />Run</Button>
           </DialogFooter>
         </form>

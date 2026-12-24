@@ -1,6 +1,6 @@
 import * as React from "react"
 import { flushSync } from "react-dom"
-import { lazy } from "./lazy"
+import { lazy, part } from "./lazy"
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -46,7 +46,7 @@ import {
 import { cn } from "@/lib/utils"
 import { AskCard } from "@/components/ui/ask-card"
 import type { QuestionField } from "./question-form"
-const QuestionForm = lazy(() => import("./question-form").then((m) => ({ default: m.QuestionForm })))
+const QuestionForm = part(() => import("./question-form"), "QuestionForm")
 const QUEUED_HINT = "A message sent now waits on this phone and goes once you answer this."
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
@@ -84,7 +84,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { UsagePace } from "@/components/ui/usage-pace"
 import { WorkspacePanel, type WorkspaceInfo, type WorkspaceSection } from "@/components/ui/workspace-panel"
 import type { WorkerSprint } from "./workers"
-const WorkersSection = lazy(() => import("./workers").then((m) => ({ default: m.WorkersSection })))
+const WorkersSection = part(() => import("./workers"), "WorkersSection")
 import {
   ContextMenu,
   ContextMenuCheckboxItem,
@@ -108,8 +108,8 @@ import {
 import { createFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import type { UserAsk } from "./ask-block"
-const AskBlock = lazy(() => import("./ask-block").then((m) => ({ default: m.AskBlock })))
-const InlineVisual = lazy(() => import("./visual"))
+const AskBlock = part(() => import("./ask-block"), "AskBlock")
+const InlineVisual = part(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
@@ -124,14 +124,14 @@ import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
-const CodeView = lazy(() => import("@/components/ui/code-view").then((m) => ({ default: m.CodeView })))
+const CodeView = lazy(() => import("@/components/ui/code-view"), "CodeView")
 import { KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
 import { commands } from "../commands.mjs"
-const AgentGoal = lazy(() => import("./goal-line").then((m) => ({ default: m.AgentGoal })))
-const GoalLine = lazy(() => import("./goal-line").then((m) => ({ default: m.GoalLine })))
-const QuickNote = lazy(() => import("./quick-note").then((m) => ({ default: m.QuickNote })))
-const NoteDot = lazy(() => import("./quick-note").then((m) => ({ default: m.NoteDot })))
+const AgentGoal = part(() => import("./goal-line"), "AgentGoal")
+const GoalLine = part(() => import("./goal-line"), "GoalLine")
+const QuickNote = part(() => import("./quick-note"), "QuickNote")
+const NoteDot = part(() => import("./quick-note"), "NoteDot")
 import { canonKey } from "../../../../packages/protocol/index.mjs"
 import type { RemoteStatus } from "./remote-connect"
 import type { MoveBus, MoveEvent, MoveStore } from "./move"
@@ -142,21 +142,21 @@ type ToChat = { path: string; lines?: string; text?: string }
 let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false, focusWired = false
 // The sidebar rows' hover card loads the first time one opens (it is never on screen at startup).
 // A project's page loads the first time one opens (never on screen at startup; pays for the hover card's bytes).
-const ProjectPage = lazy(() => import("./project-page").then((m) => ({ default: m.ProjectPage })))
-const MachineIcon = lazy(() => import("./machine-icon").then((m) => ({ default: m.MachineIcon })))
+const ProjectPage = part(() => import("./project-page"), "ProjectPage")
+const MachineIcon = part(() => import("./machine-icon"), "MachineIcon")
 import { agentColour, nameParts, namesIn } from "./at-names.mjs"
 import type { PreviewStore } from "./link-preview"
-const LinkPreview = lazy(() => import("./link-preview"))
-const ThreadPeek = lazy(() => import("./thread-peek").then((m) => ({ default: m.ThreadPeek })))
-const RemoteConnect = lazy(() => import("./remote-connect"))
-const RemoteFolders = lazy(() => import("./remote-folders"))
+const LinkPreview = part(() => import("./link-preview"))
+const ThreadPeek = part(() => import("./thread-peek"), "ThreadPeek")
+const RemoteConnect = part(() => import("./remote-connect"))
+const RemoteFolders = part(() => import("./remote-folders"))
 const ServerMenu = lazy(() => import("./server-menu"))
-const NewProject = lazy(() => import("./new-project"))
-const GithubReferences = lazy(() => import("./github-reference-dialog"))
-const HashPicker = lazy(() => import("./hash-picker"))
-const AtPicker = lazy(() => import("./at-picker"))
-const LinkRow = lazy(() => import("./link-row"))
-const GitActions = lazy(() => import("./git-actions"))
+const NewProject = part(() => import("./new-project"))
+const GithubReferences = part(() => import("./github-reference-dialog"))
+const HashPicker = part(() => import("./hash-picker"))
+const AtPicker = part(() => import("./at-picker"))
+const LinkRow = part(() => import("./link-row"))
+const GitActions = part(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
 import { MODAL } from "./over-view"
@@ -164,38 +164,38 @@ import { Bell, restart as restartP9 } from "./bell"
 import { wireRemoteNotices } from "./remote-notices"
 import { ChatSearch, type SearchHit } from "./chat-search"
 import { Box, focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
-const SettingsWindow = lazy(() => import("./settings").then((m) => ({ default: m.SettingsWindow })))
+const SettingsWindow = part(() => import("./settings"), "SettingsWindow")
 import { tellMode } from "./session-mode"
 import { oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
-const ChatPet = lazy(() => import("./pets"))
+const ChatPet = part(() => import("./pets"))
 import { SetupHost, firstStart, openSetup, setupStore } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
-const MacroForm = lazy(() => import("./macro-form"))
-const ScheduleDialog = lazy(() => import("./schedule"))
-const Jobs = lazy(() => import("./jobs"))
-const Updates = lazy(() => import("./updates-popover"))
+const MacroForm = part(() => import("./macro-form"))
+const ScheduleDialog = part(() => import("./schedule"))
+const Jobs = part(() => import("./jobs"))
+const Updates = part(() => import("./updates-popover"))
 // The picture viewer: loaded the first time a picture is opened.
-const PictureView = lazy(() => import("./picture-view").then((m) => ({ default: m.PictureView })))
-const ScheduledSection = lazy(() => import("./schedule").then((m) => ({ default: m.ScheduledSection })))
-const SprintScripts = lazy(() => import("./sprint-scripts"))
-const SprintPage = lazy(() => import("./sprint-page"))
-const SprintSetup = lazy(() => import("./sprint-setup"))
-const MacroInputs = lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
-const MacroOutput = lazy(() => import("./macro-form").then((m) => ({ default: m.MacroOutput })))
-const PreviewPanel = lazy(() => import("./preview").then((m) => ({ default: m.PreviewPanel })))
+const PictureView = part(() => import("./picture-view"), "PictureView")
+const ScheduledSection = part(() => import("./schedule"), "ScheduledSection")
+const SprintScripts = part(() => import("./sprint-scripts"))
+const SprintPage = part(() => import("./sprint-page"))
+const SprintSetup = part(() => import("./sprint-setup"))
+const MacroInputs = part(() => import("./macro-form"), "MacroInputs")
+const MacroOutput = part(() => import("./macro-form"), "MacroOutput")
+const PreviewPanel = part(() => import("./preview"), "PreviewPanel")
 // Dev Focus (the editor view, its files-only width and the terminal drawer): loaded on the first switch to Dev.
-const DevFocus = lazy(() => import("./dev").then((m) => ({ default: m.DevFocus })))
+const DevFocus = part(() => import("./dev"), "DevFocus")
 const loadFiles = () => import("./files")
-const LiveFiles = lazy(() => loadFiles().then((m) => ({ default: m.LiveFiles })))
-const PhoneFiles = lazy(() => loadFiles().then((m) => ({ default: m.PhoneFiles })))
-const Terminal = lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
-const PhoneBento = lazy(() => import("./phone-board").then((m) => ({ default: m.PhoneBento })))
-const DeskBento = lazy(() => import("./phone-board").then((m) => ({ default: m.DeskBento })))
-const ReplyFile = lazy(() => loadFiles().then((m) => ({ default: m.ReplyFile })))
-const Anymouse = lazy(() => import("./anymouse"))
-const CommandListDialog = lazy(() => import("./command-list"))
-const GithubPage = lazy(() => import("./github-page"))
-const UsagePage = lazy(() => import("./usage-page").then((m) => ({ default: m.UsagePage })))
+const LiveFiles = part(loadFiles, "LiveFiles")
+const PhoneFiles = part(loadFiles, "PhoneFiles")
+const Terminal = part(() => import("./dev"), "TerminalDrawer")
+const PhoneBento = part(() => import("./phone-board"), "PhoneBento")
+const DeskBento = part(() => import("./phone-board"), "DeskBento")
+const ReplyFile = part(loadFiles, "ReplyFile")
+const Anymouse = part(() => import("./anymouse"))
+const CommandListDialog = part(() => import("./command-list"))
+const GithubPage = part(() => import("./github-page"))
+const UsagePage = part(() => import("./usage-page"), "UsagePage")
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
 const moveBus: MoveBus = { q: [], take: null }
@@ -286,8 +286,8 @@ function ArtifactNotes({ notes, set, onSend }: { notes: ArtNotes; set: (f: (n: A
         <Button type="submit" variant="secondary" size="sm">Add comment</Button>
         {notes.say && <p role={notes.sent ? "status" : "alert"} className={cn("min-w-0 truncate text-[12px]", notes.sent ? "text-muted-foreground" : "text-destructive")}>{notes.say}</p>}
         <span className="flex-1" />
-        <Button type="button" variant="ghost" size="sm" disabled={!count} onClick={() => set((n) => ({ ...n, comments: [], sel: "", draft: "", say: "" }))}>Cancel</Button>
-        <Button type="button" size="sm" disabled={!count} onClick={onSend}>{count > 1 ? `Send ${count} comments` : "Send comments"}</Button>
+        <Button variant="ghost" size="sm" disabled={!count} onClick={() => set((n) => ({ ...n, comments: [], sel: "", draft: "", say: "" }))}>Cancel</Button>
+        <Button size="sm" disabled={!count} onClick={onSend}>{count > 1 ? `Send ${count} comments` : "Send comments"}</Button>
       </div>
       {count > 0 && (
         <ol className="flex max-h-32 flex-col gap-1 overflow-auto">
@@ -297,7 +297,7 @@ function ArtifactNotes({ notes, set, onSend }: { notes: ArtNotes; set: (f: (n: A
                 {c.quote && <blockquote className="truncate border-l-2 border-ring pl-2 text-muted-foreground">{c.quote}</blockquote>}
                 <p className="whitespace-pre-wrap">{c.text}</p>
               </div>
-              <Button type="button" variant="ghost" size="icon-xs" aria-label="Remove this comment" title="Remove this comment" onClick={() => set((n) => ({ ...n, comments: n.comments.filter((_, k) => k !== i) }))}>
+              <Button variant="ghost" size="icon-xs" aria-label="Remove this comment" title="Remove this comment" onClick={() => set((n) => ({ ...n, comments: n.comments.filter((_, k) => k !== i) }))}>
                 <XIcon />
               </Button>
             </li>
@@ -504,8 +504,8 @@ function HeldEdit({ store, chat, held, edit }: { store: HeldEdits; chat: string;
       }} />
     {touch && (
       <div className="mt-2 flex justify-end gap-2">
-        <Button type="button" variant="outline" className="h-11" disabled={saving} onClick={() => store.editHeld?.(chat, held, null)}>Cancel</Button>
-        <Button type="button" className="h-11" disabled={saving} onClick={() => void store.saveHeld?.(held)}>{saving ? "Saving…" : "Save"}</Button>
+        <Button variant="outline" className="h-11" disabled={saving} onClick={() => store.editHeld?.(chat, held, null)}>Cancel</Button>
+        <Button className="h-11" disabled={saving} onClick={() => void store.saveHeld?.(held)}>{saving ? "Saving…" : "Save"}</Button>
       </div>
     )}
     </>
@@ -554,8 +554,8 @@ function QuoteBox({ trigger, start, onAdd, onOpenChange, box = composerIn }: {
           className="min-h-16 text-[13px]"
         />
         <div className="flex justify-end gap-1.5">
-          <Button type="button" variant="ghost" size="xs" onClick={() => set(false, true)}>Cancel</Button>
-          <Button type="button" size="xs" onClick={add}>{start === undefined ? "Add" : "Save"}</Button>
+          <Button variant="ghost" size="xs" onClick={() => set(false, true)}>Cancel</Button>
+          <Button size="xs" onClick={add}>{start === undefined ? "Add" : "Save"}</Button>
         </div>
       </PopoverContent>
     </Popover>
@@ -1485,16 +1485,14 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const readPr = () => (store as unknown as { gitPr: () => void }).gitPr()
   // The open chat's git actions: on its Workspace card, and in the phone's Changes view.
   const gitActions = (more: Partial<React.ComponentProps<typeof GitActions>>) => isLive && gitSnap?.st && snap.activeChatId && (
-    <React.Suspense fallback={null}>
-      <GitActions key={snap.activeChatId} chatId={snap.activeChatId} st={gitSnap.st} run={gitSnap.run} pr={gitSnap.pr ?? null}
-        act={(a, label) => (store as unknown as { gitAct: (a: object, l: string) => Promise<GitAnswer> }).gitAct(a, label)}
-        write={(a) => (store as unknown as { gitWrite: (a: object) => Promise<GitAnswer> }).gitWrite(a)}
-        wantPr={readPr}
-        viewPr={() => (store as unknown as { viewPr: () => Promise<{ url?: string; why?: string }> }).viewPr()}
-        github={!!githubRepo}
-        toComposer={toComposer}
-        {...more} />
-    </React.Suspense>
+    <GitActions key={snap.activeChatId} chatId={snap.activeChatId} st={gitSnap.st} run={gitSnap.run} pr={gitSnap.pr ?? null}
+      act={(a, label) => (store as unknown as { gitAct: (a: object, l: string) => Promise<GitAnswer> }).gitAct(a, label)}
+      write={(a) => (store as unknown as { gitWrite: (a: object) => Promise<GitAnswer> }).gitWrite(a)}
+      wantPr={readPr}
+      viewPr={() => (store as unknown as { viewPr: () => Promise<{ url?: string; why?: string }> }).viewPr()}
+      github={!!githubRepo}
+      toComposer={toComposer}
+      {...more} />
   )
   // A file opened from the right pane's chat asks that chat.
   const askFromReply = splitShown && replyFile?.chat === split.id
@@ -2102,12 +2100,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // Mono machine icons appear on sidebar rows only once 2+ machines are paired.
   const showMachineIcons = ((snap as { machines?: unknown[] }).machines?.length ?? 0) >= 2
   const rowMachineIcon = (c: { machineIcon?: string; machineKind?: string; machineName?: string }) => (showMachineIcons && c.machineIcon
-    ? <React.Suspense fallback={null}><MachineIcon icon={c.machineIcon} kind={c.machineKind} label={c.machineName} className="size-3" /></React.Suspense> : undefined)
+    ? <MachineIcon icon={c.machineIcon} kind={c.machineKind} label={c.machineName} className="size-3" /> : undefined)
   // The front chat's row wears the headset (sidebar-nav's titleIcon), labelled with its name.
   const headset = <HeadsetIcon data-slot="thread-front" role="img" aria-label={front?.name || undefined} />
   const threads = families.sort((a, b) => Number(b[0].pinned) - Number(a[0].pinned)).flat() // pinned first in either store
-    .map((c) => ({ ...c, ...(c.front && { titleIcon: headset }), projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as { machineIcon?: string; machineKind?: string; machineName?: string }), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
-  const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as { machineIcon?: string; machineKind?: string; machineName?: string }), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
+    .map((c) => ({ ...c, ...(c.front && { titleIcon: headset }), projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as { machineIcon?: string; machineKind?: string; machineName?: string }), peek: () => <ThreadPeek c={c} /> }))
+  const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as { machineIcon?: string; machineKind?: string; machineName?: string }), peek: () => <ThreadPeek c={c} /> }))
 
   // The chat row's ⋯ menu (live): the old screen's items and words. Move and Archive say so with an Undo for 6 s.
   const [rowNote, setRowNote] = React.useState<{ text: string; undo?: () => void } | null>(null)
@@ -2139,11 +2137,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The old artifact view's modes: Back to list (opened from the Artifacts panel), Pin, Full screen.
   const artifactModes = (inPanel: boolean) => artifact && (
     <>
-      {artifact.list && !inPanel && <Button type="button" variant="ghost" size="xs" className="shrink-0" onClick={() => { setArtifact({ ...artifact, open: false, full: false }); setShowArtifacts(true) }}>Back to list</Button>}
-      <Button type="button" variant={artifact.pinned ? "secondary" : "ghost"} size="xs" aria-pressed={!!artifact.pinned} className="shrink-0"
+      {artifact.list && !inPanel && <Button variant="ghost" size="xs" className="shrink-0" onClick={() => { setArtifact({ ...artifact, open: false, full: false }); setShowArtifacts(true) }}>Back to list</Button>}
+      <Button variant={artifact.pinned ? "secondary" : "ghost"} size="xs" aria-pressed={!!artifact.pinned} className="shrink-0"
         title={artifact.pinned ? "Back into its own window" : "Keep it open beside this chat"}
         onClick={() => { if (!artifact.pinned) setCardsPref(true); setArtifact({ ...artifact, open: true, full: false, pinned: !artifact.pinned }) }}>Pin</Button>
-      <Button type="button" variant={artifact.full ? "secondary" : "ghost"} size="xs" aria-pressed={!!artifact.full} className="shrink-0"
+      <Button variant={artifact.full ? "secondary" : "ghost"} size="xs" aria-pressed={!!artifact.full} className="shrink-0"
         onClick={() => setArtifact({ ...artifact, open: true, pinned: false, full: !artifact.full })}>Full screen</Button>
     </>
   )
@@ -2198,13 +2196,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     store.sendMessage(chat, `${VISUAL_FAILED} "${a.title}": ${error}`)
   }
   const visual = (a: Artifact, key: React.Key, msgId?: string, pics?: Record<string, string>) => (
-    <React.Suspense key={key} fallback={null}>
-      <InlineVisual a={a} pics={pics} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onFull={() => openArtifact({ ...a, mode: "full" })}
-        onError={activeChat && msgId && msgId === lastReply?.id && !asked.startsWith(VISUAL_FAILED) ? reportVisual(activeChat.id, a) : undefined} />
-    </React.Suspense>
+    <InlineVisual key={key} a={a} pics={pics} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onFull={() => openArtifact({ ...a, mode: "full" })}
+      onError={activeChat && msgId && msgId === lastReply?.id && !asked.startsWith(VISUAL_FAILED) ? reportVisual(activeChat.id, a) : undefined} />
   )
   const chip = (a: Artifact, key: React.Key) => (
-    <Button key={key} type="button" variant="outline" size="sm" onClick={() => openArtifact(a)} aria-label={`Open the artifact ${a.title}`} data-no-quote className="my-1 h-auto max-w-full shrink justify-start gap-2 py-1.5">
+    <Button key={key} variant="outline" size="sm" onClick={() => openArtifact(a)} aria-label={`Open the artifact ${a.title}`} data-no-quote className="my-1 h-auto max-w-full shrink justify-start gap-2 py-1.5">
       <FileTextIcon className="size-3.5 shrink-0 text-ring" />
       <span className="min-w-0 truncate text-[12.5px] font-medium">{a.title}</span>
       <Tag className="shrink-0 text-[10.5px]">{(KIND_NAMES as Record<string, string>)[a.kind] ?? a.kind}</Tag>
@@ -2223,7 +2219,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             setPicture({ keys: all.map((p) => p.key), at: Math.max(0, all.findIndex((p) => p.isClicked)), open: true })
           }
           return src ? (
-            <Button key={id} type="button" variant="ghost" aria-label="Show the picture full size" onClick={open} className="h-auto cursor-zoom-in p-0 hover:bg-transparent">
+            <Button key={id} variant="ghost" aria-label="Show the picture full size" onClick={open} className="h-auto cursor-zoom-in p-0 hover:bg-transparent">
               <img src={src} alt={alt} className="max-h-40 max-w-60 rounded-md border border-border object-contain" />
             </Button>
           ) : (
@@ -2634,7 +2630,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       <span className="flex-1" />
       {daemon && <span data-slot="daemon-status" title={daemon.title} className="truncate">{daemon.text}</span>}
       {daemon?.remote && (
-        <Button type="button" variant="ghost" size="xs" disabled={leaving} onClick={disconnect}
+        <Button variant="ghost" size="xs" disabled={leaving} onClick={disconnect}
           title={"Back to this computer, and turns P9 off on " + daemon.remote + (daemon.background ? "." : " until you connect again or it restarts.")}>Disconnect</Button>
       )}
     </>
@@ -2648,7 +2644,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       <div className="flex items-center gap-1.5">
       <div className="min-w-0 flex-1">
       <Button
-        type="button"
         variant="default"
         size="sm"
         disabled={liveAway}
@@ -2676,7 +2671,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       {/* The front chat (CAPCOM-PLAN phases 3 and 8): a chat that starts, briefs and finishes worker chats in any project. Chosen
           only here, at its start; shown while its switch is on (Settings > Chat Focus), and while one is open it opens that one. */}
       {isLive && front?.on && (
-        <Button type="button" variant="ghost" size="icon" data-slot="front-button" data-open={front.open ? "true" : undefined}
+        <Button variant="ghost" size="icon" data-slot="front-button" data-open={front.open ? "true" : undefined}
           aria-label={front.open ? "Open " + front.name : "New " + front.name + " chat"} title={front.open ? "Open " + front.name : "New " + front.name + " chat"} disabled={liveAway && !front.open}
           className="size-9 shrink-0 rounded-xl"
           onClick={() => {
@@ -2689,7 +2684,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       )}
       {/* Live: the list and the open chat read again, for a window (a phone back from sleep) that looks out of date. */}
       {isLive && (
-        <Button type="button" variant="ghost" size="icon" aria-label="Reload chats" title="Reload chats"
+        <Button variant="ghost" size="icon" aria-label="Reload chats" title="Reload chats"
           className="size-9 shrink-0 rounded-xl" onClick={() => (store as { reload?: () => unknown }).reload?.()}>
           <RefreshCwIcon className="size-4" />
         </Button>
@@ -2732,7 +2727,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       {/* Archived projects (the old screen's Archived page): only while there is one; Unarchive puts it back. */}
       {isLive && archivedProjects.length > 0 && (
         <Collapsible data-slot="sidebar-archived-projects" className="border-t border-border pt-2">
-          <CollapsibleTrigger render={<Button type="button" variant="ghost" size="xs" className="group/ap h-7 w-full justify-between rounded-lg px-1.5 text-[12px] text-muted-foreground hover:bg-accent/50 hover:text-foreground" />}>
+          <CollapsibleTrigger render={<Button variant="ghost" size="xs" className="group/ap h-7 w-full justify-between rounded-lg px-1.5 text-[12px] text-muted-foreground hover:bg-accent/50 hover:text-foreground" />}>
             <span className="flex items-center gap-1.5"><ChevronRightIcon className="size-3.5 group-data-[panel-open]/ap:rotate-90" />Archived projects</span>
             <span className="tabular-nums">{archivedProjects.length}</span>
           </CollapsibleTrigger>
@@ -2741,7 +2736,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               <div key={p.id} data-slot="archived-project" className="flex items-center gap-2 px-1.5 text-[12.5px]">
                 <ProjectIcon icon={p.icon} color={p.color} className="size-3.5 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                <Button type="button" variant="ghost" size="xs" onClick={() => void archiveProject(p, false)}><ArchiveRestoreIcon />Unarchive</Button>
+                <Button variant="ghost" size="xs" onClick={() => void archiveProject(p, false)}><ArchiveRestoreIcon />Unarchive</Button>
               </div>
             ))}
           </CollapsibleContent>
@@ -2751,7 +2746,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       {/* A phone's drawer foot: Usage and Terminal are its bottom tabs, and it has no room to split. */}
       {isPhone ? (
         <div data-slot="sidebar-footer" className="flex shrink-0 flex-wrap items-center gap-1 border-t border-border pt-2.5">
-          <Button type="button" variant="ghost" size="sm" data-slot="sidebar-footer-settings" aria-pressed={settingsOpen}
+          <Button variant="ghost" size="sm" data-slot="sidebar-footer-settings" aria-pressed={settingsOpen}
             onClick={() => { setSettingsOpen(true); setMobileDrawer(null) }} className="text-muted-foreground">
             <SettingsIcon />Settings
           </Button>
@@ -2872,7 +2867,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               className="text-[12.5px]"
             >
               {c.label}
-              {c.id === "note" && live && snap.activeChatId && <React.Suspense fallback={null}><NoteDot chatId={snap.activeChatId} stamp={noteStamp} call={noteCall(snap.activeChatId)} /></React.Suspense>}
+              {c.id === "note" && live && snap.activeChatId && <NoteDot chatId={snap.activeChatId} stamp={noteStamp} call={noteCall(snap.activeChatId)} />}
             </M.CheckboxItem>
           ))}
         </M.Group>
@@ -2920,7 +2915,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {/* First, so a page is read whole at the top of the stack, not under the cards. */}
         {preview && (
           <div className={wrapClass}>
-            <React.Suspense fallback={null}><PreviewPanel key={preview.n} at={preview} onClose={() => setPreview(null)} className={panelClass} /></React.Suspense>
+            <PreviewPanel key={preview.n} at={preview} onClose={() => setPreview(null)} className={panelClass} />
           </div>
         )}
 
@@ -2979,7 +2974,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 }
                 className={panelClass}
               >
-                {(workers.length > 0 || (live && !!activeChat?.sprintClosed && !activeChat.archived)) && <React.Suspense fallback={null}><WorkersSection className="border-t border-border pt-3" workers={workers}
+                {(workers.length > 0 || (live && !!activeChat?.sprintClosed && !activeChat.archived)) && <WorkersSection className="border-t border-border pt-3" workers={workers}
                   // Waiting on you (the old card's sp-asks): the workers' open asks, oldest first; a row goes to the ask in this chat.
                   asks={workers.length ? (activeChat?.messages ?? []).filter((m: ChatMessage) => m.ask?.from && !m.ask.chosen && !m.ask.sending)
                     .sort((a: ChatMessage, b: ChatMessage) => (a.ask!.at ?? Infinity) - (b.ask!.at ?? Infinity))
@@ -2990,12 +2985,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   // With Workers hidden the list is empty, not done: no Clear this chat then.
                   closed={(on("workers") || workers.length > 0) && live && !!activeChat?.sprintClosed && !activeChat.archived}
                   onClearAll={live && activeChat ? (ids, self) => void clearWorkers(ids.map((id) => workers.find((w: ChatThread) => w.id === id)).filter(Boolean) as ChatThread[], self ? activeChat : null) : undefined}
-                  onSprintView={isPhone ? null : live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} /></React.Suspense>}
-                {live && shows("goal", !!snap.goal) && typeof snap.goal === "string" && snap.activeChatId && (chatId => <React.Suspense fallback={null}><GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
+                  onSprintView={isPhone ? null : live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} />}
+                {live && shows("goal", !!snap.goal) && typeof snap.goal === "string" && snap.activeChatId && (chatId => <GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
                   // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
-                  onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} /></React.Suspense>)(snap.activeChatId as string)}
-                {live && on("note") && snap.activeChatId && (chatId => <React.Suspense fallback={null}><QuickNote key={chatId} chatId={chatId} className="border-t border-border pt-3" phone={isPhone}
-                  stamp={noteStamp} call={noteCall(chatId)} onAttach={attachNote} /></React.Suspense>)(snap.activeChatId as string)}
+                  onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} />)(snap.activeChatId as string)}
+                {live && on("note") && snap.activeChatId && (chatId => <QuickNote key={chatId} chatId={chatId} className="border-t border-border pt-3" phone={isPhone}
+                  stamp={noteStamp} call={noteCall(chatId)} onAttach={attachNote} />)(snap.activeChatId as string)}
                 {(macrosShown || on("artifacts") || asksShown) && (
                   <MacroCard
                     className="border-t border-border pt-3 pointer-coarse:[&_[data-slot=macro-edit]]:opacity-100"
@@ -3023,7 +3018,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   <div data-slot="macro-extras" className="-mt-2 flex flex-col gap-1.5">
                     {((snap as { macroNotes?: string[] }).macroNotes ?? []).map((n) => <p key={n} data-slot="macro-note" className="text-xs text-muted-foreground">{n}</p>)}
                     {!isPhone && !activeChat.archived && (
-                      <Button type="button" variant="ghost" size="xs" data-slot="macro-sprint-setup" aria-disabled={!activeChat.projectId || undefined}
+                      <Button variant="ghost" size="xs" data-slot="macro-sprint-setup" aria-disabled={!activeChat.projectId || undefined}
                         title={activeChat.projectId ? "Sprint scripts and your script library" : "This chat has no project"}
                         onClick={() => void openSprintSetup(activeChat)} className="self-start gap-1 text-xs text-muted-foreground hover:text-foreground aria-disabled:opacity-50 aria-disabled:hover:text-muted-foreground">
                         <SettingsIcon className="size-3" />Sprint Setup
@@ -3034,11 +3029,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   </div>
                 )}
                 {live && activeChat && !activeChat.archived && (
-                  <React.Suspense fallback={null}>
-                    <ScheduledSection key={activeChat.id} chatId={activeChat.id} calls={store as any} stamp={schedStamp} pending={!on("scheduled")}
-                      edit={(id) => setSched({ id: activeChat.id, start: "", editing: id })} className="border-t border-border pt-3"
-                      add={isPhone && on("scheduled") ? () => setSched({ id: activeChat.id, start: "" }) : undefined} />
-                  </React.Suspense>
+                  <ScheduledSection key={activeChat.id} chatId={activeChat.id} calls={store as any} stamp={schedStamp} pending={!on("scheduled")}
+                    edit={(id) => setSched({ id: activeChat.id, start: "", editing: id })} className="border-t border-border pt-3"
+                    add={isPhone && on("scheduled") ? () => setSched({ id: activeChat.id, start: "" }) : undefined} />
                 )}
                 {showUsage && (
                   <UsagePace
@@ -3058,9 +3051,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
 
         {showFiles && isLive && (
           <div className={wrapClass}>
-            <React.Suspense fallback={null}>
-              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} send={sendFiles} last={lastRemote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile} />
-            </React.Suspense>
+            <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} send={sendFiles} last={lastRemote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile} />
           </div>
         )}
 
@@ -3099,7 +3090,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   return (
                     <div key={ask.id} className="flex flex-col gap-1">
                     {ask.from && <p data-slot="ask-from" className="truncate text-xs text-muted-foreground">From {ask.from}</p>}
-                    <React.Suspense fallback={null}>
                     <AskBlock ask={ask} prose={askProse(ask)} onAnswer={(text) => answerAsk(ask.id, text, "list")}
                       onJump={inChat ? () => {
                         if (!floatStack) closeCards()
@@ -3108,7 +3098,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         if (!floatStack) closeCards()
                         store.selectChat(otherChat)
                       } : undefined} />
-                    </React.Suspense>
                     </div>
                   )
                 }) : <p className="text-xs text-muted-foreground">No open Asks in this chat.</p>}
@@ -3215,17 +3204,15 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
     <div className={cn("relative flex min-h-0 min-w-0 flex-1 overflow-hidden", dev && devChat && devLeft && "flex-row-reverse")}>
       {dev && (
-        <React.Suspense fallback={null}>
-          <DevFocus chat={devChat} setChat={setDevChat} left={devLeft} setLeft={setDevLeft} clear={floatStack && hasRightPanel ? 300 : 0}
-            term={!!term.dev} setTerm={(on) => setTerm((t) => ({ ...t, dev: on }))} />
-        </React.Suspense>
+        <DevFocus chat={devChat} setChat={setDevChat} left={devLeft} setLeft={setDevLeft} clear={floatStack && hasRightPanel ? 300 : 0}
+          term={!!term.dev} setTerm={(on) => setTerm((t) => ({ ...t, dev: on }))} />
       )}
       {deskBento && (
         // Beside the chat, as Dev is: the board takes the whole stage, and the hidden chat keeps its place.
         // The cards float over the stage's right side: the board keeps clear of them, as the chat column does.
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto" style={clearCards ? { paddingRight: 300 } : undefined}>
-          <React.Suspense fallback={null}><DeskBento openChat={handleSelectThread} startChat={startBoardChat}
-            openFolder={(dir) => { store.setFocus("chat"); setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 })); setShowFiles(true); setCardsPref(true) }} /></React.Suspense>
+          <DeskBento openChat={handleSelectThread} startChat={startBoardChat}
+            openFolder={(dir) => { store.setFocus("chat"); setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 })); setShowFiles(true); setCardsPref(true) }} />
         </div>
       )}
       <main
@@ -3237,7 +3224,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background"
       >
         {petFocus?.on && activeChat && !isPhone && !!(window as { p9?: { loadPet?: unknown } }).p9?.loadPet && (
-          <React.Suspense fallback={null}><ChatPet chat={activeChat} f={petFocus as React.ComponentProps<typeof ChatPet>["f"]} main={chatMainRef} /></React.Suspense>
+          <ChatPet chat={activeChat} f={petFocus as React.ComponentProps<typeof ChatPet>["f"]} main={chatMainRef} />
         )}
         {/* Breadcrumb row: clean title + Resume only when stopped */}
         <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-3 max-md:h-10 md:px-8">
@@ -3249,7 +3236,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             <div className="flex min-w-0 items-center gap-2.5">
               {!isDesktop && (
                 <Button
-                  type="button"
                   variant="ghost"
                   size="icon-sm"
                   aria-label="Open threads sidebar"
@@ -3261,7 +3247,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               )}
               <div className="truncate text-[13.5px] font-medium text-foreground">
                 {isLive && activeChat?.projectId ? (
-                  <Button type="button" variant="link" size="xs" title="Open this project's page" onClick={() => { setPage(null); setProjectPage(activeChat.projectId) }} className="h-auto gap-0 p-0 text-sm font-medium text-muted-foreground hover:text-foreground">
+                  <Button variant="link" size="xs" title="Open this project's page" onClick={() => { setPage(null); setProjectPage(activeChat.projectId) }} className="h-auto gap-0 p-0 text-sm font-medium text-muted-foreground hover:text-foreground">
                     {rowProjectIcon(activeChat.projectId)}{activeChat.projectName}
                   </Button>
                 ) : (
@@ -3280,7 +3266,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               {awayLine && <span data-slot="away-label" className="shrink-0 text-xs text-muted-foreground">{awayLine}</span>}
               {activeChat?.state === "stopped" && !isLive && (
                 <Button
-                  type="button"
                   variant="default"
                   size="xs"
                   onClick={() => store.toggleThreadState(activeChat.id)}
@@ -3290,29 +3275,29 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 </Button>
               )}
               {isLive && activeChat?.worker && (
-                <Button type="button" variant="ghost" size="xs" data-slot="notes-button" title="This worker's notes file, read-only" onClick={() => openNotes(activeChat)} className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground">
+                <Button variant="ghost" size="xs" data-slot="notes-button" title="This worker's notes file, read-only" onClick={() => openNotes(activeChat)} className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground">
                   Notes
                 </Button>
               )}
               {isPhone && githubRepo && (
-                <Button type="button" variant="ghost" size="xs" title="The linked repository's open pull requests" onClick={() => window.dispatchEvent(new CustomEvent("p9-github", { detail: 0 }))} className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground">
+                <Button variant="ghost" size="xs" title="The linked repository's open pull requests" onClick={() => window.dispatchEvent(new CustomEvent("p9-github", { detail: 0 }))} className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground">
                   PRs
                 </Button>
               )}
               {activeChat && (
-                <Button type="button" variant="ghost" size="xs" data-slot="steps-button" aria-pressed={hideSteps} title="Shows or hides the agent's tool calls and thinking in this chat"
+                <Button variant="ghost" size="xs" data-slot="steps-button" aria-pressed={hideSteps} title="Shows or hides the agent's tool calls and thinking in this chat"
                   onClick={() => setHideSteps((h) => { try { localStorage.setItem("p9-hide-steps", h ? "0" : "1") } catch { /* private window */ } return !h })}
                   className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground">
                   {hideSteps ? "Show steps" : "Hide steps"}
                 </Button>
               )}
               {isLive && activeChat && !isPhone && (
-                <Button type="button" variant="ghost" size="xs" data-slot="phone-button" title="Open this chat on your phone" onClick={() => openPhone(activeChat.id)} className="h-7 shrink-0 px-2 text-[12px] text-muted-foreground hover:text-foreground">
+                <Button variant="ghost" size="xs" data-slot="phone-button" title="Open this chat on your phone" onClick={() => openPhone(activeChat.id)} className="h-7 shrink-0 px-2 text-[12px] text-muted-foreground hover:text-foreground">
                   Phone
                 </Button>
               )}
               {moveView?.session && moveView.state !== "moved" && moveView.moves && (
-                <Button type="button" variant="ghost" size="xs" data-slot="send-remote" onClick={() => sendAway(activeChat!.id)}
+                <Button variant="ghost" size="xs" data-slot="send-remote" onClick={() => sendAway(activeChat!.id)}
                   disabled={moveView.profile || moveView.leaving || moveView.state !== "moving" && moveView.busy}
                   title={moveView.profile ? "A chat on a provider profile stays on this computer: its key is not sent to a remote" : moveView.leaving ? "Moving this chat to the remote"
                     : moveView.state === "moving" ? "The move did not finish: press to finish it" : moveView.busy ? "Finish or stop the turn first"
@@ -3325,7 +3310,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
 
             {!isDesktop && (
               <Button
-                type="button"
                 variant="ghost"
                 size="icon-sm"
                 aria-label="Open workspace panels"
@@ -3368,9 +3352,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             }}
             className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-6 md:px-8 md:pt-8 md:pb-8"
           >
-          {scrollEl && activeChat && isLive && <React.Suspense fallback={null}>
-            <LinkPreview container={scrollEl} store={store as PreviewStore} chat={activeChat.id} />
-          </React.Suspense>}
+          {scrollEl && activeChat && isLive && <LinkPreview container={scrollEl} store={store as PreviewStore} chat={activeChat.id} />}
           <div
             ref={threadColMount}
             data-slot="thread-column"
@@ -3378,32 +3360,30 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             style={page === "github" ? { maxWidth: "none" } : undefined} // computeSteadyColumn sets its width
           >
             {projectPage && isLive && !page && sprintLead ? (
-              <React.Suspense fallback={null}>
-                {sprintOpen?.prep || sprintOpen?.setup ? (
-                  <SprintSetup
-                    project={projectPage}
-                    name={sprintOpen.setup ? "Sprint View" : snap.projects.find((x: { id: string }) => x.id === projectPage)?.name ?? "Project"}
-                    lead={sprintLead}
-                    read={readProject}
-                    runners={runners}
-                    titleOf={(id) => chats.find((c) => c.id === id)?.title}
-                    onBack={() => setSprintOpen(sprintOpen.setup ? { lead: sprintLead, prep: false } : null)}
-                    onStarted={sprintOpen.setup ? undefined : () => setSprintOpen({ lead: sprintLead, prep: false })}
-                    onScripts={() => setSprintScripts({ project: projectPage, lead: sprintLead })}
-                  />
-                ) : (
-                  <SprintPage
-                    lead={sprintLead}
-                    project={snap.projects.find((x: { id: string }) => x.id === projectPage)?.name ?? "Project"}
-                    onBack={() => setSprintOpen(null)}
-                    onOpenChat={handleSelectThread}
-                    onSetup={() => setSprintOpen({ lead: sprintLead, prep: false, setup: true })}
-                    onScripts={() => setSprintScripts({ project: projectPage, lead: sprintLead })}
-                  />
-                )}
-              </React.Suspense>
+              sprintOpen?.prep || sprintOpen?.setup ? (
+                <SprintSetup
+                  project={projectPage}
+                  name={sprintOpen.setup ? "Sprint View" : snap.projects.find((x: { id: string }) => x.id === projectPage)?.name ?? "Project"}
+                  lead={sprintLead}
+                  read={readProject}
+                  runners={runners}
+                  titleOf={(id) => chats.find((c) => c.id === id)?.title}
+                  onBack={() => setSprintOpen(sprintOpen.setup ? { lead: sprintLead, prep: false } : null)}
+                  onStarted={sprintOpen.setup ? undefined : () => setSprintOpen({ lead: sprintLead, prep: false })}
+                  onScripts={() => setSprintScripts({ project: projectPage, lead: sprintLead })}
+                />
+              ) : (
+                <SprintPage
+                  lead={sprintLead}
+                  project={snap.projects.find((x: { id: string }) => x.id === projectPage)?.name ?? "Project"}
+                  onBack={() => setSprintOpen(null)}
+                  onOpenChat={handleSelectThread}
+                  onSetup={() => setSprintOpen({ lead: sprintLead, prep: false, setup: true })}
+                  onScripts={() => setSprintScripts({ project: projectPage, lead: sprintLead })}
+                />
+              )
             ) : projectPage && isLive && !page ? (
-              <React.Suspense fallback={null}><ProjectPage
+              <ProjectPage
                 key={projectPage} // a page per project: switching closes the old one, which sends its unsaved text to its own project
                 id={projectPage}
                 onArchive={isLive ? (p) => void archiveProject(p, true) : undefined}
@@ -3436,24 +3416,24 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   // As a reply's folder link opens: the Files page on a phone (it takes the page), the Files pane beside the page here.
                   if (isPhone) { setProjectPage(null); setPage("files") } else { setShowFiles(true); setCardsPref(true) }
                 }}
-              /></React.Suspense>
+              />
             ) : page === "usage" ? (
-              <React.Suspense fallback={null}><UsagePage names={usageNames} onClose={() => setPage(null)} /></React.Suspense>
+              <UsagePage names={usageNames} onClose={() => setPage(null)} />
             ) : page === "github" ? (
-              <React.Suspense fallback={null}><GithubPage projects={snap.projects as any} chats={chats as any} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} onClose={() => setPage(null)} /></React.Suspense>
+              <GithubPage projects={snap.projects as any} chats={chats as any} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} onClose={() => setPage(null)} />
             ) : page === "files" ? (
-              <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile}
+              <PhoneFiles openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile}
                 changes={isLive && snap.activeChatId && activeChat ? { chatId: snap.activeChatId, title: activeChat.title, st: gitSnap?.st ?? null, refresh: () => (store as unknown as { gitRead: () => void }).gitRead(),
-                  actions: gitActions({ className: "mt-0 pl-0", toComposer: askFromFile }) } : undefined} /></React.Suspense>
+                  actions: gitActions({ className: "mt-0 pl-0", toComposer: askFromFile }) } : undefined} />
             ) : page === "terminal" && isPhone ? (
-              <React.Suspense fallback={null}><Terminal /></React.Suspense>
+              <Terminal />
             ) : page === "bento" ? (
-              <React.Suspense fallback={null}><PhoneBento /></React.Suspense>
+              <PhoneBento />
             ) : page ? (
               <div data-slot="footer-page" className="mt-6 rounded-2xl border border-border bg-panel p-5">
                 <div className="flex items-center justify-between">
                   <div className="text-[14px] font-medium text-foreground">{PAGE_COPY[page].title}</div>
-                  <Button type="button" variant="ghost" size="xs" onClick={() => setPage(null)}>
+                  <Button variant="ghost" size="xs" onClick={() => setPage(null)}>
                     Done
                   </Button>
                 </div>
@@ -3461,7 +3441,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               </div>
             ) : snap.focus === "bento" || snap.focus === "mission" ? (
               // A phone shows its board here, as its Bento tab does; the desktop's sits beside the chat.
-              isPhone ? <React.Suspense fallback={null}><PhoneBento /></React.Suspense> : null
+              isPhone ? <PhoneBento /> : null
             ) : snap.focus !== "chat" && !dev ? (
               <div className="mt-12 rounded-2xl border border-border bg-panel p-6 text-center">
                 <div className="text-[14px] font-medium text-foreground">
@@ -3471,7 +3451,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   This browser shows Chat and Bento. Switch back to Chat to keep working.
                 </p>
                 <Button
-                  type="button"
                   variant="default"
                   size="sm"
                   onClick={() => store.setFocus("chat")}
@@ -3485,7 +3464,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               {/* A long path or word wraps anywhere rather than run out of its bubble; ordinary words still wrap at spaces. */}
               {activeChat?.more && !shortDraw && (
                 <Button
-                  type="button"
                   variant="ghost"
                   size="xs"
                   data-slot="show-earlier"
@@ -3508,7 +3486,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   <p data-slot="chat-folder" className="flex max-w-full items-center gap-1 self-center text-[12.5px] text-muted-foreground">
                     <span className="shrink-0">Working directory ·</span>
                     {activeChat.folderPick ? (
-                      <Button type="button" variant="link" size="xs" title="Click to start this chat in another folder" onClick={() => void (store as { pickFolder?: (id: string) => Promise<void> }).pickFolder?.(activeChat.id)} className="h-auto min-w-0 max-w-full shrink p-0 text-[12.5px]">
+                      <Button variant="link" size="xs" title="Click to start this chat in another folder" onClick={() => void (store as { pickFolder?: (id: string) => Promise<void> }).pickFolder?.(activeChat.id)} className="h-auto min-w-0 max-w-full shrink p-0 text-[12.5px]">
                         <span className="truncate">{folder}</span>
                       </Button>
                     ) : <span className="truncate">{folder}</span>}
@@ -3518,7 +3496,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     <span className="shrink-0">Project ·</span>
                     <DropdownMenu>
                       <DropdownMenuTrigger render={
-                        <Button type="button" variant="link" size="xs" title="Click to pick this chat's project" className="h-auto min-w-0 max-w-full shrink p-0 text-xs" />
+                        <Button variant="link" size="xs" title="Click to pick this chat's project" className="h-auto min-w-0 max-w-full shrink p-0 text-xs" />
                       }>
                         <span className="truncate">{activeChat.projectId ? projectName(activeChat.projectId) : "Choose project"}</span>
                       </DropdownMenuTrigger>
@@ -3543,7 +3521,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   const ask = msg.userAsk
                   return (
                     <div key={msg.id} data-ask-block={ask.id} className="min-w-0">
-                      <React.Suspense fallback={null}><AskBlock ask={ask} prose={askProse(ask)} onAnswer={(text) => answerAsk(ask.id, text, "chat")} /></React.Suspense>
+                      <AskBlock ask={ask} prose={askProse(ask)} onAnswer={(text) => answerAsk(ask.id, text, "chat")} />
                     </div>
                   )
                 }
@@ -3557,14 +3535,14 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                       {msg.divider && (
                         <div data-slot="chat-notice" data-level={msg.level} className={cn("text-center text-xs", msg.level === "error" ? "text-destructive" : msg.level === "warn" ? "text-(--status-amber)" : "text-muted-foreground/80")}>
                           {msg.divider}
-                          {msg.signIn && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => openSetup("agents", activeChat?.agentId)}>Sign in</Button>}
-                          {msg.restart && !!(window as { p9?: { restartService?: unknown } }).p9?.restartService && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => void restartP9()}>Restart P9</Button>}
+                          {msg.signIn && <Button variant="outline" size="xs" className="ms-2" onClick={() => openSetup("agents", activeChat?.agentId)}>Sign in</Button>}
+                          {msg.restart && !!(window as { p9?: { restartService?: unknown } }).p9?.restartService && <Button variant="outline" size="xs" className="ms-2" onClick={() => void restartP9()}>Restart P9</Button>}
                         </div>
                       )}
                       {msg.steps && !hideSteps && <StepGroup steps={msg.steps} summary={msg.summary} />}
                       {/* An answered plan approval's step keeps its Open plan, as the old screen's tool row (the card is gone). */}
                       {!hideSteps && (plan => plan && (
-                        <Button type="button" variant="outline" size="xs" data-slot="step-open-plan" className="self-start" onClick={() => openArtifact(planView(plan))}>
+                        <Button variant="outline" size="xs" data-slot="step-open-plan" className="self-start" onClick={() => openArtifact(planView(plan))}>
                           <FileTextIcon /> Open plan
                         </Button>
                       ))((msg.steps as { plan?: string }[] | undefined)?.findLast(s => s.plan)?.plan)}
@@ -3587,22 +3565,22 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                             return (
                               <>
                                 {edit && edits.editHeld && !edits.heldEdit?.(id) && (
-                                  <Button type="button" variant="ghost" size="icon-xs" className={held} aria-label="Edit it where it waits" title="Edit it where it waits" onClick={() => edits.editHeld?.(activeChat.id, id, msg.text ?? "")}>
+                                  <Button variant="ghost" size="icon-xs" className={held} aria-label="Edit it where it waits" title="Edit it where it waits" onClick={() => edits.editHeld?.(activeChat.id, id, msg.text ?? "")}>
                                     <SquarePenIcon />
                                   </Button>
                                 )}
                                 {now && (
-                                  <Button type="button" variant="ghost" size="icon-xs" className={held} aria-label="Send this now" title="Send this now (stops this turn)" onClick={() => void unhold?.(activeChat.id, id, false, true)}>
+                                  <Button variant="ghost" size="icon-xs" className={held} aria-label="Send this now" title="Send this now (stops this turn)" onClick={() => void unhold?.(activeChat.id, id, false, true)}>
                                     <ZapIcon />
                                   </Button>
                                 )}
                                 {back && (
-                                  <Button type="button" variant="ghost" size="icon-xs" className={held} aria-label="Take it back into the box" title="Take it back into the box" onClick={() => void unhold?.(activeChat.id, id)}>
+                                  <Button variant="ghost" size="icon-xs" className={held} aria-label="Take it back into the box" title="Take it back into the box" onClick={() => void unhold?.(activeChat.id, id)}>
                                     <Undo2Icon />
                                   </Button>
                                 )}
                                 {(back || !id.startsWith("local:")) && (
-                                  <Button type="button" variant="ghost" size="icon-xs" className={held} aria-label="Drop it" title="Drop it (not sent)" onClick={() => void unhold?.(activeChat.id, id, true)}>
+                                  <Button variant="ghost" size="icon-xs" className={held} aria-label="Drop it" title="Drop it (not sent)" onClick={() => void unhold?.(activeChat.id, id, true)}>
                                     <Trash2Icon />
                                   </Button>
                                 )}
@@ -3643,7 +3621,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         <QuoteBox box={composerBox}
                           onAdd={(c) => quoteNow.current(msg.id, msg.text ?? "", c)}
                           trigger={
-                            <Button type="button" variant="ghost" size="xs" aria-label="Quote this reply" className="ml-auto h-6 gap-1 px-1.5 text-[11.5px] text-muted-foreground hover:text-foreground">
+                            <Button variant="ghost" size="xs" aria-label="Quote this reply" className="ml-auto h-6 gap-1 px-1.5 text-[11.5px] text-muted-foreground hover:text-foreground">
                               <QuoteIcon className="size-3" /> Quote
                             </Button>
                           }
@@ -3666,7 +3644,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                           msg.ask.fields ? (
                             <AskCard eyebrow={msg.ask.sending ? "Sending your answer…" : msg.ask.from ? "Worker asks" : "Needs your answer"} question={msg.ask.question}>
                               {workerHint(msg.ask.from)}
-                              <React.Suspense fallback={null}><QuestionForm
+                              <QuestionForm
                                 key={msg.id}
                                 draft={[msg.id, msg.ask.question, ...msg.ask.fields.map((f) => f.key)].join("\n")}
                                 sending={msg.ask.sending}
@@ -3676,7 +3654,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                                 onAnswer={(vals, touched) =>
                                   activeChat && store.answerQuestion(activeChat.id, msg.id, vals, touched)
                                 }
-                              /></React.Suspense>
+                              />
                             </AskCard>
                           ) : (
                             <AskCard
@@ -3691,7 +3669,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                             >
                               {workerHint(msg.ask.from)}
                               {msg.ask.plan && !msg.ask.from && (
-                                <Button type="button" variant="outline" size="xs" className="mt-1.5" onClick={() => openArtifact(planView(msg.ask!.plan!))}>
+                                <Button variant="outline" size="xs" className="mt-1.5" onClick={() => openArtifact(planView(msg.ask!.plan!))}>
                                   <FileTextIcon /> Open plan
                                 </Button>
                               )}
@@ -3723,7 +3701,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           />
           {isPhone && farUp && chatShown && !page && !projectPage && (
             <Button
-              type="button"
               variant="secondary"
               size="icon-sm"
               data-slot="jump-latest"
@@ -3755,7 +3732,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               onOpenChange={(o) => { boxOpenRef.current = o; if (!o) setSel(null) }}
               trigger={
                 <Button
-                  type="button"
                   size="xs"
                   data-slot="comment-pop"
                   title="Comment on the selected text"
@@ -3818,7 +3794,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   purpose: the next send then resumes the session here. */}
               {activeChat?.handedOff && (
                 <div data-slot="take-back" className="flex justify-center">
-                  <Button type="button" variant="outline" size="xs" className="text-xs" onClick={() => (store as unknown as { takeBack: (id: string) => void }).takeBack(activeChat.id)}>
+                  <Button variant="outline" size="xs" className="text-xs" onClick={() => (store as unknown as { takeBack: (id: string) => void }).takeBack(activeChat.id)}>
                     Take it back
                   </Button>
                 </div>
@@ -3842,9 +3818,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   {/* Open, the bar takes the whole line on a phone, and the agent's goal buttons move into its Open plan row, small. */}
                   <div className="min-w-0 flex-1 basis-60 max-md:has-[[data-slot=goal-bar-open]]:basis-full">
                     <GoalBar title={activeChat.goal.title} label={activeChat.goal.label} steps={activeChat.goal.steps} onOpenPlan={activeChat.goal.plan ? () => openArtifact(planView(activeChat.goal!.plan!)) : undefined}
-                      actions={activeChat.goal.agent && <React.Suspense fallback={null}><AgentGoal key={activeChat.id} small className="md:hidden" chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} /></React.Suspense>} />
+                      actions={activeChat.goal.agent && <AgentGoal key={activeChat.id} small className="md:hidden" chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} />} />
                   </div>
-                  {activeChat.goal.agent && <React.Suspense fallback={null}><AgentGoal key={activeChat.id} className="max-md:group-has-[[data-slot=goal-bar-open]]/goal:hidden" chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} /></React.Suspense>}
+                  {activeChat.goal.agent && <AgentGoal key={activeChat.id} className="max-md:group-has-[[data-slot=goal-bar-open]]/goal:hidden" chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} />}
                 </div>
               )}
               {/* What the agent pinned stays in view above the box (the old screen's pinned strip); a long one scrolls in its place. */}
@@ -3875,12 +3851,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 return (
                   <div data-slot="worker-report" className="rounded-xl border border-border bg-panel/95 text-sm">
                     <div className="flex items-center gap-1 pr-1">
-                      <Button type="button" variant="ghost" size="sm" className="flex-1 justify-start" aria-expanded={up} title={up ? "Slide the report down" : "Slide the report up"}
+                      <Button variant="ghost" size="sm" className="flex-1 justify-start" aria-expanded={up} title={up ? "Slide the report down" : "Slide the report up"}
                         onClick={() => setReportsUp((v) => { const n = new Set(v); if (up) n.delete(rep.key); else n.add(rep.key); return n })}>
                         {up ? <ChevronDownIcon /> : <ChevronRightIcon />}
                         <span className="truncate">Worker report{rep.worker ? ` · ${rep.worker}` : ""}</span>
                       </Button>
-                      <Button type="button" variant="ghost" size="icon-xs" aria-label="Close the worker report" title="Close this report: it stays in the chat, and the next one shows here"
+                      <Button variant="ghost" size="icon-xs" aria-label="Close the worker report" title="Close this report: it stays in the chat, and the next one shows here"
                         onClick={() => (store as unknown as { closeReport?: (id: string) => void }).closeReport?.(activeChat.id)}>
                         <XIcon />
                       </Button>
@@ -3890,19 +3866,14 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 )
               })()}
 
-              {hashFor !== undefined && activeId && <React.Suspense fallback={null}>
-                <HashPicker key={activeId} chat={activeId} draft={draft} word={hashFor} setDraft={setDraft} keys={hashKey} />
-              </React.Suspense>}
-              {atFor !== undefined && activeChat && <React.Suspense fallback={null}>
-                <AtPicker key={activeId} me={activeChat} chats={chats} draft={draft} word={atFor} patch={patchDraft} keys={hashKey} />
-              </React.Suspense>}
+              {hashFor !== undefined && activeId && <HashPicker key={activeId} chat={activeId} draft={draft} word={hashFor} setDraft={setDraft} keys={hashKey} />}
+              {atFor !== undefined && activeChat && <AtPicker key={activeId} me={activeChat} chats={chats} draft={draft} word={atFor} patch={patchDraft} keys={hashKey} />}
               {slashList.length > 0 && (
                 <div className="relative">
                   <div data-slot="slash-list" role="group" aria-label="Commands" className="absolute inset-x-0 bottom-0 z-10 flex max-h-[260px] flex-col overflow-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md">
                     {slashList.map((c, k) => (
                       <Button
                         key={c.name}
-                        type="button"
                         variant="ghost"
                         size="sm"
                         aria-current={k === 0 || undefined}
@@ -3918,7 +3889,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 </div>
               )}
               {guess && tapGuess && (
-                <Button type="button" variant="ghost" data-slot="next-guess" aria-label={"Put in the box: " + guess} onClick={takeGuess}
+                <Button variant="ghost" data-slot="next-guess" aria-label={"Put in the box: " + guess} onClick={takeGuess}
                   className="mb-1 h-10 w-full min-w-0 justify-start gap-2 px-3 text-sm font-normal text-muted-foreground">
                   <PencilIcon className="size-3.5 shrink-0" /><span className="truncate">{guess}</span>
                 </Button>
@@ -3963,7 +3934,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   />
                   {/* The paperclip sits by the send mark. */}
                   <Button
-                    type="button"
                     variant="ghost"
                     size="icon-xs"
                     aria-label="Attach file"
@@ -4009,7 +3979,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                             // no reply to show. A quote that only names its file (the old screen's) shows its words.
                             <span title={q.file} className="min-w-0 truncate">{`${fwd(q.file, { ws }).split("/").pop()}${q.comment ? ` · ${q.comment.replace(/\s+/g, " ")}` : ""}`}</span>
                           ) : (
-                          <Button type="button" variant="ghost" size="xs" title="Show the quoted reply" onClick={() => jumpTo(q)} className="block h-auto min-w-0 shrink truncate p-0 text-[11.5px] font-normal hover:bg-transparent">
+                          <Button variant="ghost" size="xs" title="Show the quoted reply" onClick={() => jumpTo(q)} className="block h-auto min-w-0 shrink truncate p-0 text-[11.5px] font-normal hover:bg-transparent">
                             {`“${q.text.replace(/\s+/g, " ").trim().slice(0, 60)}”${q.comment ? ` · ${q.comment.replace(/\s+/g, " ")}` : ""}`}
                           </Button>
                           )}
@@ -4017,7 +3987,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                             start={q.comment}
                             onAdd={(c) => editQuote(q.key, c)}
                             trigger={
-                              <Button type="button" variant="ghost" size="icon-xs" aria-label="Edit the comment" className="ml-0.5 size-5 shrink-0 text-muted-foreground hover:text-foreground">
+                              <Button variant="ghost" size="icon-xs" aria-label="Edit the comment" className="ml-0.5 size-5 shrink-0 text-muted-foreground hover:text-foreground">
                                 <PencilIcon className="size-3" />
                               </Button>
                             }
@@ -4041,13 +4011,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   <>
                   {/* Its own calendar icon keeps it apart from the cache light's clock. */}
                   {isLive && activeChat && (
-                    <Button type="button" variant="ghost" size="icon-xs" aria-label="Schedule a prompt" title="A prompt P9 sends here later, once or on repeat" disabled={!!activeChat.loading}
+                    <Button variant="ghost" size="icon-xs" aria-label="Schedule a prompt" title="A prompt P9 sends here later, once or on repeat" disabled={!!activeChat.loading}
                       onClick={() => setSched({ id: activeChat.id, start: draft })} className="size-7 text-muted-foreground hover:text-foreground">
                       <CalendarClockIcon className="size-3.5" />
                     </Button>
                   )}
                   {draftsN > 0 && (
-                    <Button type="button" variant="ghost" size="xs" data-slot="drafts-button" title="Saved drafts (Ctrl+S in the box saves one)" disabled={!activeChat || !!activeChat.loading} onClick={openDrafts} className="h-7 px-2 text-[12px] text-muted-foreground hover:text-foreground">
+                    <Button variant="ghost" size="xs" data-slot="drafts-button" title="Saved drafts (Ctrl+S in the box saves one)" disabled={!activeChat || !!activeChat.loading} onClick={openDrafts} className="h-7 px-2 text-[12px] text-muted-foreground hover:text-foreground">
                       Drafts {draftsN}
                     </Button>
                   )}
@@ -4056,7 +4026,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   {midTurn && (
                     <div role="group" aria-label="Send while the agent works" data-slot="mid-turn" className="flex min-w-0 flex-wrap items-center gap-0.5">
                       {MID_TURN.map(([label, how, key, title]) => (
-                        <Button key={label} type="button" variant="ghost" size="xs" title={`${title} (${key})`} onClick={() => handleSend(draft, how)} className="h-7 gap-1 px-1.5 text-muted-foreground hover:text-foreground">
+                        <Button key={label} variant="ghost" size="xs" title={`${title} (${key})`} onClick={() => handleSend(draft, how)} className="h-7 gap-1 px-1.5 text-muted-foreground hover:text-foreground">
                           {label}<Kbd aria-hidden className="max-md:hidden">{key}</Kbd>
                         </Button>
                       ))}
@@ -4065,12 +4035,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   </>
                 }
               />
-              {linked.length > 0 && activeChat && <React.Suspense fallback={null}>
-                <LinkRow links={linked} compact={isPhone} onOpen={handleSelectThread} onUnlink={(c) => {
-                  patchDraft((d) => ({ ...d, names: d.names?.filter((n) => n.id !== c.id) })) // still in the box: words now, no link
-                  void chatAct(activeChat, "unlink", c.id)
-                }} />
-              </React.Suspense>}
+              {linked.length > 0 && activeChat && <LinkRow links={linked} compact={isPhone} onOpen={handleSelectThread} onUnlink={(c) => {
+                patchDraft((d) => ({ ...d, names: d.names?.filter((n) => n.id !== c.id) })) // still in the box: words now, no link
+                void chatAct(activeChat, "unlink", c.id)
+              }} />}
             </div>
           </div>
         )}
@@ -4091,30 +4059,26 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       )}
     </div>
     {termHere && !dev && term[termFocus(snap.focus)] && (
-      <React.Suspense fallback={null}>
-        <Terminal onHide={toggleTerm} float={!termDocked[termFocus(snap.focus)]} onFloat={() => setTermDocked((d) => ({ ...d, [termFocus(snap.focus)]: !d[termFocus(snap.focus)] }))} />
-      </React.Suspense>
+      <Terminal onHide={toggleTerm} float={!termDocked[termFocus(snap.focus)]} onFloat={() => setTermDocked((d) => ({ ...d, [termFocus(snap.focus)]: !d[termFocus(snap.focus)] }))} />
     )}
     </div>
   )
 
   // The PR view and its list. What its buttons send goes to this chat, queued behind a turn or an open ask; Ask a question
   // adds #N to what the box holds and sends nothing.
-  const githubView = githubRepo && activeId && <React.Suspense fallback={null}>
-    <GithubReferences key={activeId + githubRepo} first={rowPr} took={() => setRowGo(null)} chat={activeId} project={activeChat?.projectId} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} pane={!!pane}
-      say={async (text) => {
-        const sent = store.sendMessage(activeId, text, "user", { when: "queue", ...(isPhone && { phone: true }) }) as Promise<string | null> | null
-        if (!sent) return "Not sent: this chat takes no messages now."
-        const why = await sent
-        if (!why && activeIdRef.current === activeId) followRef.current = true
-        return why
-      }}
-      ask={(n) => {
-        if (!floatStack) closeCards() // opened from the Asks drawer, the box it writes into is under it
-        patchDraft((d) => ({ ...d, text: `${d.text}${/\S$/.test(d.text) ? " " : ""}#${n} ` }))
-        requestAnimationFrame(() => { const box = composerBox(); box?.focus(); box?.setSelectionRange(box.value.length, box.value.length) })
-      }} />
-  </React.Suspense>
+  const githubView = githubRepo && activeId && <GithubReferences key={activeId + githubRepo} first={rowPr} took={() => setRowGo(null)} chat={activeId} project={activeChat?.projectId} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} pane={!!pane}
+    say={async (text) => {
+      const sent = store.sendMessage(activeId, text, "user", { when: "queue", ...(isPhone && { phone: true }) }) as Promise<string | null> | null
+      if (!sent) return "Not sent: this chat takes no messages now."
+      const why = await sent
+      if (!why && activeIdRef.current === activeId) followRef.current = true
+      return why
+    }}
+    ask={(n) => {
+      if (!floatStack) closeCards() // opened from the Asks drawer, the box it writes into is under it
+      patchDraft((d) => ({ ...d, text: `${d.text}${/\S$/.test(d.text) ? " " : ""}#${n} ` }))
+      requestAnimationFrame(() => { const box = composerBox(); box?.focus(); box?.setSelectionRange(box.value.length, box.value.length) })
+    }} />
 
   // Split view's pane is this shell without the top bar, banners and status bar: the chat stage and the dialogs its chat opens.
   const shell = (
@@ -4145,7 +4109,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             onValueChange={(next) => store.setFocus(next)}
           />}
           {sidebarShut !== null && (
-            <Button type="button" variant="ghost" size="icon-sm" aria-label="Chats sidebar" aria-pressed={sidebarOn} title="Chats sidebar (Ctrl B)"
+            <Button variant="ghost" size="icon-sm" aria-label="Chats sidebar" aria-pressed={sidebarOn} title="Chats sidebar (Ctrl B)"
               onClick={flipSidebar} className="size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground">
               <PanelLeftIcon className="size-4" />
             </Button>
@@ -4160,15 +4124,15 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
 
         {/* Right side: the bell, and one toggle for the side cards (the Workspace card, Files, Artifacts) */}
         <div className="flex shrink-0 items-center gap-1">
-        {(window as any).p9?.anymouse && <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" title="Anymouse: a note to P9's makers (an idea, a bug or a gripe)" onClick={() => setAmOpen(true)}>Anymouse</Button>}
+        {(window as any).p9?.anymouse && <Button variant="ghost" size="sm" className="text-muted-foreground" title="Anymouse: a note to P9's makers (an idea, a bug or a gripe)" onClick={() => setAmOpen(true)}>Anymouse</Button>}
         {!isWide && (
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="Search chats" aria-pressed={phoneSearch} title="Search chats"
+          <Button variant="ghost" size="icon-sm" aria-label="Search chats" aria-pressed={phoneSearch} title="Search chats"
             onClick={() => setPhoneSearch((on) => !on)} className="size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground">
             <SearchIcon className="size-4" />
           </Button>
         )}
         <SetupHost />
-        {amOpen && <React.Suspense fallback={null}><Anymouse open={amOpen} close={() => setAmOpen(false)} page={snap.focus} /></React.Suspense>}
+        {amOpen && <Anymouse open={amOpen} close={() => setAmOpen(false)} page={snap.focus} />}
         {(() => { // Who is working: the old top bar's line while an agent works or waits on you.
           const waiting = chats.filter((c) => !c.archived && c.state === "needs-review").length, working = chats.filter((c) => !c.archived && c.state === "running").length
           if (!waiting && !working) return null
@@ -4182,17 +4146,16 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         })()}
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setPage(null); setProjectPage(null) }} />
         {githubView}
-        {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} ask={askFromReply} /></React.Suspense>}
-        {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
-        {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
-        {jobsOpen && <React.Suspense fallback={null}><Jobs store={store as any} projects={snap.projects} project={activeChat?.projectId} close={() => setJobsOpen(false)} /></React.Suspense>}
-        {settingsOpen && <React.Suspense fallback={null}><SettingsWindow skills={skillsApi} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
+        {replyFile && <ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} ask={askFromReply} />}
+        {cmdsOpen && <CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} />}
+        {updatesOpen && <Updates close={() => setUpdatesOpen(false)} />}
+        {jobsOpen && <Jobs store={store as any} projects={snap.projects} project={activeChat?.projectId} close={() => setJobsOpen(false)} />}
+        {settingsOpen && <SettingsWindow skills={skillsApi} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={runners}
           reloadProfiles={() => (store as { reloadProfiles?: () => unknown }).reloadProfiles?.()}
-          stop={(store as { stopAll?: () => void }).stopAll} /></React.Suspense>}
+          stop={(store as { stopAll?: () => void }).stopAll} />}
         <Button
-          type="button"
           variant="ghost"
           size="icon-sm"
           aria-label="Toggle side cards"
@@ -4248,7 +4211,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               {sidebarShut && isLive && stripThreads.length > 0 && (
                 <nav data-slot="bots-strip" aria-label="Chats going" className="next-scroll flex shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-r border-border px-1.5 py-3">
                   {stripThreads.map((c) => (
-                    <Button key={c.id} type="button" variant="ghost" size="icon-sm" data-slot="bots-strip-chat" data-state={c.state} title={`${c.title} · ${stripLabel(c)}`}
+                    <Button key={c.id} variant="ghost" size="icon-sm" data-slot="bots-strip-chat" data-state={c.state} title={`${c.title} · ${stripLabel(c)}`}
                       aria-label={`${c.title} · ${stripLabel(c)}`} aria-current={c.id === activeChat?.id || undefined} onClick={() => handleSelectThread(c.id)}
                       className={cn("relative text-muted-foreground aria-[current]:bg-accent aria-[current]:text-foreground", c.state === "running" && "text-ring")}>
                       <BotIcon className={cn(c.state === "running" && "animate-pulse")} />
@@ -4337,15 +4300,15 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           </DialogContent>
         </Dialog>
         {/* A picture full size, centred: a click anywhere or Esc closes it; arrows and swipes step through the chat's. */}
-        {picture && <React.Suspense fallback={null}><PictureView at={picture} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} /></React.Suspense>}
+        {picture && <PictureView at={picture} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} />}
         {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}
         <Dialog open={!!artifact?.open && !artifact.pinned} onOpenChange={(open) => { if (!open) setArtifact((v) => v && { ...v, open: false, full: false }) }}>
           <DialogContent data-slot="artifact-view" data-full={artifact?.full || undefined} initialFocus={artifactTitle}
             className={cn("flex flex-col gap-3", artifact?.full ? "h-svh w-screen max-w-none rounded-none sm:max-w-none" : "h-[85svh] w-[96vw] max-w-5xl sm:max-w-5xl")}>
             <div className="flex min-w-0 items-center gap-2 pr-8">
               <DialogTitle ref={artifactTitle} tabIndex={-1} className="min-w-0 truncate outline-none">{artifact?.a.title}{versionAt >= 0 ? ` · version ${versionAt + 1} of ${versions.length}` : ""}</DialogTitle>
-              {versionAt > 0 && <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={() => openArtifact(versions[versionAt - 1])}>Older version</Button>}
-              {versionAt >= 0 && versionAt < versions.length - 1 && <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={() => openArtifact(versions[versionAt + 1])}>Newer version</Button>}
+              {versionAt > 0 && <Button variant="outline" size="xs" className="shrink-0" onClick={() => openArtifact(versions[versionAt - 1])}>Older version</Button>}
+              {versionAt >= 0 && versionAt < versions.length - 1 && <Button variant="outline" size="xs" className="shrink-0" onClick={() => openArtifact(versions[versionAt + 1])}>Newer version</Button>}
               <span className="flex-1" />
               {artifactModes(false)}
             </div>
@@ -4369,7 +4332,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             >
               <Input name="title" aria-label="Chat name" defaultValue={renaming?.title} autoFocus onFocus={(e) => e.currentTarget.select()} />
               <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => setRenaming(null)}>Cancel</Button>
+                <Button variant="outline" onClick={() => setRenaming(null)}>Cancel</Button>
                 <Button type="submit">Rename</Button>
               </DialogFooter>
             </form>
@@ -4409,7 +4372,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             {!navOpen && cardsDrawer && (
               <>
                 <div className="flex justify-end">
-                  <Button type="button" variant="outline" size="icon-xs" aria-label="Close panels" onClick={closeCards}>
+                  <Button variant="outline" size="icon-xs" aria-label="Close panels" onClick={closeCards}>
                     <XIcon className="size-3.5" />
                   </Button>
                 </div>
@@ -4423,43 +4386,35 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           foot of its Chats drawer instead, so the chat screen keeps the room; the footer still holds the dialogs below. */}
       {!pane && <footer data-slot={isPhone ? undefined : "status-bar"} className={isPhone ? "contents" : "next-status"}>
         {!isPhone && statusLine}
-        {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} ask={() => askNow.current()} /></React.Suspense>}
-        {serverFolders && <React.Suspense fallback={null}><RemoteFolders pick={serverFolders} /></React.Suspense>}
+        {remote && <RemoteConnect status={remote} ask={() => askNow.current()} />}
+        {serverFolders && <RemoteFolders pick={serverFolders} />}
         {newProject && (
-          <React.Suspense fallback={null}>
-            <NewProject store={store as unknown as import("./new-project").NewProjectStore} projects={snap.projects} chats={chats}
-              made={(id) => {
-                setNewProject(false)
-                // Made from a new chat's Project line: the chat joins it and stays open; else the project's page opens.
-                const t = projectFor.current; projectFor.current = null
-                if (t) void joinProject(t, id); else { setPage(null); setProjectPage(id) }
-              }} close={() => { projectFor.current = null; setNewProject(false) }} />
-          </React.Suspense>
+          <NewProject store={store as unknown as import("./new-project").NewProjectStore} projects={snap.projects} chats={chats}
+            made={(id) => {
+              setNewProject(false)
+              // Made from a new chat's Project line: the chat joins it and stays open; else the project's page opens.
+              const t = projectFor.current; projectFor.current = null
+              if (t) void joinProject(t, id); else { setPage(null); setProjectPage(id) }
+            }} close={() => { projectFor.current = null; setNewProject(false) }} />
         )}
-        {inputsAsk && <React.Suspense fallback={null}><MacroInputs macro={inputsAsk.macro} done={inputsAsk.done} /></React.Suspense>}
-        {macroOut && <React.Suspense fallback={null}><MacroOutput out={macroOut} phone={isPhone} close={() => setMacroOut(null)} /></React.Suspense>}
+        {inputsAsk && <MacroInputs macro={inputsAsk.macro} done={inputsAsk.done} />}
+        {macroOut && <MacroOutput out={macroOut} phone={isPhone} close={() => setMacroOut(null)} />}
         {macroEdit && (
-          <React.Suspense fallback={null}>
-            <MacroForm
-              project={macroEdit.project}
-              macro={macroEdit.macro}
-              save={(id, rev, fields) => (store as any).saveMacro(macroEdit.project.id, id, rev, fields)}
-              remove={(id, rev) => (store as any).deleteMacro(macroEdit.project.id, id, rev)}
-              run={(m) => store.toggleMacro(m.id, "run")}
-              close={() => setMacroEdit(null)}
-            />
-          </React.Suspense>
+          <MacroForm
+            project={macroEdit.project}
+            macro={macroEdit.macro}
+            save={(id, rev, fields) => (store as any).saveMacro(macroEdit.project.id, id, rev, fields)}
+            remove={(id, rev) => (store as any).deleteMacro(macroEdit.project.id, id, rev)}
+            run={(m) => store.toggleMacro(m.id, "run")}
+            close={() => setMacroEdit(null)}
+          />
         )}
         {sprintScripts && (
-          <React.Suspense fallback={null}>
-            <SprintScripts project={sprintScripts.project} lead={sprintScripts.lead} read={readProject} close={() => setSprintScripts(null)} />
-          </React.Suspense>
+          <SprintScripts project={sprintScripts.project} lead={sprintScripts.lead} read={readProject} close={() => setSprintScripts(null)} />
         )}
         {sched && (
-          <React.Suspense fallback={null}>
-            <ScheduleDialog chatId={sched.id} start={sched.start} calls={store as any} editing={sched.editing}
-              close={(sent) => { if (sent && sched.start && activeIdRef.current === sched.id) setDraft(""); setSched(null); setSchedStamp((n) => n + 1) }} />
-          </React.Suspense>
+          <ScheduleDialog chatId={sched.id} start={sched.start} calls={store as any} editing={sched.editing}
+            close={(sent) => { if (sent && sched.start && activeIdRef.current === sched.id) setDraft(""); setSched(null); setSchedStamp((n) => n + 1) }} />
         )}
         {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} files={filesPress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus}
           openSetting={(k) => { setSettingsAt({ page: "Remote Connect", id: "xfer-" + k }); setSettingsOpen(true) }} />}
@@ -4469,7 +4424,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       {isPhone && (
         <nav data-slot="phone-nav" aria-label="Phone workspace" className="next-phone-nav">
           {PHONE_TABS.map(({ id, label, Icon }) => (
-            <Button key={id} type="button" variant="ghost" aria-current={(id === "chat" ? !page && snap.focus === "chat" : page === id) ? "page" : undefined}
+            <Button key={id} variant="ghost" aria-current={(id === "chat" ? !page && snap.focus === "chat" : page === id) ? "page" : undefined}
               onClick={() => { if (id === "chat") { setPage(null); setProjectPage(null); store.setFocus("chat") } else setPage(id) }}>
               <Icon />{label}
             </Button>

@@ -130,8 +130,8 @@ export function LinkProgress({ job, where, start, code, cancel, dismiss }: { job
   const user = React.useRef<HTMLInputElement>(null), password = React.useRef<HTMLInputElement>(null)
   const [stopping, setStopping] = React.useState(false)
   const name = nameOf(job), again = () => start({ ssh: job.host })
-  const byCode = code && <Button type="button" size="sm" variant="outline" onClick={code}>Use a code instead</Button>
-  const close = <Button type="button" size="sm" variant="ghost" onClick={dismiss}>Dismiss</Button>
+  const byCode = code && <Button size="sm" variant="outline" onClick={code}>Use a code instead</Button>
+  const close = <Button size="sm" variant="ghost" onClick={dismiss}>Dismiss</Button>
   const card = "my-2 flex flex-col gap-2 rounded-lg border border-border p-3 text-xs"
   if (running(job) || job.phase === "done") {
     const said: Record<string, string> = {
@@ -149,7 +149,7 @@ export function LinkProgress({ job, where, start, code, cancel, dismiss }: { job
           {job.phase === "installing" && job.line && <span className="truncate font-mono text-muted-foreground">{job.line}</span>}
         </span>
         {job.phase === "done" && close}
-        {(job.phase === "connecting" || job.phase === "updating") && <Button type="button" size="sm" variant="ghost" disabled={stopping} onClick={() => { setStopping(true); void cancel().then((r) => { if ((r as { status?: number } | null)?.status !== 202) setStopping(false) }) }}>{stopping ? "Stopping…" : job.phase === "updating" ? "Stop waiting" : "Cancel"}</Button>}
+        {(job.phase === "connecting" || job.phase === "updating") && <Button size="sm" variant="ghost" disabled={stopping} onClick={() => { setStopping(true); void cancel().then((r) => { if ((r as { status?: number } | null)?.status !== 202) setStopping(false) }) }}>{stopping ? "Stopping…" : job.phase === "updating" ? "Stop waiting" : "Cancel"}</Button>}
       </div>
     )
   }

@@ -44,7 +44,7 @@ export default function Changes({ chatId, title, st: live, actions: now, refresh
     <Dialog open onOpenChange={(open, why) => { if (open || (why.reason === "escape-key" && document.querySelector(PR_OPEN))) return; if (file && why.reason === "escape-key") back(); else onClose() }}>
       <DialogContent data-slot="changes" className={EDITOR_FRAME}>
         <div className="flex min-w-0 items-center gap-1 py-1 pr-10 pl-2">
-          {file && <Button type="button" variant="ghost" size="icon-sm" aria-label="Back to the changed files" autoFocus onClick={back}><ChevronLeftIcon /></Button>}
+          {file && <Button variant="ghost" size="icon-sm" aria-label="Back to the changed files" autoFocus onClick={back}><ChevronLeftIcon /></Button>}
           <DialogTitle className={file ? "min-w-0 truncate font-mono text-sm" : "py-1 text-sm"}>{file ? file.path : "Changes"}</DialogTitle>
           <DialogDescription className="min-w-0 flex-1 truncate text-right text-xs">{file ? fileState(file) : [st?.branch, title].filter(Boolean).join(" · ")}</DialogDescription>
         </div>
@@ -55,7 +55,7 @@ export default function Changes({ chatId, title, st: live, actions: now, refresh
               const cut = f.path.replace(/\/$/, "").lastIndexOf("/") + 1
               return (
                 <li key={f.path} className="border-b border-border/50">
-                  <Button type="button" variant="ghost" data-path={f.path} onClick={() => setPath(f.path)} className="h-auto w-full justify-start gap-2 rounded-none px-3 py-2 text-left font-normal">
+                  <Button variant="ghost" data-path={f.path} onClick={() => setPath(f.path)} className="h-auto w-full justify-start gap-2 rounded-none px-3 py-2 text-left font-normal">
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-mono text-sm">{f.path.slice(cut)}</span>
                       {(f.from || cut > 0) && <span className="block truncate font-mono text-xs text-muted-foreground">{f.from ? "from " + f.from : f.path.slice(0, cut - 1)}</span>}
@@ -100,7 +100,7 @@ function OneFile({ chatId, file, st, gone }: { chatId: string; file: GitFile; st
   return (
     <div data-slot="changes-diff" tabIndex={0} aria-label={"Changes in " + file.path} role="region" className="min-h-0 flex-1 overflow-y-auto outline-none">
       {failed && <div role="alert" className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs"><span className="min-w-0 flex-1">{failed}</span>
-        <Button type="button" variant="outline" size="xs" onClick={() => setTries((n) => n + 1)}>Retry</Button></div>}
+        <Button variant="outline" size="xs" onClick={() => setTries((n) => n + 1)}>Retry</Button></div>}
       {got ? <>
         {files.map((f, i) => <FileDiff key={i} file={f} bare={files.length === 1} />)}
         {!files.length && <p className="px-3 py-6 text-center text-xs text-muted-foreground">{none}</p>}

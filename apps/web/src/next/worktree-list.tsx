@@ -75,13 +75,13 @@ function Row({ chatId, w, here, chats, openChat, viewPr, pr, reread }: {
       <p className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={w.folder}>{w.folder}</p>
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         {mine.map((c) => (
-          <Button key={c.id} type="button" variant="ghost" size="xs" data-tree-chat={c.id} onClick={() => openChat(c.id)} className="h-6 max-w-64 gap-1.5 px-1.5 text-xs">
+          <Button key={c.id} variant="ghost" size="xs" data-tree-chat={c.id} onClick={() => openChat(c.id)} className="h-6 max-w-64 gap-1.5 px-1.5 text-xs">
             <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", c.state === "running" ? "bg-link" : "bg-muted-foreground/50")} />
             <span className="truncate">{c.title || "Untitled chat"}</span>
             {c.state === "running" && <span className="text-link">working</span>}
           </Button>
         ))}
-        {pr && <Button type="button" variant="outline" size="xs" data-tree-pr={pr.number} className="h-6 px-2 text-xs"
+        {pr && <Button variant="outline" size="xs" data-tree-pr={pr.number} className="h-6 px-2 text-xs"
           onClick={() => viewPr(pr.number)}>View PR</Button>}
       </div>
       {st && <GitActions chatId={`${chatId}\u0000${w.folder}`} st={st} run={run} pr={null} only={ROW_ACTIONS} act={act}

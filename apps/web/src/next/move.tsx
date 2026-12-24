@@ -265,7 +265,7 @@ export default function Move({ store, press, files, last, active, ids, bus, open
           <p id="moveWhat" role="status">{fx?.what}</p>
           <div className="move-bar" role="progressbar" aria-labelledby="moveWhat" aria-valuemin={0} aria-valuemax={100} aria-valuenow={fx?.pct ?? 0} style={{ ["--p" as string]: (fx?.pct ?? 0) + "%" }}><i /></div>
           <p className="move-pct"><b>{fx?.pct ?? 0}%</b><span>{fx?.bytes}</span></p>
-          {fx?.cancel && <Button type="button" variant="outline" size="sm" onClick={() => void p9.cancelMove(fx.id)}>Cancel</Button>}
+          {fx?.cancel && <Button variant="outline" size="sm" onClick={() => void p9.cancelMove(fx.id)}>Cancel</Button>}
         </div>
       </div>
       {/* "Open it on <host>?" and "Finish the move?": Esc is no. */}
@@ -275,8 +275,8 @@ export default function Move({ store, press, files, last, active, ids, bus, open
           <DialogDescription>{ask?.text}</DialogDescription>
           {ask?.never && <label className="flex items-center gap-2 text-sm"><Checkbox checked={never} onCheckedChange={(v) => setNever(!!v)} /> Don't show again</label>}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => ask?.done({ yes: false, never: !!ask.never && never })}>{ask?.no}</Button>
-            <Button type="button" autoFocus onClick={() => ask?.done({ yes: true, never: !!ask.never && never })}>{ask?.yes}</Button>
+            <Button variant="outline" onClick={() => ask?.done({ yes: false, never: !!ask.never && never })}>{ask?.no}</Button>
+            <Button autoFocus onClick={() => ask?.done({ yes: true, never: !!ask.never && never })}>{ask?.yes}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -301,8 +301,8 @@ export default function Move({ store, press, files, last, active, ids, bus, open
               <p className="text-muted-foreground">Every file replaced or deleted, on either side, is kept in that computer's P9 recovery folder.</p>
             </div>
             <DialogFooter className="flex-wrap">
-              <Button type="button" variant="outline" autoFocus onClick={closeXfer}>Cancel</Button>
-              {choices.map(([v, look, label]) => <Button key={v} type="button" variant={look} data-xfer-choice={v} onClick={() => xfer && "done" in xfer && xfer.done([v === "go" ? null : v, deleteToo])}>{label}</Button>)}
+              <Button variant="outline" autoFocus onClick={closeXfer}>Cancel</Button>
+              {choices.map(([v, look, label]) => <Button key={v} variant={look} data-xfer-choice={v} onClick={() => xfer && "done" in xfer && xfer.done([v === "go" ? null : v, deleteToo])}>{label}</Button>)}
             </DialogFooter>
           </> : said ? <>
             <DialogTitle>{said.title}</DialogTitle>
@@ -312,13 +312,13 @@ export default function Move({ store, press, files, last, active, ids, bus, open
               {progress?.id === said.sending && <p className="font-mono text-xs text-muted-foreground">{bytes(progress.sent) + " of " + bytes(progress.total)}</p>}
             </div>}
             {said.more && <p className="text-sm">{said.more}</p>}
-            <DialogFooter><Button type="button" variant="outline" autoFocus onClick={closeXfer}>Close</Button></DialogFooter>
+            <DialogFooter><Button variant="outline" autoFocus onClick={closeXfer}>Close</Button></DialogFooter>
           </> : <>
             <DialogTitle>Not sent</DialogTitle>
             <DialogDescription>{xfer && "refused" in xfer ? xfer.refused.message || xfer.refused.error || "No answer." : ""}</DialogDescription>
             <DialogFooter>
-              {xfer && "refused" in xfer && xfer.refused.setting && <Button type="button" onClick={() => { const k = (xfer as { refused: { setting: string } }).refused.setting; setXfer(null); openSetting(k) }}>Open Settings</Button>}
-              <Button type="button" variant="outline" autoFocus onClick={closeXfer}>Close</Button>
+              {xfer && "refused" in xfer && xfer.refused.setting && <Button onClick={() => { const k = (xfer as { refused: { setting: string } }).refused.setting; setXfer(null); openSetting(k) }}>Open Settings</Button>}
+              <Button variant="outline" autoFocus onClick={closeXfer}>Close</Button>
             </DialogFooter>
           </>}
         </DialogContent>

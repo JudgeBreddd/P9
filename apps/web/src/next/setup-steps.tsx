@@ -3,7 +3,7 @@
 // P9 ships), each agent's sign-in, the terminal (tmux, with the admin password ask), your name and done, in the old words. It starts on the first check that fails,
 // re-reads /setup every 10 s while one does or a sign-in runs, and each failure says its cause, its fix and Retry (WIZ_ERR).
 import * as React from "react"
-import { lazy } from "./lazy"
+import { part } from "./lazy"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -15,7 +15,7 @@ import { Remote } from "./settings-remote"
 import { AgentSignIn, Row, Yes, type Login, type SignInAgent } from "./agent-sign-in"
 import type { MacroOut } from "./macro-form"
 
-const MacroOutput = lazy(() => import("./macro-form").then((m) => ({ default: m.MacroOutput })))
+const MacroOutput = part(() => import("./macro-form"), "MacroOutput")
 
 const p9 = () => (window as any).p9
 // The terminal step only where P9 uses tmux (null: not on this system).
@@ -326,7 +326,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
           </> : !last && <Button onClick={() => { keepName(); go(i + 1) }}>{key !== "welcome" ? "Next" : p9()?.server ? "Set up this computer" : "Start"}</Button>}
         </DialogFooter>
       </DialogContent>
-      {term && <React.Suspense fallback={null}><MacroOutput out={term} phone={false} close={() => { setTerm(null); if (termFor.current === setupStore.expired()) clearExpired(); void refresh() }} /></React.Suspense>}
+      {term && <MacroOutput out={term} phone={false} close={() => { setTerm(null); if (termFor.current === setupStore.expired()) clearExpired(); void refresh() }} />}
     </Dialog>
   )
 }

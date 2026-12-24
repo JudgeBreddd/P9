@@ -190,17 +190,17 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
       <div className="flex h-9 shrink-0 items-center gap-1 px-3">
         <span data-slot="dev-tab" className="text-sm font-medium text-foreground">{only ? "Files" : "Editor"}</span>
         <span className="flex-1" />
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="Chat beside the editor" aria-pressed={chat} title="Chat beside the editor"
+        <Button variant="ghost" size="icon-sm" aria-label="Chat beside the editor" aria-pressed={chat} title="Chat beside the editor"
           onClick={() => setChat(!chat)} className={cn("text-muted-foreground hover:text-foreground", chat && "text-foreground")}>
           <MessageSquareIcon className="size-4" />
         </Button>
         {chat && (
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="Swap the editor and the chat" title="Swap the editor and the chat"
+          <Button variant="ghost" size="icon-sm" aria-label="Swap the editor and the chat" title="Swap the editor and the chat"
             onClick={() => setLeft(!left)} className="text-muted-foreground hover:text-foreground">
             <ArrowLeftRightIcon className="size-4" />
           </Button>
         )}
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="Terminal" aria-pressed={term} title="Terminal (it keeps running when hidden)"
+        <Button variant="ghost" size="icon-sm" aria-label="Terminal" aria-pressed={term} title="Terminal (it keeps running when hidden)"
           disabled={!p9()?.terminalOpen} onClick={() => setTerm(!term)} className={cn("text-muted-foreground hover:text-foreground", term && "text-foreground")}>
           <SquareTerminalIcon className="size-4" />
         </Button>
@@ -347,7 +347,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
       <div onPointerDown={drag} className={cn("flex h-8 shrink-0 items-center gap-2 px-3 text-xs", float && "cursor-move touch-none select-none")}>
         {phone && !run ? (
           <DropdownMenu onOpenChange={(o) => { if (o) term.current?.list() }}>
-            <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="xs" aria-label="Choose terminal" disabled={!running.length} className="-ml-2 shrink-0 font-medium text-foreground" />}>
+            <DropdownMenuTrigger render={<Button variant="ghost" size="xs" aria-label="Choose terminal" disabled={!running.length} className="-ml-2 shrink-0 font-medium text-foreground" />}>
               {running.find((x) => x.id === at)?.short ?? "Terminal"}<ChevronDownIcon className="size-3.5 text-muted-foreground" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" data-slot="terminal-picker" className="max-h-72 min-w-44 overflow-y-auto">
@@ -358,16 +358,16 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
           </DropdownMenu>
         ) : <span className="font-medium text-foreground">{run ? "Run" : "Shell"}</span>}
         <span data-slot="dev-terminal-state" className={cn("min-w-0 flex-1 truncate", state.on || run?.ended ? "text-muted-foreground" : "text-warning")}>{run?.ended ? "Stopped" : state.text}</span>
-        {!state.on && !run?.ended && (!phone || online) && <Button type="button" variant="ghost" size="xs" onClick={() => term.current?.start()}>Refresh</Button>}
+        {!state.on && !run?.ended && (!phone || online) && <Button variant="ghost" size="xs" onClick={() => term.current?.start()}>Refresh</Button>}
         {run?.buttons}
         {phone && !run && <>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="New terminal" title="New terminal" disabled={!online} onClick={() => term.current?.make()}><PlusIcon className="size-3.5" /></Button>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="Stop terminal" title="Stop terminal" disabled={!at || !online} onClick={() => term.current?.stop()}><SquareIcon className="size-3.5" /></Button>
+          <Button variant="ghost" size="icon-sm" aria-label="New terminal" title="New terminal" disabled={!online} onClick={() => term.current?.make()}><PlusIcon className="size-3.5" /></Button>
+          <Button variant="ghost" size="icon-sm" aria-label="Stop terminal" title="Stop terminal" disabled={!at || !online} onClick={() => term.current?.stop()}><SquareIcon className="size-3.5" /></Button>
         </>}
-        {onFloat && <Button type="button" variant="ghost" size="icon-sm" aria-label={float ? "Dock the terminal" : "Float the terminal"} title={float ? "Dock the terminal" : "Float the terminal"} onClick={onFloat}>
+        {onFloat && <Button variant="ghost" size="icon-sm" aria-label={float ? "Dock the terminal" : "Float the terminal"} title={float ? "Dock the terminal" : "Float the terminal"} onClick={onFloat}>
           {float ? <PanelBottomIcon className="size-3.5" /> : <PictureInPicture2Icon className="size-3.5" />}
         </Button>}
-        {onHide && <Button type="button" variant="ghost" size="icon-sm" aria-label="Hide the terminal" title="Hide the terminal (it keeps running)" onClick={onHide}>
+        {onHide && <Button variant="ghost" size="icon-sm" aria-label="Hide the terminal" title="Hide the terminal (it keeps running)" onClick={onHide}>
           <XIcon className="size-3.5" />
         </Button>}
       </div>
@@ -376,7 +376,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
       {phone && (
         <div data-slot="terminal-keys" className="flex shrink-0 flex-wrap gap-1 border-t border-border p-1.5">
           {PHONE_KEYS.map(([k, label, name]) => (
-            <Button key={k} type="button" variant="outline" size="xs" disabled={!state.on} aria-label={name} onClick={(e) => term.current?.key(k, e.nativeEvent.timeStamp)}>{label}</Button>
+            <Button key={k} variant="outline" size="xs" disabled={!state.on} aria-label={name} onClick={(e) => term.current?.key(k, e.nativeEvent.timeStamp)}>{label}</Button>
           ))}
         </div>
       )}
@@ -387,7 +387,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
             {copyText ? <>
               <pre tabIndex={0} ref={(el) => { if (el) el.scrollTop = el.scrollHeight }}
                 className="max-h-[60dvh] min-w-0 overflow-auto rounded-md border border-border bg-background p-2 font-mono text-xs whitespace-pre select-text">{copyText}</pre>
-              <Button type="button" onClick={(e) => void copy(copyText, e.currentTarget)}>Copy all</Button>
+              <Button onClick={(e) => void copy(copyText, e.currentTarget)}>Copy all</Button>
             </> : <p className="text-sm text-muted-foreground">Nothing on the screen to copy.</p>}
           </DialogContent>
         </Dialog>

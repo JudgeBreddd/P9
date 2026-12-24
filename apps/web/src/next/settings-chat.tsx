@@ -151,16 +151,16 @@ function PromptEdit({ kind, name, prompt, save }: { kind: string; name: string; 
   const go = async (t: string | null) => { setBusy(true); const ok = await save(kind, t); setBusy(false); if (ok) setOpen(false) }
   return (
     <Popover open={open} onOpenChange={(o) => { if (!busy) setOpen(o) }}>
-      <PopoverTrigger render={<Button type="button" variant="outline" size="xs" data-slot="settings-front-prompt" data-prompt={kind} />}>
+      <PopoverTrigger render={<Button variant="outline" size="xs" data-slot="settings-front-prompt" data-prompt={kind} />}>
         {FRONT.prompts[kind](name)}{prompt.changed && " (edited)"}
       </PopoverTrigger>
       <PopoverContent align="start" data-slot="front-prompt-pop" className="w-[min(36rem,calc(100vw-2rem))] gap-2 p-2">
         <p className="text-xs text-muted-foreground">{FRONT.reach[kind](name)}{prompt.changed && ' ' + FRONT.changed}</p>
         <Textarea rows={14} value={text} maxLength={20000} aria-label={FRONT.prompts[kind](name)} onChange={(e) => setText(e.target.value)} className="min-h-40 font-mono text-xs" />
         <div className="flex justify-end gap-1.5">
-          <Button type="button" variant="ghost" size="xs" disabled={busy || (!prompt.changed && text === prompt.shipped)} data-slot="front-prompt-reset" onClick={() => go(null)}>Reset to default</Button>
-          <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
-          <Button type="button" size="xs" disabled={busy || !text.trim() || text === prompt.text} data-slot="front-prompt-save" onClick={() => go(text)}>Save</Button>
+          <Button variant="ghost" size="xs" disabled={busy || (!prompt.changed && text === prompt.shipped)} data-slot="front-prompt-reset" onClick={() => go(null)}>Reset to default</Button>
+          <Button variant="ghost" size="xs" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
+          <Button size="xs" disabled={busy || !text.trim() || text === prompt.text} data-slot="front-prompt-save" onClick={() => go(text)}>Save</Button>
         </div>
       </PopoverContent>
     </Popover>

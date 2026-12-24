@@ -1,5 +1,5 @@
 import * as React from "react"
-import { lazy } from "./lazy"
+import { part } from "./lazy"
 import { AlertTriangleIcon, FileIcon, FolderIcon, PinIcon, PlusIcon, XIcon } from "lucide-react"
 
 import { MERGE_NAMES, NEEDS_LABEL } from "./github-rows.mjs"
@@ -14,8 +14,8 @@ import { askText, sprintAsk } from "../phone-projects.mjs"
 import { ERR } from "../project-rules.mjs"
 import type { Skill, SkillsApi } from "./project-skills"
 
-const FolderSprints = lazy(() => import("./folder-sprints"))
-const ProjectSkills = lazy(() => import("./project-skills"))
+const FolderSprints = part(() => import("./folder-sprints"))
+const ProjectSkills = part(() => import("./project-skills"))
 
 // A project's page on /next: its name and line, where its chats start, its instructions and its chats. The daemon's
 // record (GET /projects/:id) as the old page reads it; the chats are the store's own
@@ -350,11 +350,11 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
           {note && <p role="status" className="mt-1 text-xs text-destructive">{note}</p>}
         </div>
         {p && (
-          <Button type="button" size="sm" title="Starts in the work folder, with the instructions" onClick={onNewChat}>
+          <Button size="sm" title="Starts in the work folder, with the instructions" onClick={onNewChat}>
             <PlusIcon /> New chat
           </Button>
         )}
-        <Button type="button" variant="ghost" size="sm" onClick={onClose}>Done</Button>
+        <Button variant="ghost" size="sm" onClick={onClose}>Done</Button>
       </div>
 
       {got?.id !== id ? (
@@ -368,7 +368,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
       ) : got.failed ? (
         <p role="status" className="text-sm text-muted-foreground">
           Could not read this project.{" "}
-          <Button type="button" variant="link" size="xs" className="h-auto p-0" onClick={() => setTries((n) => n + 1)}>Try again</Button>
+          <Button variant="link" size="xs" className="h-auto p-0" onClick={() => setTries((n) => n + 1)}>Try again</Button>
         </p>
       ) : p && (
         <>
@@ -381,7 +381,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                 ? <span className="text-foreground">P9's folder for this project</span>
                 : <span className="min-w-0 truncate font-mono text-xs text-foreground" title="Chats in this project start here">{p.work.folder === "" ? "Workspace" : p.work.folder}</span>}
               {onOpenFolder && p.work.kind !== "p9" && typeof p.work.folder === "string" && !/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(p.work.folder) && (
-                <Button type="button" variant="ghost" size="xs" title="Show it in the Files pane" onClick={() => onOpenFolder(p.work.folder!)}>Open</Button>
+                <Button variant="ghost" size="xs" title="Show it in the Files pane" onClick={() => onOpenFolder(p.work.folder!)}>Open</Button>
               )}
             </div>
               {found && <p role="status" className="-mt-2 text-xs text-muted-foreground">{found}</p>}
@@ -399,7 +399,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                 <div className="text-muted-foreground">{p.work.folder === "" ? "Workspace" : p.work.folder ?? "Its folder"} was moved or deleted. New chats in this project can't start until P9 knows where it is.</div>
               </div>
               {locate && p.work.kind !== "p9" && (
-                <Button type="button" variant="outline" size="sm" className="ml-auto shrink-0" onClick={async () => {
+                <Button variant="outline" size="sm" className="ml-auto shrink-0" onClick={async () => {
                   const r = await locate(id)
                   if (r === undefined) return
                   if (r === null) return setNote("Choose a folder inside the workspace, or turn off both restrictions to choose another folder.")
@@ -425,16 +425,16 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                   <p className="text-xs text-muted-foreground">A pull request with this label is under Needs me on the GitHub page.</p>
                   <div role="radiogroup" aria-label="When I approve a pull request" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <span>When I approve a pull request</span>
-                    {MERGE_NAMES.map(([k, name]) => <Button key={k} type="button" role="radio" size="xs" aria-checked={(p.prMerge ?? "me") === k} variant={(p.prMerge ?? "me") === k ? "default" : "outline"} className="pointer-coarse:h-11" onClick={() => void saveField("prMerge", k)}>{name}</Button>)}
+                    {MERGE_NAMES.map(([k, name]) => <Button key={k} role="radio" size="xs" aria-checked={(p.prMerge ?? "me") === k} variant={(p.prMerge ?? "me") === k ? "default" : "outline"} className="pointer-coarse:h-11" onClick={() => void saveField("prMerge", k)}>{name}</Button>)}
                   </div>
                   <p className="text-xs text-muted-foreground">You can change it for one pull request when you approve it.</p>
                 </>
               ) : <p className="text-sm text-muted-foreground">The Git panel uses each chat’s repository.</p>}
               {projectGithub && <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" size="sm" disabled={githubBusy} onClick={() => void changeGithub(false)}>
+                <Button variant="outline" size="sm" disabled={githubBusy} onClick={() => void changeGithub(false)}>
                   {p.github ? "Change checkout…" : "Link GitHub checkout…"}
                 </Button>
-                {p.github && <Button type="button" variant="ghost" size="sm" disabled={githubBusy} onClick={() => void changeGithub(true)}>Unlink</Button>}
+                {p.github && <Button variant="ghost" size="sm" disabled={githubBusy} onClick={() => void changeGithub(true)}>Unlink</Button>}
               </div>}
               {githubError && <p role="alert" className="text-xs text-destructive">{githubError}</p>}
             </section>
@@ -444,7 +444,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
             <div className="flex items-center gap-2">
               <h2 id="pj-instr" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Instructions</h2>
               {saved && <span role="status" className="text-xs text-muted-foreground">Saved</span>}
-              <Button type="button" variant="ghost" size="xs" className="ml-auto text-muted-foreground" onClick={edit}>{editing ? "Save" : "Edit"}</Button>
+              <Button variant="ghost" size="xs" className="ml-auto text-muted-foreground" onClick={edit}>{editing ? "Save" : "Edit"}</Button>
             </div>
             {/* Text whose save was refused after the page closed (the leave-save, or a timer save) is kept in drafts for the next visit: say so, as the page that showed the refusal is gone. */}
             {!editing && drafts.has(p.id) && drafts.get(p.id) !== (p.instructions ?? "") && (
@@ -459,7 +459,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
               <>
                 <p className="text-sm whitespace-pre-wrap text-foreground">{(all ? lines : lines.slice(0, 3)).join("\n")}</p>
                 {rest > 0 && (
-                  <Button type="button" variant="ghost" size="xs" className="self-start px-0 text-muted-foreground" aria-expanded={all} onClick={() => setAll((a) => !a)}>
+                  <Button variant="ghost" size="xs" className="self-start px-0 text-muted-foreground" aria-expanded={all} onClick={() => setAll((a) => !a)}>
                     {all ? "Show fewer lines" : `Show ${rest} more line${rest > 1 ? "s" : ""}`}
                   </Button>
                 )}
@@ -478,7 +478,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
               <h2 id="pj-files" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
                 {p.work.kind === "p9" ? "Files" : "Added files"} {!!p.files?.length && <span className="ml-1 font-normal">{p.files.length}</span>}
               </h2>
-              <Button type="button" variant="ghost" size="xs" className="ml-auto text-muted-foreground" title="Kept in P9 and handed to every chat in this project" onClick={pickFiles}>
+              <Button variant="ghost" size="xs" className="ml-auto text-muted-foreground" title="Kept in P9 and handed to every chat in this project" onClick={pickFiles}>
                 <PlusIcon /> Add files
               </Button>
             </div>
@@ -487,7 +487,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                 <FileIcon className="size-4 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate text-foreground" title={f.name}>{f.name}</span>
                 <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{size(f.size)}</span>
-                <Button type="button" variant="ghost" size="icon-xs" className="text-muted-foreground opacity-60 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Remove ${f.name}`} title={`Remove ${f.name}`} onClick={() => void unFile(f.name)}>
+                <Button variant="ghost" size="icon-xs" className="text-muted-foreground opacity-60 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Remove ${f.name}`} title={`Remove ${f.name}`} onClick={() => void unFile(f.name)}>
                   <XIcon />
                 </Button>
               </div>
@@ -496,14 +496,14 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
             )}
           </section>
 
-          {skills && <React.Suspense fallback={null}><ProjectSkills id={id} api={skills} initial={p.skills} scope="this project" /></React.Suspense>}
+          {skills && <ProjectSkills id={id} api={skills} initial={p.skills} scope="this project" />}
 
           <section aria-labelledby="pj-chats" className="flex flex-col gap-1">
             <h2 id="pj-chats" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
               Chats {kids.length > 0 && <span className="ml-1 font-normal">{kids.length}</span>}
             </h2>
             {kids.length ? kids.map((c) => (
-              <Button key={c.id} type="button" variant="ghost" data-slot="project-chat" className="h-auto justify-start gap-3 px-2 py-1.5 text-left font-normal" onClick={() => onOpenChat(c.id)}>
+              <Button key={c.id} variant="ghost" data-slot="project-chat" className="h-auto justify-start gap-3 px-2 py-1.5 text-left font-normal" onClick={() => onOpenChat(c.id)}>
                 <span className="min-w-0 flex-1 truncate text-sm text-foreground">{c.title}</span>
                 {c.pinned && <PinIcon data-slot="project-chat-pinned" className="size-3 shrink-0 text-muted-foreground/80" aria-label="Pinned" />}
                 {STATE[c.state] && <span className="shrink-0 text-xs text-muted-foreground">{STATE[c.state]}</span>}
@@ -520,7 +520,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                 <h2 id="pj-sprints" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
                   Sprints {!!p.sprints?.length && <span className="ml-1 font-normal">{p.sprints.length}</span>}
                 </h2>
-                {newSprint && p.sprint && <Button type="button" variant="outline" size="xs" className="ml-auto" onClick={() => setNaming("")}><PlusIcon />New sprint</Button>}
+                {newSprint && p.sprint && <Button variant="outline" size="xs" className="ml-auto" onClick={() => setNaming("")}><PlusIcon />New sprint</Button>}
               </div>
               {newSprint && p.sprint && !p.sprints?.length && <p className="px-2 text-xs text-muted-foreground">No sprint yet. New sprint makes one to prepare; nothing starts until you press Start sprint on its page.</p>}
               {(p.sprints ?? []).map((sp) => {
@@ -529,16 +529,16 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                   <span className="shrink-0 text-xs text-muted-foreground">{sprintState(sp)}</span>
                 </>
                 // Sprint scripts opens here, beside the row; a closed sprint has none to change (as the old page).
-                const scripts = onScripts && !sp.closed && <Button type="button" variant="ghost" size="xs" className="shrink-0" title="This sprint's scripts and your library: make one, remove one, keep one for other sprints, run an approved one." onClick={() => onScripts(sp.lead)}>Sprint scripts</Button>
+                const scripts = onScripts && !sp.closed && <Button variant="ghost" size="xs" className="shrink-0" title="This sprint's scripts and your library: make one, remove one, keep one for other sprints, run an approved one." onClick={() => onScripts(sp.lead)}>Sprint scripts</Button>
                 // A sprint opens here: one not started yet its Sprint Setup, a started or closed one its page.
                 return onSprint ? (
                   <div key={sp.lead} className="flex items-center gap-1">
-                    <Button type="button" variant="ghost" data-slot="project-sprint" className="h-auto min-w-0 flex-1 justify-start gap-3 px-2 py-1.5 text-left font-normal"
+                    <Button variant="ghost" data-slot="project-sprint" className="h-auto min-w-0 flex-1 justify-start gap-3 px-2 py-1.5 text-left font-normal"
                       title={sp.prep ? "Open its Sprint Setup" : sp.closed ? "Open its record" : "Open its Sprint View"} onClick={() => openSprint(sp.lead, sp.prep)}>{inner}</Button>
                     {scripts}
                   </div>
                 ) : <div key={sp.lead} data-slot="project-sprint" className="flex items-center gap-3 px-2 py-1.5">{inner}{scripts}
-                  {onAskSprint && (ask => ask && <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={() => onAskSprint(askText(sp, ask), p.sprints!.map((s) => s.lead))}>Ask to {ask}</Button>)(sprintAsk(sp))}
+                  {onAskSprint && (ask => ask && <Button variant="outline" size="xs" className="shrink-0" onClick={() => onAskSprint(askText(sp, ask), p.sprints!.map((s) => s.lead))}>Ask to {ask}</Button>)(sprintAsk(sp))}
                 </div>
               })}
               {/* Start and Close stay presses on the desktop: here an agent of the project is asked, and it asks the user in that chat. */}
@@ -564,7 +564,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
               )}
             </section>
           )}
-          {folderSprints && <React.Suspense fallback={null}><FolderSprints /></React.Suspense>}
+          {folderSprints && <FolderSprints />}
           <Dialog open={naming !== null} onOpenChange={(o) => { if (!o && !busy) { setNaming(null); setMkErr("") } }}>
             <DialogContent data-slot="new-sprint">
               <DialogTitle>New sprint</DialogTitle>
@@ -573,7 +573,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                 <Input aria-label="Sprint title" autoFocus maxLength={120} value={naming ?? ""} onChange={(e) => setNaming(e.target.value)} />
                 {mkErr && <p role="alert" className="text-xs text-destructive">{mkErr}</p>}
                 <DialogFooter>
-                  <Button type="button" variant="outline" onClick={() => { setNaming(null); setMkErr("") }} disabled={busy}>Cancel</Button>
+                  <Button variant="outline" onClick={() => { setNaming(null); setMkErr("") }} disabled={busy}>Cancel</Button>
                   <Button type="submit" disabled={busy || !naming?.trim()}>Make it</Button>
                 </DialogFooter>
               </form>
@@ -581,8 +581,8 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
           </Dialog>
 
           <div>
-            {onArchive && p && <Button type="button" variant="ghost" size="xs" className="mr-4 px-0 text-muted-foreground" title="Leaves the panel with its chats; Archived projects in the sidebar puts it back" onClick={() => onArchive({ id: p.id, name: p.name })}>Archive project</Button>}
-            <Button type="button" variant="ghost" size="xs" className="px-0 text-muted-foreground hover:text-destructive" onClick={() => setAsking(true)}>Delete project…</Button>
+            {onArchive && p && <Button variant="ghost" size="xs" className="mr-4 px-0 text-muted-foreground" title="Leaves the panel with its chats; Archived projects in the sidebar puts it back" onClick={() => onArchive({ id: p.id, name: p.name })}>Archive project</Button>}
+            <Button variant="ghost" size="xs" className="px-0 text-muted-foreground hover:text-destructive" onClick={() => setAsking(true)}>Delete project…</Button>
           </div>
           <Dialog open={asking} onOpenChange={(o) => { if (!busy) setAsking(o) }}>
             <DialogContent className="sm:max-w-md">
@@ -594,8 +594,8 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                 {kidsAll.length > 0 && ` Its ${kidsAll.length} chat${kidsAll.length > 1 ? "s move" : " moves"} out of the project and ${kidsAll.length > 1 ? "are" : "is"} kept.`}
               </DialogDescription>
               <DialogFooter>
-                <Button type="button" variant="outline" disabled={busy} onClick={() => setAsking(false)}>Cancel</Button>
-                <Button type="button" variant="destructive" disabled={busy} onClick={del}>Delete project</Button>
+                <Button variant="outline" disabled={busy} onClick={() => setAsking(false)}>Cancel</Button>
+                <Button variant="destructive" disabled={busy} onClick={del}>Delete project</Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>
@@ -610,20 +610,20 @@ function IconPicker({ icon, color, onPick }: { icon?: string; color?: string; on
   const now = { icon: icon || "folder", color: color || "theme" }
   return (
     <Popover>
-      <PopoverTrigger render={<Button type="button" variant="outline" size="icon" data-slot="project-icon-picker" aria-label="Project icon and colour" title="Project icon and colour" className="mt-0.5 shrink-0" />}>
+      <PopoverTrigger render={<Button variant="outline" size="icon" data-slot="project-icon-picker" aria-label="Project icon and colour" title="Project icon and colour" className="mt-0.5 shrink-0" />}>
         <ProjectIcon icon={icon} color={color} className="size-5 text-ring" />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto p-2">
         <div role="group" aria-label="Icon" className="grid grid-cols-6 gap-1">
           {Object.keys(PROJECT_ICONS).map((k) => (
-            <Button key={k} type="button" variant={now.icon === k ? "secondary" : "ghost"} size="icon-sm" aria-label={k} aria-pressed={now.icon === k} title={k} onClick={() => onPick({ icon: k })}>
+            <Button key={k} variant={now.icon === k ? "secondary" : "ghost"} size="icon-sm" aria-label={k} aria-pressed={now.icon === k} title={k} onClick={() => onPick({ icon: k })}>
               <ProjectIcon icon={k} color={color} className="text-ring" />
             </Button>
           ))}
         </div>
         <div role="group" aria-label="Colour" className="mt-2 flex gap-1 border-t border-border pt-2">
           {Object.entries(PROJECT_COLORS).map(([k, cls]) => (
-            <Button key={k} type="button" variant={now.color === k ? "secondary" : "ghost"} size="icon-sm" aria-label={k} aria-pressed={now.color === k} title={k} onClick={() => onPick({ color: k })}>
+            <Button key={k} variant={now.color === k ? "secondary" : "ghost"} size="icon-sm" aria-label={k} aria-pressed={now.color === k} title={k} onClick={() => onPick({ color: k })}>
               <span aria-hidden="true" className={cn("size-3.5 rounded-full bg-current", cls)} />
             </Button>
           ))}

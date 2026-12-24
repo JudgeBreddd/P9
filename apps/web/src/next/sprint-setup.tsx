@@ -55,7 +55,7 @@ export function SprintControls({ sp, after }: { sp: Sprint; after: () => Promise
         <Checkbox checked={!!sp.merge} disabled={busy} onCheckedChange={(on) => press(() => call("standingMerge", { sprint, on: !!on }))} />
         {MERGE_LABEL}
       </label>
-      {!sp.prep && <Button type="button" variant="outline" size="sm" data-slot="sprint-pause" disabled={busy} title={title}
+      {!sp.prep && <Button variant="outline" size="sm" data-slot="sprint-pause" disabled={busy} title={title}
         onClick={() => press(() => sp.paused ? call("resumeSprint", { sprint }) : call("pauseSprint", { sprint }))}>{label}</Button>}
       {said && <span role="alert" className="text-xs text-destructive">{said}</span>}
     </span>
@@ -205,7 +205,7 @@ export default function SprintSetup({ project, name, lead, read, runners, titleO
             change={(v) => setRole(r.key, (x) => { Object.assign(x, { provider: v, model: profileModel({ profiles }, v), effort: "" }); delete x.mode })} />
           {w.agent && <Pick label={`${r.key} model`} value={w.model} choices={models} off={false} change={(v) => setRole(r.key, (x) => { x.model = v })} />}
           {w.agent && <Pick label={`${r.key} effort`} value={w.effort} choices={efforts} off={false} change={(v) => setRole(r.key, (x) => { x.effort = v })} />}
-          {isWorker(r.key) && <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove the role ${r.key}`} title={`Remove the role ${r.key}`}
+          {isWorker(r.key) && <Button variant="ghost" size="icon-sm" aria-label={`Remove the role ${r.key}`} title={`Remove the role ${r.key}`}
             onClick={() => saveRoles((rs) => { const i = rs.findIndex((y) => y.key === r.key); if (i < 0) return false; rs.splice(i, 1) })}><XIcon /></Button>}
         </div>
         <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -228,18 +228,18 @@ export default function SprintSetup({ project, name, lead, read, runners, titleO
     <div data-slot="sprint-setup" className="mt-6 flex flex-col gap-6">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <Button type="button" variant="ghost" size="xs" className="-ml-2 text-muted-foreground" title={"Back to " + name} onClick={onBack}><ChevronLeftIcon /> {name}</Button>
+          <Button variant="ghost" size="xs" className="-ml-2 text-muted-foreground" title={"Back to " + name} onClick={onBack}><ChevronLeftIcon /> {name}</Button>
           <h1 className="truncate text-lg font-medium text-foreground">Sprint Setup{sp ? ": " + sp.title : ""}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{SETUP_ABOUT}</p>
         </div>
-        {onScripts && !sp?.closed && <Button type="button" variant="ghost" size="sm" title="This sprint's scripts and your library: make one, remove one, keep one for other sprints, run an approved one." onClick={onScripts}>Sprint scripts</Button>}
+        {onScripts && !sp?.closed && <Button variant="ghost" size="sm" title="This sprint's scripts and your library: make one, remove one, keep one for other sprints, run an approved one." onClick={onScripts}>Sprint scripts</Button>}
       </div>
 
       {err && <p role="alert" className="text-sm text-destructive">{sp ? "Not read again: " : "Not read: "}{err}.</p>}
       {!sp ? (!err && <p role="status" className="text-sm text-muted-foreground">Reading the sprint…</p>) : <>
         {!sp.closed && <section aria-label="Start" className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="button" size="sm" data-slot="sprint-start" disabled={starting} title={startTitle(sp)} onClick={start}>{startLabel(sp, starting)}</Button>
+            <Button size="sm" data-slot="sprint-start" disabled={starting} title={startTitle(sp)} onClick={start}>{startLabel(sp, starting)}</Button>
             <SprintControls sp={sp} after={reread} />
           </div>
           {sp.started?.plan && <p data-slot="sprint-started" title={sp.started.plan} className="text-xs text-muted-foreground">{startedLine(sp, titleOf)}</p>}
@@ -251,9 +251,9 @@ export default function SprintSetup({ project, name, lead, read, runners, titleO
             <p className="text-muted-foreground">{unseen.length === 1 ? "One file an agent wrote is" : `${unseen.length} files an agent wrote are`} not marked seen yet. Open {unseen.length === 1 ? "it" : "each"} to read it, then press Seen.</p>
             <ul className="flex flex-col gap-1">{unseen.map((f) => (
               <li key={f.name} data-sp-mark={f.name} className="flex flex-wrap items-center gap-x-2">
-                <Button type="button" variant="link" size="xs" className="h-auto px-0 font-mono" title={"Open " + f.name} onClick={() => setEditing(f.name)}>{f.name}</Button>
+                <Button variant="link" size="xs" className="h-auto px-0 font-mono" title={"Open " + f.name} onClick={() => setEditing(f.name)}>{f.name}</Button>
                 <span>Written by {f.unseen} · not seen</span>
-                <Button type="button" variant="outline" size="xs" onClick={() => void seen(f)}>{marks[f.name] || "Seen"}</Button>
+                <Button variant="outline" size="xs" onClick={() => void seen(f)}>{marks[f.name] || "Seen"}</Button>
               </li>
             ))}</ul>
           </div>}
@@ -276,7 +276,7 @@ export default function SprintSetup({ project, name, lead, read, runners, titleO
             const note = fileNote(f, drafted(place, f.name))
             return (
               <li key={f.name}>
-                <Button type="button" variant="ghost" data-slot="sprint-file" data-name={f.name} title={"Open " + f.name} className="h-auto w-full justify-start gap-2 px-2 py-1 text-left font-normal" onClick={() => setEditing(f.name)}>
+                <Button variant="ghost" data-slot="sprint-file" data-name={f.name} title={"Open " + f.name} className="h-auto w-full justify-start gap-2 px-2 py-1 text-left font-normal" onClick={() => setEditing(f.name)}>
                   <FileTextIcon className="text-muted-foreground" />
                   <span className="shrink-0 font-mono text-sm">{f.name}</span>
                   <span className="min-w-0 truncate text-xs text-muted-foreground" title={note}>{note}</span>

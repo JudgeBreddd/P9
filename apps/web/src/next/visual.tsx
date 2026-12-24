@@ -56,11 +56,11 @@ export default function InlineVisual({ a: given, pics, srcOf, onFull, onError }:
         <span className="shrink-0">{(KIND_NAMES as Record<string, string>)[a.kind] ?? a.kind}</span>
         <span className="flex-1" />
         {tall && (
-          <Button type="button" variant="ghost" size="xs" aria-pressed={all} onClick={() => setAll(!all)} className="h-6 gap-1 px-1.5 text-muted-foreground hover:text-foreground">
+          <Button variant="ghost" size="xs" aria-pressed={all} onClick={() => setAll(!all)} className="h-6 gap-1 px-1.5 text-muted-foreground hover:text-foreground">
             <ChevronsUpDownIcon className="size-3.5" /> {all ? "Show less" : "Show all"}
           </Button>
         )}
-        <Button type="button" variant="ghost" size="icon-xs" onClick={onFull} aria-label={`Full screen: ${a.title}`} title="Full screen" className="text-muted-foreground hover:text-foreground">
+        <Button variant="ghost" size="icon-xs" onClick={onFull} aria-label={`Full screen: ${a.title}`} title="Full screen" className="text-muted-foreground hover:text-foreground">
           <Maximize2Icon className="size-3.5" />
         </Button>
       </figcaption>

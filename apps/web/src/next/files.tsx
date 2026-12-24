@@ -18,7 +18,7 @@ import { FILE_IMAGE, fileImageError, fileImageSrc, md, mdParts, saveWords } from
 import { codeLanguage } from "@/lib/code-languages"
 import { CodeView } from "@/components/ui/code-view"
 import { cn } from "@/lib/utils"
-import { lazy } from "./lazy"
+import { lazy, part } from "./lazy"
 import { beforeLogin, phoneRequest } from "./phone-chat.mjs"
 import { say } from "./say"
 import { toast } from "@/components/ui/toast"
@@ -27,8 +27,8 @@ import type { Lines } from "./code-editor"
 import type { ChangesOf } from "./changes"
 const loadEditor = () => import("./code-editor")
 const CodeEditor = lazy(loadEditor)
-const Changes = lazy(() => import("./changes"))
-const Terminal = lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
+const Changes = part(() => import("./changes"))
+const Terminal = part(() => import("./dev"), "TerminalDrawer")
 
 export type Entry = { name: string; dir: boolean }
 type Failed = { error: string }
@@ -344,7 +344,7 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
               {note || (asking?.kind === "scratch" ? "New scratch files go in this folder of the workspace. P9 makes it if it is not there." : asking?.kind === "make" ? "In " + (asking.dir || "the top folder") + "." : asking?.kind === "rename" ? "In " + (parentOf(asking.path) || "the top folder") + "." : "")}
             </DialogDescription>
             <DialogFooter>
-              <Button type="button" variant="outline" disabled={busy} onClick={() => setAsking(null)}>Cancel</Button>
+              <Button variant="outline" disabled={busy} onClick={() => setAsking(null)}>Cancel</Button>
               <Button type="submit" disabled={busy}>{asking?.kind === "scratch" ? "Use this folder" : asking?.kind === "rename" ? "Rename" : "Create"}</Button>
             </DialogFooter>
           </form>
@@ -596,13 +596,11 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
         </div>
         {canRun && shownRun && !shownRun.hidden && (
           <div data-slot="file-run" className="flex min-h-0 flex-col max-sm:flex-1 max-sm:[.kbd_&:not(:focus-within)]:hidden">
-            <React.Suspense fallback={null}>
-              <Terminal key={shownRun.id} target={shownRun.id} inDialog onHide={files.run!.phone ? undefined : () => hide(true)} run={{ ended: shownRun.ended, pressed: pressed.current === shownRun.id, buttons: <>
-                <Button variant="ghost" size="xs" disabled={starting || busy || offline} onClick={() => void start()}><PlayIcon />Run again</Button>
-                <Button variant="ghost" size="xs" disabled={shownRun.ended || offline} onClick={() => void end()}>Stop</Button>
-                {files.run!.phone && <Button variant="ghost" size="icon-sm" aria-label="Hide the terminal" onClick={() => hide(true)}><XIcon className="size-3.5" /></Button>}
-              </> }} />
-            </React.Suspense>
+            <Terminal key={shownRun.id} target={shownRun.id} inDialog onHide={files.run!.phone ? undefined : () => hide(true)} run={{ ended: shownRun.ended, pressed: pressed.current === shownRun.id, buttons: <>
+              <Button variant="ghost" size="xs" disabled={starting || busy || offline} onClick={() => void start()}><PlayIcon />Run again</Button>
+              <Button variant="ghost" size="xs" disabled={shownRun.ended || offline} onClick={() => void end()}>Stop</Button>
+              {files.run!.phone && <Button variant="ghost" size="icon-sm" aria-label="Hide the terminal" onClick={() => hide(true)}><XIcon className="size-3.5" /></Button>}
+            </> }} />
           </div>
         )}
         <div data-slot="file-foot" className="flex items-center gap-2 pl-1 text-xs text-muted-foreground max-sm:flex-wrap max-sm:px-2 max-sm:py-1">
@@ -899,15 +897,15 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
           <div className="text-sm font-medium text-foreground">Files</div>
           <p data-slot="files-where" className="truncate font-mono text-xs text-muted-foreground" title={place ?? ""}>{label}</p>
         </div>
-        <Button type="button" variant="ghost" size="xs" disabled={place === undefined}
+        <Button variant="ghost" size="xs" disabled={place === undefined}
           onClick={() => { setTyped(place ?? ""); setNote(""); setAsking(true) }}><FolderOpenIcon />Change folder</Button>
       </div>
       {changes && changed > 0 && (
-        <Button type="button" variant="outline" size="sm" data-slot="files-changes" className="justify-start" onClick={() => { changes.refresh(); setReviewing(changes.chatId) }}>
+        <Button variant="outline" size="sm" data-slot="files-changes" className="justify-start" onClick={() => { changes.refresh(); setReviewing(changes.chatId) }}>
           <FileDiffIcon /><span className="min-w-0 truncate">{changed} changed {changed === 1 ? "file" : "files"} in {changes.title}</span>
         </Button>
       )}
-      {changes && reviewing === changes.chatId && <React.Suspense fallback={null}><Changes key={changes.chatId} {...changes} onClose={() => setReviewing(null)} /></React.Suspense>}
+      {changes && reviewing === changes.chatId && <Changes key={changes.chatId} {...changes} onClose={() => setReviewing(null)} />}
       <Input value={query} onChange={(e) => setQuery(e.target.value)} ref={findRef} placeholder="Search files..." aria-label="Search files" className="h-8 rounded-lg border-border bg-card px-2 text-sm" />
       {files ? <FileTree key={(place ?? "") + "\0" + (shown?.n ?? "")} files={files} root="" query={query} current={openName} onOpen={setOpenName} opened={place ? undefined : shown?.dir} show={show} />
         : <p className="text-xs text-muted-foreground">Loading…</p>}
@@ -921,7 +919,7 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
               placeholder="/srv/projects/site" className="font-mono text-sm" />
             <DialogDescription role="status">{note || (place ? "Working in " + place : "Working in the workspace")}</DialogDescription>
             <DialogFooter>
-              {place && <Button type="button" variant="outline" onClick={() => void change(null)}>Back to workspace</Button>}
+              {place && <Button variant="outline" onClick={() => void change(null)}>Back to workspace</Button>}
               <Button type="submit">Open folder</Button>
             </DialogFooter>
           </form>

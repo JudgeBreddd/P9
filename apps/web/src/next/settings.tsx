@@ -2,7 +2,7 @@
 // settings come from main (p9:settings); a save sends the whole object back, so the fields this window does not draw
 // (the focus modes, the send limits, the New Chat switch) are kept as they are. Pets: pets.tsx, a lazy chunk.
 import * as React from "react"
-import { lazy } from "./lazy"
+import { lazy, part } from "./lazy"
 import { ChevronDownIcon, CircleCheckIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
@@ -22,14 +22,14 @@ import { Box, PAGES, cleanName, focusOn, onPhone, save, settings, zoomNow, zoomT
 export { Box, PAGES, cleanName, focusOn, onPhone, save, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt }
 
 const ChatFocusPage = lazy(() => import("./settings-chat"))
-const GitPage = lazy(() => import("./settings-git"))
-const RemotePage = lazy(() => import("./settings-remote"))
+const GitPage = part(() => import("./settings-git"))
+const RemotePage = part(() => import("./settings-remote"))
 const Skills = lazy(() => import("./project-skills"))
 const Profiles = lazy(() => import("./settings-profiles"))
-const Pets = lazy(() => import("./pets").then((m) => ({ default: m.PetsGroup })))
+const Pets = part(() => import("./pets"), "PetsGroup")
 const BentoPage = lazy(() => import("./settings-bento"))
-const Sessions = lazy(() => import("./session-controls"))
-const Sprints = lazy(() => import("./settings-delegation"))
+const Sessions = part(() => import("./session-controls"))
+const Sprints = part(() => import("./settings-delegation"))
 const p9 = () => (window as any).p9
 
 export function Row({ title, note, bad, children }: { title: string; note?: string; bad?: boolean; children: React.ReactNode }) {
@@ -128,12 +128,12 @@ function General({ follow, runners, close, stop, show }: { follow: (on: boolean)
         <Box title="Show Tokens and Cost in Usage" on={tab.on} busy={tab.busy} change={usageTabs}
           note={tab.failed ? "P9 did not answer; try again in a moment." : "Off: Usage shows Limits alone, on every screen. P9 still records every turn."} />
       )}
-      <React.Suspense fallback={null}><Sprints /></React.Suspense>
+      <Sprints />
       {/* Only a window that keeps pets (a phone has none, as on the old phone page). */}
-      {s && p9()?.listPets && <React.Suspense fallback={null}><Pets runners={runners} /></React.Suspense>}
+      {s && p9()?.listPets && <Pets runners={runners} />}
       <Security follow={follow} />
       <Privacy />
-      <React.Suspense fallback={null}><Sessions stop={stop} show={show} /></React.Suspense>
+      <Sessions stop={stop} show={show} />
       <Maintenance />
     </div>
   )
@@ -403,8 +403,8 @@ export function SettingsWindow({ open, close, follow, runners, at, reloadProfile
               {page === "General" ? <General follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} />
                 : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles reload={reloadProfiles} />{skills && <div className="mt-6"><Skills id={null} api={skills} scope="every chat" /></div>}</React.Suspense>
                 : page === "Dev Focus" ? <FocusBox f="dev" />
-                : page === "Git" ? <React.Suspense fallback={null}><GitPage /></React.Suspense>
-                : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>
+                : page === "Git" ? <GitPage />
+                : page === "Remote Connect" ? <RemotePage at={at} />
                 : <React.Suspense fallback={null}><FocusBox f="bento" /><BentoPage /></React.Suspense>}
             </section>
           </div>

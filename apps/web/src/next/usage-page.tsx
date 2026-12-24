@@ -211,8 +211,8 @@ export function UsagePage({ names, onClose }: { names: Record<string, string>; o
       <div className="flex items-center justify-between gap-2">
         <div className="text-sm font-medium text-foreground">Usage</div>
         <div className="flex items-center gap-1">
-          {api && <Button type="button" variant="ghost" size="xs" onClick={() => { void readUsage(); void signIns.read(); if (onHistory) void readTurns(hist.days) }}>Refresh</Button>}
-          <Button type="button" variant="ghost" size="xs" onClick={onClose}>Done</Button>
+          {api && <Button variant="ghost" size="xs" onClick={() => { void readUsage(); void signIns.read(); if (onHistory) void readTurns(hist.days) }}>Refresh</Button>}
+          <Button variant="ghost" size="xs" onClick={onClose}>Done</Button>
         </div>
       </div>
       {!api ? (
@@ -222,7 +222,7 @@ export function UsagePage({ names, onClose }: { names: Record<string, string>; o
           {tabsShown && (
             <div role="tablist" aria-label="Usage views" className="mt-3 flex gap-1" onKeyDown={onTabKey}>
               {TABS.map(([id, label]) => (
-                <Button key={id} id={"utab-" + id} type="button" role="tab" size="xs" variant={tab === id ? "secondary" : "ghost"}
+                <Button key={id} id={"utab-" + id} role="tab" size="xs" variant={tab === id ? "secondary" : "ghost"}
                   aria-selected={tab === id} aria-controls="upanel" tabIndex={tab === id ? 0 : -1} onClick={() => pick(id)}>{label}</Button>
               ))}
             </div>
@@ -235,7 +235,7 @@ export function UsagePage({ names, onClose }: { names: Record<string, string>; o
               <div className="next-usage" onClick={onHistoryClick} dangerouslySetInnerHTML={{ __html: draw.html({ ...hist, tab }, esc, names) }} />
             ) : draw.failed ? (
               <p className="text-xs text-muted-foreground">This view could not load. P9 may have been updated.{" "}
-                <Button type="button" variant="link" size="xs" onClick={() => location.reload()}>Reload</Button></p>
+                <Button variant="link" size="xs" onClick={() => location.reload()}>Reload</Button></p>
             ) : <p className="text-xs text-muted-foreground">Loading…</p>}
           </div>
           {!!signIns.entries?.length && (
