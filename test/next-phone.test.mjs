@@ -361,13 +361,19 @@ test('a phone\'s Settings has every page but Dev Focus, with what a phone can us
   assert.equal((await server.desk('/asks')).body.warm, undefined, 'and on again');
   if (!was) { await asks.click(); await reaches(false); }
   // Suggest my next message, the same way.
-  const guess = win.getByRole('checkbox', { name: 'Suggest my next message' });
+  const guess = win.getByRole('checkbox', { name: 'Suggest my next message', exact: true });
   assert.equal(await guess.isChecked(), true, 'on by default');
   await guess.scrollIntoViewIfNeeded();
   await guess.click();
   for (let i = 0; i < 50 && (await server.desk('/next-message')).body.on; i++) await new Promise((r) => setTimeout(r, 200));
   assert.equal((await server.desk('/next-message')).body.on, false, 'the phone turned it off');
   await win.getByText('Suggest my next message', { exact: true }).scrollIntoViewIfNeeded();
+  // Codex's own switch: off until turned on, and neither changes the other.
+  const codex = win.getByRole('checkbox', { name: 'Suggest my next message in Codex chats' });
+  assert.equal(await codex.isChecked(), false, 'off by default');
+  await codex.click();
+  for (let i = 0; i < 50 && !(await server.desk('/next-message')).body.codex; i++) await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual((await server.desk('/next-message')).body, { on: false, codex: true }, 'the phone turned it on');
   await shot(page, 'phone-next-settings-guess');
   assert.deepEqual(refused, [], 'Settings asked nothing the daemon refuses a phone');
   assert.deepEqual(errors, []);
