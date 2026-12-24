@@ -50,7 +50,7 @@ export const sticksOut = (page, sel) => page.locator(sel).evaluate((d) => {
 // fail: actions answered 503 while set (b.fail.add / delete; 'history' for a chat's own reads). History is cut to its tail,
 // with more as the daemon sends it, and a tail over the daemon's TAIL_MAX is refused as the daemon and the bridge refuse it.
 // lists(): the agents' model lists the list reply carries. act(action, body): the answer to anything else (prompt, cancel, answer), or none for a 404.
-export function bridge({ act = null, history = HISTORY, slowHistory = null, list = LIST, lists = null, seen = () => 0, projects = [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }, { id: 'p2', name: 'Gone', archived: true }] } = {}) {
+export function bridge({ act = null, history = HISTORY, slowHistory = null, list = LIST, lists = null, seen = () => 0, github = () => undefined, projects = [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }, { id: 'p2', name: 'Gone', archived: true }] } = {}) {
   const waiting = [], calls = [], fail = new Set();
   let queued = [];
   const bridge = async (action, body) => {
@@ -70,7 +70,7 @@ export function bridge({ act = null, history = HISTORY, slowHistory = null, list
       if (!queued.length) await new Promise(res => waiting.push(res));
       // Only what is after the asked cursor, as the daemon answers: a test cannot hand the store events it already has.
       const events = queued.filter(e => e.cursor > body.after); queued = [];
-      return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)), projects: seen() } };
+      return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)), projects: seen(), github: github() } };
     }
     return (act && await act(action, body)) || { status: 404, body: { error: 'not-found' } };
   };
