@@ -5,6 +5,16 @@ import path from 'node:path';
 import { agent, call, start, until } from './delegate-helpers.mjs';
 import { ledgerPath } from './helpers.mjs';
 
+async function openReviewer(instance, caller, text) {
+  const pending = caller.tool('open_chat', { text, title: 'Reviewer' });
+  const { hit } = await until(instance, (e) => e.conversation === caller.conversation && e.type === 'approval', caller.cursor);
+  const answer = await call(instance, `/chat/${caller.conversation}/answer`, 'POST', { request: hit.data.request, answer: { optionId: 'allow' } });
+  assert.equal(answer.status, 200);
+  const reviewer = await pending;
+  assert.ok(reviewer.chat, JSON.stringify(reviewer));
+  return reviewer.chat;
+}
+
 test('save_reply copies the newest finished reply to a new file in the caller’s folders', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   const folder = path.join(instance.workspace, 'builder');
@@ -13,7 +23,7 @@ test('save_reply copies the newest finished reply to a new file in the caller’
   const outsider = await agent(t, instance);
   assert.ok((await caller.list()).includes('save_reply'));
 
-  const { chat } = await caller.tool('open_chat', { text: 'first reply', title: 'Reviewer' });
+  const chat = await openReviewer(instance, caller, 'first reply');
   await caller.done(chat);
   const text = '  Café 🐈\n\n```json\n{"findings":[]}\n```\n  ';
   await caller.tool('send_chat', { chat, text });
@@ -26,14 +36,15 @@ test('save_reply copies the newest finished reply to a new file in the caller’
   assert.deepEqual(await outsider.tool('save_reply', { chat, file: 'outside.md' }), access);
   assert.equal(fs.existsSync(path.join(instance.workspace, 'outside.md')), false);
 
-  await caller.tool('send_chat', { chat, text: 'slow' });
+  assert.equal((await caller.tool('send_chat', { chat, text: 'slow' })).sent, 'started a turn');
   await until(instance, (e) => e.conversation === chat && e.data?.content?.text === 'working');
   const file = path.join(folder, 'reply.md');
   assert.deepEqual(await save('reply.md'), { path: file, size: bytes.length });
   assert.deepEqual(fs.readFileSync(file), bytes);
   assert.ok((await save(file)).error, 'an existing file is refused');
   assert.deepEqual(fs.readFileSync(file), bytes);
-  await caller.tool('stop_chat', { chat });
+  assert.equal((await caller.tool('stop_chat', { chat })).action, 'interrupted');
+  await caller.done(chat);
 
   await call(instance, `/chat/${caller.conversation}/prompt`, 'POST', { text: 'tmp' });
   const { hit } = await until(instance, (e) => e.conversation === caller.conversation && e.data?.content?.text?.startsWith('tmp:'));
@@ -69,12 +80,14 @@ test('save_reply works in a project’s own files and waits for a finished reply
   const { body } = await call(instance, '/projects', 'POST', { name: 'Review', work: { kind: 'p9' } });
   const project = body.project.id;
   const caller = await agent(t, instance, { project });
-  const { chat } = await caller.tool('open_chat', { title: 'Reviewer', text: 'slow' });
+  const chat = await openReviewer(instance, caller, 'slow');
+  await until(instance, (e) => e.conversation === chat && e.data?.content?.text === 'working');
   const save = () => caller.tool('save_reply', { chat, file: 'reply.md' });
   const file = path.join(path.dirname(ledgerPath(instance)), 'projects', project, 'files', 'reply.md');
   assert.deepEqual(await save(), { error: 'no-finished-reply' });
   assert.equal(fs.existsSync(file), false);
-  await caller.tool('stop_chat', { chat });
+  assert.equal((await caller.tool('stop_chat', { chat })).action, 'interrupted');
+  await caller.done(chat);
   await caller.tool('send_chat', { chat, text: 'done' });
   await caller.done(chat);
   assert.deepEqual(await save(), { path: file, size: 9 });
