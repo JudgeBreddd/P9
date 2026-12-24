@@ -9,7 +9,6 @@ import {
   CircleArrowUpIcon,
   CircleIcon,
   Columns2Icon,
-  Loader2Icon,
   SettingsIcon,
   ShieldIcon,
   TerminalIcon,
@@ -18,6 +17,7 @@ import {
 } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
 import { formatDuration, useElapsed } from "@/components/ui/use-now"
 import {
@@ -140,7 +140,7 @@ function ThreadCard({
         </span>
         {running ? (
           <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-ring tabular-nums">
-            <Loader2Icon className="size-3 animate-spin" aria-hidden="true" />
+            <Spinner className="size-3" aria-hidden="true" />
             <WorkingFor since={thread.since} fixed={thread.elapsed} />
           </span>
         ) : thread.state === "needs-review" ? (
