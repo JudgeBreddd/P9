@@ -28,7 +28,18 @@ handle retains the kernel lock; process exit, including SIGKILL, releases it. Th
 lock file stays in place and must not be deleted to clear ownership. Replacing the
 lock file or deliberately altering the process home remains outside cooperative
 same-user ownership. This uses Linux flock on this host; no cross-machine or
-network-filesystem ownership guarantee is claimed.
+network-filesystem ownership guarantee is claimed. On a Mac the same kind of lock is
+taken as the file is opened (O_EXLOCK).
+
+On a Mac the guard walks a path one folder at a time with macOS's own openat family,
+each step relative to the folder already open and refusing a symbolic link
+(packages/files/darwin.mjs). If those calls cannot be loaded, the daemon does not start;
+P9 never falls back to plain paths.
+
+On a Mac the daemon is a LaunchAgent of the signed-in user, run from inside P9.app with
+the Node it carries. No administrator rights, nothing outside the home folder. Its socket
+and cookie are in the owner-only .p9 folder of the home folder. A Mac has no memory limit
+for chats, and P9 says so.
 
 P9 serializes its own saves per file and checks the content hash before replacement.
 It writes and syncs a temporary file in the target directory, rechecks the path and
