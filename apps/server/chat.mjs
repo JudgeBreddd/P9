@@ -1269,8 +1269,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // and every message it holds. Absent: not paused.
   // ponytail: in memory only; after a P9 restart there is no check left and a held message goes out (SECURITY.md § Pause sprint).
   const heldAuthority = new Map();
-  // O235: a closed sprint's lead says so in the list, so its card's Clear takes the lead too (projects.mjs closed(), same pref).
-  const closedOf = (lead) => !!db.prepare('SELECT 1 FROM prefs WHERE key = ?').get('sprint-close:' + lead);
   const pausedOf = (lead) => {
     const value = ID.test(lead ?? '') ? db.prepare('SELECT value FROM prefs WHERE key = ?').get('paused:' + lead)?.value : undefined;
     if (value === undefined) return null;

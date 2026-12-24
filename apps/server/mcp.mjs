@@ -526,11 +526,6 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     try { await handle.writeFile('{\n  "sections": []\n}\n'); await handle.sync(); } finally { await handle.close(); }
     return {};
   }
-  // A new owner-only file holding text, never through a link or over another file, synced before it counts.
-  async function exclusive(file, text) {
-    const handle = await open(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600);
-    try { await handle.writeFile(text); await handle.sync(); } finally { await handle.close(); }
-  }
   // A new draft: the drafts folder is P9's own (0700) and never a link, then the same O_EXCL, O_NOFOLLOW file as the space.
   async function makeDraft(file) {
     try {
