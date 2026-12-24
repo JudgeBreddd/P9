@@ -42,7 +42,7 @@ import { createLinks } from './links.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE } from './agents.mjs';
-import { AGENT_IDS, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
+import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
 
 // The answers that say no to an agent's approval and to its question, and the one that picks an option.
 const CANCELLED = { outcome: { outcome: 'cancelled' } }, NO_ANSWER = { action: 'cancel' };
@@ -179,9 +179,15 @@ export const KEPT_KEYS = Object.freeze(['sessionId', 'mode', 'models', 'pickers'
 export const tokenTaken = (session, httpMcp, lastMcp = null) => !session.stopping && (session.mcpUrl === null || (session.mcpUrl ?? lastMcp) === httpMcp);
 export const acpAsk = (provider, env = process.env) => (/^[12]$/.test(env.P9_ACP_VERSION ?? '') ? Number(env.P9_ACP_VERSION) : Object.hasOwn(ACP_ASK, provider) ? ACP_ASK[provider] : 1); // hasOwn: a built-in name ('constructor') is not an agent
 // O194: _meta advertises claude-agent-acp's opt-in asyncTasks capability (its air-extension.js), so the adapter marks a
-// run it starts with no prompt. Codex and an ACP 2 start (acp-v2.mjs keeps only elicitation) never see it.
+// run it starts with no prompt. An ACP 2 start never sees it (acp-v2.mjs toAgent).
 export const clientCapabilities = { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} },
   _meta: { jetbrains: { air: { version: 1, capabilities: ['asyncTasks'] } } } };
+// A GUESS_ASK agent (Codex) makes guesses at the next message for a client that declares the same extension, with none of
+// its optional parts. With its switch off it is told of no extension at all, so it makes none.
+const { _meta: _asyncTasks, ...plainCapabilities } = clientCapabilities;
+const GUESSES = { ...plainCapabilities, _meta: { jetbrains: { air: { version: 1, capabilities: [] } } } };
+// Only on ACP 2, where acp-v2.mjs takes out what else the extension turns on.
+export const helloCapabilities = (provider, guesses, protocolVersion) => (!GUESS_ASK[provider] ? clientCapabilities : guesses && protocolVersion === 2 ? GUESSES : plainCapabilities);
 // The P9 MCP server's stdio end (mcp.mjs); bundled, it sits beside main.mjs like adapterEntry's lookup expects.
 // O190: claude-agent-acp 0.106.0 leaves a result Claude Code started itself out of the turn's usage and sends only its cost
 // (usage_update), so those runs' tokens were never counted. Asked at session/new and session/resume
@@ -419,8 +425,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   }
   // A2 step 5 (goal, server half): an agent that keeps a goal (claude-agent-acp: /goal in a prompt or _session/goal) sends
   // it to a client that declares the _meta extension clientCapabilities has, as session_info_update _meta.jetbrains.air.goal:
-  // the snapshot, or null once cleared. Codex declares nothing to P9 (ACP 2: acp-v2.mjs passes only elicitation), so it
-  // sends none. Kept per chat: read back once from the update events already in the ledger (so a restart keeps it), then
+  // the snapshot, or null once cleared. Codex's do not reach here (acp-v2.mjs drops them with the rest of the extension).
+  // Kept per chat: read back once from the update events already in the ledger (so a restart keeps it), then
   // followed live. Only the objective and its status are given out, cut to size; anything else is not a goal.
   const goals = new Map(); // conversation -> { objective, status } | null
   const goalOf = (g) => (g === null ? null : g && typeof g === 'object' && typeof g.objective === 'string' && g.objective.trim()
@@ -443,6 +449,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   };
   const listeners = new Set();
   let projectsSeen = 0; // raised on every project saved or deleted; the live poll's reply carries it (events, below)
+  const projectHooks = new Set(); // called on each of those (server.mjs: the GitHub cache follows the links)
   let quickNotesSeen = 0; // The same for a saved quick note, so an open note updates on every device
   const stops = new Map(); // conversation -> the Stop in progress
   const claims = new Map(); // conversation -> the token of the start that set it to 'turn' (prompt, after the note read)
@@ -1962,8 +1969,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const onBoard = async (provider) => Boolean(adapterOverride || ADAPTER[provider] || await found(BINARY[provider]));
   const clientOf = (proc, handlers) => acp.connectClient(acp.ndJsonStream(Writable.toWeb(proc.child.stdin), Readable.toWeb(proc.child.stdout)), handlers);
   // The first exchange with an agent: the newest protocol P9 asks it for, else version 1.
-  const greet = (agent, provider) => {
-    const hello = (protocolVersion) => agent.initialize({ protocolVersion, clientCapabilities, clientInfo: { name: 'p9', version: '0' } }), ask = acpAsk(provider);
+  const greet = (agent, provider, told = () => clientCapabilities) => {
+    const hello = (protocolVersion) => agent.initialize({ protocolVersion, clientCapabilities: told(protocolVersion), clientInfo: { name: 'p9', version: '0' } }), ask = acpAsk(provider);
     return ask > 1 ? hello(ask).catch(() => hello(1)) : hello(1);
   };
   // An agent started for one job outside any chat (use), refused every permission and question, and always ended after it.
@@ -2526,7 +2533,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       session.window = await bounded(Promise.resolve(sizing));
       // O52: P9 asks for the ACP version in ACP_ASK; the agent answers the one it speaks, and acp-v2.mjs translates a 2.
       // An agent that errors on the ask instead of answering lower is asked once more for 1.
-      const init = await bounded(pool ? (pool.init ??= greet(pool.agent, provider)) : greet(session.agent, provider));
+      const told = (version) => helloCapabilities(provider, api.nextMessage().codex, version);
+      const init = await bounded(pool ? (pool.init ??= greet(pool.agent, provider, told)) : greet(session.agent, provider, told));
       if (pool) pool.ready = true;
       // The chat's folder, checked again at every start like a file path (threat model row 24): a folder since swapped for a link fails.
       const cwd = await bounded(startOf(conversation));
@@ -3005,7 +3013,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const workers = createWorkerFolders({ home: (ownership || state) && path.join(ownership || state, 'sprints') });
   const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles, crashAt, dropLinks: (id) => links.drop(id),
     refuseUnarchive: (id) => api.front(id) && api.openFront() && api.openFront() !== id ? frontOpen(api.openFront()) : null,
-    changed: () => { projectsSeen++; for (const wake of listeners) wake('projects'); }, // no chat's id: one chat's waiter sleeps on
+    changed: () => { projectsSeen++; for (const hook of projectHooks) { try { hook(); } catch {} } for (const wake of listeners) wake('projects'); }, // no chat's id: one chat's waiter sleeps on
     stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // #654 r1 1: the archive's stop waits for the settle macro's claim, or it would cancel it
       Promise.resolve(macro).catch(() => {}).finally(() => { runHooks(archivedHooks, id); }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
@@ -4067,8 +4075,19 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     setFrontWakes(on) { if (typeof on !== 'boolean') return BAD; prefs.set('front-wake', on ? 'on' : 'off'); return api.frontSetting(); },
     // Settings: the agent's guess at the user's next message, in the empty message box. On until the user turns it off; an
     // agent already running goes on making them, unshown, until its next start.
-    nextMessage: () => ({ on: prefs.get('next-message') !== 'off' }),
+    // codex: the same for Codex chats, off until the user turns it on, since each guess is one more call on the plan.
+    nextMessage: () => ({ on: prefs.get('next-message') !== 'off', codex: prefs.get('next-message-codex') === 'on' }),
     setNextMessage(on) { if (typeof on !== 'boolean') return BAD; prefs.set('next-message', on ? 'on' : 'off'); return api.nextMessage(); },
+    // Codex is told once, as its shared process starts. So a change leaves that process to the chats now in it, and the next
+    // chat to start gets a new one told the new way; the old one ends with its last chat.
+    setCodexGuess(on) {
+      if (typeof on !== 'boolean') return BAD;
+      if (on !== api.nextMessage().codex) {
+        prefs.set('next-message-codex', on ? 'on' : 'off');
+        for (const id of AGENT_IDS) if (GUESS_ASK[id]) pools.delete(id);
+      }
+      return api.nextMessage();
+    },
     openFront: () => db.prepare("SELECT c.id FROM conversations c JOIN prefs p ON p.key = 'prime:' || c.id AND p.value = 'on' WHERE c.archived = 0 ORDER BY c.created LIMIT 1").get()?.id ?? null,
     // Its two prompts (the front chat's settings): the user's edit (prefs prompt:front, prompt:lane), else the shipped one. A front edit
     // reaches the next front chat (its system prompt); a lane edit reaches the lane at its next event (delegate.mjs toLane).
@@ -4333,6 +4352,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }),
     settled: (hook) => { settledHooks.add(hook); },
     archived: (hook) => { archivedHooks.add(hook); },
+    projectsChanged: (hook) => { projectHooks.add(hook); },
+    wakeAll: () => { for (const wake of listeners) wake('github'); }, // not an event: the live poll answers now, with server.mjs's counts
     asked: (hook) => { askedHooks.add(hook); },
     compacting: (id) => Boolean(live.get(id)?.compacting),
     stopAll,

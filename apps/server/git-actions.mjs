@@ -22,8 +22,8 @@ const asked = (ok, error) => { if (!ok) refuse(400, error); };
 const stopIf = (bad, error, extra) => { if (bad) refuse(409, error, extra); };
 
 const str = (v, max) => typeof v === 'string' && v.length <= max;
-const short = (v, max) => String(v ?? '').slice(0, max);
-const isOid = (v) => typeof v === 'string' && /^[0-9a-f]{40,64}$/.test(v);
+export const short = (v, max) => String(v ?? '').slice(0, max);
+export const isOid = (v) => typeof v === 'string' && /^[0-9a-f]{40,64}$/.test(v);
 const digest = (parts) => createHash('sha256').update(parts.join('\0')).digest('hex').slice(0, 32);
 const records = (text) => text.split('\0').filter(Boolean);
 const branchName = (ref) => ref.replace(/^refs\/heads\//, '');
@@ -78,12 +78,11 @@ const ghRead = async (read) => { try { return await read(); } catch (error) { if
 // A GraphQL call's arguments: the values go as variables, never in the query text.
 const graphql = (query, vars) => ['graphql', '-f', 'query=' + query, ...Object.entries(vars).flatMap(([k, v]) => [typeof v === 'number' ? '-F' : '-f', `${k}=${v}`])];
 const ownerName = (repo) => { const [o, n] = repo.split('/'); return { o, n }; };
-const word = (v) => typeof v === 'string' && /^[A-Z_]+$/.test(v) ? v : null;
-const count = (n) => Number.isInteger(n) && n >= 0 ? n : null;
+export const word = (v) => typeof v === 'string' && /^[A-Z_]+$/.test(v) ? v : null;
+export const count = (n) => Number.isInteger(n) && n >= 0 ? n : null;
 // A GitHub time as it came (ISO 8601, UTC), or null.
-const when = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v) ? v : null;
+export const when = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v) ? v : null;
 const validNumber = (number) => /^[1-9][0-9]{0,9}$/.test(number) && Number(number) <= 2147483647;
-const numbered = (list) => (list ?? []).filter(x => validNumber(String(x?.number)));
 
 // A URL as the card may show it: any user name, password, query or fragment in it (where a token can sit) left out.
 // scheme://[userinfo@]host[path][?query][#fragment]: the authority ends at the first / ? or #, so userinfo is never
@@ -205,7 +204,8 @@ async function assetPicture(asset, fetch) {
   } catch { return gone; }
 }
 
-export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
+// cache: github-cache.mjs's, what the lists, the card and the view are drawn from.
+export function createGit({ link, writer = null, fetch = globalThis.fetch, cache = null }) {
   const rowOf = (id) => UUID.test(id ?? '') ? link.row(id) : null;
 
   // One action at a time per repository, keyed by git's common folder, which every worktree shares with its refs and
@@ -786,11 +786,37 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
   // 'signed-out', 'error', 'not-github', 'several' (the remote has more than one push URL). The GitHub calls share one
   // LIMITS.prMs budget; the local git reads before them run on their own status limit.
   async function pr(id) {
-    const f = await folderOf(id), st = await read(f), d = await dest(st), r = await prRead(st, d);
+    const f = await folderOf(id), st = await read(f), d = await dest(st), r = await prKept(st, d) ?? await prRead(st, d);
     // A found PR's state (the sidebar's hover, the card's PR row): one GraphQL read; a failed read leaves it out.
-    if (r.pr) { const det = await detail(r); if (det) r.pr.detail = det; r.pr.hover = prHover(r.pr); r.pr.checksWord = WORDS.checks[det?.checks] ?? 'No checks'; }
+    if (r.pr) { const det = r.detail ?? await detail(r); if (det) r.pr.detail = det; r.pr.hover = prHover(r.pr); r.pr.checksWord = WORDS.checks[det?.checks] ?? 'No checks'; }
     await notMoved(id, f.cwd, d);
     return { ...r.key, repo: r.repo, gh: r.gh, pr: r.pr, head: st.head };
+  }
+
+  // The same from the cache, without asking GitHub, for a branch pushed to a linked repository: { key, repo, gh, pr, detail },
+  // or null when it cannot say (not linked, not read in the last two minutes or not readable now, or no PR here where a fork's parent may have one). The cache reads
+  // behind it when it is old, and the page asks again when that changed something. The names of failing checks are not in
+  // it: they are read from GitHub, at most once a minute for the same head commit.
+  const failingReads = new Map();
+  async function prKept(st, d) {
+    if (!cache || !d.repo || d.gh) return null;
+    await cache.settled();
+    const k = cache.branch(d.repo, d.branch), p = k?.pull;
+    void cache.read();
+    if (!k || (!p && !st.github)) return null;
+    const out = { key: d.key, repo: k.name, gh: 'ok', pr: null };
+    if (!p) return out;
+    out.pr = { number: p.number, title: p.title, url: `https://github.com/${k.name}/pull/${p.number}`, isDraft: p.draft, head: p.head, repo: k.name };
+    out.detail = { state: p.state, isDraft: p.draft, mergeable: p.mergeable, review: p.review, checks: p.checks, failing: [], headOid: p.head, base: p.base, methods: k.methods };
+    if (p.checks !== 'FAILURE' && p.checks !== 'ERROR') return out;
+    const key = k.name + '#' + p.number;
+    let f = failingReads.get(key);
+    if (!f || f.head !== p.head || Date.now() - f.at > 60_000) {
+      const det = await detail({ pr: out.pr, api: (args) => ghApi(args, { timeout: LIMITS.prMs }) });
+      if (det) { f = { head: det.headOid, at: Date.now(), failing: det.failing }; failingReads.delete(key); if (failingReads.size >= 100) failingReads.delete(failingReads.keys().next().value); failingReads.set(key, f); }
+    }
+    if (f?.head === p.head) out.detail.failing = f.failing;
+    return out;
   }
 
   // A found PR's state, in one GraphQL call, parsed strictly: { id, state, isDraft, mergeable, review, checks (the head's
@@ -829,75 +855,46 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
   // gh within one LIMITS.prMs budget from now.
   const budgeted = () => { const end = Date.now() + LIMITS.prMs; return (args) => ghApi(args, { timeout: Math.max(1, end - Date.now()) }); };
 
-  // The linked repository's open PRs and issues, newest change first (at most 50 each), from GitHub by name, whatever the
-  // folder has checked out: { repo, pulls: [{ number, title, draft, branch, author, checks (the head's rollup or null) }],
-  // issues: [{ number, title }] }. The # picker in the message box reads the same answer.
-  const PULLS = 'query($o:String!,$n:String!){repository(owner:$o,name:$n){pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title isDraft headRefName author{login} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}issues(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title}}}}';
-  // wide (the GitHub page): the first 100 of each with how many there are in all, what its rows show, the signed-in
-  // account (me) and the default branch's checks (main). A row's chats: the open ones last shown on that PR's branch, in
-  // a project linked to the same repository.
-  const ROW = 'number title createdAt updatedAt author{__typename login} labels(first:20){nodes{name color}} assignees(first:10){nodes{login}}';
-  const WIDE = `query($o:String!,$n:String!){viewer{login} repository(owner:$o,name:$n){defaultBranchRef{name target{... on Commit{history(first:30){nodes{oid parents(first:1){nodes{oid}} statusCheckRollup{state}}}}}} pullRequests(states:OPEN,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){totalCount nodes{${ROW} isDraft headRefName isCrossRepository mergeable additions deletions commits(last:1){nodes{commit{statusCheckRollup{state}}}}}} issues(states:OPEN,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){totalCount nodes{${ROW} comments{totalCount}}}}}`;
-  const wideRow = (x) => ({ opened: when(x.createdAt), updated: when(x.updatedAt), bot: x.author?.__typename === 'Bot',
-    labels: (x.labels?.nodes ?? []).map(l => ({ name: short(l?.name, 100), color: /^[0-9a-f]{6}$/i.test(l?.color) ? l.color : null })),
-    assignees: (x.assignees?.nodes ?? []).map(a => short(a?.login, 100)) });
-  async function pulls(id, wide = false) {
-    const repo = repoFor(id), gh = budgeted(), query = (text, vars) => gh(graphql(text, { ...ownerName(repo), ...vars }));
-    const x = ghOk(await query(wide ? WIDE : PULLS));
-    return ghRead(async () => {
-      const { viewer, repository: { pullRequests, issues, defaultBranchRef } } = JSON.parse(x.stdout).data;
-      const chats = wide ? (link.chatsAt?.(id => linkedRepo(id)?.toLowerCase() === repo.toLowerCase()) ?? []).filter(c => c.branch) : [];
-      const list = numbered(pullRequests.nodes).map(p => ({
-        number: p.number, title: short(p.title, 300), draft: !!p.isDraft, branch: short(p.headRefName, 255),
-        author: short(p.author?.login, 100), checks: word(p.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state),
-        ...(wide && { ...wideRow(p), mergeable: word(p.mergeable), additions: count(p.additions), deletions: count(p.deletions),
-          chats: p.isCrossRepository ? [] : chats.filter(c => c.branch === p.headRefName).map(c => c.id) }) }));
-      const open = numbered(issues?.nodes).map(i => ({ number: i.number, title: short(i.title, 300),
-        ...(wide && { ...wideRow(i), author: short(i.author?.login, 100), comments: count(i.comments?.totalCount) }) }));
-      return { repo, pulls: list, issues: open, ...(wide && { me: short(viewer?.login, 100),
-        totals: { pulls: count(pullRequests.totalCount), issues: count(issues?.totalCount) }, main: await mainOf(defaultBranchRef, query) }) };
-    });
+  // The linked repository's open PRs and issues, newest change first (at most 100 each), whatever the folder has checked
+  // out, as the cache keeps them (age: how long ago GitHub was read; problem: why it could not be since): { repo, age,
+  // pulls: [{ number, title, draft, branch, author, checks (the head's rollup or null) }], issues: [{ number, title }] }.
+  // wide (the GitHub page): what its rows show too, how many there are in all, the signed-in account (me) and the default
+  // branch's checks (main). A row's chats: the open ones last shown on that PR's branch, in a project linked to the same
+  // repository. fresh (Refresh): GitHub is read first.
+  async function pulls(id, wide = false, fresh = false) {
+    const repo = repoFor(id), k = await cache.list(repo, { wide, fresh });
+    stillLinked(id, repo);
+    if (!k.rows) refuse(502, 'gh-' + k.error);
+    const chats = wide ? (link.chatsAt?.(id => linkedRepo(id)?.toLowerCase() === repo.toLowerCase()) ?? []).filter(c => c.branch) : [];
+    const more = (x) => ({ opened: x.opened, updated: x.updated, bot: x.bot, labels: x.labels, assignees: x.assignees });
+    const open = (kind) => k.rows.filter(x => x.state === 'OPEN' && x.kind === kind);
+    return { repo, age: k.age, ...(k.error && { problem: 'gh-' + k.error }),
+      pulls: open('pull').map(p => ({ number: p.number, title: p.title, draft: p.draft, branch: p.branch, author: p.author, checks: p.checks,
+        ...(wide && { ...more(p), mergeable: p.mergeable, additions: p.additions, deletions: p.deletions, chats: p.cross ? [] : chats.filter(c => c.branch === p.branch).map(c => c.id) }) })),
+      issues: open('issue').map(i => ({ number: i.number, title: i.title, ...(wide && { ...more(i), author: i.author, comments: i.comments }) })),
+      ...(wide && { me: k.me, totals: k.totals, main: k.main }) };
   }
 
-  // The default branch's checks: { branch, state ('green' | 'red' | null: nothing finished yet), running (a newer commit's
-  // checks, or that one's, still going), failed (check names), since (the first failure after the last pass), least (no
-  // pass was in reach, so it has been red longer) }. Read along first parents: a merged PR's own commits are not the
-  // branch's. A cancelled check says nothing either way (a newer push cancels the older run).
-  async function mainOf(ref, query) {
-    const nodes = (ref?.target?.history?.nodes ?? []).filter(c => isOid(c?.oid));
-    if (!nodes.length) return null;
-    const by = new Map(nodes.map(c => [c.oid, c])), recent = [];
-    let at = nodes[0], passed = false;
-    for (; at && !passed && recent.length < 10; at = by.get(at.parents?.nodes?.[0]?.oid)) {
-      const state = at.statusCheckRollup?.state;
-      if (state === 'SUCCESS') passed = true; else if (state) recent.push({ oid: at.oid, state });
-      by.delete(at.oid);
-    }
-    const bad = recent.some(c => c.state !== 'EXPECTED') ? await query(
-      `query($o:String!,$n:String!,${recent.map((_, i) => `$c${i}:GitObjectID!`).join(',')}){repository(owner:$o,name:$n){${recent.map((_, i) =>
-        `c${i}:object(oid:$c${i}){... on Commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name conclusion completedAt} ... on StatusContext{context state createdAt}}}}}}`).join(' ')}}}`,
-      Object.fromEntries(recent.map((c, i) => [`c${i}`, c.oid]))).then(r => r.code === 0 ? JSON.parse(r.stdout).data.repository : null).catch(() => null) : null;
-    for (const [i, c] of recent.entries()) {
-      const read = bad?.[`c${i}`]?.statusCheckRollup?.contexts, all = read?.nodes;
-      const failed = (all ?? []).filter(k => { const s = k?.conclusion ?? k?.state; return FAILED.has(s) && s !== 'CANCELLED'; });
-      // The names could not be read, or not all of them and none that failed: the commit's own result.
-      c.red = failed.length > 0 || (!all || !!read.pageInfo?.hasNextPage) && /^(FAILURE|ERROR)$/.test(c.state);
-      c.failed = [...new Set(failed.map(checkName))].slice(0, 20);
-      c.since = failed.map(k => when(k.completedAt ?? k.createdAt)).filter(Boolean).sort()[0] ?? null;
-    }
-    const reds = recent.filter(c => c.red), red = reds[0], newer = red ? recent.slice(0, recent.indexOf(red) + 1) : recent;
-    return { branch: short(ref.name, 255), state: red ? 'red' : passed ? 'green' : null, running: newer.some(c => c.state === 'PENDING'),
-      failed: red?.failed ?? [], since: reds.at(-1)?.since ?? null, least: !!red && !passed };
-  }
-
-  async function reference(id, number, diff) {
+  // kept: as it was last opened, at once and without asking GitHub (age: how long ago), else 404. It names no merge: the
+  // fresh read that follows does. A diff is given again without a read while the PR has the head commit and base it is for.
+  async function reference(id, number, diff, kept) {
     asked(validNumber(number), 'bad-pr');
     const repo = repoFor(id), byChat = !!link.row(id); // a project's own ID reads; the merge takes a chat's
+    const last = cache?.kept(repo, number), of = last?.head && last.base ? last.head + ' ' + last.base : null;
+    if (kept) return last ? { ...last, canMerge: false, kept: true } : refuse(404, 'not-kept');
+    const had = diff && cache?.diff(repo, number, of);
+    if (had) return had;
     const api = budgeted(), issue = `repos/${repo}/issues/${number}`, pull = `repos/${repo}/pulls/${number}`;
     const response = await api(diff ? ['-H', 'Accept:application/vnd.github.diff', pull] : [issue]);
     stillLinked(id, repo);
     ghFound(response);
-    if (diff) return shownDiff(response.stdout);
+    if (diff) {
+      const body = shownDiff(response.stdout);
+      // Kept only when the PR still has the head and base the view was read with, asked after the diff came: a push in
+      // between would file one commit's diff under another.
+      if (of) void api([pull, '--jq', '.head.sha + " " + .base.ref']).then((r) => { if (r.code === 0 && r.stdout.trim() === of && linkedRepo(id) === repo) cache.keepDiff(repo, number, of, body); }).catch(() => {});
+      return body;
+    }
     return ghRead(async () => {
       const value = JSON.parse(response.stdout), isPull = !!value.pull_request;
       if (typeof value.title !== 'string') refuse(502, 'gh-error');
@@ -927,7 +924,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
       stillLinked(id, repo);
       // By time, both kinds together: what a later comment says of a finding counts, an earlier one's does not.
       const time = (c) => c.at ?? '~', byTime = (a, b) => time(a) < time(b) ? -1 : time(a) > time(b) ? 1 : 0;
-      return {
+      const body = {
         repo, number: Number(number), kind: isPull ? 'pull' : 'issue', url: `https://github.com/${repo}/${isPull ? 'pull' : 'issues'}/${number}`,
         title: value.title.slice(0, 500), state: det?.state ?? (value.state === 'open' ? 'OPEN' : 'CLOSED'),
         body: short(value.body, 60_000), draft: det?.isDraft ?? value.draft === true,
@@ -937,6 +934,8 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
         ...(isPull && { branch: typeof info?.head?.ref === 'string' ? info.head.ref.slice(0, 255) : null, mergedAt: when(info?.merged_at),
           additions: count(info?.additions), deletions: count(info?.deletions), files: count(info?.changed_files), commits }),
       };
+      cache?.keep(repo, number, body);
+      return body;
     });
   }
 
@@ -1182,5 +1181,12 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
 
   // Every call answers { status, ...body }, as server.mjs's reply() takes it.
   const calls = { mergeReference, reference, fileDiff, pulls, artifacts: (id, number) => artifacts(id, number), artifactPicture, status, worktrees, pr, act };
-  return { linkedRepo, ...answering(calls, (body) => ({ status: 200, ...body })) };
+  const answers = answering(calls, (body) => ({ status: 200, ...body }));
+  // What P9 changed on GitHub (or may have: 'merge-unknown') is read again at once.
+  const told = (call, writes = () => true) => async (id, ...args) => {
+    const r = await call(id, ...args);
+    if (cache && r.status !== 409 && r.status !== 400 && writes(...args)) void cache.wrote();
+    return r;
+  };
+  return { linkedRepo, ...answers, mergeReference: told(answers.mergeReference), act: told(answers.act, (body) => ['push', 'open-pr', 'merge', 'ready'].includes(body?.action)) };
 }

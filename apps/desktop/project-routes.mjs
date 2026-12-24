@@ -82,16 +82,17 @@ export const projectRoutes = (uuid) => {
     gitPr: route('GET /chat/:id/git/pr'),
     gitAct: ({ id, act, ...rest }) => uuid(id) && object(act) && !Object.keys(rest).length && ['POST', `/chat/${id}/git`, act],
     // merge: { repo, prHead, confirm? } posts the merge instead, checked by the server (git-actions.mjs mergeReference).
-    githubReference: ({ id, number: n, diff, merge, ...rest }) => uuid(id) && number(n) && maybe(yes)(diff) && (merge === undefined || !diff && object(merge)) && !Object.keys(rest).length
-      && [merge ? 'POST' : 'GET', `/chat/${id}/github/${n}${merge ? '/merge' : diff ? '?diff=1' : ''}`, merge],
+    // kept: as it was last opened, at once.
+    githubReference: ({ id, number: n, diff, merge, kept, ...rest }) => uuid(id) && number(n) && maybe(yes)(diff) && maybe(yes)(kept) && !(kept && (diff || merge)) && (merge === undefined || !diff && object(merge)) && !Object.keys(rest).length
+      && [merge ? 'POST' : 'GET', `/chat/${id}/github/${n}${merge ? '/merge' : diff ? '?diff=1' : kept ? '?kept=1' : ''}`, merge],
     // act: { act: 'pick' | 'send' | 'auto-off', ... } posts it, checked by the server (pr-review.mjs); without one, the read.
     githubReview: ({ id, number: n, act, ...rest }) => uuid(id) && number(n) && maybe(object)(act) && !Object.keys(rest).length
       && [act ? 'POST' : 'GET', `/chat/${id}/github/${n}/review`, act],
     // artifact and picture (its place in the artifact's text): that one picture instead of the list.
     githubArtifacts: (body) => route('GET /chat/:id/github/:number/artifacts' + ('artifact' in body || 'picture' in body ? '/:artifact/:picture' : ''),
       { number, ...(('artifact' in body || 'picture' in body) && { artifact: number, picture: count }) })(body),
-    // wide: what the GitHub page's rows show. id may be a project's own there, as githubReference's may.
-    githubPulls: route('GET /chat/:id/github', { wide: maybe(yes) }),
+    // wide: what the GitHub page's rows show. id may be a project's own there, as githubReference's may. fresh: GitHub is read first (Refresh).
+    githubPulls: route('GET /chat/:id/github', { wide: maybe(yes), fresh: maybe(yes) }),
     moveChat: route('POST /chat/:id/project', { project: orNull(uuid) }),
     renameChat: route('POST /chat/:id/rename', { title: text }),
     archiveChat: route('POST /chat/:id/archive', { archived: flag }),

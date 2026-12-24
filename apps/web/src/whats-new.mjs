@@ -22,7 +22,9 @@ export const WHATS_NEW = {
     "Move to… in a file's menu puts it in another folder. Open scratch folder, in the Scratch menu, shows your scratch files.",
     "A long Claude chat waiting on your answer keeps its cache warm. Turn it off in Settings > Chat Focus.",
     "A #number in an Ask now opens that pull request or issue in P9, on the phone too.",
+    "A pull request and the lists of them open at once, as P9 last read them; the lists then keep up by themselves.",
     "Claude's guess at your next message shows in grey in the empty box: Tab, or a tap on the phone, puts it in.",
     "Blue is running, amber waits on you, a chat's Stop reddens when pointed at, and the Updates arrow fills as P9 downloads.",
+    "Codex can guess your next message too. Turn it on in Settings > Chat Focus; it uses a bit more of your Codex plan.",
   ],
 };

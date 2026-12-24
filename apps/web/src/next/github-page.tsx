@@ -7,7 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { cn } from "@/lib/utils"
 import { keepKey, listen, readJson } from "../browser.mjs"
-import GithubReferences, { call, messages } from "./github-reference-dialog"
+import GithubReferences, { call, messages, onGithub } from "./github-reference-dialog"
 import { chatOf, checksWord, mainWords, NOBODY, OLD_MS, pick, reposOf, rowsOf, sorted, span } from "./github-rows.mjs"
 
 type Label = { name: string; color: string | null; needs: boolean }
@@ -16,7 +16,7 @@ type Item = {
   repo: string; needs: boolean
   draft?: boolean; branch?: string; checks?: string | null; mergeable?: string; additions?: number; deletions?: number; chats?: string[]; comments?: number
 }
-type Data = { me: string; totals: { pulls: number; issues: number }; main: object | null; pulls: Item[]; issues: Item[] }
+type Data = { age?: number; problem?: string; me: string; totals: { pulls: number; issues: number }; main: object | null; pulls: Item[]; issues: Item[] }
 type Reading = { data?: Data; at?: number; error?: string; id?: string } // id: the project that answered
 type Kind = "pulls" | "issues"
 type Project = { id: string; github?: { repo: string }; needsLabel?: string }
@@ -115,19 +115,32 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
     return next
   })
 
-  // Every repository at once, each shown as it answers; the newest read wins, and a failed one keeps the last rows.
+  // Every repository at once, each shown as it answers; the newest read wins, and a failed one keeps the last rows. P9
+  // answers with what it keeps, says how old that is and tells when it changed; fresh (Refresh) waits for GitHub.
   const seq = React.useRef(0), last = React.useRef({ at: 0, busy: false })
-  const read = React.useCallback(async () => {
+  const read = React.useCallback(async (fresh = false) => {
     const mine = ++seq.current
-    last.current = { at: Date.now(), busy: true }; setBusy(true)
+    setBusy(fresh || !last.current.at)
+    last.current = { at: Date.now(), busy: true }
     await Promise.all(repos.map(async (r) => {
-      // A repository two projects link may be on two machines: the next one is asked when the first cannot read it.
-      let a = await call("githubPulls", { id: r.id, wide: true }), id = r.id
-      for (const next of r.projects.slice(1)) if (a.status !== 200) { a = await call("githubPulls", { id: next, wide: true }); id = next }
-      if (mine !== seq.current) return
-      const at = Date.now()
-      setNow(at)
-      setReads((was) => ({ ...was, [r.repo]: a.status === 200 ? { data: a.body as unknown as Data, at, id } : { ...was[r.repo], error: a.body?.error ?? "none" } }))
+      // A repository two projects link may be on two machines: the next one is asked when the first cannot read it,
+      // or has only what it kept. The first answer shows meanwhile, and stays when none is better.
+      const ask = { wide: true, ...(fresh && { fresh }) }
+      let a = await call("githubPulls", { id: r.id, ...ask }), id = r.id
+      const show = () => {
+        if (mine !== seq.current) return
+        const { status, body } = a, got = body as unknown as Data, now = Date.now(), at = now - (got?.age ?? 0), from = id
+        setNow(now)
+        setReads((was) => ({ ...was, [r.repo]: status === 200 ? { data: got, at, id: from, error: got.problem } : { ...was[r.repo], error: body?.error ?? "none" } }))
+      }
+      const good = (x: typeof a) => x.status !== 200 ? 0 : (x.body as unknown as Data)?.problem ? 1 : 2
+      for (const next of r.projects.slice(1)) {
+        if (good(a) === 2) break
+        if (good(a)) show()
+        const b = await call("githubPulls", { id: next, ...ask })
+        if (good(b) > good(a)) { a = b; id = next }
+      }
+      show()
     }))
     if (mine === seq.current) { last.current.busy = false; setBusy(false) }
   }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -139,8 +152,8 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
       if (!last.current.busy && Date.now() - last.current.at >= READ_MS) void read()
     }
     const t = setInterval(tick, 10_000)
-    const off = listen(document, "visibilitychange", tick)
-    return () => { seq.current++; clearInterval(t); off() }
+    const offs = [listen(document, "visibilitychange", tick), onGithub(() => void read())]
+    return () => { seq.current++; clearInterval(t); offs.forEach((off) => off()) }
   }, [read])
 
   // The view reads and works from a chat: the row's own, else the newest of the project that answered, else of
@@ -184,7 +197,7 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
       <div className="flex items-center gap-1">
         <h1 className="text-sm font-medium text-foreground">GitHub</h1>
         <span role="status" className="min-w-0 flex-1 truncate px-2 text-xs text-muted-foreground">{busy ? "Reading GitHub…" : Number.isFinite(oldest) ? `Read ${span(now - oldest)} ago` : ""}</span>
-        {!!repos.length && <Button variant="ghost" size="xs" disabled={busy} onClick={() => void read()}>Refresh</Button>}
+        {!!repos.length && <Button variant="ghost" size="xs" disabled={busy} onClick={() => void read(true)}>Refresh</Button>}
         <Button variant="ghost" size="xs" onClick={onClose}>Done</Button>
       </div>
       {!repos.length ? (

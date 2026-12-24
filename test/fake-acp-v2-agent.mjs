@@ -14,7 +14,7 @@ const update = (sessionId, body) => send({ method: 'session/update', params: { s
 const text = (prompt) => prompt.filter((block) => !block.text?.startsWith('P9 gives this chat its own temporary folder: ')).map((block) => block.text ?? '').join('');
 const usage = { totalTokens: 120, inputTokens: 100, cachedReadTokens: 0, cachedWriteTokens: 0, outputTokens: 20, thoughtTokens: 0 };
 // One process can hold several sessions (P9 shares one Codex process across chats): each keeps its own mode, model and MCP servers.
-let v2 = false, next = 0, made = 0;
+let v2 = false, next = 0, made = 0, air = null; // air: the extension the client declared at initialize, null for none
 const sessions = new Map(), of = (sessionId) => sessions.get(sessionId) ?? sessions.set(sessionId, { mode: 'agent', model: 'default', mcp: [] }).get(sessionId);
 const asked = new Map(), cancels = new Map();
 // "slow-new" / "slow-resume" in the folder: that call answers late; "slowids" says which of those sessions were cancelled
@@ -58,6 +58,13 @@ async function turn(id, params) {
   if (said.endsWith('echo') || said.includes('[p9] ')) { chunk('said:' + said); return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage }); }
   if (said === 'slowids') { chunk('slow:' + JSON.stringify(slow.map((id) => ended.has(id)))); return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage }); }
   if (said.endsWith('tmp')) { chunk('tmp:' + JSON.stringify({ env: process.env.TMPDIR ?? null, note: of(sessionId).system ?? null })); return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage }); }
+  // "guess <text>": as codex-acp 2.6.0, the guess at the next message comes after the turn's end, for a client that declared air only.
+  if (said.startsWith('guess ')) {
+    chunk('air:' + JSON.stringify(air));
+    update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage });
+    if (air) update(sessionId, { sessionUpdate: 'session_info_update', _meta: { promptSuggestions: { suggestions: [{ text: said.slice(6) }] }, jetbrains: { air: { version: 1, goal: { objective: 'not for P9' } } } } });
+    return;
+  }
   if (said.endsWith('pid')) { chunk('pid:' + process.pid); return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage }); }
   if (said.endsWith('mcp')) { chunk('mcp:' + JSON.stringify(mcp)); return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage }); }
   if (said.endsWith('compactfail')) update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'compact-' + Date.now(), name: 'Compact conversation', title: 'Compact conversation', status: 'completed' });
@@ -118,7 +125,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       if (params.protocolVersion >= 2 && existsSync('refuse-v2')) return fail(-32602, 'Invalid params: protocolVersion');
       if (params.protocolVersion < 2 || existsSync('v1-only')) return send({ id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true }, sessionCapabilities: { resume: {}, close: {} } } } });
       if (!params.info?.name || !params.capabilities) return fail(-32602, 'Invalid params: info');
-      v2 = true;
+      v2 = true; air = params.capabilities._meta?.jetbrains?.air ?? null;
       return send({ id, result: { protocolVersion: 2, info: { name: 'fake-v2', title: 'Fake', version: '0' }, capabilities: { session: { prompt: { image: true, embeddedContext: true }, systemPrompt: {} } }, _meta: { steering: { supported: true } } } });
     case 'session/new': case 'session/resume':
       if (v2 && !(params.mcpServers ?? []).every((server) => server.type)) return fail(-32602, 'Invalid params: mcpServers type'); // as codex-acp 2.6.0

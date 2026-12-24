@@ -53,9 +53,10 @@ export const chatRoutes = (AGENT_IDS) => {
     machinePeer: body => (Object.keys(body).length ? route('POST /machines/pass-for', { machineId: uuid }) : route('GET /machines/peers'))(body),
     // only/until: one chat's history, or the chats still running at launch; the daemon checks them again.
     // tail (with only): the newest tail blocks of each of those chats. shots: images as places.
-    events: ({ after = 0, wait = 0, only, until, tail }) => count(after) && count(wait) && wait <= 8000 && maybe(listOf(uuid, 100))(only) && maybe(count)(until)
-      && (tail === undefined || only && count(tail) && tail >= 1 && tail <= TAIL_MAX)
-      && ['GET', `/chat/events?shots=1&after=${after}&wait=${wait}${only ? '&only=' + only.join(',') : ''}${until === undefined ? '' : '&until=' + until}${tail === undefined ? '' : '&tail=' + tail}`],
+    // github: sent while the page is on screen, the count of GitHub changes it last heard (-1: none yet).
+    events: ({ after = 0, wait = 0, only, until, tail, github }) => count(after) && count(wait) && wait <= 8000 && maybe(listOf(uuid, 100))(only) && maybe(count)(until)
+      && (tail === undefined || only && count(tail) && tail >= 1 && tail <= TAIL_MAX) && (github === -1 || maybe(count)(github))
+      && ['GET', `/chat/events?shots=1&after=${after}&wait=${wait}${only ? '&only=' + only.join(',') : ''}${until === undefined ? '' : '&until=' + until}${tail === undefined ? '' : '&tail=' + tail}${github === undefined ? '' : '&github=' + github}`],
     create: route('POST /chat', null),
     chatFolder: route('GET /chat/:id/folder'),
     linkPreview: route('POST ' + LINK_PREVIEW_ROUTE, { url: webLink }),

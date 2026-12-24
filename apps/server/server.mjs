@@ -34,7 +34,8 @@ import { createLifecycle } from './lifecycle.mjs';
 import { createTerminals } from './terminals.mjs';
 import { createMacros, attachLine } from './macros.mjs';
 import { createProcessRunner } from './macro-process.mjs';
-import { createGit, githubCheckout } from './git-actions.mjs';
+import { createGit, ghApi, ghWhy, githubCheckout } from './git-actions.mjs';
+import { createGithubCache } from './github-cache.mjs';
 import { createPrReview } from './pr-review.mjs';
 import { previewSock } from './preview-sock.mjs';
 import { createAuth, SESSION_MS } from './auth.mjs';
@@ -256,7 +257,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const macros = createMacros({ db: ledger.db, home: (ownership || state) && path.join(ownership || state, 'projects'), record: chat.projects.record,
     link: chat.macroLink, lifecycle, tmux: terminals.tmux, proc: process.platform !== 'linux' ? createProcessRunner() : null, ensureServer: terminals.ensureServer, serverState: terminals.serverState });
   chat.macroHooks(macros.hooks);
-  const git = createGit({ link: chat.macroLink, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // SECURITY.md § Git actions
+  // The one GitHub reader: a change in what it keeps wakes the live poll, and a changed link drops or reads a repository.
+  const github = createGithubCache({ db: ledger.db, gh: ghApi, why: ghWhy, changed: chat.wakeAll });
+  chat.projectsChanged(github.relinked);
+  const git = createGit({ link: chat.macroLink, cache: github, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // SECURITY.md § Git actions
   const prReview = createPrReview({ db: ledger.db, chat, link: chat.macroLink, linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request review
   const machine = createMachine({ db: ledger.db, version: VERSION });
   let links = null;
@@ -689,15 +693,19 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // may wake stopped chats ({ wake }).
   api.post('/front/setting', async (c) => { const b = await soft(c);
     return reply(c, { status: 200, ...(b && Object.hasOwn(b, 'prompt') ? chat.setPrompt(b.prompt, b.text) : b && Object.hasOwn(b, 'wake') ? chat.setFrontWakes(b.wake) : chat.setFrontOn(b?.on)) }); });
+  // Suggest my next message: { on }, or { codex } for Codex chats.
   api.get('/next-message', (c) => c.json(chat.nextMessage()));
-  api.post('/next-message', async (c) => reply(c, { status: 200, ...chat.setNextMessage((await soft(c))?.on) }));
+  api.post('/next-message', async (c) => { const b = await soft(c); return reply(c, { status: 200, ...(b?.codex !== undefined ? chat.setCodexGuess(b.codex) : chat.setNextMessage(b?.on)) }); });
   api.post('/chat', call(chat.create, json, (c) => c.req.header('x-p9-op')));
   api.get('/chat/events', async (c) => { const only = c.req.query('only'), until = c.req.query('until'), tail = c.req.query('tail');
-    const read = await chat.events(Number(c.req.query('after') ?? 0), Number(c.req.query('wait') ?? 0), only === undefined ? undefined : only.split(',').filter(Boolean), until === undefined ? undefined : Number(until), tail === undefined ? undefined : Number(tail), c.req.query('shots') === '1');
+    // github (sent only while the page is on screen): the count of GitHub changes it last heard. The reply carries the count
+    // now, at once when it is another; the page then reads again what it shows of them.
+    const heard = c.req.query('github'); if (heard !== undefined) github.seen();
+    const read = await chat.events(Number(c.req.query('after') ?? 0), heard !== undefined && Number(heard) !== github.changes() ? 0 : Number(c.req.query('wait') ?? 0), only === undefined ? undefined : only.split(',').filter(Boolean), until === undefined ? undefined : Number(until), tail === undefined ? undefined : Number(tail), c.req.query('shots') === '1');
     // memory: what P9 says near its cap. boot: a feed that names another tells the screen P9 restarted. health: each reading
     // that went wrong or came back.
     const health = memory.health();
-    return reply(c, read.status === 200 ? { ...read, boot: boot.started, ...(memory.state() && { memory: memory.state() }), ...(health && { health }) } : read); });
+    return reply(c, read.status === 200 ? { ...read, boot: boot.started, github: github.changes(), ...(memory.state() && { memory: memory.state() }), ...(health && { health }) } : read); });
   // The memory now and its last 24 h, for p9 doctor and a report.
   api.get('/memory', (c) => c.json({ state: memory.state(), history: memory.history() }));
   // The usage clock: the tests shift it, to hold the UTC day their stored readings are dated by.
@@ -873,8 +881,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Which chat pushed the PR, and the user's Approve, Request changes and Ask (SECURITY.md § Pull request review).
   api.get('/chat/:id/github/:number/review', call(prReview.read, id, number));
   api.post('/chat/:id/github/:number/review', call(prReview.act, id, number, soft));
-  api.get('/chat/:id/github', call(git.pulls, id, yesIn('wide')));
-  api.get('/chat/:id/github/:number', call(git.reference, id, number, yesIn('diff')));
+  api.get('/chat/:id/github', call(git.pulls, id, yesIn('wide'), yesIn('fresh')));
+  api.get('/chat/:id/github/:number', call(git.reference, id, number, yesIn('diff'), yesIn('kept')));
   api.get('/chat/:id/github/:number/artifacts', call(git.artifacts, id, number));
   api.get('/chat/:id/github/:number/artifacts/:artifact/:picture', call(git.artifactPicture, id, number, param('artifact'), param('picture')));
   api.get('/chat/:id/git/pr', askFor(git.pr));
@@ -1196,6 +1204,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   if (history) server.on('close', () => history.close());
   server.closeAccountUsage = () => accountUsage.close();
   server.on('close', () => { void accountUsage.close(); });
+  server.on('close', github.stop);
   // Saving one of these settings runs its check too. Unused chats: a minute after the start, then hourly. Archived chats past
   // their days: five minutes after the start, then daily. Idle chats: every 5 minutes. The keep-warm message to a
   // long chat waiting on an Ask: each minute. Deleted items: at the start, then every 15.

@@ -1,22 +1,23 @@
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { call, messages, type GithubAnswer } from "./github-reference-dialog"
+import { call, messages, onGithub, type GithubAnswer } from "./github-reference-dialog"
 
 type Ref = { number: number; title: string; kind: "PR" | "issue" }
 type Refs = { refs: Ref[] } | { error: string }
 
-// One read of the linked repo's open PRs and issues per chat, kept for the page's life (the list is a helper for
-// typing #N, not a live view; the PR list dialog reads its own).
-const read = new Map<string, Promise<Refs>>()
-const refsOf = (chat: string) => {
-  if (!read.has(chat)) read.set(chat, call("githubPulls", { id: chat }).then((r: GithubAnswer) => {
+// The linked repo's open PRs and issues as last read, per chat: drawn at once while P9 is asked again. A read that failed
+// keeps them; one that says the link is gone does not.
+const last = new Map<string, Refs>()
+const refsOf = (chat: string): Promise<Refs> =>
+  call("githubPulls", { id: chat }).then((r: GithubAnswer) => {
     const b = r.body as unknown as { pulls?: { number: number; title: string }[]; issues?: { number: number; title: string }[]; error?: string } | undefined
-    if (r.status !== 200 || !b?.pulls) { read.delete(chat); return { error: messages[b?.error ?? ""] ?? b?.error ?? "GitHub did not answer." } }
-    return { refs: [...b.pulls.map((p) => ({ number: p.number, title: p.title, kind: "PR" as const })), ...(b.issues ?? []).map((i) => ({ number: i.number, title: i.title, kind: "issue" as const }))] }
-  }))
-  return read.get(chat)!
-}
+    if (r.status === 409) last.delete(chat)
+    if (r.status !== 200 || !b?.pulls) return last.get(chat) ?? { error: messages[b?.error ?? ""] ?? b?.error ?? "GitHub did not answer." }
+    const refs: Refs = { refs: [...b.pulls.map((p) => ({ number: p.number, title: p.title, kind: "PR" as const })), ...(b.issues ?? []).map((i) => ({ number: i.number, title: i.title, kind: "issue" as const }))] }
+    last.set(chat, refs)
+    return refs
+  })
 
 // The # list above the message box (NextApp mounts it while the draft ends in #word and the chat's project is linked):
 // digits match a number's start (the exact number first), a word the title. A row, Tab or Enter replaces the #word with
@@ -28,9 +29,15 @@ export default function HashPicker({ chat, draft, word, setDraft, keys }: {
   setDraft: (text: string) => void
   keys: React.MutableRefObject<((e: React.KeyboardEvent) => void) | null>
 }) {
-  const [refs, setRefs] = React.useState<Refs | null>(null)
+  const [refs, setRefs] = React.useState<Refs | null>(() => last.get(chat) ?? null)
   const [hidden, setHidden] = React.useState<string | null>(null)
-  React.useEffect(() => { let on = true; refsOf(chat).then((r) => { if (on) setRefs(r) }); return () => { on = false } }, [chat])
+  React.useEffect(() => {
+    let on = true
+    const read = () => { void refsOf(chat).then((r) => { if (on) setRefs(r) }) }
+    read()
+    const off = onGithub(read)
+    return () => { on = false; off() }
+  }, [chat])
   const w = word.toLowerCase()
   const digits = /^\d+$/.test(w)
   const found = refs && "refs" in refs ? refs.refs.filter((r) => digits ? String(r.number).startsWith(w) : r.title.toLowerCase().includes(w)) : []
