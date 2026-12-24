@@ -121,6 +121,7 @@
   "launch-diag.test.mjs": 1,
   "launcher.test.mjs": 2,
   "licenses.test.mjs": 1,
+  "limit-resume.test.mjs": 3,
   "link-over-ssh.test.mjs": 45,
   "links.test.mjs": 40,
   "live-call.test.mjs": 3,
