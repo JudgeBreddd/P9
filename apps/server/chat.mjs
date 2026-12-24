@@ -1245,10 +1245,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Read on resume (lastOf, below) and by list_chats' model (gauge), so neither shows a helper's model.
   const gauge = (id) => {
     if (!gauges.has(id)) {
-      const newest = (type, has) => { try { return JSON.parse(db.prepare(`SELECT data FROM events WHERE conversation = ? AND type = ? AND instr(data, ?) > 0${type === 'config' ? helperConfig : ''} ORDER BY cursor DESC LIMIT 1`).get(id, type, has)?.data ?? 'null'); } catch { return null; } };
-      const config = newest('config', '"model"');
+      const newest = (type, has, after = 0) => { try { return JSON.parse(db.prepare(`SELECT data FROM events WHERE conversation = ? AND cursor > ? AND type = ? AND instr(data, ?) > 0${type === 'config' ? helperConfig : ''} ORDER BY cursor DESC LIMIT 1`).get(id, after, type, has)?.data ?? 'null'); } catch { return null; } };
+      // Of the agent it is on now: a switch starts the model, the effort and the context meter again.
+      const since = switchedAt(id), config = newest('config', '"model"', since);
       gauges.set(id, { model: config?.model?.current ?? null, effort: config?.pickers?.find?.((o) => o.category === 'thought_level')?.current ?? null,
-        context: contextOf(newest('update', '"usage_update"')), fold: undefined });
+        context: contextOf(newest('update', '"usage_update"', since)), fold: undefined });
     }
     // Row 716: spent is what the chat has used so far (its turns' tokens, its reported cost), topped up from the ledger on each read.
     const kept = gauges.get(id), { into, usage } = ledger.spent(id, kept.fold);

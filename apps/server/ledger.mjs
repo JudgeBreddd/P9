@@ -7,6 +7,7 @@ import { copyFileSync, existsSync, linkSync, readdirSync, readFileSync, renameSy
 import path from 'node:path';
 import { RAISE, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
 import { checkpoint } from './checkpoint.mjs';
+import { agentKey } from './handover.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const WEEK = 7 * 24 * 3600 * 1000;
@@ -247,6 +248,12 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       + " WHERE cursor > ? AND (type IN ('turn-end', 'usage', 'deleted') OR (type = 'update' AND (instr(data, 'usage_update') > 0 OR NOT json_valid(data)))) ORDER BY cursor"),
     usageProviders: db.prepare('SELECT id, provider FROM conversations'),
     usageProfiles: db.prepare("SELECT key, value FROM prefs WHERE key LIKE 'profile:%'"),
+    // A chat's switches to another agent, oldest first, read through their own index: who it left, who it went to, and
+    // whether that agent got its old session back. The handover text stays unread.
+    switches: db.prepare("SELECT cursor, conversation, d ->> '$.from' AS provider, d -> '$.fromProfile' AS profile, d ->> '$.to' AS next, d -> '$.profile' AS nextProfile, d ->> '$.resumes' AS resumes"
+      + " FROM (SELECT cursor, conversation, CASE WHEN json_valid(data) THEN data ELSE '{}' END AS d FROM events INDEXED BY events_switched"
+      + " WHERE type = 'switched' AND conversation IN (SELECT value FROM json_each(?))) ORDER BY cursor"),
+    switched: db.prepare("SELECT conversation FROM events INDEXED BY events_switched WHERE type = 'switched' AND cursor > ?"),
     spent: db.prepare("SELECT cursor, conversation, type, NULL AS provider, data, at FROM events WHERE conversation = ? AND cursor > ?"
       + " AND (type IN ('turn-end', 'usage') OR type = 'update' AND (instr(data, 'usage_update') > 0 OR NOT json_valid(data))) ORDER BY cursor"),
     // O35: the photo hashes a chat's messages name (sent, steered or held), and which of those any other event still names.
@@ -303,17 +310,47 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   // counted(). Not counted: a Codex turn P9 never prompted (no usage reaches P9), the adapter's own idle /compact (its reply
   // goes to the adapter), and an own run's result that lands during a prompted turn. The cost (usage_update) counts every run.
   const TOKENS = 'prompted turns and Claude Code\'s own runs';
-  const SPENT = ['inputTokens', 'outputTokens', 'cachedTokens', 'costUsd', 'samples', 'discarded', 'latest'];
+  const SPENT = ['inputTokens', 'outputTokens', 'cachedTokens', 'costUsd', 'samples', 'discarded', 'latest'], PART = SPENT.slice(0, 5);
   // What the adapters send (ACP, checked against claude-agent-acp 0.88.0 and 0.104.1): token counts per turn in the prompt
   // reply's usage (stored on turn-end), and usage_update {used, size, cost: {amount, currency}} where cost is the
   // session's running total, so each conversation counts its latest cost once. add folds one row into a fold.
   const count = (value) => value === undefined || value === null || (Number.isSafeInteger(value) && value >= 0);
+  // A chat that switched agents is a row of stretches, one per agent it was on. A usage row belongs to the agent of its
+  // stretch, not to the one the chat is on now, and each session's running cost is kept under a key of its own (the
+  // chat's id for its first stretch), so a new session's cost never replaces an earlier one's. An agent that got its
+  // old session back goes on under that session's key. placed gives a row its stretch: the switch that ended it (none
+  // for the stretch the chat is in) and its cost key.
+  const stretches = (ids) => {
+    const chats = new Map();
+    const agent = (provider, profile) => { try { return agentKey(provider, profile && JSON.parse(profile)); } catch { return provider; } };
+    for (const s of ids.length ? statements.switches.all(JSON.stringify(ids)) : []) {
+      let chat = chats.get(s.conversation);
+      if (!chat) chats.set(s.conversation, chat = { ends: [], keys: new Map(), key: s.conversation });
+      chat.ends.push({ cursor: s.cursor, provider: s.provider, profile: s.profile, key: chat.key });
+      chat.keys.set(agent(s.provider, s.profile), chat.key);
+      chat.key = (s.resumes && chat.keys.get(agent(s.next, s.nextProfile))) || s.conversation + '/' + s.cursor;
+    }
+    return chats;
+  };
+  const placed = (chats, row) => {
+    const chat = chats.get(row.conversation), end = chat?.ends.find((e) => e.cursor > row.cursor);
+    row.costKey = end ? end.key : chat?.key;
+    return end;
+  };
   const foldUsage = () => {
+    // A switch ends the old agent's context meter: the new agent fills it with its first turn.
+    for (const s of fold.contexts.size ? statements.switched.all(fold.cursor) : []) fold.contexts.delete(s.conversation);
     const rows = statements.usage.all(fold.cursor);
     if (!rows.length) return;
     const providers = new Map(statements.usageProviders.all().map((r) => [r.id, r.provider]));
     const profiles = new Map(statements.usageProfiles.all().map((r) => [r.key.slice('profile:'.length), r.value]));
-    for (const row of rows) { row.provider = providers.get(row.conversation); row.profile = profiles.get(row.conversation); add(fold, row); }
+    const chats = stretches([...new Set(rows.map((row) => row.conversation))]);
+    for (const row of rows) {
+      const end = placed(chats, row);
+      row.provider = end ? end.provider : providers.get(row.conversation); row.profile = end ? end.profile : profiles.get(row.conversation);
+      add(fold, row);
+      if (end) fold.contexts.delete(row.conversation);
+    }
   };
   const add = (into, row) => {
     into.cursor = row.cursor;
@@ -328,6 +365,14 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       to.samples += spent.samples; into.discarded += spent.discarded;
       if (spent.costUsd) to.costs.set(row.conversation, spent.costUsd);
       into.latest = Math.max(into.latest, spent.latest);
+      // A chat that switched agents spent in more than one place: the rest of it, each part where it was spent.
+      for (const part of Array.isArray(spent.parts) ? spent.parts : []) {
+        if (!PART.every((key) => Number.isFinite(part?.[key]) && part[key] >= 0)) continue;
+        const at = bucket(into, row, { usage: part });
+        at.totals.inputTokens += part.inputTokens; at.totals.outputTokens += part.outputTokens; at.totals.cachedTokens += part.cachedTokens;
+        at.samples += part.samples;
+        if (part.costUsd) at.costs.set(row.conversation, part.costUsd);
+      }
       return;
     }
     if (row.type === 'turn-end' || row.type === 'usage') {
@@ -346,7 +391,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
         || data.cost.currency === 'USD' && Number.isFinite(data.cost.amount) && data.cost.amount >= 0;
       if (!context || !cost) { into.discarded += 1; return; }
       into.contexts.set(row.conversation, { conversation: row.conversation, provider: row.provider ?? 'unknown', used: data.used, size: data.size });
-      if (data.cost) to.costs.set(row.conversation, data.cost.amount);
+      if (data.cost) to.costs.set(row.costKey ?? row.conversation, data.cost.amount);
     }
     into.latest = Math.max(into.latest, row.at);
   };
@@ -423,7 +468,8 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     // Row 716: one chat's own spend (list_chats, sprint_status). into is the fold the caller keeps (chat.mjs gauge), so each
     // call reads only that chat's usage rows after it. usage is null until the chat reports a turn's tokens or a cost.
     spent(id, into = fresh()) {
-      for (const row of statements.spent.all(id, into.cursor)) add(into, row);
+      const rows = statements.spent.all(id, into.cursor), chats = stretches(rows.length ? [id] : []);
+      for (const row of rows) { placed(chats, row); add(into, row); }
       let costUsd = 0;
       for (const amount of into.costs.values()) costUsd += amount;
       const { inputTokens, outputTokens, cachedTokens } = into.totals;
@@ -444,15 +490,20 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     // event the caller appends next) and the photo hashes it named that no other event names now. The running fold takes
     // the chat's own fold back out, and the 'deleted' event puts the same spend back in: the totals a restart reads.
     remove(id) {
-      const own = fresh();
-      for (const row of statements.spent.all(id, 0)) add(own, row);
-      const { totals, samples, discarded, latest } = own;
-      let costUsd = 0;
-      for (const amount of own.costs.values()) costUsd += amount;
-      const hashes = statements.photos.all(id).map((row) => row.hash).filter((hash) => typeof hash === 'string');
       // O191: the 'deleted' event carries the chat's profile, so its spend stays on the profile's row (chat.mjs drops its prefs next).
-      let profile = null;
-      try { const p = JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('profile:' + id)?.value ?? 'null'); if (typeof p?.id === 'string') profile = { id: p.id, name: String(p.name) }; } catch {}
+      let profile = null, now = null;
+      try { now = db.prepare('SELECT value FROM prefs WHERE key = ?').get('profile:' + id)?.value ?? null; const p = JSON.parse(now ?? 'null'); if (typeof p?.id === 'string') profile = { id: p.id, name: String(p.name) }; } catch {}
+      // Its own fold, each row with the agent that ran it: the plan's part in own, a profile's part in own.profiles.
+      const own = fresh(), chats = stretches([id]);
+      for (const row of statements.spent.all(id, 0)) { const end = placed(chats, row); row.profile = end ? end.profile : now; add(own, row); }
+      const sum = (map) => { let n = 0; for (const amount of map.values()) n += amount; return n; };
+      const part = (from) => ({ ...from.totals, costUsd: sum(from.costs), samples: from.samples });
+      // The event's own figures are those of the agent the chat is on; what it spent elsewhere goes in parts.
+      const mine = profile ? own.profiles.get(profile.id) ?? { totals: fresh().totals, costs: new Map(), samples: 0 } : own;
+      const parts = [...(profile ? [{ profile: null, ...part(own) }] : []), ...[...own.profiles.values()].filter((p) => p !== mine).map((p) => ({ profile: { id: p.id, name: p.name }, ...part(p) }))]
+        .filter((p) => p.samples || p.costUsd);
+      const { discarded, latest } = own;
+      const hashes = statements.photos.all(id).map((row) => row.hash).filter((hash) => typeof hash === 'string');
       // The running fold reads up to now first, so every row of this chat is in it when it gives them back below.
       foldUsage();
       let unused;
@@ -468,11 +519,15 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
         unused = hashes.filter((hash) => !still.has(hash));
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
-      const from = profile ? fold.profiles.get(profile.id) ?? fold : fold;
-      from.totals.inputTokens -= totals.inputTokens; from.totals.outputTokens -= totals.outputTokens; from.totals.cachedTokens -= totals.cachedTokens;
-      from.samples -= samples; fold.discarded -= discarded; from.costs.delete(id); fold.contexts.delete(id);
+      for (const [had, from] of [[own, fold], ...[...own.profiles.values()].map((p) => [p, fold.profiles.get(p.id)])]) {
+        if (!from) continue;
+        from.totals.inputTokens -= had.totals.inputTokens; from.totals.outputTokens -= had.totals.outputTokens; from.totals.cachedTokens -= had.totals.cachedTokens;
+        from.samples -= had.samples;
+        for (const key of had.costs.keys()) from.costs.delete(key);
+      }
+      fold.discarded -= discarded; fold.contexts.delete(id);
       savedAt = 0; keep();
-      return { usage: { ...totals, costUsd, samples, discarded, latest, ...(profile && { profile }) }, unused };
+      return { usage: { ...part(mine), discarded, latest, ...(profile && { profile }), ...(parts.length && { parts }) }, unused };
     },
     // The old-chat cleanup (retention.mjs): up to limit of a chat's events blanked as remove() blanks them, in one short
     // write, so a chat of a million events goes in steps that never hold the daemon. Left for remove(): the rows its
@@ -480,7 +535,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     blank(id, limit) {
       forgetSearch(id);
       return Number(db.prepare("UPDATE events SET conversation = '', type = 'deleted-cursor', data = '{}', at = 0 WHERE cursor IN (SELECT cursor FROM events"
-        + " WHERE conversation = ? AND type NOT IN ('turn-end', 'usage', 'user', 'held', 'archived')"
+        + " WHERE conversation = ? AND type NOT IN ('turn-end', 'usage', 'user', 'held', 'archived', 'switched')"
         + " AND NOT (type = 'update' AND (instr(data, 'usage_update') > 0 OR NOT json_valid(data))) LIMIT ?)").run(id, limit).changes);
     },
     operation: (id) => statements.operation.get(id),
