@@ -94,14 +94,11 @@ const fullUntil = (reading, now, since) => {
 // gate(id): why P9 may not start a turn there now ({ hold }), or ever ({ drop }), else null or the place it takes
 // ({ release }). usage(): the plan readings, as GET /usage has them.
 export function createLimitResume({ chat, now = Date.now, gate, usage }) {
-  const { db } = chat, sending = new Set(), told = new Map();
-  // A 'limit-wait' event tells every open window what the chat's row shows now, once per change.
-  const tell = (id) => {
-    const limit = viewOf(db, id), text = JSON.stringify(limit);
-    if (told.get(id) === text) return;
-    if (limit) told.set(id, text); else told.delete(id);
-    chat.tellLimit(id);
-  };
+  const { db } = chat, sending = new Set();
+  // A 'limit-wait' event (tellLimit) tells every open window what the chat's row shows now. A press always sends one; a
+  // check sends one only when the row changed, or when a stored message took the row away and the wait still stands.
+  const shown = (id) => JSON.stringify([kept(db, id)?.after, viewOf(db, id)]);
+  const tellNew = (id, was) => { if (shown(id) !== was) chat.tellLimit(id); };
   const asking = db.prepare(`SELECT 1 FROM events a WHERE ${openAsk('?1')} LIMIT 1`);
   // ponytail: an agent whose models have separate limits (its reading has a group) is not read: which group the chat's
   // model counts in is not known, and its messages name the time.
@@ -198,13 +195,13 @@ export function createLimitResume({ chat, now = Date.now, gate, usage }) {
         const wait = waitOf(db, id);
         if (!wait || wait.off) continue;
         if (value && !was && late(wait)) write(db, id, { ...wait, armed: null, off: 'overdue' });
-        tell(id);
+        chat.tellLimit(id);
       }
       return resumeOn(db);
     },
     view: (id) => viewOf(db, id),
     // The row's buttons.
-    async act(id, action) { try { return await press(id, action); } finally { tell(id); } },
+    async act(id, action) { try { return await press(id, action); } finally { chat.tellLimit(id); } },
     // server.mjs, every 30 seconds: one chat per plan each time, oldest first, so chats on one plan do not start at once.
     async tick() {
       if (ticking) return;
@@ -214,14 +211,14 @@ export function createLimitResume({ chat, now = Date.now, gate, usage }) {
         for (const id of ids()) {
           const wait = waitOf(db, id), old = kept(db, id);
           // An ended wait is kept only while a limit that comes back would count for its resume.
-          if (!wait) { if (!(now() - old?.sentAt < AGAIN) && !sending.has(id)) { db.prepare('DELETE FROM prefs WHERE key = ?').run(KEY + id); told.delete(id); chat.tellLimit(id); } continue; }
+          if (!wait) { if (!(now() - old?.sentAt < AGAIN) && !sending.has(id)) { db.prepare('DELETE FROM prefs WHERE key = ?').run(KEY + id); chat.tellLimit(id); } continue; }
           const on = armed(db, wait);
           if (wait.off || wait.due > now() || sending.has(id) || !(on || (wait.resetsAt === null && wait.tries === 0 && !wait.looked))) continue;
-          if (late(wait)) { write(db, id, { ...wait, armed: null, off: 'overdue' }); tell(id); continue; }
+          if (late(wait)) { write(db, id, { ...wait, armed: null, off: 'overdue' }); chat.tellLimit(id); continue; }
           // Asked before the plans are read: a read keeps their polls going, and a chat may be held for days.
           const place = on ? placeOf(id, wait) : {};
           place.release?.();
-          if (place.drop) tell(id);
+          if (place.drop) chat.tellLimit(id);
           else if (!place.hold) due.push(id);
         }
         if (!due.length) return;
@@ -230,10 +227,11 @@ export function createLimitResume({ chat, now = Date.now, gate, usage }) {
         for (const [id] of oldest) {
           const wait = waitOf(db, id); // read again: a send before this one took time
           if (!wait || wait.off || wait.due > now()) continue;
-          if (!ready(id, wait, limits)) { tell(id); continue; }
+          const was = shown(id);
+          if (!ready(id, wait, limits)) { tellNew(id, was); continue; }
           const plan = wait.account ?? id;
           if (!armed(db, wait) || gone.has(plan)) continue;
-          if ((await send(id, wait)).error) tell(id); else gone.add(plan);
+          if ((await send(id, wait)).error) tellNew(id, was); else gone.add(plan);
         }
       } finally { ticking = false; }
     },

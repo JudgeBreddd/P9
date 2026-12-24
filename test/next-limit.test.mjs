@@ -22,7 +22,7 @@ test('what the row says and offers', () => {
   assert.deepEqual(say({ resetsAt: at }), [resets, ['at-reset', 'now']]);
   assert.deepEqual(say({ resetsAt: at, off: 'cancelled' }), [resets, ['at-reset', 'now']]);
   assert.deepEqual(say({ resetsAt: at, off: 'too-far' }), [resets, ['now']], 'the daemon refuses at-reset there');
-  assert.deepEqual(say({ resetsAt: at, off: 'closed' })[1], ['now']);
+  assert.deepEqual(say({ resetsAt: at, off: 'closed' }), ["Its sprint is closed, so this chat won't resume by itself.", []], 'nothing starts it');
   assert.match(say({ resetsAt: at, off: 'limits' })[0], /^The limit came back each time.*resets at/);
   assert.deepEqual(say({ resetsAt: now - HOUR }), [`Your Claude 5-hour limit was due to reset at ${clock(now - HOUR, now)}`, ['now']]);
   const cannot = ["P9 can't tell when your Claude limit resets, so this chat won't resume by itself.", ['now']];
@@ -40,7 +40,7 @@ test('the row goes at once with what ends the wait, and stays through what does 
 
 test('/next: a stopped chat says when it resumes, its buttons ask P9, the sidebar has a clock, and Settings has the switch', { timeout: 90000 }, async (t) => {
   const { server, browser } = await openDist(t);
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 420 } }); // short, so the chat scrolls
   const errors = []; page.on('pageerror', (e) => errors.push(e.message));
   const at = Date.now() + 2 * HOUR + 31 * MIN, waits = view({ waiting: true, resetsAt: at - 2 * MIN, at });
   const hit = { cursor: 7.5, conversation: LIST[0].id, type: 'error', at: Date.now(), data: { message: "You've hit your session limit", ends: true } };
@@ -62,9 +62,17 @@ test('/next: a stopped chat says when it resumes, its buttons ask P9, the sideba
     } };
   }, { LIST: LIST.map((c, i) => (i ? c : { ...c, state: 'idle', limit: waits })), HISTORY: [...HISTORY, hit], waits });
   const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); } };
+  let late = 0;
+  await page.route(/\/limit-line[^/]*\.js/, async (route) => { late += 1; await new Promise((r) => setTimeout(r, 1500)); await route.continue(); }); // the row comes after the messages
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const line = page.locator('[data-slot="limit-line"]'), buttons = () => line.getByRole('button').allInnerTexts();
   await line.waitFor({ timeout: 15000 });
+  await page.waitForTimeout(300);
+  const [over, below] = await page.locator('[data-slot="thread-scroll"]').evaluate((el) => [el.scrollHeight - el.clientHeight, el.scrollHeight - el.clientHeight - el.scrollTop]);
+  assert.equal(late, 1, 'the row is its own file');
+  assert.ok(over > 40, `the chat scrolls (${over})`);
+  assert.ok(below <= 2, `a chat read at its end shows the row's buttons (${below} px below)`);
+  await page.setViewportSize({ width: 1440, height: 900 });
   assert.match(await line.locator('p').innerText(), /^Resumes (at )?.+, when your Claude 5-hour limit resets \(in 2 h 3[01] m\)$/);
   assert.deepEqual(await buttons(), ['Resume now', "Don't resume"]);
   const mark = page.locator('[data-slot="thread-limit"]');

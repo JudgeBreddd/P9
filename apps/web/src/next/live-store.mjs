@@ -222,7 +222,8 @@ const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, quiet: c.sent
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
 const PAGE = 500;
 const NOT_RESUMED = 'Not changed', LIMIT_WHY = { 'waiting-for-user': 'this chat waits for your answer first', 'turn-running': 'this chat is working already', 'sprint-paused': 'its sprint is paused', 'agent-lock-on': 'the agent lock is on',
-  'no-limit': 'this chat no longer waits on a limit', 'not-waiting': 'this chat no longer waits on a limit', 'no-reset-time': 'P9 does not know when the limit resets', closed: 'its sprint is closed' };
+  'no-limit': 'this chat no longer waits on a limit', 'not-waiting': 'this chat no longer waits on a limit', 'no-reset-time': 'P9 does not know when the limit resets', closed: 'its sprint is closed', 'sprint-closed': 'its sprint is closed',
+  'too-many-chats': 'too many workers run at once now', cancelled: 'the resume was stopped' };
 // The old screen's words for a read P9 refused or never answered.
 const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Update or restart it. Retrying…'
   : r?.status === 401 || r?.status === 403 ? `P9 refused this window (${r.body?.error || 'HTTP ' + r.status}). Retrying…`
@@ -1554,7 +1555,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     async limitAct(id, action) {
       const r = await call('limitAct', { id, action }), s = chats.get(id);
       if (r?.status === 200) { if (s) s.limit = r.body.limit; if (refused.get(id)?.startsWith(NOT_RESUMED)) refused.delete(id); }
-      else refused.set(id, `${NOT_RESUMED}: ${LIMIT_WHY[r?.body?.error] ?? (r?.body?.error || r?.status || 'no answer from P9')}.`);
+      else refused.set(id, `${NOT_RESUMED}: ${LIMIT_WHY[r?.body?.error] ?? (r?.status ? 'P9 could not do that now. Try again in a moment' : 'no answer from P9')}.`);
       emit();
     },
     // trigger: 'key' when the macro's own key ran it (the daemon records how a run started), else 'click'.

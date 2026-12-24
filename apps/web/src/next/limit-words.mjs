@@ -27,7 +27,9 @@ export function limitWords(limit, name, now) {
     return { before: 'Resumes' + on(at), time: clock(at, now), after: `${resetsAt > now ? `, when ${whose} resets` : ''} (in ${left(at - now)})`, acts };
   }
   const why = WHY[off ?? (limit.busy && resetsAt === null ? 'busy' : '')]?.(name) ?? '', Whose = 'Y' + whose.slice(1);
+  // Nothing starts a chat in a closed sprint, so its row has no button.
+  if (off === 'closed') return { before: why.trim(), acts: [] };
   if (resetsAt === null) return { before: why.trim() || `P9 can't tell when your ${name} limit resets, so this chat won't resume by itself.`, acts: ['now'] };
   if (resetsAt <= now) return { before: `${why}${Whose} was due to reset${on(resetsAt)}`, time: clock(resetsAt, now), after: '', acts: ['now'] };
-  return { before: `${why}${Whose} resets${on(resetsAt)}`, time: clock(resetsAt, now), after: ` (in ${left(resetsAt - now)})`, acts: ['too-far', 'closed'].includes(off) ? ['now'] : ['at-reset', 'now'] };
+  return { before: `${why}${Whose} resets${on(resetsAt)}`, time: clock(resetsAt, now), after: ` (in ${left(resetsAt - now)})`, acts: off === 'too-far' ? ['now'] : ['at-reset', 'now'] };
 }

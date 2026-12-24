@@ -3760,7 +3760,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               }))}
               {activeChat?.limit && activeChat.state !== "running" && !activeChat.loading && (
                 <React.Suspense fallback={null}>
-                  <LimitLine limit={activeChat.limit} name={nameOf(activeChat.limit.provider)} phone={isPhone} act={(a) => (store as unknown as { limitAct: (id: string, a: string) => Promise<unknown> }).limitAct(activeChat.id, a)} />
+                  <LimitLine key={activeChat.id} drawn={() => { const el = threadScrollRef.current; if (el && followRef.current && !movedUp(el)) readTopRef.current = follow(el) }} limit={activeChat.limit} name={nameOf(activeChat.limit.provider)} phone={isPhone} act={(a) => (store as unknown as { limitAct: (id: string, a: string) => Promise<unknown> }).limitAct(activeChat.id, a)} />
                 </React.Suspense>
               )}
               {(() => {

@@ -47,22 +47,42 @@ test('a chat goes on once, two minutes after its usage resets', async (t) => {
   assert.equal(s.db.prepare("SELECT count(*) AS n FROM prefs WHERE key LIKE 'limit-wait:%'").get().n, 0, 'an ended wait is not kept');
 });
 
-test('every open window is told each change of what a waiting chat shows, once', async (t) => {
+test('every open window is told what a waiting chat shows, by a check only when it changed', async (t) => {
   const s = fake(t, false);
   s.limit('a');
   s.resume.setOn(true);
   assert.deepEqual(s.told.map(([id, view]) => [id, view.waiting]), [['a', true]]);
   await s.resume.act('a', 'cancel');
   assert.deepEqual(s.told.slice(1).map(([, view]) => [view.waiting, view.off]), [[false, 'cancelled']]);
-  await s.resume.act('a', 'cancel');
-  assert.equal(s.told.length, 2, 'nothing changed');
   await s.resume.act('a', 'at-reset');
-  s.limits = { claude: { fiveHour: { usedPercent: 100, resetsAt: s.now + 3 * HOUR }, asOf: s.now + HOUR } };
+  const told = s.told.length;
+  await s.resume.act('a', 'at-reset');
+  assert.equal(s.told.length, told + 1, 'a press is always told: a limit or a Stop since may have shown something else');
+  s.place = { hold: 'sprint-paused' };
   await s.after(HOUR + MARGIN);
-  assert.equal(s.told.at(-1)[1].resetsAt, s.now + 2 * HOUR - MARGIN, 'a later reset the plan names');
+  s.place = null; s.answer = { status: 409, error: 'turn-running' };
+  await s.after(MIN);
+  assert.equal(s.told.length, told + 1, 'a check that changes nothing says nothing');
+  s.answer = { status: 202 };
+  s.limits = { claude: { fiveHour: { usedPercent: 100, resetsAt: s.now + 3 * HOUR }, asOf: s.now + HOUR } };
+  const later = s.limits.claude.fiveHour.resetsAt;
+  await s.after(MIN);
+  assert.equal(s.told.at(-1)[1].resetsAt, later, 'a later reset the plan names');
   s.event('a', 'user', { text: 'wait' });
   await s.after(HOUR);
   assert.deepEqual(s.told.at(-1), ['a', null], 'its row goes');
+});
+
+test('a resume that was stored and then refused shows its row again', async (t) => {
+  const s = fake(t);
+  s.limit('a', { resetsAt: null });
+  await s.after(3 * MIN);
+  s.limits = { claude: { fiveHour: { usedPercent: 10, resetsAt: null }, asOf: s.now } };
+  s.answer = { status: 500, error: 'failed', saved: true };
+  const before = s.resume.view('a'), told = s.told.length;
+  await s.after(0);
+  assert.equal(s.sent.length, 1);
+  assert.deepEqual([s.told.length, s.told.at(-1)], [told + 1, ['a', before]], 'the message took the row away in the windows');
 });
 
 test('anything the user or a parent does first ends the wait', async (t) => {
