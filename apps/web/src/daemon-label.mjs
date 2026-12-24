@@ -20,6 +20,14 @@ export const REMOTE_WHY = {
   'ssh-missing': 'This computer has no ssh program, which P9 needs to reach a remote. Install the OpenSSH client (Windows: Settings > System > Optional features; Linux: the openssh-client package; macOS has it), then press Try again.',
 };
 
+// A Mac's background service that did not start (launchd.mjs setUpMac).
+/** @type {Record<string, [string, string]>} */
+const MAC_WHY = {
+  'service-refused': ['macOS did not start P9\'s background service', 'Open System Settings > General > Login Items & Extensions, allow P9 in the background, then open P9 again. Log: ~/.local/share/p9/service-install.log'],
+  'service-failed': ['P9\'s background service could not be set up', 'Settings > Maintenance > Repair daemon service tries again. Log: ~/.local/share/p9/service-install.log'],
+  'service-missing': ['P9\'s background service is not set up', 'Move P9 to Applications and open it from there.'],
+};
+
 /** @returns {[string, string]} the line and its hover text */
 export function daemonLabel(r) {
   if (r.mode === 'server') return [r.status === 'ok' ? 'Connected to ' + r.host : (REMOTE_WHY[r.error ?? ''] ?? 'Remote unavailable (' + r.error + ')'),
@@ -28,6 +36,7 @@ export function daemonLabel(r) {
   if (r.status === 'ok' && r.savedWorkspace) return ['Workspace folder not found: ' + r.savedWorkspace + '. Using ' + r.workspace + ' for now',
     'P9 goes back to ' + r.savedWorkspace + ' the next time its background service starts with that folder there (plug the drive in, then restart P9 or sign in again).'];
   if (r.note) return r.note; // main.mjs says the daemon is another version
+  if (Object.hasOwn(MAC_WHY, r.reason ?? '')) return MAC_WHY[r.reason];
   return [r.status === 'ok' ? 'Daemon connected' : r.reason === 'missing-library' ? 'Daemon cannot start: install ' + r.library
     : r.reason === 'task-missing' || r.reason === 'task-stale'
     ? 'Daemon not installed: reinstall P9' : r.reason ? 'Daemon not answering: starting it again' : 'Daemon unavailable',

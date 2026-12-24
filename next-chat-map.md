@@ -13,7 +13,7 @@ None. `scripts/check-next-drift.mjs` runs with zero allow-list exceptions.
 | Element | Source (`index.astro` / `shell.html` / `chat-view.mjs`) | Library part | Location / Status |
 |---|---|---|---|
 | Brand mark + `Event Horizon` | `#brandBtn` (`shell.html`) | Brand mark + title | `next/NextApp.tsx` |
-| Segmented `Chat \| Dev \| Mission` switcher | `#rChat`, `#rDev`, `#rMission` (`shell.html`) | `FocusSwitcher` (composed from `Button`) | `components/ui/focus-switcher.tsx` (P9 composed, pinned) |
+| Segmented `Chat \| Dev \| Mission` switcher | `#rChat`, `#rDev`, `#rMission` (`shell.html`) | `FocusSwitcher` (composed from `ToggleGroup`) | `components/ui/focus-switcher.tsx` (P9 composed, pinned) |
 | Chat search input (filters chats and projects from 64rem; keyboard search deferred to Part 2) | `#rCmd`, `#stripSearch`, `#navQ` (`shell.html`) | `Input` (replaces redundant sidebar filter input) | `components/ui/input.tsx` |
 | Compact server / machine picker (`home-server` / `Local`) | `#serverBadge`, `#serverPop` (`shell.html`) | **Removed** from the top bar (round 6). The Workspace card shows the machine as a label with its status; the `ServerPicker` dropdown (composed from `DropdownMenu`, `Button`) is kept unused until machine switching wires in Part 2 | `components/ui/server-picker.tsx` (P9 composed, pinned) |
 | Quiet right-panel toggle icon group (Files, Artifacts, Tasks, Workspace, Macros) | `#files`, `openChatFiles`, `openArtifact` (`chat-view.mjs`) | Grouped `Button` (`ghost`/`secondary`, `icon-xs`) | `components/ui/button.tsx` |

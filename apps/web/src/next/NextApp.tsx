@@ -58,7 +58,7 @@ import {
 import { FocusSwitcher, type FocusItem, type FocusMode } from "@/components/ui/focus-switcher"
 import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
-import { MacroCard } from "@/components/ui/macro-card"
+import { MacroCard, type MacroItem } from "@/components/ui/macro-card"
 import {
   ModelMenu,
   type ModelAgent,
@@ -123,7 +123,7 @@ import { DEV_WHY } from "../dev-why.mjs"
 import { artSig, changeDiff, turnEnded } from "./live-card.mjs"
 import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
-import { readDrafts, draftsMenu } from "../drafts.mjs"
+import { readDrafts } from "../draft-list.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 const CodeView = lazy(() => import("@/components/ui/code-view"), "CodeView")
 import { KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
@@ -203,6 +203,7 @@ const Anymouse = lazy(() => import("./anymouse"))
 const CommandListDialog = lazy(() => import("./command-list"))
 const GithubPage = lazy(() => import("./github-page"))
 const UsagePage = lazy(() => import("./usage-page"), "UsagePage")
+const ChatDialogs = lazy(() => import("./chat-dialogs"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
 const moveBus: MoveBus = { q: [], take: null }
@@ -774,6 +775,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [isPhone] = React.useState(onPhone)
   // The window's first draw is on screen and its buttons answer: test/next-bundle.test.mjs counts the JS parsed before it.
   React.useEffect(() => { if (!pane) performance.mark("p9-next-usable") }, [])
+  // The dialogs a click opens (chat-dialogs.tsx) load after that mark and stay drawn, so they open and close as before.
+  const [late, setLate] = React.useState(false)
+  React.useEffect(() => setLate(true), [])
   // Load multi-machine client support after first paint so startup JS stays unchanged.
   React.useEffect(() => {
     if (pane) return
@@ -1087,6 +1091,19 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const devOn = !!(window as { p9?: { openInDev?: unknown } }).p9?.openInDev && focusOn(savedSettings, "dev")
   const inWs = (p: string) => !!ws && /^(\/|[A-Za-z]:[\\/])/.test(p) && wsPath({ ws }, p, "") !== null
   const [showAsks, setShowAsks] = React.useState(false)
+  // The Asks list opens under the card, which many workers make taller than the window: once its first Ask is drawn
+  // (AskBlock may still be loading), or its empty line, the list scrolls into view, once for each time it is opened.
+  const asksDue = React.useRef(false)
+  const asksIn = React.useCallback((el: HTMLElement | null) => {
+    if (!el || !asksDue.current) return
+    asksDue.current = false
+    el.closest('[data-slot="asks-panel"]')?.scrollIntoView({ block: "nearest" })
+  }, [])
+  const openAsksList = () => {
+    asksDue.current = true
+    setShowAsks(true)
+    asksIn(document.querySelector<HTMLElement>("[data-asks-first]"))
+  }
   // This chat's open Asks, oldest first (a live store only), and an answer to one: from its block ('chat') or the list ('list').
   const openAsks = ((snap as { openAsks?: UserAsk[] }).openAsks ?? [])
   const answerAsk = (id: string, text: string, via: "chat" | "list") => (store as { answerAsk?: (id: string, text: string, via: string) => boolean }).answerAsk?.(id, text, via)
@@ -1391,7 +1408,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // A sidebar row's PR number or Ask jump: its chat opens, then the PR view (GithubReferences takes it on mount, as that
   // chat's repository reads it) or the chat scrolls to its oldest open Ask, else its newest open approval or question.
   // A target not on screen within 5 s is dropped, checked first, so a chat left before then and opened again later does
-  // not jump. A front chat's open Asks list its workers' first: the target is one of its own.
+  // not jump. A front chat's open Asks list its workers' first: the target is one of its own, or, with only workers' open,
+  // the Asks list itself.
   const [rowGo, setRowGo] = React.useState<{ id: string; pr?: number; at: number } | null>(null)
   const githubOf = (t: ChatThread) => (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === t.projectId)?.github
   const goRow = (t: ChatThread, pr?: number) => {
@@ -1402,10 +1420,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (!rowGo) return
     if (Date.now() - rowGo.at > 5000) return void setRowGo(null)
     if (rowGo.pr || rowGo.id !== activeId) return
-    const ask = openAsks.find((a) => !a.from)?.id, m = activeChat?.messages.findLast((x: ChatMessage) => x.ask && !x.ask.chosen && !x.ask.sending)
+    const ask = openAsks.find((a) => !a.from)?.id
+    const m = activeChat?.messages.findLast((x: ChatMessage) => x.ask && !x.ask.chosen && !x.ask.sending)
     const el = ask ? document.querySelector(`[data-ask-block="${CSS.escape(ask)}"]`) : m && document.querySelector(`[data-msg="${CSS.escape(m.id)}"]`)
     if (el) requestAnimationFrame(() => el.scrollIntoView({ block: "center" }))
-    if (el) setRowGo(null)
+    else if (!ask && !m && activeChat?.front && activeChat.asks && !activeChat.loading) { openCards(); openAsksList() }
+    else return
+    setRowGo(null)
   })
   const rowPr = rowGo?.id === activeId && Date.now() - rowGo.at <= 5000 ? rowGo.pr : undefined
   // An Ask's #N is the PR of the asking chat's repository. The open chat's view reads that same repository: it opens here.
@@ -1693,10 +1714,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     setAttachSay(filesStay(d))
   }
   // Bound to the chat it was opened from: nothing is taken once another chat shows.
-  const openDrafts = () => {
-    const root = chatMainRef.current ?? document, id = activeId, at = root.querySelector('[data-slot="drafts-button"]') ?? root.querySelector('[data-slot="chat-dock"] [aria-label="Attach file"]')
+  const openDrafts = async () => {
+    const id = activeId, menu = await import("../drafts.mjs").catch(() => null)
+    if (activeIdRef.current !== id) return // they went to another chat while the menu's code loaded
+    if (!menu) return setAttachSay("Could not load the saved drafts. Try again.")
+    const root = chatMainRef.current ?? document, at = root.querySelector('[data-slot="drafts-button"]') ?? root.querySelector('[data-slot="chat-dock"] [aria-label="Attach file"]')
     if (!at || !activeChat || activeChat.loading) return // as the button: nothing is taken into a chat still loading
-    draftsMenu({
+    menu.draftsMenu({
       // drafts.mjs lines the menu's right edge up with rect.right (the old button sat by Send); here the button is at the
       // left, so the menu starts at it: its width past the button's left edge.
       rect: (({ top, left }) => ({ top, right: left + Math.min(360, innerWidth - 16) }))(at.getBoundingClientRect()), key: DRAFTS, alive: () => activeIdRef.current === id && !!composerBox(),
@@ -2873,14 +2897,17 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       : "rounded-[20px] border border-glass-rim bg-panel shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     const live = "live" in snap
     const on = (id: CardSection) => cardHidden.includes(id) === offAtFirst(id) && !(isPhone && PHONE_OFF.includes(id))
-    // A part switched off still shows while it is in use (a running macro, an unanswered Ask), until that ends.
+    // A part switched off still shows while it is in use (a running macro, an unanswered Ask), until that ends. A list
+    // switched off keeps only its rows in use (rowsOf): one busy worker of thirty does not bring the other 29 back.
     const shows = (id: CardSection, inUse: boolean) => on(id) || (inUse && !(isPhone && PHONE_OFF.includes(id)))
+    const rowsOf = <T,>(id: CardSection, all: T[], inUse: (row: T) => boolean) => all.filter((r) => shows(id, inUse(r)))
     // The chats this one started, under it in the list: the card's Workers.
     const allWorkers = snap.chats.filter((c: ChatThread) => c.parentId && c.parentId === snap.activeChatId && !c.archived)
-    const workers = shows("workers", allWorkers.some((c: ChatThread) => c.state === "running" || c.state === "needs-review")) ? allWorkers : []
+    const workers = rowsOf("workers", allWorkers, (c: ChatThread) => c.state === "running" || c.state === "needs-review" || !!c.asks)
     const askOpen = openAsks.filter((a) => a.state === "open").length
     const asksShown = shows("asks", askOpen > 0)
-    const macrosShown = shows("macros", snap.macros.some((m: { running?: boolean }) => m.running))
+    const macroRows = rowsOf("macros", snap.macros as MacroItem[], (m) => !!m.running)
+    const macrosShown = on("macros") || macroRows.length > 0
     const showUsage = on("usage") || on("context")
     const noteStamp = (snap as { noteStamp?: number }).noteStamp ?? 0
     const noteCall = (chatId: string) => (args: { text?: string; rev?: number }) => (store as unknown as { quickNote: (id: string, a: typeof args) => Promise<unknown> }).quickNote(chatId, args)
@@ -3034,7 +3061,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 {(macrosShown || on("artifacts") || asksShown) && (
                   <MacroCard
                     className="border-t border-border pt-3 pointer-coarse:[&_[data-slot=macro-edit]]:opacity-100"
-                    macros={macrosShown ? snap.macros : undefined}
+                    macros={macrosShown ? macroRows : undefined}
                     onRun={(id) => store.toggleMacro(id, "run")}
                     onStop={(id) => store.toggleMacro(id, "stop")}
                     onEdit={live ? (id) => openMacro(id) : undefined}
@@ -3050,7 +3077,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     artifactCount={on("artifacts") ? snap.artifacts.length : undefined}
                     onOpenArtifacts={() => setShowArtifacts((v) => !v)}
                     askCount={asksShown ? askOpen : undefined}
-                    onOpenAsks={() => setShowAsks((v) => !v)}
+                    onOpenAsks={() => showAsks ? setShowAsks(false) : openAsksList()}
                   />
                 )}
                 {live && on("macros") && activeChat && (((snap as { macroNotes?: string[] }).macroNotes ?? []).length > 0 || !activeChat.archived) && (
@@ -3127,7 +3154,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           <div className={wrapClass}>
             <Panel data-slot="asks-panel" title="Asks" onClose={() => setShowAsks(false)} className={panelClass}>
               <div className="flex flex-col gap-2 px-3 pt-1 pb-3">
-                {openAsks.length ? openAsks.map((ask) => {
+                {openAsks.length ? openAsks.map((ask, i) => {
                   // Its block in the chat, when the chat's loaded page holds it (Show earlier may not have reached it).
                   const inChat = activeChat?.messages.some((m) => m.userAsk?.id === ask.id)
                   const otherChat = !inChat && ask.chat && ask.chat !== activeChat?.id ? ask.chat : null
@@ -3135,6 +3162,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     <div key={ask.id} className="flex flex-col gap-1">
                     {ask.from && <p data-slot="ask-from" className="truncate text-xs text-muted-foreground">From {ask.from}</p>}
                     <React.Suspense fallback={null}>
+                    <div ref={i ? undefined : asksIn} data-asks-first={i ? undefined : ""}>
                     <AskBlock ask={ask} prose={askProse(ask)} onAnswer={(text) => answerAsk(ask.id, text, "list")}
                       onJump={inChat ? () => {
                         if (!floatStack) closeCards()
@@ -3143,10 +3171,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         if (!floatStack) closeCards()
                         store.selectChat(otherChat)
                       } : undefined} />
+                    </div>
                     </React.Suspense>
                     </div>
                   )
-                }) : <p className="text-xs text-muted-foreground">No open Asks in this chat.</p>}
+                }) : <p ref={asksIn} data-asks-first="" className="text-xs text-muted-foreground">No open Asks in this chat.</p>}
               </div>
             </Panel>
           </div>
@@ -4340,12 +4369,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </DialogFooter>
           </DialogContent>
         </Dialog>
-        <Dialog open={!!workerNotes} onOpenChange={(open) => { if (!open) setWorkerNotes(null) }}>
-          <DialogContent data-slot="worker-notes" aria-describedby={undefined} className="sm:max-w-2xl">
-            <DialogTitle className="truncate pr-6">Notes · {workerNotes?.title}</DialogTitle>
-            <pre data-notes-text className="max-h-[70vh] overflow-auto font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">{workerNotes?.text}</pre>
-          </DialogContent>
-        </Dialog>
         <Dialog open={!!phone} onOpenChange={(open) => { if (!open) setPhone(null) }}>
           <DialogContent data-slot="phone-link" showCloseButton={false} aria-describedby={undefined} className="sm:max-w-md">
             <DialogTitle>Continue on phone</DialogTitle>
@@ -4362,6 +4385,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </DialogFooter>
           </DialogContent>
         </Dialog>
+        {/* The wrapper shows only with a dialog asked for: a failed load's "did not load" line then floats there, never unasked. The loaded dialogs are drawn outside it. */}
+        {late && <div className={workerNotes || renaming || deleting ? "fixed right-4 bottom-4 z-50" : "hidden"}><React.Suspense fallback={null}><ChatDialogs workerNotes={workerNotes} setWorkerNotes={setWorkerNotes} renaming={renaming} setRenaming={setRenaming} deleting={deleting} setDeleting={setDeleting} chatAct={chatAct} /></React.Suspense></div>}
         {/* A picture full size, centred: a click anywhere or Esc closes it; arrows and swipes step through the chat's. */}
         {picture && <React.Suspense fallback={null}><PictureView at={picture} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} /></React.Suspense>}
         {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}
@@ -4380,41 +4405,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             {artifact && notes && <ArtifactNotes notes={notes} set={setNote} onSend={sendNotes} />}
           </DialogContent>
         </Dialog>
-        {/* The row menu's Rename and Delete, in the old screen's words. */}
-        <Dialog open={!!renaming} onOpenChange={(open) => { if (!open) setRenaming(null) }}>
-          <DialogContent data-slot="rename-chat" className="sm:max-w-md">
-            <DialogTitle>Rename chat</DialogTitle>
-            <form
-              className="flex flex-col gap-3"
-              onSubmit={(e) => {
-                e.preventDefault()
-                const r = renaming, t = String(new FormData(e.currentTarget).get("title") ?? "").trim()
-                setRenaming(null)
-                if (r && t && t !== r.title) chatAct(r, "rename", t)
-              }}
-            >
-              <Input name="title" aria-label="Chat name" defaultValue={renaming?.title} autoFocus onFocus={(e) => e.currentTarget.select()} />
-              <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => setRenaming(null)}>Cancel</Button>
-                <Button type="submit">Rename</Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
         {carried && <React.Suspense fallback={null}><CarryDialog store={store as never} chat={carried} onClose={(sent) => { setCarried(null); if (sent) handleSelectThread(carried.id) }} /></React.Suspense>}
-        <Dialog open={!!deleting} onOpenChange={(open) => { if (!open) setDeleting(null) }}>
-          <DialogContent data-slot="delete-chat" showCloseButton={false} className="sm:max-w-md">
-            <DialogTitle>Delete “{deleting?.title}”?</DialogTitle>
-            <DialogDescription>
-              Deletes the chat, what P9 remembered from it and its photos no other chat uses; its files and what it spent stay.
-              {deleting && (deleting.state === "running" || deleting.state === "needs-review") ? " It stops first." : ""} This can't be undone.
-            </DialogDescription>
-            <DialogFooter>
-              <Button variant="outline" autoFocus onClick={() => setDeleting(null)}>Cancel</Button>
-              <Button variant="destructive" onClick={() => { const t = deleting; setDeleting(null); if (t) chatAct(t, "delete", undefined, { text: `Deleted ${t.title}.` }) }}>Delete chat</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
         {rowNote && (
           <div data-slot="row-note" role="status" className="fixed right-4 bottom-4 z-50 flex max-w-sm items-center gap-3 rounded-lg border border-border bg-popover px-3 py-2 text-[12.5px] text-popover-foreground shadow-md">
             <span className="min-w-0 flex-1">{rowNote.text}</span>

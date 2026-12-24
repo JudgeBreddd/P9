@@ -116,7 +116,7 @@ test('canonical workspace has one live daemon across state directories; SIGKILL 
 // with the folder back, uses the saved folder again.
 test('a saved workspace that is not there at start: this run uses the default folder, the next start the saved one', async (t) => {
   const first = await daemon(t, undefined, false, async (paths) => { paths.workspace = path.join(paths.directory, 'drive', 'work'); return {}; });
-  const fallback = await realpath(path.join(first.directory, process.platform === 'win32' ? 'P9' : 'work'));
+  const fallback = await realpath(path.join(first.directory, process.platform === 'linux' ? 'work' : 'P9'));
   const health = async (instance) => JSON.parse((await http({ socketPath: instance.credentials.socketPath, headers: authenticated(instance.credentials) })).text);
   assert.deepEqual(await health(first).then(({ workspace, savedWorkspace }) => ({ workspace, savedWorkspace })), { workspace: fallback, savedWorkspace: first.workspace });
   first.child.kill('SIGTERM');
