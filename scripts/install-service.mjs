@@ -5,7 +5,8 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { daemonRequest, followDropins, sliceLimits, unitMain } from './teh.mjs';
+import { daemonRequest, followDropins, unitMain } from './teh.mjs';
+import { AUTOMATIC, ENV_MARK, limitText, readLimit, writeLimit } from '../apps/server/memory-limit.mjs';
 import { childEnv } from '../apps/server/child-env.mjs';
 
 // O6: --unit p9-dev installs a dev daemon beside the daily p9-foundation, with its own state, ledger and tmux socket
@@ -38,20 +39,18 @@ const extra = (unit === 'p9-foundation' ? '' : ' --ownership ' + quote(owned))
   + (options['remote-port'] === undefined ? '' : ' --remote-port ' + quote(options['remote-port']) + ' --remote-origin ' + quote(options['remote-origin']));
 await mkdir(directory, { recursive: true });
 // p9.slice holds the daemon, its tmux server, every chat and the editor host, so P9 running out of memory kills only
-// P9, never the rest of the machine. P9_MEMORY_MAX sets it (systemd sizes: 8G, 33%), else sliceLimits (a share of RAM
-// with a floor for small machines); P9_MEMORY_HIGH adds a slice-wide throttle, none by default (sliceLimits says why);
-// rewritten each install.
-const caps = sliceLimits(), limit = (name, fallback) => {
+// P9, never the rest of the machine. P9_MEMORY_MAX sets it (systemd sizes: 8G, 33%), else P9's automatic share of RAM;
+// P9_MEMORY_HIGH adds a slice-wide throttle, none by default: it slows the daemon whenever any chat fills the slice. With
+// neither, a percentage picked in Settings and a value a person wrote themselves both stay.
+const given = (name, fallback) => {
   const value = process.env[name] || fallback;
   if (!/^(\d+(\.\d+)?[KMGT%]?|infinity)$/.test(value)) throw new Error('invalid-' + name);
   return value;
 };
-await writeFile(path.join(directory, 'p9.slice'), `[Unit]
-Description=P9: daemon, chats, terminals and editor host
-[Slice]
-MemoryHigh=${limit('P9_MEMORY_HIGH', 'infinity')}
-MemoryMax=${limit('P9_MEMORY_MAX', caps.max)}
-`, { mode: 0o600 });
+const slice = path.join(directory, 'p9.slice'), limit = await readLimit({ file: slice });
+if (process.env.P9_MEMORY_MAX || process.env.P9_MEMORY_HIGH)
+  await writeLimit(slice, limitText(limit.text, { high: given('P9_MEMORY_HIGH', 'infinity'), max: given('P9_MEMORY_MAX', AUTOMATIC + '%'), mark: ENV_MARK }));
+else if (limit.kind !== 'other') await writeLimit(slice, limitText(limit.text, { percent: limit.percent }));
 // The main.mjs the old unit ran: a drop-in naming it follows this install (followDropins below).
 const before = unitMain(await readFile(path.join(directory, unit + '.service'), 'utf8').catch(() => ''));
 // Rewritten each install too: a reinstall over a machine whose old unit is still there (a moved-aside ~/p9) used to stop on

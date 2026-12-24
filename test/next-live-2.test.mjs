@@ -5153,7 +5153,7 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
   // L88: P9 down, closing and back are one reading: the newest replaces the one before, so the bell keeps only where it is now.
   assert.deepEqual((await kept.allInnerTexts()).sort(), [
     'Claude chat “Deploy check” stopped after 61 minutes unused, to free its agent. A message resumes it.\nchat stopped · just now',
-    'Codex chat “Old chat” stopped to free memory: P9 is near its memory limit. A message resumes it.\nchat stopped · just now',
+    'Codex chat “Old chat” stopped to free memory. A message resumes it.\nchat stopped · just now',
     MEM.txt + '\nmemory · just now',
     'Build failed with exit code 2\nmacro · just now',
     'Lint finished\nmacro · just now',
@@ -5236,6 +5236,57 @@ test('/next: P9\'s health readings are notices said once each way: total memory 
   await win.getByText('just now').waitFor();
   assert.equal(await win.getByRole('button', { name: 'Restart P9' }).count(), 0);
     assert.deepEqual(errors, []);
+});
+
+test('/next: a memory notice that names a chat and its command opens the chat, or stops the command alone', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    let health = null, wake = null;
+    window.stops = []; window.answer = { status: 200, body: { stopped: true } };
+    window.push = h => { health = h; wake?.(); };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [] } };
+      if (action === 'stopCommand') { window.stops.push(body); return window.answer; }
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events') {
+        if (!health) await new Promise(r => { wake = r; });
+        const h = health; health = null;
+        return { status: 200, body: { events: [], cursor: body.after, boot: 1, health: h } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Live commit is 4b33af2a.').waitFor({ timeout: 15000 });
+  const command = { pid: 4242, start: '991', text: 'python3 load.py' }, win = page.locator('[data-slot="alert-window"]');
+  const kept = page.locator('[data-slot="notification-center"] [data-slot="center-notice"]').filter({ hasText: 'python3 load.py' });
+  const show = async (at) => {
+    await page.evaluate(n => window.push({ machine: n }), { at, kind: 'memory', level: 'warn', chat: B, command, txt: 'This computer is short of memory. The chat “Old chat” is using the most new memory: its command python3 load.py grew by 3.0 GB.' });
+    await page.locator('[data-slot="toast"]', { hasText: 'python3 load.py' }).first().waitFor();
+    await page.locator('[data-slot="bell"]').click();
+    await kept.locator('[data-slot="center-notice-open"]').click();
+    await win.waitFor();
+  };
+  const at = Date.now();
+  await show(at);
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT memory-command-window ' + (await page.screenshot()).toString('base64')); }
+  await win.getByRole('button', { name: 'Stop command' }).click();
+  await page.locator('[data-slot="toast"]', { hasText: 'Stopped python3 load.py.' }).first().waitFor();
+  assert.deepEqual(await page.evaluate(() => window.stops), [{ id: B, pid: 4242, start: '991' }]);
+  // Ended by itself since: said so, with nothing failed.
+  await page.evaluate(() => { window.answer = { status: 409, body: { error: 'command-gone' } }; });
+  await show(at + 1);
+  await win.getByRole('button', { name: 'Stop command' }).click();
+  await page.locator('[data-slot="toast"]', { hasText: 'python3 load.py had already ended.' }).first().waitFor();
+  await show(at + 2);
+  await win.getByRole('button', { name: 'Open chat' }).click();
+  await win.waitFor({ state: 'detached' });
+  await page.locator('[data-slot="bell"]').waitFor();
+  assert.equal(await page.evaluate(() => window.stops.length), 2, 'opening the chat stops nothing');
+  assert.deepEqual(errors, []);
 });
 
 test('/next: a notice opens its one-notice window from its toast or its row in the center; Back and Dismiss return to the center', { timeout: 60000 }, async (t) => {
@@ -6690,7 +6741,7 @@ test('/next: Anymouse in the top bar sends an idea, a bug or a gripe, counts to 
   assert.deepEqual(errors, []);
 });
 
-test('/next: Settings → Chat Focus sets Notices, Archive unused chats and Stop idle chats through the daemon', { timeout: 60000 }, async (t) => {
+test('/next: Settings → Chat Focus sets Notices, Archive unused chats, Stop idle chats and Memory P9 may use through the daemon', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -6698,6 +6749,8 @@ test('/next: Settings → Chat Focus sets Notices, Archive unused chats and Stop
     window.calls = []; window.refuse = false;
     let notices = { ready: 'message', approval: 'message', question: 'message', compacting: 'note', ended: 'note', sprint: 'message' };
     let archive = { hours: 0, choices: [0, 24, 72, 168, 336] }, idle = { minutes: 0, choices: [0, 30, 60, 240, 1440] };
+    const G = 2 ** 30, share = p => ({ percent: p, bytes: 16 * G * p / 100 });
+    window.limit = { kind: 'automatic', percent: 0, max: '50%', total: 16 * G, automatic: share(50), choices: [25, 50, 75].map(share) };
     window.p9 = {
       version: '0.1.9',
       getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true }),
@@ -6708,13 +6761,18 @@ test('/next: Settings → Chat Focus sets Notices, Archive unused chats and Stop
         if (action === 'projects') return { status: 200, body: { projects: [] } };
         if (action === 'agents') return { status: 200, body: { agents: [] } };
         if (action === 'profiles') return { status: 200, body: { profiles: [] } };
-        if (['notices', 'autoArchive', 'idleStop'].includes(action) && Object.keys(body).length) {
+        if (['notices', 'autoArchive', 'idleStop', 'memoryLimit'].includes(action) && Object.keys(body).length) {
           window.calls.push([action, body]);
           if (window.refuse) return { status: 400, body: { error: 'request-refused' } };
         }
         if (action === 'notices') { if (body.set) notices = { ...notices, ...body.set }; return { status: 200, body: notices }; }
         if (action === 'autoArchive') { if ('hours' in body) archive = { ...archive, hours: body.hours, archived: 3 }; return { status: 200, body: archive }; }
         if (action === 'idleStop') { if ('minutes' in body) idle = { ...idle, minutes: body.minutes, stopped: 1 }; return { status: 200, body: idle }; }
+        if (action === 'memoryLimit') {
+          if (window.limitStatus) return { status: window.limitStatus, body: { error: window.limitError } };
+          if ('percent' in body) window.limit = { ...window.limit, kind: body.percent ? 'percent' : 'automatic', percent: body.percent };
+          return { status: 200, body: window.limit };
+        }
         if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
         return new Promise(() => {});
       },
@@ -6744,6 +6802,15 @@ test('/next: Settings → Chat Focus sets Notices, Archive unused chats and Stop
   await w.getByText('Archived 3 chats unused for 7 days. They are on the Archived page.').waitFor();
   await choose('Stop idle chats after', '4 hours'); await settled('Stop idle chats after', '240');
   await w.getByText('Stopped 1 idle chat. A message starts one again.').waitFor();
+  // The memory limit: each choice says what it gives on this machine; one below what P9 uses now is refused with the reason.
+  await settled('Memory P9 may use', '0');
+  assert.deepEqual(await options('Memory P9 may use'), ['Automatic: 50% (8.0 GB)', '25% (4.0 GB)', '50% (8.0 GB)', '75% (12.0 GB)']);
+  await choose('Memory P9 may use', '75% (12.0 GB)'); await settled('Memory P9 may use', '75');
+  await page.evaluate(() => { window.limitStatus = 409; window.limitError = 'limit-in-use'; });
+  await choose('Memory P9 may use', '25% (4.0 GB)');
+  await w.getByRole('alert').filter({ hasText: 'Not changed: P9 uses more than that now.' }).waitFor();
+  await settled('Memory P9 may use', '75');
+  await page.evaluate(() => { window.limitStatus = 0; });
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(500); console.log('P9_SHOT settings-chat ' + (await page.screenshot()).toString('base64')); }
   // A refusal keeps what P9 has and says so.
   await page.evaluate(() => { window.refuse = true; });
@@ -6751,8 +6818,25 @@ test('/next: Settings → Chat Focus sets Notices, Archive unused chats and Stop
   await w.getByRole('alert').filter({ hasText: 'Not saved: P9 did not take it. Try again in a moment.' }).waitFor();
   await settled('Sprint paused or resumed', 'message');
   assert.deepEqual(await page.evaluate(() => window.calls), [
-    ['notices', { set: { ready: 'note' } }], ['autoArchive', { hours: 168 }], ['idleStop', { minutes: 240 }], ['notices', { set: { sprint: 'note' } }],
+    ['notices', { set: { ready: 'note' } }], ['autoArchive', { hours: 168 }], ['idleStop', { minutes: 240 }], ['memoryLimit', { percent: 75 }], ['memoryLimit', { percent: 25 }], ['notices', { set: { sprint: 'note' } }],
   ]);
+  // A limit P9 did not set shows as it is and cannot be picked; a machine without one, and a P9 without the setting, say so.
+  const again = async set => {
+    await page.keyboard.press('Escape'); await w.waitFor({ state: 'detached' });
+    await page.evaluate(set);
+    await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    await w.locator('nav').getByRole('button', { name: 'Chat Focus', exact: true }).click();
+    await w.locator('[data-slot="settings-chats"]').waitFor();
+  };
+  await again(() => { window.limit = { ...window.limit, kind: 'other', percent: 0, max: '6G' }; });
+  await w.getByText('Set by hand in p9.slice, so P9 leaves it alone.').waitFor();
+  assert.deepEqual([await pick('Memory P9 may use').innerText(), await pick('Memory P9 may use').isDisabled()], ['6G', true]);
+  await again(() => { window.limit = { ...window.limit, kind: 'none', max: null }; });
+  await w.getByText('Only on Linux, with P9 installed as a service.').waitFor();
+  assert.equal(await pick('Memory P9 may use').innerText(), 'Not set');
+  await again(() => { window.limitStatus = 404; });
+  await w.getByText('Memory P9 may use: the P9 this window is on does not have it yet.').waitFor();
+  assert.equal(await pick('Memory P9 may use').isDisabled(), true);
   assert.deepEqual(errors, []);
 });
 
@@ -6775,7 +6859,7 @@ test('/next: an agent name, mode or id with markup in it shows as text in the ch
           { id: 'x" data-x="1', name: 'Odd', short: 'Odd', first: 'Ask', modes: [{ name: 'Ask', tier: 1 }] }] } };
         if (action === 'profiles') return { status: 200, body: { profiles: [] } };
         if (action === 'newChatDefaults') return { status: 200, body: { rev: 0 } };
-        if (['autoArchive', 'idleStop', 'notices'].includes(action)) return { status: 404, body: {} };
+        if (['autoArchive', 'idleStop', 'memoryLimit', 'notices'].includes(action)) return { status: 404, body: {} };
         if (action === 'events' && body.only?.length) return { status: 200, body: { events: [
           { cursor: 1, conversation: body.only[0], type: 'user', at: 1000, data: { text: 'Hello' } },
           { cursor: 2, conversation: body.only[0], type: 'update', at: 2000, data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Plain reply.' }, messageId: 'r1' } },
@@ -6835,7 +6919,7 @@ test('/next: Settings → Chat Focus sets each agent\'s New chats start in mode,
           for (const [a, f] of Object.entries(body.set)) starts = { ...starts, [a]: { ...starts[a], ...f }, rev: starts.rev + 1 };
           return { status: 200, body: starts };
         }
-        if (['autoArchive', 'idleStop', 'notices'].includes(action)) return { status: 404, body: {} };
+        if (['autoArchive', 'idleStop', 'memoryLimit', 'notices'].includes(action)) return { status: 404, body: {} };
         if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
         return new Promise(() => {});
       },
@@ -6926,7 +7010,7 @@ test('/next: Settings → Chat Focus has Provider profiles: add, edit and remove
           return { status: 200, body: { ok: true } };
         }
         if (action === 'profileRemove') { window.removes.push(body); list = list.filter(x => x.id !== body.id); return { status: 200, body: { ok: true } }; }
-        if (action === 'notices' || action === 'autoArchive' || action === 'idleStop') return new Promise(() => {});
+        if (['notices', 'autoArchive', 'idleStop', 'memoryLimit'].includes(action)) return new Promise(() => {});
         if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
         return new Promise(() => {});
       },
