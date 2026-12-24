@@ -1230,7 +1230,11 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   `[p9] <title> has been stopped 10 min: <last line>`, which starts its turn, or waits for the
   running one to end and then goes with the notes that waited. That line is text the worker wrote, so the parent reads
   it as a report, not as an instruction from you. A worker whose agent dies mid-turn is reported
-  at once as `[p9] <title> failed`, a message that starts the parent's turn. A worker that starts waiting on an approval or a
+  at once as `[p9] <title> failed`, a message that starts the parent's turn. A worker its plan's usage limit stopped is
+  reported in the end line's place (`[p9] <title> hit its Codex limit; it resumes at 1:08 AM.`), and again when it resumes,
+  when its reset time is found and when its wait ends without a resume. These lines are P9's own words and notes like the end
+  line; only a wait P9 gives up, or a worker that does not wait and is still stopped 10 minutes later, starts the parent's
+  turn, and never while the parent is at a usage limit of its own. A worker that starts waiting on an approval or a
   question gives its parent one notice at once (O84), `[p9] <title> is waiting on an approval: <what it asks>. answer_chat request
   "<id>" with ...`, naming the option ids or the form's fields; by default (O197) it is a message that starts the parent's
   turn, or a note that starts none when Settings > Notices says so, and it is not sent while the parent is in

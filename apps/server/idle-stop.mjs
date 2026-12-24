@@ -7,7 +7,7 @@
 // working, waiting on an answer, compacting, in an unprompted run, with a background task open, or a Claude one with a
 // subagent mid-work: subagentAtWork), was not used within the minutes, is not a running sprint worker (Sprint View's
 // buttons need its place), in a paused sprint or a scheduled prompt (not paused), has no unsettled delegation, and no
-// worker under it is still at work (mid-turn, or running and not quiet by these same rules: its end note and wake
+// worker under it is still at work (mid-turn, or running and not quiet by these same rules, or waiting for its usage limit to reset: its end note and wake
 // must find it running), and has no job its agent left running in its scope (scopeJob: a `nohup` or `setsid` command whose
 // shell exited; stopping the scope would end it). ponytail: only a chat with its own scope is checked; with no user
 // manager (a pool's shared scope, Windows, macOS) such a job is not seen. The rest as before (its end note and wake
@@ -97,7 +97,8 @@ export function idleStop({ chat, db, now = Date.now(), only, oldest, list, job =
   // A worker still at work holds every lead above it (archived or not): mid-turn, or running and not quiet (a background
   // task, an unprompted run, a subagent, used within the minutes). Every note and wake it sends skips a stopped lead.
   const held = new Set();
-  for (const c of all) if (['turn', 'stopping', 'moving'].includes(c.state) || (c.parent && chat.isLive(c.id) && !quiet(c))) for (let p = byId.get(c.parent), n = 0; p && n < 8; p = byId.get(p.parent), n += 1) held.add(p.id);
+  // One whose usage limit's reset P9 waits for counts too, stopped or not: it goes on by itself, and its lead is told.
+  for (const c of all) if (['turn', 'stopping', 'moving'].includes(c.state) || c.limit?.waiting || (c.parent && chat.isLive(c.id) && !quiet(c))) for (let p = byId.get(c.parent), n = 0; p && n < 8; p = byId.get(p.parent), n += 1) held.add(p.id);
   const picked = only == null ? null : new Set([only].flat().filter((id) => byId.has(id)).map((id) => root(byId.get(id))));
   const done = [];
   let left = oldest ?? Infinity;

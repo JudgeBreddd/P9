@@ -399,6 +399,7 @@ test("a parent is told in words when its worker's limit resets and whether it go
   assert.equal(says({ off: 'limits' }), 'hit its Codex limit again after each resume, so P9 stopped trying; it resets Fri 1:08 AM.');
   assert.equal(says({ resetsAt: null, busy: true, off: 'busy' }), "stopped because Codex was too busy to answer; it won't resume by itself.");
   assert.equal(says({ off: 'overdue' }), "hit its Codex limit and P9 could not resume it; it won't resume by itself.");
+  assert.equal(says({ resetsAt: new Date(2027, 0, 24, 1, 8).getTime() }), 'hit its Codex limit; it resets Sun, Jan 24 1:08 AM. Auto resume is off.', 'a weekday alone would be read as this week');
 });
 
 test('a parent hears once of a resume, a time found, a wait given up and what the user changes', async (t) => {
@@ -449,6 +450,37 @@ test('a parent hears once of a resume, a time found, a wait given up and what th
   late.limit('a');
   await late.after(2 * DAY);
   assert.deepEqual(late.news.map(([, words, gone]) => [words, gone]), [['hit its Claude limit and P9 could not resume it; it won\'t resume by itself.', true]]);
+});
+
+test("a parent hears once that a stop, an archive or a move ended its worker's wait, and nothing of its own", async (t) => {
+  const line = ["hit its Claude limit; it resets TIME. It won't resume by itself."];
+  const told = async (end, on = true) => { const s = fake(t, on); s.limit('a'); await s.after(MIN); await end(s); await s.after(MIN); await s.after(MIN); return s.news.map(([, words]) => words); };
+  assert.deepEqual(await told((s) => dropWait(s.db, 'a', { stopped: true, tell: true })), line, 'the user\'s Stop');
+  for (const type of ['stopped', 'archived', 'handed-off']) assert.deepEqual(await told((s) => s.event('a', type)), line, type);
+  assert.deepEqual(await told((s) => { dropWait(s.db, 'a', { stopped: true }); s.event('a', 'stopped'); }), [], "the parent's own stop_chat");
+  assert.deepEqual(await told((s) => { s.resume.drop('a'); s.event('a', 'archived'); }), [], "the parent's own archive");
+  assert.deepEqual(await told((s) => { dropWait(s.db, 'a', { stopped: true, tell: true }); s.event('a', 'user', { text: 'go' }); }), [], 'a message after the Stop');
+  assert.deepEqual(await told((s) => dropWait(s.db, 'a', { stopped: true, tell: true }), false), [], 'the setting off: nothing was waiting');
+  assert.deepEqual(await told(async (s) => { dropWait(s.db, 'a', { stopped: true, tell: true }); await s.resume.act('a', 'at-reset'); }), ['hit its Claude limit; it resumes TIME.'], 'Resume at reset after the Stop');
+});
+
+test('the goal a worker is owed stays through a limit that comes back, and ends with a stop, an archive or its being dropped', async (t) => {
+  const owed = { goal: 'Build it', caller: 'p' };
+  const held = (s = fake(t)) => { s.limit('a'); s.resume.holdGoal('a', owed); return s; };
+  const s = held();
+  await s.after(HOUR + MARGIN);
+  assert.equal(s.sent.length, 1);
+  s.hitAgain('a');
+  assert.deepEqual(s.resume.goal('a'), owed, 'lost at the second limit');
+  await s.after(3 * HOUR);
+  await s.after(HOUR);
+  assert.deepEqual(s.resume.goal('a'), owed, 'lost while its turn had not ended');
+  s.resume.dropGoal('a');
+  assert.equal(s.resume.goal('a'), null);
+  const none = held();
+  await none.resume.act('a', 'cancel');
+  assert.deepEqual(none.resume.goal('a'), owed, "Don't resume only leaves the worker for the user to start");
+  for (const end of [(s) => s.resume.drop('a'), (s) => s.event('a', 'stopped'), (s) => s.event('a', 'archived')]) { const s = held(); end(s); assert.equal(s.resume.goal('a'), null, String(end)); }
 });
 
 test('a daemon keeps the wait over a restart, sends it once when due, and Stop ends one', { timeout: 180000 }, async (t) => {

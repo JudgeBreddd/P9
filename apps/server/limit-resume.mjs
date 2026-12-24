@@ -55,10 +55,10 @@ export function viewOf(db, id) {
   return wait && { provider: wait.provider, window: wait.window, resetsAt: wait.resetsAt, busy: Boolean(wait.busy), waiting: on, at: on && wait.resetsAt !== null ? wait.due : null, off: wait.off ?? null };
 }
 
-// "at 1:08 AM", or "Thu 1:08 AM" on another day.
+// "at 1:08 AM", "Thu 1:08 AM" on another day, or "Thu, Jan 7 1:08 AM" when that weekday could be read as this week's.
 const clock = (at, now) => {
-  const day = (ms) => new Date(ms).toDateString(), time = new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, ' ');
-  return day(at) === day(now) ? 'at ' + time : new Date(at).toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + time;
+  const day = (ms) => new Date(ms).toDateString(), far = at - now > 6 * DAY && { month: 'short', day: 'numeric' }, time = new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, ' ');
+  return day(at) === day(now) ? 'at ' + time : new Date(at).toLocaleDateString('en-US', { weekday: 'short', ...far }) + ' ' + time;
 };
 // What a parent is told of its worker's limit, after the worker's title.
 export function limitNews(view, now = Date.now()) {
@@ -71,6 +71,10 @@ export function limitNews(view, now = Date.now()) {
   return `${hit}${resets}. ${view.off ? "It won't resume by itself." : 'Auto resume is off.'}`;
 }
 
+// The /goal a front chat's worker is still owed after its brief ({ goal, caller }), kept on the row so a restart keeps it.
+// None once the chat was stopped or archived; a row that holds one stays until the turn after the resume takes it.
+const goalOf = (db, id) => { const wait = kept(db, id); return wait?.goal && db.prepare('SELECT 1 FROM conversations WHERE id = ?').get(id) && !closed(db, id, wait.after) ? wait.goal : null; };
+
 // Written with the 'limited' event. account: the key its plan's usage is read under, null when there is none.
 export function recordWait(db, id, limit, account, now = Date.now()) {
   const before = kept(db, id), last = db.prepare(`SELECT cursor FROM events WHERE conversation = ? AND ${WORD} ORDER BY cursor DESC LIMIT 1`).get(id)?.cursor;
@@ -79,7 +83,7 @@ export function recordWait(db, id, limit, account, now = Date.now()) {
   const tries = again ? before.tries + (before.asked ? 0 : 1) : 0;
   // A limit that names no time leaves the one P9 knew, when that is still ahead.
   const { window, resetsAt, busy } = again && limit.resetsAt === null && before.resetsAt > now ? before : limit, timed = resetsAt !== null;
-  const wait = { after: newest(db), at: now, provider: limit.provider, profile: profileOf(db, id), account, window, resetsAt, busy, tries,
+  const wait = { after: newest(db), at: now, goal: goalOf(db, id) ?? undefined, provider: limit.provider, profile: profileOf(db, id), account, window, resetsAt, busy, tries,
     armed: again && before.armed === 'user' ? 'user' : null,
     // With no time, the plan's reading is what tells (tick): the first look gives it time to be newer than the limit.
     // A reset that is only just past may be the one the resume before this waited for, so a repeat waits longer each time.
@@ -93,9 +97,10 @@ export function recordWait(db, id, limit, account, now = Date.now()) {
 }
 // The user's Stop or Don't resume, or a parent's stop_chat. Written on any wait, so the setting cannot start the chat
 // later, and on one whose resume is on its way, so a refused one is not tried again. False when nothing was waiting.
-export function dropWait(db, id) {
+// stopped: a stop, which ends the goal the chat was owed too. tell: it was not the parent's, so the next check tells it.
+export function dropWait(db, id, { stopped = false, tell = false } = {}) {
   const wait = kept(db, id), standing = waitOf(db, id), was = armed(db, standing) || Boolean(standing?.sentAt);
-  if (wait && !wait.off) write(db, id, { ...wait, armed: null, off: 'cancelled' });
+  if (wait && (stopped || !wait.off)) write(db, id, { ...wait, armed: null, off: wait.off ?? 'cancelled', ...(stopped && { goal: undefined, tell: wait.tell || (tell && armed(db, standing)) }) });
   return was;
 }
 
@@ -210,7 +215,7 @@ export function createLimitResume({ chat, now = Date.now, gate, usage, news = ()
       return done;
     }
     if (wait.resetsAt === null || wait.off === 'too-far') return { error: 'no-reset-time' };
-    const { off, ...rest } = wait;
+    const { off, tell, ...rest } = wait;
     write(db, id, { ...rest, armed: 'user', due: Math.max(wait.due, now()), ...(off && { tries: 0 }) });
     return {};
   }
@@ -235,6 +240,12 @@ export function createLimitResume({ chat, now = Date.now, gate, usage, news = ()
     view: (id) => viewOf(db, id),
     // When the limit the chat stands at came, or null: its last turn ended on it.
     since: (id) => waitOf(db, id)?.at ?? null,
+    // The goal a worker is owed (goalOf): put on its row at the limit, taken off when it goes or is no longer wanted.
+    goal: (id) => goalOf(db, id),
+    holdGoal: (id, goal) => write(db, id, { ...kept(db, id), goal }),
+    dropGoal: (id) => { const wait = kept(db, id); if (wait?.goal) write(db, id, { ...wait, goal: undefined }); },
+    // A parent's own close or archive of the chat, which it needs no line about.
+    drop: (id) => dropWait(db, id, { stopped: true }),
     // The row's buttons.
     async act(id, action) {
       const was = viewOf(db, id);
@@ -252,8 +263,13 @@ export function createLimitResume({ chat, now = Date.now, gate, usage, news = ()
         const due = [];
         for (const id of ids()) {
           const wait = waitOf(db, id), old = kept(db, id);
-          // An ended wait is kept only while a limit that comes back would count for its resume.
-          if (!wait) { if (!(now() - old?.sentAt < AGAIN) && !sending.has(id)) { db.prepare('DELETE FROM prefs WHERE key = ?').run(KEY + id); chat.tellLimit(id); } continue; }
+          // A Stop, or a stop, archive or move read from the chat's events, ended a wait the parent still counts on.
+          if (old && (old.tell || (!wait && armed(db, old))) && !words(db, id, old.after)) {
+            write(db, id, { ...old, armed: null, off: 'cancelled', tell: undefined });
+            news(id, limitNews({ ...old, off: 'cancelled' }, now()));
+          }
+          // An ended wait is kept only while a limit that comes back would count for its resume, or a goal is owed.
+          if (!wait) { if (!(now() - old?.sentAt < AGAIN) && !sending.has(id) && !goalOf(db, id)) { db.prepare('DELETE FROM prefs WHERE key = ?').run(KEY + id); chat.tellLimit(id); } continue; }
           const on = armed(db, wait), showed = viewOf(db, id);
           if (wait.off || wait.due > now() || sending.has(id) || !(on || (wait.resetsAt === null && wait.tries === 0 && !wait.looked))) continue;
           if (late(wait)) { write(db, id, { ...wait, armed: null, off: 'overdue' }); chat.tellLimit(id); changed(id, showed, true); continue; }

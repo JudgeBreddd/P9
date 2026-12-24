@@ -3990,7 +3990,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     async cancel(id, by, now, reason) {
       const session = ID.test(id) && live.get(id);
       // A Stop also ends the chat's wait for its usage to reset, the only thing to stop when nothing runs.
-      const dropped = !now && ID.test(id) && dropWait(db, id);
+      const dropped = !now && ID.test(id) && dropWait(db, id, { stopped: true, tell: reason !== 'stop-chat' });
       if (dropped || (!now && limitView(db, id))) tellLimit(id); // a wait that was not going by itself is cancelled too
       if (!session?.turn && !session?.quiet && !session?.ghost && !session?.unstop) return dropped ? { status: 200, ok: true } : refused(409, 'no-turn');
       // A question or approval still open is declined, prompted turn or not, so the agent's wait on it ends.
@@ -4683,9 +4683,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // #646: the chats with an agent process running and nothing in flight P9 can see (no turn, prompt held, compaction,
     // unprompted run, background task or stop); idle-stop.mjs applies the rest of its rules.
     isLive: (id) => live.has(id),
-    // The live chats, any chat mid-turn, stopping or moving, and every chat above them: all idle-stop and the memory guard read.
-    liveFamily: () => { const rows = db.prepare('SELECT id, parent, state FROM conversations').all(), up = new Map(rows.map((c) => [c.id, c.parent])), ids = new Set();
-      for (const c of rows) if (live.has(c.id) || ['turn', 'stopping', 'moving'].includes(c.state)) for (let at = c.id, n = 0; at && !ids.has(at) && n < 9; at = up.get(at), n += 1) ids.add(at);
+    // The live chats, any chat mid-turn, stopping, moving or waiting for its usage limit to reset, and every chat above them:
+    // all idle-stop and the memory guard read.
+    liveFamily: () => { const waits = (id) => prefs.has('limit-wait:' + id) && limitWait(db, id), prefs = new Set(db.prepare("SELECT key FROM prefs WHERE key LIKE 'limit-wait:%'").all().map((r) => r.key));
+      const rows = db.prepare('SELECT id, parent, state FROM conversations').all(), up = new Map(rows.map((c) => [c.id, c.parent])), ids = new Set();
+      for (const c of rows) if (live.has(c.id) || ['turn', 'stopping', 'moving'].includes(c.state) || waits(c.id)) for (let at = c.id, n = 0; at && !ids.has(at) && n < 9; at = up.get(at), n += 1) ids.add(at);
       return ids; },
     // #646: a delegate call starting a worker the idle stop is stopping waits for that stop, so it takes a place like any stopped worker.
     idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined),
