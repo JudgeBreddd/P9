@@ -8,6 +8,7 @@ import { hasUserManager } from './process-tree.mjs';
 import { quietFfi } from '../../packages/files/index.mjs';
 // Loaded on Windows only (node:ffi and kernel32); a failed load leaves the terminal unavailable with its reason.
 const conpty = process.platform === 'win32' ? await quietFfi(() => import('./conpty.mjs')).catch((error) => ({ error })) : null;
+const mac = process.platform === 'darwin' ? await quietFfi(() => import('../../packages/files/darwin.mjs')) : null;
 
 const run = promisify(execFile);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -26,14 +27,14 @@ export function resizeFrame(text) {
 // plain '#'. Every folder P9 passes to -c goes through this.
 export const tmuxPath = (folder) => folder.replaceAll('#', '##');
 
-// Every platform gets the same routes (issue #11): tmux on Linux, ConPTY on Windows, and anywhere else (or when the
+// Every platform gets the same routes (issue #11): tmux on Linux and macOS, ConPTY on Windows, and anywhere else (or when the
 // Windows backend cannot load) a backend that answers every route with terminal-unavailable and the reason.
 // greeting(): false when Settings > General hid the shell's welcome message; read at each new terminal.
 export function createTerminals({ ledger, workspace, lifecycle, socket, platform = process.platform, greeting = () => true }) {
-  if (platform === 'linux') return tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting });
+  if (platform === 'linux' || platform === 'darwin') return tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting });
   if (platform === 'win32' && conpty?.spawnPty) return conptyTerminals({ ledger, workspace, lifecycle, greeting });
   return unavailable(platform === 'win32' ? 'The Windows terminal could not load: ' + String(conpty?.error?.message ?? 'not loaded').slice(0, 200)
-    : `P9 has no terminal for ${platform === 'darwin' ? 'macOS' : platform} yet.`);
+    : 'P9 has no terminal for this system yet.');
 }
 
 function unavailable(reason) {
@@ -365,8 +366,8 @@ function conptyTerminals({ ledger, workspace, lifecycle, greeting }) {
   };
 }
 
-// The lease clock on Linux: CLOCK_BOOTTIME in milliseconds.
-const uptime = () => Number(fs.readFileSync('/proc/uptime', 'latin1').split(' ')[0]) * 1000;
+// The lease clock on Linux: CLOCK_BOOTTIME in milliseconds. A Mac's is darwin.mjs's boot.
+const uptime = mac?.boot ?? (() => Number(fs.readFileSync('/proc/uptime', 'latin1').split(' ')[0]) * 1000);
 
 // One terminal socket (threat model surface 13), the same for every backend. open({ end, usable, send }) looks the
 // terminal up and returns { keys(bytes), resize('<cols>x<rows>'), kill() }, or nothing once it has ended the socket.

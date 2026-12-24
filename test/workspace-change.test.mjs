@@ -37,6 +37,12 @@ async function world(t, platform, { starts = true, answers = starts, devTask = t
       const fail = !starts && script.endsWith('install-service.mjs') && more[0] === next;
       setImmediate(() => done(fail ? Object.assign(new Error('x'), { code: 1 }) : null, '', fail ? 'note\nError: daemon-not-answering' : ''));
     },
+    setUpMac: async ({ workspace: folder, force }) => {
+      log.push(`set up ${path.basename(folder)} force=${force}`);
+      if (!starts && folder === next) return { error: 'service-refused', detail: 'Bootstrap failed: 5' };
+      if (answers || folder === old) workspace = folder;
+      return { ok: true, changed: true };
+    },
     devToWorkspace: () => log.push('dev to workspace'),
     hold: on => { held = on; log.push('hold ' + on); },
     pick: async from => { log.push('pick from ' + path.basename(from)); return next; },
@@ -71,6 +77,19 @@ test('workspace change, Windows: a new folder that does not start runs the scrip
   assert.deepEqual(await changeWorkspace(w.io, fast), { error: 'workspace-not-started', detail: 'install-windows.ps1 failed (service-install.log)', workspace: w.old });
   assert.deepEqual(w.log.slice(2), ['POST /stop-all', 'hold true', 'repair next p9-foundation held=true', 'repair old p9-foundation held=true', 'hold false']);
   assert.equal(w.held(), false);
+});
+
+test('workspace change, Mac: Stop All, then its service on the new folder; one that is refused or never answers puts the old one back', async t => {
+  const w = await world(t, 'darwin');
+  assert.deepEqual(await changeWorkspace(w.io, fast), { workspace: w.next, changed: true });
+  assert.deepEqual(w.log, ['pick from old', 'confirm next', 'POST /stop-all', 'set up next force=true', 'dev to workspace']);
+  for (const [how, detail] of [[{ starts: false }, 'Bootstrap failed: 5'], [{ answers: false }, 'daemon-not-answering']]) {
+    const bad = await world(t, 'darwin', how);
+    assert.deepEqual(await changeWorkspace(bad.io, fast), { error: 'workspace-not-started', detail, workspace: bad.old });
+    assert.deepEqual(bad.log.slice(2), ['POST /stop-all', 'set up next force=true', 'set up old force=true']);
+  }
+  const dev = await world(t, 'darwin', { unit: 'p9-dev' });
+  assert.deepEqual(await changeWorkspace(dev.io, fast), { error: 'workspace-change-unsupported', workspace: dev.old });
 });
 
 test('workspace change: refusals come before any dialog or any stop', async t => {

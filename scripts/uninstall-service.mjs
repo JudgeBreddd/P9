@@ -1,4 +1,4 @@
-// Remove P9's per-user daemon unit (Linux). Only the named p9-* unit and its drop-ins are touched: other apps
+// Remove P9's per-user daemon unit (Linux), or its LaunchAgent (a Mac, launchd.mjs). Only the named p9-* unit and its drop-ins are touched: other apps
 // (agent-first-workspace, workspace-hub) and P9's state folder stay. The state holds chat history; delete it by hand.
 // Usage: node scripts/uninstall-service.mjs [--unit p9-foundation.service] [--force] [--keep-menu]
 // The source install's menu entry goes too, unless --keep-menu (Setup's Change the folder installs the unit again).
@@ -8,14 +8,16 @@ import { parseArgs } from 'node:util';
 import os from 'node:os';
 import path from 'node:path';
 import { daemonRequest, COMMAND_MARK } from './teh.mjs';
+import { LABEL, macPlaces, unload } from '../apps/server/launchd.mjs';
 
 const { values } = parseArgs({ options: { unit: { type: 'string', default: 'p9-foundation.service' }, force: { type: 'boolean', default: false }, 'keep-menu': { type: 'boolean', default: false } } });
 if (!/^p9-[a-z0-9-]+\.service$/.test(values.unit)) throw new Error('p9-unit-required');
+const mac = process.platform === 'darwin', named = mac ? LABEL : values.unit, check = mac ? 'launchctl list' : "systemctl --user list-units 'p9-*'";
 const directory = path.join(os.homedir(), '.config', 'systemd', 'user');
 // Removing an installed daemon: Stop All first, so its chats, scripts and tmux terminals (their own units) do not
 // outlive it. O6: a unit's state folder is named after it (install-service.mjs), so Stop All goes to that unit's own
 // daemon: p9-foundation always, another p9-* unit (a dev P9) when its state folder holds a daemon's credentials.
-const own = process.env.XDG_RUNTIME_DIR && path.join(process.env.XDG_RUNTIME_DIR, values.unit.replace(/\.service$/, ''));
+const own = mac ? macPlaces().state : process.env.XDG_RUNTIME_DIR && path.join(process.env.XDG_RUNTIME_DIR, values.unit.replace(/\.service$/, ''));
 if (own && (values.unit === 'p9-foundation.service' || existsSync(path.join(own, 'desktop.json')))) {
   // Its private https address first: only the daemon knows which Tailscale entry is its own. Kept when the unit comes back.
   if (!values['keep-menu']) {
@@ -24,22 +26,25 @@ if (own && (values.unit === 'p9-foundation.service' || existsSync(path.join(own,
   }
   const stopped = await daemonRequest(own, 'POST', '/stop-all', {}).catch(() => null);
   console.log(stopped?.status === 200 ? 'P9_STOP_ALL_DONE'
-    : "P9_STOP_ALL_SKIPPED: daemon not answering; check with systemctl --user list-units 'p9-*'");
+    : 'P9_STOP_ALL_SKIPPED: daemon not answering; check with ' + check);
   if (stopped?.status !== 200) process.exitCode = 1;
 } else if (values.unit === 'p9-foundation.service') {
   console.log("P9_STOP_ALL_SKIPPED: XDG_RUNTIME_DIR unset; check with systemctl --user list-units 'p9-*'");
   process.exitCode = 1;
 }
 let stopped = process.exitCode !== 1;
-try { execFileSync('systemctl', ['--user', 'disable', '--now', values.unit], { stdio: 'ignore' }); } catch { stopped = false; }
+if (!mac) try { execFileSync('systemctl', ['--user', 'disable', '--now', values.unit], { stdio: 'ignore' }); } catch { stopped = false; }
 // Without the unit file nothing can stop what is still running, so a failed stop keeps it (release r1 R1-6).
 if (!stopped && !values.force) {
-  console.log('P9_SERVICE_KEPT ' + values.unit + ": stop failed; check systemctl --user list-units 'p9-*', then run again (--force removes it anyway)");
+  console.log('P9_SERVICE_KEPT ' + named + ': stop failed; check ' + check + ', then run again (--force removes it anyway)');
   process.exit(1);
 }
-rmSync(path.join(directory, values.unit), { force: true });
-rmSync(path.join(directory, values.unit + '.d'), { recursive: true, force: true });
-execFileSync('systemctl', ['--user', 'daemon-reload']);
+if (mac) await unload();
+else {
+  rmSync(path.join(directory, values.unit), { force: true });
+  rmSync(path.join(directory, values.unit + '.d'), { recursive: true, force: true });
+  execFileSync('systemctl', ['--user', 'daemon-reload']);
+}
 // Only an entry install.sh wrote (its open script is there): a p9-event-horizon.desktop P9 did not write stays.
 const data = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), open = path.join(data, 'p9-event-horizon', 'open');
 if (values.unit === 'p9-foundation.service' && !values['keep-menu'] && existsSync(open)) {
@@ -51,4 +56,4 @@ const command = path.join(os.homedir(), '.local', 'bin', 'p9');
 if (values.unit === 'p9-foundation.service' && !values['keep-menu'] && existsSync(command)
   && readFileSync(command, 'utf8').split('\n')[1]?.startsWith(COMMAND_MARK)) rmSync(command, { force: true });
 const state = path.join(os.homedir(), '.local', 'state', values.unit.slice(0, -'.service'.length));
-console.log('P9_SERVICE_REMOVED ' + values.unit + (existsSync(state) ? '; state kept at ' + state : ''));
+console.log('P9_SERVICE_REMOVED ' + named + (existsSync(state) ? '; state kept at ' + state : ''));

@@ -35,15 +35,15 @@ export const allowed = (key, platform = process.platform, extra = []) => platfor
 export function childEnv(source = process.env, platform = process.platform, extra = []) {
   const env = Object.fromEntries(Object.entries(source).filter(([key]) => allowed(key, platform, extra)));
   // A unit from before install-service recorded the installer's PATH starts with systemd's bare PATH after a reboot,
-  // so tmux and agent CLIs in ~/.local/bin (systemd's user-binaries directory) went missing. Appended, so it never
+  // so tmux and agent CLIs in ~/.local/bin (systemd's user-binaries directory) went missing; a Mac's LaunchAgent starts as bare. Appended, so it never
   // shadows a system binary.
   // ponytail: only ~/.local/bin; a tool elsewhere (nvm, ~/.cargo/bin) still needs the unit's PATH line (UPGRADE.md).
   const local = env.HOME + '/.local/bin';
-  if (platform === 'linux' && env.HOME && env.PATH !== undefined && !env.PATH.split(':').includes(local)) env.PATH += ':' + local;
+  if (platform !== 'win32' && env.HOME && env.PATH !== undefined && !env.PATH.split(':').includes(local)) env.PATH += ':' + local;
   // Item 15: P9's own bin folder (its tmux, deps.mjs), last, so a program the user installed wins.
   const key = Object.keys(env).find((name) => name.toUpperCase() === 'PATH');
   const home = platform === 'win32' ? env.USERPROFILE : env.HOME;
-  if (key && home && (platform === 'linux' || platform === 'win32')) {
+  if (key && home) {
     const bin = binFolder(platform, env, home), sep = platform === 'win32' ? ';' : ':';
     if (!env[key].split(sep).includes(bin)) env[key] += sep + bin;
   }
