@@ -26,8 +26,8 @@ const mapWindows = (limits, fn) => (limits && typeof limits === 'object' ? Objec
     : isWindow(v) ? fn(provider, k, v, asOf) : v]))];
 })) : limits);
 
-// A window of a day or longer: its rate is read over about a day, so one quiet or busy hour cannot swing the forecast.
-const isLong = (w) => w.windowMins >= 1440;
+// A window longer than a day: its rate is read over about a day, so one quiet or busy hour cannot swing the forecast.
+const isLong = (w) => w.windowMins > 1440;
 
 // The % a window will be at its reset, at the rate since base ({ at, used }, an earlier reading of the same window), or
 // with none (or a base above today's %: a source revised it down) at the window's average so far. Null once the window has

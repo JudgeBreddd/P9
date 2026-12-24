@@ -101,6 +101,26 @@ test('a week window takes its rate over a day: a quiet hour and a busy hour both
   const fresh = (gone) => ({ usedPercent: 4, resetsAt: T0 + 168 * HOUR - gone, windowMins: 10080 });
   assert.equal(projectAt(fresh(5 * HOUR), T0, null), null, '5 h into a week says nothing yet');
   assert.equal(projectAt(fresh(6 * HOUR), T0, null), 112);
+  // A daily window is not long: 2 h in, 10% used, 22 h left.
+  assert.equal(projectAt({ usedPercent: 10, resetsAt: T0 + 22 * HOUR, windowMins: 1440 }, T0, null), 120);
+});
+
+test('a week window uses a base 24 to 36 h old whose reset is within a minute, and no other', async () => {
+  const { startUsageHistory } = await load();
+  const resets = T0 + 4 * 24 * HOUR, at = { now: T0 };
+  const run = async (age, wobble = 0) => {
+    let reading;
+    const history = startUsageHistory({ file: await file(), read: async () => reading, everyMs: 0, now: () => at.now, log: () => {} });
+    const week = (used, asOf, off = 0) => ({ third: { sevenDay: { usedPercent: used, resetsAt: resets + off, windowMins: 10080 }, asOf } });
+    at.now = T0 - age; reading = week(27, at.now, wobble); await history.tick();
+    at.now = T0;
+    const shown = history.annotate(week(30, T0)).third.sevenDay.projected;
+    history.close();
+    return shown;
+  };
+  // 70 is the average since the window began: no base.
+  assert.deepEqual([await run(23 * HOUR), await run(24 * HOUR), await run(36 * HOUR), await run(37 * HOUR)], [70, 42, 38, 70]);
+  assert.deepEqual([await run(24 * HOUR, 59000), await run(24 * HOUR, 61000)], [42, 70]);
 });
 
 test('O244: the base is the same window and was fresh; a reading is written once; null resets and per-model windows are kept; a failed read recovers; peek starts no read', async () => {
