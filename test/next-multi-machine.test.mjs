@@ -490,7 +490,7 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
     const errors = [], linked = [], docs = [], cancelled = [];
-    let answers = () => ({ status: 502, body: { error: 'unreachable' } });
+    let answers = () => ({ status: 502, body: { error: 'unreachable' } }), listed = null;
     page.on('pageerror', (e) => errors.push(e.message));
     await page.exposeFunction('__p9Docs', (section) => { docs.push(section); });
     // The link request itself stops here: no test reaches out to a tailnet.
@@ -499,6 +499,7 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
       if (action === 'machineLink' && payload.origin) { linked.push(payload.origin); return answers(payload.origin); }
       if (action === 'machineLink' && payload.cancel) { cancelled.push(payload.cancel); return { status: 200, body: {} }; }
       if (action === 'machineLink' && payload.complete) return { status: 403, body: { error: 'approval-required' } };
+      if (action === 'machineLink' && listed && !Object.keys(payload).length) return { status: 200, body: { links: [], requests: [], outbound: [listed] } };
       return desk(action, payload);
     });
     await page.addInitScript(() => {
@@ -590,6 +591,19 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
     await input.press('Enter');
     await section.locator('[data-slot="machine-link-code"]').getByText(first === '111111' ? '222222' : '111111').waitFor();
     assert.deepEqual([...new Set(cancelled)], [firstId]);
+
+    // The list read can name a new request before the request's own answer arrives: that code stays, and is not cancelled.
+    const early = randomUUID(), code = section.locator('[data-slot="machine-link-code"]');
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    answers = async (origin) => { listed = { id: early, code: '333333', peerName: 'Peer', peerOrigin: origin }; await held; return { status: 201, body: { ...listed, requestId: early } }; };
+    await input.fill('third-server');
+    await input.press('Enter');
+    await code.getByText('333333').waitFor();
+    release();
+    await section.getByRole('button', { name: 'Link machine' }).waitFor(); // "Linking…" until the answer is handled
+    assert.ok(!cancelled.includes(early), 'the new request is not cancelled by its own answer');
+    assert.equal(await code.getByText('333333').count(), 1);
 
     assert.deepEqual(errors, []);
   } finally {

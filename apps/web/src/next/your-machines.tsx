@@ -85,9 +85,10 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   // A code another request takes the place of: P9 stops waiting for it too, so approving it later links nothing.
   const shown = React.useRef(outbound)
   shown.current = outbound
-  const replaceCode = () => {
+  // A list read can show the next request before its own answer is here: that one stays.
+  const replaceCode = (next?: string) => {
     const id = shown.current?.requestId
-    if (!id) return
+    if (!id || id === next) return
     endCode(id)
     void chat?.("machineLink", { cancel: id }).catch(() => {})
   }
@@ -235,7 +236,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   const askCode = async (clean: string, why?: string) => {
     const r = await chat?.("machineLink", { origin: clean }).catch(() => null)
     if (r?.status === 201 && r.body?.requestId && r.body?.code) {
-      replaceCode()
+      replaceCode(r.body.requestId)
       setOutbound({ requestId: r.body.requestId, code: r.body.code, peerName: r.body.peerName || clean, peerOrigin: r.body.peerOrigin || clean, why })
     } else {
       const refused: Record<string, string> = {
