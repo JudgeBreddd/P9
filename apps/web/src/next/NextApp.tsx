@@ -2088,21 +2088,14 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const projectIcons = React.useMemo(() => new Map((snap.projects as { id: string; icon?: string; color?: string }[]).filter((p) => p.icon || p.color)
     .map((p) => [p.id, <ProjectIcon key={p.id} icon={p.icon} color={p.color} className="mr-1 inline size-[1em] align-[-0.125em] text-muted-foreground" />])), [snap.projects])
   const rowProjectIcon = (id?: string | null) => (id ? projectIcons.get(id) : undefined)
-  // Machine names appear on sidebar rows only once 2+ machines are paired (never "This computer", a raw id, or a full .ts.net address).
-  const showMachineIcons = ((snap as { machines?: unknown[] }).machines?.length ?? 0) >= 2
-  const rowMachineIcon = (c: { machineId?: string; machineIcon?: string; machineKind?: string; machineName?: string }) => {
-    if (!showMachineIcons || (!c.machineId && !c.machineName)) return undefined
-    let name = (c.machineName ?? "").trim()
-    if (!name || /^this computer$/i.test(name)) {
-      const local = (snap as { machines?: { id: string; local?: boolean; hostname?: string }[] }).machines?.find((m) => m.local)
-      if (!local || (c.machineId && c.machineId !== local.id && c.machineId !== "local")) return undefined
-      name = (local.hostname || machineName(machine, "")).trim()
-    }
-    if (!name || /^this computer$/i.test(name) || /^https?:\/\//i.test(name)) return undefined
-    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(name)) return undefined
-    if (/\.ts\.net\.?$/i.test(name)) name = name.split(".")[0] ?? ""
-    if (!name || /^local$/i.test(name) || (c.machineId && name === c.machineId && /^[0-9a-f-]{16,}$/i.test(name))) return undefined
-    return name
+  // A sidebar row says its machine's name only once 2+ machines are paired: the chosen name or the hostname, never "This
+  // computer" (what the list calls this P9 until it answers) and never a whole tailnet address.
+  const rowMachines = (snap as { machines?: { id: string; local?: boolean; name: string }[] }).machines ?? []
+  const showMachineIcons = rowMachines.length >= 2
+  const rowMachineIcon = (c: { machineId?: string; machineName?: string }) => {
+    const m = showMachineIcons ? rowMachines.find((x) => x.id === c.machineId) : undefined
+    const name = m?.local && m.name === "This computer" ? machineName(machine, machine?.host ?? "") : m?.name
+    return name?.replace(/\..*\.ts\.net$/i, "") || undefined
   }
   // The front chat's row wears the headset (sidebar-nav's titleIcon), labelled with its name.
   const headset = <HeadsetIcon data-slot="thread-front" role="img" aria-label={front?.name || undefined} />

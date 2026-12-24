@@ -85,24 +85,27 @@ test('/next sidebar: shows machine name instead of symbol when 2+ machines are c
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   try {
-    await page.exposeFunction('__p9Primary', (action, payload) => tA(action, payload));
-    await page.exposeFunction('__p9Peer', (address, action, payload) => {
-      if (address === 'https://rig.tailnet.ts.net') return tB(action, payload);
-      return { status: 503, body: { error: 'daemon-unavailable' } };
-    });
+    const wire = async (page) => {
+      await page.exposeFunction('__p9Primary', (action, payload) => tA(action, payload));
+      await page.exposeFunction('__p9Peer', (address, action, payload) => {
+        if (address === 'https://rig.tailnet.ts.net') return tB(action, payload);
+        return { status: 503, body: { error: 'daemon-unavailable' } };
+      });
 
-    await page.addInitScript(() => {
-      window.p9 = {
-        version: '0.2.0',
-        getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, bento: true }, pet: {}, name: '' }),
-        setSettings: async (s) => s,
-        server: async () => ({ host: null, connected: false, hosts: [], remotes: [], self: 'home-server', names: {} }),
-        remotes: async () => ({ remotes: [], names: {} }),
-        mission: async () => ({ status: 200, body: { queue: [] } }),
-        chat: (action, payload) => window.__p9Primary(action, payload),
-        machineChat: (address, action, payload) => window.__p9Peer(address, action, payload),
-      };
-    });
+      await page.addInitScript(() => {
+        window.p9 = {
+          version: '0.2.0',
+          getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, bento: true }, pet: {}, name: '' }),
+          setSettings: async (s) => s,
+          server: async () => ({ host: null, connected: false, hosts: [], remotes: [], self: 'home-server', names: {} }),
+          remotes: async () => ({ remotes: [], names: {} }),
+          mission: async () => ({ status: 200, body: { queue: [] } }),
+          chat: (action, payload) => window.__p9Primary(action, payload),
+          machineChat: (address, action, payload) => window.__p9Peer(address, action, payload),
+        };
+      });
+    };
+    await wire(page);
 
     const url = `http://127.0.0.1:${server.address().port}/next/`;
 
@@ -148,7 +151,7 @@ test('/next sidebar: shows machine name instead of symbol when 2+ machines are c
       await m.waitFor({ timeout: 10000 });
       return {
         text: (await m.textContent())?.trim() ?? '',
-        title: await m.getAttribute('title'),
+        title: await m.locator('..').getAttribute('title'),
         svgs: await m.locator('svg').count(),
         cls: (await m.getAttribute('class')) ?? '',
       };
@@ -176,7 +179,7 @@ test('/next sidebar: shows machine name instead of symbol when 2+ machines are c
     await page.evaluate((key) => {
       localStorage.setItem('p9-next-sidebar-width', '200');
       localStorage.setItem(key, JSON.stringify([
-        { id: 'rig', address: 'https://rig.tailnet.ts.net', name: 'very-long-workstation-hostname', kind: 'desktop', icon: 'monitor' },
+        { id: 'rig', address: 'https://rig.tailnet.ts.net', name: 'Workstation Rig', kind: 'desktop', icon: 'monitor' },
       ]));
     }, MACHINES_STORAGE_KEY);
     await page.reload();
@@ -206,7 +209,7 @@ test('/next sidebar: shows machine name instead of symbol when 2+ machines are c
       return {
         machineTruncated: machine.scrollWidth > machine.clientWidth,
         machineEllipsis: cs.textOverflow === 'ellipsis' && cs.overflowX === 'hidden',
-        machineTitle: machine.getAttribute('title'),
+        machineTitle: machine.parentElement.getAttribute('title'),
         asksInside: ar.left >= cr.left && ar.right <= cr.right + 1 && ar.width > 0,
         updatedInside: ur.left >= cr.left && ur.right <= cr.right + 1 && ur.width > 0,
         noOverlapAsksMachine: ar.right <= mr.left + 1 || mr.right <= ar.left + 1,
@@ -216,18 +219,34 @@ test('/next sidebar: shows machine name instead of symbol when 2+ machines are c
       };
     });
 
-    // 4. Phone drawer screenshots at normal (390x844) and narrowest (320x667) widths.
-    if (!process.env.GITHUB_ACTIONS) {
-      for (const [tag, width, height] of [['normal', 390, 844], ['narrow', 320, 667]]) {
-        await page.setViewportSize({ width, height });
-        await page.waitForTimeout(200);
-        const drawerBtn = page.getByRole('button', { name: 'Open threads sidebar' });
-        if (await drawerBtn.isVisible().catch(() => false)) await drawerBtn.click();
-        await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Release notes review' }).waitFor({ timeout: 10000 });
-        await page.evaluate(() => document.documentElement.classList.add('dark'));
-        await page.waitForTimeout(300);
-        console.log(`P9_SHOT sidebar-machine-phone-${tag}-dark ` + (await page.screenshot({ type: 'png' })).toString('base64'));
+    // 4. The phone's drawer at a usual and the narrowest width: without a mouse the ⋯ button always shows, beside the age.
+    const phone = {};
+    for (const [tag, width, height] of [['normal', 390, 844], ['narrow', 320, 667]]) {
+      const touch = await browser.newPage({ viewport: { width, height }, hasTouch: true, isMobile: true });
+      touch.on('pageerror', (e) => errors.push(e.message));
+      await wire(touch);
+      await touch.addInitScript(([key, list]) => { localStorage.setItem(key, list); },
+        [MACHINES_STORAGE_KEY, JSON.stringify([{ id: 'rig', address: 'https://rig.tailnet.ts.net', name: LONG_MACHINE, kind: 'desktop', icon: 'monitor' }])]);
+      await touch.goto(url);
+      await touch.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 20000 });
+      const row = touch.locator('[data-slot="sidebar-thread"]', { hasText: 'Release notes review' });
+      await row.locator('[data-slot="thread-asks"]').waitFor({ timeout: 15000 });
+      await row.locator('[data-slot="thread-machine"]').waitFor({ timeout: 10000 });
+      await touch.waitForTimeout(500);
+      if (!process.env.GITHUB_ACTIONS) {
+        for (const dark of [false, true]) {
+          await touch.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+          await touch.waitForTimeout(300);
+          console.log(`P9_SHOT sidebar-machine-phone-${tag}-${dark ? 'dark' : 'light'} ` + (await touch.screenshot({ type: 'png' })).toString('base64'));
+        }
       }
+      phone[tag] = await row.evaluate((el) => {
+        const box = (slot) => el.querySelector(`[data-slot="${slot}"]`).getBoundingClientRect();
+        const more = el.querySelector('[data-slot="thread-more"]');
+        const boxes = [box('thread-asks'), box('thread-machine'), box('thread-updated'), more.getBoundingClientRect(), box('sidebar-thread-card')];
+        return { more: getComputedStyle(more).opacity, widths: boxes.map((r) => r.width), order: boxes.map((r) => [r.left, r.right]) };
+      });
+      await touch.close();
     }
 
     // Assert normal-width cards, archived card, Settings symbol, and narrow-sidebar geometry.
@@ -238,12 +257,12 @@ test('/next sidebar: shows machine name instead of symbol when 2+ machines are c
       ['archived', normalArchived, 'Workstation Rig'],
     ]) {
       assert.equal(got.text, expected, `${label} card shows machine name`);
-      assert.equal(got.title, expected, `${label} card hover shows full machine name`);
+      assert.ok(got.title.endsWith(` · ${expected}`), `${label} card hover shows the full machine name: ${got.title}`);
       assert.equal(got.svgs, 0, `${label} card has no symbol svg`);
       assert.doesNotMatch(got.cls, /\bborder\b|\brounded-full\b|text-(red|orange|green|teal|sky|violet|pink|amber)-/, `${label} machine name has no pill or colour`);
     }
     assert.ok(settingsIconCount >= 2, 'Settings > Your machines still draws symbols');
-    assert.equal(geom.machineTitle, LONG_MACHINE, 'narrow card hover keeps full long machine name');
+    assert.ok(geom.machineTitle.endsWith(` · ${LONG_MACHINE}`), 'narrow card hover keeps full long machine name');
     assert.ok(geom.machineEllipsis, 'machine name uses ellipsis overflow');
     assert.ok(geom.machineTruncated, 'long machine name truncates on 200px sidebar');
     assert.ok(geom.asksInside, 'Asks badge stays inside card on 200px sidebar');
@@ -251,6 +270,13 @@ test('/next sidebar: shows machine name instead of symbol when 2+ machines are c
     assert.ok(geom.noOverlapAsksMachine, 'Asks badge and machine name do not overlap');
     assert.ok(geom.noOverlapMachineUpdated, 'machine name and age do not overlap');
     assert.ok(geom.asksNoWrap && geom.updatedNoWrap, 'Asks badge and age do not clip or wrap');
+    for (const [tag, got] of Object.entries(phone)) {
+      const [asks, machine, updated, more, card] = got.order;
+      assert.equal(got.more, '1', `${tag} phone: the ⋯ button shows without a mouse`);
+      assert.ok(got.widths.every((w) => w > 0), `${tag} phone: every part has a width: ${got.widths}`);
+      assert.ok(asks[1] <= machine[0] + 1 && machine[1] <= updated[0] + 1 && updated[1] <= more[0] + 1 && more[1] <= card[1] + 1,
+        `${tag} phone: Asks, machine, age and ⋯ sit side by side inside the card: ${JSON.stringify(got.order)}`);
+    }
     assert.deepEqual(errors, [], 'no page errors');
   } finally {
     await page.close();
