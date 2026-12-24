@@ -4248,6 +4248,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       db.prepare("INSERT INTO prefs (key, value) VALUES ('git-writer', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(v));
       return { status: 200, body: api.gitWriter() };
     },
+    // Settings > Git: the person's own words the pull request view marks as personal, one a line. Only that view and that
+    // page read them: no agent tool, no log and nothing sent to GitHub has them (SECURITY.md § Pull request marks).
+    prWords: () => ({ words: db.prepare("SELECT value FROM prefs WHERE key = 'pr-words'").get()?.value ?? '' }),
+    setPrWords(body) {
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).join() !== 'words' || typeof body.words !== 'string' || body.words.length > 5000) return refused(400, 'request-refused');
+      db.prepare("INSERT INTO prefs (key, value) VALUES ('pr-words', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(body.words);
+      return { status: 200, body: api.prWords() };
+    },
     // git-actions.mjs write: the writer for chat id now (Settings > Git, else the chat's own), with the style.
     gitWriterFor: (id) => { const g = api.gitWriter(); return g.provider ? g : ownWriter(id) && { ...ownWriter(id), style: g.style }; },
     // O197: how each kind of P9 notice reaches a parent chat: 'note' (starts no turn) or 'message' (starts or joins its turn,

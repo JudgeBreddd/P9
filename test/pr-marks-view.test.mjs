@@ -1,0 +1,129 @@
+// The PR view's personal info check on the built /next: the count, the steps across tabs and the amber marks, with a
+// bridge answering as the daemon does (what is found: personal-info.test.mjs), and the box for one's own words.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { openDist, sticksOut, LIST, HISTORY } from './next-live-shared.mjs';
+
+// Joined here, so the repository's own scans do not read them as someone's.
+const HOME = '/ho' + 'me/sam', MAIL = 'sam@' + 'shop.dev', PHONE = '(312) 867' + '-5309', KEY = 'gh' + 'p_' + 'a1B2'.repeat(9);
+const said = (id, h, author, body) => ({ id, body, author, association: 'OWNER', at: `2026-12-01T${h}:00:00Z`, up: { count: 0, mine: false } });
+const TALK = { repo: 'example/shop', number: 13, account: 'sam', locked: false, missing: { comments: 0, reviews: 0, threads: 0 },
+  comments: [said('IC_1', '08', 'ann', `Call ${PHONE} first.`), said('IC_2', '09', 'kim', `No, call ${PHONE}.`)], reviews: [{ ...said('PRR_1', '10', 'ann', `Ask ${MAIL}.`), state: 'APPROVED' }],
+  threads: [{ id: 'PRRT_1', path: 'cart.mjs', line: 4, resolved: true, outdated: false, canReply: true, canResolve: true, missing: 0, comments: [said('PRRC_1', '11', 'ann', 'It ran on 192.168.1.20.')] }] };
+const added = (n) => Array.from({ length: n }, (_, i) => `+const line${i + 1} = ${i + 1};`);
+const DIFF = ['diff --git a/cart.mjs b/cart.mjs', '--- a/cart.mjs', '+++ b/cart.mjs', '@@ -1,2 +1,122 @@', ` // kept: ${HOME}/kept`, `-// gone: ${HOME}/gone`, ...added(120), `+const key = '${KEY}'; // kestrel`, ''].join('\n');
+const PULL = { repo: 'example/shop', number: 13, kind: 'pull', url: 'https://github.com/example/shop/pull/13', title: 'Fix card checkout', state: 'OPEN', draft: false, author: 'sam', branch: 'fix-cards', base: 'main',
+  head: 'a'.repeat(40), body: `Built in ${HOME}/shop. The placeholder /ho${'me'}/user/shop is fine.\n\n[Notes](https://files.example.com/kestrel)`, checks: [], commits: [], comments: [{ id: 1, body: `Call ${PHONE} first.`, author: 'ann', at: '2026-12-01T08:00:00Z' }], commentsIncomplete: false, canMerge: true };
+const still = (page) => page.evaluate(async () => { await new Promise(r => setTimeout(r, 400)); await Promise.race([Promise.allSettled(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished)), new Promise(r => setTimeout(r, 3000))]); });
+
+async function openPull(t, { server, browser }, { phone = false, pull = {}, talk = { status: 200, body: TALK }, diff = { status: 200, body: { diff: DIFF, truncated: false } }, words = { status: 200, body: { words: 'Kestrel' } } } = {}) {
+  const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1440, height: 900 } });
+  t.after(() => context.close());
+  const page = await context.newPage(), errors = []; page.on('pageerror', e => errors.push(e.message));
+  const history = HISTORY.map(e => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: 'Look at #13.' } } } : e);
+  await page.addInitScript(({ list, history, ...given }) => {
+    Object.assign(window, given, { diffs: 0, others: [] });
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }] } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'githubReference' && body.diff) { window.diffs++; return structuredClone(window.diff); }
+      if (action === 'githubReference') return { status: 200, body: structuredClone(window.pull) };
+      if (action === 'githubComments' && !body.act) return structuredClone(window.talk);
+      if (action === 'prWords') { if ('words' in body) window.others.push(action); return window.words; }
+      if (action === 'prompt' || body.act) window.others.push(action);
+      return new Promise(() => {});
+    } };
+  }, { list: LIST, history, pull: { ...PULL, ...pull }, talk, diff, words });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: '#13', exact: true }).first();
+  for (let left = 6; ; left--) {
+    if (!await dialog.count()) await link.click({ timeout: 15000 });
+    try { await dialog.locator('[data-slot="pr-marks"]').waitFor({ timeout: 3000 }); break; } catch (e) { if (!left) throw e; }
+  }
+  const strip = dialog.locator('[data-slot="pr-marks"]');
+  const marked = (name = 'p9-personal') => page.evaluate((name) => [...CSS.highlights.get(name) ?? []].map(String), name);
+  // The one the strip is at: marked, and inside the part of the tab that shows.
+  const at = (text) => page.waitForFunction((text) => { const r = [...CSS.highlights.get('p9-personal-one') ?? []][0]; if (!r || String(r) !== text) return false;
+    const a = r.getBoundingClientRect(), b = document.querySelector('[data-slot="github-reference"] [role="tabpanel"]').getBoundingClientRect(); return a.height > 0 && a.top >= b.top && a.bottom <= b.bottom && a.left < b.right; }, text);
+  const shot = async (name) => { await still(page); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
+  return { page, errors, dialog, strip, marked, at, shot, next: strip.getByRole('button', { name: 'Next thing to check' }), back: strip.getByRole('button', { name: 'Previous thing to check' }),
+    tab: () => dialog.getByRole('tab', { selected: true }).innerText(), get: (k) => page.evaluate((k) => window[k], k) };
+}
+
+test('it counts what is there and steps through it across the tabs, each one marked and in view', { timeout: 90000 }, async (t) => {
+  const p = await openPull(t, await openDist(t));
+  await p.strip.getByText('8 things to check', { exact: true }).waitFor(); // two in the description, four in the comments, two in the diff
+  await p.page.waitForFunction(() => CSS.highlights.get('p9-personal')?.size); assert.deepEqual(await p.marked(), [`${HOME}/shop`], 'the placeholder is not marked');
+  await p.shot('marks-desktop');
+  await p.next.click(); await p.at(`${HOME}/shop`); await p.strip.getByText(`1 of 8. Home folder in the description: ${HOME}/shop`).waitFor();
+  await p.next.click(); await p.strip.getByText('2 of 8. Your word in the description: kestrel It is not on the page as shown').waitFor();
+  await p.next.click(); await p.at(PHONE); await p.strip.getByText('3 of 8. Phone number in a comment by ann').waitFor(); assert.match(await p.tab(), /^Comments/);
+  const inside = () => p.page.evaluate(() => [...CSS.highlights.get('p9-personal-one')][0].startContainer.parentElement.closest('[data-comment]').dataset.comment);
+  assert.equal(await inside(), 'IC_1');
+  await p.next.click(); await p.strip.getByText('4 of 8. Phone number in a comment by kim').waitFor(); await p.at(PHONE); assert.equal(await inside(), 'IC_2', 'the same number, the other comment');
+  await p.next.click(); await p.at(MAIL); await p.strip.getByText('5 of 8. Email address in a comment by ann').waitFor(); await p.shot('marks-comments-desktop');
+  await p.next.click(); await p.strip.getByText('6 of 8. Private network address in a comment by ann: 192.168.1.20 It is not on the page as shown').waitFor();
+  await p.dialog.getByRole('button', { name: 'Show 1 resolved thread' }).click(); await p.at('192.168.1.20');
+  assert.equal(await p.strip.getByText('It is not on the page').count(), 0, 'found once the thread is open');
+  await p.next.click(); await p.at(KEY); await p.strip.getByText('7 of 8. Key in cart.mjs:122').waitFor(); assert.match(await p.tab(), /^Diff/);
+  assert.deepEqual(await p.marked(), [KEY, 'kestrel'], 'added lines only'); await p.shot('marks-diff-desktop');
+  await p.next.click(); await p.at('kestrel'); await p.next.click(); await p.at(`${HOME}/shop`); assert.match(await p.tab(), /^Overview/);
+  await p.back.click(); await p.at('kestrel'); await p.strip.getByText('8 of 8.').waitFor();
+  assert.deepEqual([await p.get('diffs'), await p.get('others'), p.errors], [1, [], []], 'read once; it sends nothing');
+});
+
+test('nothing found never says clean, and what was not read is named', { timeout: 90000 }, async (t) => {
+  const dist = await openDist(t), none = { pull: { body: 'Cards keep their cents.', comments: [] }, talk: { status: 200, body: { ...TALK, comments: [], reviews: [], threads: [] } }, diff: { status: 200, body: { diff: 'diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n+ok\n', truncated: true } } };
+  const cut = await openPull(t, dist, none);
+  await cut.strip.getByText('Nothing found by the check. It can miss things.').waitFor(); await cut.strip.getByText('The diff is longer than P9 reads, so the rest of it was not checked.').waitFor();
+  assert.doesNotMatch(await cut.strip.innerText(), /clean|safe/i); assert.equal(await cut.next.count(), 0); await cut.shot('marks-none-desktop');
+  const bad = await openPull(t, dist, { ...none, diff: { status: 502, body: { error: 'gh-error' } }, talk: { status: 404, body: {} }, words: { status: 503, body: {} } });
+  await bad.strip.getByText('The diff could not be read, so it was not checked. Some comments, or the end of a long text, were not read, so they were not checked. Your own words could not be read, so they were not checked.').waitFor();
+  await bad.page.evaluate((d) => { window.diff = d; }, { status: 200, body: { diff: DIFF, truncated: false } });
+  await bad.strip.getByRole('button', { name: 'Read the diff again' }).click(); await bad.strip.getByText('1 thing to check', { exact: true }).waitFor();
+  assert.equal(await bad.strip.getByText('The diff could not be read').count(), 0);
+  assert.deepEqual([...cut.errors, ...bad.errors], []);
+});
+
+test('on a phone the count and the steps fit and are big enough to press', { timeout: 90000 }, async (t) => {
+  const p = await openPull(t, await openDist(t), { phone: true });
+  await p.strip.getByText('8 things to check', { exact: true }).waitFor(); await p.next.click(); await p.at(`${HOME}/shop`); await p.shot('marks-phone');
+  for (const b of [p.next, p.back]) { const x = await b.boundingBox(); assert.ok(x.width >= 43 && x.height >= 43); }
+  assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
+  for (let i = 0; i < 6; i++) await p.next.click();
+  await p.at(KEY); await p.shot('marks-diff-phone');
+  const [widths, wide] = await p.dialog.locator('[data-file="cart.mjs"] [data-kind="add"]').evaluateAll((es) => [[...new Set(es.map((e) => Math.round(e.getBoundingClientRect().width)))], es[0].closest('.overflow-x-auto').scrollWidth]);
+  assert.ok(widths.length === 1 && Math.abs(widths[0] - wide) <= 1, `a line's colour runs as far as the longest line: ${widths} of ${wide}`); assert.deepEqual(p.errors, []);
+});
+
+test('Settings → Git keeps his own words on leaving the box, and says when they were not saved', { timeout: 90000 }, async (t) => {
+  const { server, browser } = await openDist(t), page = await browser.newPage({ viewport: { width: 1440, height: 900 } }), errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => {
+    window.calls = []; let words = 'Kestrel';
+    window.p9 = { version: '0.1.10', setSettings: async s => s, mission: async () => new Promise(() => {}),
+      getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true }),
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'agents') return { status: 200, body: { agents: [] } };
+        if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+        if (action === 'gitWriter') return { status: 200, body: { provider: null, model: null, effort: null, style: '' } };
+        if (action === 'prWords' && 'words' in body) { window.calls.push(body); if (window.refuse) return { status: 400, body: { error: 'request-refused' } }; words = body.words; }
+        if (action === 'prWords') return { status: 200, body: { words } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
+        return new Promise(() => {});
+      } };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`); await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-footer"]')); await page.waitForTimeout(500);
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.locator('[data-slot="settings-window"] nav').getByRole('button', { name: 'Git', exact: true }).click();
+  const g = page.locator('[data-slot="settings-git"]'), box = g.getByRole('textbox', { name: 'Words to mark in pull requests' });
+  await box.waitFor(); assert.equal(await box.inputValue(), 'Kestrel');
+  await box.focus(); await box.blur(); await box.fill('Kestrel\nMaple Street'); await box.blur(); await page.waitForFunction(() => window.calls.length);
+  assert.deepEqual(await page.evaluate(() => window.calls), [{ words: 'Kestrel\nMaple Street' }], 'only a change is saved');
+  await box.scrollIntoViewIfNeeded(); await still(page); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT settings-words ' + (await page.screenshot()).toString('base64'));
+  await page.evaluate(() => { window.refuse = true; }); await box.fill('Other'); await box.blur();
+  await g.getByText('Not saved: P9 did not take it. Try again in a moment.').waitFor(); assert.equal(await box.inputValue(), 'Other', 'his words stay in the box');
+  assert.deepEqual(errors, []);
+});

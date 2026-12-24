@@ -12,6 +12,24 @@ import { runnerChoices, profileModel } from "../helpers.mjs"
 
 type Writer = { provider: string | null; model: string | null; effort: string | null; style: string }
 
+// The words the pull request view marks as personal (github-marks.tsx), beside the kinds it knows. Not there on an older P9.
+function PersonalWords() {
+  const [saved, setSaved] = React.useState<string | null>(null)
+  const [note, setNote] = React.useState("")
+  React.useEffect(() => { ownCall("prWords").then((r: any) => { if (r?.status === 200) setSaved(r.body.words); else if (r?.status !== 404) setNote("Your words could not be read. Close Settings and open it again.") }, () => {}) }, [])
+  const save = async (words: string) => {
+    const r = await ownCall("prWords", { words }).catch(() => null)
+    if (r?.status === 200) { setSaved(r.body.words); setNote("") } else setNote(GIT_WRITER.notSaved)
+  }
+  if (saved === null) return note ? <p role="alert" className="py-2 text-xs text-destructive">{note}</p> : null
+  return <label className="flex flex-col gap-1.5 py-2">
+    <span className="text-sm font-medium">Words to mark in pull requests</span>
+    <span className="text-xs text-muted-foreground">One a line: names, a street, a machine’s name. A pull request’s view marks them in amber, with home folders, email addresses, private network addresses, phone numbers and keys. They stay on this machine: no agent and nothing on GitHub gets them.</span>
+    <Textarea aria-label="Words to mark in pull requests" rows={3} maxLength={5000} defaultValue={saved} onBlur={(e) => { if (e.target.value !== saved) void save(e.target.value) }} />
+    {note && <span role="alert" className="text-xs text-destructive">{note}</span>}
+  </label>
+}
+
 export default function GitPage() {
   const { agents, profiles: read } = useOwnRunners(), profiles = read ?? []
   const [g, setG] = React.useState<Writer | null>(null)
@@ -64,6 +82,7 @@ export default function GitPage() {
           onBlur={(e) => { if (g && e.target.value !== said.current) send({ style: e.target.value }) }} />
       </label>
       {note && <p role="alert" className="py-2 text-xs text-destructive">{note}</p>}
+      <PersonalWords />
     </div>
   )
 }

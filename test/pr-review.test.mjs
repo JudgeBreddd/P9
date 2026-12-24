@@ -337,9 +337,9 @@ test('the daemon delivers it as the user\'s message, keeps the project\'s choice
   }
   const entry = JSON.parse((await events(instance, chat)).find((e) => e.data?.content?.text?.startsWith('mcp:')).data.content.text.slice(4))[0];
   const token = entry.env.find((e) => e.name === 'P9_MCP_TOKEN').value;
-  for (const [route, method] of [at, `/chat/${chat}/github/13/comments`, `/chat/${chat}/github/13/checks`].flatMap((r) => [[r, 'GET'], [r, 'POST']])) {
+  for (const [route, method] of [at, `/chat/${chat}/github/13/comments`, `/chat/${chat}/github/13/checks`, '/pr-words'].flatMap((r) => [[r, 'GET'], [r, 'POST']])) {
     const r = await http({ socketPath: instance.credentials.socketPath, route, method, headers: { 'x-p9-mcp': token, 'content-type': 'application/json' }, ...(method === 'POST' && { body: '{}' }) });
     assert.equal(r.status, 401, `${method} ${route}`);
   }
-  for (const file of ['mcp.mjs', 'delegate.mjs', 'mcp-relay.mjs']) assert.doesNotMatch(await readFile(new URL('../apps/server/' + file, import.meta.url), 'utf8'), /pr-review|prReview|\/review['"`]|pr-comments|prComments|\/comments['"`]|pr-checks|prChecks|\/checks['"`]/, file);
+  for (const file of ['mcp.mjs', 'delegate.mjs', 'mcp-relay.mjs']) assert.doesNotMatch(await readFile(new URL('../apps/server/' + file, import.meta.url), 'utf8'), /pr-review|prReview|\/review['"`]|pr-comments|prComments|\/comments['"`]|pr-checks|prChecks|\/checks['"`]|pr-words|prWords/, file);
 });

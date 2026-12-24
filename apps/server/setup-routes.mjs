@@ -272,6 +272,9 @@ export function setupRoutes(outer) {
   // what is named changes. provider null is the chat's own agent.
   outer.api.get('/git-writer', (c) => c.json(outer.chat.gitWriter()));
   outer.api.post('/git-writer', async (c) => { const r = outer.chat.setGitWriter(await outer.json(c).catch(() => null)); return c.json(r.body ?? { error: r.error }, r.status); });
+  // Settings > Git: the words the pull request view marks as personal (chat.mjs prWords). Body { words }.
+  outer.api.get('/pr-words', (c) => c.json(outer.chat.prWords()));
+  outer.api.post('/pr-words', async (c) => { const r = outer.chat.setPrWords(await outer.json(c).catch(() => null)); return c.json(r.body ?? { error: r.error }, r.status); });
   // Settings > Notices (O197): how each kind of P9 notice reaches a parent chat, 'note' or 'message'.
   outer.api.get('/notices', (c) => c.json(outer.chat.notices()));
   // Body { set: { <kind>: 'note' | 'message' } }: only the kinds named change.

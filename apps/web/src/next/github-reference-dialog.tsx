@@ -3,6 +3,7 @@ import { GIT_WHY, METHOD, failText } from "../git-state.mjs"
 import { Artifacts, usePictures, type Artifact } from "./github-artifacts"
 import { GithubChecks, type Check, type ChecksAnswer } from "./github-checks"
 import { GithubComments, type CommentsAnswer } from "./github-comments"
+import { PersonalMarks } from "./github-marks"
 import { GithubReview, type ReviewAnswer } from "./github-review"
 import { shownChat } from "./phone-chat.mjs"
 import { CHECKS, span } from "./github-rows.mjs"
@@ -135,7 +136,7 @@ const outcomes = (later: Comment[]) => {
 }
 // One finding's own outcome, or a later comment's; undefined while it is open.
 const settled = (f: Finding, said?: Map<number, string> | null) => f.outcome ? outcomeWord(f.outcome) : said?.get(f.n)
-type Comment = Omit<ReferenceResult["comments"][number], "id">
+type Comment = Omit<ReferenceResult["comments"][number], "id"> & { id?: string | number }
 
 // Fix findings: the newest findings block, less what later comments settled (outcomes, as the Comments tab shows it).
 // Only a block by someone GitHub ties to the repository counts: anyone can comment on a public one, and this text goes to
@@ -180,7 +181,7 @@ function CommentCard({ c, later, jump, Markdown, end }: { c: Comment; later: Com
       {c.path && <span className="truncate font-mono">{c.path}</span>}
       <span className="ml-auto flex items-center gap-1">{findings && <Button type="button" variant="ghost" size="xs" onClick={() => setRaw(!raw)}>{raw ? "Hide raw" : "Show raw"}</Button>}{end}</span>
     </p>
-    {raw || !findings ? (raw ? <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs">{c.body}</pre> : <Markdown text={c.body} github />) : <>
+    <div data-pr-text="comments" data-pr-id={c.id} className="contents">{raw || !findings ? (raw ? <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs">{c.body}</pre> : <Markdown text={c.body} github />) : <>
       <Markdown text={c.body.split(/\n\s*\n/)[0]} github />
       <ul aria-label="Review findings" className="flex flex-col">{findings.map((f) => {
         const done = settled(f, said) ?? "open"
@@ -192,7 +193,7 @@ function CommentCard({ c, later, jump, Markdown, end }: { c: Comment; later: Com
           <span className={cn("shrink-0 font-mono text-xs", done === "fixed" ? "text-success" : "text-muted-foreground")}>{done}</span>
         </li>
       })}</ul>
-    </>}
+    </>}</div>
   </article>
 }
 
@@ -229,13 +230,13 @@ export function FileDiff({ file, target = null, bare }: { file: FilePatch; targe
       <span className="min-w-0 flex-1 truncate">{file.path}</span>
       <span className="text-success">+{file.added}</span><span className="text-destructive">−{file.removed}</span>
     </h3>}
-    <div className="overflow-x-auto py-1 font-mono text-xs leading-relaxed">{file.rows.map((r, i) =>
+    <div className="overflow-x-auto py-1 font-mono text-xs leading-relaxed"><div className={bare ? undefined : "w-max min-w-full"}>{file.rows.map((r, i) =>
       <div key={i} data-kind={r.kind} data-line={r.line} data-target={r.line != null && r.line === target ? "" : undefined}
-        className={cn("flex", bare ? "whitespace-pre-wrap wrap-anywhere" : "w-max min-w-full whitespace-pre", ROW[r.kind], r.line != null && r.line === target && "ring-1 ring-link ring-inset")}>
+        className={cn("flex", bare ? "whitespace-pre-wrap wrap-anywhere" : "whitespace-pre", ROW[r.kind], r.line != null && r.line === target && "ring-1 ring-link ring-inset")}>
         <span className="w-10 shrink-0 select-none pr-2 text-right text-muted-foreground tabular-nums">{r.line ?? ""}</span>
         <span className={cn("w-4 shrink-0 select-none", r.kind === "add" ? "text-success" : r.kind === "del" ? "text-destructive" : "")}>{SIGN[r.kind]}</span>
-        <span className="min-w-0 pr-3">{r.kind === "hunk" ? r.text : lines[i] ?? r.text}</span>
-      </div>)}</div>
+        <span data-pr-text={r.kind === "add" ? "diff" : undefined} className="min-w-0 pr-3">{r.kind === "hunk" ? r.text : lines[i] ?? r.text}</span>
+      </div>)}</div></div>
   </section>
 }
 
@@ -301,8 +302,8 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
   const [attempt, setAttempt] = React.useState(0)
   const [sameChat, setSameChat] = React.useState(false) // the review's Ask goes to this chat too: one Ask is enough
   const [tab, setTab] = React.useState<Tab>("overview")
-  const [talk, setTalk] = React.useState(false) // the Comments tab was opened: read then, and kept
-  const [said, setSaid] = React.useState<number | null>(null) // how many that read found
+  const [talk, setTalk] = React.useState(false) // an issue's Comments tab was opened: read then (a pull request's at once, for PersonalMarks), and kept
+  const [said, setSaid] = React.useState<{ comments: { id: string | number; body: string; author: string }[]; cut: boolean } | null>()
   const [ran, setRan] = React.useState(false) // the Checks tab, the same: an open log stays open
   const [target, setTarget] = React.useState<{ file: string; line: number } | null>(null)
   const panel = React.useRef<HTMLDivElement>(null)
@@ -348,14 +349,16 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
     return () => { current = false }
   }, [artFor, artAttempt])
   const artList = art?.status === 200 ? (art.body as { artifacts: Artifact[] }).artifacts : null
-  const patchOf = React.useRef<string | undefined>(undefined) // the head commit on screen when the diff was asked for
+  // Read once the pull request is on screen (PersonalMarks checks its added lines), and again for a new head commit.
+  const diffs = React.useRef(0)
   const loadDiff = async () => {
-    patchOf.current = item?.head
+    const mine = ++diffs.current
     setLoadingDiff(true)
-    setPatch(await readRef.current(true))
-    setLoadingDiff(false)
+    const reply = await readRef.current(true).catch(() => ({}) as GithubAnswer)
+    if (mine !== diffs.current) return
+    setPatch(reply); setLoadingDiff(false)
   }
-  React.useEffect(() => { if (tab === "diff" && !loadingDiff && (!patch || patchOf.current !== item?.head)) void loadDiff() }, [tab, item?.head, loadingDiff]) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { if (artFor !== null) { setPatch(null); void loadDiff() } }, [artFor]) // eslint-disable-line react-hooks/exhaustive-deps
   const files = React.useMemo(() => patch?.status === 200 ? filesOf(patch.body?.diff ?? "") : null, [patch])
   // A finding's file:line: the Diff tab, scrolled to that line once it is drawn.
   // A file-only finding, or a line outside the hunks, scrolls to the file instead.
@@ -397,9 +400,9 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
   // A P9 too old for this read has no such route: a linked machine's, or a phone's, answers a 404 with no word for it.
   const tooOld = art?.body?.error === "daemon-outdated" || (art?.status === 404 && !art.body?.error)
   const tabs: [Tab, string, number?][] = pull
-    ? [["overview", "Overview"], ["diff", "Diff"], ["checks", "Checks", item.checks?.length], ["comments", "Comments", said ?? item.comments.length], ["commits", "Commits", item.commits?.length],
+    ? [["overview", "Overview"], ["diff", "Diff"], ["checks", "Checks", item.checks?.length], ["comments", "Comments", said?.comments.length ?? item.comments.length], ["commits", "Commits", item.commits?.length],
       ...(art && !tooOld && (!artList || artList.length || tab === "artifacts") ? [["artifacts", "Artifacts", artList?.length] as [Tab, string, number?]] : [])]
-    : [["overview", "Overview"], ["comments", "Comments", said ?? item?.comments.length]]
+    : [["overview", "Overview"], ["comments", "Comments", said?.comments.length ?? item?.comments.length]]
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
       <DialogContent data-slot="github-reference" data-github-pane={pane} className="flex max-h-dvh flex-col gap-3 max-sm:h-dvh max-sm:max-w-none max-sm:rounded-none sm:h-5/6 sm:max-w-5xl">
@@ -469,10 +472,12 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
               {label}{n != null && <span className="text-xs tabular-nums text-muted-foreground">{n}</span>}
             </Button>)}
           </div>
+          {pull && <PersonalMarks body={item.body} comments={said?.comments ?? item.comments} waiting={said === undefined} textCut={said === null || !!said?.cut || item.body.length >= 60000 || (said?.comments ?? item.comments).some((c) => [12000, 65536].includes(c.body.length))} files={files} diffCut={!!patch?.body?.truncated} diffFailed={!!patch && patch.status !== 200 && !loadingDiff}
+            retry={() => void loadDiff()} panel={panel} tab={tab} show={(at) => { setTarget(at.file ? { file: at.file, line: at.line ?? 0 } : null); setTab(at.tab) }} />}
           <div ref={panel} role="tabpanel" aria-label={tabs.find(([k]) => k === tab)?.[1]} className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 text-sm">
-            {tab === "overview" && (item.body ? <Markdown text={item.body} github /> : <p className="text-muted-foreground">No description.</p>)}
+            {tab === "overview" && (item.body ? <div data-pr-text="overview"><Markdown text={item.body} github /></div> : <p className="text-muted-foreground">No description.</p>)}
             {pull && ran && <div hidden={tab !== "checks"}><GithubChecks head={item.head ?? ""} checks={item.checks} call={checks} stamp={attempt} showing={tab === "checks"} refresh={() => setAttempt((n) => n + 1)} openLink={openLink} /></div>}
-            {talk && <div hidden={tab !== "comments"}><GithubComments where={`${item.repo}#${number}`} count={setSaid} pull={pull} call={comments} stamp={attempt} jump={pull ? jump : undefined}
+            {(talk || pull) && <div hidden={tab !== "comments"}><GithubComments where={`${item.repo}#${number}`} pull={pull} call={comments} onRead={setSaid} stamp={attempt} jump={pull ? jump : undefined}
               refresh={() => void readRef.current().then((r) => { if (up.current && r.status === 200) setAnswer(r) })}
               card={(c, later, end) => <CommentCard c={c} later={later} jump={pull ? jump : undefined} Markdown={Markdown} end={end} />} flat={<div className="flex flex-col gap-2">
               {item.commentsIncomplete && <p className="text-xs text-muted-foreground">Some comments may be missing.</p>}
