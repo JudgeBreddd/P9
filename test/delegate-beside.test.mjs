@@ -15,6 +15,11 @@ test('a chat beside a working chat: its message waits behind the user\'s, its no
   const state = async (id) => (await call(instance, '/chat')).body.conversations.find((c) => c.id === id).state;
   const quiet = async (id) => { for (let i = 0; i < 100 && await state(id) === 'turn'; i += 1) await pause(100); assert.notEqual(await state(id), 'turn'); };
   await quiet(B); await quiet(a.conversation);
+  // Both in Auto: a sender narrower than a working chat is refused before any of this.
+  const start0 = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+  await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Auto' });
+  await until(instance, (e) => e.conversation === a.conversation && String(e.data?.content?.text ?? '').startsWith('mode:'), start0);
+  await quiet(a.conversation);
 
   const fresh = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
   await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'slow', mode: 'Auto' });
