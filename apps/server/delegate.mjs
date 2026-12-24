@@ -68,7 +68,7 @@ export const DELEGATE_TOOLS = (input) => {
     pause_schedule: 'Do not pause one the user scheduled unless they asked you to stop it.',
     list_schedules: 'Do not poll it to wait for a run; a scheduled prompt arrives as a message.',
     ask_user: 'Do not use it for a destructive action (deleting, overwriting, force-pushing): ask in your reply and wait for the yes.',
-    withdraw_ask: 'Do not withdraw an Ask to dodge an answer you expect to dislike.',
+    withdraw_ask: 'Do not withdraw an Ask to dodge an answer you expect to dislike, or a worker\'s that is still a real question.',
     chose_ask: 'Do not use it to give yourself a yes: on an Ask set to wait, wait. If you did go on, record it.',
     resume_sprint: 'Do not resume a sprint the user paused unless the user asked you to.',
     hands_off: 'Do not offer money, merges, sudo, logins, hardware or deleting as an option: those are asked each time.',
@@ -113,8 +113,8 @@ export const DELEGATE_TOOLS = (input) => {
     ['chose_ask', 'Say what you went with on one of your open Asks when you go on without the user\'s answer, before its time is up. The Ask stays open and shows your choice and why; '
       + 'the user keeps it (you are told nothing needs redoing) or picks another (you are told to change it).',
     input({ askId: { type: 'string' }, choice: { type: 'string', maxLength: CHOICE_MAX }, why: { type: 'string', maxLength: WHY_MAX } }, ['askId', 'choice'])],
-    ['withdraw_ask', 'Withdraw one of your open Asks once you no longer need its answer: it leaves the user\'s list. Only the chat that asked withdraws it; '
-      + 'one already answered or withdrawn returns ask-closed.', input({ askId: { type: 'string' } }, ['askId'])],
+    ['withdraw_ask', 'Withdraw one of your open Asks, or one of a chat you started, once its answer is no longer needed: it leaves the user\'s list, and that chat is told. '
+      + 'One already answered or withdrawn returns ask-closed.', input({ askId: { type: 'string' } }, ['askId'])],
     ['list_schedules', 'The prompts you scheduled (by: agent), then the ones the user scheduled on this chat (by: you), each soonest first: id, chat, text, once or every minutes, next run, paused, and the last run\'s result.', input({})],
     ['pause_schedule', 'Pause one of your scheduled prompts, or one the user scheduled on this chat, by id. Only the user resumes or removes theirs.', input({ id: { type: 'string' } }, ['id'])],
     ['remove_schedule', 'Delete one of your scheduled prompts by id.', input({ id: { type: 'string' } }, ['id'])],
@@ -1296,7 +1296,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // Asks (asks.mjs): no database, none, as for schedules.
   // A front chat worker's Ask and the user's answer to it are events for the front chat's back lane (the answer itself goes to the worker).
   const frontOf = (id) => { const at = chat.info(id)?.parent; return at && chat.front?.(at) && !shelved(at) ? at : null; };
-  const userAsks = chat.db ? createAsks({ chat, asleep, acts: { loop: pairAnswer, wake: wakeAnswer }, wake: (id) => (onHold(id) ? { error: 'paused' } : mayStart(id)), told: (kind, r) => { const front = frontOf(r.chat); if (!front) return;
+  const userAsks = chat.db ? createAsks({ chat, asleep, leads: (caller, id) => below(chat.family(), caller).includes(id), acts: { loop: pairAnswer, wake: wakeAnswer }, wake: (id) => (onHold(id) ? { error: 'paused' } : mayStart(id)), told: (kind, r) => { const front = frontOf(r.chat); if (!front) return;
     chat.planBar(front);
     if (kind === 'answered') notify(front, 'answered', `[p9] The user answered ${chat.info(r.chat)?.title ?? r.chat}'s Ask "${r.question.slice(0, 200)}": ${String(r.answer ?? '').slice(0, 600)}`, r.chat + ':answered:' + r.id); } }) : null, NO_ASKS = { error: 'asks-unavailable' };
   const limitResume = chat.db && usage ? createLimitResume({ chat, usage, gate: (id) => {
@@ -1946,10 +1946,10 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // stopped then (after a restart, say) and started within END_HOLD_MS gets no end line steered into its new turn.
   // A front chat's worker archived (by its front chat or the user): its line on the front chat's bar is ticked, its status kept. The hook fires
   // again at each turn end of an archived chat, so only an open line is written.
-  // Its open and held Asks close with it, and so do a worker's own worker's, however deep: nobody is left to need the answer.
+  // The open and held Asks of any chat another one started close with it: nobody is left to need the answer. One asked after the
+  // archive (the user wrote to it) stays, and so do those of a chat the user started: an answer carries its work on (asks.mjs deliver).
   chat.archived?.((id) => { const front = chat.info(id)?.parent;
-    let above = front; for (let n = 0; above && !chat.front?.(above); n += 1) above = n < 50 ? chat.info(above)?.parent : null;
-    if (above && chat.info(id)?.archived) userAsks?.closeAll(id);
+    if (front && chat.info(id)?.archived) userAsks?.closeAll(id, chat.db.prepare("SELECT max(at) AS at FROM events WHERE conversation = ? AND type = 'archived'").get(id).at ?? 0);
     if (front && chat.front?.(front) && chat.info(id)?.archived && chat.ledger(front).workers[id]?.open === true) chat.ledger(front, (l) => Object.assign(l.workers[id], { open: false, at: Date.now() })); });
   chat.settled((id, ok, how) => { const lead = chat.laneOf(id); if (lead) return void laneEnded(lead, id);
     if (chat.front?.(id)) chat.planBar(id);

@@ -1089,7 +1089,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     waiting list; it stays in the chat's history.
 - **Asks.** `ask_user` keeps an agent's question (at most 10 open per chat, with short limits on each field) in P9's
   database and returns at once; nothing is stored while Settings > Chat Focus > "Agents can ask without stopping" is off
-  (the default), and no tool turns it on. `withdraw_ask` and `chose_ask` touch only the caller's own. With `ifNoAnswer` a
+  (the default), and no tool turns it on. `chose_ask` touches only the caller's own; `withdraw_ask` also those of the chats it
+  started, at any depth, and tells that chat. P9's own questions are the user's alone. With `ifNoAnswer` a
   choice, P9 tells the agent to go on with that choice when its time (10 minutes unless it says) is up. That message is P9's,
   says it is not the user's answer or approval, and widens nothing: the chat keeps its mode and its approvals still ask. The
   agent names the choice and P9 cannot judge it, so "wait for what cannot be undone" is an instruction, not a control; a
@@ -1098,7 +1099,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   sprint paused or an approval open, it waits and the Ask shows no choice. The answer comes from the user
   over the same authenticated routes as the chat (`/asks`, the phone included, which can also change the switch)
   and goes to the asking chat as the user's own message, the way Send does, so it carries the agent's question text
-  inside a user message to the same chat that wrote it. An archived, gone or moved asker gets a new chat in its folder
+  inside a user message to the same chat that wrote it. Archiving a chat that another chat started withdraws its open Asks; a stopped one
+  keeps them, and the unused-chats check archives no chat with one open. Any other archived, gone or moved asker gets a new chat in its folder
   (else its project, else none), in the agent's default mode, carrying the question, the answer and the old chat's id.
 - **Scheduled prompts (O140).** `schedule_prompt` keeps a prompt in P9's database and sends it at its time,
   once or every 1 to 10,080 minutes, at most 20 per chat; `list_schedules` also lists the person's own on the caller's chat
