@@ -99,6 +99,10 @@ export const projectRoutes = (uuid) => {
     // The same shape for the Comments tab (pr-comments.mjs): 'reply', 'comment', 'resolve' or 'like', or its read.
     githubComments: ({ id, number, act, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (act === undefined || body(act)) && !Object.keys(rest).length
       && [act ? 'POST' : 'GET', `/chat/${id}/github/${number}/comments`, act],
+    // The Checks tab (pr-checks.mjs): its read, one check's log (job, whole: all of it), or 'again' and 'again-failed'.
+    githubChecks: ({ id, number, act, job, whole, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && !Object.keys(rest).length
+      && (act === undefined || (body(act) && job === undefined)) && (job === undefined ? whole === undefined : Number.isSafeInteger(job) && job > 0) && (whole === undefined || whole === true)
+      && [act ? 'POST' : 'GET', `/chat/${id}/github/${number}/checks${job ? `?job=${job}${whole ? '&whole=1' : ''}` : ''}`, act],
     // artifact and picture (its place in the artifact's text): that one picture instead of the list.
     githubArtifacts: ({ id, number, artifact, picture, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && !Object.keys(rest).length
       && (artifact === undefined ? picture === undefined : Number.isSafeInteger(artifact) && artifact > 0 && Number.isSafeInteger(picture) && picture >= 0)

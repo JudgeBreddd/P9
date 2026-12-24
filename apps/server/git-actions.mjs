@@ -49,9 +49,10 @@ const look = (cwd, args, env = {}, input) => run('git', [...QUIET, ...args], { c
 
 // A URL as the card may show it: any user name, password, query or fragment in it (where a token can sit) left out.
 // scheme://[userinfo@]host[path][?query][#fragment]: the authority ends at the first / ? or #, so userinfo is never
-// looked for past it, and the query and fragment are cut wherever the path ends.
-const URL_PARTS = /([a-z][\w+.-]*:\/\/)(?:[^/?#\s]*@)?([^/?#\s]*)([^?#\s]*)(?:[?#]\S*)?/gi;
-function redact(text) { return text.replace(URL_PARTS, '$1$2$3'); }
+// looked for past it, and the query and fragment are cut wherever the path ends. It starts at the :// and looks
+// back for the scheme, so a long word that is no URL (a minified file, a log line) is read once, not once per letter.
+const URL_PARTS = /:\/\/(?<=[a-z][\w+.-]{0,30}:\/\/)(?:[^/?#\s]*@)?([^/?#\s]*)([^?#\s]*)(?:[?#]\S*)?/gi;
+function redact(text) { return text.replace(URL_PARTS, '://$1$2'); }
 export const urlLabel = (url) => redact(url);
 
 // A PR's hover lines for the side panel (git-state.mjs prMark): title, state, checks, review, merge. Written here, not in

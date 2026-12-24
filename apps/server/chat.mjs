@@ -32,6 +32,7 @@ import { createProjects, IN_P9 } from './projects.mjs';
 import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { reportFailure, short } from './failures.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
+import { limitLine, onlyBusy, ownLimit, readLimit } from './usage-limit.mjs';
 import { NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { defaultEffort } from '../../packages/protocol/effort.mjs';
 import { readPiece } from './pieces.mjs';
@@ -452,7 +453,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const WARN = 'Warning: ', warns = (text) => text.slice(0, WARN.length).toLowerCase() === WARN.toLowerCase();
   const replyChunk = `type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
     AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%'`;
-  const said = db.prepare(`SELECT cursor, type, data FROM events WHERE conversation = ? AND (type = 'user' OR (${replyChunk}))
+  const said = db.prepare(`SELECT cursor, type, data, at FROM events WHERE conversation = ? AND (type = 'user' OR (${replyChunk}))
     ORDER BY cursor DESC LIMIT 1`);
   const runFrom = db.prepare(`SELECT cursor FROM events WHERE conversation = ? AND cursor < ? AND (type = 'user' OR (type = 'update'
     AND json_extract(${valid}, '$.sessionUpdate') = 'tool_call')) ORDER BY cursor DESC LIMIT 1`);
@@ -1095,8 +1096,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const limited = () => limitedMap ??= new Map(Object.entries(pref('plan-limit')));
   const noteLimit = (session, info) => {
     if (!info || session.profile) return;
-    const account = session.account ?? '', map = limited();
-    const until = info.status === 'rejected' || info.isUsingOverage || info.overageInUse ? (Number.isFinite(info.resetsAt) ? info.resetsAt * 1000 : Number.MAX_SAFE_INTEGER) : undefined;
+    const extra = info.isUsingOverage || info.overageInUse, account = session.account ?? '', map = limited();
+    session.rejected = info.status === 'rejected' && !extra ? info : null; // what sayLimited reads the window and its reset from
+    const until = info.status === 'rejected' || extra ? (Number.isFinite(info.resetsAt) ? info.resetsAt * 1000 : Number.MAX_SAFE_INTEGER) : undefined;
     if (map.get(account) === until) return;
     if (until === undefined) map.delete(account); else map.set(account, until);
     setPref('plan-limit', Object.fromEntries(map));
@@ -1262,6 +1264,26 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return;
     }
     recordAccountLimitHit(session.account);
+  };
+  // A turn that ended on a plan limit leaves a 'limited' event after its end: { provider, window, resetsAt, source, busy }.
+  // The agent's own figures (source 'agent') go before its words ('message'); resetsAt and source are null when neither says.
+  // busy: the agent said only that requests come too fast, so the plan's usage may not have run out.
+  const sayLimited = (id, session, text, error, at = Date.now()) => {
+    const told = readLimit(text, at), own = ownLimit(session.rejected, error, at), resetsAt = (own ?? told).resetsAt;
+    emit(id, 'limited', { provider: session.provider, window: own?.window ?? told.window, resetsAt, source: own ? 'agent' : resetsAt === null ? null : 'message', busy: !own && Boolean(error) && onlyBusy(error) });
+  };
+  // The same for a turn, or a run nobody prompted, that ended normally with the limit as its reply. One reply is told once.
+  // Read from the newest piece of the reply: the agents send the limit whole, and a run nobody prompted has no break
+  // between the reply before it and its own.
+  const limitedSince = db.prepare("SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type = 'limited' LIMIT 1");
+  const replyLimited = (id, session) => {
+    flushChunks(id);
+    const last = said.get(id);
+    if (last?.type !== 'update') return;
+    const line = limitLine(JSON.parse(last.data).content.text);
+    if (!line || limitedSince.get(id, last.cursor)) return;
+    recordLimitHit(session, { data: { errorKind: 'rate_limit' } });
+    sayLimited(id, session, line, null, last.at);
   };
   const limitHits = () => Object.fromEntries(db.prepare("SELECT key, value FROM prefs WHERE key LIKE 'limit-hit:%'").all()
     .map((r) => [r.key.slice('limit-hit:'.length), Number(r.value)]).filter(([, v]) => Number.isFinite(v)));
@@ -1513,7 +1535,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // an ask is open (the ask moved the chat already), or a compaction holds the run (a compaction's end runs the hooks only).
   const unpromptedEnd = (session, id, ended = false) => {
     if (ended) { clearTimeout(session.quiet); clearTimeout(session.ghost); session.quiet = session.ghost = session.marked = null; }
-    if (ended && live.get(id) === session && !session.turn && !session.stopping && !session.unstop && !session.compacting && !session.pending.size) emit(id, 'turn-end', { stopReason: 'end_turn', unprompted: true });
+    if (ended && live.get(id) === session && !session.turn && !session.stopping && !session.unstop && !session.compacting && !session.pending.size) { emit(id, 'turn-end', { stopReason: 'end_turn', unprompted: true }); replyLimited(id, session); }
     if (live.get(id) === session && !session.turn && !session.stopping && !session.compacting && session.held.length + session.queued.length === 0) for (const hook of settledHooks) { try { hook(id, true, 'unprompted'); } catch {} }
   };
   // O194 FIX1: a marked run whose end mark never comes (the adapter crashed mid-run, a lost update) falls back to the
@@ -1607,6 +1629,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!run) return;
     clearTimeout(run.timer);
     session.compacting = null;
+    if (ran && live.get(id) === session && !session.turn && !session.stopping) replyLimited(id, session);
     if (ran && live.get(id) === session && !session.turn && !session.stopping && session.held.length + session.queued.length === 0) for (const hook of settledHooks) { try { hook(id, true); } catch {} }
   };
   // O171 (framing): a Setup file's text the user approved by pressing Start sprint (the Start record holds each sent
@@ -3672,7 +3695,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // result.usage is the turn's token counts (ACP PromptResponse); the usage view sums them, or counted (O190, ledger.mjs:
       // the reply's model_usage, compactions included) when the reply has it. origin: where a profile chat's turn ran (the
       // account pool of the address it started with, and the profile's model), so Cost prices it by that, not by a later edit.
-      const done = (result) => { ended = result; untake(id); if (rules?.started) startSent(id); if (session.turn === turn) { const all = counted(result); emit(id, 'turn-end', { stopReason: result.stopReason, ...(session.cut === turn && session.cutWhy && { reason: session.cutWhy }), ...(result.usage && { usage: result.usage }), ...(all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) }); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), result.usage, result.stopReason); } catch {} } } };
+      const done = (result) => { ended = result; untake(id); if (rules?.started) startSent(id); if (session.turn === turn) { const all = counted(result); emit(id, 'turn-end', { stopReason: result.stopReason, ...(session.cut === turn && session.cutWhy && { reason: session.cutWhy }), ...(result.usage && { usage: result.usage }), ...(all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) }); if (result.stopReason !== 'cancelled') replyLimited(id, session); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), result.usage, result.stopReason); } catch {} } } };
       // new Promise: a synchronous throw is a failed prompt too, so the start block is freed, not held as on its way.
       // MC-15: the files the turn changed outside its edit calls, as one finished edit call, before its turn-end (or error).
       const shellEdits = () => shellFrom.then((from) => shellEnd(from, session.cwd, edits.named, [...edits.runs.values()])).then((content) => {
@@ -3745,7 +3768,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, cutLine); // not read: the next prompt says it
           if (session.turn === turn) for (const hook of turnFailedHooks) { try { hook(id, turn, Boolean(solo)); } catch {} }
           if (tmpNoteSent && !session.tmpNote) session.tmpNote = tmpNoteSent; // #633: not read, so the next prompt carries it
-          if (rules?.started) startLost(id); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session, id); emit(id, 'error', { message: profileError(error, session), ends: true }); } }, // the error line ends every open ask on every screen, so the agent's waits end too
+          if (rules?.started) startLost(id); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session, id); emit(id, 'error', { message: profileError(error, session), ends: true }); if (isRateLimitError(error)) sayLimited(id, session, error.message, error); } }, // the error line ends every open ask on every screen, so the agent's waits end too
       ).finally(() => {
         if (session.turn !== turn) return;
         session.lastTurn = { turn, tool: toolNow(session), at: Date.now() }; // onExit's, for a death that ends the turn first
