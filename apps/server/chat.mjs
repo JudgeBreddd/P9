@@ -33,6 +33,7 @@ import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { reportFailure, short } from './failures.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
 import { limitLine, onlyBusy, ownLimit, readLimit } from './usage-limit.mjs';
+import { dropWait, recordWait, waiting as limitWait } from './limit-resume.mjs';
 import { NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { defaultEffort } from '../../packages/protocol/effort.mjs';
 import { readPiece } from './pieces.mjs';
@@ -1270,7 +1271,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // busy: the agent said only that requests come too fast, so the plan's usage may not have run out.
   const sayLimited = (id, session, text, error, at = Date.now()) => {
     const told = readLimit(text, at), own = ownLimit(session.rejected, error, at), resetsAt = (own ?? told).resetsAt;
-    emit(id, 'limited', { provider: session.provider, window: own?.window ?? told.window, resetsAt, source: own ? 'agent' : resetsAt === null ? null : 'message', busy: !own && Boolean(error) && onlyBusy(error) });
+    const limit = { provider: session.provider, window: own?.window ?? told.window, resetsAt, source: own ? 'agent' : resetsAt === null ? null : 'message', busy: !own && Boolean(error) && onlyBusy(error) };
+    // A question another chat asked on the side is that chat's to ask again, so it leaves no wait.
+    emit(id, 'limited', limit, session.solo ? undefined : () => recordWait(db, id, limit, session.profile ? profileAccount(id) : session.provider));
   };
   // The same for a turn, or a run nobody prompted, that ended normally with the limit as its reply. One reply is told once.
   // Read from the newest piece of the reply: the agents send the limit whole, and a run nobody prompted has no break
@@ -2260,6 +2263,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   async function comeBack(id, wasCut, goal) {
     const conversation = row(id);
     if (!conversation || conversation.archived) return 'none';
+    if (limitWait(db, id)) return 'idle'; // it goes on when its usage resets (limit-resume.mjs), not at a restart
     if (!conversation.session) return 'idle'; // its agent never started: nothing to go on with, and its message's outcome is unknown
     if (goal && !wasCut && db.prepare("SELECT CASE WHEN json_valid(data) THEN data ->> '$.stopReason' END AS why FROM events WHERE conversation = ? AND type = 'turn-end' ORDER BY cursor DESC LIMIT 1").get(id)?.why === 'cancelled') goal = null;
     if (!goal && !wasCut) return 'idle';
@@ -3056,7 +3060,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id, 'came-back:' + id); // every pref keyed by the chat, so none outlives it
       const lane = api.backLane(id); // a deleted front chat's back lane goes with it, after this delete
       if (lane) Promise.resolve().then(() => projects.chats.delete(lane)).catch(() => {});
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id); // the back lane's own rows, and a move's (move.mjs)
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id, 'limit-wait:' + id); // the back lane's own rows, a move's (move.mjs), and a wait for its usage
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id); listMetaCache.delete(id);
       goals.delete(id); repoCleared.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
@@ -3815,7 +3819,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // reason: what sent the stop ('escape-key', 'stop-chat', ...), written on that turn's turn-end.
     async cancel(id, by, now, reason) {
       const session = ID.test(id) && live.get(id);
-      if (!session?.turn && !session?.quiet && !session?.ghost && !session?.unstop) return refused(409, 'no-turn');
+      // A Stop also ends the chat's wait for its usage to reset, the only thing to stop when nothing runs.
+      const dropped = !now && ID.test(id) && dropWait(db, id);
+      if (!session?.turn && !session?.quiet && !session?.ghost && !session?.unstop) return dropped ? { status: 200, ok: true } : refused(409, 'no-turn');
       // A question or approval still open is declined, prompted turn or not, so the agent's wait on it ends.
       cancelAsks(session, id);
       if (!session.turn) {
@@ -3941,6 +3947,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // A7 Delegate (delegate.mjs). info: one chat as the tools need it; mode is the name in MODES, null until its agent runs.
     // A2 step 5: the chat's goal as its agent last said it, or null (none, or cleared).
     goal: (id) => (ID.test(id ?? '') ? goalNow(id) : null),
+    lastGoal: (id) => (GOALS[row(id)?.provider] ? goalOfLastRun(id) : null), // the goal its last agent run held
     info(id) {
       const c = ID.test(id ?? '') && row(id);
       if (!c) return null;
