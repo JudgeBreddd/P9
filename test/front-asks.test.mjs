@@ -76,6 +76,24 @@ test('Capcom Asks: a worker\'s Ask waits for the back lane; passed on, the user 
   console.log('PASS Capcom Asks: held, passed on, answered by the user, the lane told');
 });
 
+test('Capcom lanes: a worker\'s note to its Capcom while the back lane works enters the lane\'s running turn, as it would its lead\'s; Capcom\'s chat gets nothing', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  const { p, w, lane, at } = await setUp(t, instance);
+  const steers = () => { try { return fs.readFileSync(path.join(instance.workspace, 'steers.log'), 'utf8'); } catch { return ''; } };
+  hold(instance, true);
+  const asked = await w.tool('ask_user', { question: 'Pick a colour?', ifNoAnswer: 'wait' });
+  await reached(instance, lane, asked.askId, at);
+  assert.equal((await rows(instance)).find((c) => c.id === p.conversation).state === 'turn', false, 'Capcom\'s own chat is working');
+  assert.equal((await w.tool('send_chat', { chat: p.conversation, text: 'the branch is pushed', when: 'note' })).sent, 'as a note to its back lane');
+  for (let i = 0; i < 100 && !steers().includes('the branch is pushed'); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.match(steers(), /\[p9\] W1 says: the branch is pushed/, 'the note did not enter the lane\'s running turn');
+  // Not kept as a chat beside it would be: no row of its own, nothing waiting for the lane's next message.
+  assert.deepEqual((await events(instance, lane)).filter((e) => e.cursor > at && ['note', 'held'].includes(e.type)).map((e) => e.type), []);
+  hold(instance, false);
+  await laneSaid(instance, p.conversation, `W1 asks (ask ${asked.askId})`, at);
+  assert.deepEqual(await leaked(instance, p.conversation, at), [], 'the note reached Capcom\'s chat');
+});
+
 test('Capcom Asks: the lane answers an Ask itself, marked as Capcom\'s, and hears no answer event; archiving the worker withdraws its held Ask', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   const { p, l, w, worker, lane, at } = await setUp(t, instance);
