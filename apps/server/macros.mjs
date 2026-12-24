@@ -160,7 +160,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
 
   const store = {
     // last: the macro this project last ran or sent (the card's split button), kept in prefs.
-    list: async (id) => (await project(id)) ?? (async ({ macros, whole }) => ({ status: 200, macros: listed(id, macros), last: pref('macro-last:' + id), ...(!whole && { damaged: true }) }))(await read(id)),
+    list: async (id) => (await project(id)) ?? (async ({ macros, whole }) => ({ status: 200, macros: listed(id, macros), last: pref('macro-last:' + id) ?? null, ...(!whole && { damaged: true }) }))(await read(id)),
     // rev: an edit's, the entry as the form opened it (left out for a new macro); a changed or gone entry is refused.
     // The setup and settle roles are one macro's each: saving one with a role takes it (setup with its wait) from the
     // macro that had it, which keeps its trust if it had it (U11 PR3; the form says so before the save).
