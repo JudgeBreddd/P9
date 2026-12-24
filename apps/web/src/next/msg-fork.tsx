@@ -1,6 +1,6 @@
 // Fork under a reply: a new chat that holds this one up to and including that reply, opened when it is made. While it
 // is being made, and after it could not be made or opened, its row stays shown (data-shown) so the result is seen with
-// the pointer elsewhere. With from, it is the rest of a fork's first line instead: that the files are shared, and the
+// the pointer elsewhere. With from, it is the rest of the line where a fork begins instead: that the files are shared, and the
 // way back to the chat it came from.
 import * as React from "react"
 import { GitForkIcon, XIcon } from "lucide-react"
@@ -15,9 +15,12 @@ export default function MsgFork({ store, chat, at, from }: { store: unknown; cha
   const [said, setSaid] = React.useState("")
   const [busy, setBusy] = React.useState(false)
   const [made, setMade] = React.useState("")
+  // Off once this button is gone from the screen: its chat was closed, in the main view or in a split pane.
+  const here = React.useRef(true)
+  React.useEffect(() => { here.current = true; return () => { here.current = false } }, [])
   if (from) return (<>
     {" The files are not copied: both chats work in the same folder."}
-    {from.working && " The original chat is still working in this folder, so both could change the same files."}
+    {from.working && " The original chat was working in this folder when this fork was made, so both may change the same files."}
     {said
       ? <span className="ms-2" data-slot="fork-origin-gone">{said}</span>
       : <Button type="button" variant="outline" size="xs" className="ms-2" data-slot="fork-origin" onClick={() => { if (!s.selectChat(from.id)) setSaid("That chat is gone.") }}>Open the original</Button>}
@@ -29,7 +32,7 @@ export default function MsgFork({ store, chat, at, from }: { store: unknown; cha
     // The new chat reaches the list as the daemon's own event, a moment after the answer. Someone who opened another
     // chat meanwhile stays there.
     let open = false
-    for (let i = 0; id && i < 50 && s.getState().activeChatId === chat && !(open = s.selectChat(id)); i++) await new Promise((done) => setTimeout(done, 100))
+    for (let i = 0; id && i < 50 && here.current && s.getState().activeChatId === chat && !(open = s.selectChat(id)); i++) await new Promise((done) => setTimeout(done, 100))
     setBusy(false)
     // Made but not shown here: say so, or the next press makes a second one.
     if (id && !open) setMade(`The fork was made. Look for "${r.body?.title ?? "Fork of this chat"}" in the chat list.`)

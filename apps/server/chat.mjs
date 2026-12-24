@@ -4015,7 +4015,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const now = row(id), cut = now && forkPoint(now, body.at);
       if (!cut) { await projects.chats.delete(fork); return refused(409, 'fork-unavailable'); }
       const repo = repoOf(id);
-      emit(fork, 'forked', { from: id, title: conversation.title, ...(row(id).state === 'turn' && { working: true }) });
+      const working = row(id).state === 'turn';
       db.exec('BEGIN');
       try {
         ledger.copy(id, fork, cut.through);
@@ -4023,6 +4023,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (repo) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('repo:' + fork, repo);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); await projects.chats.delete(fork); throw error; }
+      // After the copied history, where the new chat begins: above it, a long history would hide that the files are shared.
+      emit(fork, 'forked', { from: id, title: conversation.title, ...(working && { working: true }) });
       indexLater();
       wakeAll('update', fork);
       return { status: 201, conversation: fork, title: row(fork)?.title };
