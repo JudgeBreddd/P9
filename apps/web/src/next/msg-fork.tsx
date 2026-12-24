@@ -32,6 +32,6 @@ export default function MsgFork({ store, chat, at, from }: { store: unknown; cha
     <Button type="button" variant="ghost" size="icon-xs" data-slot="msg-fork" aria-label="Fork from this reply" title={said || "Fork: a new chat up to this reply"} disabled={busy} onClick={() => void go()}>
       {said ? <XIcon data-slot="fork-failed" className="text-destructive" /> : <GitForkIcon />}
     </Button>
-    <span className="text-xs text-destructive" data-slot="fork-said" aria-live="polite">{said}</span>
+    <span className="self-center text-xs text-destructive" data-slot="fork-said" aria-live="polite">{said}</span>
   </>)
 }
