@@ -989,8 +989,7 @@ test('PR view: state badge follows refTone colours and shows Artifacts 0 when em
   page.on('pageerror', (e) => errors.push(e.message));
   await page.addInitScript(({ LIST, history, HEAD, PRS }) => {
     window.p9 = { version: '0.1.10', chat: async (action, body) => {
-      if (action === 'list') return { status: 200, body: { conversations: LIST } };
-      if (action === 'profiles') return { status: 200, body: { profiles: [{ id: 'claude', name: 'Claude', models: [{ id: 'sonnet', name: 'Sonnet' }] }] } };
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'newChatDefaults') return { status: 200, body: {} };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }] } };
       if (action === 'events' && body.only) return { status: 200, body: { events: history.filter((e) => body.only.includes(e.conversation)), cursor: 10 } };
