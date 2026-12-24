@@ -57,7 +57,7 @@ import {
 import { FocusSwitcher, type FocusItem, type FocusMode } from "@/components/ui/focus-switcher"
 import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
-import { MacroCard } from "@/components/ui/macro-card"
+import { MacroCard, type MacroItem } from "@/components/ui/macro-card"
 import {
   ModelMenu,
   type ModelAgent,
@@ -2839,7 +2839,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const workers = rowsOf("workers", allWorkers, (c: ChatThread) => c.state === "running" || c.state === "needs-review")
     const askOpen = openAsks.filter((a) => a.state === "open").length
     const asksShown = shows("asks", askOpen > 0)
-    const macroRows = rowsOf("macros", snap.macros, (m: { running?: boolean }) => !!m.running)
+    const macroRows = rowsOf("macros", snap.macros as MacroItem[], (m) => !!m.running)
     const macrosShown = on("macros") || macroRows.length > 0
     const showUsage = on("usage") || on("context")
     const noteStamp = (snap as { noteStamp?: number }).noteStamp ?? 0
