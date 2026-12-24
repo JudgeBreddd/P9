@@ -41,6 +41,7 @@
     "gate:17": "node scripts/with-tmp.mjs node scripts/gate.mjs --phase17",
     "build:dev": "vite build --config apps/dev/vite.config.mjs",
     "package:linux": "node scripts/package-linux.mjs",
+    "package:mac": "node scripts/package-mac.mjs",
     "package:win": "node scripts/package-windows.mjs"
   },
   "dependencies": {
@@ -263,6 +264,19 @@
           "to": "tmux/tmux"
         }
       ]
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "identity": "-",
+      "hardenedRuntime": false,
+      "category": "public.app-category.developer-tools",
+      "artifactName": "p9-event-horizon-${version}-mac-${arch}.${ext}",
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "P9 connects to the machines you add, which may be on your own network."
+      }
     },
     "nsis": {
       "oneClick": false,

@@ -9,6 +9,7 @@ import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { issueLink } from '../server/anymouse.mjs';
+import { SWAP, bundleOf } from './mac-swap.mjs';
 
 // 180 s, not less: a first daemon start has taken 90 s on CI, and a slow machine must not roll back a working update.
 export const START_MS = 180_000, TRIES = 2;
@@ -106,7 +107,8 @@ export const quoteWindows = (arg) => !arg || /[\s"]/.test(arg)
 
 // The launcher's rollback run. Windows: wait for this app to quit, run the version's kept installer (or the release's,
 // checked against its latest.yml) with /S, set daemon\current back, start the app. Linux: copy the kept AppImage over this
-// one, set daemon/current back, restart the daemon, start it. The launcher checks every value again.
+// one, set daemon/current back, restart the daemon, start it. The launcher checks every value again. A Mac: the app the update
+// replaced goes back in its place (mac-swap.mjs), the broken one is kept as failed.app; no launcher of its own.
 export function launcherCommand({ to, from, platform = process.platform, env = process.env, share = shareRoot(platform, env),
   exe = process.execPath, arch = process.arch, pid = process.pid }) {
   if (![to, from].every(isVersion)) throw new Error('version-refused');
@@ -124,6 +126,7 @@ export function launcherCommand({ to, from, platform = process.platform, env = p
       Buffer.from(HOP, 'utf16le').toString('base64')], launcher,
       env: { ...env, P9_LAUNCH_FILE: powershell, P9_LAUNCH_ARGS: launcher.slice(1).map(quoteWindows).join(' ') } };
   }
+  if (platform === 'darwin') return { file: '/bin/sh', args: ['-c', SWAP, 'p9-swap', String(pid), bundleOf(exe) ?? '', path.join(share, 'previous.app'), path.join(share, 'failed.app')], env };
   // The AppImage's mount, and its PATH entries, go once it quits (teh.mjs appImageService does the same).
   const { APPDIR, APPIMAGE, ARGV0, OWD, ...rest } = env;
   return { file: '/bin/sh', args: [path.join(share, 'launcher', 'p9-launch.sh'), '--rollback', to, from, APPIMAGE ?? '', String(pid)],
@@ -198,7 +201,8 @@ export function sanitize(text, { home = os.homedir(), user = os.userInfo().usern
   return out;
 }
 
-const INSTALL = { 'win32 x64': 'Windows installer (x64)', 'win32 arm64': 'Windows installer (arm64)', 'linux x64': 'Linux AppImage', 'linux arm64': 'Linux AppImage' };
+const INSTALL = { 'win32 x64': 'Windows installer (x64)', 'win32 arm64': 'Windows installer (arm64)', 'linux x64': 'Linux AppImage', 'linux arm64': 'Linux AppImage',
+  'darwin x64': 'Mac (Intel)', 'darwin arm64': 'Mac (Apple chip)' };
 // GitHub's prefilled bug form (.github/ISSUE_TEMPLATE/bug.yml field ids) with the sanitized log, cut to fit a link.
 export function reportLink({ from, to, log, platform = process.platform, arch = process.arch }) {
   return issueLink({ template: 'bug.yml', title: `P9 ${from} did not start, P9 went back to ${to}`,

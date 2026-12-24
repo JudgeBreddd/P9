@@ -173,6 +173,14 @@ body {
 [data-slot="thread-scroll"] {
   overscroll-behavior: contain;
 }
+/* The controls under a message: hidden until the pointer is over the message, one of them has the keyboard or its box
+   is open; where there is no pointer to hover with, always shown, faint, with finger-sized buttons. Its room is kept,
+   so nothing moves. It is the box its screen-reader line is placed in, so that line cannot stick out of the thread. */
+[data-slot="msg-controls"] { @apply relative flex gap-0.5 text-muted-foreground opacity-0 transition-opacity; }
+[data-slot="msg-controls"]:has(:focus-visible, [data-popup-open]) { opacity: 1; }
+@media (hover: hover) { :hover > [data-slot="msg-controls"] { opacity: 1; } }
+@media (hover: none) { [data-slot="msg-controls"] { opacity: 0.6; } }
+@media (pointer: coarse) { [data-slot="msg-controls"] :is(button, span:first-child) { @apply size-9; } }
 /* No blur inside the chat's scroller, nor on the workspace panel that floats
    over the scroller's right edge: behind both is only the plain thread and the
    page's soft gradients, so the blur shows nothing (screenshots match with and
