@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { REMOTE_WHY, keyChanged, keyNeeded, KEY_SAID, lastLine, installWhy, keepLine, elapsed } from "../daemon-label.mjs"
+import { noLocal } from "./keys.mjs"
 import hole from "../black-hole.html?raw"
 import "../styles/black-hole.css"
 
@@ -177,7 +178,7 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
               {i.tail.split("\n").filter((l) => !l.startsWith("P9_")).join("\n")}
             </pre>
           )}
-          <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => void p9?.server?.(null)}>Use this computer instead</Button>
+          <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => void p9?.server?.(null)}>{noLocal() ? "Pick another machine" : "Use this computer instead"}</Button>
         </DialogContent>
       </Dialog>
       {/* Row 78: ssh's password for a remote with no key set up. */}

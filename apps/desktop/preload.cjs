@@ -82,6 +82,8 @@ contextBridge.exposeInMainWorld('p9', Object.freeze({
   // before the daemon answers; GET /agents still replaces it (a remote server's may differ). { agents, local }: local is true
   // when the daemon in use is this computer's own (review 13; security.mjs CATALOG).
   agents: ipcRenderer.sendSync('p9:agents'),
+  mac: process.argv.includes('--p9-mac'), // a Mac's window: Cmd where the others use Ctrl (next/keys.mjs)
+  noLocal: process.argv.includes('--p9-no-local'), // no P9 on this computer: the window only works on a remote
   source: process.argv.includes('--p9-source'), // a source checkout: Settings shows Rebuild + reload
   sample: ipcRenderer.sendSync('p9:sample'), // null unless an unpackaged test run set P9_SAMPLE_DATA=1
 }));

@@ -1,0 +1,50 @@
+# The Mac app, built and used on GitHub's own Macs, one of each chip: installed from its .dmg, connected over ssh, updated.
+name: Mac app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [o600-mac-window] # TEMPORARY: out before the PR
+  pull_request:
+    paths: ['apps/desktop/mac*.mjs', 'apps/desktop/updater.mjs', 'apps/desktop/start.cjs', 'apps/web/src/next/mac-welcome.tsx',
+      'scripts/package-mac.mjs', 'scripts/mac-check.mjs', '.github/workflows/mac-app.yaml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.14.0
+          cache: pnpm
+      - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
+      - run: pnpm package:mac
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/mac/*.dmg
+          archive: false
+          retention-days: 30
+      - name: Install it, connect, close and reopen, update
+        run: node scripts/mac-check.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mac-check-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/mac-check
+            !${{ runner.temp }}/mac-check/keys
+          retention-days: 30

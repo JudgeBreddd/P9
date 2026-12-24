@@ -1,3 +1,5 @@
+import { noLocal } from './next/keys.mjs';
+
 // The daemon line's words and hover text for one window.p9.getStatus() answer, for /next's status bar.
 // REMOTE_WHY is also the connecting layer's line.
 // Remote mode (desktop/remote.mjs): why the window is not on the remote yet.
@@ -21,7 +23,7 @@ export const REMOTE_WHY = {
 /** @returns {[string, string]} the line and its hover text */
 export function daemonLabel(r) {
   if (r.mode === 'server') return [r.status === 'ok' ? 'Connected to ' + r.host : (REMOTE_WHY[r.error ?? ''] ?? 'Remote unavailable (' + r.error + ')'),
-    'Remote mode: chats, Mission Control and the terminal run on ' + r.host + '. Disconnect switches back to this computer and turns P9 off there.'];
+    'Remote mode: chats, Mission Control and the terminal run on ' + r.host + '. ' + (noLocal() ? 'Disconnect turns P9 off there.' : 'Disconnect switches back to this computer and turns P9 off there.')];
   // The saved folder was not there when the daemon started (an unplugged drive, an offline share): it runs on the default.
   if (r.status === 'ok' && r.savedWorkspace) return ['Workspace folder not found: ' + r.savedWorkspace + '. Using ' + r.workspace + ' for now',
     'P9 goes back to ' + r.savedWorkspace + ' the next time its background service starts with that folder there (plug the drive in, then restart P9 or sign in again).'];
