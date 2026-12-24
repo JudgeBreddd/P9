@@ -481,7 +481,12 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     const reads = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'githubReference').map(c => ({ id: c[1].id, number: c[1].number })));
     const view = n => page.getByRole('dialog', { name: `#${n} Phone settings` });
-    const shut = async n => { await page.keyboard.press('Escape'); await view(n).waitFor({ state: 'hidden' }); };
+    // Escape goes to whatever has focus, and the view takes it a moment after it shows (over a phone's drawer too).
+    const shut = async n => {
+      await page.waitForFunction(() => document.activeElement?.closest('[data-slot="github-reference"]'));
+      await page.keyboard.press('Escape');
+      await view(n).waitFor({ state: 'hidden' });
+    };
 
     // In the chat: the question's and the why's numbers are links; the answer buttons are as they were.
     const block = page.locator(`[data-ask-block="${Q1}"]`);
@@ -533,6 +538,8 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
     await shut(21);
     assert.equal(await box('Close #21').isChecked(), false);
     await box('Close #22').click();
+    await box('Close #22').scrollIntoViewIfNeeded();
+    await shot('ask-pick-dark');
 
     // Ask a question from the view: the number is in the box, and on a phone the list is out of its way.
     await list.getByRole('button', { name: '#15', exact: true }).click();
