@@ -52,7 +52,11 @@ const stepStatus = s => s === 'completed' || s === 'ended' ? 'done' : s === 'fai
 // one that does go on (a background task) says so with its next update. Here and not in chat-events.mjs, as the Ask below.
 const SETTLES = ['turn-end', 'moving', 'exited', 'stopped', 'interrupted'];
 const endTools = (s) => { for (const e of s.events) if (e.t === 'tool' && e.status !== 'completed' && e.status !== 'failed') e.status = 'ended'; };
+// What ends a chat's wait after a usage limit (server limit-resume.mjs waitOf): its row goes at once, not at P9's next word.
+const endsLimit = (type, d) => (type === 'user' && !d?.ask) || type === 'archived' || type === 'handed-off' || (type === 'stopped' && !d?.by && !d?.quit);
 export const apply = (s, ev, into, on) => { const d = ev.data;
+  if (ev.type === 'limit-wait') { s.limit = d?.limit ?? null; return null; }
+  if (s.limit && endsLimit(ev.type, d)) s.limit = null;
   if (ev.type === 'user' && s.events?.length) { const i = s.events.findIndex(x => x.opt != null && x.text === (d?.text ?? '')); if (i >= 0) s.events.splice(i, 1); }
   if (ev.type !== 'ask') { const r = applyEvent(s, ev, into, on); if (SETTLES.includes(ev.type) || (ev.type === 'error' && d?.ends)) { endTools(s); s.endSeen = true; } return r; }
   if (raises(ev.type, d)) s.raised = Math.max(s.raised || 0, ev.at);
@@ -213,10 +217,12 @@ const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a proje
 const sprintOf = c => c.parent ? { task: c.task ?? null, ready: c.ready ?? null, verdict: c.verdict ?? null, idleSince: c.idleSince ?? null, work: c.queue ?? null, paused: !!c.paused } : null;
 // quiet: stopped or moved before anything was sent (the daemon's sent: false; a row without it is shown), so the list leaves it out until it is opened (the old panel's rule).
 const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, quiet: c.sent === false && ['stopped', 'moved'].includes(c.state), agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
-  created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, repo: c.repo ?? null, archived: !!c.archived, askable: !!c.askable, links: c.links ?? [], front: !!c.front, parent: c.parent ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
+  created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, repo: c.repo ?? null, archived: !!c.archived, askable: !!c.askable, links: c.links ?? [], front: !!c.front, parent: c.parent ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, limit: c.limit ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, tasks: c.tasks ?? 0, taskList: c.taskList ?? [], turnAt: c.state === 'turn' || c.unprompted ? c.turnAt ?? null : null, events: [], loaded: false });
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
 const PAGE = 500;
+const NOT_RESUMED = 'Not changed', LIMIT_WHY = { 'waiting-for-user': 'this chat waits for your answer first', 'turn-running': 'this chat is working already', 'sprint-paused': 'its sprint is paused', 'agent-lock-on': 'the agent lock is on',
+  'no-limit': 'this chat no longer waits on a limit', 'not-waiting': 'this chat no longer waits on a limit', 'no-reset-time': 'P9 does not know when the limit resets', closed: 'its sprint is closed' };
 // The old screen's words for a read P9 refused or never answered.
 const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Update or restart it. Retrying…'
   : r?.status === 401 || r?.status === 403 ? `P9 refused this window (${r.body?.error || 'HTTP ' + r.status}). Retrying…`
@@ -482,7 +488,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const thread = (s, held) => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.findLast(e => e.t !== 'lane')?.t ?? null, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
-    updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
+    updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), ...(s.limit && { limit: s.limit }), worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
     ...(s.sprintClosed && { sprintClosed: true }), // a closed sprint's lead: its Workers keep Clear this chat
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
@@ -843,6 +849,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     tailed(f, r?.body ?? { events: [] });
     replay(f, [...r?.body.events ?? [], ...s.buf]);
     if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
+    if (s.limit !== undefined) f.limit = s.limit;
     f.tasks = s.tasks; // likewise the list's count of background tasks: the tail's last one may be from a process now gone
     f.taskList = s.taskList;
     for (const o of opts) if (!f.events.some(e => e.t === 'user' && e.text === o.text)) f.events.push(o);
@@ -1542,6 +1549,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const r = await call('goal', { id, action });
       if (r?.status !== 200) { refused.set(id, 'Goal not ' + (action === 'set' ? 'sent' : 'cleared') + ' (' + (r?.body?.error || r?.status || 'no answer from P9') + ')'); emit(); }
       else if (refused.get(id)?.startsWith('Goal not ')) { refused.delete(id); emit(); }
+    },
+    // The buttons of the row under a usage limit's line (limit-line.tsx): at-reset, now or cancel.
+    async limitAct(id, action) {
+      const r = await call('limitAct', { id, action }), s = chats.get(id);
+      if (r?.status === 200) { if (s) s.limit = r.body.limit; if (refused.get(id)?.startsWith(NOT_RESUMED)) refused.delete(id); }
+      else refused.set(id, `${NOT_RESUMED}: ${LIMIT_WHY[r?.body?.error] ?? (r?.body?.error || r?.status || 'no answer from P9')}.`);
+      emit();
     },
     // trigger: 'key' when the macro's own key ran it (the daemon records how a run started), else 'click'.
     toggleMacro(macroId, want, trigger = 'click') {

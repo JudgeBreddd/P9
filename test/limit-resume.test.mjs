@@ -13,12 +13,12 @@ function fake(t, on = true) {
   const db = new DatabaseSync(':memory:'); t.after(() => db.close());
   db.exec(`CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE conversations (id TEXT, provider TEXT, archived INTEGER DEFAULT 0);
     CREATE TABLE events (cursor INTEGER PRIMARY KEY, conversation TEXT, type TEXT, data TEXT)`);
-  const s = { db, now: 1_800_000_000_000, sent: [], limits: {}, place: null, goal: null, answer: { status: 202 }, reads: 0 };
+  const s = { db, now: 1_800_000_000_000, sent: [], limits: {}, place: null, goal: null, answer: { status: 202 }, reads: 0, told: [] };
   s.event = (id, type, data = {}) => Number(db.prepare('INSERT INTO events (conversation, type, data) VALUES (?, ?, ?)').run(id, type, JSON.stringify(data)).lastInsertRowid);
   // before: while the message is still starting; during: as it goes; stored: once it is in the chat, before the answer.
   const take = async (id, text, still, more) => { await s.before?.(); if (!still()) return { status: 409, error: 'cancelled' };
     s.sent.push([id, text]); s.during?.(); if (s.answer.status < 300 || s.answer.saved) s.event(id, 'user', { text, from: 'p9', ...more }); await s.stored?.(); return s.answer; };
-  const chat = { db, lastGoal: () => s.goal, resumeAfterLimit: (id, { command, text }, still) => take(id, command ?? text, still, command && { command: true }) };
+  const chat = { db, tellLimit: (id) => s.told.push([id, s.resume.view(id)]), lastGoal: () => s.goal, resumeAfterLimit: (id, { command, text }, still) => take(id, command ?? text, still, command && { command: true }) };
   s.resume = createLimitResume({ chat, now: () => s.now, gate: () => s.place, usage: async () => { s.reads += 1; return { limits: s.limits }; } });
   if (on) s.resume.setOn(true);
   // A chat whose turn did some work and then met the limit. more.work false: the limit came before any answer.
@@ -45,6 +45,24 @@ test('a chat goes on once, two minutes after its usage resets', async (t) => {
   assert.equal(s.resume.view('a'), null);
   assert.equal(await s.after(HOUR), 1);
   assert.equal(s.db.prepare("SELECT count(*) AS n FROM prefs WHERE key LIKE 'limit-wait:%'").get().n, 0, 'an ended wait is not kept');
+});
+
+test('every open window is told each change of what a waiting chat shows, once', async (t) => {
+  const s = fake(t, false);
+  s.limit('a');
+  s.resume.setOn(true);
+  assert.deepEqual(s.told.map(([id, view]) => [id, view.waiting]), [['a', true]]);
+  await s.resume.act('a', 'cancel');
+  assert.deepEqual(s.told.slice(1).map(([, view]) => [view.waiting, view.off]), [[false, 'cancelled']]);
+  await s.resume.act('a', 'cancel');
+  assert.equal(s.told.length, 2, 'nothing changed');
+  await s.resume.act('a', 'at-reset');
+  s.limits = { claude: { fiveHour: { usedPercent: 100, resetsAt: s.now + 3 * HOUR }, asOf: s.now + HOUR } };
+  await s.after(HOUR + MARGIN);
+  assert.equal(s.told.at(-1)[1].resetsAt, s.now + 2 * HOUR - MARGIN, 'a later reset the plan names');
+  s.event('a', 'user', { text: 'wait' });
+  await s.after(HOUR);
+  assert.deepEqual(s.told.at(-1), ['a', null], 'its row goes');
 });
 
 test('anything the user or a parent does first ends the wait', async (t) => {

@@ -3194,3 +3194,34 @@ test('an alert shows what the daemon sent; its tap opens that chat in the open p
   await page.goto('about:blank');
   assert.deepEqual(await tap(about), [['open', '/next/#chat=' + about]]);
 });
+
+test('a phone\'s /next shows a chat a usage limit stopped its row with full-width buttons, and the drawer its clock', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const id = (await server.desk('/chat', 'POST', { provider: 'codex', title: 'Long build' })).body.conversation;
+  assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'limit-error Your usage limit is reached, try again in 2 hours.' })).status, 202);
+  const { page, errors } = await phonePage(t, server, 'next-limit');
+  const line = page.locator('[data-slot="limit-line"]'), wait = async () => (await server.desk('/chat/' + id + '/limit')).body.limit;
+  await line.waitFor({ timeout: 30000 });
+  assert.match(await line.locator('p').innerText(), /^Your Codex limit resets (at )?.+ \((in 2 h|in 1 h 59 m)\)$/);
+  const boxes = await line.getByRole('button').evaluateAll((bs) => bs.map((b) => { const r = b.getBoundingClientRect(); return { text: b.textContent, fits: r.height >= 44 && r.width > 300 && r.right <= innerWidth }; }));
+  assert.deepEqual(boxes, [{ text: 'Resume at reset', fits: true }, { text: 'Resume now', fits: true }]);
+  await shot(page, 'phone-limit-off');
+  await line.getByRole('button', { name: 'Resume at reset' }).click();
+  await line.getByRole('button', { name: "Don't resume" }).waitFor({ timeout: 10000 });
+  assert.equal((await wait()).waiting, true);
+  await shot(page, 'phone-limit-waiting');
+  await page.evaluate(() => document.documentElement.classList.toggle('dark'));
+  await shot(page, 'phone-limit-waiting-other');
+  await page.evaluate(() => document.documentElement.classList.toggle('dark'));
+  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+  await page.locator('[data-slot="thread-limit"]').waitFor({ timeout: 10000 });
+  await shot(page, 'phone-limit-row');
+  await page.keyboard.press('Escape');
+  await line.getByRole('button', { name: "Don't resume" }).click();
+  await line.getByRole('button', { name: 'Resume at reset' }).waitFor({ timeout: 10000 });
+  assert.equal((await wait()).off, 'cancelled');
+  // Armed from the desktop, it shows here with no reload.
+  assert.equal((await server.desk('/chat/' + id + '/limit', 'POST', { action: 'at-reset' })).status, 200);
+  await line.getByRole('button', { name: "Don't resume" }).waitFor({ timeout: 10000 });
+  assert.deepEqual(errors, []);
+});

@@ -35,7 +35,7 @@ import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { reportFailure, short } from './failures.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
 import { limitLine, onlyBusy, ownLimit, readLimit } from './usage-limit.mjs';
-import { dropWait, recordWait, waiting as limitWait } from './limit-resume.mjs';
+import { dropWait, recordWait, viewOf as limitView, waiting as limitWait } from './limit-resume.mjs';
 import { NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { defaultEffort } from '../../packages/protocol/effort.mjs';
 import { readPiece } from './pieces.mjs';
@@ -1286,7 +1286,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const limit = { provider: session.provider, window: own?.window ?? told.window, resetsAt, source: own ? 'agent' : resetsAt === null ? null : 'message', busy: !own && Boolean(error) && onlyBusy(error) };
     // A question another chat asked on the side is that chat's to ask again, so it leaves no wait.
     emit(id, 'limited', limit, session.solo ? undefined : () => recordWait(db, id, limit, session.profile ? profileAccount(id) : session.provider));
+    if (!session.solo) tellLimit(id);
   };
+  // What the chat's row under its limit line shows now, for every open window.
+  const tellLimit = (id) => emit(id, 'limit-wait', { limit: limitView(db, id) });
   // The same for a turn, or a run nobody prompted, that ended normally with the limit as its reply. One reply is told once.
   // Read from the newest piece of the reply: the agents send the limit whole, and a run nobody prompted has no break
   // between the reply before it and its own.
@@ -3355,6 +3358,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           ...(prefMap.get('pinned:' + c.id) === 'on' && { pinned: true }),
           ...(repo !== null && { repo }),
           ...(paused && { paused: true }),
+          ...(prefMap.has('limit-wait:' + c.id) && { limit: limitView(db, c.id) }),
           ...(prefMap.has('sprint-close:' + c.id) && { sprintClosed: true }),
           ...(profile && { profile }),
           goal: goalNow(c.id),
@@ -3983,6 +3987,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const session = ID.test(id) && live.get(id);
       // A Stop also ends the chat's wait for its usage to reset, the only thing to stop when nothing runs.
       const dropped = !now && ID.test(id) && dropWait(db, id);
+      if (dropped || (!now && limitView(db, id))) tellLimit(id); // a wait that was not going by itself is cancelled too
       if (!session?.turn && !session?.quiet && !session?.ghost && !session?.unstop) return dropped ? { status: 200, ok: true } : refused(409, 'no-turn');
       // A question or approval still open is declined, prompted turn or not, so the agent's wait on it ends.
       cancelAsks(session, id);
@@ -4220,6 +4225,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // A7 Delegate (delegate.mjs). info: one chat as the tools need it; mode is the name in MODES, null until its agent runs.
     // A2 step 5: the chat's goal as its agent last said it, or null (none, or cleared).
     goal: (id) => (ID.test(id ?? '') ? goalNow(id) : null),
+    tellLimit: (id) => { if (row(id)) tellLimit(id); },
     lastGoal: (id) => (GOALS[row(id)?.provider] ? goalOfLastRun(id) : null), // the goal its last agent run held
     info(id) {
       const c = ID.test(id ?? '') && row(id);
