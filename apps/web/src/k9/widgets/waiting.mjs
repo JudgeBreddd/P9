@@ -19,7 +19,7 @@ import {
 const limitOf = (d) => d?.[WAIT_LIMIT] ?? LIMIT_DEFAULT;
 const sortOf = (d) => (SORTS.includes(d?.[WAIT_SORT]) ? d[WAIT_SORT] : SORTS[0]);
 // Oldest / Newest first (phase 11): one setting for the tile's rows and the panel's cards, kept per space by k9.mjs.
-const sortHtml = (d) => `<div class="k9-wait-sort" role="group" aria-label="Order">${SORTS.map((s) => `<button type="button" class="k9-action" data-k9w="sort" data-s="${s}" aria-pressed="${sortOf(d) === s}">${s === 'oldest' ? 'Oldest' : 'Newest'} first</button>`).join('')}</div>`;
+const sortHtml = (d) => `<div class="k9-wait-sort" role="group" aria-label="Order">${SORTS.map((s) => act('sort', `${s === 'oldest' ? 'Oldest' : 'Newest'} first`, ` data-s="${s}" aria-pressed="${sortOf(d) === s}"`)).join('')}</div>`;
 // The title opens every waiting card (phase 11, builder: "regardless of minimal, reg, and expanded").
 const ALL_ATTRS = 'data-k9w="all" aria-haspopup="dialog" aria-expanded="false" title="Show every waiting card"';
 const queueOf = (d) => list(d?.queue).filter((x) => x && typeof x === 'object');
@@ -29,13 +29,20 @@ const hasRecord = (d) => list(d?.space).some((s) => list(s?.data).some((x) => x?
 // Leave them for the sweep shows only where the space has the sweep's button (the 2-hourly sweep runs on that machine).
 // P9's overview moves a section's buttons into scripts (each with its section), so look there, and in the space too.
 const hasSweep = (d) => list(d?.scripts).some((x) => x?.id === SWEEP_BUTTON && !x.hidden) || list(d?.space).some((s) => list(s?.buttons).some((x) => x?.id === SWEEP_BUTTON));
-const sweepAt = (now) => sweepWhen(nextSweep(now), now);
+const sweepAt = () => sweepWhen(nextSweep(Date.now()), Date.now());
+const act = (what, label, attrs = '', cls = '') => `<button type="button" class="k9-action${cls}" data-k9w="${what}"${attrs}>${label}</button>`;
+const mark = (b, on) => b?.setAttribute('aria-expanded', String(on));
+const needs = (n) => `${plural(n, 'old item')} still need${n === 1 ? 's' : ''} a decision`;
+// The side panel's top line: what it shows, then its buttons, Close last.
+const iconBtn = (what, label, pic, title = label) => `<button type="button" class="k9-iconbtn" data-k9w="${what}" aria-label="${label}" title="${title}">${icon(pic)}</button>`;
+const nav = (text, buttons = '') => `<div class="k9-side-nav"><span>Waiting on you · ${text}</span><span class="k9-side-navb">${buttons}${iconBtn('close', 'Close (Esc)', 'x')}</span></div>`;
 
 // The rows (also redrawn by mount after a save).
-export function rowsHtml(d, view, today = Date.now()) {
-  const limit = limitOf(d), ps = groupWaiting(queueOf(d), limit, today, sortOf(d));
+const groupsOf = (d) => groupWaiting(queueOf(d), limitOf(d), Date.now(), sortOf(d));
+function rowsHtml(d) {
+  const limit = limitOf(d), ps = groupsOf(d);
   // Your record sits on the foot line, so it costs the tile no extra row.
-  const rec = hasRecord(d) ? '<button type="button" class="k9-action k9-wait-rec" data-k9w="record" aria-haspopup="dialog" aria-expanded="false">Your record</button>' : '';
+  const rec = hasRecord(d) ? act('record', 'Your record', ' aria-haspopup="dialog" aria-expanded="false"', ' k9-wait-rec') : '';
   if (!ps.length) return `<div class="k9-wait-foot"><p class="k9-note">Nothing in P9's waiting folder.</p>${rec}</div>`;
   const past = ps.filter((p) => p.due).length, newest = sortOf(d) === 'newest';
   // Every project, in a list that scrolls when the tile is short (phase 11: no "Expanded view shows all").
@@ -54,14 +61,14 @@ export default {
     const q = queueOf(d);
     if (view === 'min') {
       if (!q.length) return minLine(inst.title, inst.mark, 'Nothing waiting');
-      const ps = groupWaiting(q, limitOf(d), Date.now(), sortOf(d)), due = ps.reduce((n, p) => n + p.due, 0);
+      const ps = groupsOf(d), due = ps.reduce((n, p) => n + p.due, 0);
       // Its line opens every card in the side panel, not the pop-up other Minimal tiles open.
       return minLine(inst.title, inst.mark, `${q.length} · ${plural(ps.length, 'project')}${due ? ` · ${due} to decide` : ` · ${titleOf(ps[0].items[0])}`}`, false, due ? 'bad' : '')
         .replace(/data-k9="peek" aria-haspopup="dialog" aria-expanded="false" title="[^"]*"/, ALL_ATTRS);
     }
-    const top = q.length ? head(inst.title, inst.mark).replace(/<h2>(.*?)<\/h2>/, `<h2><button type="button" class="k9-wait-all" ${ALL_ATTRS}>$1</button></h2>`) : head(inst.title, inst.mark);
-    return top + (q.length ? `<p class="k9-stat"><b>${q.length}</b><span>${q.length === 1 ? 'item' : 'items'}</span></p>` : '')
-      + `<div class="k9-wait-list">${rowsHtml(d, view)}</div><p class="k9-note k9-wait-msg" role="status" aria-live="polite"></p>`;
+    const top = head(inst.title, inst.mark);
+    return (q.length ? top.replace(/<h2>(.*?)<\/h2>/, `<h2><button type="button" class="k9-wait-all" ${ALL_ATTRS}>$1</button></h2>`) + `<p class="k9-stat"><b>${q.length}</b><span>${q.length === 1 ? 'item' : 'items'}</span></p>` : top)
+      + `<div class="k9-wait-list">${rowsHtml(d)}</div><p class="k9-note k9-wait-msg" role="status" aria-live="polite"></p>`;
   },
   mount: mountWaiting,
 };
@@ -81,7 +88,7 @@ const askOf = (it, id) => {
 };
 // ctx: { bridge, data, host (where the side panel goes: K9's root, for its tokens), readOnly?, openChat?, view }
 function mountWaiting(box, inst, ctx) {
-  const d = ctx.data, bridge = ctx.bridge, host = ctx.host ?? box.ownerDocument.body;
+  const d = ctx.data, doc = box.ownerDocument, win = doc.defaultView, host = ctx.host ?? doc.body;
   const ro = ctx.readOnly === true; // a read-only board (the phone's board): questions shown, never answered here
   if (!d) return () => {};
   const pid = 'k9-side-' + (++panels);
@@ -89,8 +96,12 @@ function mountWaiting(box, inst, ctx) {
   let side = null, cur = null, snap = null, at = 0, busy = false, veil = null; // veil: dims the board, a press on it closes the panel
   let rec = false, recAsk = 0; // rec: the panel shows Your record (no project); recAsk drops a late answer after a close
   let all = false; // all: the panel shows every project's cards (the title opened it, phase 11); cur is null then
-  const today = () => Date.now();
-  const groups = () => groupWaiting(queueOf(d), limitOf(d), today(), sortOf(d));
+  const groups = () => groupsOf(d);
+  const button = (what) => box.querySelector(`[data-k9w="${what}"]`);
+  const call = async (what, body) => { try { return await ctx.bridge.mission(what, body); } catch { return null; } };
+  const forget = (name) => { for (const m of [answers, decided, chosen]) m.delete(name); };
+  // Items that can still be saved: an answer line in the file, and not saved or changed on disk since.
+  const open = () => (snap?.items ?? []).filter((it) => it.answerable !== false && !['saved', 'conflict'].includes(state.get(it.name)?.kind));
   // Every project as one snap: its items in the groups' order, each knowing its project.
   const allSnap = (ps) => {
     const items = ps.flatMap((p) => p.items.map((it) => ({ ...it, proj: p.name })));
@@ -99,12 +110,11 @@ function mountWaiting(box, inst, ctx) {
   const msg = (html) => { const m = box.querySelector('.k9-wait-msg'); if (m) m.innerHTML = html; };
   // Which row (or the title, or Your record) the open panel belongs to; a redraw makes the buttons anew, so it marks them again.
   const markOpen = () => {
-    for (const b of box.querySelectorAll('[data-k9w="open"]')) b.setAttribute('aria-expanded', String(!!side && !all && b.dataset.p === cur));
-    box.querySelector('[data-k9w="all"]')?.setAttribute('aria-expanded', String(!!side && all));
-    box.querySelector('[data-k9w="record"]')?.setAttribute('aria-expanded', String(!!side && rec));
+    for (const b of box.querySelectorAll('[data-k9w="open"]')) mark(b, !!side && !all && b.dataset.p === cur);
+    mark(button('all'), !!side && all); mark(button('record'), !!side && rec);
   };
   const redrawRows = () => {
-    const l = box.querySelector('.k9-wait-list'); if (l) l.innerHTML = rowsHtml(d, ctx.view);
+    const l = box.querySelector('.k9-wait-list'); if (l) l.innerHTML = rowsHtml(d);
     const t = box.querySelector('.k9-wait-all'); if (t && !queueOf(d).length) t.replaceWith(...t.childNodes); // nothing left to show: the title is text again
     markOpen();
   };
@@ -121,15 +131,14 @@ function mountWaiting(box, inst, ctx) {
     // Its choices: Yes / No, or the numbered options, the agent's pick marked but never
     // pressed for you. A pressed choice is the answer; typed words in "Something else" go instead of it.
     const c = choicesOf(it.content), got = dec ? undefined : chosen.get(it.name), n = esc(it.name); // a decision wins at save, so its card shows no choice
-    const pickTag = '<small class="k9-pick">the agent\'s pick</small>';
     const choices = c.options.length ? `<div class="k9-q-opts${c.yesNo ? ' is-yn' : ''}" role="group" aria-label="${c.yesNo ? 'Yes or no' : 'Pick one'}: ${esc(t)}">`
-      + c.options.map((o) => `<button type="button" class="k9-action k9-opt${o.n === c.pick ? ' is-pick' : ''}" data-k9w="opt" data-c="${o.n}" data-n="${n}" aria-pressed="${got === o.n}"${dec ? ' disabled' : ''}>`
-        + (c.yesNo ? `<span>${o.text === 'yes' ? 'Yes' : 'No'}</span>` : `<b>${o.n}.</b><span>${esc(o.text)}</span>`) + (o.n === c.pick ? pickTag : '') + '</button>').join('')
+      + c.options.map((o) => act('opt', (c.yesNo ? `<span>${o.text === 'yes' ? 'Yes' : 'No'}</span>` : `<b>${o.n}.</b><span>${esc(o.text)}</span>`) + (o.n === c.pick ? '<small class="k9-pick">the agent\'s pick</small>' : ''),
+        ` data-c="${o.n}" data-n="${n}" aria-pressed="${got === o.n}"${dec ? ' disabled' : ''}`, ` k9-opt${o.n === c.pick ? ' is-pick' : ''}`)).join('')
       + '</div>' + (c.pick !== null && c.pickText && !/^\d{1,2}\.?$/.test(c.pickText) ? `<p class="k9-q-why">The agent's pick: ${esc(c.pickText)}</p>` : '') : '';
     const hint = c.options.length ? 'Something else… (sent instead of the choice)' : it.due ? 'Your answer (or decide below)' : 'Your answer (leave empty to skip)';
     return `<div class="k9-q${it.due ? ' is-due' : ''}${dec ? ' is-decided' : ''}${got ? ' is-chosen' : ''}" data-q="${n}">${top}${askOf(it, id)}${choices}`
       + `<textarea class="k9-q-ans" data-k9w="ans" data-n="${n}" aria-labelledby="${id}-t" aria-describedby="${id}-q" placeholder="${hint}"${dec ? ' disabled' : ''}>${esc(answers.get(it.name) ?? '')}</textarea>`
-      + (it.due ? `<div class="k9-q-dec" role="group" aria-label="Or decide: ${esc(t)}"><span class="k9-or">or</span>${DECISIONS.map(([k, l]) => `<button type="button" class="k9-action" data-k9w="dec" data-d="${k}" data-n="${esc(it.name)}" aria-pressed="${dec === k}">${l}</button>`).join('')}</div>` : '')
+      + (it.due ? `<div class="k9-q-dec" role="group" aria-label="Or decide: ${esc(t)}"><span class="k9-or">or</span>${DECISIONS.map(([k, l]) => act('dec', l, ` data-d="${k}" data-n="${n}" aria-pressed="${dec === k}"`)).join('')}</div>` : '')
       + note + '</div>';
   };
   // The items the old-item rule covers: a project's panel, all of them; the panel with every project, only the projects
@@ -148,41 +157,39 @@ function mountWaiting(box, inst, ctx) {
   const left = () => {
     const el = side?.querySelector('.k9-side-left'); if (!el) return;
     const n = missing().length, due = ruled().some((it) => it.due);
-    const todo = (snap?.items ?? []).filter((it) => it.answerable !== false && !['saved', 'conflict'].includes(state.get(it.name)?.kind));
-    const nd = todo.filter((it) => decided.get(it.name)).length, na = todo.filter((it) => !decided.get(it.name) && answerFor(it)).length;
+    const todo = open(), nd = todo.filter((it) => decided.get(it.name)).length, na = todo.filter((it) => !decided.get(it.name) && answerFor(it)).length;
     const what = na + nd ? `Save sends ${[na && plural(na, 'answer'), nd && plural(nd, 'decision')].filter(Boolean).join(' and ')}`
-      + (hasSweep(d) ? `; the next sweep runs at ${sweepAt(today())}` : '') : '';
-    el.textContent = n ? `${plural(n, 'old item')} still need${n === 1 ? 's' : ''} a decision` : [due && 'Every old item has an answer or a decision.', what].filter(Boolean).join(' ');
+      + (hasSweep(d) ? `; the next sweep runs at ${sweepAt()}` : '') : '';
+    el.textContent = n ? needs(n) : [due && 'Every old item has an answer or a decision.', what].filter(Boolean).join(' ');
   };
   const draw = (focus) => {
-    const ps = groups(), i = ps.findIndex((p) => p.name === cur), limit = limitOf(d);
-    const closeBtn = `<button type="button" class="k9-iconbtn" data-k9w="close" aria-label="Close (Esc)" title="Close (Esc)">${icon('x')}</button>`;
+    const ps = groups(), i = ps.findIndex((p) => p.name === cur), limit = limitOf(d), off = busy ? ' disabled' : '';
+    const cards = (its) => its.map((it) => card(it, snap.items.indexOf(it))).join('');
     const sorter = snap.items.length > 1 ? sortHtml(d) : '';
     let top, body;
     if (all) { // every project: a heading each, its cards in the chosen order; no previous / next
-      top = `<div class="k9-side-nav"><span>Waiting on you · every project</span><span class="k9-side-navb">${closeBtn}</span></div>`
+      top = nav('every project')
         + `<h2 id="${pid}-title" class="k9-side-title">Every waiting card</h2>`
         + `<p class="k9-side-from">${snap.count} waiting in ${plural(snap.groups.length, 'project')} · oldest ${snap.oldest} d</p>${sorter}`;
       body = snap.groups.map((p) => {
         const its = snap.items.filter((it) => it.proj === p.name), old = its.filter((it) => it.due).length;
         return `<section class="k9-side-proj" aria-label="${esc(p.name)}"><h3 class="k9-side-h">${esc(p.name)} <small>${p.count} waiting${p.fromFile ? ' · project from the file name' : ''}</small></h3>`
           + (old ? `<p class="k9-side-old">${plural(old, 'card')} older than ${limit} days: answer anything here and each one needs a decision.</p>` : '')
-          + its.map((it) => card(it, snap.items.indexOf(it))).join('') + '</section>';
+          + cards(its) + '</section>';
       }).join('');
     } else {
       const due = snap.items.filter((it) => it.due), fresh = snap.items.filter((it) => !it.due);
-      top = `<div class="k9-side-nav"><span>Waiting on you · ${i >= 0 ? `project ${i + 1} of ${ps.length}` : 'saved'}</span><span class="k9-side-navb">`
-        + `<button type="button" class="k9-iconbtn" data-k9w="prev" aria-label="Previous project (Up arrow)" title="Previous project">${icon('up')}</button>`
-        + `<button type="button" class="k9-iconbtn" data-k9w="next" aria-label="Next project (Down arrow)" title="Next project">${icon('down')}</button>${closeBtn}</span></div>`
+      top = nav(i >= 0 ? `project ${i + 1} of ${ps.length}` : 'saved',
+        iconBtn('prev', 'Previous project (Up arrow)', 'up', 'Previous project') + iconBtn('next', 'Next project (Down arrow)', 'down', 'Next project'))
         + `<h2 id="${pid}-title" class="k9-side-title">${esc(cur)}</h2>`
         + `<p class="k9-side-from">${snap.count} waiting · oldest ${snap.oldest} d${snap.fromFile ? ' · project from the file name' : ''}</p>${sorter}`;
-      body = (due.length ? `<h3 class="k9-side-h is-old">Older than ${limit} days: decide each one</h3>${due.map((it) => card(it, snap.items.indexOf(it))).join('')}` : '')
-        + (fresh.length ? `<h3 class="k9-side-h">Newer</h3>${fresh.map((it) => card(it, snap.items.indexOf(it))).join('')}` : '');
+      body = (due.length ? `<h3 class="k9-side-h is-old">Older than ${limit} days: decide each one</h3>${cards(due)}` : '')
+        + (fresh.length ? `<h3 class="k9-side-h">Newer</h3>${cards(fresh)}` : '');
     }
     side.innerHTML = top + body + (ro ? '' : ''
       // Save only saves (answering from inside a chat, that chat alone acts on it); the second button also starts one chat with every answer saved.
-      + `<div class="k9-side-save"><button type="button" class="k9-action is-primary" data-k9w="save"${busy ? ' disabled' : ''}>${busy ? 'Saving…' : 'Save'}</button>`
-      + `<button type="button" class="k9-action" data-k9w="savechat"${busy ? ' disabled' : ''} title="${all ? 'One chat' : `One chat for ${esc(cur)}`} with every answer and decision saved; it acts without asking, since the answers approved the work">Save and start a chat</button>`
+      + '<div class="k9-side-save">' + act('save', busy ? 'Saving…' : 'Save', off, ' is-primary')
+      + act('savechat', 'Save and start a chat', `${off} title="${all ? 'One chat' : `One chat for ${esc(cur)}`} with every answer and decision saved; it acts without asking, since the answers approved the work"`)
       + '<span class="k9-side-left" role="status" aria-live="polite"></span></div>'
       + '<p class="k9-err k9-side-err" role="alert"></p>');
     left();
@@ -195,7 +202,7 @@ function mountWaiting(box, inst, ctx) {
     const p = groups().find((x) => x.name === name);
     if (!p) return close();
     cur = name; snap = p; at = groups().indexOf(p); rec = false; all = false;
-    openSide(name);
+    openSide();
     draw(focus);
   };
   const showAll = (focus = true) => {
@@ -203,36 +210,37 @@ function mountWaiting(box, inst, ctx) {
     const ps = groups();
     if (!ps.length) return close();
     cur = null; snap = allSnap(ps); rec = false; all = true;
-    openSide(null);
+    openSide();
     draw(focus);
   };
   // A new order (from the tile or the panel): kept per space, the rows and an open panel follow it.
   const setSort = (s) => {
     if (busy || !SORTS.includes(s) || s === sortOf(d)) return;
+    const at = `[data-k9w="sort"][data-s="${s}"]`;
     d[WAIT_SORT] = s; ctx.keepSort?.(s);
     redrawRows(); // it makes the tile's sort buttons anew, so the pressed one gets focus back
-    if (!side) return void box.querySelector(`[data-k9w="sort"][data-s="${s}"]`)?.focus();
+    if (!side) return void box.querySelector(at)?.focus();
     if (rec) return;
     const ps = groups();
     if (all) snap = allSnap(ps); else snap = ps.find((p) => p.name === cur) ?? snap;
-    draw(`[data-k9w="sort"][data-s="${s}"]`);
+    draw(at);
   };
   // Fit the panel and its veil to the nearest box around the board that clips (P9's Bento pane), not the window (fit.mjs).
   const fitSide = () => {
     if (!side) return;
-    const ins = sideInset(clipBox(host), box.ownerDocument.defaultView.innerHeight);
+    const ins = sideInset(clipBox(host), win.innerHeight);
     for (const e of [side, veil]) { e.style.top = ins.top + 'px'; e.style.bottom = ins.bottom + 'px'; }
   };
-  const openSide = (name) => {
+  const openSide = () => {
     if (!side) {
-      side = box.ownerDocument.createElement('aside');
+      side = doc.createElement('aside');
       side.className = 'k9-side'; side.id = pid; side.tabIndex = -1; document.documentElement.classList.add('k9-side-open'); // a click on its text keeps the keys (Up, Down, Esc) here
       side.setAttribute('role', 'dialog'); side.setAttribute('aria-modal', 'true'); side.setAttribute('aria-labelledby', pid + '-title');
       side.addEventListener('click', onPanelClick); side.addEventListener('input', onInput); side.addEventListener('keydown', onKey);
-      veil = box.ownerDocument.createElement('div'); veil.className = 'k9-side-veil';
+      veil = doc.createElement('div'); veil.className = 'k9-side-veil';
       veil.addEventListener('click', () => { if (!busy) close(); });
       host.append(veil, side);
-      fitSide(); box.ownerDocument.defaultView.addEventListener('resize', fitSide); // a resized or turned window fits it again
+      fitSide(); win.addEventListener('resize', fitSide); // a resized or turned window fits it again
     }
     markOpen();
   };
@@ -242,7 +250,7 @@ function mountWaiting(box, inst, ctx) {
     const r = a && recordOf(a), limit = limitOf(d);
     let body;
     if (!a) body = '<p class="k9-note">Loading…</p>';
-    else if (a.allow) body = `<p class="k9-note">P9 runs ${esc(a.allow)} for these numbers once you allow it.</p><button type="button" class="k9-action" data-k9w="rallow" data-k9-allow>Allow</button>`;
+    else if (a.allow) body = `<p class="k9-note">P9 runs ${esc(a.allow)} for these numbers once you allow it.</p>${act('rallow', 'Allow', ' data-k9-allow')}`;
     else if (!r) body = `<p class="k9-note">Could not read the record${a.error || a.why ? `: ${esc(a.error || a.why)}` : ''}.</p>`;
     else {
       const s = recordSummary(r, limit);
@@ -250,22 +258,21 @@ function mountWaiting(box, inst, ctx) {
         + `<p>${esc(s.open)}</p>${r.open.length ? bar([[s.bars.open[0], 'is-mid'], [s.bars.open[1], 'is-slow']]) : ''}`
         + (s.unknown ? `<p class="k9-note">${esc(s.unknown)}</p>` : '');
     }
-    side.innerHTML = '<div class="k9-side-nav"><span>Waiting on you · your record</span><span class="k9-side-navb">'
-      + `<button type="button" class="k9-iconbtn" data-k9w="close" aria-label="Close (Esc)" title="Close (Esc)">${icon('x')}</button></span></div>`
+    side.innerHTML = nav('your record')
       + `<h2 id="${pid}-title" class="k9-side-title">How waiting items go</h2>`
       + '<p class="k9-side-from">Answered items from the waiting archive and git; open ones by their Written date.</p>'
       + `<div class="k9-rec" aria-live="polite">${body}</div>`;
   };
   const showRecord = async () => {
     if (busy) return;
-    cur = null; snap = null; rec = true; all = false; openSide(null);
+    cur = null; snap = null; rec = true; all = false; openSide();
     drawRecord(null); side.focus({ preventScroll: true });
     const ask = ++recAsk;
-    const r = await Promise.resolve().then(() => bridge.mission('data', { id: RECORD_TILE })).catch(() => null);
+    const r = await call('data', { id: RECORD_TILE });
     if (side && rec && ask === recAsk) drawRecord(answerOf(r));
   };
   const allowRecord = async () => {
-    const r = await Promise.resolve().then(() => bridge.mission('dataAllow', { id: RECORD_TILE })).catch(() => null);
+    const r = await call('dataAllow', { id: RECORD_TILE });
     if (!side || !rec) return;
     if (r?.status === 200) return showRecord();
     drawRecord(answerOf(r));
@@ -273,10 +280,10 @@ function mountWaiting(box, inst, ctx) {
   const close = (back = true) => {
     const was = cur, wasRec = rec, wasAll = all; rec = false; all = false;
     document.documentElement.classList.remove('k9-side-open');
-    box.ownerDocument.defaultView.removeEventListener('resize', fitSide);
+    win.removeEventListener('resize', fitSide);
     side?.remove(); veil?.remove(); side = null; veil = null; cur = null; snap = null;
-    for (const b of box.querySelectorAll('[data-k9w="open"], [data-k9w="record"], [data-k9w="all"]')) b.setAttribute('aria-expanded', 'false');
-    if (back) ((wasRec ? box.querySelector('[data-k9w="record"]') : null) ?? (wasAll ? box.querySelector('[data-k9w="all"]') : null) ?? rowOf(was) ?? box.querySelector('[data-k9w="open"]') ?? box.closest('.grid-stack-item')?.querySelector('[data-k9="menu"]'))?.focus();
+    markOpen();
+    if (back) ((wasRec ? button('record') : null) ?? (wasAll ? button('all') : null) ?? rowOf(was) ?? button('open') ?? box.closest('.grid-stack-item')?.querySelector('[data-k9="menu"]'))?.focus();
   };
   const step = (dir) => {
     if (busy || rec || all) return;
@@ -294,22 +301,19 @@ function mountWaiting(box, inst, ctx) {
   async function save(send) {
     if (busy || !snap) return;
     const err = side.querySelector('.k9-side-err'); err.textContent = '';
-    const open = snap.items.filter((it) => it.answerable !== false && !['saved', 'conflict'].includes(state.get(it.name)?.kind));
-    const miss = missing();
-    if (miss.length) {
-      err.textContent = `${plural(miss.length, 'old item')} still need${miss.length === 1 ? 's' : ''} a decision: answer it, hand it to Claude, park it or drop it.`;
-      return side.querySelector(`[data-q="${CSS.escape(miss[0].name)}"] textarea`)?.focus();
-    }
-    const out = open.map((it) => ({ it, answer: decided.get(it.name) ? decisionText(decided.get(it.name), today()) : answerFor(it) })).filter((x) => x.answer);
-    if (!out.length) { err.textContent = 'Choose or write at least one answer first.'; return side.querySelector('textarea:not(:disabled)')?.focus(); }
+    const stop = (why, at) => { err.textContent = why; side.querySelector(at)?.focus(); };
+    const box1 = (it) => `[data-q="${CSS.escape(it.name)}"] textarea`, miss = missing();
+    if (miss.length) return stop(needs(miss.length) + ': answer it, hand it to Claude, park it or drop it.', box1(miss[0]));
+    const out = open().map((it) => ({ it, answer: decided.get(it.name) ? decisionText(decided.get(it.name), Date.now()) : answerFor(it) })).filter((x) => x.answer);
+    if (!out.length) return stop('Choose or write at least one answer first.', 'textarea:not(:disabled)');
     const long = out.find((x) => x.answer.length > ANSWER_MAX);
-    if (long) { err.textContent = `That answer is too long: keep it under ${ANSWER_MAX} characters.`; return side.querySelector(`[data-q="${CSS.escape(long.it.name)}"] textarea`)?.focus(); }
+    if (long) return stop(`That answer is too long: keep it under ${ANSWER_MAX} characters.`, box1(long.it));
     const project = cur, sweep = hasSweep(d);
     busy = true; box.dataset.k9Busy = '1'; draw(false); side.focus({ preventScroll: true }); // the redraw dropped focus: keep Tab and Esc in the panel
     const saved = [];
     for (const { it, answer } of out) { // one at a time: a refusal on one never stops the others
-      const r = await Promise.resolve().then(() => bridge.mission('answer', { name: it.name, hash: it.hash, answer })).catch(() => null);
-      if (r?.status === 200) { state.set(it.name, { kind: 'saved', why: decided.get(it.name) ? answer.replace(/^Decision: /, '') : savedWhy(it, answer) }); saved.push(it.name); answers.delete(it.name); decided.delete(it.name); chosen.delete(it.name); }
+      const r = await call('answer', { name: it.name, hash: it.hash, answer });
+      if (r?.status === 200) { state.set(it.name, { kind: 'saved', why: decided.get(it.name) ? answer.replace(/^Decision: /, '') : savedWhy(it, answer) }); saved.push(it.name); forget(it.name); }
       else if (r?.status === 409) state.set(it.name, { kind: 'conflict' });
       else state.set(it.name, { kind: 'error', why: `Not saved (${r?.body?.error || r?.status || 'no answer from P9'}).` });
     }
@@ -319,10 +323,10 @@ function mountWaiting(box, inst, ctx) {
     // askAgent's default: P9's first agent (Claude Code in P9's list), made as the host's New chat, in its mode that acts
     // without asking: the saved answers already approved the work, so the chat does not stop to ask again.
     if (saved.length && send) {
-      const { how, chat } = await askAgent(bridge, claudePrompt(project, saved), { title: chatTitleFor(project), start: ctx.startChat, loosest: true });
-      chatLine = how === 'sent' ? ' · started a Claude chat' + (ctx.openChat ? `<button type="button" class="k9-action" data-k9w="chat" data-id="${esc(chat)}">${icon('out')}Open the chat</button>` : '')
+      const { how, chat } = await askAgent(ctx.bridge, claudePrompt(project, saved), { title: chatTitleFor(project), start: ctx.startChat, loosest: true });
+      chatLine = how === 'sent' ? ' · started a Claude chat' + (ctx.openChat ? act('chat', icon('out') + 'Open the chat', ` data-id="${esc(chat)}"`) : '')
         : ' · P9 could not start the Claude chat; the answers are saved';
-    } else if (saved.length && sweep) chatLine = ` · the next sweep runs at ${sweepAt(today())}`;
+    } else if (saved.length && sweep) chatLine = ` · the next sweep runs at ${sweepAt()}`;
     busy = false; delete box.dataset.k9Busy;
     const failed = out.length - saved.length;
     if (saved.length) msg(`Saved ${plural(saved.length, 'answer')}${project == null ? '' : ` for ${esc(project)}`}${chatLine}.`);
@@ -336,7 +340,7 @@ function mountWaiting(box, inst, ctx) {
   function onPanelClick(e) {
     const b = e.target.closest('[data-k9w]');
     if (!b || b.disabled) return;
-    const a = b.dataset.k9w;
+    const a = b.dataset.k9w, n = b.dataset.n, back = (attr) => draw(`[data-k9w="${a}"][data-${attr}="${b.dataset[attr]}"][data-n="${CSS.escape(n)}"]`);
     if (a === 'close') return close();
     if (busy) return;
     if (a === 'prev' || a === 'next') return step(a === 'next' ? 1 : -1);
@@ -344,13 +348,13 @@ function mountWaiting(box, inst, ctx) {
     if (a === 'rallow') return void allowRecord();
     if (a === 'sort') return setSort(b.dataset.s);
     if (a === 'dec') {
-      const n = b.dataset.n; if (decided.get(n) === b.dataset.d) decided.delete(n); else decided.set(n, b.dataset.d);
-      return draw(`[data-k9w="dec"][data-d="${b.dataset.d}"][data-n="${CSS.escape(n)}"]`);
+      if (decided.get(n) === b.dataset.d) decided.delete(n); else decided.set(n, b.dataset.d);
+      return back('d');
     }
     if (a === 'opt') { // press a choice: it is the answer, the typed words go; press it again: nothing chosen
-      const n = b.dataset.n, v = Number(b.dataset.c);
+      const v = Number(b.dataset.c);
       if (chosen.get(n) === v) chosen.delete(n); else { chosen.set(n, v); answers.delete(n); }
-      return draw(`[data-k9w="opt"][data-c="${v}"][data-n="${CSS.escape(n)}"]`);
+      return back('c');
     }
   }
   function onInput(e) {
