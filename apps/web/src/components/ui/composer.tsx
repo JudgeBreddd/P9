@@ -40,6 +40,7 @@ function Composer({
   ghost,
   textareaProps,
   marks,
+  onMarkClick,
   leading,
   trailing,
   tags,
@@ -64,6 +65,8 @@ function Composer({
   textareaProps?: Pick<React.ComponentProps<"textarea">, "id" | "aria-label" | "aria-labelledby" | "aria-describedby">
   /** The same text again with parts of it coloured, drawn over the box letter for letter: nothing that changes a width. */
   marks?: React.ReactNode
+  /** Called when a `[data-mark-click]` span inside `marks` is clicked without dragging or selecting text. */
+  onMarkClick?: (value: string) => void
   leading?: React.ReactNode
   /** Sits between the text and the send mark: the model chip. */
   trailing?: React.ReactNode
@@ -81,6 +84,20 @@ function Composer({
 }) {
   const textarea = React.useRef<HTMLTextAreaElement>(null)
   const over = React.useRef<HTMLDivElement>(null)
+  const down = React.useRef<{ x: number; y: number } | null>(null)
+  const hitMark = (x: number, y: number): HTMLElement | null => {
+    const box = over.current
+    if (!box) return null
+    if (textarea.current) box.scrollTop = textarea.current.scrollTop
+    const clip = box.getBoundingClientRect()
+    if (x < clip.left || x > clip.right || y < clip.top || y > clip.bottom) return null
+    for (const el of box.querySelectorAll<HTMLElement>("[data-mark-click]")) {
+      for (const r of el.getClientRects()) {
+        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return el
+      }
+    }
+    return null
+  }
   const ready = !disabled && (canSubmit ?? value.trim().length > 0)
   // While a turn runs the mark stops it — unless something has been typed,
   // which is then queued behind the turn like any other message.
@@ -94,7 +111,10 @@ function Composer({
     el.style.height = `${el.scrollHeight}px`
   }, [])
   React.useLayoutEffect(resize, [value, resize])
-  React.useLayoutEffect(() => { if (over.current && textarea.current) over.current.scrollTop = textarea.current.scrollTop })
+  React.useLayoutEffect(() => {
+    if (over.current && textarea.current) over.current.scrollTop = textarea.current.scrollTop
+    if (textarea.current && (!marks || !onMarkClick) && textarea.current.style.cursor) textarea.current.style.cursor = ""
+  })
   React.useLayoutEffect(() => {
     const el = textarea.current
     if (!el || typeof ResizeObserver === "undefined") return
@@ -156,6 +176,21 @@ function Composer({
           }
         }}
         onScroll={(event) => { if (over.current) over.current.scrollTop = event.currentTarget.scrollTop }}
+        onPointerDown={(event) => { down.current = { x: event.clientX, y: event.clientY } }}
+        onPointerMove={(event) => {
+          if (!onMarkClick || !marks || event.pointerType !== "mouse") return
+          const next = hitMark(event.clientX, event.clientY) ? "pointer" : ""
+          if (event.currentTarget.style.cursor !== next) event.currentTarget.style.cursor = next
+        }}
+        onPointerLeave={(event) => { if (event.currentTarget.style.cursor) event.currentTarget.style.cursor = "" }}
+        onClick={(event) => {
+          const start = down.current; down.current = null
+          if (!onMarkClick || !marks || event.button !== 0 || event.shiftKey || event.altKey) return
+          if (event.currentTarget.selectionStart !== event.currentTarget.selectionEnd) return
+          if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return
+          const hit = hitMark(event.clientX, event.clientY)
+          if (hit?.dataset.markClick) onMarkClick(hit.dataset.markClick)
+        }}
         className={cn(
           // The placeholder keeps to one line: wrapped, it makes an empty box two lines tall.
           TEXT, "placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-muted-foreground", ghost && "placeholder:text-transparent"

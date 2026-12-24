@@ -11,11 +11,12 @@ const ACROSS = 4
 // The PRs and issues named with #N in the draft, under the message box (like link-row.tsx): each existing one shows as
 // symbol, number and short title. Click opens the PR view, resting on it shows the hover card (link-preview.tsx), x takes
 // that #N out of the draft. Phone (compact): the first and +N.
-export default function PrRow({ chat, draft, compact, onRemove }: {
+export default function PrRow({ chat, draft, compact, onRemove, onRefs }: {
   chat: string
   draft: string
   compact: boolean
   onRemove: (nextDraft: string) => void
+  onRefs?: (tones: Record<number, string>) => void
 }) {
   const onOpen = (n: number) => window.dispatchEvent(new CustomEvent("p9-github", { detail: n }))
   const [listed, setListed] = React.useState(false)
@@ -47,6 +48,13 @@ export default function PrRow({ chat, draft, compact, onRemove }: {
       if (hit) items.push(hit)
     }
   }
+  const tonesKey = items.map((r) => `${r.number}:${refTone(r, false)}`).join(",")
+  React.useEffect(() => {
+    if (!onRefs) return
+    const tones: Record<number, string> = {}
+    for (const r of items) tones[r.number] = refTone(r, false)
+    onRefs(tones)
+  }, [tonesKey, onRefs]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const more = items.length - (compact ? 1 : ACROSS)
   if (listed && !compact && more <= 0) setListed(false)
