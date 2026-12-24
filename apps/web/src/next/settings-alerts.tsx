@@ -2,7 +2,7 @@
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Box, Row } from "./settings"
-import { able, alerts, NOT_HERE, SAID_NO, take, turnOff, turnOn, why } from "./alerts"
+import { able, alerts, NOT_HERE, SAID_NO, SHOWN_BY, take, turnOff, turnOn, why } from "./alerts"
 import { phoneRequest } from "./phone-chat.mjs"
 
 const SWITCHES: ["needs" | "asks" | "finished", string, string][] = [
@@ -29,7 +29,7 @@ export default function AlertsPage() {
   const on = s.on && able() && !denied
   return (
     <div data-slot="settings-alerts" className="flex flex-col divide-y divide-border">
-      <Row title="Alerts on this device" note={!able() ? NOT_HERE : denied ? SAID_NO : on ? "On, even with P9 closed." : "Off. P9 can tell you when a chat needs you, even with P9 closed."}>
+      <Row title="Alerts on this device" note={!able() ? NOT_HERE : denied ? SAID_NO : on ? "On, even with P9 closed. Choose below which ones you get." : "Off. Turned on, this device shows a notification when a chat needs you, even with P9 closed."}>
         {able() && !denied && <Button variant={on ? "outline" : "default"} size="sm" disabled={busy} onClick={() => run(on ? turnOff() : turnOn())}>{on ? "Turn off" : "Turn on alerts"}</Button>}
       </Row>
       {on && SWITCHES.map(([k, title, note]) => (
@@ -39,6 +39,7 @@ export default function AlertsPage() {
       {on && <Row title="Test" note="Sends one alert to this device now.">
         <Button variant="outline" size="sm" disabled={busy} onClick={() => run(phoneRequest("POST", "/push/test", {}).then((r) => (r.status === 200 ? null : why(r))), "Sent. It should show in a few seconds.")}>Send a test alert</Button>
       </Row>}
+      {on && <Row title="Sound, banners and Lock Screen" note={SHOWN_BY} />}
       {said && !denied && <p role={said.bad ? "alert" : "status"} className={said.bad ? "py-2 text-xs text-destructive" : "py-2 text-xs text-muted-foreground"}>{said.txt}</p>}
       <p className="py-3 text-xs text-muted-foreground">
         An alert waits 10 seconds, and is not sent if you answer or open the chat first. It holds the chat's title and what it needs,

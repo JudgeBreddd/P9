@@ -57,7 +57,7 @@ test('an approval buzzes after 10 seconds, with the title and what it needs and 
   assert.equal(await s.wait(1), 1);
   const [{ url, request, said }] = s.sent;
   assert.equal(url, s.phone.endpoint);
-  assert.deepEqual(said, { title: 'Fix the login page', body: 'Needs your approval', chat: CHAT, badge: 1 });
+  assert.deepEqual(said, { title: 'Fix the login page', body: 'This chat needs your approval', chat: CHAT, badge: 1 });
   assert.equal(request.redirect, 'manual');
   assert.equal(request.headers.Topic, CHAT.replaceAll('-', ''), 'the next from this chat replaces one still waiting at the push company');
   assert.ok(!request.body.includes('Fix the login page'), 'the push company cannot read it');
@@ -71,8 +71,8 @@ test('a question, a new Ask and a finished or failed chat have their own words',
   s.ask(); await s.wait(); s.open.length = 0;
   s.hooks.settled(CHAT, true); await s.wait();
   s.hooks.settled(OTHER, false); await s.wait();
-  assert.deepEqual(s.sent.map(({ said }) => [said.title, said.body, said.badge]), [['Fix the login page', 'Has a question for you', 1], ['Fix the login page', 'Asked you something', 1],
-    ['Fix the login page', 'Finished', 0], ['New chat', 'Stopped with an error', 0]]);
+  assert.deepEqual(s.sent.map(({ said }) => [said.title, said.body, said.badge]), [['Fix the login page', 'This chat has a question for you', 1], ['Fix the login page', 'This chat asked you something', 1],
+    ['Fix the login page', 'This chat finished', 0], ['New chat', 'This chat stopped with an error', 0]]);
 });
 
 test('nothing is sent once it is answered, seen, or not wanted any more', async (t) => {
@@ -123,7 +123,7 @@ test('the switches are per device: finished starts off, and it never covers a ch
   assert.deepEqual(s.sent.map((x) => x.url), [s.phone.endpoint]);
   s.save('phone', { finished: true });
   s.hooks.settled(CHAT, true); await s.wait();
-  assert.deepEqual(s.sent.slice(1).map((x) => x.url), [s.ipad.endpoint], 'the phone keeps "Needs your approval"');
+  assert.deepEqual(s.sent.slice(1).map((x) => x.url), [s.ipad.endpoint], 'the phone keeps "This chat needs your approval"');
 });
 
 test('only a known push company is ever called', async (t) => {
