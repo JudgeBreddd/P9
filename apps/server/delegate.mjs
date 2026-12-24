@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createFile } from '../../packages/files/index.mjs';
 import { stillAuthorized } from './authority.mjs';
-import { childEnv } from './child-env.mjs';
+import { childEnv, testMs } from './child-env.mjs';
 import { card } from './artifacts.mjs';
 import { WORKER } from './worker-folders.mjs';
 import { LINK_ROUNDS } from './links.mjs';
@@ -38,7 +38,7 @@ const NOTE_MAX = 20_000; // one note (send_chat when: 'note')
 export const READ_MAX = 20_000; // read_chat: the text of one page, and of one event (chat.mjs merges no reply run past it)
 // The only cap on workers (the front chat, CAPCOM-PLAN phase 3: Workers per chat is gone). P9_MAX_CHILDREN lowers it under the test
 // home only, so a race test needs two workers, not twenty.
-const MAX_CHILDREN = process.env.P9_TEST_HOME && Number(process.env.P9_MAX_CHILDREN) > 0 ? Number(process.env.P9_MAX_CHILDREN) : 20, MAX_DEPTH = 3; // ponytail: a runaway guard, not a tuned limit
+const MAX_CHILDREN = testMs('P9_MAX_CHILDREN', 20), MAX_DEPTH = 3; // ponytail: a runaway guard, not a tuned limit
 const MAX_RULES = 8000;
 // Peer help (ask_chat). ponytail: both are first guesses, not measured. A helper is cold when it is stopped or went
 // unused this long (its agent's cache is gone, so its whole context is paid for again), and large from this many tokens.
@@ -266,7 +266,7 @@ const roomOf = (r) => { const used = r && !r.stale ? [r.fiveHour, r.sevenDay].fi
 const ghPr = (repo, number) => git('gh', ['api', `repos/${repo}/pulls/${number}`, '--jq', 'if .merged then "merged" else .state end'], { timeout: 20_000, windowsHide: true, env: { ...childEnv(), GH_PROMPT_DISABLED: '1' } })
   .then((r) => r.stdout.trim(), () => null);
 // P9_PR_EVERY_MS is honoured only under the test home, as P9_WAKE_AFTER_MS is.
-const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/, PR_EVERY_MS = process.env.P9_TEST_HOME && Number(process.env.P9_PR_EVERY_MS) > 0 ? Number(process.env.P9_PR_EVERY_MS) : 2 * 60_000;
+const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/, PR_EVERY_MS = testMs('P9_PR_EVERY_MS', 2 * 60_000);
 export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   const prefs = chat.db && prefsOf(chat.db);
   const readyTurns = new Map();
@@ -1902,7 +1902,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // newer end, no turn or tool call started, not compacting, not ready) prompts its parent, once; a failed turn prompts at
   // once. O197: with Settings > Notices set to message for turn ends, the end line itself prompts the parent at once.
   // P9_WAKE_AFTER_MS is honoured only under the test home (test/helpers.mjs sets P9_TEST_HOME), so a shipped unit never takes it.
-  const WAKE_AFTER_MS = process.env.P9_TEST_HOME && Number(process.env.P9_WAKE_AFTER_MS) > 0 ? Number(process.env.P9_WAKE_AFTER_MS) : 600_000;
+  const WAKE_AFTER_MS = testMs('P9_WAKE_AFTER_MS', 600_000);
   // FIX1 (Reviewer): each end takes the chat's next number and only the newest one's timer sends, so a turn or a
   // compaction run that ends within END_HOLD_MS of the last end leaves one line, its own.
   // FIX2 (Reviewer): a prompted turn's end also takes a number (turnEnded runs for a cancelled one too, which runs no
