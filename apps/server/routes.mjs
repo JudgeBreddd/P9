@@ -6,13 +6,23 @@ export const json = async (c) => {
   return c.req.json();
 };
 export const reply = (c, { status, ...result }) => c.json(result, status);
-export const refused = (c, error = 'request-refused') => c.json({ error }, 400);
+export const refused = (c, error = 'request-refused', status = 400) => c.json({ error }, status);
 // A body that names only these fields, each passing its check (route.mjs).
 export const fits = (body, fields) => object(body) && Object.keys(body).every((key) => Object.hasOwn(fields, key))
   && Object.entries(fields).every(([key, ok]) => ok(body[key]));
 // A route that takes such a body, or refuses it before anything runs.
 export const takes = (fields, run) => async (c) => { const body = await json(c); return fits(body, fields) ? run(c, body) : refused(c); };
-// Routes that hand the request on and send back what comes of it: run(body), run(id) and run(id, body).
-export const send = (run) => async (c) => reply(c, await run(await json(c)));
-export const askFor = (run) => async (c) => reply(c, await run(c.req.param('id')));
-export const sendTo = (run) => async (c) => reply(c, await run(c.req.param('id'), await json(c)));
+// What a route hands on, each read from the request; soft: the body, or null when there is none to read.
+export const id = (c) => c.req.param('id');
+export const param = (name) => (c) => c.req.param(name);
+export const query = (name) => (c) => c.req.query(name);
+export const soft = (c) => json(c).catch(() => null);
+// A route that hands those parts on, in order, and sends back what comes of it.
+export const call = (run, ...parts) => async (c) => {
+  const given = [];
+  for (const part of parts) given.push(await part(c));
+  return reply(c, await run(...given));
+};
+export const send = (run) => call(run, json);
+export const askFor = (run) => call(run, id);
+export const sendTo = (run) => call(run, id, json);

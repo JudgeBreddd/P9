@@ -15,7 +15,7 @@ import { ORIGIN, MAX_BYTES, PUBLIC_ROUTES, FRAME_CSP, parseSave, SIGN_IN_ORIGINS
 import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, openTrash, intoTrash, setProtection, protection, guardFolders, isGuarded, holdsWorkspace, lockedName, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
-import { childEnv, TOOL_NAMES } from './child-env.mjs';
+import { childEnv, testMs, TOOL_NAMES } from './child-env.mjs';
 import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, inside, stripBom } from './mission.mjs';
 import { SPACES_DIR, activeOnly, pickedText } from './mission-fields.mjs';
 import { openLedger, operations } from './ledger.mjs';
@@ -27,8 +27,8 @@ import { deleteOld } from './retention.mjs';
 import { idleStop as stopUnused } from './idle-stop.mjs';
 import { startMemoryGuard } from './memory-guard.mjs';
 import { findCgroup } from './telemetry.mjs';
-const P9_IDLE_CHECK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_IDLE_CHECK_MS) > 0 ? Number(process.env.P9_IDLE_CHECK_MS) : 300_000; // tests: check sooner
-const P9_LINK_SYNC_MS = process.env.P9_TEST_HOME && Number(process.env.P9_LINK_SYNC_MS) > 0 ? Number(process.env.P9_LINK_SYNC_MS) : 300_000; // tests: sync sooner
+// How often two checks run; the tests run them sooner.
+const P9_IDLE_CHECK_MS = testMs('P9_IDLE_CHECK_MS', 300_000), P9_LINK_SYNC_MS = testMs('P9_LINK_SYNC_MS', 300_000);
 import { createMcp } from './mcp.mjs';
 import { createLifecycle } from './lifecycle.mjs';
 import { createTerminals } from './terminals.mjs';
@@ -43,8 +43,7 @@ import { ACCOUNTS, createAccountUsage, createOpenRouterPrices, unreadKeyReason }
 import { readTurns } from './usage-turns.mjs';
 import { startUsageHistory } from './usage-history.mjs';
 import { planSizes } from './plan-size.mjs';
-import { CATALOG, publicAgents } from './agents.mjs';
-import { SIGN_IN_KIND } from './agents.mjs'; // its own line: CAT-1a edits the one above
+import { CATALOG, publicAgents, SIGN_IN_KIND } from './agents.mjs';
 import { loginPage, loginScript } from './login-page.mjs';
 import { authority, stillAuthorized } from './authority.mjs';
 import { createPhoneErrors } from './phone-errors.mjs';
@@ -53,7 +52,8 @@ import { found as onPath } from './deps.mjs';
 import pkg from '../../package.json' with { type: 'json' };
 import { setupRoutes } from './setup-routes.mjs';
 import { fileRunRoutes } from './file-runs.mjs';
-import { askFor, json, reply, send, sendTo } from './routes.mjs';
+import { askFor, call, fits, id, json, param, query, refused, reply, send, sendTo, soft, takes } from './routes.mjs';
+import { flag, maybe, object, oneOf, orNull, text, yes } from '../desktop/route.mjs';
 import { linkPreviews } from './link-preview.mjs';
 import { webLink } from '../../packages/protocol/web-link.mjs';
 import { createMachine } from './machine.mjs';
@@ -63,10 +63,9 @@ import { tailnet } from './tailnet.mjs';
 import { sshHosts } from '../desktop/remote.mjs';
 import { prefsOf } from './prefs.mjs';
 
-// RS1: a restart is done when /health names a different boot, not when the old process is gone.
+// A restart is done when /health names a different boot, not when the old process is gone.
 const boot = { pid: process.pid, started: Date.now() };
-// The daemon's version: package.json's, imported so the daemon bundle (bundle-daemon.mjs) carries it inline and needs no
-// package.json beside it at runtime.
+// Imported, so the daemon bundle carries it inline and needs no package.json beside it.
 const VERSION = pkg.version;
 
 function equal(a, b) {
@@ -81,21 +80,21 @@ function cookieValue(header, name) {
 const READS = ['GET', 'HEAD', 'OPTIONS'];
 const isPublic = (route) => PUBLIC_ROUTES.some((prefix) => route === prefix || route.startsWith(prefix + '/'));
 const TERMINAL_SOCKET = /^\/terminals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/socket$/;
-// An upgrade's path, or null. Only an origin-form target ('/x') is parsed: 'GET //' throws in new URL, and an upgrade
-// callback is outside Hono's error handler, so it would end the daemon.
+// An upgrade's path, or null. Only '/x' is parsed: 'GET //' throws in new URL, and an upgrade callback is outside Hono's
+// error handler, so it would end the daemon.
 const upgradeRoute = (url) => {
   if (!/^\/(?![/\\])/.test(url ?? '')) return null;
   try { return new URL(url, 'http://p9.invalid').pathname; } catch { return null; }
 };
-// A request that took over SLOW_MS to finish is logged with its route and start, so a stall can be pinned to what
-// was running then (a blocked thread makes every request in flight slow; the one that started first is the suspect).
+// A request slower than this is logged with its route and start: a blocked thread slows every request in flight, and the
+// one that started first is the suspect.
 export const SLOW_MS = 500;
-// Not timed: a request that waits on purpose (the live poll's wait, an agent's tool call on /mcp, a script's /script).
+// Not timed: a request that waits on purpose.
 const waits = (route, url) => route === '/mcp' || route === '/script'
   || (route === '/chat/events' && Number(new URL(url, 'http://p9.invalid').searchParams.get('wait')) > 0);
 export const timed = (listener, listen, log = (line) => console.error(line)) => (req, res) => {
   const started = Date.now(), t = performance.now(), route = upgradeRoute(req.url) ?? '?';
-  // 'close' also comes for a request its client gave up on, which in a stall is often the one that started it.
+  // 'close' also comes for a request its client gave up on, often the one that started a stall.
   if (!waits(route, req.url)) res.once('close', () => {
     const ms = Math.round(performance.now() - t);
     if (ms > SLOW_MS) log(JSON.stringify({ event: 'P9_SLOW_REQUEST', listen, method: req.method, route, status: res.statusCode, ms, at: new Date(started).toISOString(), ...(!res.writableFinished && { aborted: true }) }));
@@ -103,30 +102,27 @@ export const timed = (listener, listen, log = (line) => console.error(line)) => 
   return listener(req, res);
 };
 const refuse = (socket, status) => socket.end('HTTP/1.1 ' + status + ' Refused\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
-// The setup wizard's starter files (threat model row 17): settings.json's three required paths and the two notes.
+// The setup wizard's starter files: settings.json's three required paths and the two notes.
 const STARTER_SETTINGS = Object.freeze({ primary: 'AGENTS.md', registry: 'mission/registry.json', waiting: 'needs-you' });
 const STARTER_AGENTS = '# My workspace\n\nAgents working in this folder read this file first. Write here what they should know: your projects,\n'
   + 'where things live, and how you like work done.\n';
 const STARTER_WAITING = '# Needs you\n\nAgents put a note here when they need your answer or your OK. Each .md file in this folder shows\n'
   + 'on Mission Control as an item that needs you, until it is moved or deleted.\n';
 const webRoot = fileURLToPath(new URL('../web/dist/', import.meta.url));
-const types = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
+const types = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2' };
 
 export function authorize(headers, method, transport, credentials) {
   // The desktop check. The remote listener never accepts desktop credentials, proxy headers or source IP.
   if (!['unix', 'pipe'].includes(transport)) return 401;
-  const cookies = (headers.cookie ?? '').split(';').map((part) => part.trim());
-  if (cookies.filter((part) => part.startsWith('p9=')).length !== 1
-      || !equal(cookies.find((part) => part.startsWith('p9='))?.slice(3), credentials.cookie)) return 401;
+  if (!equal(cookieValue(headers.cookie, 'p9'), credentials.cookie)) return 401;
   if (headers.origin !== ORIGIN || headers.host !== 'p9.local') return 403;
   if ((!READS.includes(method) || headers.upgrade)
       && !equal(headers['x-p9-csrf'], credentials.csrf)) return 403;
   return 0;
 }
 
-// The remote check: this device's passkey session, the pinned Serve origin (or an active linked machine's exact
-// origin for HTTP requests and /auth/pass) and host, and the session's CSRF token on writes. Tailscale identity headers
-// and source IP are never consulted.
+// The remote check: this device's passkey session, the pinned origin (or a linked machine's, for HTTP requests and
+// /auth/pass) and host, and the session's CSRF token on writes. Tailscale's identity headers and the source IP are never consulted.
 export function authorizeRemote(headers, method, route, auth, remote, linkedOrigins = null) {
   if (headers.host !== remote.host) return { status: 403 };
   const sameOrigin = headers.origin === remote.origin;
@@ -148,17 +144,13 @@ export function authorizeRemote(headers, method, route, auth, remote, linkedOrig
   return session;
 }
 
-// D7/D8: the agents' sign-in commands. P9 ships no agent program; a missing one is named with its official install
-// command (agents.mjs cli), never installed by P9.
-
-// The rebuild's test stand-ins count only under the test home (P9_TEST_HOME, the daemon's test switch): P9_PACKAGED=1
-// answers as a packaged app would, P9_BUILD runs instead of pnpm build. Outside it both are ignored.
+// The rebuild's test stand-ins, under the test home only: P9_PACKAGED=1 answers as a packaged app would, P9_BUILD runs
+// instead of pnpm build.
 export const rebuildStandIns = (env) => ({ packaged: !!env.P9_TEST_HOME && env.P9_PACKAGED === '1', build: (env.P9_TEST_HOME && env.P9_BUILD) || null });
 
-// What Dev Focus and Files deleted stays in the recovery folder for DELETED_KEEP_MS, then goes for good, so a delete
-// frees its space the same afternoon: a whole folder (dev-delete-<time>-<id>-<name>) and a file's copy (replaced/
-// dev-delete-<time>-<id>). The age is the time in the name, since a move keeps the folder's own times. Copies kept by a
-// save, an upload or a sync (other names under replaced/) stay.
+// What a delete left in the recovery folder goes for good after this, so its space comes back the same afternoon. The age
+// is the time in the name (dev-delete-<time>-<id>), since a move keeps the folder's own times. Copies kept by a save, an
+// upload or a sync have other names and stay.
 export const DELETED_KEEP_MS = 2 * 3600_000;
 export async function pruneDeleted(recovery, now = Date.now()) {
   const old = (name) => {
@@ -171,48 +163,76 @@ export async function pruneDeleted(recovery, now = Date.now()) {
     for (const name of names.filter(old)) await rm(path.join(folder, name), { recursive: true, force: true }).catch(() => {});
   }
 }
+const absolute = (value) => text(value) && path.isAbsolute(value);
+// Sends an answer gzipped when the client takes it and it is min bytes or more. What build() names never changes, so it is
+// packed harder, once, and kept. A write's answer (x-p9-op) stays plain, for the operations ledger to store.
+const compress = (min, packs, build = () => false) => {
+  const kept = new Map();
+  return async (c, next) => {
+    await next();
+    if (c.req.header('x-p9-op') || !c.req.header('accept-encoding')?.includes('gzip')) return;
+    const res = c.res, route = c.req.path, keep = build(route);
+    if (!res || res.headers.get('content-encoding') || !packs(res)) return;
+    let packed = keep && kept.get(route);
+    if (!packed) {
+      const plain = Buffer.from(await res.arrayBuffer());
+      if (plain.length < min) { c.res = new Response(plain, { status: res.status, headers: res.headers }); return; }
+      packed = gzipSync(plain, { level: keep ? 6 : 1 });
+      if (keep) {
+        if (kept.size >= 64) kept.delete(kept.keys().next().value);
+        kept.set(route, packed);
+      }
+    }
+    const headers = new Headers(res.headers);
+    headers.set('content-encoding', 'gzip');
+    headers.set('content-length', String(packed.length));
+    headers.append('vary', 'Accept-Encoding');
+    c.res = new Response(packed, { status: res.status, headers });
+  };
+};
+const holds = (body, key) => Boolean(body) && typeof body === 'object' && Object.hasOwn(body, key);
+const wordOf = (error) => String(error.message).slice(0, 200);
+// A check on a timer: one that fails is tried again on the next tick.
+const quietly = (run) => () => { try { run(); } catch { /* the next check tries again */ } };
 
 export function createListener({ workspace, savedWorkspace, recovery, state, ownership, credentials, transport, settings, settingsInvalid = false, settingsFile, ledger = openLedger(':memory:'), adapterOverride, share, instance = 'test', tmuxSocket = 'p9-' + instance, terminalPlatform, remote, anymouse = createAnymouse(), community = createCommunity(), updateRoot = fileURLToPath(new URL('../../', import.meta.url)).replace(/[\\/]$/, ''), updateArchive, updateReleases, updateTurnMs, polls = {}, accountApi = {} }) {
   const prefs = prefsOf(ledger.db);
   const lifecycle = createLifecycle();
-  // The user's Allow answers for data tiles (threat model row 70): P9's own file beside settings.json, never in the space.
-  const allowed = settingsFile ? path.join(path.dirname(settingsFile), 'mission-allowed.json') : undefined;
-  // Scratch spaces (threat model row 71): <settings folder>/spaces/<name>.json.
-  const drafts = settingsFile ? path.join(path.dirname(settingsFile), SPACES_DIR) : undefined;
-  // Each script's last run (O237): beside settings.json too, so a restart keeps it.
-  const lastRuns = settingsFile ? path.join(path.dirname(settingsFile), 'mission-runs.json') : undefined;
-  // Unrestricted mode (v0.1.6 U1): chat is made on the next line; Mission asks only at request time.
+  // Kept beside settings.json, so never in the space and kept over a restart: the user's Allow answers for data tiles, the
+  // scratch spaces and each script's last run.
+  const beside = (name) => (settingsFile ? path.join(path.dirname(settingsFile), name) : undefined);
+  const allowed = beside('mission-allowed.json'), drafts = beside(SPACES_DIR), lastRuns = beside('mission-runs.json');
+  // Unrestricted mode; chat is made below, and this is asked only at request time.
   const loose = () => chat.loose();
   let mission = createMission({ workspace, recovery, settings, instance, lifecycle, allowed, drafts, lastRuns, loose, configReadOnly: (file) => readOnly(file) });
   const chat = createChat({ ledger, workspace, adapterOverride, share, instance, lifecycle, socketPath: credentials?.socketPath, state, ownership });
-  const autoArchive = () => archiveUnused({ chat, db: ledger.db }); // O302
+  const autoArchive = () => archiveUnused({ chat, db: ledger.db });
   const deleteArchived = () => deleteOld({ chat, ledger }).catch(() => []); // the next daily run tries again
-  const idleStop = (only) => stopUnused({ chat, db: ledger.db, only }); // #646
-  // Near p9.slice's cap, the oldest quiet chat stops (memory-guard.mjs). Tests name a fake slice folder.
+  const idleStop = (only) => stopUnused({ chat, db: ledger.db, only });
+  // Near P9's memory cap, the oldest quiet chat stops. Tests name a fake slice folder.
   const testing = process.env.P9_TEST_HOME;
   const memory = startMemoryGuard({ dir: testing ? process.env.P9_TEST_SLICE : findCgroup().slice,
-    // Under the test home it checks only when a test asks, so a slow test machine says nothing to other tests' screens.
+    // The tests' daemon checks only when asked, so a slow machine says nothing on other tests' screens.
     everyMs: testing ? Number(process.env.P9_MEMORY_CHECK_MS) || 0 : undefined,
-    // Never in Settings > Chats: no chat stops for memory until the cap is at its limit (AT), where P9 itself slows down.
-    // At the limit a job its agent left running (idle-stop.mjs scopeJob: a build tool's daemon too) holds no chat.
+    // With the setting at Never, no chat stops until the cap is at its limit, where P9 itself slows down. There, a job an
+    // agent left running holds no chat.
     act: (level) => {
       const list = chat.list(undefined, chat.liveFamily()), byId = new Map(list.map((c) => [c.id, c]));
       const live = list.filter((c) => chat.isLive(c.id)).map((c) => ({ id: c.id, state: c.state }));
       if (level !== 'at' && !chat.stopAfter()) return { live, stopped: [] };
       return { live, stopped: stopUnused({ chat, db: ledger.db, oldest: 1, list, ...(level === 'at' ? { job: () => false } : {}) }).map((id) => ({ id, title: byId.get(id)?.title })) };
     } });
-  // archived = done with: stop it once idle. Archives in one turn (the unused-chats check's many) share one pass.
+  // An archived chat stops once idle. Many archived in one turn share one pass.
   let archivedNow = null;
   chat.archived((id) => {
     if (archivedNow) return void archivedNow.push(id);
     archivedNow = [id];
-    setImmediate(() => { const ids = archivedNow; archivedNow = null; try { idleStop(ids); } catch { /* the 5-minute check tries again */ } });
+    setImmediate(() => { const ids = archivedNow; archivedNow = null; quietly(() => idleStop(ids))(); });
   });
   const xfer = createXfer({ workspace, ownership, recovery, loose });
   const update = createUpdate({ ownership, state, chat, lifecycle, version: VERSION, root: updateRoot, archive: updateArchive, releases: updateReleases, turnLimit: updateTurnMs });
-  // Rebuild + reload (remoteApp /rebuild): source checkouts only, as on the desktop (main.mjs source). A bundled daemon has no
-  // lockfile or web sources; P9_PACKAGED=1 lets a test see what one answers (under the test home only, as P9_BUILD). Fixed argv, no shell, 10 minutes, one at a
-  // time; the error carries only the last 3 lines of stderr, at most 300 characters. P9_BUILD is the tests' stand-in.
+  // Rebuild and reload, for a source checkout only: a bundled daemon has no lockfile or web sources. Fixed argv, no shell,
+  // 10 minutes, one at a time; the error carries only the end of stderr.
   const checkout = fileURLToPath(new URL('../../', import.meta.url));
   const buildable = () => !rebuildStandIns(process.env).packaged
     && ['package.json', 'pnpm-lock.yaml', 'apps/web/src/pages/next.astro'].every((name) => existsSync(path.join(checkout, name)));
@@ -227,17 +247,16 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       resolve(error ? { status: 500, error: 'build-failed', detail: String(stderr).trim().split('\n').slice(-3).join('\n').slice(0, 300) } : { status: 200, rebuilt: true });
     });
   });
-  // Settings > General: the shell's welcome message is shown unless the desktop hid it (createChat made the prefs table).
+  // Settings > General's switches, on unless the user turned them off: the shell's welcome message, and the Usage window's
+  // Tokens and Cost tabs (the watcher writes telemetry.db either way).
   const greeting = () => prefs.get('terminal-greeting') !== 'off';
-  // A3 (3): Settings > General shows the Usage window's Tokens and Cost tabs (desktop and phone) unless it hid them. The
-  // watcher writes telemetry.db either way.
   const telemetryTab = () => prefs.get('telemetry-tab') !== 'off';
   const terminals = createTerminals({ ledger, workspace, lifecycle, socket: tmuxSocket, platform: terminalPlatform, greeting });
-  // U11 Macros (SECURITY.md § Macros): runs in the terminals' tmux server (tmux only), so Stop All ends both.
+  // Macros run in the terminals' tmux server, so Stop All ends both (SECURITY.md § Macros).
   const macros = createMacros({ db: ledger.db, home: (ownership || state) && path.join(ownership || state, 'projects'), record: chat.projects.record,
     link: chat.macroLink, lifecycle, tmux: terminals.tmux, proc: process.platform !== 'linux' ? createProcessRunner() : null, ensureServer: terminals.ensureServer, serverState: terminals.serverState });
-  chat.macroHooks(macros.hooks); // U11 hooks: settle
-  const git = createGit({ link: chat.macroLink, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
+  chat.macroHooks(macros.hooks);
+  const git = createGit({ link: chat.macroLink, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // SECURITY.md § Git actions
   const machine = createMachine({ db: ledger.db, version: VERSION });
   let links = null;
   const makeAuth = () => {
@@ -252,69 +271,52 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     made.onClose((device) => phoneRoots.delete(device));
     return made;
   };
-  let auth = null; // made with the phone listener: at the start with the remote flags, or later by openRemote below
+  let auth = null; // made with the phone listener: at the start with the remote flags, or later by openRemote
   links = createMachineLinks({ db: ledger.db, machine });
-  // Server mode's Dev Focus (threat model row 50): Linux daemons only, the editor's socket beside the daemon's own.
+  // Server mode's Dev Focus: Linux daemons only, the editor's socket beside the daemon's own.
   const editor = transport === 'unix' && state ? daemonEditor({ socket: path.join(state, 'editor.sock'), unit: 'p9-editor-server-' + instance }) : null;
-  // U11 macro preview on a remote P9 (SECURITY.md § Macros S9): pv.sock (0600) beside it, the tunnel's third forward.
+  // The macro preview's socket on a remote P9, the tunnel's third forward (SECURITY.md § Macros).
   const preview = transport === 'unix' && state ? previewSock(path.join(state, 'pv.sock'), macros.previewAllowed) : null;
-  // File protection (threat model row 4): on unless the desktop turned it off; createChat made the prefs table.
-  // v0.1.6 U5: no read or write reaches inside P9's own folders, whatever root a request names.
+  // No read or write reaches inside P9's own folders, whatever root a request names. File protection is on unless turned off.
   guardFolders(state, recovery, ownership && (() => { try { return realpathSync.native(ownership); } catch { return ownership; } })());
   setProtection(prefs.get('file-protection') !== 'off');
-  // EBUSY is 503 (try again), not 409, which the clients read as "the file changed", nor 423, which means a locked device.
+  // EBUSY is 503 (try again): clients read 409 as "the file changed" and 423 as a locked device.
   const statuses = { ENOENT: 404, EACCES: 403, EPERM: 403, EROFS: 403, EBUSY: 503, ENOSPC: 507, EDQUOT: 507, EIO: 500 };
+  const failed = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
   const onError = (error) => {
-    if (error.message === 'session-ended') return new Response(JSON.stringify({ error: 'login-required' }), { status: 401, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
-    // A Mission file a settings key names is not there (mission.mjs): which key, and its workspace-relative path from
-    // settings.json, never the system's error text.
-    if (error.message === 'file-not-found') return new Response(JSON.stringify({ error: 'file-not-found', setting: error.setting, file: error.file }), { status: 404, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
-    // v0.1.6 U5: a path inside P9's state, recovery or ownership folder (packages/files guardFolders).
-    if (error.message === 'private-folder') return new Response(JSON.stringify({ error: 'private-folder' }), { status: 403, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
-    const invalid = error instanceof SyntaxError || ['unsafe-path', 'locked-path', 'unsafe-file', 'path-changed',
-      'binary-or-oversize', 'invalid-save', 'json-required'].includes(error.message) || ['ELOOP', 'ENOTDIR'].includes(error.code);
-    const code = Object.hasOwn(statuses, error.code) ? error.code : invalid ? 'REQUEST_REFUSED' : 'INTERNAL_FAILURE';
-    if (code !== 'REQUEST_REFUSED') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code }));
-    // locked: the name in the path File protection locks (packages/files partsFor), so a refusal can say which one.
-    const locked = code === 'REQUEST_REFUSED' && typeof error.locked === 'string' ? { locked: error.locked } : {};
-    return new Response(JSON.stringify({ error: code === 'REQUEST_REFUSED' ? 'request-refused' : 'storage-unavailable', ...locked }), {
-      status: statuses[code] ?? (invalid ? 400 : 500), headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
-    });
+    const { message } = error;
+    if (message === 'session-ended') return failed(401, { error: 'login-required' });
+    // A Mission file settings.json names is not there: which key and which workspace path, never the system's error text.
+    if (message === 'file-not-found') return failed(404, { error: message, setting: error.setting, file: error.file });
+    if (message === 'private-folder') return failed(403, { error: message });
+    const known = Object.hasOwn(statuses, error.code);
+    if (!known && (error instanceof SyntaxError || ['unsafe-path', 'locked-path', 'unsafe-file', 'path-changed',
+      'binary-or-oversize', 'invalid-save', 'json-required'].includes(message) || ['ELOOP', 'ENOTDIR'].includes(error.code))) {
+      // locked: the name in the path that File protection locks, so a refusal can say which one.
+      return failed(400, { error: 'request-refused', ...(typeof error.locked === 'string' && { locked: error.locked }) });
+    }
+    console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: known ? error.code : 'INTERNAL_FAILURE' }));
+    return failed(statuses[error.code] ?? 500, { error: 'storage-unavailable' });
   };
   const hardening = async (c, next) => {
     c.header('Cache-Control', 'no-store');
     c.header('X-Content-Type-Options', 'nosniff');
     await next();
   };
-  const messageLimit = bodyLimit({ maxSize: MAX_BYTES * 6 + 8192, onError: (c) => c.json({ error: 'body-too-large', message: 'The message and its files are over 12 MiB; nothing was sent.' }, 413) });
-  // Review #659 5: the attach route's own cap (the 8 MiB file as base64 plus its JSON), picked here so the read stops at
-  // it before the operation ledger reads the body, not after the 12 MiB every other route has.
-  const attachLimit = bodyLimit({ maxSize: Math.ceil(ATTACH_LIMIT / 3) * 4 + 4096, onError: (c) => c.json({ error: 'too-large' }, 413) });
-  const linkLimit = bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: 'payload-too-large' }, 413) });
+  const sizeLimit = (maxSize, error, more) => bodyLimit({ maxSize, onError: (c) => c.json({ error, ...more }, 413) });
+  const messageLimit = sizeLimit(MAX_BYTES * 6 + 8192, 'body-too-large', { message: 'The message and its files are over 12 MiB; nothing was sent.' });
+  // An attached file as base64 plus its JSON. Picked here, so the read stops at it before the operations ledger reads the body.
+  const attachLimit = sizeLimit(Math.ceil(ATTACH_LIMIT / 3) * 4 + 4096, 'too-large');
+  const linkLimit = sizeLimit(256 * 1024, 'payload-too-large');
   const limit = (c, next) => (c.req.path === '/mission/notes/attach' ? attachLimit : messageLimit)(c, next);
 
   // The routes both listeners serve. The login routes are remote-only.
   const api = new Hono();
   api.onError(onError);
-  // Compress large read-only JSON API responses when the client accepts gzip (skip x-p9-op writes so operations() stores plain JSON).
-  api.use('*', async (c, next) => {
-    await next();
-    if (c.req.header('x-p9-op') || !c.req.header('accept-encoding')?.includes('gzip')) return;
-    const res = c.res;
-    if (!res || res.headers.get('content-encoding') || !res.headers.get('content-type')?.startsWith('application/json')) return;
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length < 2048) { c.res = new Response(buf, { status: res.status, headers: res.headers }); return; }
-    const gz = gzipSync(buf, { level: 1 });
-    const headers = new Headers(res.headers);
-    headers.set('content-encoding', 'gzip');
-    headers.set('content-length', String(gz.length));
-    headers.append('vary', 'Accept-Encoding');
-    c.res = new Response(gz, { status: res.status, headers });
-  });
-  // F2: health hides the workspace path from phones. Row 24 separately exposes a chat's starting path to authenticated phones.
-  // savedWorkspace: the folder the task or unit names, when it was not there at start and this run uses the default (main.mjs).
-  // version: the daemon's own; the installed app counts a start healthy only when it matches its own (AU5, rollback.mjs).
-  // from (O135): the folder this daemon runs from, so a window whose version differs can say where the old one is.
+  api.use('*', compress(2048, (res) => res.headers.get('content-type')?.startsWith('application/json')));
+  // A phone gets no workspace path here. savedWorkspace: the folder the task or unit names when it was not there at start.
+  // version: the installed app counts a start healthy only when it matches its own. from: the folder this daemon runs from,
+  // so a window of another version can say where the old one is.
   api.get('/health', async (c) => c.json({ status: 'ok', phase: 11, writes: 'guarded', ...(c.get('device') ? {} : { workspace, boot, version: VERSION, from: checkout.replace(/[\\/]$/, ''), ...(savedWorkspace ? { savedWorkspace } : {}) }),
     recoveryRecordCount: await recoveryCount() }));
   api.get('/machine', (c) => c.json(machine.read()));
@@ -322,8 +324,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const result = machine.update(await json(c).catch(() => null));
     return c.json(result.status === 200 ? result.machine : { error: result.error }, result.status);
   });
-  // The recovery folder is read again only when its mtime moved (an entry added or removed), not on every poll (finding 18).
-  // ponytail: on a file system with whole-second mtimes, a record written in the same second as the last read shows at the next change.
+  // Read again only when the recovery folder's mtime moved, not on every poll.
+  // ponytail: with whole-second mtimes, a record written in the same second as the last read shows at the next change.
   let recoveryCounted = { mtime: null, count: 0 };
   const recoveryCount = async () => {
     const { mtimeMs } = await stat(recovery);
@@ -331,29 +333,32 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return recoveryCounted.count;
   };
   // File protection off also lifts these three read-only file rules.
-  const readOnly = (file, name = file.toLowerCase()) => protection() && Boolean(
-    // The registry is the script allowlist: an API that can rewrite it could run anything, so P9 never writes it.
-    // ponytail: Builder edits registry.json outside P9; a reviewed registry editor would need its own confirm step.
-    (settings?.registry !== undefined && name === settings.registry.toLowerCase())
-    // The space holds button commands too, so it is read-only to P9 for the same reason.
-    || (settings?.space && name === settings.space.toLowerCase())
-    // workspace-hub still runs its own Python beside its registry until it retires, so the same rule covers that file.
-    || (settings?.registry !== undefined && name === path.posix.join(path.posix.dirname(settings.registry), 'mission_control.py').toLowerCase()));
-  // The space P9 made on the first space write (threat model row 69) goes into settings.json through the same queue as Settings saves.
-  const useSpace = (file) => {
-    const turn = settingsSaves.then(async () => {
-      await reloadSettings();
-      const disk = await settingsOnDisk();
-      if (!disk.parsed) throw new Error(disk.error ? 'settings-invalid' : 'settings-missing');
-      if (disk.parsed.space !== file) await replaceSettings(disk.text, parseSettings(JSON.stringify({ ...disk.parsed, space: file })));
-    });
+  const readOnly = (file, name = file.toLowerCase()) => {
+    if (!protection()) return false;
+    const { registry, space } = settings ?? {};
+    // The registry is the script allowlist, and the space holds button commands: an API that can rewrite either could run
+    // anything. workspace-hub runs its own Python beside its registry, so that file too.
+    // ponytail: registry.json is edited outside P9; a reviewed registry editor would need its own confirm step.
+    return [registry, space || undefined, registry === undefined ? undefined : path.posix.join(path.posix.dirname(registry), 'mission_control.py')]
+      .some((own) => own?.toLowerCase() === name);
+  };
+  // One change to settings.json at a time, each on what the one before it wrote.
+  let settingsSaves = Promise.resolve();
+  const inTurn = (change) => {
+    const turn = settingsSaves.then(change);
     settingsSaves = turn.then(() => {}, () => {});
     return turn;
   };
+  // The space P9 made on the first space write goes into settings.json.
+  const useSpace = (file) => inTurn(async () => {
+    await reloadSettings();
+    const disk = await settingsOnDisk();
+    if (!disk.parsed) throw new Error(disk.error ? 'settings-invalid' : 'settings-missing');
+    if (disk.parsed.space !== file) await replaceSettings(disk.text, parseSettings(JSON.stringify({ ...disk.parsed, space: file })));
+  });
   const mcp = createMcp({ workspace, recovery, state, settingsFile, settings: () => settings, mission: () => mission, chat, readOnly, protection, useSpace, changeSettings: (change) => changeSettings(change), usage: async () => ({ ...await usageNow(), planSizes: sizes?.() }), macros, community });
-  // Dev Focus's second root (threat model row 41): a folder outside the workspace, set only by the desktop (POST /dev/root),
-  // kept in memory only, and checked again on every use, as notes roots are. A save names it by the path main set, so a save from
-  // the page of a folder Dev Focus has since left is refused, never written into the new one.
+  // Dev Focus's second root, a folder outside the workspace: set only by the desktop, kept in memory, checked again on
+  // every use. A save names it by its path, so one from the page of a folder Dev Focus has left never lands in the new one.
   let devRoot = null;
   const ownProjectFiles = async (root) => {
     const home = (ownership || state) && path.join(ownership || state, 'projects');
@@ -367,33 +372,36 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     try { root = await realpath(folder); } catch { return { status: 404, error: 'root-not-found' }; }
     const also = [state, ownership && await realpath(ownership).catch(() => ownership)].filter(Boolean);
     if (!(await stat(root)).isDirectory()) return { status: 403, error: 'root-refused' };
-    // An In P9 project's own files/ sits in P9's state, which rootRefused refuses: exactly that
-    // folder, found again from its project id (filesStart: a real folder, no link), is allowed; nothing else inside the state.
+    // An In P9 project's own files/ sits in P9's state, which rootRefused refuses: that exact folder, found again from its
+    // project id, is allowed; nothing else inside the state is.
     if (await ownProjectFiles(root)) return { root, privateRoot: true };
     if (await rootRefused(root, { workspace, recovery, also, loose: loose() })) return { status: 403, error: 'root-refused' };
-    // A folder inside the workspace is opened as the workspace, with its own guards (File protection's read-only files).
+    // A folder inside the workspace is opened as the workspace, with its own guards.
     if (inside(await realpath(workspace), root)) return { status: 409, error: 'inside-workspace' };
-    // A folder the person opened: their own files, so File protection locks no name in it (packages/files { opened }).
+    // The person's own files, so File protection locks no name in it.
     return { root, opened: true };
   };
-  const devTarget = (body) => {
-    if (!body || typeof body !== 'object' || !Object.hasOwn(body, 'root')) return { root: workspace };
-    if (!devRoot) return { status: 409, error: 'dev-root-unset' };
-    return body.root === devRoot ? devCheck(devRoot) : { status: 409, error: 'dev-root-changed' };
-  };
-  // P15: the phone's own outside folder (threat model row 41, changed 2026-10-28: the owner wants the phone to edit files
-  // outside the workspace "just like the desktop app"). The phone sets it (POST /files/root), with Dev Focus's checks; it is
-  // kept in memory only and apart from Dev Focus's, so neither moves the other's saves. A read or save names it by the
-  // path the daemon returned; another path is dev-root-changed, as on the desktop. One folder per signed-in device, so a
-  // phone never acts in another phone's folder; a lock, revoke or reset of the device drops its folder with its sessions.
+  // The folder a request acts in: the workspace, or the outside folder it names, which must be the one open now.
+  const rootTarget = (own, named, root) => (!named ? { root: workspace } : !own ? { status: 409, error: 'dev-root-unset' }
+    : root === own ? devCheck(own) : { status: 409, error: 'dev-root-changed' });
+  const devTarget = (body) => rootTarget(devRoot, holds(body, 'root'), body?.root);
+  // The phone's own outside folder, with Dev Focus's checks but apart from Dev Focus's, so neither moves the other's saves.
+  // One per signed-in device: a phone never acts in another phone's folder, and its folder goes with its sessions.
   const phoneRoots = new Map();
-  const phoneTarget = (c, root) => {
-    const own = phoneRoots.get(c.get('device'));
-    return root === undefined ? { root: workspace } : !own ? { status: 409, error: 'dev-root-unset' } : root === own ? devCheck(own) : { status: 409, error: 'dev-root-changed' };
+  const phoneTarget = (c, root) => rootTarget(phoneRoots.get(c.get('device')), root !== undefined, root);
+  // Takes { path }: a folder outside the workspace, or null for the workspace again. A refused folder leaves none set.
+  const chooseRoot = async (c, input, set) => {
+    if (!fits(input, { path: orNull(absolute) })) return refused(c);
+    set(null);
+    if (input.path === null) return c.json({ root: null });
+    const target = await devCheck(input.path);
+    if (target.error) return reply(c, target);
+    stillAuthorized(); // a device revoked during the check gets no folder back
+    set(target.root);
+    return c.json({ root: target.root });
   };
-  // A file a chat's reply links outside the workspace is read and saved by its absolute path,
-  // the desktop's only, and only in Unrestricted mode, asked again at each read and save. Its folder passes Dev Focus's root
-  // checks (devCheck); P9's own folders and a locked name anywhere on it are refused, as the link check refuses them.
+  // A file a chat's reply links outside the workspace, by its absolute path: the desktop's only, and only in Unrestricted
+  // mode, asked again at each read and save. P9's own folders and a locked name anywhere on the path are refused.
   const absTarget = async (file) => {
     if (file.length > 4096 || file.includes('\0')) return { status: 400, error: 'request-refused' };
     const real = await realpath(file).catch(() => null);
@@ -402,96 +410,77 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const target = await devCheck(path.dirname(real));
     return target.error ? target : { root: target.root, file: path.basename(real) };
   };
-  // Out of Unrestricted mode an absolute path takes the workspace route, which refuses it as before (request-refused).
-  const outsidePath = (c, file) => loose() && !c.get('device') && typeof file === 'string' && path.isAbsolute(file);
-  // The desktop's reads stay in the workspace (its outside folder is read by Dev Focus's editor); a root here is the phone's.
+  // Out of Unrestricted mode an absolute path takes the workspace route, which refuses it.
+  const outsidePath = (c, file) => loose() && !c.get('device') && absolute(file);
   const readTarget = async (c) => {
-    // A file in a chat's own temp or attachments folder, linked in its reply: the desktop's only, in any mode, read-only.
-    if (c.req.query('chat') !== undefined) return c.get('device') ? { status: 404, error: 'not-found' } : chat.mine(c.req.query('chat'), c.req.query('path'));
-    if (c.req.query('project') === undefined && outsidePath(c, c.req.query('path'))) return absTarget(c.req.query('path'));
-    const project = c.req.query('project');
-    if (project !== undefined) {
-      if (c.get('device')) return { status: 404, error: 'not-found' };
-      // O309: a folder project's tree reads its work folder too (readRoot), not only an In P9 project's files/.
-      const got = await chat.projects?.readRoot?.(project, c.req.query('folder'))?.catch((error) => error);
-      if (got instanceof Error) return got.code === 'ENOENT' ? { status: 404, error: 'not-found' } : { status: 400, error: got.message };
-      return got ?? { status: 404, error: 'unknown-project' };
-    }
-    return c.get('device') ? phoneTarget(c, c.req.query('root')) : { root: workspace };
+    const asked = c.req.query('path'), theChat = c.req.query('chat'), project = c.req.query('project');
+    if (c.get('device')) return theChat !== undefined || project !== undefined ? { status: 404, error: 'not-found' } : phoneTarget(c, c.req.query('root'));
+    // A file in a chat's own temp or attachments folder, linked in its reply: in any mode, read-only.
+    if (theChat !== undefined) return chat.mine(theChat, asked);
+    if (project === undefined) return outsidePath(c, asked) ? absTarget(asked) : { root: workspace };
+    const got = await chat.projects?.readRoot?.(project, c.req.query('folder'))?.catch((error) => error);
+    if (got instanceof Error) return got.code === 'ENOENT' ? { status: 404, error: 'not-found' } : { status: 400, error: got.message };
+    return got ?? { status: 404, error: 'unknown-project' };
   };
-  api.get('/files', async (c) => { const target = await readTarget(c); if (target.error) return reply(c, target);
-    try { return c.json(await readWorkspaceFile(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened })); }
-    catch (error) { if (target.privateRoot && error.message === 'locked-path') return c.json({ error: 'locked-path' }, 400); throw error; } });
-  // A workspace image for the Chat Focus file window (rows 23/26/27 adds): GET /files's walk and target, then row 27's size and
-  // byte checks; anything else is not-an-image or request-refused, and its bytes stay here.
-  api.get('/files/image', async (c) => {
-    const target = await readTarget(c); if (target.error) return reply(c, target);
-    try { return c.json(await readWorkspaceImage(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened })); }
+  // Reads the asked file or folder; missing: what a name that is not there answers, else it is the server's own error.
+  const reads = (read, answers = {}) => async (c) => {
+    const target = await readTarget(c);
+    if (target.error) return reply(c, target);
+    try { return c.json(await read(target.root, answers.folder ? c.req.query('path') ?? '' : target.file ?? c.req.query('path'), target)); }
     catch (error) {
-      if (error.message === 'not-an-image') return c.json({ error: 'not-an-image' }, 415);
-      if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404);
+      if (target.privateRoot && answers.locked && error.message === 'locked-path') return refused(c, 'locked-path');
+      if (error.message === 'not-an-image') return refused(c, 'not-an-image', 415);
+      if (answers.missing && error.code === 'ENOENT') return refused(c, 'not-found', 404);
       throw error;
     }
-  });
+  };
+  api.get('/files', reads(readWorkspaceFile, { locked: true }));
+  // Only a real image's bytes leave here.
+  api.get('/files/image', reads(readWorkspaceImage, { missing: true }));
   // The file tree never shows the folders P9 does not crawl (HEAVY: node_modules, .venv and the like).
-  api.get('/files/list', async (c) => {
-    const target = await readTarget(c); if (target.error) return reply(c, target);
-    let entries;
-    try { entries = await listDirectory(target.root, c.req.query('path') ?? '', { privateRoot: target.privateRoot, opened: target.opened }); }
-    catch (error) { if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404); throw error; }
-    return c.json({ entries: entries.filter((entry) => !(entry.dir && HEAVY.includes(entry.name))) });
-  });
-  // U4 on a remote (a picker that steps in and out of folders): in Unrestricted mode the
-  // desktop's New chat picker walks the whole computer, folders only, from an absolute path ('': the workspace). Links are
-  // not listed; the chat's own start check (chat.mjs folderCheck) still decides. Off: refused.
+  api.get('/files/list', reads(async (root, folder, target) => ({
+    entries: (await listDirectory(root, folder, target)).filter((entry) => !(entry.dir && HEAVY.includes(entry.name))) }), { missing: true, folder: true }));
+  // The New chat picker in Unrestricted mode walks the whole computer, folders only, links not listed. The chat's own start
+  // check still decides.
   api.get('/files/folders', async (c) => {
-    if (!loose()) return c.json({ error: 'unrestricted-only' }, 403);
+    if (!loose()) return refused(c, 'unrestricted-only', 403);
     const asked = c.req.query('path') || workspace;
-    if (!path.isAbsolute(asked) || asked.length > 4096 || asked.includes('\0')) return c.json({ error: 'request-refused' }, 400);
-    let at; try { at = await realpath(asked); } catch { return c.json({ error: 'not-found' }, 404); }
-    // Review 3 L8: P9's own folders (U5) are neither walked nor listed; a chat cannot start in one either (folderCheck).
-    if (isGuarded(at)) return c.json({ error: 'private-folder' }, 403);
+    if (!path.isAbsolute(asked) || asked.length > 4096 || asked.includes('\0')) return refused(c);
+    let at; try { at = await realpath(asked); } catch { return refused(c, 'not-found', 404); }
+    // P9's own folders are neither walked nor listed.
+    if (isGuarded(at)) return refused(c, 'private-folder', 403);
     const entries = await readdir(at, { withFileTypes: true }).catch(() => null);
-    if (!entries) return c.json({ error: 'not-readable' }, 403);
+    if (!entries) return refused(c, 'not-readable', 403);
     const parent = path.dirname(at);
     return c.json({ path: at, workspace: await realpath(workspace), parent: parent === at ? null : parent,
       dirs: entries.filter((e) => e.isDirectory() && !isGuarded(path.join(at, e.name))).map((e) => e.name).sort().map((name) => ({ name, path: path.join(at, name) })) });
   });
-  api.get('/files/root', (c) => (c.get('device') ? c.json({ root: phoneRoots.get(c.get('device')) ?? null }) : c.json({ error: 'not-found' }, 404)));
-  api.post('/files/root', async (c) => {
-    if (!c.get('device')) return c.json({ error: 'not-found' }, 404); // the desktop's is POST /dev/root, from main
-    const input = await json(c);
-    if (!input || typeof input !== 'object' || Object.keys(input).join() !== 'path' || (input.path !== null && (typeof input.path !== 'string' || !path.isAbsolute(input.path)))) return c.json({ error: 'request-refused' }, 400);
-    phoneRoots.delete(c.get('device'));
-    if (input.path === null) return c.json({ root: null });
-    const target = await devCheck(input.path);
-    if (target.error) return reply(c, target);
-    stillAuthorized(); // a device revoked during the check gets no folder back
-    phoneRoots.set(c.get('device'), target.root);
-    return c.json({ root: target.root });
-  });
-  const withoutRoot = (body) => (body && typeof body === 'object' && Object.hasOwn(body, 'root') ? Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'root')) : body);
+  // The desktop's is POST /dev/root, from main.
+  const phoneOnly = (c, next) => (c.get('device') ? next() : refused(c, 'not-found', 404));
+  api.get('/files/root', phoneOnly, (c) => c.json({ root: phoneRoots.get(c.get('device')) ?? null }));
+  api.post('/files/root', phoneOnly, async (c) => chooseRoot(c, await json(c), (root) => phoneRoots.set(c.get('device'), root)));
+  const withoutRoot = (body) => { if (!holds(body, 'root')) return body; const { root, ...rest } = body; return rest; };
+  const fileTarget = (c, body) => (c.get('device') ? phoneTarget(c, holds(body, 'root') ? body.root : undefined) : devTarget(body));
   // The folder a save or a run of this body acts in, and the body with its path a name in that folder.
   const writeTarget = async (c, body) => {
-    const dev = Boolean(body) && typeof body === 'object' && Object.hasOwn(body, 'root'), outside = !dev && outsidePath(c, body?.path);
-    const target = await (outside ? absTarget(body.path) : c.get('device') ? phoneTarget(c, dev ? body.root : undefined) : devTarget(body));
+    const dev = holds(body, 'root'), outside = !dev && outsidePath(c, body?.path);
+    const target = await (outside ? absTarget(body.path) : fileTarget(c, body));
     return { target, dev, outside, input: outside ? { ...body, path: target.file } : withoutRoot(body) };
   };
   const fileRuns = fileRunRoutes({ api, db: ledger.db, workspace, terminals, writeTarget, readOnly: (file) => readOnly(file), platform: terminalPlatform });
   api.put('/files', async (c) => {
-    if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'json-required' }, 415);
+    if (c.req.header('content-type') !== 'application/json') return refused(c, 'json-required', 415);
     const { target, dev, outside, input: given } = await writeTarget(c, await c.req.json());
     if (target.error) return reply(c, target);
     const input = parseSave(given);
     await reloadSettings();
-    // Read-only names are workspace paths; the second root and a file outside the workspace have none. The space file still
-    // takes a pick of the board's active layout alone, checked against the exact bytes the save replaces (its hash). The server
-    // writes its own text (pickedText), the file as read with only active changed: the sent bytes could hide more in a repeated key.
-    // null: not a pick, so File protection refuses it.
+    // Read-only names are workspace paths, so an outside file has none. The space file still takes a pick of the board's
+    // active layout alone, checked against the exact bytes the save replaces. The server writes its own text, the file as
+    // read with only active changed: the sent bytes could hide more in a repeated key. null: not a pick, so it is refused.
     const activePick = async () => {
       if (!settings?.space || input.path.toLowerCase() !== settings.space.toLowerCase()) return null;
       try {
-        const disk = await readWorkspaceFile(target.root, input.path, { privateRoot: target.privateRoot, opened: target.opened });
+        const disk = await readWorkspaceFile(target.root, input.path, target);
         const was = JSON.parse(stripBom(disk.content)), now = JSON.parse(stripBom(input.content));
         return disk.hash === input.hash && activeOnly(was, now) ? pickedText(was, now) : null;
       } catch { return null; }
@@ -499,76 +488,71 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     let content = input.content;
     if (!dev && !outside && readOnly(input.path)) {
       const picked = await activePick();
-      if (!picked) return c.json({ error: 'registry-read-only' }, 403);
+      if (!picked) return refused(c, 'registry-read-only', 403);
       if (picked.problem) return c.json({ error: 'request-refused', detail: picked.problem }, 400);
       content = picked.text;
     }
-    const result = await guardedSave(target.root, input.path, input.hash, content, recovery, stillAuthorized, { privateRoot: target.privateRoot, opened: target.opened });
+    const result = await guardedSave(target.root, input.path, input.hash, content, recovery, stillAuthorized, target);
     if (result.draftRetained) console.error(JSON.stringify({ event: 'P9_DRAFT_RETAINED' }));
     if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code }));
     // A text other than the one sent comes back, so the editor shows what the file holds.
     return c.json(result.kind === 'saved' && content !== input.content ? { ...result, content } : result, result.kind === 'saved' ? 200 : result.kind === 'conflict' ? 409 : statuses[result.code] ?? 500);
   });
-  // New files and folders, rename and delete (threat model row 4, amended for the phone's Files view): Dev Focus's editor and
-  // the /next Files panel on the desktop and a paired phone, behind the phone's session and CSRF token. A root names the
-  // desktop's Dev Focus folder (devTarget) or the phone's own outside folder (phoneTarget), as for a save.
-  const fileTarget = (c, body) => (c.get('device') ? phoneTarget(c, body && typeof body === 'object' && Object.hasOwn(body, 'root') ? body.root : undefined) : devTarget(body));
-  // Create-only through packages/files, so it never replaces a file.
+  // New files and folders, rename and delete, for Dev Focus's editor and the Files panel. Create-only: never replaces a name.
   api.post('/files', async (c) => {
-    if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'json-required' }, 415);
+    if (c.req.header('content-type') !== 'application/json') return refused(c, 'json-required', 415);
     const body = await c.req.json(), target = await fileTarget(c, body), input = withoutRoot(body);
     stillAuthorized(); // a phone signed out during the folder check writes nothing
-    // { path, folder: true }: New Folder, createDirectory's no-link walk; never replaces a name.
-    const folder = Object.keys(input ?? {}).sort().join() === 'folder,path' && input.folder === true;
-    if (!input || typeof input !== 'object' || (!folder && Object.keys(input).sort().join() !== 'content,path') || typeof input.path !== 'string' || (!folder && typeof input.content !== 'string')) return c.json({ error: 'request-refused' }, 400);
+    const folder = fits(input, { path: text, folder: yes });
+    if (!folder && !fits(input, { path: text, content: text })) return refused(c);
     if (target.error) return reply(c, target);
-    if (target.root === workspace && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
-    try { return folder ? (await createDirectory(target.root, input.path, { privateRoot: target.privateRoot, opened: target.opened }), c.json({ kind: 'created' }, 201)) : c.json(await createFile(target.root, input.path, input.content, { privateRoot: target.privateRoot, opened: target.opened }), 201); }
-    catch (error) { if (error.code === 'EEXIST') return c.json({ error: 'file-exists' }, 409); throw error; }
+    if (target.root === workspace && readOnly(input.path)) return refused(c, 'registry-read-only', 403);
+    try {
+      if (!folder) return c.json(await createFile(target.root, input.path, input.content, target), 201);
+      await createDirectory(target.root, input.path, target);
+      return c.json({ kind: 'created' }, 201);
+    } catch (error) { if (error.code === 'EEXIST') return refused(c, 'file-exists', 409); throw error; }
   });
-  // Rename or move (PATCH { path, to }) and delete (POST /files/remove { path, hash }) of one file, through packages/files'
-  // guarded walk: locked names refused, no link followed, the real folder inside the root. A rename never replaces a name;
-  // a delete needs the bytes the page read (hash) and keeps a copy in the recovery folder first.
-  // folder: true renames or deletes a whole folder (a delete moves it into the recovery folder, so it needs no hash), only
-  // in a folder the person opened outside the workspace: in the workspace a folder may hold names File protection locks.
-  // permanent: true (a delete only): Delete permanently.
-  const explorer = async (c, keys, deleting = false) => {
+  // Rename or move (PATCH { path, to }) and delete (POST /files/remove { path, hash }). A delete needs the bytes the page read
+  // (hash) and keeps a copy first; permanent: true keeps none. folder: true takes a whole folder, which moves and so needs no
+  // hash, only in a folder opened outside the workspace: inside it, a folder may hold names File protection locks.
+  const explorer = async (c, deleting = false) => {
     const body = await json(c), target = await fileTarget(c, body), given = withoutRoot(body);
     stillAuthorized(); // a phone signed out during the folder check writes nothing
-    const { folder, permanent, ...input } = given && typeof given === 'object' ? given : { folder: null };
-    if (![undefined, true].includes(folder) || ![undefined, ...(deleting ? [true] : [])].includes(permanent) || Object.keys(input).sort().join() !== (folder ? keys.replace('hash,', '') : keys) || Object.values(input).some((value) => typeof value !== 'string')) return { status: 400, error: 'request-refused' };
+    const { folder, permanent, ...input } = object(given) ? given : {};
+    if (!maybe(yes)(folder) || !(permanent === undefined || (deleting && permanent === true))
+      || !fits(input, { path: text, ...(!deleting ? { to: text } : !folder && { hash: text }) })) return { status: 400, error: 'request-refused' };
     if (target.error) return target;
-    // A whole folder is renamed or deleted only in a folder opened outside the workspace, and never one holding the workspace.
     if (folder && (!target.opened || holdsWorkspace(path.resolve(target.root, ...input.path.split('/')), workspace, savedWorkspace))) return { status: 403, error: 'folder-in-workspace' };
     if (target.root === workspace && [input.path, input.to].some((name) => name !== undefined && readOnly(name))) return { status: 403, error: 'registry-read-only' };
-    return { root: target.root, input, folder, permanent: permanent === true, options: { privateRoot: target.privateRoot, opened: target.opened, folder } };
+    return { root: target.root, input, folder, permanent, options: { privateRoot: target.privateRoot, opened: target.opened, folder } };
   };
-  // A folder moved into itself (EINVAL), a recovery folder on another drive (EXDEV), a folder with a file open inside it
-  // (EBUSY; Windows says EACCES or EPERM): refused in words, nothing moved.
+  // Refused in words, nothing moved. EINVAL: a folder into itself; EXDEV: a recovery folder on another drive; EBUSY (EACCES or
+  // EPERM on Windows): a file open inside.
   const moveRefused = (c, error) => {
     const code = { EEXIST: 'file-exists', EINVAL: 'into-itself', EXDEV: 'recovery-elsewhere', ENOTEMPTY: 'file-exists', EBUSY: 'file-open', ...(process.platform === 'win32' && { EACCES: 'file-open', EPERM: 'file-open' }) }[error.code];
-    if (code) return c.json({ error: code }, 409);
+    if (code) return refused(c, code, 409);
     throw error;
   };
   api.patch('/files', async (c) => {
-    const asked = await explorer(c, 'path,to');
+    const asked = await explorer(c);
     if (asked.error) return reply(c, asked);
     try { await moveFile(asked.root, asked.input.path, asked.input.to, asked.options); fileRuns.moved(asked.root, asked.input.path, asked.input.to); return c.json({ kind: 'moved' }); }
     catch (error) {
-      if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404);
+      if (error.code === 'ENOENT') return refused(c, 'not-found', 404);
       // Here the other drive is the chosen folder's (one mounted inside the root), not the recovery folder's.
-      if (error.code === 'EXDEV') return c.json({ error: 'other-drive' }, 409);
+      if (error.code === 'EXDEV') return refused(c, 'other-drive', 409);
       return moveRefused(c, error);
     }
   });
-  // A delete goes to the system trash (where: 'trash'), as a file manager's does; where there is none to use, the
-  // recovery folder keeps it for DELETED_KEEP_MS (where: 'recovery'). permanent frees the space at once (where: 'gone').
-  // ponytail: the system trash on Linux only. Node has no Recycle Bin call, so Windows (and macOS) keep the recovery folder.
+  // A delete goes to the system trash (where: 'trash'); with none to use, to the recovery folder (where: 'recovery').
+  // permanent frees the space at once (where: 'gone').
+  // ponytail: the system trash on Linux only. Node has no Recycle Bin call, so Windows and macOS keep the recovery folder.
   const trashFallback = (error) => ['EXDEV', 'EROFS', 'EACCES', 'EPERM', 'ENOSPC', 'EDQUOT'].includes(error.code);
-  // A trash that cannot be opened (a read-only drive, a file where its folder goes) is no trash: the recovery folder keeps it.
+  // A trash that cannot be opened (a read-only drive, a file where its folder goes) is no trash.
   const trashOf = (abs) => (process.platform === 'linux' ? openTrash(abs).catch(() => null) : null);
   api.post('/files/remove', async (c) => {
-    const asked = await explorer(c, 'hash,path', true);
+    const asked = await explorer(c, true);
     if (asked.error) return reply(c, asked);
     const { root, input, folder, permanent } = asked, abs = path.resolve(root, ...input.path.split('/'));
     const tag = 'dev-delete-' + new Date().toISOString().replace(/[:.]/g, '-') + '-' + randomUUID().slice(0, 8);
@@ -580,54 +564,52 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       try { const name = await intoTrash(abs, trash, into); return { where: 'trash', trash: path.join(trash.files, name) }; }
       catch (error) { if (trashFallback(error)) return null; throw error; }
     };
+    const removed = (where, more) => c.json({ kind: 'removed', where, ...more });
+    const refusal = (error) => (error.code === 'ENOENT' ? c.json({ kind: 'gone' }, 404) : moveRefused(c, error));
     if (folder) {
       // The recovery folder's name: the tag and the folder's own, trimmed to the 255 bytes a name may have.
       let kept = tag + '-' + path.basename(input.path);
       while (Buffer.byteLength(kept) > 255) kept = [...kept].slice(0, -1).join('');
       try {
         if (permanent) {
-          // Moved whole by the checked rename into a folder P9 made (the recovery folder, or on another drive that
-          // drive's trash), then removed there: rm only ever runs on that new path, never on the person's folder.
+          // Moved whole by the checked rename into a folder P9 made (the recovery folder, or on another drive that drive's
+          // trash), then removed there: rm only ever runs on that new path, never on the person's folder.
           let place = recovery;
           try { await into(place, kept); }
           catch (error) { if (error.code !== 'EXDEV') throw error; place = (await openTrash(abs)).files; await into(place, kept); }
-          // The folder has left its place now: an rm that stops part way (a read-only folder inside) is not a refusal.
-          // What is left stays where it was moved, and the reply says where.
-          try { await rm(path.join(place, kept), { recursive: true, force: true }); }
-          catch { return c.json(place === recovery ? { kind: 'removed', where: 'recovery', recovery: path.join(recovery, kept) } : { kind: 'removed', where: 'trash', trash: path.join(place, kept) }); }
-          return c.json({ kind: 'removed', where: 'gone' });
+          // The folder has left its place, so an rm that stops part way is not a refusal: the reply says where the rest is.
+          const where = place === recovery ? 'recovery' : 'trash';
+          try { await rm(path.join(place, kept), { recursive: true, force: true }); } catch { return removed(where, { [where]: path.join(place, kept) }); }
+          return removed('gone');
         }
         const trashed = await toTrash();
-        if (trashed) return c.json({ kind: 'removed', ...trashed });
+        if (trashed) return removed('trash', trashed);
         await into(recovery, kept);
-        return c.json({ kind: 'removed', where: 'recovery', recovery: path.join(recovery, kept) });
-      } catch (error) { if (error.code === 'ENOENT') return c.json({ kind: 'gone' }, 404); return moveRefused(c, error); }
+        return removed('recovery', { recovery: path.join(recovery, kept) });
+      } catch (error) { return refusal(error); }
     }
-    // MAX_BYTES, the editor's own file limit: a bigger file is refused unread, so each recovery copy (kept DELETED_KEEP_MS) stays small.
+    // A file over the editor's own limit is refused unread, so each recovery copy stays small.
     let result;
     try {
       result = await removeFile(root, input.path, input.hash, recovery, tag, { ...asked.options, maxBytes: MAX_BYTES,
         ...(permanent ? { keep: false } : { move: toTrash }) });
-    } catch (error) { if (error.code === 'ENOENT') return c.json({ kind: 'gone' }, 404); return moveRefused(c, error); }
+    } catch (error) { return refusal(error); }
     if (result.kind === 'removed' && !result.where) result.where = permanent ? 'gone' : 'recovery';
     return c.json(result, { removed: 200, gone: 404, 'too-big': 413 }[result.kind] ?? 409);
   });
-  // M2: the settings file is read again on every Mission request and swapped in when its text changed, so an edit shows
-  // in the next refresh with no restart. A file that no longer parses keeps the last good settings (the overview says so).
+  // The settings file is read again on every Mission request, so an edit shows in the next refresh. One that no longer parses
+  // keeps the last good settings (the overview says so).
   // ponytail: one small file read per Mission request; a watcher if that ever shows up in a profile.
   let settingsText, settingsError = null, firstWrite;
   const reloadSettings = async (firstRun = false) => {
     if (!settingsFile) return;
     let text;
     try { text = await readAsset(settingsFile, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') return; }
-    // Fresh-install finding 2 (threat model row 17): Mission's first request with no settings file writes {} once, create-only and
-    // owner-only, so Mission starts empty at its onboarding card. No workspace file is made. A file deleted after settings
-    // loaded is not written again (the last good settings stay, as below), and an existing file is never opened for writing.
-    // One write for the daemon's life, and it lands whole (O4b): {} goes into a temp file that link() then names, so no
-    // reader (another request, /setup, another process) ever sees the name with an empty file behind it. link() fails
-    // with EEXIST rather than replacing, so a file someone made meanwhile is kept.
-    // ponytail: needs hard links where settings.json lives (ext4, NTFS, APFS have them). On a filesystem without them
-    // (vfat, some FUSE mounts) no file is made and Mission answers settings-missing until the user saves settings.
+    // Mission's first request with no settings file writes {} once, so Mission starts empty at its onboarding card. A file
+    // deleted later is not written again. It lands whole: {} goes into a temp file that link() then names, so no reader sees
+    // an empty file, and link() fails rather than replace one someone made meanwhile.
+    // ponytail: needs hard links where settings.json lives. Without them (vfat, some FUSE mounts) no file is made and
+    // Mission answers settings-missing until the user saves settings.
     if (firstRun && text === undefined && !settings && settingsText === undefined) {
       firstWrite ??= (async () => {
         await mkdir(path.dirname(settingsFile), { recursive: true, mode: 0o700 }).catch(() => {});
@@ -641,102 +623,83 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     }
     if (text === settingsText) return;
     settingsText = text;
-    if (text === undefined) { settingsError = null; return; } // deleted: the last good settings stay until a valid file returns
+    if (text === undefined) { settingsError = null; return; }
     try { settings = parseSettings(text); settingsInvalid = false; settingsError = null; }
-    catch (error) { settingsError = String(error.message).slice(0, 200); if (!settings) settingsInvalid = true; return; }
+    catch (error) { settingsError = wordOf(error); if (!settings) settingsInvalid = true; return; }
     mission.setSettings(settings);
   };
-  // What a restart would apply: no settings.json key needs one (all of them are read per request), so the only reason is a
-  // saved workspace folder that was missing at start (main.mjs); the desktop button restarts the service once it is back.
+  // settings.json is read per request, so the only reason to restart is a saved workspace folder that was missing at start.
   const restart = () => (savedWorkspace ? { needed: true, reason: 'workspace-folder-missing', folder: savedWorkspace } : { needed: false });
-  for (const route of ['/mission', '/mission/*', '/scripts/*', '/runs/*', '/apps/*', '/pages/*']) {
-    api.use(route, async (c, next) => { await reloadSettings(true); return settings ? next() : c.json({ error: settingsInvalid ? 'settings-invalid' : 'settings-missing' }, 503); });
-  }
+  const needsSettings = async (c, next) => { await reloadSettings(true); return settings ? next() : refused(c, settingsInvalid ? 'settings-invalid' : 'settings-missing', 503); };
+  for (const route of ['/mission', '/mission/*', '/scripts/*', '/runs/*', '/apps/*', '/pages/*']) api.use(route, needsSettings);
+  // mission is made again when the settings change, so each call finds it then.
+  const onMission = (name, ...parts) => call((...given) => mission[name](...given), ...parts);
   api.get('/mission', async (c) => c.json({ ...(await mission.overview()), fileProtection: protection(), settingsError, restart: restart(), update: update.brief() }));
-  api.post('/mission/answer', send((body) => mission.answer(body)));
-  // Data tiles (row 70): the client asks only while Mission shows the tile; the daemon holds each tile to one run per 30 s.
-  api.get('/mission/data', async (c) => reply(c, await mission.data(c.req.query('id'))));
-  api.get('/mission/card', async (c) => reply(c, await mission.card(c.req.query('id'))));
-  // Bento's community catalog (community.mjs): read from GitHub only when the Add panel asks.
-  api.get('/mission/community', async (c) => reply(c, await community()));
-  api.post('/mission/data/allow', send((body) => mission.allow(body)));
-  // Fix with Claude: the daemon reads the file again and seeds a Claude chat with it; the client names only the folder
-  // and file, never prompt text.
+  api.post('/mission/answer', onMission('answer', json));
+  // Asked only while Mission shows the tile; each tile runs at most once in 30 s.
+  api.get('/mission/data', onMission('data', query('id')));
+  api.get('/mission/card', onMission('card', query('id')));
+  // Read from GitHub only when Bento's Add panel asks.
+  api.get('/mission/community', call(community));
+  api.post('/mission/data/allow', onMission('allow', json));
+  // Fix with Claude: the client names only the folder and file, never prompt text. The daemon reads the file again and seeds
+  // a chat with the folder's own fix text and the file. mode: the start mode on the window's pill.
   api.post('/mission/fix', async (c) => {
-    // MC-1: mode, the start mode the window shows on its pill, so the chat runs in what the pill says (one of Claude's names).
     const { id, path: file, mode } = (await json(c)) ?? {};
-    if (mode !== undefined && !chat.modeNames('claude').includes(mode)) return reply(c, { status: 400, error: 'request-refused' });
-    // Wall 15: a space folder's file. The folder's own fix text (the user's space file) leads; the daemon reads both again.
-    if (id !== undefined) {
-      const read = await mission.folderRead(id, file, { toAgent: true });
-      if (read.status !== 200) return reply(c, read);
-      if (!read.fix) return reply(c, { status: 404, error: 'no-fix', detail: 'This folder has no fix text in the space file.' });
-      const made = await chat.create({ provider: 'claude', title: 'Fix: ' + file.split('/').pop().slice(0, 100) });
-      const sent = await chat.prompt(made.conversation, { text: `${read.fix}\n\nThe file is ${file}:\n\n${read.text.slice(-90_000)}`, ...(mode && { mode }) });
-      return reply(c, sent.status === 202 ? { status: 201, conversation: made.conversation } : sent);
-    }
-    return reply(c, { status: 400, error: 'bad-request' });
+    if (mode !== undefined && !chat.modeNames('claude').includes(mode)) return refused(c);
+    if (id === undefined) return refused(c, 'bad-request');
+    const read = await mission.folderRead(id, file, { toAgent: true });
+    if (read.status !== 200) return reply(c, read);
+    if (!read.fix) return reply(c, { status: 404, error: 'no-fix', detail: 'This folder has no fix text in the space file.' });
+    const made = await chat.create({ provider: 'claude', title: 'Fix: ' + file.split('/').pop().slice(0, 100) });
+    const sent = await chat.prompt(made.conversation, { text: `${read.fix}\n\nThe file is ${file}:\n\n${read.text.slice(-90_000)}`, ...(mode && { mode }) });
+    return reply(c, sent.status === 202 ? { status: 201, conversation: made.conversation } : sent);
   });
-  // Notes (threat model row 34): both listeners, the same gates; mission.mjs checks the root, path and kind.
-  api.get('/mission/folder', async (c) => reply(c, await mission.folderList(c.req.query('id'))));
-  // Checklists (threat model row M4-a): mission.mjs lists the files, and writes one mark or one review line over the hash read.
-  api.get('/mission/checklist', async (c) => reply(c, await mission.checklist(c.req.query('id'))));
-  api.post('/mission/checklist', send((body) => mission.checklistSet(body)));
-  // Both listeners: the phone's Bento has the same Archive control as the desktop's.
-  api.post('/mission/folder/archive', send((body) => mission.folderArchive(body)));
-  api.get('/mission/folder/file', async (c) => reply(c, await mission.folderRead(c.req.query('id'), c.req.query('path'))));
-  api.get('/mission/notes', async (c) => reply(c, await mission.notesList(c.req.query('root'))));
-  api.post('/mission/notes/create', send((body) => mission.notesCreate(body)));
-  api.post('/mission/notes/attach', send((body) => mission.notesAttach(body)));
-  api.post('/scripts/:id/run', sendTo((id, body) => mission.run(id, body)));
-  api.get('/runs/:id', (c) => reply(c, mission.output(c.req.param('id'), Number(c.req.query('from') ?? 0))));
-  api.post('/apps/:id/launch', async (c) => reply(c, await mission.launch('apps', c.req.param('id'), await json(c))));
-  api.post('/pages/:id/launch', async (c) => reply(c, await mission.launch('pages', c.req.param('id'), await json(c))));
+  api.get('/mission/folder', onMission('folderList', query('id')));
+  api.get('/mission/checklist', onMission('checklist', query('id')));
+  api.post('/mission/checklist', onMission('checklistSet', json));
+  api.post('/mission/folder/archive', onMission('folderArchive', json));
+  api.get('/mission/folder/file', onMission('folderRead', query('id'), query('path')));
+  api.get('/mission/notes', onMission('notesList', query('root')));
+  api.post('/mission/notes/create', onMission('notesCreate', json));
+  api.post('/mission/notes/attach', onMission('notesAttach', json));
+  api.post('/scripts/:id/run', onMission('run', id, json));
+  api.get('/runs/:id', onMission('output', id, (c) => Number(c.req.query('from') ?? 0)));
+  for (const kind of ['apps', 'pages']) api.post(`/${kind}/:id/launch`, onMission('launch', () => kind, id, json));
   api.get('/agent-lock', (c) => reply(c, chat.lock()));
-  api.get('/agents', (c) => c.json(publicAgents(chat.offeredModes()))); // CAT-1: the agent catalog, no paths or commands
-  // Settings > Security (c18, threat model rows 15, 4, 49 and 66): the phone changes the agent lock, File protection and
-  // Mission Control files too, through the desktop's own handlers, behind its session, CSRF and the op ledger.
+  api.get('/agents', (c) => c.json(publicAgents(chat.offeredModes()))); // no paths or commands
   api.post('/agent-lock', send(chat.setLock));
-  // ?lists=fresh (O47): a window or phone asks, and the first ask of a daemon run reads each agent's lists fresh.
-  // Read head cursor before chat.list() so clients can bootstrap cursor + list in one ordered round-trip.
+  // The cursor is read before the list, so a client can start its feed from it and miss nothing. lists=fresh: the first such
+  // ask of a daemon run reads each agent's lists again.
   const headCursor = ledger.db.prepare('SELECT COALESCE(MAX(cursor), 0) AS n FROM events');
   api.get('/chat', (c) => {
     const cursor = Number(headCursor.get().n);
     return c.json({ cursor, conversations: chat.list().filter((row) => !chat.laneOf(row.id)), lists: chat.lists(c.req.query('lists') === 'fresh') });
   });
-  // Each provider profile's id, name and model names, for New chat in a window whose own P9 is
-  // older than /profiles below on this listener.
-  api.get('/profiles/names', (c) => reply(c, chat.profiles.names()));
+  // Names only, for New chat in a window whose own P9 is older than /profiles.
+  api.get('/profiles/names', call(chat.profiles.names));
   // Provider profiles, on the desktop and a signed-in phone. A key goes in and never comes out: no answer holds one.
-  api.get('/profiles', (c) => reply(c, chat.profiles.list()));
+  api.get('/profiles', call(chat.profiles.list));
   api.post('/profiles', send(chat.profiles.save));
   api.delete('/profiles/:id', askFor(chat.profiles.remove));
-  // The front chat's switch and name, and the one open now (chat.mjs frontSetting). The phone reads and sets it as the desktop does.
+  // The front chat's switch and name, and the one open now.
   api.get('/front', (c) => c.json(chat.frontSetting()));
-  // Or one of its two prompts: { prompt: 'front' | 'lane', text } (text null: back to the shipped one).
-  // Or whether it may wake stopped chats: { wake }.
-  api.post('/front/setting', async (c) => { const b = await json(c).catch(() => null);
+  // The front chat's switch ({ on }), one of its two prompts ({ prompt, text }; text null: the shipped one again) or whether it
+  // may wake stopped chats ({ wake }).
+  api.post('/front/setting', async (c) => { const b = await soft(c);
     return reply(c, { status: 200, ...(b && Object.hasOwn(b, 'prompt') ? chat.setPrompt(b.prompt, b.text) : b && Object.hasOwn(b, 'wake') ? chat.setFrontWakes(b.wake) : chat.setFrontOn(b?.on)) }); });
-  // Suggest my next message (chat.mjs nextMessage): { on }.
   api.get('/next-message', (c) => c.json(chat.nextMessage()));
-  api.post('/next-message', async (c) => reply(c, { status: 200, ...chat.setNextMessage((await json(c).catch(() => null))?.on) }));
-  api.post('/chat', async (c) => reply(c, await chat.create(await json(c), c.req.header('x-p9-op'))));
+  api.post('/next-message', async (c) => reply(c, { status: 200, ...chat.setNextMessage((await soft(c))?.on) }));
+  api.post('/chat', call(chat.create, json, (c) => c.req.header('x-p9-op')));
   api.get('/chat/events', async (c) => { const only = c.req.query('only'), until = c.req.query('until'), tail = c.req.query('tail');
     const read = await chat.events(Number(c.req.query('after') ?? 0), Number(c.req.query('wait') ?? 0), only === undefined ? undefined : only.split(',').filter(Boolean), until === undefined ? undefined : Number(until), tail === undefined ? undefined : Number(tail), c.req.query('shots') === '1');
-    // Near its memory cap, every screen's feed carries what P9 says about it (memory-guard.mjs). boot: this daemon's start,
-    // so a screen whose feed now names another knows P9 restarted. health: every reading that went wrong or came back,
-    // by name, for /next to say each once (memory-guard.mjs health()).
+    // memory: what P9 says near its cap. boot: a feed that names another tells the screen P9 restarted. health: each reading
+    // that went wrong or came back.
     const health = memory.health();
     return reply(c, read.status === 200 ? { ...read, boot: boot.started, ...(memory.state() && { memory: memory.state() }), ...(health && { health }) } : read); });
-  // The slice's memory now and its last 24 h, a reading a minute (memory-guard.mjs), for p9 doctor and a report.
+  // The memory now and its last 24 h, for p9 doctor and a report.
   api.get('/memory', (c) => c.json({ state: memory.state(), history: memory.history() }));
-  // P8: a signed-out Codex has no plan figure (its old sessions would show one months old) and is named signed out. Claude
-  // is left out: on a Mac its login is in the Keychain, so a missing credentials file says nothing.
-  // One answer for the page and for a sprint script's input (sprint-hooks.mjs). look = false (the usage history's tick)
-  // takes each poll's last answer and starts no read, and leaves the projection to the tick. O244: each window carries
-  // its projected % at the reset.
-  // Test home only: the usage poll and the key spend store share a clock shifted by P9_TEST_CLOCK_SHIFT_MS, so a test
-  // holds the UTC day its stored readings are dated by.
+  // The usage clock: the tests shift it, to hold the UTC day their stored readings are dated by.
   const shift = process.env.P9_TEST_HOME ? Number(process.env.P9_TEST_CLOCK_SHIFT_MS) || 0 : 0, usageClock = () => Date.now() + shift;
   const accountUsage = createAccountUsage({
     now: usageClock,
@@ -748,10 +711,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     onSpend: (reading) => history?.recordSpend(reading),
     apiOverrides: accountApi,
   });
+  // look = false takes each poll's last answer and starts no read. An agent with no plan figure of its own shows its last
+  // limit hit. A signed-out Codex has no row, since its old sessions would show one months old; Claude is left out of that,
+  // as on a Mac its login is in the Keychain and a missing credentials file says nothing.
   const usageNow = async (look = true) => {
     const { claudeLive, ...usage } = ledger.usage(), window = await claudeWindow(agentDirs(os.homedir()).claudeDir);
     const contexts = usage.contexts?.map((item) => (window && item.provider === 'claude' && item.size > window ? { ...item, size: window } : item));
-    // r3 4: an agent P9 does not ship (AGY) and that is not installed is not polled and has no usage row (not "not logged in").
+    // An agent P9 does not ship and that is not installed is not polled and has no row.
     const absent = new Set((await Promise.all(CATALOG.map(async (a) => a.signIn.kind === 'external' && !(await onPath(a.binary)) && a.id))).filter(Boolean));
     const limits = await planLimits({ home: os.homedir(), polled: Object.fromEntries(Object.entries(polls).map(([id, poll]) => [id, absent.has(id) ? null : look ? poll.look() : poll.peek?.() ?? null])), live: { claude: claudeLive } });
     const on = await signedIn(), signedOut = CATALOG.filter((a) => a.usage.hideSignedOut && !on[a.id] && !absent.has(a.id)).map((a) => a.id);
@@ -759,30 +725,24 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const builtIn = Object.fromEntries(Object.entries(limits).filter(([id]) => !absent.has(id)).map(([id, row]) => {
       if (signedOut.includes(id)) return [id, null];
       const hit = Number.isFinite(hits[id]) ? hits[id] : null;
-      if (row) return [id, hit !== null ? { ...row, lastLimitHit: hit } : row];
-      if (hit !== null) {
-        const agent = CATALOG.find((a) => a.id === id);
-        return [id, { name: agent?.name ?? id, notReported: true, reason: 'no plan limits recorded yet', lastLimitHit: hit, asOf: hit, stale: true, pool: agent?.usage.pool ?? id, sharedWith: [] }];
-      }
-      return [id, null];
+      if (row || hit === null) return [id, row && hit !== null ? { ...row, lastLimitHit: hit } : row || null];
+      const agent = CATALOG.find((a) => a.id === id);
+      return [id, { name: agent?.name ?? id, notReported: true, reason: 'no plan limits recorded yet', lastLimitHit: hit, asOf: hit, stale: true, pool: agent?.usage.pool ?? id, sharedWith: [] }];
     }));
-    const accounts = accountUsage.read(look);
-    const all = { ...builtIn, ...accounts, signedOut };
+    const all = { ...builtIn, ...accountUsage.read(look), signedOut };
     return { ...usage, ...(contexts && { contexts }), limits: look && history ? history.annotate(all) : all };
   };
-  // O244 (b): a row per provider and window every 10 min in usage-limits.db beside the ledger (P9_USAGE_HISTORY_MS: tests).
-  const history = ownership && startUsageHistory({ file: path.join(ownership, 'usage-limits.db'), now: usageClock, read: async () => (await usageNow(false)).limits,
-    ...(process.env.P9_TEST_HOME && Number(process.env.P9_USAGE_HISTORY_MS) > 0 && { everyMs: Number(process.env.P9_USAGE_HISTORY_MS) }) });
+  // A row per provider and window every 10 minutes, in usage-limits.db beside the ledger.
+  const history = ownership && startUsageHistory({ file: path.join(ownership, 'usage-limits.db'), now: usageClock, read: async () => (await usageNow(false)).limits, everyMs: testMs('P9_USAGE_HISTORY_MS') });
   api.get('/usage', async (c) => c.json({ ...await usageNow(), telemetryTab: telemetryTab() }));
-  // The Tokens and Cost views, from the watcher's telemetry.db (usage-turns.mjs), and the Cost view's stored account key
-  // spend per UTC day (usage-limits.db), with why an account's key is not read (gaps), even while the turns cannot be. ?days=1|7|30|90. OpenRouter's price list is asked for only when a turn in the range
-  // ran on OpenRouter, and waited for at most 2 s (the desktop gives a read 10 s): past that the turns come back unpriced
-  // and a later read has the prices.
+  // The Tokens and Cost views: the turns from telemetry.db, and each account key's spend per UTC day with why a key is not
+  // read (gaps), even while the turns cannot be. OpenRouter's prices are asked for only when a turn ran there, and waited for
+  // at most 2 s: past that the turns come back unpriced and a later read has them.
   const openRouterPrices = createOpenRouterPrices({ base: accountApi.openrouter });
   api.get('/usage/turns', async (c) => {
     if (!ownership) return c.json({ state: 'unavailable' });
     const file = path.join(ownership, 'telemetry.db');
-    let exists = true; // only a confirmed absence (ENOENT) is no turns yet; a stat that fails otherwise lets the reader say unavailable
+    let exists = true; // only ENOENT is no turns yet; a stat that fails otherwise lets the reader say unavailable
     try { exists = Boolean(statSync(file, { throwIfNoEntry: false })); } catch {}
     const days = c.req.query('days'), page = readTurns({ file, exists, days });
     const openRouter = page.rows?.some((row) => row.pool === 'openrouter') ? await openRouterPrices(2000) : null;
@@ -792,54 +752,52 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const rows = spend.rows.map((row) => ({ ...row, name: ACCOUNTS.find((a) => a.id === row.provider)?.name ?? row.provider }));
     return c.json({ ...turns, keySpend: { ...spend, rows, gaps } });
   });
-  // Each plan's size, learned from this P9's own turns and readings (plan-size.mjs), for plan_usage's size and workLeft.
+  // Each plan's size, learned from this P9's own turns and readings, for plan_usage's size and workLeft.
   const sizes = ownership && planSizes({ limitsFile: path.join(ownership, 'usage-limits.db'), turnsFile: path.join(ownership, 'telemetry.db') });
-  api.get('/usage/plan', async (c) => c.json(usageReport((await usageNow()).limits, Date.now(), sizes?.()))); // USE-1: plan_usage's answer
-  api.post('/anymouse', async (c) => reply(c, await anymouse(await json(c))));
+  api.get('/usage/plan', async (c) => c.json(usageReport((await usageNow()).limits, Date.now(), sizes?.()))); // plan_usage's answer
+  api.post('/anymouse', send(anymouse));
   const previewLink = linkPreviews();
   api.post(LINK_PREVIEW_ROUTE, async (c) => {
-    const url = webLink((await json(c).catch(() => null))?.url);
-    if (!url) return c.json({ error: 'invalid-url' }, 400);
+    const url = webLink((await soft(c))?.url);
+    if (!url) return refused(c, 'invalid-url');
     stillAuthorized();
     const preview = await previewLink(url);
     return preview ? c.json(preview) : c.body(null, 204);
   });
   api.get('/chat/:id/notes', askFor(chat.workerNotes));
   api.get('/chat/:id/folder', askFor(chat.folder));
-  api.post('/chat/:id/paths', async (c) => { const body = await c.req.json().catch(() => null); return reply(c, await chat.paths(c.req.param('id'), body?.paths)); });
-  // A linked pdf or document in pieces: desktop main copies it to its own machine and opens it there; a phone builds the file
-  // from them and opens or shares it itself (files.tsx openReplyPath). A phone gets workspace files only (chat.foundPiece).
-  api.post('/chat/:id/found-piece', async (c) => reply(c, await chat.foundPiece(c.req.param('id'), await json(c), !!c.get('device'))));
-  // O302: a chat the unused-chats check archived comes back, with its group, once its message or note is taken (#601 r2).
+  api.post('/chat/:id/paths', call(chat.paths, id, async (c) => (await c.req.json().catch(() => null))?.paths));
+  // A linked document in pieces: desktop main copies it to its own machine and opens it there, a phone builds the file from
+  // them. A phone gets workspace files only.
+  const fromPhone = (c) => !!c.get('device');
+  api.post('/chat/:id/found-piece', call(chat.foundPiece, id, json, fromPhone));
+  // An auto-archived chat comes back, with its group, once its message or note is taken.
   const taken = (id, r) => { if (r.status < 300) chat.projects.chats.used(id); return r; };
-  // macro (U11): a prompt macro's send carries its macro's id and rev, and goes only as that entry is now (macros.promptCheck).
+  // A prompt macro's send goes only as that macro's entry is now.
   api.post('/chat/:id/prompt', async (c) => { const id = c.req.param('id'), body = await json(c), bad = await macros.promptCheck(id, body);
     return reply(c, bad ?? taken(id, await chat.prompt(id, body))); });
   api.post('/chat/:id/upload', sendTo(chat.upload));
   api.post('/chat/:id/answer', sendTo(chat.answer));
-  // I3 worker window (the Sprint View's Note): the owner's note to a chat, as send_chat's note: it starts no turn, a
-  // running turn takes it when it can, else it waits for the next message. Text only, at most 20000 characters.
-  api.post('/chat/:id/note', async (c) => { const body = await json(c);
-    return reply(c, body && typeof body === 'object' && Object.keys(body).join() === 'text' && typeof body.text === 'string' && body.text.trim() && body.text.length <= 20000
-      ? taken(c.req.param('id'), await chat.note(c.req.param('id'), body.text, 'user', 'You, from the Sprint View')) : { status: 400, error: 'request-refused' }); });
-  // reason: what sent the stop (a client's 'escape-key', 'stop-button', ...), written on the turn's end; none is 'unnamed'.
+  // The Sprint View's note to a chat: it starts no turn; a running turn takes it when it can, else it waits for the next message.
+  api.post('/chat/:id/note', takes({ text: (words) => text(words) && words.trim() && words.length <= 20000 }, async (c, { text: words }) =>
+    reply(c, taken(id(c), await chat.note(id(c), words, 'user', 'You, from the Sprint View')))));
+  // reason: what sent the stop ('escape-key', 'stop-button', ...), written on the turn's end.
   api.post('/chat/:id/cancel', async (c) => { const reason = (c.req.header('content-type') ? await json(c) : null)?.reason ?? 'unnamed';
-    return reply(c, typeof reason === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(reason) ? await chat.cancel(c.req.param('id'), undefined, undefined, reason) : { status: 400, error: 'request-refused' }); });
+    return text(reason) && /^[a-z][a-z0-9-]{0,39}$/.test(reason) ? reply(c, await chat.cancel(id(c), undefined, undefined, reason)) : refused(c); });
   api.post('/chat/:id/unhold', sendTo(chat.unhold));
-  // A waiting message's words, edited where it waits. An edited one needs its editor signed in too, not only its sender (chat.mjs editHeld).
-  api.post('/chat/:id/held-text', async (c) => reply(c, chat.editHeld(c.req.param('id'), await json(c), c.req.header('x-p9-op'))));
-  api.post('/chat/:id/stop', async (c) => reply(c, await chat.stop(c.req.param('id'), c.req.header('content-type') ? await json(c) : {})));
-  // Hand off (PH5): the chat stops; a new P9 terminal opens in its folder with the claude command typed in. The user
-  // presses Enter, so nothing reaches claude.ai before they do.
+  // A waiting message's words, edited where it waits. An edited one needs its editor signed in too, not only its sender.
+  api.post('/chat/:id/held-text', call(chat.editHeld, id, json, (c) => c.req.header('x-p9-op')));
+  api.post('/chat/:id/stop', call(chat.stop, id, (c) => (c.req.header('content-type') ? json(c) : {})));
+  // Hand off: the chat stops, and a new terminal opens in its folder with the claude command typed in. The user presses
+  // Enter, so nothing reaches claude.ai before they do.
   api.post('/chat/:id/handoff', async (c) => {
-    const { cwd, command, ...result } = await chat.handoff(c.req.param('id'));
+    const { cwd, command, ...result } = await chat.handoff(id(c));
     if (result.status !== 200) return reply(c, result);
-    const made = await terminals.create({}, { cwd, typed: command, phone: !!c.get('device') });
+    const made = await terminals.create({}, { cwd, typed: command, phone: fromPhone(c) });
     return reply(c, made.terminal ? { ...result, terminal: made.terminal } : { ...made, command });
   });
-  // N1 (threat model row N1): projects and a chat's project, title, archive and delete, on both listeners like the chat
-  // routes (the phone's list groups by project). Shapes: apps/server/projects.mjs; every POST carries its x-p9-op.
-  api.get('/projects', async (c) => reply(c, await chat.projects.list()));
+  // Projects, and a chat's project, title, archive and delete (projects.mjs).
+  api.get('/projects', call(chat.projects.list));
   api.post('/projects', send(chat.projects.create));
   api.get('/projects/:id', askFor(chat.projects.get));
   api.post('/projects/:id', sendTo(chat.projects.update));
@@ -847,105 +805,98 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/projects/:id/delete', sendTo(chat.projects.remove));
   api.post('/projects/:id/sprint-file', sendTo(chat.projects.sprintFile));
   api.post('/projects/:id/files', sendTo(chat.projects.addFile));
-  api.post('/projects/:id/files/remove', async (c) => { const body = await json(c);
-    return reply(c, body && typeof body === 'object' && Object.keys(body).join() === 'name' ? await chat.projects.removeFile(c.req.param('id'), body.name) : { status: 400, error: 'request-refused' }); });
-  // Skills (SECURITY.md § Skills): a project's (:id) and the all-chats ones (/skills). Adding names a path on this
-  // computer. All of them are on both listeners like Files.
-  const skillScope = (c) => (c.req.param('id') === undefined ? null : c.req.param('id'));
+  api.post('/projects/:id/files/remove', takes({ name: text }, async (c, { name }) => reply(c, await chat.projects.removeFile(id(c), name))));
+  // Skills (SECURITY.md § Skills): a project's, and the all-chats ones, which have no project id.
+  const scope = (c) => id(c) ?? null, skill = param('name');
   for (const base of ['/projects/:id/skills', '/skills']) {
-    api.get(base, async (c) => reply(c, await chat.projects.skills(skillScope(c))));
-    api.post(base, async (c) => reply(c, await chat.projects.addSkill(skillScope(c), await json(c))));
-    api.get(base + '/:name', async (c) => reply(c, await chat.projects.skillText(skillScope(c), c.req.param('name'))));
-    api.post(base + '/:name', async (c) => reply(c, await chat.projects.setSkill(skillScope(c), c.req.param('name'), await json(c))));
-    api.post(base + '/:name/remove', async (c) => reply(c, await chat.projects.removeSkill(skillScope(c), c.req.param('name'))));
+    api.get(base, call(chat.projects.skills, scope));
+    api.post(base, call(chat.projects.addSkill, scope, json));
+    api.get(base + '/:name', call(chat.projects.skillText, scope, skill));
+    api.post(base + '/:name', call(chat.projects.setSkill, scope, skill, json));
+    api.post(base + '/:name/remove', call(chat.projects.removeSkill, scope, skill));
   }
-  api.get('/chat/search', async (c) => reply(c, await chat.search(c.req.query('q'), { warm: c.req.query('warm') === '1', quick: c.req.query('quick') === '1' }))); // chats by what was said in them
-  api.get('/chat/started-in', (c) => reply(c, chat.projects.chats.startedIn(c.req.query('folder'))));
+  api.get('/chat/search', call(chat.search, query('q'), (c) => ({ warm: c.req.query('warm') === '1', quick: c.req.query('quick') === '1' }))); // chats by what was said in them
+  api.get('/chat/started-in', call(chat.projects.chats.startedIn, query('folder')));
   api.post('/chat/:id/project', sendTo(chat.projects.chats.move));
   api.post('/chat/:id/rename', sendTo(chat.projects.chats.rename));
   api.post('/chat/:id/archive', sendTo(chat.projects.chats.archive));
-  api.post('/chat/:id/goal', sendTo(chat.setGoal)); // O265: the goal line's Set again and Clear
-  // Peer help: the user opens a chat to questions from other chats in its project.
+  api.post('/chat/:id/goal', sendTo(chat.setGoal)); // the goal line's Set again and Clear
+  // Opens a chat to questions from other chats in its project.
   api.post('/chat/:id/askable', sendTo(chat.setAskable));
   api.post('/chat/:id/unlink', sendTo(chat.unlink)); // made by a message's links (prompt)
   api.post('/chat/:id/pin', sendTo(chat.setPinned));
   api.post('/chat/:id/repo', sendTo(chat.setRepo)); // the chat's git repository folder
   api.post('/chat/:id/delete', sendTo(chat.projects.chats.delete));
-  api.get('/chat/:id/images/:hash', async (c) => reply(c, await chat.image(c.req.param('id'), c.req.param('hash'))));
-  api.get('/chat/:id/shots/:cursor/:n', (c) => reply(c, chat.shot(c.req.param('id'), c.req.param('cursor'), c.req.param('n'))));
-  api.post('/projects/:id/github', async (c) => reply(c,
-    await chat.projects.setGithub(c.req.param('id'), await json(c), async (folder) => githubCheckout(folder, await chat.checkedFolder(folder)))));
-  // U11 Macros: listed, saved, removed and run on both listeners.
+  api.get('/chat/:id/images/:hash', call(chat.image, id, param('hash')));
+  api.get('/chat/:id/shots/:cursor/:n', call(chat.shot, id, param('cursor'), param('n')));
+  api.post('/projects/:id/github', call(chat.projects.setGithub, id, json, () => async (folder) => githubCheckout(folder, await chat.checkedFolder(folder))));
   api.get('/projects/:id/macros', askFor(macros.list));
   // rev: an edit's, the entry as the form opened it; the rest is the macro.
   api.put('/projects/:id/macros/:mid', async (c) => { const { rev, ...body } = Object(await json(c));
-    return reply(c, await macros.save(c.req.param('id'), c.req.param('mid'), body, rev)); });
-  api.delete('/projects/:id/macros/:mid', async (c) =>
-    reply(c, await macros.remove(c.req.param('id'), c.req.param('mid'), c.req.query('rev')))); // rev in the query: a DELETE goes without a body
+    return reply(c, await macros.save(id(c), c.req.param('mid'), body, rev)); });
+  api.delete('/projects/:id/macros/:mid', call(macros.remove, id, param('mid'), query('rev'))); // rev in the query: a DELETE goes without a body
   // trigger: the phone's runs are 'phone' whatever the body says; the desktop sends click or key.
   api.post('/chat/:id/macros/:mid/run', async (c) => {
     const body = await json(c).catch(() => ({}));
     const trigger = c.get('device') ? 'phone' : body?.trigger === 'key' ? 'key' : 'click';
-    return reply(c, await macros.run(c.req.param('id'), c.req.param('mid'), trigger, body?.rev, undefined, undefined, body?.inputs)); // inputs: one per macro input
+    return reply(c, await macros.run(id(c), c.req.param('mid'), trigger, body?.rev, undefined, undefined, body?.inputs)); // inputs: one per macro input
   });
-  api.post('/chat/:id/macros/:mid/stop', async (c) => reply(c, await macros.stop(c.req.param('id'), c.req.param('mid'), (await json(c).catch(() => null))?.run)));
+  const runOf = async (c) => (await soft(c))?.run;
+  api.post('/chat/:id/macros/:mid/stop', call(macros.stop, id, param('mid'), runOf));
   api.get('/chat/:id/macro-runs', askFor(macros.runs));
-  // The Macro card's scheduled prompts (delegate.mjs ownerSchedules): the person's own, and the agent's to pause or remove.
-  const planned = (c, { status, ...r }) => c.json(r, status ?? (!r.error ? 200 : /not-found$/.test(r.error) ? 404 : r.error === 'request-refused' ? 400 : 409));
-  // The phone listener mounts the same api: a paired phone lists, sets, changes, pauses and removes them as the desktop does.
-  api.get('/chat/:id/schedules', (c) => planned(c, mcp.ownerSchedules.list(c.req.param('id'))));
-  api.post('/chat/:id/schedules', async (c) => planned(c, mcp.ownerSchedules.save(c.req.param('id'), await json(c).catch(() => null))));
-  api.delete('/chat/:id/schedules/:sid', (c) => planned(c, mcp.ownerSchedules.remove(c.req.param('id'), c.req.param('sid'), c.req.query('by'))));
-  // The sidebar's Scheduled jobs (delegate.mjs jobs), set in no chat; the phone the same.
-  api.get('/jobs', (c) => planned(c, mcp.jobs.list()));
-  api.post('/jobs', async (c) => planned(c, mcp.jobs.save(await json(c).catch(() => null))));
-  api.delete('/jobs/:sid', (c) => planned(c, mcp.jobs.remove(c.req.param('sid'))));
-  // Asks (asks.mjs): the open questions agents put to the user, answered or dismissed here and delivered to the chat that
-  // asked. The phone answers and turns Asks on or off as the desktop does.
-  const asked = (c, r) => (mcp.ownerAsks ? planned(c, r) : c.json({ error: 'asks-unavailable' }, 503));
-  api.get('/asks', (c) => asked(c, mcp.ownerAsks?.list({ chat: c.req.query('chat'), all: c.req.query('state') === 'all' })));
-  api.post('/asks/setting', async (c) => asked(c, mcp.ownerAsks?.setOn((await json(c).catch(() => null))?.on)));
-  api.post('/asks/:id/answer', async (c) => asked(c, await mcp.ownerAsks?.answer(c.req.param('id'), await json(c).catch(() => null))));
-  api.post('/asks/:id/withdraw', (c) => asked(c, mcp.ownerAsks?.withdraw(c.req.param('id'), 'user')));
-  // Git actions (SECURITY.md § Git actions): the chat folder's status, the card's commit, push and the
-  // rest, and the linked repo's PRs and issues; the desktop and a signed-in phone, no MCP tool.
-  api.get('/chat/:id/git', async (c) => reply(c, await git.status(c.req.param('id'), c.req.query('folder'))));
-  api.get('/chat/:id/git/diff', async (c) => reply(c, await git.fileDiff(c.req.param('id'), c.req.query('file'))));
+  // The person's own scheduled prompts, and the agent's to pause or remove; then the sidebar's Scheduled jobs, set in no chat.
+  const planned = (run, ...parts) => call(async (...given) => {
+    const r = await run(...given);
+    return { ...r, status: r.status ?? (!r.error ? 200 : /not-found$/.test(r.error) ? 404 : r.error === 'request-refused' ? 400 : 409) };
+  }, ...parts);
+  const { ownerSchedules, jobs } = mcp;
+  api.get('/chat/:id/schedules', planned(ownerSchedules.list, id));
+  api.post('/chat/:id/schedules', planned(ownerSchedules.save, id, soft));
+  api.delete('/chat/:id/schedules/:sid', planned(ownerSchedules.remove, id, param('sid'), query('by')));
+  api.get('/jobs', planned(jobs.list));
+  api.post('/jobs', planned(jobs.save, soft));
+  api.delete('/jobs/:sid', planned(jobs.remove, param('sid')));
+  // The open questions agents put to the user, answered or dismissed here and delivered to the chat that asked.
+  const asks = (name, ...parts) => planned((...given) => mcp.ownerAsks?.[name](...given) ?? { status: 503, error: 'asks-unavailable' }, ...parts);
+  api.get('/asks', asks('list', (c) => ({ chat: c.req.query('chat'), all: c.req.query('state') === 'all' })));
+  api.post('/asks/setting', asks('setOn', async (c) => (await soft(c))?.on));
+  api.post('/asks/:id/answer', asks('answer', id, soft));
+  api.post('/asks/:id/withdraw', asks('withdraw', id, () => 'user'));
+  // Git actions (SECURITY.md § Git actions): the chat folder's status, commit, push and the rest, and the linked repo's PRs
+  // and issues; no MCP tool.
+  const number = param('number'), yesIn = (name) => (c) => c.req.query(name) === '1';
+  api.get('/chat/:id/git', call(git.status, id, query('folder')));
+  api.get('/chat/:id/git/diff', call(git.fileDiff, id, query('file')));
   api.get('/chat/:id/git/worktrees', askFor(git.worktrees));
-  api.post('/chat/:id/github/:number/merge', async (c) => reply(c,
-    await git.mergeReference(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
-  api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'), c.req.query('wide') === '1')));
-  api.get('/chat/:id/github/:number', async (c) => reply(c,
-    await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1')));
-  api.get('/chat/:id/github/:number/artifacts', async (c) => reply(c, await git.artifacts(c.req.param('id'), c.req.param('number'))));
-  api.get('/chat/:id/github/:number/artifacts/:artifact/:picture', async (c) => reply(c,
-    await git.artifactPicture(c.req.param('id'), c.req.param('number'), c.req.param('artifact'), c.req.param('picture'))));
+  api.post('/chat/:id/github/:number/merge', call(git.mergeReference, id, number, soft));
+  api.get('/chat/:id/github', call(git.pulls, id, yesIn('wide')));
+  api.get('/chat/:id/github/:number', call(git.reference, id, number, yesIn('diff')));
+  api.get('/chat/:id/github/:number/artifacts', call(git.artifacts, id, number));
+  api.get('/chat/:id/github/:number/artifacts/:artifact/:picture', call(git.artifactPicture, id, number, param('artifact'), param('picture')));
   api.get('/chat/:id/git/pr', askFor(git.pr));
-  api.post('/chat/:id/git', async (c) => reply(c, await git.act(c.req.param('id'), await json(c).catch(() => null))));
-  // Output (the card): a P9 terminal attached to the running run's own session (SECURITY.md § Macros). exec: the terminal
-  // ends when the run's session does or the person detaches, so one per press does not pile up.
-  api.post('/chat/:id/macros/:mid/output', async (c) => { const r = macros.output(c.req.param('id'), c.req.param('mid'), (await json(c).catch(() => null))?.run);
-    return reply(c, r.status !== 200 ? r : await terminals.create({}, { typed: attachLine(terminals.socket, r.session), run: true, phone: !!c.get('device') })); });
-  api.post('/chat/:id/goal-line', async (c) => reply(c, macros.goalLine(c.req.param('id'), (await json(c))?.text)));
-  // The chat's quick note; a signed-in phone reads and writes it too.
+  api.post('/chat/:id/git', call(git.act, id, soft));
+  // A terminal attached to the running macro's own session. exec: it ends when that session does or the person detaches, so
+  // one per press does not pile up.
+  api.post('/chat/:id/macros/:mid/output', async (c) => { const r = macros.output(id(c), c.req.param('mid'), await runOf(c));
+    return reply(c, r.status !== 200 ? r : await terminals.create({}, { typed: attachLine(terminals.socket, r.session), run: true, phone: fromPhone(c) })); });
+  api.post('/chat/:id/goal-line', call(macros.goalLine, id, async (c) => (await json(c))?.text));
   api.get('/chat/:id/quick-note', askFor(chat.quickNote));
   api.post('/chat/:id/quick-note', sendTo(chat.saveQuickNote));
   api.get('/terminals', async (c) => {
     try { return c.json({ terminals: fileRuns.named(await terminals.list()) }); } catch (error) {
-      if (error.message === 'tmux-not-found') return c.json({ error: 'tmux-not-found' }, 503);
+      if (error.message === 'tmux-not-found') return refused(c, 'tmux-not-found', 503);
       if (error.message === 'terminal-unavailable') return c.json({ error: 'terminal-unavailable', reason: error.reason }, 503);
       throw error;
     }
   });
-  api.post('/terminals', async (c) => reply(c, await terminals.create(await json(c), { phone: !!c.get('device') })));
+  api.post('/terminals', call(terminals.create, json, (c) => ({ phone: fromPhone(c) })));
   api.post('/terminals/:id/stop', askFor(terminals.stop));
   api.post('/stop-all', async (c) => {
     // Checked after the lifecycle wait for running starts, so a device revoked meanwhile stops nothing.
     // ponytail: a desktop Stop All that joins this one in that window gets its 401 too; pressing it again works.
     const results = await lifecycle.stopAll(() => {
       stillAuthorized();
-      // Macros first: the terminals' Stop All ends the tmux server their runs are in. It answers only once every macro
-      // stop has settled (one that fails is reported), and the terminals start after that.
+      // Macros first: the terminals' Stop All ends the tmux server their runs are in. A macro stop that fails is reported.
       const ran = macros.stopAll().catch((error) => 'cleanup-failed: ' + error.message);
       return Promise.all([chat.stopAll(), mission.stopAll(), ran.then(async (m) => [m, await terminals.stopAll()])]).then(([a, b, [m, t]]) => [a, b, t, m]);
     });
@@ -955,136 +906,109 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
 
   const app = new Hono();
   app.onError(onError);
-  // The P9 MCP server (mcp.mjs), with a chat's token instead of the desktop cookie, so it comes before the desktop check.
-  // A stopped chat's token stops working. Reached two ways: a chat's relay over the desktop socket (agents without HTTP
-  // MCP), and the loopback listener below (O316), which the agent itself calls, so no relay process runs per chat.
+  // The P9 MCP server, with a chat's token instead of the desktop cookie, so before the desktop check. A stopped chat's token
+  // stops working. A chat's relay reaches it over the desktop socket (agents without HTTP MCP), the rest over the loopback
+  // listener below, so no relay process runs per chat.
   const mcpPost = async (c, token, accepted) => {
     const conversation = chat.mcpConversation(token);
-    if (!conversation) return c.json({ error: 'login-required' }, 401);
+    if (!conversation) return refused(c, 'login-required', 401);
     let message;
     try { message = await c.req.json(); } catch { return c.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
-    // The caller closing its request (the relay exiting, the agent cancelling or ending) cancels an approval still waiting.
     const ended = new AbortController();
-    // close also follows a sent answer; only a request closed before its answer was written is a cancel. Work the call queued
-    // (a message, a paused sprint's prompt) keeps this check, so it must stay true after a normal answer.
+    // The caller closing its request cancels an approval still waiting. close also follows a sent answer, so only a request
+    // closed before its answer was written counts: work the call queued keeps this check, and it must stay true after one.
     c.env.outgoing.once('close', () => { if (!c.env.outgoing.writableFinished) ended.abort(); });
-    await reloadSettings(); // as on every Mission request (M2), so an agent's settings.json edit counts at once
-    if (!chat.mcpConversation(token)) return c.json({ error: 'login-required' }, 401); // the chat stopped while the body came in
+    await reloadSettings(); // an agent's settings.json edit counts at once
+    if (!chat.mcpConversation(token)) return refused(c, 'login-required', 401); // the chat stopped while the body came in
     const answer = await mcp.handle(conversation, message, ended.signal);
     return answer ? c.json(answer) : c.body(null, accepted);
   };
-  app.post('/mcp', hardening, limit, (c) => (['unix', 'pipe'].includes(transport) ? mcpPost(c, c.req.header('x-p9-mcp'), 204) : c.json({ error: 'login-required' }, 401)));
-  // O189: a running sprint script's note or queued prompt to its sprint's chats (sprint-hooks.mjs say), with its run's
-  // token instead of the desktop cookie. Like /mcp: the desktop socket or pipe only, never the phone's listener.
-  app.post('/script', hardening, limit, async (c) => {
-    if (!['unix', 'pipe'].includes(transport)) return c.json({ error: 'login-required' }, 401);
-    let body = null;
-    try { body = await c.req.json(); } catch { /* say answers 400 after the token check */ }
-    return reply(c, await mcp.scriptSay(c.req.header('x-p9-script'), body));
-  });
+  const desktopOnly = (c, next) => (['unix', 'pipe'].includes(transport) ? next() : refused(c, 'login-required', 401));
+  app.post('/mcp', hardening, limit, desktopOnly, (c) => mcpPost(c, c.req.header('x-p9-mcp'), 204));
+  // A running sprint script's note or queued prompt to its sprint's chats, with its run's token. A body that is not JSON is
+  // refused after the token check.
+  app.post('/script', hardening, limit, desktopOnly, call(mcp.scriptSay, (c) => c.req.header('x-p9-script'), (c) => c.req.json().catch(() => null)));
   app.use('*', async (c, next) => {
     const status = authorize(Object.fromEntries(c.req.raw.headers), c.req.method, transport, credentials);
-    if (status) return c.json({ error: status === 401 ? 'login-required' : 'request-refused' }, status);
+    if (status) return refused(c, status === 401 ? 'login-required' : 'request-refused', status);
     await next();
   });
   app.use('*', hardening, limit);
-  // Desktop pass relay sits before operations() so raw single-use passes are never written to p9.db.
-  app.post('/machines/links/:id/pass', async (c) => reply(c, await links.requestPassFor(c.req.param('id'), { kind: 'desktop' })));
-  // Link a machine over ssh, before operations() for the same reason: its body can carry that machine's password.
+  // Before operations(), so a raw single-use pass or a machine's ssh password is never written to p9.db.
+  app.post('/machines/links/:id/pass', call(links.requestPassFor, id, () => ({ kind: 'desktop' })));
   app.post('/machines/links/ssh', send((body) => server.linkOverSsh.start(body)));
   app.post('/machines/links/ssh/cancel', (c) => reply(c, server.linkOverSsh.cancel()));
   app.get('/machines/links/ssh', (c) => reply(c, server.linkOverSsh.state()));
   app.use('*', operations(ledger, 'desktop'));
-  // This machine's private https address (address.mjs): read it, turn it on, turn it off. The desktop socket only: turning
-  // it off from a phone would cut that phone off with no way back.
+  // This machine's private https address. The desktop socket only: turning it off from a phone would cut that phone off with
+  // no way back.
   app.get('/machines/address', async (c) => c.json(await server.phoneAddress.state()));
   app.post('/machines/address', async (c) => {
     const { on } = await json(c) ?? {};
-    return typeof on === 'boolean' ? reply(c, await server.phoneAddress[on ? 'on' : 'off']()) : c.json({ error: 'request-refused' }, 400);
+    return flag(on) ? reply(c, await server.phoneAddress[on ? 'on' : 'off']()) : refused(c);
   });
-  // The person's machines on the tailnet, for the list Link starts from: the desktop's, before the shared route that gives a phone the name alone.
+  // The machines on the tailnet, for the list Link starts from; the shared route below gives a phone the name alone.
   app.get('/machines/tailnet', async (c) => c.json(await tailnet({ hosts: await sshHosts() })));
-  // Send to server (D14, threat model row 51, move.mjs): the desktop moves a chat; the phone never sees these routes.
+  // Send to server (move.mjs): the desktop moves a chat.
+  const offset = (c) => Number(c.req.query('offset'));
   app.post('/chat/:id/send-away', askFor(chat.sendAway));
-  app.get('/chat/:id/move-part', async (c) => reply(c, await chat.part(c.req.param('id'), c.req.query('kind'), Number(c.req.query('offset')))));
+  app.get('/chat/:id/move-part', call(chat.part, id, query('kind'), offset));
   app.post('/chat/:id/moved', sendTo(chat.moved));
   app.post('/chat-import/:id/part', sendTo(chat.take));
   app.post('/chat-import/:id/cancel', askFor(chat.cancelUpload));
   app.post('/chat-import/:id', sendTo(chat.land));
-  // Send files over the tunnel (item 23, xfer.mjs): desktop main copies a folder between two daemons; never the phone's.
+  // Send files over the tunnel (xfer.mjs): desktop main copies a folder between two daemons.
   app.post('/xfer/manifest', send(xfer.manifest));
-  app.get('/xfer/file', async (c) => reply(c, await xfer.file(c.req.query('path'), Number(c.req.query('offset')), c.req.query('root'))));
+  app.get('/xfer/file', call(xfer.file, query('path'), offset, query('root')));
   app.post('/xfer/:id/part', sendTo(xfer.part));
   app.post('/xfer/:id/commit', sendTo(xfer.commit));
   app.post('/xfer/:id/abort', askFor(xfer.abort));
-  // The server updates itself on connect (update.mjs, threat model row 62): these routes are the desktop's; the phone starts
-  // the same update through remoteApp /update below.
+  // The server updates itself on connect (update.mjs); the phone starts the same update through remoteApp /update below.
   app.post('/update/:id/part', sendTo(update.part));
   app.post('/update/:id/commit', sendTo(update.commit));
   app.post('/update/fetch', send(update.fetch));
-  app.get('/update/status', async (c) => reply(c, await update.status()));
-  // p9 doctor's check: the newest release for this server (update.mjs check); doctor then updates through /update/fetch.
-  app.get('/update/latest', async (c) => reply(c, await update.check()));
-  // Dev Focus's Open Folder outside the workspace (threat model row 41): main sends it after the native picker and confirm;
-  // null goes back to the workspace. A refused folder leaves the root unset.
-  // check: true only answers where the path really is (Server mode's Open Folder asks the user after this), and sets nothing:
-  // a link inside the workspace that points outside is outside, as the local picker's realpath makes it.
+  app.get('/update/status', call(update.status));
+  // p9 doctor's check for a newer release; doctor then updates through /update/fetch.
+  app.get('/update/latest', call(update.check));
+  // Dev Focus's Open Folder outside the workspace: main sends it after the native picker and confirm. check: true only answers
+  // where the path really is, for Server mode's Open Folder to ask the user after: a link inside the workspace that points
+  // outside is outside.
   app.post('/dev/root', async (c) => {
-    const input = await json(c), check = input?.check === true && typeof input.path === 'string';
-    if (check) {
-      if (Object.keys(input).sort().join() !== 'check,path' || !path.isAbsolute(input.path)) return c.json({ error: 'request-refused' }, 400);
-      let root; try { root = await realpath(input.path); } catch { return c.json({ error: 'root-not-found' }, 404); }
-      const real = await realpath(workspace);
-      if (inside(real, root)) return (await stat(root)).isDirectory() ? c.json({ root, workspace: real, inside: true }) : c.json({ error: 'root-refused' }, 403);
-      const target = await devCheck(root);
-      return target.error ? reply(c, target) : c.json({ root: target.root, workspace: real, inside: false });
-    }
-    if (!input || typeof input !== 'object' || Object.keys(input).join() !== 'path' || (input.path !== null && (typeof input.path !== 'string' || !path.isAbsolute(input.path)))) return c.json({ error: 'request-refused' }, 400);
-    devRoot = null;
-    if (input.path === null) return c.json({ root: null });
-    const target = await devCheck(input.path);
-    if (target.error) return reply(c, target);
-    devRoot = target.root;
-    return c.json({ root: devRoot });
+    const input = await json(c);
+    if (!fits(input, { check: yes, path: absolute })) return chooseRoot(c, input, (root) => { devRoot = root; });
+    let root; try { root = await realpath(input.path); } catch { return refused(c, 'root-not-found', 404); }
+    const real = await realpath(workspace);
+    if (inside(real, root)) return (await stat(root)).isDirectory() ? c.json({ root, workspace: real, inside: true }) : refused(c, 'root-refused', 403);
+    const target = await devCheck(root);
+    return target.error ? reply(c, target) : c.json({ root: target.root, workspace: real, inside: false });
   });
-  // Server mode's Dev Focus (threat model row 50): the desktop asks the server's daemon for its editor, which listens on
-  // editor.sock (0600) in the state folder; the tunnel's second forward carries it. Same answer as the desktop's own start:
-  // the token, the release and the data folder; a failure names the cause as Dev Focus's page does, and whether Install can fix it.
+  // Server mode's Dev Focus: the server's own editor, on editor.sock in the state folder; the tunnel's second forward carries
+  // it. A failure names the cause, and whether Install can fix it.
   if (editor) {
-    const empty = async (c) => { const input = await json(c); return input && typeof input === 'object' && !Array.isArray(input) && !Object.keys(input).length; };
-    app.post('/dev/editor', async (c) => {
-      if (!(await empty(c))) return c.json({ error: 'request-refused' }, 400);
-      try { const host = await editor.start(); return c.json({ token: host.token, commit: host.commit, data: host.data }); }
+    app.post('/dev/editor', takes({}, async (c) => {
+      try { const { token, commit, data } = await editor.start(); return c.json({ token, commit, data }); }
       catch (error) {
         return c.json({ error: editorProblem(error), message: String(error.message).slice(0, 300), download: Boolean(editorDownload()),
           place: process.env.P9_EDITOR_HOST ?? path.join(EDITOR_DIR, 'codium-server') }, 503);
       }
-    });
-    // Install (threat model row 52): the same pinned, checked download as the desktop's button, run here on the server.
-    app.post('/dev/editor/install', async (c) => {
-      if (!(await empty(c))) return c.json({ error: 'request-refused' }, 400);
+    }));
+    // The same pinned, checked download as the desktop's Install button, run here on the server.
+    app.post('/dev/editor/install', takes({}, async (c) => {
       try { await editor.install(); return c.json({ ok: true }); }
-      catch (error) { return c.json({ error: String(error.message).slice(0, 200) }, error.message === 'editor-running' ? 409 : 502); }
-    });
-    // The dev view's writes into the editor's own data folder (p9dev:host-path): checked where the folder is.
-    app.post('/dev/editor/writable', async (c) => {
-      const input = await json(c);
-      if (!input || typeof input !== 'object' || Object.keys(input).sort().join() !== 'kind,path' || typeof input.path !== 'string' || !['write', 'name'].includes(input.kind)) return c.json({ error: 'request-refused' }, 400);
-      return c.json({ ok: await editor.writable(input.path, input.kind) });
-    });
+      catch (error) { return refused(c, wordOf(error), error.message === 'editor-running' ? 409 : 502); }
+    }));
+    // The dev view's writes into the editor's own data folder: checked where the folder is.
+    app.post('/dev/editor/writable', takes({ path: text, kind: oneOf('write', 'name') }, async (c, input) => c.json({ ok: await editor.writable(input.path, input.kind) })));
   }
-  // First-run welcome (threat model row 17): what is missing, as booleans; the credential files are stat'ed, never opened.
-  // Desktop only (F2): it names the workspace and settings file, which the phone never shows.
-  // The credential files are looked for where the agents keep them: CLAUDE_CONFIG_DIR and CODEX_HOME when set (BL10).
-  // Every call re-reads the disk (the wizard stores no progress): the settings file as it is now, not as it was at start.
+  // The wizard keeps no progress: each call reads the disk again. Credential files are stat'ed, never opened.
   const present = (file) => (file ? stat(file).then((s) => s.isFile(), () => false) : false);
   const settingsOnDisk = async () => {
     let text;
     if (!settingsFile) return {};
     try { text = await readAsset(settingsFile, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return {}; throw error; }
-    try { return { text, parsed: parseSettings(text) }; } catch (error) { return { text, error: String(error.message).slice(0, 200) }; }
+    try { return { text, parsed: parseSettings(text) }; } catch (error) { return { text, error: wordOf(error) }; }
   };
-  // The old file is kept as settings.json.bak (an older .bak is replaced); the new one lands by rename, never half written.
+  // The old file is kept as settings.json.bak; the new one lands by rename, never half written.
   const replaceSettings = async (old, next) => {
     if (old !== undefined) await writeFile(settingsFile + '.bak', old, { mode: 0o600 });
     const file = await open(settingsFile + '.tmp', 'w', 0o600);
@@ -1093,11 +1017,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     await reloadSettings();
   };
   const isFolder = (relative) => stat(path.join(workspace, relative)).then((s) => s.isDirectory(), () => false);
-  // "Use what's here" (needs-done p9-wizard-respects-existing-workspace): with no settings in a folder that already has things
-  // in it, what the wizard can point at instead of making its own: a workspace-hub checkout (its registry and folder), an
-  // AGENTS.md at the top, a needs-you or waiting folder. Links are never followed; at most three folders deep.
+  // "Use what's here": what the wizard can point at in a folder that already has things in it, instead of making its own: a
+  // workspace-hub checkout, an AGENTS.md, a needs-you or waiting folder. Links are never followed; three folders deep.
   const SKIP = new Set(WALK_SKIP);
-  // The folder names a workspace keeps what is waiting on its owner in (the kit's _tyler included; Mission Control labels come from the owner's own folder).
+  // The folder names a workspace keeps what is waiting on its owner in.
   const WAITING_NAMES = new Set(['needs-you', '_needs-you', 'waiting', '_waiting', '_tyler']);
   const byDepth = (a, b) => a.split('/').length - b.split('/').length;
   const existing = async () => {
@@ -1105,13 +1028,12 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     let hubFolder;
     const agents = [], registries = [], waits = [];
     const walk = async (relative, depth) => {
-      const entries = await readdir(path.join(workspace, relative), { withFileTypes: true }).catch(() => []);
-      for (const entry of entries) {
-        if (entry.isFile() && entry.name === 'AGENTS.md') agents.push(relative ? relative + '/AGENTS.md' : 'AGENTS.md');
-        if (entry.isFile() && entry.name === 'registry.json') registries.push(relative ? relative + '/registry.json' : 'registry.json');
-        if (entry.isDirectory() && WAITING_NAMES.has(entry.name)) waits.push(relative ? relative + '/' + entry.name : entry.name);
+      for (const entry of await readdir(path.join(workspace, relative), { withFileTypes: true }).catch(() => [])) {
+        const child = path.posix.join(relative, entry.name);
+        if (entry.isFile() && entry.name === 'AGENTS.md') agents.push(child);
+        if (entry.isFile() && entry.name === 'registry.json') registries.push(child);
+        if (entry.isDirectory() && WAITING_NAMES.has(entry.name)) waits.push(child);
         if (!entry.isDirectory() || entry.name.startsWith('.') || SKIP.has(entry.name)) continue;
-        const child = relative ? relative + '/' + entry.name : entry.name;
         if (entry.name === 'workspace-hub' && !hubFolder && await present(path.join(workspace, child, 'registry.json'))) hubFolder = child;
         else if (depth < 3) await walk(child, depth + 1);
       }
@@ -1119,13 +1041,12 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     await walk('', 1);
     if (hubFolder) {
       found.registry = hubFolder + '/registry.json';
-      // Registry commands written relative to the folder above the workspace (the workspace is a folder inside a bigger one)
-      // only resolve with scripts_root set there.
-      const text = (await readAsset(path.join(workspace, found.registry), 'utf8').catch(() => '')).replace(/^﻿/, '');
+      // Registry commands written relative to the folder above the workspace only resolve with scripts_root set there.
+      const text = stripBom(await readAsset(path.join(workspace, found.registry), 'utf8').catch(() => ''));
       const base = path.basename(workspace) + '/', above = path.dirname(workspace);
       let records = [];
       try { const reg = JSON.parse(text); records = [...(reg.scripts ?? []), ...(reg.apps ?? [])]; } catch {}
-      // S2: an ssh record's paths name the other machine, and a path that is not there above the workspace proves nothing.
+      // An ssh record's paths name the other machine, and a path that is not there above the workspace proves nothing.
       const local = records.filter((r) => Array.isArray(r?.cmd) && !/^ssh(\.exe)?$/i.test(path.basename(String(r.cmd[0]))));
       const candidates = local.flatMap((r) => [r.cwd, ...r.cmd]).filter((v) => typeof v === 'string' && v.startsWith(base) && !v.includes('..'));
       let proven = false;
@@ -1133,20 +1054,19 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       if (path.basename(workspace) && proven) found.scripts_root = above;
     } else if (await present(path.join(workspace, STARTER_SETTINGS.registry))) found.registry = STARTER_SETTINGS.registry;
     else {
-      // D6: a workspace with its own registry.json and no workspace-hub folder: the shallowest one that holds buttons, apps or pages.
+      // The shallowest registry.json that holds buttons, apps or pages.
       for (const file of registries.sort(byDepth)) {
-        const reg = await readAsset(path.join(workspace, file), 'utf8').then((text) => JSON.parse(text.replace(/^\uFEFF/, ''))).catch(() => null);
+        const reg = await readAsset(path.join(workspace, file), 'utf8').then((text) => JSON.parse(stripBom(text))).catch(() => null);
         if (reg && typeof reg === 'object' && ['scripts', 'apps', 'pages'].some((key) => Array.isArray(reg[key]))) { found.registry = file; break; }
       }
     }
-    // primary: an AGENTS.md with the line Mission parses (**Main project: ...** (`path`)), else the top one.
+    // An AGENTS.md with the line Mission parses (**Main project: ...** (`path`)), else the shallowest one.
     const mainLine = async (file) => /\*\*Main project: [^*]+\*\* \(`[^`]+`/.test(await readAsset(path.join(workspace, file), 'utf8').catch(() => ''));
-    for (const file of agents.sort((a, b) => a.split('/').length - b.split('/').length)) if (!found.primary && await mainLine(file)) found.primary = file;
-    // D6: no top AGENTS.md (the workspace's own sits in a folder such as Work/): the shallowest one.
-    if (!found.primary && agents.length) found.primary = agents.includes('AGENTS.md') ? 'AGENTS.md' : agents.sort(byDepth)[0];
+    for (const file of agents.sort(byDepth)) if (!found.primary && await mainLine(file)) found.primary = file;
+    if (!found.primary && agents.length) found.primary = agents[0];
     for (const folder of ['needs-you', 'waiting']) if (!found.waiting && await isFolder(folder)) found.waiting = folder;
     if (!found.waiting && waits.length) found.waiting = waits.sort(byDepth)[0];
-    // waiting: no such folder, so one whose own AGENTS.md first heading says it holds what is waiting on the owner.
+    // Else a folder whose own AGENTS.md first heading says it holds what is waiting on the owner.
     for (const file of agents.filter((name) => name !== 'AGENTS.md')) {
       if (found.waiting) break;
       const text = await readAsset(path.join(workspace, file), 'utf8').catch(() => '');
@@ -1154,8 +1074,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     }
     return Object.fromEntries(Object.entries(found).filter(([, value]) => value));
   };
-  // Exactly what a starter run with these paths makes: each of the three that is missing (a missing waiting folder gets its
-  // AGENTS.md; an existing one is left as it is), and _ideas/ only in an empty workspace.
+  // What a starter run with these paths makes: each of the three that is missing, and _ideas/ only in an empty workspace.
   const WIZARD_KEYS = ['primary', 'registry', 'waiting', 'scripts_root'];
   const planFor = async (paths, empty) => [
     ...(paths.primary === undefined || await present(path.join(workspace, paths.primary)) ? [] : [paths.primary]),
@@ -1164,77 +1083,61 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     ...(empty && !(await isFolder('_ideas')) ? ['_ideas/'] : [])];
   // The names setup-routes.mjs shares with this function. Those that change while P9 runs, or are made below, are read live.
   const { signedIn } = setupRoutes({ STARTER_AGENTS, STARTER_SETTINGS, STARTER_WAITING, WIZARD_KEYS, allowed, api, app, autoArchive, chat, deleteArchived, drafts,
-    existing, greeting, idleStop, instance, lastRuns, ledger, lifecycle, loose, mcp, planFor, present, recovery, reloadSettings, replaceSettings,
+    existing, greeting, idleStop, inTurn, instance, lastRuns, ledger, lifecycle, loose, mcp, planFor, present, recovery, reloadSettings, replaceSettings,
     settingsFile, settingsOnDisk, telemetryTab, terminals, workspace,
     get mission() { return mission; }, set mission(v) { mission = v; }, get remote() { return remote; }, get server() { return server; },
-    get settings() { return settings; }, set settings(v) { settings = v; }, get settingsInvalid() { return settingsInvalid; }, set settingsInvalid(v) { settingsInvalid = v; },
-    get settingsSaves() { return settingsSaves; }, set settingsSaves(v) { settingsSaves = v; } });
-  let settingsSaves = Promise.resolve();
-  // A settings.json change from the daemon itself (allow_folder, row 69), in the same queue and writer as this route.
-  // change(parsed, text) returns the next settings, or an { error } that writes nothing.
-  function changeSettings(change) {
-    const turn = settingsSaves.then(async () => {
-      await reloadSettings();
-      const disk = await settingsOnDisk();
-      if (disk.error || !disk.parsed) return { error: 'settings-invalid', ...(disk.error ? { detail: disk.error } : {}) };
-      const next = change(disk.parsed, disk.text);
-      if (next.error) return next;
-      let parsed;
-      try { parsed = parseSettings(JSON.stringify(next)); } catch (error) { return { error: 'settings-refused', detail: error.detail ?? error.message }; }
-      stillAuthorized(); // a caller gone meanwhile (a revoked phone, a dropped MCP call) writes nothing
-      await replaceSettings(disk.text, parsed);
-      return { settings: parsed };
-    });
-    settingsSaves = turn.then(() => {}, () => {});
-    return turn;
-  }
-  // O267b: rev names the last change (new at each write and each daemon start). A write that sends rev changes nothing
-  // unless it is still that one, so Settings' put-back (security.mjs changeFree) never undoes a newer change from another
-  // device or switch. Same on POST /agent-lock (chat.mjs setLock).
+    get settings() { return settings; }, set settings(v) { settings = v; }, get settingsInvalid() { return settingsInvalid; }, set settingsInvalid(v) { settingsInvalid = v; } });
+  // A settings.json change from the daemon itself. change(parsed, text) returns the next settings, or an { error } that writes nothing.
+  const changeSettings = (change) => inTurn(async () => {
+    await reloadSettings();
+    const disk = await settingsOnDisk();
+    if (disk.error || !disk.parsed) return { error: 'settings-invalid', ...(disk.error ? { detail: disk.error } : {}) };
+    const next = change(disk.parsed, disk.text);
+    if (next.error) return next;
+    let parsed;
+    try { parsed = parseSettings(JSON.stringify(next)); } catch (error) { return { error: 'settings-refused', detail: error.detail ?? error.message }; }
+    stillAuthorized(); // a caller gone meanwhile (a revoked phone, a dropped MCP call) writes nothing
+    await replaceSettings(disk.text, parsed);
+    return { settings: parsed };
+  });
+  // rev names the last change, new at each write and each daemon start. A write that sends one changes nothing unless it is
+  // still that one, so Settings' put-back never undoes a newer change from another device.
   let protectRev = randomUUID();
   api.get('/file-protection', (c) => c.json({ on: protection(), rev: protectRev }));
-  api.post('/file-protection', async (c) => {
-    const body = await json(c), { on, rev, ...rest } = body && typeof body === 'object' ? body : {};
-    if (typeof on !== 'boolean' || Object.keys(rest).length || (rev !== undefined && typeof rev !== 'string')) return c.json({ error: 'request-refused' }, 400);
-    if (rev !== undefined && rev !== protectRev) return c.json({ on: protection(), rev: protectRev });
-    prefs.set('file-protection', on ? 'on' : 'off');
-    setProtection(on); protectRev = randomUUID();
+  api.post('/file-protection', takes({ on: flag, rev: maybe(text) }, (c, { on, rev }) => {
+    if (rev === undefined || rev === protectRev) {
+      prefs.set('file-protection', on ? 'on' : 'off');
+      setProtection(on); protectRev = randomUUID();
+    }
     return c.json({ on: protection(), rev: protectRev });
-  });
-  // Bento's board needs the settings: with none, it answers 503 as every Mission route does.
-  const editing = async (c, next) => { await reloadSettings(true); return settings ? next() : c.json({ error: settingsInvalid ? 'settings-invalid' : 'settings-missing' }, 503); };
-  // Bento's board (#661): the user's own layout, saved into the space it was drawn from. File protection refuses it (403) until the
-  // user confirms on Bento; the agent lock does not, since the drag is the user's own. base: the board it started from (409 board-changed).
-  // The change and its base: a board at every limit (mission-fields BOARD, 200-character keys) is about 4.5 MB of JSON.
+  }));
+  // Bento's board: the user's own layout, saved into the space it was drawn from. File protection refuses it until the user
+  // confirms on Bento; the agent lock does not, since the drag is the user's own. base: the board it started from.
+  // A board at every limit and its base are about 4.5 MB of JSON.
   // ponytail: sized for ASCII tile keys; a board of long non-ASCII keys at every limit can still be over it.
-  const boardLimit = bodyLimit({ maxSize: 12 * 1024 * 1024, onError: (c) => c.json({ error: 'too-large' }, 413) });
-  // Both listeners: a phone's Bento saves its layout too (only the full-width layout is saved, k9.mjs).
-  api.post('/mission/board', boardLimit, editing, async (c) => {
-    const body = (await json(c)) ?? {};
-    const keys = body && typeof body === 'object' ? Object.keys(body) : [];
-    if (!keys.includes('board') || !keys.includes('space') || !keys.every((k) => ['board', 'space', 'base', 'confirm', 'file'].includes(k))
-      || (body.confirm !== undefined && typeof body.confirm !== 'boolean') || (body.file !== undefined && body.file !== null && typeof body.file !== 'string')) return c.json({ error: 'request-refused' }, 400);
+  const boardLimit = sizeLimit(12 * 1024 * 1024, 'too-large'), sent = (value) => value !== undefined;
+  api.post('/mission/board', boardLimit, needsSettings, takes({ board: sent, space: sent, base: () => true, confirm: maybe(flag), file: maybe(orNull(text)) }, async (c, body) => {
     const { error, ...result } = await mcp.saveBoard(body.space, body.board, body.base, body.confirm, body.file);
     return c.json(error ? { error, ...result } : result, !error ? 200 : error === 'registry-read-only' ? 403 : ['space-changed', 'hash-conflict', 'board-changed'].includes(error) ? 409 : ['save-failed', 'file-missing'].includes(error) ? 500 : 400);
-  });
-  // Devices and linked machines: the desktop, or a signed-in phone. A linked machine's window (link:<id>) reads them and
-  // changes nothing here: what it approved would outlive its own unlinking.
+  }));
+  // Devices and linked machines. A linked machine's window (link:<id>) reads them and changes nothing: what it approved would
+  // outlive its own unlinking.
   const actor = (c) => c.get('device') ?? 'desktop';
-  const ownDevice = (c, next) => (c.req.method !== 'GET' && c.get('device')?.startsWith('link:') ? c.json({ error: 'device-required' }, 403) : next());
-  api.use('/devices/*', ownDevice, (c, next) => (auth ? next() : c.json({ error: 'remote-disabled' }, 404)));
+  const ownDevice = (c, next) => (c.req.method !== 'GET' && c.get('device')?.startsWith('link:') ? refused(c, 'device-required', 403) : next());
+  api.use('/devices/*', ownDevice, (c, next) => (auth ? next() : refused(c, 'remote-disabled', 404)));
   api.use('/machines/links/*', ownDevice);
-  // self: the caller's own device, so a phone knows which row is the one in your hand. A linked machine's window gets no
-  // audit and no enrollment ids: whoever has an approved id can finish that enrollment.
+  // self: the caller's own device. A linked machine's window gets no audit and no enrollment ids: whoever has an approved id
+  // can finish that enrollment.
   api.get('/devices', (c) => {
     const { audit, ...list } = auth.list(), self = c.get('device');
     if (self?.startsWith('link:')) return c.json({ ...list, enrollments: list.enrollments.map(({ id, ...asking }) => asking), self });
     return c.json({ ...list, audit, ...(self && { self }) });
   });
-  api.post('/devices/enrollments/:id/approve', (c) => reply(c, auth.approve(c.req.param('id'), actor(c))));
-  api.post('/devices/enrollments/:id/refuse', (c) => reply(c, auth.refuse(c.req.param('id'), actor(c))));
-  api.post('/devices/reset', (c) => reply(c, auth.reset(actor(c))));
-  api.post('/devices/:id/lock', (c) => reply(c, auth.lock(c.req.param('id'), actor(c))));
-  api.post('/devices/:id/revoke', (c) => reply(c, auth.revoke(c.req.param('id'), actor(c))));
+  // auth changes with the phone listener, so each call finds it then.
+  const onAuth = (name, ...parts) => call((...given) => auth[name](...given), ...parts);
+  for (const act of ['approve', 'refuse']) api.post('/devices/enrollments/:id/' + act, onAuth(act, id, actor));
+  api.post('/devices/reset', onAuth('reset', actor));
+  for (const act of ['lock', 'revoke']) api.post('/devices/:id/' + act, onAuth(act, id, actor));
   // claimHash is for the check link-over-ssh.mjs makes through the desktop socket; no other caller gets it.
   api.get('/machines/links', (c) => {
     const all = links.list(), device = c.get('device');
@@ -1245,10 +1148,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const { claimHash, ...asked } = await links.startRequest((await json(c))?.origin);
     return reply(c, asked);
   });
-  api.post('/machines/links/complete', async (c) => reply(c, await links.finishRequest((await json(c))?.requestId, actor(c))));
-  api.post('/machines/links/requests/:id/approve', (c) => reply(c, links.approveRequest(c.req.param('id'), actor(c))));
-  api.post('/machines/links/requests/:id/refuse', (c) => reply(c, links.refuseRequest(c.req.param('id'), actor(c))));
-  api.post('/machines/links/:id/unlink', async (c) => reply(c, await links.removeLink(c.req.param('id'), actor(c))));
+  api.post('/machines/links/complete', call(links.finishRequest, async (c) => (await json(c))?.requestId, actor));
+  api.post('/machines/links/requests/:id/approve', call(links.approveRequest, id, actor));
+  api.post('/machines/links/requests/:id/refuse', call(links.refuseRequest, id, actor));
+  api.post('/machines/links/:id/unlink', call(links.removeLink, id, actor));
   api.post('/machines/links/sync', async (c) => { await links.broadcastSync(); return c.json({ ok: true }); });
   app.route('/', api);
 
@@ -1257,8 +1160,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const match = TERMINAL_SOCKET.exec(route);
     if (!match) return refuse(socket, 404);
     wss.handleUpgrade(request, socket, head, (ws) => {
-      // Before anything else: ws reports a protocol error (an over-limit frame, bad UTF-8) as an 'error' event, and an
-      // unheard one would end the daemon. The socket is cut; attach's close handler stops its tmux client.
+      // First: ws reports a protocol error as an 'error' event, and an unheard one would end the daemon. attach's close handler
+      // stops its tmux client.
       ws.on('error', () => ws.terminate());
       terminals.attach(match[1], ws, socket).catch(() => (ws.readyState === ws.OPEN ? ws.close(1011, 'terminal-failed') : ws.terminate()));
     });
@@ -1272,33 +1175,31 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (!route) return refuse(socket, 400);
     attachTerminal(request, socket, head, route);
   });
-  server.maxConnections = 32;
-  // A connection over the cap is closed with no answer; the log says so, as the client sees only a dropped request.
-  server.on('drop', () => console.error(JSON.stringify({ event: 'P9_CONNECTION_DROPPED', server: 'local', max: server.maxConnections })));
+  // A connection over the cap is closed with no answer: the client sees only a dropped request, so the log says it.
+  const capped = (made, name) => {
+    made.maxConnections = 32;
+    made.on('drop', () => console.error(JSON.stringify({ event: 'P9_CONNECTION_DROPPED', server: name, max: made.maxConnections })));
+  };
+  capped(server, 'local');
   Object.assign(server, { chat, mission, terminals, lifecycle, macros });
-  // Daemon stop: an upgraded socket is outside closeAllConnections, so an open terminal window would hold server.close until
-  // the forced exit. Its tmux session keeps running; the window reattaches to the next daemon.
+  // An upgraded socket is outside closeAllConnections, so an open terminal window would hold server.close until the forced
+  // exit. Its tmux session keeps running; the window reattaches to the next daemon.
   server.closeTerminals = () => { for (const ws of wss.clients) ws.terminate(); };
   if (history) server.on('close', () => history.close());
   server.closeAccountUsage = () => accountUsage.close();
   server.on('close', () => { void accountUsage.close(); });
-  // O302: the unused-chats check, each hour and a minute after the daemon starts; saving its setting runs it too (/auto-archive).
-  const archiveTimers = [setTimeout(() => { try { autoArchive(); } catch { /* the hourly check tries again */ } }, 60_000),
-    setInterval(() => { try { autoArchive(); } catch { /* the next hour tries again */ } }, 3600_000)];
-  // Archived chats past their days (retention.mjs): five minutes after the start, then daily; saving the setting runs it too.
-  archiveTimers.push(setTimeout(deleteArchived, 300_000), setInterval(deleteArchived, 24 * 3600_000));
-  // #646: the idle-chats stop, every 5 minutes; saving its setting runs it too (/idle-stop).
-  archiveTimers.push(setInterval(() => { try { idleStop(); } catch { /* the next check tries again */ } }, P9_IDLE_CHECK_MS));
-  // Deleted items past their keep time: at start, then every 15 minutes.
+  // Saving one of these settings runs its check too. Unused chats: a minute after the start, then hourly. Archived chats past
+  // their days: five minutes after the start, then daily. Idle chats: every 5 minutes. Deleted items: at the start, then every 15.
+  const archiveTimers = [setTimeout(quietly(autoArchive), 60_000), setInterval(quietly(autoArchive), 3600_000),
+    setTimeout(deleteArchived, 300_000), setInterval(deleteArchived, 24 * 3600_000), setInterval(quietly(() => idleStop()), P9_IDLE_CHECK_MS)];
   if (recovery) { void pruneDeleted(recovery); archiveTimers.push(setInterval(() => void pruneDeleted(recovery), 15 * 60_000)); }
-  // Linked machines: the device lists both ways shortly after the start, then every 5 minutes, so a revoke made while
-  // a machine was off or unreachable still arrives (a change here also pushes at once, through onDeviceChange).
+  // The device lists both ways, so a revoke made while a machine was off still arrives. A change here also pushes at once.
   const linkSync = () => { void links?.broadcastSync().catch(() => { /* the next round tries again */ }); };
   archiveTimers.push(setTimeout(linkSync, Math.min(10_000, P9_LINK_SYNC_MS)), setInterval(linkSync, P9_LINK_SYNC_MS));
   archiveTimers.forEach((timer) => timer.unref());
   server.on('close', () => { archiveTimers.forEach(clearTimeout); memory.close(); });
-  // The phone listener: made here, bound on 127.0.0.1 by main.mjs (the start-up flags) or address.mjs. It opens and closes
-  // while the daemon runs: the routes above read remote and auth when a request comes in, so nothing restarts.
+  // The phone listener, bound on 127.0.0.1 by main.mjs or address.mjs. It opens and closes while the daemon runs: the routes
+  // above read remote and auth when a request comes in, so nothing restarts.
   const openRemote = (options) => {
     if (server.remote) throw new Error('remote-already-open');
     remote = options;
@@ -1306,8 +1207,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     links.bind({ remote, auth });
     return (server.remote = remoteListener(remote, auth));
   };
-  // Every connection on it ends at once, a terminal's upgraded socket too. The devices and their sessions stay in the ledger,
-  // as over a restart.
+  // Every connection on it ends at once, a terminal's upgraded socket too. The devices and their sessions stay in the ledger.
   server.closeRemote = () => {
     const closing = server.remote;
     if (!closing) return;
@@ -1319,17 +1219,16 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   if (remote) openRemote(remote);
   server.linkOverSsh = createLinkOverSsh({ links, machine, address: server.phoneAddress, root: updateRoot, version: VERSION });
   server.on('close', () => server.linkOverSsh.close());
-  // O316: the MCP listener on 127.0.0.1 (main.mjs binds a free port and hands the URL to chat.mcpUrl). /mcp only, a chat's
-  // token only. A request with an Origin is a web page, never an agent: refused, so a browser cannot probe it. Answers
-  // are plain JSON (MCP streamable HTTP allows it); P9 never opens a stream to the agent, so GET is 405.
+  // The MCP listener on 127.0.0.1: /mcp only, a chat's token only. A request with an Origin is a web page, never an agent, so a
+  // browser cannot probe it. P9 never opens a stream to the agent, so GET is 405.
   const mcpApp = new Hono();
   mcpApp.onError(onError);
-  mcpApp.use('*', hardening, async (c, next) => (c.req.header('origin') !== undefined ? c.json({ error: 'forbidden' }, 403) : next()));
-  // The token before the body: a caller without one (another local account) never gets the body read or held.
-  mcpApp.post('/mcp', (c, next) => (chat.mcpConversation(c.req.header('x-p9-mcp')) ? next() : c.json({ error: 'login-required' }, 401)), limit,
+  mcpApp.use('*', hardening, async (c, next) => (c.req.header('origin') !== undefined ? refused(c, 'forbidden', 403) : next()));
+  // The token before the body: a caller without one never gets the body read or held.
+  mcpApp.post('/mcp', (c, next) => (chat.mcpConversation(c.req.header('x-p9-mcp')) ? next() : refused(c, 'login-required', 401)), limit,
     (c) => mcpPost(c, c.req.header('x-p9-mcp'), 202));
   mcpApp.all('/mcp', (c) => c.body(null, 405, { allow: 'POST' }));
-  mcpApp.all('*', (c) => c.json({ error: 'not-found' }, 404));
+  mcpApp.all('*', (c) => refused(c, 'not-found', 404));
   server.mcp = createServer(options, getRequestListener(mcpApp.fetch));
   server.editor = editor;
   if (preview) server.on('close', () => preview.close());
@@ -1338,8 +1237,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Its own remote and auth: a request still being answered when the address closes keeps the ones it came in on.
   function remoteListener(remote, auth) {
     const phoneErrors = createPhoneErrors();
-    // Every open socket of each device (requests in flight, long polls, terminal sockets): revoke, lock, reset and a
-    // new login of that device destroy them at once, so nothing keeps working on an old session.
+    // Every open socket of each device: revoke, lock, reset and a new login of that device destroy them at once, so nothing
+    // keeps working on an old session.
     const open = new Map();
     const watched = new WeakSet();
     const busy = new WeakMap();  // socket -> Map(device -> requests still running on it; HTTP pipelining can stack them)
@@ -1354,34 +1253,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const cookie = (token, ms) => 'p9s=' + token + '; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=' + Math.max(0, Math.floor(ms / 1000));
     const remoteApp = new Hono();
     remoteApp.onError(onError);
-    // Compress text, JS, CSS, and JSON responses on the remote listener to cut cellular transfer size.
-    const astroGz = new Map();
     const COMPRESSIBLE = /^(?:application\/(?:json|manifest\+json)|text\/(?:html|javascript|css)|image\/svg\+xml)/;
-    remoteApp.use('*', async (c, next) => {
-      await next();
-      if (c.req.header('x-p9-op') || !c.req.header('accept-encoding')?.includes('gzip')) return;
-      const res = c.res;
-      if (!res || res.status !== 200 || res.headers.get('content-encoding')) return;
-      const ct = res.headers.get('content-type') ?? '';
-      if (!COMPRESSIBLE.test(ct)) return;
-      const p = c.req.path;
-      const isAstro = p.startsWith('/_astro/');
-      let gz = isAstro ? astroGz.get(p) : null;
-      if (!gz) {
-        const buf = Buffer.from(await res.arrayBuffer());
-        if (buf.length < 1024) { c.res = new Response(buf, { status: res.status, headers: res.headers }); return; }
-        gz = gzipSync(buf, { level: isAstro ? 6 : 1 });
-        if (isAstro) {
-          if (astroGz.size >= 64) astroGz.delete(astroGz.keys().next().value);
-          astroGz.set(p, gz);
-        }
-      }
-      const headers = new Headers(res.headers);
-      headers.set('content-encoding', 'gzip');
-      headers.set('content-length', String(gz.length));
-      headers.append('vary', 'Accept-Encoding');
-      c.res = new Response(gz, { status: res.status, headers });
-    });
+    remoteApp.use('*', compress(1024, (res) => res.status === 200 && COMPRESSIBLE.test(res.headers.get('content-type') ?? ''), (route) => route.startsWith('/_astro/')));
     const LINK_COMPLETE_RE = /^\/machines\/link\/([^/]+)\/complete$/;
     const LINK_DAEMON_PATHS = new Set(['/machines/link', '/machines/sync', '/machines/pass', '/machines/unlink']);
     const isLinkDaemonPath = (p) => LINK_DAEMON_PATHS.has(p) || LINK_COMPLETE_RE.test(p);
@@ -1390,30 +1263,30 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       c.header('Access-Control-Allow-Credentials', 'true');
       c.header('Vary', 'Origin', { append: true });
     };
-    // Dedicated sub-app for daemon-to-daemon link routes: refuses any Origin header, authenticates peer bearer
-    // tokens before reading/parsing JSON, and applies standard hardening + 256 KiB linkLimit middleware.
+    // Daemon-to-daemon link routes: any Origin header is refused, and a peer's token is checked before its JSON is read.
     const linkDaemonApp = new Hono();
     linkDaemonApp.onError(onError);
     linkDaemonApp.use('*', hardening, async (c, next) => {
-      if (c.req.header('host') !== remote.host || c.req.header('origin') !== undefined) return c.json({ error: 'request-refused' }, 403);
-      if (c.req.method !== 'POST') return c.json({ error: 'request-refused' }, 405);
+      if (c.req.header('host') !== remote.host || c.req.header('origin') !== undefined) return refused(c, undefined, 403);
+      if (c.req.method !== 'POST') return refused(c, undefined, 405);
       await next();
     });
     const requirePeer = async (c, next) => {
       const peer = links.authenticatePeer(c.req.header('authorization'));
-      if (!peer) return c.json({ error: 'unauthorized' }, 401);
+      if (!peer) return refused(c, 'unauthorized', 401);
       c.set('peer', peer);
       await next();
     };
     linkDaemonApp.post('/machines/link', linkLimit, send(links.receiveRequest));
     linkDaemonApp.post('/machines/link/:id/complete', linkLimit, async (c) => {
       let id;
-      try { id = decodeURIComponent(c.req.param('id')); } catch { return c.json({ error: 'request-refused' }, 400); }
+      try { id = decodeURIComponent(c.req.param('id')); } catch { return refused(c); }
       return reply(c, links.completeRequest(id, await json(c)));
     });
-    linkDaemonApp.post('/machines/sync', requirePeer, linkLimit, async (c) => reply(c, links.receiveSync(c.get('peer'), await json(c))));
-    linkDaemonApp.post('/machines/pass', requirePeer, linkLimit, async (c) => reply(c, links.receivePass(c.get('peer'), await json(c))));
-    linkDaemonApp.post('/machines/unlink', requirePeer, linkLimit, async (c) => reply(c, links.receiveUnlink(c.get('peer'))));
+    const peer = (c) => c.get('peer');
+    linkDaemonApp.post('/machines/sync', requirePeer, linkLimit, call(links.receiveSync, peer, json));
+    linkDaemonApp.post('/machines/pass', requirePeer, linkLimit, call(links.receivePass, peer, json));
+    linkDaemonApp.post('/machines/unlink', requirePeer, linkLimit, call(links.receiveUnlink, peer));
     remoteApp.use('*', async (c, next) => (isLinkDaemonPath(c.req.path) ? linkDaemonApp.fetch(c.req.raw) : next()));
     remoteApp.use('*', async (c, next) => {
       const headers = Object.fromEntries(c.req.raw.headers);
@@ -1426,16 +1299,15 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
         return c.body(null, 204);
       }
       const result = authorizeRemote(headers, c.req.method, c.req.path, auth, remote, linkedOrigins);
-      // A browser opening a page with no session (the installed phone app starting on /phone/) goes to the login page;
-      // fetches and sockets keep the JSON 401. ponytail: keyed on Sec-Fetch-Mode (Safari 16.4+, every current Chromium).
+      // A page opened with no session goes to the login page; fetches and sockets keep the JSON 401.
+      // ponytail: keyed on Sec-Fetch-Mode (Safari 16.4+, every current Chromium).
       if (result.status === 401 && c.req.method === 'GET' && headers['sec-fetch-mode'] === 'navigate') return c.redirect('/login');
       if (result.status) {
         if (linkedOrigin) setCors(c, headers.origin);
-        return c.json({ error: { 401: 'login-required', 423: 'locked' }[result.status] ?? 'request-refused' }, result.status);
+        return refused(c, { 401: 'login-required', 423: 'locked' }[result.status], result.status);
       }
-      // A keep-alive socket belongs to the devices with a request still running on it plus this request's device: a
-      // public login on it must not be cut by that login's own rotation, one device's revoke must not cut another
-      // device's request, and a request pipelined behind a long poll must not untrack the poll.
+      // A keep-alive socket belongs to the devices with a request still running on it plus this request's: a login on it must
+      // not be cut by its own rotation, nor one device's revoke cut another's request, nor a pipelined request untrack a poll.
       const socket = c.env.incoming.socket;
       const running = busy.get(socket) ?? new Map();
       busy.set(socket, running);
@@ -1450,21 +1322,19 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       c.set('sessionCreated', result.created);
       track(device, socket);
       running.set(device, (running.get(device) ?? 0) + 1);
-      // Handlers call stillAuthorized() before a side effect that follows an await; this is the check they run.
-      // Counted until the response has gone out, not just until the handler returns: queued bytes stay cuttable.
+      // Handlers call stillAuthorized() before a side effect that follows an await; this is the check they run. Counted until
+      // the response has gone out: queued bytes stay cuttable.
       c.env.outgoing.once('close', () => running.set(device, running.get(device) - 1));
       await authority.run(() => auth.session(token).status === 0, next);
       if (linkedOrigin) setCors(c, headers.origin);
-      // A renewed session gets its cookie again with the new end, so the browser keeps it as long as the daemon does.
+      // So the browser keeps a renewed session as long as the daemon does.
       if (result.renewed) c.header('Set-Cookie', cookie(token, result.expires - Date.now()), { append: true });
     });
     remoteApp.use('*', hardening, limit);
     remoteApp.use('*', async (c, next) => {
       await next();
-      // img-src data: an agent's own images and attachment chips; a data: image makes no request.
-      // font-src 'self': the theme picker's fonts, the same bundled files the desktop loads.
-      // frame-src 'self': the artifact frame, /frame/, which gets its own sandboxed CSP and may sit only in this origin's pages.
-      // connect-src: this origin and each active linked machine's exact origin.
+      // img-src data: an agent's images and attachment chips. frame-src: the artifact frame, which has its own sandboxed policy
+      // and may sit only in this origin's pages. connect-src: this origin and each active linked machine's.
       const connectSrc = ["'self'", ...links.activeOrigins()].join(' ');
       c.header('Content-Security-Policy', c.req.path === '/frame/' ? FRAME_CSP + "; frame-ancestors 'self'"
         : `default-src 'none'; script-src 'self'; connect-src ${connectSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
@@ -1476,8 +1346,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     };
     remoteApp.get('/login', (c) => c.html(loginPage));
     remoteApp.get('/login.js', (c) => c.body(loginScript, 200, { 'content-type': 'text/javascript; charset=utf-8' }));
-    remoteApp.post('/auth/enroll', send((body) => auth.request(body)));
-    remoteApp.post('/auth/enroll/:id/options', askFor((id) => auth.enrollOptions(id)));
+    remoteApp.post('/auth/enroll', send(auth.request));
+    remoteApp.post('/auth/enroll/:id/options', askFor(auth.enrollOptions));
     remoteApp.post('/auth/enroll/:id/verify', async (c) => login(c, await auth.enrollVerify(c.req.param('id'), await json(c))));
     remoteApp.post('/auth/login/options', async (c) => reply(c, await auth.loginOptions(c.req.header('content-type') === 'application/json' ? await json(c) : {})));
     remoteApp.post('/auth/login/verify', async (c) => login(c, await auth.loginVerify(await json(c))));
@@ -1487,16 +1357,16 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       if (!['GET', 'HEAD'].includes(c.req.method)) { await c.req.text(); stillAuthorized(); }
       await next();
     });
-    // Linked peers and one-time pass relay: authenticated phone routes before the operations ledger so raw passes are never stored.
+    // Before the operations ledger, so a raw pass is never stored.
     const passHits = new Map();
     const PASS_FOR_WINDOW = 5 * 60 * 1000, PASS_FOR_MAX = 20;
     remoteApp.get('/machines/peers', (c) => c.json({ peers: links.listPeers() }));
     remoteApp.post('/machines/pass-for', async (c) => {
       const device = c.get('device');
-      if (typeof device !== 'string' || device.startsWith('link:')) return c.json({ error: 'device-required' }, 403);
+      if (typeof device !== 'string' || device.startsWith('link:')) return refused(c, 'device-required', 403);
       const nowMs = Date.now();
       const list = (passHits.get(device) ?? []).filter((t) => t >= nowMs - PASS_FOR_WINDOW);
-      if (list.length >= PASS_FOR_MAX) { passHits.set(device, list); return c.json({ error: 'rate-limited' }, 429); }
+      if (list.length >= PASS_FOR_MAX) { passHits.set(device, list); return refused(c, 'rate-limited', 429); }
       list.push(nowMs);
       passHits.set(device, list);
       const body = await json(c);
@@ -1504,58 +1374,41 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       stillAuthorized();
       return reply(c, result);
     });
-    // O128 (threat model row O128): the phone's own errors, one journal line each. Before the operations ledger: a report
-    // is not an operation, so it takes no ledger row and spends none of the device's quota (it has its own, 10 a minute).
+    // The phone's own errors, one log line each. Before the operations ledger: a report takes no ledger row and spends none of
+    // the device's quota (it has its own).
     remoteApp.post('/phone-error', async (c) => {
       const result = phoneErrors(c.get('device'), await c.req.text());
       return result.status === 204 ? c.body(null, 204) : c.json(result.body, result.status);
     });
-    // Operation IDs bind to the device, so one device can never replay or read another device's stored reply.
+    // Bound to the device, so one can never replay or read another's stored reply.
     remoteApp.use('*', operations(ledger, (c) => 'device:' + c.get('device')));
-    // O262: what became of one of this device's own operations, as its replay would say, for a retry that cannot rebuild its body
-    // (the phone's Send again when a file it carried is gone from the phone). Bound to the device as the replay is.
+    // What became of one of this device's own operations, for a retry that cannot rebuild its body (a file it carried is gone
+    // from the phone).
     remoteApp.get('/operation/:id', (c) => {
       const row = ledger.operation(c.req.param('id'));
       if (!row || row.login !== 'device:' + c.get('device')) return c.json({ state: 'unknown' }, 404);
       return c.json(row.state === 'done' ? { state: 'done', status: row.status, body: row.body } : { state: row.state });
     });
-    remoteApp.get('/', (c) => c.redirect('/next/'));
-    // The old phone page's address, kept by home-screen apps and bookmarks, with any #chat= link (kept by the browser).
-    remoteApp.get('/phone', (c) => c.redirect('/next/'));
-    remoteApp.get('/phone/', (c) => c.redirect('/next/'));
-    // A phone's /next: the desktop's build, marked so its chats talk to this listener over HTTP (next/phone-chat.mjs). Behind
-    // the same session as every other page here.
-    // p9-host: this machine's hostname, the Workspace card's machine line.
-    remoteApp.get('/next', (c) => c.redirect('/next/'));
+    // /phone: the old page's address, kept by home-screen apps and bookmarks.
+    for (const route of ['/', '/phone', '/phone/', '/next']) remoteApp.get(route, (c) => c.redirect('/next/'));
+    // The desktop's build, marked so its chats talk to this listener over HTTP. p9-host: the Workspace card's machine line.
     remoteApp.get('/next/', async (c) => c.html((await readAsset(path.join(webRoot, 'next', 'index.html'), 'utf8'))
       .replace('<head>', () => '<head><meta name="p9-remote" content="1"><meta name="p9-host" content="' + os.hostname().replace(/[^\w.-]/g, '') + '">')));
-    remoteApp.get('/manifest.webmanifest', async (c) => c.body(await readAsset(path.join(webRoot, 'manifest.webmanifest')), 200,
-      { 'content-type': types['.webmanifest'] }));
-    remoteApp.get('/sw.js', async (c) => c.body(await readAsset(path.join(webRoot, 'sw.js')), 200,
-      { 'content-type': types['.js'], 'service-worker-allowed': '/' }));
-    remoteApp.get('/p9-mark.png', async (c) => c.body(await readAsset(path.join(webRoot, 'p9-mark.png')), 200,
-      { 'content-type': 'image/png' }));
-    remoteApp.get('/p9-icon.png', async (c) => c.body(await readAsset(path.join(webRoot, 'p9-icon.png')), 200,
-      { 'content-type': 'image/png' }));
-    // The home-screen icon: square, since iOS rounds it; p9-icon.png has its own round corners for desktop bars.
-    remoteApp.get('/p9-touch-icon.png', async (c) => c.body(await readAsset(path.join(webRoot, 'p9-touch-icon.png')), 200,
-      { 'content-type': 'image/png' }));
-    // Item 19 (row 65): the artifact frame's page, and the runtimes the phone page fetches and hands to it (Mermaid, React, TypeScript).
+    const asset = async (c, file, headers) => c.body(await readAsset(path.join(webRoot, file)), 200, { 'content-type': types[path.extname(file)] ?? 'application/octet-stream', ...headers });
+    for (const file of ['manifest.webmanifest', 'p9-mark.png', 'p9-icon.png', 'p9-touch-icon.png']) remoteApp.get('/' + file, (c) => asset(c, file));
+    remoteApp.get('/sw.js', (c) => asset(c, 'sw.js', { 'service-worker-allowed': '/' }));
+    // The artifact frame's page, and the runtimes the phone page fetches and hands to it (Mermaid, React, TypeScript).
     remoteApp.get('/frame/', async (c) => c.html(await readAsset(path.join(webRoot, 'frame', 'index.html'), 'utf8')));
     remoteApp.get('/frame/:file', async (c) => {
       const file = c.req.param('file');
-      if (!/^[a-z0-9-]+\.js$/.test(file)) return c.json({ error: 'request-refused' }, 400);
-      return c.body(await readAsset(path.join(webRoot, 'frame', file)), 200, { 'content-type': types['.js'] });
+      return /^[a-z0-9-]+\.js$/.test(file) ? asset(c, 'frame/' + file) : refused(c);
     });
     remoteApp.get('/_astro/:file', async (c) => {
       const file = c.req.param('file');
-      if (!/^[a-zA-Z0-9_.-]+$/.test(file)) return c.json({ error: 'request-refused' }, 400);
-      // P1: build files are named by their content, so the phone keeps them (every open read 1 MB again under no-store).
-      return c.body(await readAsset(path.join(webRoot, '_astro', file)), 200,
-        { 'content-type': types[path.extname(file)] ?? 'application/octet-stream', 'cache-control': 'private, max-age=31536000, immutable' });
+      // Build files are named by their content, so the phone keeps them.
+      return /^[a-zA-Z0-9_.-]+$/.test(file) ? asset(c, '_astro/' + file, { 'cache-control': 'private, max-age=31536000, immutable' }) : refused(c);
     });
-    // A phone that locks or removes itself, or resets every device, is answered on its own socket, so that one is spared;
-    // every other socket of the device closes.
+    // A phone that locks or removes itself is answered on its own socket, so that one is spared.
     const spare = (c) => {
       const socket = c.env.incoming.socket, device = c.get('device');
       if (busy.get(socket)?.get(device) === 1) open.get(device)?.delete(socket);  // not when another request of it runs there
@@ -1566,37 +1419,33 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       if (!device.startsWith('link:') && (id === 'reset' ? !action : id === device && ['lock', 'revoke'].includes(action))) spare(c);
       return next();
     });
-    // Rebuild + reload (c18, threat model row 64): the desktop's p9:rebuild for the phone. The UI build runs in the checkout
-    // this daemon serves the phone from; the phone page and its files are read from disk per request, so the next load
-    // gets the new build. Chats keep running and nothing restarts. The phone only, as the desktop has its own.
+    // The UI build runs in the checkout this daemon serves the phone from, and the page's files are read per request, so the
+    // next load gets the new build. Chats keep running and nothing restarts.
+    const noBody = async (c, next) => (['', '{}'].includes((await c.req.text()).trim()) ? next() : refused(c));
     remoteApp.get('/rebuild', (c) => c.json({ available: buildable(), running: !!building }));
-    remoteApp.post('/rebuild', async (c) => {
-      if (!['', '{}'].includes((await c.req.text()).trim())) return c.json({ error: 'request-refused' }, 400);
-      if (!buildable()) return c.json({ error: 'rebuild-unsupported' }, 403);
-      if (building || update.brief()) return c.json({ error: building ? 'rebuild-running' : 'update-running' }, 409);
+    remoteApp.post('/rebuild', noBody, async (c) => {
+      if (!buildable()) return refused(c, 'rebuild-unsupported', 403);
+      if (building || update.brief()) return refused(c, building ? 'rebuild-running' : 'update-running', 409);
       building = rebuild(c.get('device')).finally(() => { building = null; });
       return reply(c, await building);
     });
-    // Update P9 from the phone: the desktop's server update, started here with no laptop. The phone names no version: this
-    // daemon takes the newest release for its own kind, newer only, then waits for turns, swaps and rolls back as /update/fetch.
-    // The answer carries no build log or file paths (update.mjs check).
-    remoteApp.get('/update', async (c) => { c.header('cache-control', 'no-store'); return reply(c, await update.check()); });
-    remoteApp.post('/update', async (c) => {
-      if (!['', '{}'].includes((await c.req.text()).trim())) return c.json({ error: 'request-refused' }, 400);
-      if (building) return c.json({ error: 'rebuild-running' }, 409);
+    // The desktop's server update, started from the phone, which names no version: this daemon takes the newest release for
+    // its own kind, newer only. The answer carries no build log or file paths.
+    remoteApp.get('/update', call(update.check));
+    remoteApp.post('/update', noBody, async (c) => {
+      if (building) return refused(c, 'rebuild-running', 409);
       const answer = await update.latest();
       console.error(JSON.stringify({ event: 'P9_UPDATE_FROM_PHONE', device: c.get('device'), status: answer.status, ...(answer.error ? { error: answer.error } : {}) }));
       return reply(c, answer);
     });
-    // P9 (threat model row 31): the phone's sign-in, the wizard's own login. The phone has no main, so the daemon checks
-    // the URL and the code itself; POST answers carry neither, since the operations ledger keeps them.
+    // The wizard's own login. The phone has no main, so the daemon checks the URL and the code itself; POST answers carry
+    // neither, since the operations ledger keeps them.
     remoteApp.get('/phone/sign-in', async (c) => {
       const state = chat.login.state(), on = await signedIn();
-      c.header('cache-control', 'no-store');
       return c.json(Object.fromEntries(Object.keys(SIGN_IN_ORIGINS).map((agent) => { const l = state[agent]; return [agent, { signedIn: on[agent],
         running: l.running, url: typeof l.url === 'string' ? signInUrl(agent, l.url) : null, code: SIGN_IN_KIND[agent] === 'device-code' && DEVICE_CODE.test(l.code ?? '') ? l.code : null,
         unsupported: l.unsupported, exit: l.exit }]; }).concat(
-        // Review 670 #10: an agent that signs in only in its own program (AGY) is a line that says how, with no sign-in to start.
+        // An agent that signs in only in its own program is a line that says how, with no sign-in to start.
         CATALOG.filter((a) => SIGN_IN_KIND[a.id] === 'external').map((a) => [a.id, { signedIn: on[a.id] === true, external: true, name: a.short, how: a.account }]))));
     });
     remoteApp.post('/phone/sign-in', send(chat.login.start));
@@ -1610,17 +1459,16 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       const result = isPublic(route) ? { status: 404 } : authorizeRemote(request.headers, request.method, route, auth, remote);
       if (result.status) return refuse(socket, result.status);
       track(result.device, socket);
-      // An open terminal ends with its session, not only when the next HTTP request finds it expired.
+      // An open terminal ends with its session.
       const expiry = setTimeout(() => socket.destroy(), Math.max(0, result.expires - Date.now()));
       expiry.unref();
       socket.once('close', () => clearTimeout(expiry));
       attachTerminal(request, socket, head, route);
     });
-    remoteServer.maxConnections = 32;
+    capped(remoteServer, 'remote');
     const sockets = new Set();
     remoteServer.on('connection', (socket) => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); });
     remoteServer.cut = () => { remoteServer.close(); for (const socket of sockets) socket.destroy(); };
-    remoteServer.on('drop', () => console.error(JSON.stringify({ event: 'P9_CONNECTION_DROPPED', server: 'remote', max: remoteServer.maxConnections })));
     return remoteServer;
   }
 }

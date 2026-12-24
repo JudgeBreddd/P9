@@ -137,7 +137,7 @@ export function setupRoutes(outer) {
     if (!object(body) || !Object.keys(body).length || !Object.keys(body).every((key) => Object.hasOwn(SETTINGS, key))) return refused(c);
     if (!settingsFile) return c.json({ error: 'settings-file-unknown' }, 409);
     // One save at a time: each reads the file the one before it wrote, so quick saves of different keys all land.
-    const turn = outer.settingsSaves.then(async () => {
+    return outer.inTurn(async () => {
       await reloadSettings();
       const disk = await settingsOnDisk();
       if (disk.error) return c.json({ error: 'settings-invalid', detail: disk.error }, 409);
@@ -149,8 +149,6 @@ export function setupRoutes(outer) {
       await replaceSettings(disk.text, parsed);
       return c.json({ settings: parsed });
     });
-    outer.settingsSaves = turn.then(() => {}, () => {});
-    return turn;
   });
   // Wizard sign-in (threat model row 31), desktop only: main is the only caller, and opens the URL only after its origin check.
   app.get('/setup/login', (c) => reply(c, chat.login.state()));
