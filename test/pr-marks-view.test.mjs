@@ -52,7 +52,8 @@ async function openPull(t, { server, browser }, { phone = false, pull = {}, talk
   const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: '#13', exact: true }).first();
   await show();
   const strip = dialog.locator('[data-slot="pr-marks"]'), count = dialog.locator('[data-slot="pr-marks-count"]');
-  const marked = (name = 'p9-personal') => page.evaluate((name) => [...CSS.highlights.get(name) ?? []].map(String), name);
+  // Read once none is empty: the diff's colours arriving put new text in its place, and the marks are drawn on that a frame later.
+  const marked = async (name = 'p9-personal') => { await page.waitForFunction((name) => [...CSS.highlights.get(name) ?? []].every(String), name); return page.evaluate((name) => [...CSS.highlights.get(name) ?? []].map(String), name); };
   // The one the strip is at: marked, and inside the part of the tab that shows.
   const at = (text) => page.waitForFunction((text) => { const r = [...CSS.highlights.get('p9-personal-one') ?? []][0]; if (!r || String(r) !== text) return false;
     const a = r.getBoundingClientRect(), b = document.querySelector('[data-slot="github-reference"] [role="tabpanel"]').getBoundingClientRect(); return a.height > 0 && a.top >= b.top && a.bottom <= b.bottom && a.left < b.right; }, text);
@@ -98,7 +99,7 @@ test('nothing found never says clean, and what was not read is named', { timeout
 
 test('a step stays on what it named while the comments arrive, and comments that could not be read again are named', { timeout: 90000 }, async (t) => {
   const p = await openPull(t, await openDist(t), { hold: true, pull: { body: 'Cards.', comments: [], failed: 'gh-error' } });
-  await p.count.getByText('2 things to check so far', { exact: true }).waitFor(); await p.count.click(); await p.at(KEY); await p.strip.getByText('1 of 2. Key in cart.mjs:122').waitFor();
+  await p.count.getByText('2+ things to check', { exact: true }).waitFor(); await p.count.click(); await p.at(KEY); await p.strip.getByText('1 of 2. Key in cart.mjs:122').waitFor();
   await p.page.evaluate(() => window.release()); await p.strip.getByText('5 of 6. Key in cart.mjs:122').waitFor(); await p.at(KEY);
   // Another open view's marks are in the same list: this one leaves them there.
   await p.page.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.body.appendChild(Object.assign(document.createElement('p'), { textContent: 'another view' }))); CSS.highlights.get('p9-personal').add(r); });
@@ -157,7 +158,14 @@ test('a dismissed one stops counting, stays so after a reload, and comes back wi
   const again = async (diff) => { const kept = await p.get('gone'); await p.page.addInitScript(({ kept, diff }) => { window.gone = kept; window.diff = diff; }, { kept, diff }); await p.show(); };
   await again(given.diff); await counts(2); await p.strip.getByText('2 dismissed').waitFor(); assert.deepEqual(await p.marked(), [], 'the one in the description is not marked');
   await again(diffOf('+// one', '+// two', line(1), line(1), line(2))); await counts(2);
+  await again(diffOf(line(1, ' // changed'), line(1))); await counts(2); await p.strip.getByText('1 dismissed').waitFor(); // the line alike it, never dismissed, does not take its place
   await again(diffOf(line(1, ' // changed'), line(2))); await counts(2); await p.count.click(); await p.strip.getByText('1 of 2. Key in cart.mjs:1:').waitFor();
+
+  // A double click, or a key held down, takes one and not the next under the same button.
+  const press = p.strip.getByRole('button', { name: 'Dismiss', exact: true });
+  await press.dblclick(); await counts(1); await p.press('2 dismissed'); await p.strip.getByRole('button', { name: 'Undo', exact: true }).dblclick(); await counts(2);
+  await press.focus(); await p.page.keyboard.down('Enter'); await p.page.keyboard.down('Enter'); await p.page.keyboard.up('Enter'); await counts(1);
+  await p.press('2 dismissed'); await p.press('Undo'); await counts(2);
 
   // Not taken: it counts again, and that is said.
   await p.page.evaluate(() => { window.refuse = { status: 503, body: {} }; }); await p.press('Dismiss'); await p.strip.getByText(`Not dismissed: ${KEY}. P9 did not take it.`).waitFor(); await counts(2);
@@ -165,6 +173,15 @@ test('a dismissed one stops counting, stays so after a reload, and comes back wi
   await p.press('Dismiss'); await counts(1); await p.press('Dismiss'); await p.strip.getByText('Nothing left to check. It can miss things.').waitFor(); assert.equal(await p.count.count(), 0);
   assert.doesNotMatch(await p.strip.innerText(), /clean|safe/i); await p.shot('marks-all-dismissed-desktop');
   assert.deepEqual([await p.get('others'), p.errors], [[], []]);
+});
+
+test('thousands on one long line are counted soon, each line hashed once', { timeout: 90000 }, async (t) => {
+  const dist = await openDist(t), row = '+' + JSON.stringify(Array.from({ length: 5000 }, (_, i) => `u${i}@${'shop' + '.dev'}`)), diff = { status: 200, body: { truncated: false, diff: `diff --git a/a.json b/a.json\n--- a/a.json\n+++ b/a.json\n@@ -0,0 +1 @@\n${row}\n` } };
+  const p = await openPull(t, dist, { pull: { body: 'Cards.', comments: [] }, talk: { status: 200, body: { ...TALK, comments: [], reviews: [], threads: [] } } });
+  await p.page.addInitScript((diff) => { window.diff = diff; window.hashed = 0; const own = crypto.subtle.digest.bind(crypto.subtle); crypto.subtle.digest = (a, b) => { window.hashed += b.byteLength; return own(a, b); }; }, diff);
+  await p.show(); await p.count.getByText('5000 things to check', { exact: true }).waitFor({ timeout: 15000 });
+  const hashed = await p.get('hashed'); assert.ok(hashed > row.length && hashed < 5e6, `${hashed} bytes hashed for a line of ${row.length}`);
+  assert.deepEqual(p.errors, []);
 });
 
 test('what was dismissed and cannot be read hides nothing, and a P9 that keeps none offers no Dismiss', { timeout: 90000 }, async (t) => {
@@ -175,10 +192,12 @@ test('what was dismissed and cannot be read hides nothing, and a P9 that keeps n
 });
 
 test('on a phone the count and the steps fit and are big enough to press', { timeout: 90000 }, async (t) => {
-  const p = await openPull(t, await openDist(t), { phone: true });
+  const dist = await openDist(t), p = await openPull(t, dist, { phone: true });
   await p.count.waitFor(); await still(p.page); assert.equal(await p.count.innerText(), '8 to check'); await p.shot('marks-count-phone'); await p.count.click(); await p.at(`${HOME}/shop`); await p.shot('marks-phone');
   for (const b of [p.next, p.back, p.count, p.strip.getByRole('button', { name: 'Dismiss' })]) { const x = await b.boundingBox(); assert.ok(x.width >= 43 && x.height >= 43); }
   assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
+  const held = await openPull(t, dist, { phone: true, hold: true }); await held.page.waitForFunction(() => /^\d\+ to check$/.test(document.querySelector('[data-slot="pr-marks-count"]').innerText)); // more may come
+  await held.page.evaluate(() => window.release()); await held.page.waitForFunction(() => document.querySelector('[data-slot="pr-marks-count"]').innerText === '8 to check');
   for (let i = 0; i < 6; i++) await p.next.click();
   await p.at(KEY); await p.shot('marks-diff-phone');
   const [widths, wide] = await p.dialog.locator('[data-file="cart.mjs"] [data-kind="add"]').evaluateAll((es) => [[...new Set(es.map((e) => Math.round(e.getBoundingClientRect().width)))], es[0].closest('.overflow-x-auto').scrollWidth]);

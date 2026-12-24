@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { finder, wordList } from '../apps/web/src/next/personal-info.mjs';
+import { finder, linesOf, wordList } from '../apps/web/src/next/personal-info.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { agent, call, fake } from './delegate-helpers.mjs';
 import { daemon } from './helpers.mjs';
@@ -24,6 +24,12 @@ test('each shape is found, whole and at its place', () => {
     ...['+44 7700 900' + '123', '+447700900' + '123', '+1312867' + '5309', '+1 (312) 867-' + '5309', '+33 6 12 34 ' + '56 78', '+49 30 1234' + '5678', '+44 (0)20 7946 ' + '0958'].map((x) => ['Phone number', `or ${x}.`, x]),
     ['Key', `x ${KEY}`, KEY], ['Key', `api_key = "${VALUE}"`, VALUE], ['Key', '-----BEGIN OPENSSH ' + 'PRIVATE KEY-----', '-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'],
   ]) assert.deepEqual(found(text), [[kind, want]], text);
+});
+
+test('each find has its whole line, and one over several lines has them all', () => {
+  const text = 'ab cd\nef\n\ngh ij kl', at = (...finds) => linesOf(text, finds.map((x) => ({ at: text.indexOf(x), text: x })));
+  assert.deepEqual(at('ab', 'cd', 'ef', 'gh', 'kl'), ['ab cd', 'ab cd', 'ef', 'gh ij kl', 'gh ij kl']);
+  assert.deepEqual(at('ab', 'cd\nef', 'gh'), ['ab cd', 'ab cd\nef', 'gh ij kl']); assert.deepEqual(at(), []);
 });
 
 test('placeholders and look-alikes are not marked', () => {

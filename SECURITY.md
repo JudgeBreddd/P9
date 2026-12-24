@@ -2495,7 +2495,7 @@ answers whichever screen the window loaded (https or http only).
   hint, never a promise: it blocks nothing and says "It can miss things", and what was cut or not read is named as not
   checked. The check runs in the page. Your words are kept on this machine (prefs `pr-words`, `GET`/`POST /pr-words`,
   desktop and phone, at most 5,000 characters): no agent tool reads them, no log has them and GitHub is never sent them.
-  Dismiss stops one mark counting in that pull request, on every device of yours. P9 keeps only a SHA-256 of the mark and
+  Dismiss stops one mark counting in that pull request, on every device that opens this P9. P9 keeps only a SHA-256 of the mark and
   its whole line (prefs `pr-dismissed:<repo>#<number>`, `GET`/`POST /pr-dismissed`, the newest 2,000), so a changed line
   is flagged again. No agent tool reads or sets it, and a list that cannot be read hides nothing.
 - **Reads run no repository code.** Every read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,

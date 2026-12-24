@@ -33,10 +33,21 @@ const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script
 /** @param {string} c */
 const beside = (c) => UNSPACED.test(c) ? '' : /\p{L}/u.test(c) ? '\\p{L}' : /\p{N}/u.test(c) ? '\\p{N}' : '';
 
-/** The whole line, or lines, a find stands on: what says whether it is still the same one after a push.
+/** The whole line each find stands on: what says whether it is still the same one after a push. Finds on one line get the
+ * same string, looked up once, so a long line full of them costs one line. One over several lines takes them all.
  * @param {string} text
- * @param {{ at: number; text: string }} x */
-export const lineAt = (text, x) => { const end = text.indexOf('\n', x.at + x.text.length); return text.slice(text.lastIndexOf('\n', x.at - 1) + 1, end < 0 ? undefined : end); };
+ * @param {{ at: number; text: string }[]} finds in order, none over another
+ * @returns {string[]} */
+export function linesOf(text, finds) {
+  let from = 0, to = -1, line = '';
+  return finds.map((x) => {
+    const end = x.at + x.text.length;
+    if (end <= to) return line;
+    if (x.at >= to) from = text.lastIndexOf('\n', x.at - 1) + 1;
+    to = text.indexOf('\n', end); if (to < 0) to = text.length;
+    return line = text.slice(from, to);
+  });
+}
 
 /** The check, with his words in it: text to what it found, in order, none over another.
  * @param {string} words

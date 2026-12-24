@@ -6,17 +6,20 @@
 import * as React from "react"
 import { ChevronLeft, ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { finder, lineAt } from "./personal-info.mjs"
+import { finder, linesOf } from "./personal-info.mjs"
 import { ownCall } from "./phone-chat.mjs"
 
 type Place = { tab: "overview" | "comments" | "diff"; id?: string; file?: string; line?: number }
 /** nth: which one it is of the same text in the same place. key: the same for the same one in a list read again.
- * is: what it is without its line's number, which a push above it moves. mark: the hash of that, "" where none can be made. */
-type Hit = Place & { text: string; kind: string; where: string; nth: number; key: string; is: string; mark: string }
+ * on: which of the lines read it stands on. n, alike: which it is of the same text on lines alike in its place, and how many.
+ * mark: the hash of what it is, "" where none can be made. Its line's number is not in it, as a push above moves that. */
+type Hit = Place & { text: string; kind: string; where: string; nth: number; key: string; on: number; n: number; alike: { count: number }; mark: string }
 const spot = (a: Place & { text: string }) => JSON.stringify([a.tab, a.id, a.file, a.line, a.text])
 // Only a page on https or on this machine can hash; elsewhere nothing can be dismissed and everything stays flagged.
 const markOf = async (is: string) => crypto.subtle ? [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(is)))].map((b) => b.toString(16).padStart(2, "0")).join("") : ""
 const short = (text: string) => text.length > 80 ? text.slice(0, 80) + "…" : text
+// Dismiss and Undo leave the next one under the same button: a double click or a held key must not take that one too.
+const once = (act: () => void) => ({ onClick: (e: React.MouseEvent) => { if (e.detail < 2) act() }, onKeyDown: (e: React.KeyboardEvent) => { if (e.repeat) e.preventDefault() } })
 const ALL = "p9-personal", ONE = "p9-personal-one"
 // One list of marks for the page, which every open view adds its own to and takes only its own from.
 function marksOf(name: string) {
@@ -84,23 +87,28 @@ export function PersonalMarks({ repo, number, children, body, comments, waiting,
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const find = React.useMemo(() => words === null ? null : finder(words), [words])
   const found = React.useMemo(() => {
-    if (!find) return []
-    const out: Hit[] = [], alike = new Map<string, number>(), add = (text: string, where: string, at: Place) => {
-      const seen = new Map<string, number>()
-      for (const x of find(text)) { const nth = seen.get(x.text) ?? 0; seen.set(x.text, nth + 1)
+    const out: Hit[] = [], lines = new Map<string, number>(), alike = new Map<string, { count: number }>()
+    if (!find) return { out, lines }
+    const add = (text: string, where: string, at: Place) => {
+      const seen = new Map<string, number>(), its = find(text), rows = linesOf(text, its)
+      for (const [i, x] of its.entries()) { const nth = seen.get(x.text) ?? 0; seen.set(x.text, nth + 1)
         // The same text twice on one line, or on two lines alike, is told apart by its order: each is dismissed alone.
-        const is = JSON.stringify([at.tab, at.id ?? at.file, lineAt(text, x), x.text]), n = alike.get(is) ?? 0; alike.set(is, n + 1)
-        out.push({ ...at, text: x.text, kind: x.kind, where, nth, key: spot({ ...at, text: x.text }) + nth, is: is + n, mark: "" }) }
+        const on = lines.get(rows[i]) ?? lines.size; lines.set(rows[i], on)
+        const is = JSON.stringify([at.tab, at.id ?? at.file, on, x.text]), same = alike.get(is) ?? { count: 0 }; alike.set(is, same)
+        out.push({ ...at, text: x.text, kind: x.kind, where, nth, key: spot({ ...at, text: x.text }) + nth, on, n: same.count++, alike: same, mark: "" }) }
     }
     add(body, "the description", { tab: "overview" })
     for (const c of comments) add(c.body, `a comment by ${c.author || "a GitHub user"}`, { tab: "comments", id: String(c.id) })
     for (const f of files ?? []) for (const r of f.rows) if (r.kind === "add") add(r.text, `${f.path}:${r.line}`, { tab: "diff", file: f.path, line: r.line })
-    return out
+    return { out, lines }
   }, [find, body, comments, files])
-  const [marked, setMarked] = React.useState<{ of: Hit[] | null; hits: Hit[] }>({ of: null, hits: [] })
+  const [marked, setMarked] = React.useState<{ of: typeof found | null; hits: Hit[] }>({ of: null, hits: [] })
   React.useEffect(() => {
     let on = true
-    void Promise.all(found.map(async (h) => ({ ...h, mark: await markOf(h.is) }))).then((hits) => { if (on) setMarked({ of: found, hits }) })
+    // A line is hashed once, however many stand on it. How many are alike is in the hash too: when one of them goes, which
+    // one it was cannot be told, so all of them are flagged again.
+    void Promise.all([...found.lines.keys()].map(markOf)).then((line) => Promise.all(found.out.map(async (h) =>
+      ({ ...h, mark: await markOf(JSON.stringify([h.tab, h.id ?? h.file, line[h.on], h.text, h.n, h.alike.count])) })))).then((hits) => { if (on) setMarked({ of: found, hits }) })
     return () => { on = false }
   }, [found])
   const { hits } = marked
@@ -176,15 +184,15 @@ export function PersonalMarks({ repo, number, children, body, comments, waiting,
       {children}
       {open.length > 0 && <Button type="button" variant="ghost" size="xs" data-slot="pr-marks-count" title="Likely personal info: show it" onClick={() => { setBack(false); go((!over && hit) || open[0]) }}
         className="shrink-0 px-0 hover:bg-transparent pointer-coarse:-my-1.5 pointer-coarse:h-11">
-        <b className="rounded-full border border-(--status-amber-line) bg-(--status-amber-bg) px-2 py-0.5 font-medium text-(--status-amber)">{open.length} <span className="max-sm:hidden">{open.length === 1 ? "thing " : "things "}</span>to check{reading && <span className="max-sm:hidden"> so far</span>}</b>
+        <b className="rounded-full border border-(--status-amber-line) bg-(--status-amber-bg) px-2 py-0.5 font-medium text-(--status-amber)">{open.length}{reading && "+"} <span className="max-sm:hidden">{open.length === 1 ? "thing " : "things "}</span>to check</b>
       </Button>}
     </div>
     {(!open.length || hit || away.length > 0 || not || note) && <section aria-label="Personal info check" data-slot="pr-marks" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
       {hit ? <>
         {list.length > 1 && <Button type="button" variant="outline" size="icon-xs" className="pointer-coarse:size-11" aria-label="Previous thing to check" onClick={() => by(-1)}><ChevronLeft /></Button>}
         {list.length > 1 && <Button type="button" variant="outline" size="icon-xs" className="pointer-coarse:size-11" aria-label="Next thing to check" onClick={() => by(1)}><ChevronRight /></Button>}
-        {over ? <Button type="button" variant="outline" size="xs" className="pointer-coarse:h-11" onClick={() => { setBack(false); void keep(hit, false) }}>Undo</Button>
-          : keeps && hit.mark && <Button type="button" variant="outline" size="xs" className="pointer-coarse:h-11" onClick={() => dismiss(hit)}>Dismiss</Button>}
+        {over ? <Button type="button" variant="outline" size="xs" className="pointer-coarse:h-11" {...once(() => { setBack(false); void keep(hit, false) })}>Undo</Button>
+          : keeps && hit.mark && <Button type="button" variant="outline" size="xs" className="pointer-coarse:h-11" {...once(() => dismiss(hit))}>Dismiss</Button>}
         <span role="status" className="min-w-0 wrap-anywhere">{over && "Dismissed, "}{at + 1} of {list.length}. {hit.kind} in {hit.where}: <code className="font-mono text-foreground">{short(hit.text)}</code>
           {shown === "not" && " It is not on the page as shown: it may be in a link, a hidden note or a folded thread. Open on GitHub shows the source."}
           {shown === "maybe" && " The page does not show every copy of it, so the one marked may be another. Open on GitHub shows the source."}</span>
