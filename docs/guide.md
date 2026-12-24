@@ -363,7 +363,19 @@ An optional phone view on your Tailscale network, signed in with a passkey after
 - **Sign-in.** If the phone has to sign in again, the text in your message box comes back after it. It is never sent for you.
 - **Settings** (at the foot of the chat list's drawer) has the same pages as the desktop's, except Dev Focus, which holds only that computer's own switches. Turning the **Private https address** on or off and picking folders with the computer's own file window stay on the desktop.
 
+- **Alerts** (Settings → Alerts, on the phone) tell you when a chat needs you, even with P9 closed. See [Get alerts](#get-alerts).
+
 A chat's **Phone** button shows a QR code and a link that open that chat on the phone, at this computer's remote login address. If sign-in comes first, the phone still opens that chat after it. With remote logins off, the button says where to turn them on.
+
+### Get alerts
+
+An alert says which chat needs you, or has a new Ask. A tap opens that chat, and the app icon's number is how many things wait on you.
+
+1. **iPhone or iPad:** open P9 in Safari, tap Share, then **Add to Home Screen**, and open P9 from its new icon. Alerts work only there (iOS 16.4 or newer). On other phones and computers, the browser page is enough.
+2. Open Settings → **Alerts**, choose **Turn on alerts**, and allow notifications when asked.
+3. **Send a test alert** shows one in a few seconds.
+
+Three switches there pick what this device gets: a chat that needs you, a new Ask, and a chat that finished or failed (off until you tick it; never for a worker chat). P9 waits 10 seconds first and sends nothing if you answered or opened the chat by then. Alerts come from the P9 whose address you opened, not from its linked machines, and they need that computer on and online. The text is encrypted; [SECURITY.md](../SECURITY.md) says what the push company can see.
 
 ### Turn on phone access
 
@@ -422,7 +434,7 @@ A turn cut off keeps the reply so far in the history. Stop All doesn't stop apps
 
 ## Settings
 
-The gear opens Settings. It has six pages, picked on the left: **General**, **Chat Focus**, **Dev Focus**, **Git**, **Bento** and **Remote Connect**. A phone has the same pages without Dev Focus, picked across the top. Each focus mode's page holds its on/off switch. Each row says under its name what it does.
+The gear opens Settings. It has six pages, picked on the left: **General**, **Chat Focus**, **Dev Focus**, **Git**, **Bento** and **Remote Connect**. A phone has the same pages without Dev Focus and with **Alerts**, picked across the top. Each focus mode's page holds its on/off switch. Each row says under its name what it does.
 
 - **P9 docs on GitHub**, **Anymouse** and **Setup**, at the top: this guide, [Anymouse](#anymouse) and the [first-start](#first-start) window again.
 - **Zoom** makes everything in the window bigger or smaller, in every focus mode. Ctrl = and Ctrl - do the same; Ctrl 0 resets.

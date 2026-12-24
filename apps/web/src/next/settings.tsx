@@ -18,12 +18,13 @@ import { FILE_PROTECTION_RISK, serverUpdateNotice } from "../../../../packages/p
 import { phoneRequest } from "./phone-chat.mjs"
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
 import { applyTheme } from "./look"
-import { Box, PAGES, cleanName, focusOn, onPhone, save, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
-export { Box, PAGES, cleanName, focusOn, onPhone, save, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt }
+import { Box, PAGES, cleanName, focusOn, onIOS, onPhone, save, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
+export { Box, PAGES, cleanName, focusOn, onIOS, onPhone, save, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt }
 
 const ChatFocusPage = lazy(() => import("./settings-chat"))
 const GitPage = lazy(() => import("./settings-git"))
 const RemotePage = lazy(() => import("./settings-remote"))
+const AlertsPage = lazy(() => import("./settings-alerts"))
 const Skills = lazy(() => import("./project-skills"))
 const Profiles = lazy(() => import("./settings-profiles"))
 const Pets = lazy(() => import("./pets").then((m) => ({ default: m.PetsGroup })))
@@ -384,8 +385,9 @@ function Maintenance() {
 export function SettingsWindow({ open, close, follow, runners, at, reloadProfiles, stop, skills }: { open: boolean; close: () => void; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi }) {
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
   React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
-  // A phone has every page but Dev Focus, which holds only this computer's own switches; a page with no daemon has General alone.
-  const pages = p9()?.chat ? PAGES : onPhone() ? PAGES.filter((n) => n !== "Dev Focus") : []
+  // A phone has every page but Dev Focus, which holds only this computer's own switches; the window has its own notices, so
+  // no Alerts; a page with no daemon has General alone.
+  const pages = p9()?.chat ? PAGES.filter((n) => n !== "Alerts") : onPhone() ? PAGES.filter((n) => n !== "Dev Focus") : []
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) close() }}>
       {open && (
@@ -404,6 +406,7 @@ export function SettingsWindow({ open, close, follow, runners, at, reloadProfile
                 : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles reload={reloadProfiles} />{skills && <div className="mt-6"><Skills id={null} api={skills} scope="every chat" /></div>}</React.Suspense>
                 : page === "Dev Focus" ? <FocusBox f="dev" />
                 : page === "Git" ? <React.Suspense fallback={null}><GitPage /></React.Suspense>
+                : page === "Alerts" ? <React.Suspense fallback={null}><AlertsPage /></React.Suspense>
                 : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>
                 : <React.Suspense fallback={null}><FocusBox f="bento" /><BentoPage /></React.Suspense>}
             </section>

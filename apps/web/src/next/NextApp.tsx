@@ -189,6 +189,8 @@ const loadFiles = () => import("./files")
 const LiveFiles = lazy(() => loadFiles().then((m) => ({ default: m.LiveFiles })))
 const PhoneFiles = lazy(() => loadFiles().then((m) => ({ default: m.PhoneFiles })))
 const Terminal = lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
+// Draws nothing, so a load that failed shows nothing either: the next opening tries again.
+const Alerts = React.lazy(() => import("./alerts").then((m) => ({ default: m.Alerts }), () => ({ default: () => null })))
 const PhoneBento = lazy(() => import("./phone-board").then((m) => ({ default: m.PhoneBento })))
 const DeskBento = lazy(() => import("./phone-board").then((m) => ({ default: m.DeskBento })))
 const ReplyFile = lazy(() => loadFiles().then((m) => ({ default: m.ReplyFile })))
@@ -1379,6 +1381,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // not jump. A front chat's open Asks list its workers' first: the target is one of its own.
   const [rowGo, setRowGo] = React.useState<{ id: string; pr?: number; at: number } | null>(null)
   const githubOf = (t: ChatThread) => (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === t.projectId)?.github
+  // A chat opened from a notice (the bell, an alert), whatever page is shown. Answers false for one the list does not have yet.
+  const openNoticed = (id: string) => { store.setFocus("chat"); setPage(null); setProjectPage(null); return store.selectChat(id) as unknown as boolean }
   const goRow = (t: ChatThread, pr?: number) => {
     if (pr && t.id === activeId) return void window.dispatchEvent(new CustomEvent("p9-github", { detail: pr }))
     handleSelectThread(t.id); setRowGo({ id: t.id, pr, at: Date.now() })
@@ -4180,7 +4184,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </span>
           )
         })()}
-        <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setPage(null); setProjectPage(null) }} />
+        <Bell chats={snap.chats} cmds={cmds} open={openNoticed} />
+        {isPhone && <React.Suspense fallback={null}><Alerts chats={snap.chats}
+          open={(id) => { setSettingsOpen(false); setSettingsAt(null); setMobileDrawer(null); setRowGo({ id, at: Date.now() }); return openNoticed(id) }} /></React.Suspense>}
         {githubView}
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} ask={askFromReply} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}

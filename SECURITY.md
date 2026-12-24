@@ -496,6 +496,24 @@ enrollment mutation; a missing or different Origin is 403.
   and writes each report as one JSON line. A send that gets no answer is tried again by the phone with the same stored
   report: after 2 s, doubling to once a minute, one at a time, while the phone is online. No answer leaves delivery
   unknown, so when only the answer was lost the same line can appear twice in the journal.
+- **Alerts (threat model row O593).** A paired device can ask for alerts (Web Push) while P9 is closed there: it hands
+  P9 the address its browser's push company gave it, and P9 sends each alert to that address.
+  - **Off until you turn them on**, on each device, in its own Settings > Alerts. `GET /push`, `POST /push/save`,
+    `/push/off` and `/push/test` are on the remote listener only, behind the same sign-in, Origin and CSRF checks as the
+    rest of the phone, and act only on the signed-in device's own alerts. A linked machine's window gets 403.
+  - **Where P9 sends.** Only https, on the usual port, to `push.apple.com` and its subdomains, `fcm.googleapis.com` and
+    `push.services.mozilla.com` and its subdomains. Any other address is refused when it is saved and checked again before
+    each send, and a redirect is not followed, so a device cannot aim P9 at another server.
+  - **What an alert holds:** the chat's title, one of five fixed lines ("Needs your approval"), the chat's id and how many
+    things wait on you. Never replies, commands, questions or file names. It is encrypted for that one browser; the push
+    company sees the device's address there, this computer's internet address, P9's public key and project page, the size,
+    the time, and a per-chat code (the chat's id) that lets a newer alert replace an older one. The title shows on a
+    locked screen if the device shows notifications there.
+  - **What is kept.** `p9.db`, readable only by you, holds this P9's own push key pair (made on first use) and one
+    address, its keys and three switches for each device. Removing the device deletes its row, and so does the push company
+    saying the address is gone. A locked device gets no alerts until it signs in again.
+  - **Limits.** At most three tries an alert, six test alerts a minute for each device, and nothing at all while the
+    phone address is off. The log gets the push company's host and status when an alert fails, never the address or text.
 
 What an agent or a terminal can do with what it can see: P9 gives children no session
 cookie, CSRF token or desktop cookie (the allowlisted environment), and the remote port
@@ -2624,7 +2642,7 @@ workflow has `contents: read` and writes nothing back but its own run summary.
 ## Outbound requests a reader of this file should know about
 
 Things P9 does that reach the network or a host outside your machine, each covered
-in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28, 39, 40, 44):
+in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28, 39, 40, 44, O593):
 
 - **Chat link previews.** Resting the mouse on a link in a chat message requests the
   preview before opening the link. The authenticated daemon sends a plain HTTP(S) GET
@@ -2634,6 +2652,8 @@ in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28,
   preview can use a one-time link. The daemon follows up to three redirects, reads
   up to 64 KiB of HTML, and uses a three-second total deadline. It caches the page
   title and site in memory. Rendering the message by itself sends no request.
+- **Alerts.** Only after a paired device turns them on: P9 posts each encrypted alert to that browser's push company
+  (Apple, Google or Mozilla), and nowhere else. See Alerts, under "Phase 10 remote access".
 - **Pets (petdex).** Settings > Pets fetches petdex.dev's manifest (https only, capped) and,
   for a pet found there, its `pet.json` and spritesheet from `https://assets.petdex.dev` only;
   nothing downloaded is ever run.
