@@ -320,6 +320,23 @@ const connection = acp.connectAgent(stream, {
         style: /^The person's own instructions for how to write it: (.*)$/m.exec(text)?.[1] ?? null, log: text.includes('LOG-MARK') }) + '\n\nwritten body');
       return { stopReason: 'end_turn' };
     }
+    // Keep-warm: a chat with a long context ('over': on extra usage), and its reply to P9's keep-warm message.
+    // A file in the chat's folder picks what that reply does: warm-tool, warm-cold, or warm-slow (held until 'go').
+    if (text === 'long context' || text === 'long context over') {
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 150000, size: 200000, ...(text.endsWith('over') && { _meta: { '_claude/rateLimit': { status: 'allowed', isUsingOverage: true } } }) } });
+      await say('long');
+      return { stopReason: 'end_turn' };
+    }
+    if (text.startsWith("[p9] Keeping this chat's cache warm")) {
+      const has = (name) => existsSync(path.join(folder, name));
+      appendFileSync(path.join(folder, 'warm.log'), sessionId + '\n');
+      if (has('warm-tool')) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'warm-1', title: 'Terminal', kind: 'execute', status: 'pending' } });
+      while (has('warm-slow') && !has('go')) await new Promise((resolve) => setTimeout(resolve, 20));
+      await say('ok');
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 150010, size: 200000, ...(!has('warm-slow') && { _meta: { '_claude/rateLimit': { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.1 } } } } }) } });
+      const cold = has('warm-cold');
+      return { stopReason: 'end_turn', usage: { inputTokens: 200, outputTokens: 2, cachedReadTokens: cold ? 0 : 149000, cachedWriteTokens: cold ? 149000 : 0, totalTokens: 149202 } };
+    }
     if (text === 'auth-required') throw acp.RequestError.authRequired();
     // A2 step 1: the agent edits a file sent with the message, in place, as its own Edit tool would (the file's link is its real path).
     if (params.prompt.some((block) => block.type === 'text' && block.text === 'edit attached')) {

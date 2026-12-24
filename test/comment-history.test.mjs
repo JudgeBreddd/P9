@@ -47,7 +47,7 @@ const ALLOW = {
   'apps/server/phone-errors.mjs': 1,
   'apps/server/projects.mjs': 17,
   'apps/server/schedules.mjs': 3,
-  'apps/server/server.mjs': 22,
+  'apps/server/server.mjs': 21,
   'apps/server/setup-routes.mjs': 18,
   'apps/server/shell-edits.mjs': 7,
   'apps/server/sprint-files.mjs': 12,

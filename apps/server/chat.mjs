@@ -124,6 +124,9 @@ export async function keepOldPhotos(state, ownership) {
 }
 // A start holds the Stop All barrier, so an adapter that never answers the handshake must not hold it forever.
 const START_MS = 45_000;
+const PING_MS = 60_000; // how long a keep-warm message may take before it is cancelled
+// What the agent says back to it: not kept in the chat. Its settings, mode, commands and a compaction still arrive.
+const WARM_SAID = new Set(['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan', 'usage_update', 'session_info_update']);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // contracts.md rule 1: without elicitation.form both adapters silently skip questions. fs and terminal stay off:
 // agents read, write and run under their own permission checks.
@@ -477,7 +480,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const listBaseOnly = db.prepare(`SELECT ${listBaseCols} FROM conversations c WHERE c.id IN (SELECT value FROM json_each(?))`);
   const allPrefsStmt = db.prepare("SELECT key, value FROM prefs WHERE key NOT LIKE 'quick-note:%'"); // a note is long and the list never reads it
   const listMetaStmt = db.prepare(`SELECT
-    COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) AND NOT (type = 'update' AND data LIKE '%"p9/ledger"%') ORDER BY cursor DESC LIMIT 1), ?2) AS used,
+    COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) AND NOT (type IN ('update', 'usage') AND data LIKE '%"p9/ledger"%') ORDER BY cursor DESC LIMIT 1), ?2) AS used,
     EXISTS (SELECT 1 FROM events WHERE conversation = ?1 AND type = 'user') AS sent,
     NULLIF(MAX(COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND COALESCE(json_array_length(data, '$.held'), 0) = 0 ORDER BY cursor DESC LIMIT 1), 0),
       COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type = 'held' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND data ->> '$.again' IS NULL ORDER BY cursor DESC LIMIT 1), 0)), 0) AS said,
@@ -487,7 +490,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const turnAtStmt = db.prepare(`SELECT COALESCE(
       (SELECT at FROM events WHERE conversation = ?1 AND type = 'user' AND cursor > e.n ORDER BY cursor LIMIT 1),
       (SELECT at FROM events WHERE conversation = ?1 AND type = 'update' AND json_valid(data)
-          AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'agent_thought_chunk', 'tool_call')
+          AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'agent_thought_chunk', 'tool_call') AND data NOT LIKE '%"p9/ledger"%'
           AND cursor > COALESCE((SELECT cursor FROM events WHERE conversation = ?1 AND type = 'update' AND cursor > e.n AND json_valid(data)
             AND data ->> '$.sessionUpdate' = 'usage_update' AND data ->> '$.cost' IS NOT NULL ORDER BY cursor DESC LIMIT 1), e.n)
         ORDER BY cursor LIMIT 1)) AS turnAt
@@ -1078,6 +1081,19 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // once per chat (gauge, below), then kept current here.
   const gauges = new Map();
   const contextOf = (usage) => (Number.isFinite(usage?.used) && Number.isFinite(usage?.size) ? { used: usage.used, size: usage.size } : null);
+  // the accounts at a plan limit or on extra usage, each until its window resets, as Claude Code last said it
+  // (rate_limit_info). Its cache is then said to last 5 minutes, so nothing is kept warm.
+  // Kept in prefs: a chat an update keeps running is at its limit for the next daemon too.
+  let limitedMap;
+  const limited = () => limitedMap ??= new Map(Object.entries(pref('plan-limit')));
+  const noteLimit = (session, info) => {
+    if (!info || session.profile) return;
+    const account = session.account ?? '', map = limited();
+    const until = info.status === 'rejected' || info.isUsingOverage || info.overageInUse ? (Number.isFinite(info.resetsAt) ? info.resetsAt * 1000 : Number.MAX_SAFE_INTEGER) : undefined;
+    if (map.get(account) === until) return;
+    if (until === undefined) map.delete(account); else map.set(account, until);
+    setPref('plan-limit', Object.fromEntries(map));
+  };
   // also (#645 R2-7): a write that lands with this event, in the same transaction. If that joint write fails, the event is
   // still written alone (#645 N7): the message is what matters, also's write (a macro's Last run) is only a label.
   const uncapped = new Set(); // #653: chats already told they run without a memory cap
@@ -2399,6 +2415,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const sizing = conversation.provider === 'claude' ? claudeWindow(agentDirs(os.homedir(), childEnv()).claudeDir, childEnv()).catch(() => null) : null;
     session.handlers = {
       sessionUpdate: async ({ update: raw }) => {
+        noteLimit(session, raw?._meta?.['_claude/rateLimit']);
+        // the reply to P9's keep-warm message (ping) is not part of the chat, and it may use no tool.
+        if (session.warm && WARM_SAID.has(raw?.sessionUpdate)) {
+          if (raw.sessionUpdate === 'tool_call') { session.warm.tool = true; session.agent.cancel({ sessionId: session.sessionId }).catch(() => {}); }
+          // A call it made anyway stays on record, and a usage reading's plan windows still reach the plan bars. Both as
+          // P9's own (p9/ledger): neither counts as use, and no turn-end follows, so neither shows the chat running.
+          const ours = { ...raw, _meta: { ...raw._meta, 'p9/ledger': true } };
+          if (raw.sessionUpdate === 'tool_call' || raw.sessionUpdate === 'tool_call_update') emit(conversation.id, 'update', trim(agentImages(ours)));
+          else if (!session.profile && raw._meta?.['_claude/rateLimit']) emit(conversation.id, 'update', trim(ours));
+          return;
+        }
         // max(): a reading past the window still shows full, and stays a valid context for the ledger (used <= size).
         let update = session.window && raw?.sessionUpdate === 'usage_update' && raw.size > session.window ? { ...raw, size: Math.max(session.window, Number(raw.used) || 0) } : raw;
         // O48: a profile chat does not spend the Claude plan, so nothing it reports may reach the plan's usage rows.
@@ -2457,8 +2484,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (message?.type !== 'result' || !OWN_RUNS.includes(message.origin?.kind) || !u || typeof u !== 'object' || session.turn || session.solo || live.get(conversation.id) !== session) return;
         emit(conversation.id, 'usage', { usage: { inputTokens: n(u.input_tokens), outputTokens: n(u.output_tokens), cachedReadTokens: n(u.cache_read_input_tokens), cachedWriteTokens: n(u.cache_creation_input_tokens) }, origin: message.origin.kind });
       },
-      requestPermission: async (request) => (await ownRead(conversation.id, request).catch(() => null)) ?? bypassed(conversation.id, session, request) ?? session.approve(request),
-      createElicitation: ask('question'),
+      requestPermission: async (request) => {
+        if (session.warm) { session.warm.tool = true; return { outcome: { outcome: 'cancelled' } }; }
+        return (await ownRead(conversation.id, request).catch(() => null)) ?? bypassed(conversation.id, session, request) ?? session.approve(request);
+      },
+      createElicitation: async (request) => {
+        if (session.warm) { session.warm.tool = true; return { action: 'cancel' }; }
+        return ask('question')(request);
+      },
     };
     session.agent = pool ? pool.agent : acp.connectClient(acp.ndJsonStream(Writable.toWeb(proc.child.stdin), Readable.toWeb(proc.child.stdout)), session.handlers);
     live.set(conversation.id, session);
@@ -2594,7 +2627,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Only under an update's pass (holders.mjs): every started chat with a holder is left running and written down for the
   // next daemon, which takes it back (reattach). Its open asks are not answered (an answer would reach the agent as a
   // cancel): they close on screen here, and the holder asks them again of the next daemon. The rest stop as always.
-  const keepable = (session) => !!session && session.ready && !session.stopping && !session.solo && !!session.proc.unit && session.proc.child.exitCode === null;
+  const keepable = (session) => !!session && session.ready && !session.stopping && !session.solo && !session.warm && !!session.proc.unit && session.proc.child.exitCode === null;
   function detach() {
     const kept = [], ids = new Set();
     for (const [id, session] of live) {
@@ -3259,6 +3292,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (from && body && typeof body === 'object') { senders.set(body, from); if (!titles.has(body)) titles.set(body, titleOf(from)); }
       if (solo && body && typeof body === 'object') solos.set(body, solo);
       await recovered;
+      await live.get(id)?.warm?.done; // a message sent during the keep-warm one goes right after it
       // #646: a prompt that meets the idle stop waits for it, then resumes the chat, instead of being refused as stopping.
       // An idle stop that could not confirm its cleanup is tried once more on the chat's next prompt, whenever it comes, not
       // left for a Stop the user never pressed.
@@ -4199,7 +4233,44 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return ids; },
     // #646: a delegate call starting a worker the idle stop is stopping waits for that stop, so it takes a place like any stopped worker.
     idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined),
-    idleLive: () => [...live].filter(([, s]) => !s.turn && !s.stopping && !s.compacting && !s.quiet && !s.ghost && !s.tasks?.size && !s.held.length && !s.queued.length && !s.pending.size).map(([id]) => id),
+    idleLive: () => [...live].filter(([, s]) => !s.turn && !s.stopping && !s.compacting && !s.quiet && !s.ghost && !s.tasks?.size && !s.held.length && !s.queued.length && !s.pending.size && !s.warm).map(([id]) => id),
+    // one small message to a live idle chat, outside the turn path, so nothing of it shows and the
+    // chat stays as it was; only its tokens are counted. null: not sent. Else, once it ended, { tool, usage, error }.
+    ping(id, text) {
+      const session = live.get(id);
+      if (closing || !session?.sessionId || row(id)?.state !== 'running' || !this.idleLive().includes(id)) return null;
+      const warm = session.warm = { tool: false };
+      let timer;
+      const late = new Promise((resolve, reject) => { timer = setTimeout(() => { session.agent.cancel({ sessionId: session.sessionId }).catch(() => {}); reject(new Error('timeout')); }, PING_MS); });
+      timer.unref?.();
+      warm.done = (async () => {
+        let sent;
+        try {
+          sent = session.agent.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text }] });
+          const result = await Promise.race([sent, late, session.exited.then(() => { throw new Error('adapter-exited'); })]);
+          await wait(100); // a last piece after the reply is still its own
+          const usage = counted(result) ?? result?.usage;
+          if (usage && live.get(id) === session) emit(id, 'usage', { usage, origin: 'keep-warm', _meta: { 'p9/ledger': true } });
+          return { tool: warm.tool, usage };
+        } catch (error) {
+          await Promise.race([sent?.catch(() => {}), wait(5000)]); // what a cancelled message still says is not the chat's either
+          return { tool: warm.tool, error: String(error?.message).slice(0, 200) };
+        } finally { clearTimeout(timer); session.warm = null; }
+      })();
+      return warm.done.then((r) => (closing ? null : r)); // one a shutdown cut says nothing about the cache
+    },
+    // A P9 tool called during that message is refused (mcp.mjs), and ends it for the chat's Asks.
+    warmTool: (id) => { const warm = live.get(id)?.warm; if (warm) warm.tool = true; return Boolean(warm); },
+    overLimit: (id) => (limited().get(live.get(id)?.account ?? '') ?? 0) > Date.now(),
+    contextUsed: (id) => gauge(id).context?.used ?? 0,
+    // When the chat last asked its model: a turn's or a run's end, or a count of its tokens.
+    lastRequest: (id) => db.prepare(`SELECT at FROM events WHERE conversation = ? AND (type IN ('turn-end', 'usage') OR (type = 'update' AND instr(data, '"usage_update"') > 0)) ORDER BY cursor DESC LIMIT 1`).get(id)?.at ?? 0,
+    // The chat's one line, "Kept warm 3 times while waiting": counted since the chat's last message.
+    warmed(id) {
+      const { n } = db.prepare(`SELECT COUNT(*) AS n FROM events WHERE conversation = ?1 AND type = 'warm' AND cursor > COALESCE((SELECT MAX(cursor) FROM events WHERE conversation = ?1 AND type = 'user'), 0)`).get(id);
+      emit(id, 'warm', { n: n + 1 });
+    },
+    warmedAt: (id) => db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'warm' ORDER BY cursor DESC LIMIT 1").get(id)?.at,
     // Only a running chat still idle by row state too (a prompt sets 'turn' before its first await).
     idleStuck: (id) => idleFailed.has(id) && row(id)?.state === 'cleanup-failed', // an idle stop that did not end: its next message ends it and starts the chat
     stopIdle: (id, by) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); const p = stopConversation(id, { quiet: true, by }).finally(() => { idling.delete(id); const r = row(id); if (r?.state === 'cleanup-failed') idleFailed.add(id); else if (r?.archived) dropTmp(id); }); p.catch(() => {}); return p; },
@@ -4318,6 +4389,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       await Promise.all(reading.values());
       // A startup sweep still stopping a crashed daemon's scopes finishes before exit.
       await recovered;
+      // A keep-warm message in flight is cancelled and ends first, so no next daemon takes its reply for the agent's own
+      // run. One still unanswered after 2 s is stopped with the rest (keepable): main.mjs forces the exit at 10 s.
+      const pings = [...live.values()].flatMap((s) => { if (!s.warm) return []; s.agent.cancel({ sessionId: s.sessionId }).catch(() => {}); return [s.warm.done]; });
+      if (pings.length) await Promise.race([Promise.all(pings), wait(2000)]);
       const keep = holders.passing() ? detach() : new Set();
       // A7: read at the next start. A prompt still reading its project note holds its claim and gives up on its own
       // (shutting-down), so no turn of it ran: it is not one a restart cut.
