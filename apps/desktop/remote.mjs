@@ -82,7 +82,7 @@ export const sshFailure = (err, keysOnly = false) => CHANGED.test(err) ? changed
   : Object.assign(new Error(!LOGIN.test(err) ? 'server-unreachable' : !keysOnly ? 'ssh-login-needed' : KEYLESS.test(err) ? 'ssh-key-needed' : 'server-unreachable'), { noPassword: NO_PASSWORD.test(err) });
 // With no control master the password goes through SSH_ASKPASS_REQUIRE=force, OpenSSH 8.4 and later. Windows 10's own ssh
 // (OpenSSH_for_Windows_7.7p1) is older and would read a hidden console instead, so there P9 stays keys only. `ssh -V` once
-// per ssh program; a version it cannot read counts as too old. A -V that fails or times out (an antivirus scan on first run)
+// per ssh program; a version it cannot read counts as too old. A -V that fails, times out or can't start (an antivirus scan on first run)
 // counts as too old for that connect only: it is not kept, so the next connect reads it again.
 export const asksForce = (version) => { const m = /OpenSSH\S*?_(\d+)\.(\d+)/.exec(version); return !!m && Number(m[1]) * 100 + Number(m[2]) >= 804; };
 const versions = new Map();
@@ -91,7 +91,7 @@ const askable = (ssh) => {
   if (!versions.has(ssh)) versions.set(ssh, new Promise((resolve) => execFile(ssh, ['-V'], { timeout: 10000, windowsHide: true, env: ENV() }, (error, out, err) => {
     if (error) versions.delete(ssh);
     resolve(asksForce(String(err) + String(out)));
-  })));
+  })).catch(() => { versions.delete(ssh); return false; }));
   return versions.get(ssh);
 };
 
@@ -263,8 +263,8 @@ export function remoteMode(host, action, ssh = 'ssh', password = null) {
       const shown = /^P9_ADMIN command (loginctl enable-linger [\w.-]+)$/m.exec(out ?? '')?.[1];
       resolve({ phase, ...(phase === 'refused' && shown && { command: shown }) });
     }).then(child => {
-      child.stdin.on('error', () => {});
-      child.stdin.end(password !== null ? password + '\n' : '');
+      child.stdin?.on('error', () => {});
+      child.stdin?.end(password !== null ? password + '\n' : '');
     });
   });
 }
@@ -281,8 +281,8 @@ export function remoteDeps(host, ssh = 'ssh', password = null) {
       const shown = password === null && /^P9_ADMIN command (.+)$/m.exec(out ?? '')?.[1];
       resolve(admin ? { phase: admin } : shown ? { phase: 'admin', command: shown } : { phase: /^P9_DEPS (ok|none)$/m.exec(out ?? '')?.[1] ?? 'failed' });
     }).then(child => {
-      child.stdin.on('error', () => {});
-      child.stdin.end(password !== null ? password + '\n' : '');
+      child.stdin?.on('error', () => {});
+      child.stdin?.end(password !== null ? password + '\n' : '');
     });
   });
 }

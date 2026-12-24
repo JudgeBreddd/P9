@@ -12,7 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
-import { sshCall } from '../apps/desktop/remote.mjs';
+import { remoteDeps, remoteMode, sshCall } from '../apps/desktop/remote.mjs';
 import { connectWindows, powershell, START } from '../apps/desktop/remote-windows.mjs';
 import { asksPassword, createLinkOverSsh } from '../apps/server/link-over-ssh.mjs';
 import { createMachineLinks } from '../apps/server/machine-links.mjs';
@@ -428,8 +428,14 @@ test('Link over ssh to a Windows P9 that stays silent: started just now, its use
   // This ssh can't be run at all, and node throws that: the job still ends, and the next one can start.
   await rename(ssh.bin, ssh.bin + '-gone'); await writeFile(ssh.bin, '');
   for (const host of ['windows-silent', 'machine-b']) assert.equal((await end(host))[0], 'failed');
+  for (const ask of [remoteMode, remoteDeps]) assert.equal((await ask('machine-b', path.join(ssh.bin, 'ssh'))).phase, 'failed');
   await assert.rejects(sshCall(spawn, path.join(ssh.bin, 'ssh'), 'machine-b', []), { code: 'ENOTDIR' });
   assert.equal(await new Promise((resolve) => sshCall(execFile, path.join(ssh.bin, 'ssh'), 'machine-b', [], {}, (error) => resolve(error.code))), 'ENOTDIR');
+  // The same with no control master, as on Windows: P9 asks that ssh for its version too. Once ssh is back, the next job reads it again.
+  process.env.P9_SSH_NO_MASTER = '1'; t.after(() => { delete process.env.P9_SSH_NO_MASTER; });
+  assert.equal((await end('machine-b'))[0], 'failed');
+  await unlink(ssh.bin); await rename(ssh.bin + '-gone', ssh.bin);
+  assert.deepEqual(await end('windows-running'), ['failed', 'server-no-p9']);
 });
 
 test('An ssh that cannot start ends the request to a Windows machine, not P9', { timeout: 30000, skip }, async (t) => {
