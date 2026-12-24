@@ -348,15 +348,15 @@ test('the daemon delivers it as the user\'s message, keeps the project\'s choice
   // turns on auto-merge or re-runs a check; and a chat's own token does not open any of the routes.
   for (const who of [lead, builder]) {
     const names = await who.list(); assert.ok(names.includes('send_chat'), 'the real list');
-    assert.deepEqual(names.filter((n) => /approve|(^|_)review|github|pull|merge|rerun|check_run|comment|thread|resolve|react|thumb|like|(^|_)(checks?|logs?|ci)(_|$)/i.test(n)), []);
+    assert.deepEqual(names.filter((n) => /approve|(^|_)review|github|pull|merge|rerun|check_run|comment|thread|resolve|react|thumb|like|viewed|codeql|(^|_)(checks?|logs?|ci)(_|$)/i.test(n)), []);
   }
   const entry = JSON.parse((await events(instance, chat)).find((e) => e.data?.content?.text?.startsWith('mcp:')).data.content.text.slice(4))[0];
   const token = entry.env.find((e) => e.name === 'P9_MCP_TOKEN').value;
-  for (const [route, method] of [at, `/chat/${chat}/github/13/comments`, `/chat/${chat}/github/13/checks`, '/pr-words', '/pr-dismissed'].flatMap((r) => [[r, 'GET'], [r, 'POST']])) {
+  for (const [route, method] of [at, `/chat/${chat}/github/13/comments`, `/chat/${chat}/github/13/checks`, `/chat/${chat}/github/13/files`, '/pr-words', '/pr-dismissed'].flatMap((r) => [[r, 'GET'], [r, 'POST']])) {
     const r = await http({ socketPath: instance.credentials.socketPath, route, method, headers: { 'x-p9-mcp': token, 'content-type': 'application/json' }, ...(method === 'POST' && { body: '{}' }) });
     assert.equal(r.status, 401, `${method} ${route}`);
   }
-  for (const file of ['mcp.mjs', 'delegate.mjs', 'mcp-relay.mjs']) assert.doesNotMatch(await readFile(new URL('../apps/server/' + file, import.meta.url), 'utf8'), /pr-review|prReview|\/review['"`]|pr-comments|prComments|\/comments['"`]|pr-checks|prChecks|\/checks['"`]|pr-words|prWords|pr-dismissed|prDismissed/i, file);
+  for (const file of ['mcp.mjs', 'delegate.mjs', 'mcp-relay.mjs']) assert.doesNotMatch(await readFile(new URL('../apps/server/' + file, import.meta.url), 'utf8'), /pr-review|prReview|\/review['"`]|pr-comments|prComments|\/comments['"`]|pr-checks|prChecks|\/checks['"`]|pr-words|prWords|pr-dismissed|prDismissed|pr-files|prFiles|\/files['"`]/i, file);
 });
 
 test('find() keeps every PR a worker made (prs); with nobody known the open front chat stands in, never saved, and decides no merge setting', async (t) => {

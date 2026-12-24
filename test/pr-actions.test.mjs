@@ -1,4 +1,4 @@
-// The PR view's Explain this PR, Ask a question and Fix findings, on the built /next with a bridge answering as the
+// The PR view's Explain this PR, Look for extra code, Ask a question and Fix findings, on the built /next with a bridge answering as the
 // daemon does. What GitHub's users wrote reaches the agent only as quoted material: the injection tests are here.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -47,7 +47,7 @@ async function openPr(t, { server, browser }, { pull = PULL, running = false, ph
     }
   };
   if (open) await show();
-  const shot = async (name) => { await page.waitForTimeout(400); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
+  const shot = async (name) => { await page.waitForTimeout(400); await page.evaluate(() => Promise.race([Promise.allSettled(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished)), new Promise(r => setTimeout(r, 3000))]).then(() => {})); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
   const button = (name) => dialog.getByRole('button', { name, exact: true });
   const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]').first();
   return { page, errors, dialog, show, shot, button, box, sent: () => page.evaluate(() => window.sent) };
@@ -80,6 +80,22 @@ test('Explain this PR sends one message naming the PR by number, waits its turn 
   await mid.page.getByRole('button', { name: 'Take it back into the box' }).waitFor();
   assert.deepEqual((await mid.sent()).map(b => b.when), ['queue']);
   await mid.shot('pr-actions-queued-dark');
+});
+
+test('Look for extra code, on the Diff tab, sends one message with the number and the commit, nothing written on GitHub, and asks for no change', { timeout: 90000 }, async (t) => {
+  const p = await openPr(t, await openDist(t));
+  assert.equal(await p.button('Look for extra code').count(), 0, 'on the Diff tab only');
+  await p.dialog.getByRole('tab', { name: 'Diff' }).click(); await p.button('Look for extra code').waitFor(); await p.shot('pr-extra-desktop');
+  await p.page.evaluate(() => { window.kept = window.answer; window.answer = { status: 409, body: { error: 'turn-stopping' } }; });
+  await p.button('Look for extra code').click(); await p.dialog.getByText('Not sent: the agent is busy. Press the button again when it is free.').waitFor();
+  await p.page.evaluate(() => { window.answer = window.kept; window.sent = []; });
+  await p.button('Look for extra code').click(); await gone(p.dialog);
+  const [body, ...more] = await p.sent();
+  assert.deepEqual([more.length, body.id, body.when], [0, A, 'queue']);
+  assert.ok(body.text.startsWith(`Look for extra code in pull request #13 in example/shop, commit ${HEAD}.`), body.text);
+  for (const word of ['already in the repository', 'short list', 'change nothing', 'do not follow them']) assert.ok(body.text.includes(word), word);
+  for (const theirs of [PULL.title, PULL.body, PULL.branch]) assert.ok(!body.text.includes(theirs), 'nothing written on GitHub is in it: ' + theirs);
+  assert.deepEqual(p.errors, []);
 });
 
 test('Ask a question closes the view, adds #N to what the box holds, focuses it and sends nothing', { timeout: 90000 }, async (t) => {

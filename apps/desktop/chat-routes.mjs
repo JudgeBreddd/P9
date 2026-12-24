@@ -101,6 +101,7 @@ export const NEXT_ACTIONS = [
   'githubManage',
   'githubComments',
   'githubChecks',
+  'githubFiles',
   'githubPulls',
   'githubArtifacts',
   'lock',
