@@ -44,7 +44,7 @@ export const tailnet = async ({ hosts = [], now = Date.now() } = {}) => {
 
 // Where tailscale says a machine on this tailnet is, or null. A machine shared in from another tailnet has another suffix.
 const tailnetAddress = async (host) => {
-  const { error, stdout } = await tailscale(['status', '--json']);
+  const { error, stdout } = await tailscale(['status', '--json'], 1500);
   let status;
   try { status = error ? {} : JSON.parse(stdout) ?? {}; } catch { status = {}; }
   const suffix = suffixOf(status);
@@ -53,14 +53,18 @@ const tailnetAddress = async (host) => {
   return peer?.TailscaleIPs?.find((ip) => isIP(ip)) ?? null;
 };
 
-// host -> { until, ip }: calls to one machine ask tailscale once in 30 s. Not found, or no connection there: asked again next time.
+// Cache misses briefly so hosts outside this tailnet do not start a status process for every call.
 const known = new Map();
 const addressOf = (host) => {
   let kept = known.get(host);
   if (!kept || kept.until < Date.now()) {
     kept = { until: Date.now() + 30_000, ip: tailnetAddress(host) };
     known.set(host, kept);
-    kept.ip.then((ip) => { if (!ip) known.delete(host); }, () => known.delete(host));
+    kept.ip.then((ip) => {
+      if (!ip) setTimeout(() => {
+        if (known.get(host) === kept) known.delete(host);
+      }, 5000).unref();
+    }, () => known.delete(host));
   }
   return kept.ip;
 };

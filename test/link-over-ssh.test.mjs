@@ -157,7 +157,7 @@ test('Link over ssh approves only the request it sent, and says when a failed li
     void (async () => {
       let text = ''; for await (const chunk of req) text += chunk;
       if (says === 'many') return [201, { requestId: randomUUID(), code: '123456', name: 'B', machineId: id }];
-      if (says !== 'swap') return [429, { error: 'rate-limited' }];
+      if (says !== 'swap' && (says !== 'claim-limit' || req.url !== '/machines/link')) return [429, { error: 'rate-limited' }];
       if (req.url !== '/machines/link') { claimed = true; return [500, { error: 'failed' }]; }
       const own = await http({ port: b.port, route: '/machines/link', method: 'POST', headers: { host: new URL(b.origin).host, 'content-type': 'application/json' },
         body: JSON.stringify({ ...JSON.parse(text), name: 'Impostor', ...swap }) });
@@ -206,6 +206,11 @@ test('Link over ssh approves only the request it sent, and says when a failed li
   says = 'limit';
   const lost = await link(a.desk, { ssh: 'machine-b' });
   assert.deepEqual([lost.phase, lost.error, lost.unlinked], ['failed', 'rate-limited', true], JSON.stringify(lost));
+  assert.deepEqual([(await linked(a.desk)).links, (await linked(b.desk)).links], [[], []]);
+
+  says = 'claim-limit';
+  const claimBlocked = await link(a.desk, { ssh: 'machine-b' });
+  assert.deepEqual([claimBlocked.phase, claimBlocked.error, claimBlocked.failedAt], ['failed', 'rate-limited', 'completing']);
   assert.deepEqual([(await linked(a.desk)).links, (await linked(b.desk)).links], [[], []]);
 
   says = 'swap';
@@ -700,8 +705,9 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await shots('machine-link-ssh-request-failed');
     await failed.getByRole('button', { name: 'Try again' }).click();
     await progress.waitFor();
-    job = { ...job, phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'peer-unreachable', failedAt: 'completing' };
+    job = { ...job, phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'rate-limited', failedAt: 'completing' };
     await failed.getByText('P9 stopped while finishing the link with studio.').waitFor();
+    await failed.getByText('Try again in 5 minutes.').waitFor();
     await failed.getByRole('button', { name: 'Dismiss' }).click();
 
     // A jump host that wants a password: P9 can't use ssh there, so the code comes.

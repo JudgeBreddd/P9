@@ -768,8 +768,11 @@ test("linking prefers the tailnet address over a public DNS answer and checks th
   seen.length = 0;
   assert.deepEqual(await ask(at('impostor.tail1234.ts.net')), [503, 'peer-unreachable'], 'the certificate is for another name');
   assert.deepEqual(await ask(at('shared.tail9999.ts.net')), [503, 'name-not-found'], 'a machine of another tailnet');
+  const calls = () => readFileSync(path.join(fake.env.PATH.split(path.delimiter)[0], 'args'), 'utf8').split('\n').filter((call) => call.startsWith('status')).length;
+  const beforeMiss = calls();
   assert.deepEqual(await ask(at('nobody.tail1234.ts.net')), [503, 'name-not-found']);
   assert.deepEqual(await ask('https://nobody.tail1234.ts.net'), [503, 'name-not-found'], 'said the same with no port typed');
+  assert.equal(calls() - beforeMiss, 1, 'repeated calls to an unlisted peer share one Tailscale lookup');
   assert.deepEqual(seen, []);
   await new Promise((resolve) => { site.closeAllConnections(); site.close(resolve); });
   assert.deepEqual(await ask(at(name)), [503, 'peer-unreachable'], 'a known name with nothing there did not answer');

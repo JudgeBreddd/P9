@@ -129,6 +129,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   React.useEffect(() => {
     if (!outbound || !chat) return
     let dead = false
+    const warning = `P9 could not check or finish the link with ${outbound.peerName}. Check that P9 and Tailscale are running on both machines. P9 will keep checking until the request expires.`
     const check = async () => {
       const r = await chat("machineLink", { complete: outbound.requestId }).catch(() => null)
       if (dead) return
@@ -146,8 +147,8 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
         endCode(outbound.requestId)
         setNote(`${outbound.peerName} is already linked to this machine.`)
       } else if (!r || r.status >= 400 && r.body?.error !== "approval-required") {
-        setNote(`P9 could not check or finish the link with ${outbound.peerName}. Check that P9 and Tailscale are running on both machines. P9 will keep checking until the request expires.`)
-      }
+        setNote(warning)
+      } else setNote((current) => current === warning ? "" : current)
     }
     // A phone may send 600 changes an hour, and each check is one: slower there.
     const timer = setInterval(() => void check(), isDesktop ? 2000 : 4000)

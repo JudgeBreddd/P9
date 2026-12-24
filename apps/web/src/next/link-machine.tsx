@@ -35,9 +35,8 @@ export const requestFailed = (name: string) =>
 // Why it failed, in words with no full stop where the code's own line follows (codeCan).
 export const linkWhy = (job: Job) => {
   const name = nameOf(job)
-  if (job.failedAt === "approving" || job.failedAt === "completing") {
-    return `P9 stopped while ${job.failedAt === "approving" ? "approving the request" : "finishing the link"} with ${name}. Check that P9 and Tailscale are running on both machines, then try again.`
-  }
+  const closing = job.failedAt === "approving" ? "approving the request" : job.failedAt === "completing" ? "finishing the link" : ""
+  const prefix = closing ? `P9 stopped while ${closing} with ${name}. ` : ""
   const said: Record<string, string> = {
     "link-request-failed": requestFailed(name),
     "invalid-peer-response": requestFailed(name),
@@ -50,10 +49,10 @@ export const linkWhy = (job: Job) => {
     "server-unreachable": `${name} does not answer over SSH`,
     "no-p9-there": `P9 found no P9 on ${name}, and can install it over SSH only on Linux`,
     "windows-not-running": `P9 on ${name} did not answer. On Windows it runs only while its user is signed in there, and SSH must log in as that user. Check both, then press Try again.`,
-    "address-failed": `P9 could not turn on the private https address of ${job.where === "here" ? "this machine" : name}. Press Try again in a moment.`,
+    "address-failed": `P9 could not turn on private HTTPS on ${job.where === "here" ? "this machine" : name} while linking ${name}. Check Tailscale there, then try again.`,
     "install-failed": installWhy(name, { phase: "failed", error: job.why, tail: job.tail, need: job.need, server: job.server }),
     "already-there": installWhy(name, { phase: "already-there" }),
-    "update-failed": `Updating P9 on ${name} stopped. Update it there, then press Try again.`,
+    "update-failed": `Updating P9 on ${name} stopped. ${job.why === "timed-out" ? "The update may still be running there. " : job.why === "rolled-back" ? "P9 could not keep the new version. " : ""}Check the update there, then try again.`,
     "self-link": `${name} is this machine.`,
     "other-machine": `Another machine answered at ${name}'s address, so P9 did not link it.`,
     "linked-elsewhere": `${name} says it is a machine you have linked already${job.address ? `, at ${job.address}` : ""}. If it is, unlink that one under Your machines, then press Try again.`,
@@ -62,11 +61,14 @@ export const linkWhy = (job: Job) => {
     "too-many-pending": `Too many link requests are waiting on ${name}. Approve or refuse them there, or try again in 10 minutes.`,
     "rate-limited": `${name} has had too many link requests. Try again in 5 minutes.`,
   }
-  if (Object.hasOwn(said, job.error ?? "")) return said[job.error ?? ""]
+  if (Object.hasOwn(said, job.error ?? "")) return prefix + said[job.error ?? ""]
+  if (closing) return prefix + "Check that P9 and Tailscale are running on both machines, then try again."
   if (NO_SSH.test(job.error ?? "")) return `P9 on ${name} did not answer over SSH`
   if (job.failedAt === "linking") return requestFailed(name)
-  const step = job.failedAt === "address" ? "setting up private HTTPS" : job.failedAt === "installing" ? "installing P9" : "connecting"
-  return `P9 stopped while ${step} for ${name}. Check that the machine is online, then try again.`
+  if (job.failedAt === "address") return said["address-failed"]
+  if (job.failedAt === "updating") return said["update-failed"]
+  const step = job.failedAt === "installing" ? "installing P9 on" : "connecting to"
+  return `P9 stopped while ${step} ${name}. Check that the machine is online, then try again.`
 }
 
 // The one job P9 runs. ended: it stopped or finished while this page was open; mine: it was started from here.
