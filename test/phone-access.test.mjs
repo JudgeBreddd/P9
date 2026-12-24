@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from '@playwright/test';
 import { askEnrollment, enrollDevice, http, ledgerPath, passkeyDevice, remoteDaemon, remoteSession, root } from './helpers.mjs';
+import { limitText, sliceFile, writeLimit } from '../apps/server/memory-limit.mjs';
 import { sticksOut } from './next-live-shared.mjs';
 import { openTab } from '../apps/web/src/next/phone-chat.mjs';
 import { CATALOG } from '../apps/server/agents.mjs';
@@ -34,6 +35,8 @@ async function setup({ directory, workspace }) {
     await mkdir(folder, { recursive: true });
     await writeFile(path.join(folder, 'SKILL.md'), `---\nname: ${who}-${scope}\ndescription: A test skill\n---\nBody\n`);
   }
+  // The memory limit's row can change only a slice file P9 wrote.
+  await writeLimit(sliceFile(directory), limitText(null));
   await writeFile(path.join(workspace, 'hub/registry.json'), JSON.stringify({ scripts: [], apps: [], pages: [] }));
   await writeFile(path.join(workspace, 'hub/space.json'), JSON.stringify({ sections: [{ id: 'notes', title: 'Notes', quick_note: { root: 'vault', path: 'inbox' } }] }));
   await writeFile(settings, JSON.stringify({ registry: 'hub/registry.json', space: 'hub/space.json', hub: 'hub', notes_roots: { vault } }));
@@ -160,6 +163,7 @@ test('a signed-in phone reads and changes every setting the desktop does, and no
     ['/notices', { set: { ready: 'note' } }, { set: { ready: 'message' } }],
     ['/auto-archive', { hours: 720 }, { hours: 2160 }],
     ['/idle-stop', { minutes: 240 }, { minutes: 1440 }],
+    ['/memory-limit', { percent: 40 }, { percent: 60 }],
   ];
   const profile = (name) => ({ name, baseUrl: 'https://models.example.test/api', models: ['m-1'], key: 'sk-' + name + '-0001' });
   const read = async () => { const all = {}; for (const route of [...routes.map(([r]) => r), '/profiles', '/usage']) all[route] = (await server.desk(route)).body; return { ...all, '/usage': all['/usage'].telemetryTab }; };
@@ -320,7 +324,7 @@ test('a new phone cannot let itself in; one that removes itself is told so, and 
   assert.equal((await server.remote('/devices', { session: second })).status, 401);
 
   // A machine that answers "complete" only when let go: the phone is revoked while this P9 waits for it.
-  const machineId = randomUUID(), requestId = randomUUID();
+  const machineId = randomUUID(), ids = [randomUUID(), randomUUID()], [requestId, own] = ids;
   let asked, letGo;
   const reached = new Promise((r) => { asked = r; }), held = new Promise((r) => { letGo = r; });
   const slow = createServer(async (req, res) => {
@@ -328,7 +332,7 @@ test('a new phone cannot let itself in; one that removes itself is told so, and 
     const done = req.url.endsWith('/complete');
     if (done) { asked(); await held; }
     res.writeHead(done ? 200 : 201, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(done ? { machineId, name: 'Slow', tokenForPeer: 'x'.repeat(43), devices: [] } : { requestId, code: '123456', machineId, name: 'Slow' }));
+    res.end(JSON.stringify(done ? { machineId, name: 'Slow', tokenForPeer: 'x'.repeat(43), devices: [] } : { requestId: ids.shift(), code: '123456', machineId, name: 'Slow' }));
   });
   await new Promise((r) => slow.listen(0, '127.0.0.1', r));
   t.after(() => { slow.closeAllConnections(); slow.close(); });
@@ -341,8 +345,10 @@ test('a new phone cannot let itself in; one that removes itself is told so, and 
   assert.ok(['cut', 401].includes(await complete));
   await new Promise((r) => setTimeout(r, 1000)); // time for the link that would have followed the answer
   assert.deepEqual((await server.desk('/machines/links')).body.links, []);
-  // The desktop finishes the same request: the revoke stopped the link, not the machine.
-  assert.equal((await server.desk('/machines/links/complete', 'POST', { requestId })).status, 200);
+  // Nobody finishes a removed phone's request, the desktop included. Its own request to that machine links.
+  assert.equal((await server.desk('/machines/links/complete', 'POST', { requestId })).status, 404);
+  assert.equal((await server.desk('/machines/links/request', 'POST', { origin: `http://slow.p9.localhost:${slow.address().port}` })).body.requestId, own);
+  assert.equal((await server.desk('/machines/links/complete', 'POST', { requestId: own })).status, 200);
 });
 
 test('another machine that answers 401 or 423 while linking does not sign the phone out', { timeout: 120000 }, async (t) => {

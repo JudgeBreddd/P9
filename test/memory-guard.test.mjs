@@ -46,6 +46,10 @@ test('memory guard: the working set is anon against memory.high; the page cache 
   fill(dir, { anon: 3.5 * GiB, high: 'max' });
   await guard.check();
   assert.equal(acted, 0, 'no cap acted');
+  // held: tmpfs and the kernel's own memory cannot be dropped, the page cache and what the kernel can free of its own can.
+  fs.writeFileSync(path.join(dir, 'memory.stat'), `anon ${GiB}\nfile ${3 * GiB}\nshmem ${2 * GiB}\nslab_reclaimable ${GiB / 4}\n`);
+  fs.writeFileSync(path.join(dir, 'memory.current'), String(4.5 * GiB));
+  assert.equal((await readSlice(dir)).held, 3.25 * GiB);
   // No slice folder, or one without memory.stat: nothing at all.
   assert.equal(await readSlice(path.join(dir, 'none')), null);
   const none = startMemoryGuard({ dir: undefined, act: () => { throw new Error('acted'); } });

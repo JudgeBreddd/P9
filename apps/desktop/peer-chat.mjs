@@ -2,6 +2,7 @@
 // peer's remote origin, and keeps the resulting session cookie and CSRF token in memory only (never in renderer storage).
 import { randomUUID } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
+import { tailnetFetch } from '../server/tailnet.mjs';
 
 const PEER_DENY = new Set([
   'devices', 'deviceApprove', 'deviceRefuse', 'deviceRemove',
@@ -65,7 +66,7 @@ async function rawRequest(origin, method, route, headers, body, timeoutMs = 1500
     });
   }
   try {
-    const response = await (customFetch ?? globalThis.fetch)(origin + route, {
+    const response = await (customFetch ?? tailnetFetch)(origin + route, {
       method,
       redirect: 'error', // the session cookie and CSRF token go to the linked origin only
       headers: allHeaders,
