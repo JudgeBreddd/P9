@@ -1083,7 +1083,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     ...(empty && !(await isFolder('_ideas')) ? ['_ideas/'] : [])];
   // The names setup-routes.mjs shares with this function. Those that change while P9 runs, or are made below, are read live.
   const { signedIn } = setupRoutes({ STARTER_AGENTS, STARTER_SETTINGS, STARTER_WAITING, WIZARD_KEYS, allowed, api, app, autoArchive, chat, deleteArchived, drafts,
-    existing, greeting, idleStop, inTurn, instance, lastRuns, ledger, lifecycle, loose, mcp, planFor, present, recovery, reloadSettings, replaceSettings,
+    existing, greeting, idleStop, inTurn, instance, lastRuns, lifecycle, loose, mcp, planFor, prefs, present, recovery, reloadSettings, replaceSettings,
     settingsFile, settingsOnDisk, telemetryTab, terminals, workspace,
     get mission() { return mission; }, set mission(v) { mission = v; }, get remote() { return remote; }, get server() { return server; },
     get settings() { return settings; }, set settings(v) { settings = v; }, get settingsInvalid() { return settingsInvalid; }, set settingsInvalid(v) { settingsInvalid = v; } });

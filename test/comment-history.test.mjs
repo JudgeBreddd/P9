@@ -48,7 +48,7 @@ const ALLOW = {
   'apps/server/projects.mjs': 17,
   'apps/server/schedules.mjs': 3,
   'apps/server/server.mjs': 1,
-  'apps/server/setup-routes.mjs': 18,
+  'apps/server/setup-routes.mjs': 10,
   'apps/server/shell-edits.mjs': 7,
   'apps/server/sprint-files.mjs': 12,
   'apps/server/sprint-hooks.mjs': 39,
