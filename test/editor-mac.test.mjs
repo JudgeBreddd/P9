@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { EDITOR_COMMIT, endHostTree, endLeftHosts, startEditorHost } from '../apps/desktop/editor-host.mjs';
+import { daemonEditor, EDITOR_COMMIT, endHostTree, endLeftHosts, startEditorHost } from '../apps/desktop/editor-host.mjs';
 import { processStart } from '../apps/server/process-tree.mjs';
 
 const skip = process.platform === 'win32' && 'a Job Object does this on Windows';
@@ -66,6 +66,7 @@ test('a Mac starts the editor with its own Node, usual file modes for the daemon
   await writeFile(path.join(host, 'product.json'), JSON.stringify({ commit: EDITOR_COMMIT }));
   await writeFile(path.join(host, 'out', 'server-main.js'), `const fs = require('node:fs'), child = require('node:child_process').spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
 fs.writeFileSync(${JSON.stringify(path.join(host, 'pids'))}, process.pid + ',' + child.pid);
+const at = process.argv.indexOf('--socket-path'); if (at > 0) fs.writeFileSync(process.argv[at + 1], '');
 console.log('Extension host agent listening on 4321\\n'); setInterval(() => {}, 1000);`);
   for (const service of [false, true]) {
     const editor = await startEditorHost({ host, data, service });
@@ -79,4 +80,11 @@ console.log('Extension host agent listening on 4321\\n'); setInterval(() => {}, 
     assert.deepEqual((await readdir(data)).filter((name) => name.startsWith('host-')), []);
     await rm(path.join(host, 'pids'));
   }
+  // The daemon's own editor, stopped as the daemon stops it when it ends or is updated.
+  const socket = path.join(host, 'editor.sock'), editor = daemonEditor({ socket, unit: 'p9-editor-server-test', host, data });
+  await editor.start();
+  const pids = (await readFile(path.join(host, 'pids'), 'utf8')).split(',').map(Number);
+  assert.ok(pids.every(runs));
+  editor.stop();
+  await until('the daemon\'s editor still runs', () => !pids.some(runs));
 });

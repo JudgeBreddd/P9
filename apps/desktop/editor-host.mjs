@@ -238,7 +238,7 @@ export const editorDownload = (platform = process.platform, arch = process.arch)
 // runs on the same computer never shares its token file. One start or install at a time; a host that exited starts again.
 export function daemonEditor({ socket, unit, host, data = path.join(EDITOR_DIR, 'editor-server'), start = startEditorHost, install = installEditorHost }) {
   let queue = Promise.resolve(), running = null;
-  const name = win ? unit : unit + '.service';
+  const name = win || mac ? unit : unit + '.service'; // as startEditorHost names it: only Linux has a service
   const serial = job => (queue = queue.then(job, job));
   return {
     start: () => serial(async () => {
