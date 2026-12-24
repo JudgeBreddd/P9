@@ -207,7 +207,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
       // A new address answers only once Tailscale has its certificate.
       for (const end = Date.now() + REACH_MS; ;) {
         asked = await links.startRequest(theirs.origin);
-        if (asked.error !== 'peer-unreachable' || Date.now() > end || ending.signal.aborted) break;
+        if (!['peer-unreachable', 'name-not-found'].includes(asked.error) || Date.now() > end || ending.signal.aborted) break;
         await sleep(RETRY_MS);
       }
       // already-linked: that side's link has just been ended, so the machine at the address is another one.

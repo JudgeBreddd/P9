@@ -49,6 +49,7 @@ export const linkWhy = (job: Job) => {
     "other-machine": `Another machine answered at ${name}'s address, so P9 did not link it.`,
     "linked-elsewhere": `${name} says it is a machine you have linked already${job.address ? `, at ${job.address}` : ""}. If it is, unlink that one under Your machines, then press Try again.`,
     "peer-unreachable": `${name}'s private https address is on but does not answer yet. A new one can take a few minutes: press Try again then.`,
+    "name-not-found": `P9 could not look up the name of ${name}'s private https address. Check that Tailscale is on on both machines, then press Try again.`,
     "too-many-pending": `Too many link requests are waiting on ${name}. Approve or refuse them there, or try again in 10 minutes.`,
     "rate-limited": `${name} has had too many link requests. Try again in 5 minutes.`,
   }

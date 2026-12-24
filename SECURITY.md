@@ -324,7 +324,7 @@ enrollment mutation; a missing or different Origin is 403.
   refused, even when the device has been unlocked since (`test/auth-races.test.mjs`). A request
   already admitted is disconnected, and it re-checks its session after its body arrives and
   right before these side effects: creating a terminal, a chat prompt, running a script,
-  starting or finishing a machine link (after the other machine answers), opening an app or page (including a URL opened later, after the app prints it or after its
+  starting or finishing a machine link (after the other machine answers; finishing is checked against the phone that asked, whichever page finishes it), opening an app or page (including a URL opened later, after the app prints it or after its
   delay), answering a waiting item, each git and GitHub write (below, "Phone"), adding a skill, linking a project's
   GitHub checkout and setting a chat's git folder. Not re-checked: a file write already under way, and a
   Stop All already admitted, which finishes stopping everything (it only stops work). A request
@@ -415,6 +415,12 @@ enrollment mutation; a missing or different Origin is 403.
   only `Authorization: Bearer` with a link token (after approval) and refuse any request carrying `Origin`. Linking
   makes the machines one trust zone: code running as you on one can get a session on the other. Unlink on either side
   ends the link both ways and closes that peer's desktop sessions at once.
+  The machine that asked keeps the request's secret in memory only, for 10 minutes or until its P9 restarts, and asks the
+  other every 2 seconds whether it was approved, so the link is made with the page that asked closed. **Cancel** there drops
+  the secret. When the phone that asked is signed out, P9 stops asking and no page shows or finishes that request.
+  When this system's DNS does not know a linked machine's name, or one being linked, P9 takes its address from
+  `tailscale status --json`, only for a name on this tailnet, and connects there; the https certificate is still checked
+  against the name, so the address alone proves nothing.
   A linked machine says its own https address at each sync. A new one replaces the old only for a link that already had an
   address, only within the same tailnet, and never with this machine's or another linked machine's address.
 - **Linking over ssh.** **Link** on a machine starts it, and the route is on the owner-only desktop socket: a phone, a
@@ -456,7 +462,9 @@ enrollment mutation; a missing or different Origin is 403.
   starts) and keeps the tailnet's DNS suffix and, for your own computers on it, the name, address, system, and whether
   it is online. Machines of other people and shared ones are left out. That list is for the desktop socket only: a
   signed-in session gets the DNS suffix and nothing else. A bare name typed in the form becomes an https address, shown
-  before linking.
+  before linking. When it names no port, the daemon looks for P9 there on 443, 8443 to 8450, 9443 and 10443: one `GET` of the
+  link route each (3 s cap, no redirects, nothing about this machine in it). Only the first that answers as P9 is sent the
+  link request; when none does, it goes to the address as shown.
 - **One passkey for a tailnet.** On a `*.ts.net` origin (outside `*.c.ts.net`), a new passkey's RP ID is the tailnet
   name (a registrable domain: `ts.net` is a public suffix), so it verifies on every machine of that tailnet; logins also
   accept the old per-host RP ID for devices enrolled before the change. Other origins keep the exact host.

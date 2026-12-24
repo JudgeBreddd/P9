@@ -354,7 +354,7 @@ test('a new phone cannot let itself in; one that removes itself is told so, and 
   assert.equal((await server.remote('/devices', { session: second })).status, 401);
 
   // A machine that answers "complete" only when let go: the phone is revoked while this P9 waits for it.
-  const machineId = randomUUID(), requestId = randomUUID();
+  const machineId = randomUUID(), ids = [randomUUID(), randomUUID()], [requestId, own] = ids;
   let asked, letGo;
   const reached = new Promise((r) => { asked = r; }), held = new Promise((r) => { letGo = r; });
   const slow = createServer(async (req, res) => {
@@ -362,7 +362,7 @@ test('a new phone cannot let itself in; one that removes itself is told so, and 
     const done = req.url.endsWith('/complete');
     if (done) { asked(); await held; }
     res.writeHead(done ? 200 : 201, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(done ? { machineId, name: 'Slow', tokenForPeer: 'x'.repeat(43), devices: [] } : { requestId, code: '123456', machineId, name: 'Slow' }));
+    res.end(JSON.stringify(done ? { machineId, name: 'Slow', tokenForPeer: 'x'.repeat(43), devices: [] } : { requestId: ids.shift(), code: '123456', machineId, name: 'Slow' }));
   });
   await new Promise((r) => slow.listen(0, '127.0.0.1', r));
   t.after(() => { slow.closeAllConnections(); slow.close(); });
@@ -375,8 +375,10 @@ test('a new phone cannot let itself in; one that removes itself is told so, and 
   assert.ok(['cut', 401].includes(await complete));
   await new Promise((r) => setTimeout(r, 1000)); // time for the link that would have followed the answer
   assert.deepEqual((await server.desk('/machines/links')).body.links, []);
-  // The desktop finishes the same request: the revoke stopped the link, not the machine.
-  assert.equal((await server.desk('/machines/links/complete', 'POST', { requestId })).status, 200);
+  // Nobody finishes a removed phone's request, the desktop included. Its own request to that machine links.
+  assert.equal((await server.desk('/machines/links/complete', 'POST', { requestId })).status, 404);
+  assert.equal((await server.desk('/machines/links/request', 'POST', { origin: `http://slow.p9.localhost:${slow.address().port}` })).body.requestId, own);
+  assert.equal((await server.desk('/machines/links/complete', 'POST', { requestId: own })).status, 200);
 });
 
 test('another machine that answers 401 or 423 while linking does not sign the phone out', { timeout: 120000 }, async (t) => {
