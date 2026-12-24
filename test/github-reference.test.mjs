@@ -967,3 +967,155 @@ test('#N row under the box, hover card, state colours in list and messages, live
     await page.close();
   }
 });
+
+async function openComposerPrPage(t) {
+  const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
+  const { server, browser } = await openDist(t);
+  const projects = [
+    { id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } },
+    { id: 'p2', name: 'Second repo', github: { repo: 'example/other', folder: 'other' } },
+  ];
+  const chats = LIST.map((c, i) => (i === 1 ? { ...c, project: 'p2' } : c));
+  const nowIso = new Date(Date.now() - 2 * 3_600_000).toISOString();
+  const initialRefs = {
+    repo: 'example/shop', age: 0,
+    pulls: [
+      { number: 21, title: 'Ready PR', state: 'OPEN', draft: false, branch: 'ready', author: 'ann', checks: 'SUCCESS', mergeable: 'MERGEABLE', opened: nowIso, updated: nowIso },
+      { number: 17, title: 'Open PR', state: 'OPEN', draft: false, branch: 'open', author: 'ann', checks: 'PENDING', mergeable: 'MERGEABLE', opened: nowIso, updated: nowIso },
+    ],
+    issues: [],
+    merged: [
+      { number: 15, title: 'Merged PR', state: 'MERGED', draft: false, branch: 'done', author: 'ann', checks: 'SUCCESS', mergeable: 'UNKNOWN', opened: nowIso, updated: nowIso, mergedAt: nowIso },
+    ],
+    closed: [],
+  };
+  const otherRefs = {
+    repo: 'example/other', age: 0,
+    pulls: [{ number: 42, title: 'Right pane PR', state: 'OPEN', draft: false, branch: 'other', author: 'bo', checks: 'SUCCESS', mergeable: 'MERGEABLE', opened: nowIso, updated: nowIso }],
+    issues: [], merged: [], closed: [],
+  };
+  const pull21 = { repo: 'example/shop', number: 21, kind: 'pull', url: 'https://github.com/example/shop/pull/21', title: 'Ready PR', state: 'OPEN', body: 'Ready.', checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [] };
+  const pull42 = { repo: 'example/other', number: 42, kind: 'pull', url: 'https://github.com/example/other/pull/42', title: 'Right pane PR', state: 'OPEN', body: 'Other.', checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [] };
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ chats, HISTORY, projects, initialRefs, otherRefs, pull21, pull42 }) => {
+    const rightId = chats[1]?.id;
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: chats, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+      if (action === 'githubPulls') return { status: 200, body: body.id === rightId ? otherRefs : initialRefs };
+      if (action === 'githubReference' && body.summary) return { status: 404, body: { error: 'github-reference-unavailable' } };
+      if (action === 'githubReference' && body.number === 21 && body.id !== rightId) return { status: 200, body: pull21 };
+      if (action === 'githubReference' && body.number === 42 && body.id === rightId) return { status: 200, body: pull42 };
+      return new Promise(() => {});
+    } };
+  }, { chats, HISTORY, projects, initialRefs, otherRefs, pull21, pull42 });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
+  await box.waitFor({ timeout: 15000 });
+  return { page, box, errors };
+}
+
+test('#N in the message box is coloured for an existing PR and clicking it opens the PR view without changing the draft', { timeout: 90000 }, async (t) => {
+  const { page, box, errors } = await openComposerPrPage(t);
+  const draft = 'Look at #21 and #17 and #999 please';
+  await box.fill(draft);
+  const mark21 = page.locator('[data-slot="composer-marks"] [data-slot="pr-mark"][data-mark-click="21"]');
+  await mark21.waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('[data-slot="composer-marks"] [data-slot="pr-mark"]').count(), 2, 'only existing PRs are marked, not #999');
+  const [boxColor, markColor] = await page.evaluate(() => {
+    const ta = document.querySelector('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
+    const mk = document.querySelector('[data-slot="composer-marks"] [data-slot="pr-mark"][data-mark-click="21"]');
+    return [getComputedStyle(ta).color, getComputedStyle(mk).color];
+  });
+  assert.notEqual(markColor, boxColor, '#21 is link-coloured, distinct from plain text');
+
+  // Capture dark and light screenshots of the composer with highlighted #N links.
+  if (!process.env.GITHUB_ACTIONS) {
+    for (const theme of ['dark', 'light']) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+      await page.waitForTimeout(300);
+      console.log(`P9_SHOT o621-composer-pr-link-${theme} ` + (await page.screenshot()).toString('base64'));
+    }
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+  }
+
+  // Clicking directly on #21 opens the PR view and leaves the draft unchanged.
+  const rect = await mark21.boundingBox();
+  assert.ok(rect && rect.width > 0 && rect.height > 0, '#21 mark has layout geometry');
+  await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  const dialog = page.getByRole('dialog', { name: '#21 Ready PR' });
+  await dialog.waitFor({ timeout: 5000 });
+  assert.equal(await box.inputValue(), draft, 'draft is unchanged after opening PR view');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached', timeout: 5000 });
+
+  // Double-clicking #21 selects it and does not open the PR view.
+  await page.mouse.dblclick(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-slot="github-reference"]').count(), 0, 'double-clicking #21 does not open PR view');
+  const dblSelected = await box.evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd));
+  assert.ok(dblSelected.includes('21'), `double-clicking selected 21, got ${JSON.stringify(dblSelected)}`);
+
+  // Dragging across #21 selects text and does not open the PR view.
+  await page.mouse.move(rect.x - 10, rect.y + rect.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + rect.width + 20, rect.y + rect.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-slot="github-reference"]').count(), 0, 'dragging across #21 does not open PR view');
+  const selected = await box.evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd));
+  assert.ok(selected.includes('#21'), `dragging selected text containing #21, got ${JSON.stringify(selected)}`);
+
+  // Split view: clicking #42 in the right pane opens that pane's own PR view, not the left pane's.
+  await page.locator('[data-slot="sidebar-footer-split"]').click();
+  const paneBox = page.locator('[data-slot="split-pane"] textarea[aria-label="Message composer"]');
+  await paneBox.waitFor({ timeout: 5000 });
+  await paneBox.fill('See #42 in right pane');
+  const paneMark = page.locator('[data-slot="split-pane"] [data-slot="composer-marks"] [data-slot="pr-mark"][data-mark-click="42"]');
+  await paneMark.waitFor({ timeout: 5000 });
+  const paneRect = await paneMark.boundingBox();
+  assert.ok(paneRect && paneRect.width > 0, 'right pane #42 mark has layout geometry');
+  await page.mouse.click(paneRect.x + paneRect.width / 2, paneRect.y + paneRect.height / 2);
+  await page.getByRole('dialog', { name: '#42 Right pane PR' }).waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('[data-slot="github-reference"]').count(), 1, 'only the right pane PR view opened');
+  assert.equal(await paneBox.inputValue(), 'See #42 in right pane', 'right pane draft unchanged');
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('clicking anywhere else in a draft with #N only moves the cursor and does not open the PR view', { timeout: 90000 }, async (t) => {
+  const { page, box, errors } = await openComposerPrPage(t);
+  const draft = 'Look at #21 and #999 please';
+  await box.fill(draft);
+  const mark21 = page.locator('[data-slot="composer-marks"] [data-slot="pr-mark"][data-mark-click="21"]');
+  await mark21.waitFor({ timeout: 5000 });
+
+  const taRect = await box.boundingBox();
+  const markRect = await mark21.boundingBox();
+  assert.ok(taRect && markRect, 'textarea and mark have bounding boxes');
+
+  // Click near the start ("Look") before #21.
+  await page.mouse.click(taRect.x + 12, markRect.y + markRect.height / 2);
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('[data-slot="github-reference"]').count(), 0, 'clicking before #21 does not open PR view');
+  const startPos = await box.evaluate((el) => [el.selectionStart, el.selectionEnd]);
+  assert.equal(startPos[0], startPos[1], 'cursor is collapsed');
+  assert.ok(startPos[0] >= 0 && startPos[0] <= 5, `cursor moved to start of draft, got ${startPos[0]}`);
+
+  // Click to the right of #21 (on "please" / end of line).
+  await page.mouse.click(taRect.x + taRect.width - 20, markRect.y + markRect.height / 2);
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('[data-slot="github-reference"]').count(), 0, 'clicking after #21 does not open PR view');
+  const endPos = await box.evaluate((el) => [el.selectionStart, el.selectionEnd]);
+  assert.equal(endPos[0], endPos[1], 'cursor is collapsed');
+  assert.equal(endPos[0], draft.length, 'cursor moved to end of draft');
+  assert.equal(await box.inputValue(), draft, 'draft unchanged');
+
+  // Typing still works normally after clicking.
+  await page.keyboard.type('!');
+  assert.equal(await box.inputValue(), draft + '!');
+  assert.deepEqual(errors, []);
+  await page.close();
+});

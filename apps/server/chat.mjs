@@ -4456,6 +4456,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     projectsChanged: (hook) => { projectHooks.add(hook); },
     wakeAll: () => { for (const wake of listeners) wake('github'); }, // not an event: the live poll answers now, with server.mjs's counts
     asked: (hook) => { askedHooks.add(hook); },
+    // Every approval and question that stops a chat now, for the alerts and the app icon's number (push.mjs).
+    waiting: () => [...live].flatMap(([id, session]) => (session.solo ? [] : [...session.pending.keys()].map((request) => ({ id: request, chat: id })))),
     compacting: (id) => Boolean(live.get(id)?.compacting),
     stopAll,
     projects,
