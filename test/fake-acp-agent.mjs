@@ -804,6 +804,21 @@ const connection = acp.connectAgent(stream, {
     // Works until a file named go is in its folder, then ends on its own: messages queued meanwhile go when it ends.
     if (text === 'gate') { await say('gating'); while (!existsSync('go')) await new Promise((resolve) => setTimeout(resolve, 20)); await say('gated'); return { stopReason: 'end_turn' }; }
     // Review round 8 (O249): a turn that fails after a while, with no end of its own (the daemon's prompt-error path).
+    // "limit-error <message>" fails the turn with that message; "limit-reply <message>" ends it normally with the message as
+    // its reply; "limit-later <message>" says it in a run nobody prompted; "limit-told <message>" reports the plan's
+    // rejected window (resets in 2 h) first, says it and fails with it, then makes a tool call nobody prompted.
+    const limit = /^limit-(error|reply|later|told) ([^]+)$/.exec(text);
+    if (limit) {
+      const [, how, message] = limit;
+      if (how === 'reply') { await say('Working on it.\n'); await say('\n' + message + '\n'); return { stopReason: 'end_turn' }; }
+      if (how === 'later') { setTimeout(() => say(message), 300); await say('waiting'); return { stopReason: 'end_turn' }; }
+      if (how === 'told') await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 10, size: 1000, _meta: { '_claude/rateLimit': { status: 'rejected', rateLimitType: 'five_hour', resetsAt: Math.round(Date.now() / 1000) + 7200, isUsingOverage: false } } } });
+      if (how === 'told') {
+        await say(message);
+        setTimeout(() => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'after-limit', title: 'Look', kind: 'read', status: 'completed' } }), 300);
+      }
+      throw acp.RequestError.internalError(undefined, message);
+    }
     if (text === 'rate-limit') throw new acp.RequestError(-32603, 'Turn failed', { errorKind: 'rate_limit' });
     if (text === 'rate-limit-codex') throw new acp.RequestError(-32603, 'Turn failed', { codexErrorInfo: 'usageLimitExceeded' });
     if (text === 'rate-limit-nested') throw new acp.RequestError(-32603, 'Request failed', { code: 'rate_limit_exceeded' });
