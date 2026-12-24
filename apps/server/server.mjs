@@ -54,6 +54,7 @@ import { SIGN_IN_KIND } from './agents.mjs'; // its own line: CAT-1a edits the o
 import { loginPage, loginScript } from './login-page.mjs';
 import { authority, stillAuthorized } from './authority.mjs';
 import { createPhoneErrors } from './phone-errors.mjs';
+import { createPush } from './push.mjs';
 import { daemonEditor, editorProblem, editorDownload, EDITOR_DIR } from '../desktop/editor-host.mjs';
 import { AGENTS, adminCommand, wizardDependencies, found as onPath } from './deps.mjs';
 import pkg from '../../package.json' with { type: 'json' };
@@ -84,6 +85,7 @@ function cookieValue(header, name) {
 }
 const READS = ['GET', 'HEAD', 'OPTIONS'];
 const isPublic = (route) => PUBLIC_ROUTES.some((prefix) => route === prefix || route.startsWith(prefix + '/'));
+const CHAT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const TERMINAL_SOCKET = /^\/terminals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/socket$/;
 // An upgrade's path, or null. Only an origin-form target ('/x') is parsed: 'GET //' throws in new URL, and an upgrade
 // callback is outside Hono's error handler, so it would end the daemon.
@@ -287,7 +289,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       isLinkActive: (id) => Boolean(links?.isLinkActive(id)),
       onDeviceChange: () => { void links?.broadcastSync(); },
     });
-    made.onClose((device) => phoneRoots.delete(device));
+    made.onClose((device) => { phoneRoots.delete(device); push.sweep(); }); // unpaired: its alerts end with it
     return made;
   };
   let auth = null; // made with the phone listener: at the start with the remote flags, or later by openRemote below
@@ -394,6 +396,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return turn;
   };
   const mcp = createMcp({ workspace, recovery, state, settingsFile, settings: () => settings, mission: () => mission, chat, readOnly, protection, useSpace, changeSettings: (change) => changeSettings(change), usage: async () => ({ ...await usageNow(), planSizes: sizes?.() }), macros, community });
+  // Alerts on paired devices (SECURITY.md § Alerts): sent only while a device can reach this P9.
+  const push = createPush({ db: ledger.db, chat, asks: mcp.ownerAsks, on: () => Boolean(auth) });
   // Dev Focus's second root (threat model row 41): a folder outside the workspace, set only by the desktop (POST /dev/root),
   // kept in memory only, and checked again on every use, as notes roots are. A save names it by the path main set, so a save from
   // the page of a folder Dev Focus has since left is refused, never written into the new one.
@@ -765,7 +769,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/next-message', async (c) => { const b = await json(c).catch(() => null);
     return reply(c, { status: 200, ...(b?.codex !== undefined ? chat.setCodexGuess(b.codex) : chat.setNextMessage(b?.on)) }); });
   api.post('/chat', async (c) => reply(c, await chat.create(await json(c), c.req.header('x-p9-op'))));
-  api.get('/chat/events', async (c) => { const only = c.req.query('only'), until = c.req.query('until'), tail = c.req.query('tail');
+  api.get('/chat/events', async (c) => { const only = c.req.query('only'), look = c.req.query('look')?.split(',').filter((id) => CHAT_ID.test(id)).slice(0, 16), until = c.req.query('until'), tail = c.req.query('tail');
+    // look: the chats a focused window has on screen as it asks, so an alert about one is not sent (push.mjs).
+    if (look?.length) push.look(look);
     // github (sent only while the page is on screen): the count of GitHub changes it last heard. The reply carries the count
     // now, at once when it is another; the page then reads again what it shows of them.
     const heard = c.req.query('github'); if (heard !== undefined) github.seen();
@@ -1381,7 +1387,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const linkSync = () => { void links?.broadcastSync().catch(() => { /* the next round tries again */ }); };
   archiveTimers.push(setTimeout(linkSync, Math.min(10_000, P9_LINK_SYNC_MS)), setInterval(linkSync, P9_LINK_SYNC_MS));
   archiveTimers.forEach((timer) => timer.unref());
-  server.on('close', () => { archiveTimers.forEach(clearTimeout); memory.close(); });
+  server.on('close', () => { archiveTimers.forEach(clearTimeout); memory.close(); push.stop(); });
   // The phone listener: made here, bound on 127.0.0.1 by main.mjs (the start-up flags) or address.mjs. It opens and closes
   // while the daemon runs: the routes above read remote and auth when a request comes in, so nothing restarts.
   const openRemote = (options) => {
@@ -1605,6 +1611,12 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       if (!row || row.login !== 'device:' + c.get('device')) return c.json({ state: 'unknown' }, 404);
       return c.json(row.state === 'done' ? { state: 'done', status: row.status, body: row.body } : { state: row.state });
     });
+    // Alerts (SECURITY.md § Alerts): each paired device turns its own on and off. A linked machine's window has no device here.
+    remoteApp.use('/push/*', (c, next) => (c.get('device').startsWith('link:') ? c.json({ error: 'device-required' }, 403) : next()));
+    remoteApp.get('/push', (c) => reply(c, push.shown(c.get('device'))));
+    remoteApp.post('/push/save', async (c) => reply(c, push.save(c.get('device'), await json(c))));
+    remoteApp.post('/push/off', (c) => reply(c, push.off(c.get('device'))));
+    remoteApp.post('/push/test', async (c) => reply(c, await push.test(c.get('device'))));
     remoteApp.get('/', (c) => c.redirect('/next/'));
     // The old phone page's address, kept by home-screen apps and bookmarks, with any #chat= link (kept by the browser).
     remoteApp.get('/phone', (c) => c.redirect('/next/'));

@@ -396,7 +396,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // off screen (the bell's "<agent> finished"); failed, it errored. A chat on screen in a focused window is seen (emit).
   const unseen = (() => { try { return JSON.parse(localStorage.getItem('p9-unseen') || '{}') || {}; } catch { return {}; } })();
   const keepUnseen = () => { try { localStorage.setItem('p9-unseen', JSON.stringify(unseen)); } catch {} };
-  const onScreen = id => (id === active || panes.has(id)) && base.getState().focus === 'chat' && (globalThis.document?.hasFocus?.() ?? true);
+  // isDrawn: whether this store's open chat is the one drawn (multi-store.mjs draws one machine's at a time).
+  let isDrawn = () => true;
+  const onScreen = id => (id === active && isDrawn() || panes.has(id)) && base.getState().focus === 'chat' && !globalThis.document?.hidden && (globalThis.document?.hasFocus?.() ?? true);
   const seen = id => { if (id && unseen[id] && onScreen(id)) { delete unseen[id]; keepUnseen(); } };
   // A turn that ends with no held message that starts the next one, off screen, leaves its mark; with the window in the
   // background, also a desktop notice that opens the chat. A note and a message waiting for a paused sprint start no turn
@@ -1047,7 +1049,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // The daemon holds it up to 8 s: one with no answer after 20 (a link a phone's sleep cut) is dropped and asked again, and
       // the page shown again or back online asks again at once. One that answers after a catch-up (era) is from the old cursor.
       const was0 = era;
-      let late; const r = await Promise.race([call('events', { after: cursor, wait: 8000, ...(!globalThis.document?.hidden && { github: githubSeen }) }), new Promise(res => { wake = res; late = setTimeout(res, 20000, {}); })]);
+      // look: the chats being looked at, so a phone gets no alert about one.
+      let late; const r = await Promise.race([call('events', { after: cursor, wait: 8000, ...(!globalThis.document?.hidden && { github: githubSeen }), look: [active, ...panes.keys()].filter(onScreen) }), new Promise(res => { wake = res; late = setTimeout(res, 20000, {}); })]);
       wake = null; clearTimeout(late);
       if (stopped) return;
       if (r === WOKE || was0 !== era || catching) { await catching; continue; }
@@ -1241,6 +1244,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The chat's quick note: args {} reads it, { text, rev } saves it (quick-note-state.mjs holds the box's state).
     quickNote: (id, args) => call('quickNote', { id, ...args }),
     selectChat(chatId) { if (!chats.has(chatId)) return false; openChat(chatId); return true; },
+    setDrawn(fn) { isDrawn = fn; },
     // A chat in split view's right pane: the store as that pane sees it, its history read. A chat it opens (pick) replaces
     // the pane's, not the open chat. Its state leaves the Workspace card out: the card is the open chat's.
     view(id, pick) {
