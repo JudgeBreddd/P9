@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { daemon, http, authenticated, root } from './helpers.mjs';
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
@@ -30,7 +31,14 @@ async function attach(t, instance, conversation) {
 }
 
 test('O164 done means merged: the worker\'s ring counts a merged item only — a passed-but-unmerged item stays 0/3, a ticked box with no merge moves nothing, the merge moves it to 1/3', { timeout: 300000 }, async (t) => {
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  // O611: the daemon's wall clock, stepped from here (the ms in `clock`); its monotonic clock is left alone.
+  let clock;
+  const instance = await daemon(t, undefined, false, async ({ workspace }) => {
+    clock = path.join(workspace, '..', 'clock');
+    const preload = path.join(workspace, '..', 'clock.mjs');
+    fs.writeFileSync(preload, `import fs from 'node:fs'; const wall = Date.now.bind(Date); Date.now = () => { try { return wall() + Number(fs.readFileSync(${JSON.stringify(clock)}, 'utf8')); } catch { return wall(); } };`);
+    return { args: ['--acp-override', fake], env: { NODE_OPTIONS: '--import=' + pathToFileURL(preload).href } };
+  });
   const ws = instance.workspace;
   await call(instance, '/file-protection', 'POST', { on: false });
   // P9 learns Claude's model and effort lists when it first runs: one chat before the press.
@@ -97,6 +105,12 @@ test('O164 done means merged: the worker\'s ring counts a merged item only — a
   assert.deepEqual(st.done, { merged: 0, ticked: 1, unproven: 0, total: 3 }, 'the second read within the window answered from the recorded evidence');
   assert.equal(fs.statSync(fetchHead).mtimeMs, fetched, 'two status reads within 30 s ran one fetch');
   assert.deepEqual([st.workers.find((w) => w.key === 'w1').work.done, (await queue()).done], [0, 0]);
+  // A sleeping computer stops the monotonic clock: the wall clock alone ends the window.
+  fs.writeFileSync(clock, '31000');
+  await status();
+  assert.notEqual(fs.statSync(fetchHead).mtimeMs, fetched, 'no fetch after a sleep longer than the window');
+  // Then the wall clock is set back: the next look below must still fetch once 30 real seconds have passed.
+  fs.writeFileSync(clock, '-1200');
 
   // The merge: the reviewed head reaches the remote's main line, and P9's own look records it. The look waits out the
   // 30 s fetch window (a read sooner would answer from the record and miss it).

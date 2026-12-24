@@ -32,9 +32,13 @@ export const turnKey = e => e.shiftKey || e.altKey || e.ctrlKey || e.metaKey ? n
 // What Escape in the box does while a turn runs. 'pass': an IME composition or a popup over the box owns the key, so it
 // is left alone. 'stop': the user pressed another key or the pointer in this window within ESC_FRESH ms before it.
 // 'again': nobody acted lately (a key sent to the window from elsewhere, with nobody at it, stopped turns), so it asks
-// for a second press. acted: the time of that last key or pointer press.
+// for a second press. idle: the ms since that last key or pointer press.
+// A moment on both clocks, and the time since it: a wall clock set back does not make it recent again, and time asleep,
+// which performance.now() skips on Linux, still counts. No moment yet: forever ago.
+export const stamp = () => ({ mono: performance.now(), wall: Date.now() });
+export const msSince = at => at ? Math.max(performance.now() - at.mono, Date.now() - at.wall) : Infinity;
 export const ESC_FRESH = 4000;
-export const escapeDoes = (e, { popup, acted, now }) => e.isComposing || popup ? 'pass' : now - acted <= ESC_FRESH ? 'stop' : 'again';
+export const escapeDoes = (e, { popup, idle }) => e.isComposing || popup ? 'pass' : idle <= ESC_FRESH ? 'stop' : 'again';
 export const ESC_AGAIN = 'Press Esc again to stop this turn.';
 // A Stop tapped within STOP_GUARD ms of a send from this window was meant for Send (the button swapped under the finger,
 // or a double tap): it is not taken, and STOP_AGAIN says why.
