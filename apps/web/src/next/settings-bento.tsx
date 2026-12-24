@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Row } from "./settings"
+import { ownCall } from "./phone-chat.mjs"
 import { say } from "./say"
 import { missionKeys, missionShown, missionValue } from "../mission-files.mjs"
 import { WIZ_ERR } from "../wiz-err.mjs"
@@ -30,10 +31,10 @@ export default function BentoPage() {
   const [files, setFiles] = React.useState<Files | null | undefined>(undefined)
   const [errs, setErrs] = React.useState<Record<string, string>>({})
   React.useEffect(() => {
-    p9()?.chat?.("missionFiles", {}).then((r: Answer) => setFiles(r?.status === 200 ? r.body?.settings ?? {} : null), () => setFiles(null))
+    ownCall("missionFiles").then((r: Answer) => setFiles(r?.status === 200 ? r.body?.settings ?? {} : null), () => setFiles(null))
   }, [])
   const put = async (k: string, v: unknown) => {
-    const r: Answer = await p9().chat("saveMissionFiles", { [k]: v }).catch(() => ({ status: 503, body: { error: "daemon-unavailable" } }))
+    const r: Answer = await ownCall("saveMissionFiles", { [k]: v }).catch(() => ({ status: 503, body: { error: "daemon-unavailable" } }))
     if (r.status === 200) { setFiles(r.body?.settings ?? {}); setErrs((e) => ({ ...e, [k]: "" })) } else setErrs((e) => ({ ...e, [k]: why(r) }))
   }
   const pick = async (k: string, kind: string) => {

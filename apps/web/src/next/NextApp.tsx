@@ -195,6 +195,7 @@ const DeskBento = lazy(() => import("./phone-board").then((m) => ({ default: m.D
 const ReplyFile = lazy(() => loadFiles().then((m) => ({ default: m.ReplyFile })))
 const Anymouse = lazy(() => import("./anymouse"))
 const CommandListDialog = lazy(() => import("./command-list"))
+const GithubPage = lazy(() => import("./github-page"))
 const UsagePage = lazy(() => import("./usage-page").then((m) => ({ default: m.UsagePage })))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
@@ -215,6 +216,7 @@ const SIDEBAR_DEFAULT = 256
 const SIDEBAR_MIN = 200
 const SIDEBAR_MAX = 420
 const READING_MAX_WIDTH = 760
+const GITHUB_MAX_WIDTH = 1080 // the GitHub page: its rows have a column on the right
 
 type FileNode = {
   id: string
@@ -725,7 +727,7 @@ function useMediaQuery(query: string): boolean {
 type FooterPage = Exclude<SidebarFooterAction, "settings" | "updates" | "split" | "jobs"> | "files" | "bento"
 // A Mission focus left from before shows Bento, and keeps Bento's terminal.
 const termFocus = (f: string) => (f === "mission" ? "bento" : f)
-const PAGE_COPY: Record<Exclude<FooterPage, "usage" | "files" | "bento">, { title: string; body: string }> = { // usage: usage-page.tsx, files: files.tsx
+const PAGE_COPY: Record<Exclude<FooterPage, "usage" | "github" | "files" | "bento">, { title: string; body: string }> = { // usage: usage-page.tsx, github: github-page.tsx, files: files.tsx
   terminal: { title: "Terminal", body: "The terminal opens in the P9 desktop app." },
 }
 
@@ -1002,7 +1004,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           when: (e?: KeyboardEvent) => storeRef.current.getState().focus === "chat" && storeRef.current.getState().chats.some((c: ChatThread) => c.id === chatsSeen.current[1] && !c.archived) && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"]') }],
       ...([["Zoom in", "Equal", 0.1, "="], ["Zoom out", "Minus", -0.1, "-"], ["Reset zoom", "Digit0", 0, "0"]] as const).map(([label, code, step, k]) => [label, () => zoomTo(step ? zoomNow() + step : 1),
         { hint: `Ctrl ${k}`, key: (e: KeyboardEvent) => e.code === code && e.ctrlKey && !e.altKey, when: () => !!(window as any).p9?.setSettings && !!settings.get() }] as const),
-      ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []),
+      ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ["GitHub", () => { setPage("github"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []),
       // Only where Settings has a Stop all to show: none in sample data.
       ...((store as any).stopAll ? [["Stop all sessions", () => { setSettingsAt({ page: "General", id: "session-controls" }); setSettingsOpen(true) }] as const] : []),
       // The Files card on a desktop; a phone's Files page.
@@ -1391,6 +1393,20 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (el) setRowGo(null)
   })
   const rowPr = rowGo?.id === activeId && Date.now() - rowGo.at <= 5000 ? rowGo.pr : undefined
+  // An Ask's #N is the PR of the asking chat's repository. The open chat's view reads that same repository: it opens here.
+  // Another one (a worker's, listed in a front chat): that chat opens, then its view, as a sidebar row's PR number does.
+  const askProse = (ask: UserAsk) => {
+    const t = chats.find((c) => c.id === ask.chat), repo = t && githubOf(t)?.repo
+    if (!t || !repo) return undefined
+    // Another machine's chat reads through its own machine.
+    return (text: string) => repo === githubRepo && t.machineId === activeChat?.machineId ? <GitHubText text={text} /> : <span onClick={(e) => {
+      const number = (e.target as Element).closest<HTMLElement>("[data-github-reference]")?.dataset.githubReference
+      if (!number) return
+      e.stopPropagation() // the open chat's view would read its own repository
+      if (!floatStack) closeCards()
+      goRow(t, Number(number))
+    }}><GitHubText text={text} /></span>
+  }
   // Why a file was not attached (the old screen's words), under the box until the next send or another chat. A send clears
   // it, so one shown is newer than the chat's sendError and is said first.
   const [attachSay, setAttachSay] = React.useState<string | null>(null)
@@ -1977,6 +1993,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // Dev Focus with the chat beside the editor: the cards stay the drawer, so they never run over the chat.
   const besideRef = React.useRef(false)
   besideRef.current = snap.focus === "dev" && devChat
+  const wideRef = React.useRef(false)
+  wideRef.current = page === "github"
   const computeSteadyColumn = React.useCallback(() => {
     const el = chatMainRef.current
     if (!el || typeof window === "undefined") return
@@ -1997,25 +2015,19 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     }
     const pad = 32
     const avail = Math.max(0, rect.width - pad * 2)
-    const baseWidth = Math.min(READING_MAX_WIDTH, avail)
-    const idealViewportLeft = (vw - baseWidth) / 2
-    const minViewportLeft = rect.left + pad
-    const maxViewportLeft = rect.left + rect.width - pad - baseWidth
-    const clampedViewportLeft = Math.max(minViewportLeft, Math.min(maxViewportLeft, idealViewportLeft))
-    const marginLeft = Math.max(0, Math.round(clampedViewportLeft - rect.left - pad))
-
-    let width = baseWidth
-    if (hasRightPanelRef.current) {
-      const panelLeft = rect.right - 300
-      const maxRight = panelLeft - 20
-      if (clampedViewportLeft + width > maxRight) {
-        width = Math.max(300, Math.floor(maxRight - clampedViewportLeft))
-      }
-    }
-
-    const w = `${Math.round(width)}px`
-    const ml = `${marginLeft}px`
     for (const c of cols) {
+      const baseWidth = Math.min(c === threadColRef.current && wideRef.current ? GITHUB_MAX_WIDTH : READING_MAX_WIDTH, avail)
+      const idealViewportLeft = (vw - baseWidth) / 2
+      const minViewportLeft = rect.left + pad
+      const maxViewportLeft = rect.left + rect.width - pad - baseWidth
+      const clampedViewportLeft = Math.max(minViewportLeft, Math.min(maxViewportLeft, idealViewportLeft))
+      const marginLeft = Math.max(0, Math.round(clampedViewportLeft - rect.left - pad))
+      let width = baseWidth
+      if (hasRightPanelRef.current) {
+        const maxRight = rect.right - 300 - 20
+        if (clampedViewportLeft + width > maxRight) width = Math.max(300, Math.floor(maxRight - clampedViewportLeft))
+      }
+      const w = `${Math.round(width)}px`, ml = `${marginLeft}px`
       if (c.style.width !== w) c.style.width = w
       if (c.style.marginLeft !== ml) c.style.marginLeft = ml
     }
@@ -2721,13 +2733,14 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         </Collapsible>
       )}
 
-      {/* A phone's drawer foot holds Settings only: Usage and Terminal are its bottom tabs, and it has no room to split. */}
+      {/* A phone's drawer foot: Usage and Terminal are its bottom tabs, and it has no room to split. */}
       {isPhone ? (
-        <div data-slot="sidebar-footer" className="flex shrink-0 items-center gap-1 border-t border-border pt-2.5">
+        <div data-slot="sidebar-footer" className="flex shrink-0 flex-wrap items-center gap-1 border-t border-border pt-2.5">
           <Button type="button" variant="ghost" size="sm" data-slot="sidebar-footer-settings" aria-pressed={settingsOpen}
             onClick={() => { setSettingsOpen(true); setMobileDrawer(null) }} className="text-muted-foreground">
             <SettingsIcon />Settings
           </Button>
+          <Button variant="ghost" size="sm" data-slot="sidebar-footer-github" onClick={() => { setPage("github"); showChat(); setMobileDrawer(null) }} className="text-muted-foreground">GitHub</Button>
           <Button variant="ghost" size="sm" data-slot="sidebar-footer-jobs" onClick={() => setJobsOpen(!jobsOpen)} className="text-muted-foreground">Scheduled jobs</Button>
           <Button variant="ghost" size="sm" data-slot="sidebar-footer-updates" aria-pressed={updatesOpen} onClick={() => setUpdatesOpen(!updatesOpen)} className="text-muted-foreground">Updates</Button>
         </div>
@@ -3072,7 +3085,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     <div key={ask.id} className="flex flex-col gap-1">
                     {ask.from && <p data-slot="ask-from" className="truncate text-xs text-muted-foreground">From {ask.from}</p>}
                     <React.Suspense fallback={null}>
-                    <AskBlock ask={ask} onAnswer={(text) => answerAsk(ask.id, text, "list")}
+                    <AskBlock ask={ask} prose={askProse(ask)} onAnswer={(text) => answerAsk(ask.id, text, "list")}
                       onJump={inChat ? () => {
                         if (!floatStack) closeCards()
                         document.querySelector(`[data-ask-block="${CSS.escape(ask.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })
@@ -3347,6 +3360,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             ref={threadColMount}
             data-slot="thread-column"
             className="next-col mx-auto flex w-full max-w-[760px] flex-col gap-5"
+            style={page === "github" ? { maxWidth: "none" } : undefined} // computeSteadyColumn sets its width
           >
             {projectPage && isLive && !page && sprintLead ? (
               <React.Suspense fallback={null}>
@@ -3410,6 +3424,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               /></React.Suspense>
             ) : page === "usage" ? (
               <React.Suspense fallback={null}><UsagePage names={usageNames} onClose={() => setPage(null)} /></React.Suspense>
+            ) : page === "github" ? (
+              <React.Suspense fallback={null}><GithubPage projects={snap.projects as any} chats={chats as any} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} onClose={() => setPage(null)} /></React.Suspense>
             ) : page === "files" ? (
               <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile}
                 changes={isLive && snap.activeChatId && activeChat ? { chatId: snap.activeChatId, title: activeChat.title, st: gitSnap?.st ?? null, refresh: () => (store as unknown as { gitRead: () => void }).gitRead(),
@@ -3512,7 +3528,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   const ask = msg.userAsk
                   return (
                     <div key={msg.id} data-ask-block={ask.id} className="min-w-0">
-                      <React.Suspense fallback={null}><AskBlock ask={ask} onAnswer={(text) => answerAsk(ask.id, text, "chat")} /></React.Suspense>
+                      <React.Suspense fallback={null}><AskBlock ask={ask} prose={askProse(ask)} onAnswer={(text) => answerAsk(ask.id, text, "chat")} /></React.Suspense>
                     </div>
                   )
                 }
@@ -4071,6 +4087,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         return why
       }}
       ask={(n) => {
+        if (!floatStack) closeCards() // opened from the Asks drawer, the box it writes into is under it
         patchDraft((d) => ({ ...d, text: `${d.text}${/\S$/.test(d.text) ? " " : ""}#${n} ` }))
         requestAnimationFrame(() => { const box = composerBox(); box?.focus(); box?.setSelectionRange(box.value.length, box.value.length) })
       }} />

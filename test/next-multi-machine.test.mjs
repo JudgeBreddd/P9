@@ -205,6 +205,14 @@ test('two real daemons: machine list persistence, version gate, hold switch, mer
     assert.notEqual((await tA('chatFolder', about)).status, 200, 'the primary machine does not know that chat');
     assert.equal((await multi.chatCall(b1.conversation, 'chatFolder', about)).status, 200);
 
+    // Settings changes this page's own P9's profiles, whichever machine the open chat is on.
+    const url = 'https://models.example.test/api';
+    assert.equal((await tA('profileSave', { name: 'Alpha Cloud', baseUrl: url, models: ['m1'] })).status, 200);
+    multi.selectChat(b1.conversation);
+    await multi.reloadProfiles();
+    assert.deepEqual(primary.runners().profiles.map((p) => p.name), ['Alpha Cloud']);
+    assert.deepEqual(multi.runners().profiles, [], 'the open chat\'s machine has none');
+
     // Unsubscribing hook removes it from all connected peers cleanly.
     offPutBack();
 
@@ -395,6 +403,25 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
     tB.close();
     await page.close().catch(() => {});
   }
+});
+
+test('a new chat for a named project starts on the machine that project is on and opens; one refused there says why', async () => {
+  const made = [], store = (name, project) => { const chats = []; let active = null, error = null; return { start() { return this; }, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [],
+    getState: () => ({ chats, activeChatId: active, projects: [{ id: project }], archivedProjects: [], openAsks: [], live: { error } }), selectChat: (id) => { active = id; return true; },
+    addChat: async (o) => { if (o.agent === 'none') { error = 'No such agent.'; return null; } made.push([name, o]); const id = name + made.length; chats.push({ id }); if (!o.quiet) active = id; return id; } }; };
+  const machines = [{ id: 'here', local: true, status: 'connected' }, { id: 'far', status: 'connected' }];
+  const multi = createMultiStore(store('here', 'p-here'), { primary: () => machines[0], list: () => machines, get: (id) => machines.find((m) => m.id === id), transportOf: () => () => {}, subscribe: () => () => {} },
+    { createStore: () => store('far', 'p-far') });
+  const now = () => { const s = multi.getState(); return [s.activeChatId, s.live.error]; };
+  assert.equal(await multi.addChat({ projectId: 'p-here' }), 'here1');
+  assert.equal(await multi.addChat({ projectId: 'p-far', quiet: true }), 'far2');
+  assert.deepEqual(now(), ['here1', null]); // quiet: the chat showing stays
+  assert.equal(await multi.addChat({ projectId: 'p-far', agent: 'none' }), null);
+  assert.deepEqual(now(), ['here1', 'No such agent.']);
+  assert.equal(await multi.addChat({ projectId: 'p-far', title: 'Work' }), 'far3');
+  assert.equal(now()[0], 'far3');
+  assert.deepEqual(made.map(([name]) => name), ['here', 'far', 'far']);
+  assert.equal(await multi.addChat({}), 'far4'); // no project: the machine showing
 });
 
 test('expandAddress: a bare MagicDNS name or a scheme-less ts.net name becomes an https address; nothing else gets looser', () => {

@@ -89,7 +89,8 @@ export const projectRoutes = (uuid) => {
     githubArtifacts: ({ id, number, artifact, picture, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && !Object.keys(rest).length
       && (artifact === undefined ? picture === undefined : Number.isSafeInteger(artifact) && artifact > 0 && Number.isSafeInteger(picture) && picture >= 0)
       && ['GET', `/chat/${id}/github/${number}/artifacts${artifact === undefined ? '' : `/${artifact}/${picture}`}`],
-    githubPulls: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/github`],
+    // wide: what the GitHub page's rows show. id may be a project's own there, as githubReference's may.
+    githubPulls: ({ id, wide, ...rest }) => uuid(id) && (wide === undefined || wide === true) && !Object.keys(rest).length && ['GET', `/chat/${id}/github${wide ? '?wide=1' : ''}`],
     gitPr: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/git/pr`],
     gitAct: ({ id, act, ...rest }) => uuid(id) && body(act) && !Object.keys(rest).length && ['POST', `/chat/${id}/git`, act],
     moveChat: ({ id, project, ...rest }) => uuid(id) && (project === null || uuid(project)) && !Object.keys(rest).length && ['POST', `/chat/${id}/project`, { project }],

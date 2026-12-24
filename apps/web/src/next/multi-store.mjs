@@ -33,6 +33,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
   const projectOwner = new Map(); // projectId -> machineId
   const askOwner = new Map(); // askId -> machineId
   let activeOwner = catalog.primary().id;
+  let farSay = null; // why another machine did not make the last New chat, until a chat is opened or New chat is pressed again
   let stopped = false;
 
   const emit = () => {
@@ -74,7 +75,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         if (!secondaries.has(m.id)) {
           const transport = catalog.transportOf(m.id);
           if (transport) {
-            const st = createStore(createFakeStore(), transport, sendCap, preload, usage, pickFolder).start();
+            const st = createStore(createFakeStore(), transport, sendCap, preload, usage, pickFolder, true).start();
             const unsub = st.subscribe(() => emit());
             const hookUnsubs = makeHookMap();
             for (const name of STORE_HOOKS) {
@@ -193,6 +194,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
 
     return {
       ...activeState,
+      ...(farSay && { live: { ...activeState.live, error: activeState.live?.error ?? farSay } }),
       focus: primaryState.focus,
       selectedProjectId: primaryState.selectedProjectId,
       chats: mergedChats,
@@ -289,7 +291,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       if (!owner) return false;
       const st = storeFor(owner);
       if (!st) return false;
-      activeOwner = owner;
+      activeOwner = owner; farSay = null;
       const ok = st.selectChat(chatId);
       emit();
       return ok;
@@ -326,8 +328,20 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         ? { status: 200, body: { hits, ...(more && { more }), ...(partial && { partial }) } }
         : (results[0]?.r ?? { status: 503, body: { error: 'daemon-unavailable' } });
     },
+    // Settings changes this page's own profiles, whichever machine the open chat is on.
+    reloadProfiles: () => primaryStore.reloadProfiles?.(),
     async reload() {
       await Promise.all(allStores().map(([, st]) => st.reload?.().catch(() => null)));
+    },
+    // A new chat starts on the machine its project is on, whichever chat is showing, and is opened as one here is (quiet: not).
+    async addChat(opts = {}) {
+      const st = opts.projectId ? resolveProjectStore(opts.projectId) : ownerStore();
+      farSay = null;
+      const id = await st.addChat(opts);
+      if (opts.quiet || st === ownerStore()) return id;
+      if (id) api.selectChat(id);
+      else { farSay = st.getState(false).live?.error ?? null; emit(); }
+      return id;
     },
     view(chatId, pick) {
       return resolveChatStore(chatId).view(chatId, pick);

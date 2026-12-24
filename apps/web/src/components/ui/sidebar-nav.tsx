@@ -14,6 +14,7 @@ import {
   ShieldIcon,
   TerminalIcon,
   ZapIcon,
+  GitPullRequestIcon,
 } from "lucide-react"
 
 import { cn } from "@/lib/utils"
@@ -315,12 +316,13 @@ export function SidebarNav({
   )
 }
 
-/* Quiet single-row icon footer: Usage, Terminal, Split view, Scheduled jobs, Updates, Settings. The buttons shrink
+/* Quiet single-row icon footer: Usage, GitHub, Terminal, Split view, Scheduled jobs, Updates, Settings. The buttons shrink
    together at the narrowest sidebar, so the last one never hangs past its edge. */
-export type SidebarFooterAction = "usage" | "terminal" | "split" | "jobs" | "updates" | "settings"
+export type SidebarFooterAction = "usage" | "github" | "terminal" | "split" | "jobs" | "updates" | "settings"
 
 const FOOTER_ITEMS: { id: SidebarFooterAction; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "usage", label: "Usage", Icon: ChartNoAxesColumnIcon },
+  { id: "github", label: "GitHub", Icon: GitPullRequestIcon },
   { id: "terminal", label: "Terminal", Icon: TerminalIcon },
   { id: "split", label: "Split view", Icon: Columns2Icon },
   { id: "jobs", label: "Scheduled jobs", Icon: CalendarClockIcon },

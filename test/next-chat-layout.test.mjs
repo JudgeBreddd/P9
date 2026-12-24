@@ -484,7 +484,7 @@ test('the sidebar footer fits at the narrowest sidebar, and the P9 mark is a rou
         .filter(([, r]) => r.left < s.left || r.right > s.right - 1 || r.width < 20).map(([n, r]) => `${n} ${Math.round(r.left)}..${Math.round(r.right)} of ${Math.round(s.left)}..${Math.round(s.right)}`) };
     });
     assert.ok(fit.width < 200, `the sidebar is at its narrowest (${fit.width})`);
-    assert.equal(await footer.locator('button').count(), 6);
+    assert.equal(await footer.locator('button').count(), 7);
     assert.deepEqual(fit.out, [], 'every footer button is inside the sidebar and at least 20px wide');
     const corner = await page.locator('header [data-slot="brand-mark"]').evaluate((el) => getComputedStyle(el).borderTopLeftRadius);
     assert.equal(corner, '23%', 'the P9 mark has the app icon\'s corners, not a circle');

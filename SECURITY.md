@@ -342,6 +342,15 @@ enrollment mutation; a missing or different Origin is 403.
   shared list or ask for a pass in a listed device's name, neither of which an unlink undoes. After unlinking a machine
   you no longer trust, reset. Another machine's 401 or 423 while linking is answered here as 502, so it never reads as
   this machine ending the phone's session.
+- **Settings.** A signed-in phone reads and changes what the desktop's Settings pages do: who may start workers, Asks and
+  the front chat, the New chat defaults, notices, the archive, delete and stop times, the Git writer, the terminal
+  greeting, the Usage tabs, Bento's files and provider profiles. Each goes through the session, Origin check, CSRF
+  check and operation ledger, and through the same value checks as the desktop's. So anyone holding your unlocked,
+  signed-in phone can set the mode workers start in under Unrestricted, shorten the time after which archived chats are deleted,
+  or save a profile whose key command P9 runs as you at the next chat start. None of that is more than the terminal the
+  same phone can already open, but it stays after the phone is revoked: after losing a phone, look through Settings
+  too. A window signed in through a linked machine can change these as well (one trust zone, below). Dev Focus shows no
+  page on a phone: it holds that computer's own switches.
 - **Desktop only.** `/setup` (it names the workspace and settings file), `/machines/address` (the Private https
   address switch: turned off from a phone it would cut that phone off with no way back) and `/machines/links/ssh` (linking
   over ssh, below) exist only on the Unix socket; on TCP they are 404 (a linked machine's window, which may change no
@@ -383,7 +392,7 @@ enrollment mutation; a missing or different Origin is 403.
   clears it, so an attacker who can also restart the daemon gets a fresh 10 tries (restarting it already
   needs your account).
 - **"The desktop" here means the owner-only Unix socket.** The window's Settings > Remote Connect > Devices, and the
-  phone's Settings > Devices, list the waiting requests (name, code, when each lapses) with Approve and Refuse, and the
+  phone's same page, list the waiting requests (name, code, when each lapses) with Approve and Refuse, and the
   signed-in devices with Remove (revoke). The window reaches `/devices` through main's IPC over that socket. Lock, reset
   and the audit list have no button: they are `pnpm teh devices` on the computer (README).
 - **The 6-digit code** is shown on the phone and by `teh devices` for you to compare by eye;
@@ -399,8 +408,8 @@ enrollment mutation; a missing or different Origin is 403.
   address, only within the same tailnet, and never with this machine's or another linked machine's address.
 - **Linking over ssh.** **Link** on a machine starts it, and the route is on the owner-only desktop socket: a phone, a
   linked machine and an agent's P9 tools have none. P9 logs in with your own `ssh`, keys first (P9's own key too, once you
-  let Remote Connect make one), and reaches the P9 there on its owner-only socket, as you would sitting at it. There it
-  may do these things, and nothing else: start or install P9 when it is not running or not there (Linux; the Always-on P9
+  let Remote Connect make one), and reaches the P9 there on its owner-only socket (on Windows its named
+  pipe, below), as you would sitting at it. There it may do these things, and nothing else: start or install P9 when it is not running or not there (Linux; the Always-on P9
   for your user, never as root: what needs an admin is shown as a command for you to run), update a P9 that is too old
   after you press **Update and link** (one on Temporary is replaced by the Always-on P9, and the card says so first), turn
   on **Private https address** on both machines, end the link it already has with this machine when that is only half
@@ -420,10 +429,15 @@ enrollment mutation; a missing or different Origin is 403.
   - A **password**, when no key works, goes from the form through the desktop socket to ssh as in "Server mode ssh
     passwords" below, answers one password question once, and only that machine's: when a jump host on the way (as `ssh
     -G` shows) asks for a password, P9 stops. An ssh from before it put user@host in front of a machine's own questions
-    can't show a jump host that words its question as the other machine's. On Windows P9 can't see whose question it is,
-    so there it gives no password when there is a jump host. The password is in no file, log, command line, or state P9
+    can't show a jump host that words its question as the other machine's. When this machine is Windows, P9 can't see
+    whose question it is, so it gives no password when there is a jump host. The password is in no file, log, command line, or state P9
     can be asked for. On Linux and macOS that login stays open to P9 for 10 idle minutes, so **Check again** does not ask
     for it again.
+  - **On Windows** the pipe lets in only the user P9 runs as, so ssh must log in as that user. ssh cannot forward a pipe, so
+    each connection is one ssh that runs a few lines of PowerShell there, copying between that ssh and the pipe. No port is
+    opened on either machine. P9 there is started by its own scheduled task; it is never installed or updated this way.
+    When this machine is Windows, its own end of the link is a named pipe that other users of this machine can open for
+    reading only, as in Remote Connect: that starts an ssh login and shows them nothing, since they can send no request.
   - Where ssh cannot do it (no login, no answer, no P9 on a machine that is not Linux), P9 asks with the 6-digit code.
 - **Naming a machine to link.** The daemon runs `tailscale status --json` when Your machines opens in the desktop
   app, or when a phone's address field is first used (read only, 3 s cap, the same trimmed environment as its other
@@ -836,7 +850,7 @@ protocol ever carries them, that becomes the source and these reads go.
 
 A provider profile lets a Claude chat talk to another service that speaks the same API: a
 name, a base URL, a key, and the model names that service uses. You type all of it in
-Settings on the desktop. P9 ships no preset and no key. Codex chats have no profiles.
+Settings, on the desktop or a signed-in phone. P9 ships no preset and no key. Codex chats have no profiles.
 
 - **Where the key lives.** In `profiles.json` beside the chat ledger, in the daemon's own
   owner-only folder (never the workspace), as plain text: it is not encrypted. On Linux the
@@ -846,18 +860,18 @@ Settings on the desktop. P9 ships no preset and no key. Codex chats have no prof
   start with no shell, the short allow-list environment and a 10 s limit, reads the first
   line, and keeps the key in memory only for that start. The command is split on spaces
   into a program and its arguments; nothing in it is read by a shell.
-- **Who can set one.** The desktop window only. The phone, the P9 MCP server and agents have
-  no route to add, change or remove a profile, or to read its base URL, its key or its
-  command. The command is run as you, by the
-  daemon; the desktop window can already open a real terminal, so it gains nothing by it.
-- **On the phone (threat model row O48p).** A signed-in phone reads each profile's id, name
-  and model names (`GET /profiles/names`), so its New chat can offer them, and starts a chat
-  on one with the same request the desktop sends. That read never holds the base URL, the
-  key, the key command or whether one is set, and the desktop's `/profiles` routes answer a
-  phone 404. A chat started from the phone runs on the computer P9 runs on, with that
-  profile's key, exactly as one started at the desktop: everything under "Where the key
-  goes" and "What the service sees" holds for it. The phone has no notice beside the row;
-  the choice of service was made when the profile was typed on the desktop.
+- **Who can set one.** The desktop window and a signed-in phone. The P9 MCP server and agents
+  have no route to add, change or remove a profile, or to read its base URL, its key or its
+  command. The command is run as you, by the daemon; both can already open a real terminal,
+  so they gain nothing by it.
+- **On the phone (threat model row O48p).** A signed-in phone reads and writes profiles as the
+  desktop does (`/profiles`): each one's id, name, base URL, model names and whether a key or
+  a command is set. No answer ever holds the key or the command, on either screen: a key
+  typed on the phone goes to the daemon over the phone's own https address and does not come
+  back. `GET /profiles/names` stays for a window whose linked machine runs an older P9. A chat
+  started from the phone runs on the computer P9 runs on, with that profile's key, exactly as
+  one started at the desktop: everything under "Where the key goes" and "What the service
+  sees" holds for it.
 - **What an agent can read.** `list_providers` (§ Delegate) gives a chat's agent each
   profile's id, name and model names, and nothing else of it: what it needs to name a profile
   in `open_chat` or in a sprint's roles.json, the same choice the desktop's pickers give you.
@@ -975,7 +989,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   unarchived within the hours, and a sprint's chats while it is paused (a worker's ready report with
   no verdict counts as use when it was made). A message or Sprint View note from you to a chat the
   check archived brings it back, with its lead and workers (your own archive stays). Nothing is deleted, and no agent can set it or start the check.
-- **Notices to a parent (O197).** P9's notices (a worker's ready report, approval, question, compacting or turn end, and a sprint's pause or resume) go as a note, which starts no turn, unless Settings > Notices sets that kind to message (by default approvals and questions); a notice set to message may start a turn only in an open parent, never a stopped or archived one. Only the desktop sets it.
+- **Notices to a parent (O197).** P9's notices (a worker's ready report, approval, question, compacting or turn end, and a sprint's pause or resume) go as a note, which starts no turn, unless Settings > Notices sets that kind to message (by default approvals and questions); a notice set to message may start a turn only in an open parent, never a stopped or archived one. The desktop and a signed-in phone set it.
 - **A worker starts on what its parent names.** Settings has no worker rows. `open_chat` may name
   any provider P9 runs (a profile as `profile:<id>`), model and effort; left out, the worker starts on
   Settings > New chats start in for its agent, else its parent's, else the agent's default. A provider
@@ -1030,7 +1044,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     that carried the note and failed. After a second such failure the note is dropped from the
     waiting list; it stays in the chat's history.
 - **Asks.** `ask_user` keeps an agent's question (at most 10 open per chat, with short limits on each field) in P9's
-  database and returns at once; nothing is stored while Settings > Chats (a phone's Settings > General) > "Agents can ask without stopping" is off
+  database and returns at once; nothing is stored while Settings > Chat Focus > "Agents can ask without stopping" is off
   (the default), and no tool turns it on. `withdraw_ask` and `chose_ask` touch only the caller's own. With `ifNoAnswer` a
   choice, P9 tells the agent to go on with that choice when its time (10 minutes unless it says) is up. That message is P9's,
   says it is not the user's answer or approval, and widens nothing: the chat keeps its mode and its approvals still ask. The
@@ -2306,6 +2320,15 @@ answers whichever screen the window loaded (https or http only).
   number, title, draft, head branch name, author login, head check state) and open issues (at most 50: number and
   title) with one fixed GraphQL query, the repository passed as variables. The request supplies the chat id only. The
   PR list and the message box's `#` picker read it. The route has no agent tool.
+- **GitHub page.** The same route with `?wide=1` answers up to 100 of each with how many are open in all, and adds: opened and
+  updated times, whether the author is a bot, label names and colours, assignee logins, an issue's author and comment
+  count, a pull request's changed line counts and whether it merges cleanly, the IDs of this repository's chats on its
+  branch, the signed-in `gh` login, and the default branch's name, check state, failing check names and how long it has
+  failed. Its queries are fixed too. The page reads by project ID, so a linked project with no chat is
+  read, and a numbered reference and a pull request's artifacts take one as well; all still reach only that project's
+  linked repository. The page reads
+  each linked repository when it opens, on Refresh and each minute while it shows; it writes nothing to GitHub.
+  `needsLabel` on a project (`POST /projects/:id`, at most 50 characters) is only compared with label names here.
 - **Pull request artifacts.** `GET /chat/:id/github/:number/artifacts` (desktop and phone) reads what GitHub holds beside a
   pull request (screenshots, notes) from the linked repository: at most 30, the first 100,000 characters of each. Anyone
   who may write to the pull request can write one, so the text is untrusted: P9's Markdown draws it, an HTML artifact is
@@ -2526,7 +2549,7 @@ answers whichever screen the window loaded (https or http only).
   locked file that git lists as changed shows its changed lines here.
 - **Written text.** Write it, in the Commit and Open PR dialogs, has an agent write the message, or the PR's title and
   body (`action: 'write'`, `kind` `commit` or `pr`). Who writes it is one P9-wide choice in Settings > Git (prefs
-  `git-writer`, `GET`/`POST /git-writer`, desktop only): an agent or provider profile P9 offers, with a model and effort
+  `git-writer`, `GET`/`POST /git-writer`, on the desktop and a signed-in phone): an agent or provider profile P9 offers, with a model and effort
   from its own lists, or none, the chat's own agent, model and effort; and the person's own words on how to write it, at
   most 2,000 characters. The daemon reads, on the frozen config as the status does (no filter, textconv or external diff
   runs): for a commit, the picked files' `git diff` against `HEAD` (a new file against the null device, a rename with its

@@ -154,6 +154,9 @@ test('Git write: the writer runs in its agent\'s no-write mode with no MCP serve
   assert.equal((await call(instance, '/git-writer', 'POST', { provider: null, extra: 1 })).status, 400);
   assert.equal((await call(instance, '/git-writer', 'POST', { provider: null, style: 'x'.repeat(2001) })).status, 400);
   assert.equal((await call(instance, '/git-writer')).body.provider, 'codex');
+  // A save changes only what it names, so another device's words stay; a provider alone clears the model and effort.
+  assert.deepEqual((await call(instance, '/git-writer', 'POST', { style: 'From the desk.' })).body, { provider: 'codex', model: 'no-such-model', effort: 'max', style: 'From the desk.' });
+  assert.deepEqual((await call(instance, '/git-writer', 'POST', { provider: 'claude' })).body, { provider: 'claude', model: null, effort: null, style: 'From the desk.' });
   // Back to the chat's own; a writer that answers nothing, and the agent lock, fill nothing.
   await call(instance, '/git-writer', 'POST', { provider: null, style: '' });
   await writeFile(path.join(repo, '.git', 'info', 'exclude'), 'writer-silent\n'); await writeFile(path.join(repo, 'writer-silent'), '');

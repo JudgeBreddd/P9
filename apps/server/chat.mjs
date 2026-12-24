@@ -1670,7 +1670,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return { folder, branch: b.code === 0 && b.out.trim() || null }; }
     catch { return { folder: null, branch: null }; }
   };
-  const lastFolder = (id) => { const r = db.prepare("SELECT cursor, data FROM events WHERE conversation = ? AND type = 'folder' ORDER BY cursor DESC LIMIT 1").get(id); return r ? { ...JSON.parse(r.data), cursor: r.cursor } : null; };
+  // Its newest 'folder' event. What was read is kept, so the next read walks only the chat's events since, not all of a
+  // long chat's (the GitHub page asks for every chat of a repository each minute).
+  const folders = new Map(); // chat: { seen: its newest cursor then, last }
+  const lastFolder = (id) => {
+    const had = folders.get(id) ?? { seen: 0, last: null }, seen = db.prepare('SELECT max(cursor) AS n FROM events WHERE conversation = ?').get(id).n ?? 0;
+    if (seen <= had.seen) return had.last;
+    const r = db.prepare("SELECT cursor, data FROM events WHERE conversation = ? AND type = 'folder' AND cursor > ? ORDER BY cursor DESC LIMIT 1").get(id, had.seen);
+    const last = r ? { ...JSON.parse(r.data), cursor: r.cursor } : had.last;
+    folders.set(id, { seen, last });
+    return last;
+  };
   const folderPublish = (id) => {
     const step = (folderQueue.get(id) ?? Promise.resolve()).then(async () => {
       const conversation = row(id); if (!conversation) return null;
@@ -3835,16 +3845,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       row: (id) => (ID.test(id ?? '') ? row(id) : null), cwd: (conversation) => startOf(conversation),
       // Git actions run in the chat's git repository folder when one is set (a gone or refused one is unavailable, never
       // the chat folder's repository in its place), else where the chat starts.
-      githubOf: (conversation) => projects.githubOf(conversation.project),
+      githubOf: (conversation) => projects.githubOf(conversation.project), projectGithub: (id) => projects.githubOf(id) ?? undefined,
       gitCheckout: async (folder) => { await folderCheck(folder); return folderPath(folder); },
       gitCwd: async (conversation) => { const repo = repoOf(conversation.id); if (repo === null) return startOf(conversation); await folderCheck(repo); return folderPath(repo); },
       // Work on PR: the folder a new chat would start in for this absolute path (workspace-relative inside the workspace),
       // or a rejection under the same rules as a chat folder.
       chatFolder: async (dir) => { const rel = path.relative(workspace, dir), at = rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel)) ? rel : dir; await folderCheck(at); return at; },
       projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null, lock: (id) => projects.lock(id, true),
-      // The Git card's worktree list: each open chat with the folder it was last shown in (its newest 'folder' event).
-      chatsAt: () => db.prepare('SELECT id FROM conversations WHERE archived = 0').all()
-        .map((r) => ({ id: r.id, folder: lastFolder(r.id)?.folder })).filter((r) => typeof r.folder === 'string'),
+      // The Git card's worktree list and the GitHub page: each open chat with the folder and branch it was last shown in
+      // (its newest 'folder' event). of: only the chats it says yes to.
+      chatsAt: (of = () => true) => db.prepare('SELECT id FROM conversations WHERE archived = 0').all().filter((r) => of(r.id))
+        .map((r) => { const at = lastFolder(r.id); return { id: r.id, folder: at?.folder, branch: at?.branch }; }).filter((r) => typeof r.folder === 'string'),
       record: appendEvent, flush: flushChunks, publish, park: parkStrict,
       epoch: epochOf, // U11 hooks: the chat's newest user event's cursor, a hook's epoch
       gen: (id) => ({ stop: 0, turn: 0, ...gens.get(id) }), // and its lifecycle generation (above)
@@ -4105,6 +4116,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       for (const [a, f] of Object.entries(patch)) for (const [k, x] of Object.entries(f)) if (!onlyEmpty || !v[a][k]) { if (k === 'mode' && !x) delete v[a].mode; else v[a][k] = x; }
       db.prepare("INSERT INTO prefs (key, value) VALUES ('start-defaults', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ ...v, rev })); return this.newChatDefaults(); },
     // Settings > Git: who writes a commit message or PR text (writeOnce), one P9-wide choice in prefs under 'git-writer'.
+    // A save names only what it changes, so two devices do not put back each other's older words; a provider named without a model or effort clears them.
     // provider null: the chat's own agent, model and effort (ownWriter). style: the person's own words on how to write it.
     gitWriter: () => {
       let v; try { v = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'git-writer'").get()?.value ?? '{}'); } catch { v = {}; }
@@ -4115,9 +4127,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const keys = ['provider', 'model', 'effort', 'style'], s = (x, n) => x === null || (typeof x === 'string' && x.length <= n);
       if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => !keys.includes(k))
         || !s(body.provider ?? null, 120) || !s(body.model ?? null, 200) || !s(body.effort ?? null, 200) || !s(body.style ?? '', 2000)) return refused(400, 'request-refused');
-      const p = body.provider ?? null;
+      const was = api.gitWriter(), p = body.provider === undefined ? was.provider : body.provider, kept = body.provider === undefined ? was : {};
       if (p !== null && !Object.hasOwn(MODES, p) && !(p.startsWith('profile:') && profiles.get(p.slice(8)))) return refused(400, 'unknown-provider');
-      const v = { provider: p, model: p === null ? null : body.model ?? null, effort: p === null ? null : body.effort ?? null, style: body.style ?? '' };
+      const v = { provider: p, model: p === null ? null : body.model !== undefined ? body.model : kept.model ?? null, effort: p === null ? null : body.effort !== undefined ? body.effort : kept.effort ?? null, style: body.style ?? was.style };
       db.prepare("INSERT INTO prefs (key, value) VALUES ('git-writer', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(v));
       return { status: 200, body: api.gitWriter() };
     },
@@ -4216,7 +4228,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     recordAccountLimitHit,
     profileAccount,
     profileSavedKey: (id) => profiles.savedKey(id),
-    // O48, desktop only (server.mjs): what Settings and New chat show (never a key), save and remove.
+    // O48: what Settings and New chat show (never a key), save and remove.
     profiles: { list: () => ({ status: 200, profiles: profiles.list() }),
       // O48p: what a phone may read. Built field by field, never the shown row (it has the base URL and the key's kind).
       names: () => ({ status: 200, profiles: profiles.list().map((p) => ({ id: p.id, name: p.name, models: p.models })) }),

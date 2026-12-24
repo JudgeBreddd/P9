@@ -80,6 +80,7 @@ export function prTask(row, d, kind) {
 
 // The daemon's refusals, as the toast says them.
 export const GIT_WHY = {
+  'not-found': 'There is no chat to work from. Start one in this project, then try again.',
   'branch-moved': 'The branch changed since the card read it. Nothing was changed; look again.',
   'in-progress': 'A merge, rebase, cherry-pick or revert is not finished. Nothing was changed.',
   'hook-added': 'A commit hook added files you did not pick. Nothing was committed; your staging is as it was.',
