@@ -14,6 +14,7 @@ import { ACP_ARGS, ADAPTER, AGENT_IDS, BINARY, CLI } from '../apps/server/agents
 
 // An agent with an adapter starts from P9's own copy; one without (its installed program speaks ACP itself) is skipped
 // on a machine that has none, as is Codex, whose adapter only runs an installed codex.
+const startHome = process.env.HOME; // each test below points HOME elsewhere and puts this back
 for (const provider of AGENT_IDS) {
   test('real ' + provider + ': initialize says whether a session can be forked, and session/fork is routed', { timeout: 60000 }, async (t) => {
     const cli = CLI[provider] ? await agentCli(provider) : {};
@@ -23,7 +24,7 @@ for (const provider of AGENT_IDS) {
     process.env.HOME = home; // launchTree passes childEnv(), which reads HOME from here
     const tree = launchTree(ADAPTER[provider] ? [program, adapterEntry(provider)] : [program, ...ACP_ARGS[provider]], home, cli.path ? { env: { [CLI[provider].env]: cli.path } } : {});
     t.after(() => endTree(tree));
-    t.after(() => { process.env.HOME = realHome; return rm(home, { recursive: true, force: true }); });
+    t.after(() => { process.env.HOME = startHome; return rm(home, { recursive: true, force: true }); });
     let stderr = '';
     tree.child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-4000); });
     const agent = acp.connectClient(acp.ndJsonStream(Writable.toWeb(tree.child.stdin), Readable.toWeb(tree.child.stdout)), { sessionUpdate: async () => {}, requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }),
@@ -55,7 +56,7 @@ for (const provider of AGENT_IDS) {
     const cwd = await mkdtemp(path.join(os.tmpdir(), 'p9-fork-real-'));
     const tree = launchTree(ADAPTER[provider] ? [program, adapterEntry(provider)] : [program, ...ACP_ARGS[provider]], cwd, cli.path ? { env: { [CLI[provider].env]: cli.path } } : {});
     t.after(() => endTree(tree));
-    t.after(() => rm(cwd, { recursive: true, force: true }));
+    t.after(() => { process.env.HOME = startHome; return rm(cwd, { recursive: true, force: true }); });
     let stderr = '';
     tree.child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-4000); });
     const updates = [];
