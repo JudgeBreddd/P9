@@ -6,25 +6,15 @@ import { TAIL_MAX, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs'
 import { projectRoutes } from './project-routes.mjs';
 
 export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
-// The p9:mission actions /next may ask for (main.mjs): the server folder picker, the waiting folder, the Files panel, a
-// closed sprint's folder copy and Folder sprints, and the Bento board (k9/, k9-board.mjs). An action not here is refused
+// The p9:mission actions /next may ask for (main.mjs): the server folder picker, the waiting folder, the Files panel,
+// and the Bento board (k9/, k9-board.mjs). An action not here is refused
 // (test/next-live-2.test.mjs checks the list).
 export const NEXT_MISSION = [
   'folders', 'list', 'overview', 'answer', 'projectList', 'read', 'projectRead', 'image', 'projectImage', 'save', 'fileMake', 'fileRename', 'fileRemove', 'fileRun', 'scratch',
-  'sprintCopies', 'sprintPreview', 'sprintClose', 'sprintApply',
   // Bento: tiles, cards, lists, runs, Allow, notes, Archive, Fix with Claude, the saved layout and community widgets.
   'data', 'dataAllow', 'card', 'checklist', 'checklistSet', 'run', 'output', 'launch', 'folder', 'folderFile', 'folderArchive',
   'noteCreate', 'noteAttach', 'fix', 'board', 'community',
 ];
-// Folder sprints (SECURITY.md "Applying to your folder is a yes"), named by the window's p9:mission and a phone's ownMission:
-// the copies, one copy's change to show, its close view, and the user's yes for exactly the change shown (the daemon checks
-// the yes and the digest again).
-export const sprintMission = {
-  sprintCopies: () => ['GET', '/sprints'],
-  sprintPreview: ({ id }) => uuid(id) && ['GET', '/sprints/' + id + '/apply'],
-  sprintClose: ({ id }) => uuid(id) && ['GET', '/sprints/' + id + '/close'],
-  sprintApply: ({ id, shown, ...rest }) => uuid(id) && typeof shown === 'string' && !Object.keys(rest).length && ['POST', '/sprints/' + id + '/apply', { yes: true, shown }],
-};
 // The actions /next may ask for: its chats (list, read, send, stop, answer, pictures, New chat, the row's menu), a project's page (read, edit, delete), the card's
 // macros, runs, folder and git, and its Settings (provider profiles, devices, notices, archive, idle stop, the git writer).
 // missionFiles: settings.json's paths and, on the desktop only, the remote address Continue on phone links to.
@@ -142,7 +132,7 @@ export const NEXT_ACTIONS = [
   'note',
   'cleanSprint',
   // Sprint Setup (next/sprint-setup.tsx) and the Sprint page's switches. The merge switch stays the
-  // owner's: these routes are the desktop's alone, and no agent tool sets it.
+  // owner's: no agent tool sets it.
   'sprintFile',
   'sprintSeen',
   'newSprint',
@@ -151,6 +141,11 @@ export const NEXT_ACTIONS = [
   'pauseSprint',
   'resumeSprint',
   'standingMerge',
+  // Folder sprints (next/folder-sprints.tsx) and a closed sprint's folder copy on its page.
+  'sprintCopies',
+  'sprintPreview',
+  'sprintClose',
+  'sprintApply',
 ];
 
 export const chatRoutes = (AGENT_IDS) => {

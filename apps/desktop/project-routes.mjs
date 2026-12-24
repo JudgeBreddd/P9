@@ -13,7 +13,7 @@ export const projectRoutes = (uuid) => {
     deleteProject: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['POST', '/projects/' + id + '/delete', {}],
     addProjectFile: ({ id, name, data, ...rest }) => uuid(id) && typeof name === 'string' && typeof data === 'string' && !Object.keys(rest).length && ['POST', '/projects/' + id + '/files', { name, data }],
     sprintFile: ({ id, lead, name, text, hash, ...rest }) => uuid(id) && uuid(lead) && typeof name === 'string' && typeof text === 'string' && typeof hash === 'string' && !Object.keys(rest).length && ['POST', '/projects/' + id + '/sprint-file', { lead, name, text, hash }],
-    // SECURITY.md § Worker folders, "Who cleans up": a desktop-only daemon route; lead is the sprint's lead chat.
+    // SECURITY.md § Worker folders, "Who cleans up": lead is the sprint's lead chat.
     cleanSprint: ({ lead, ...rest }) => uuid(lead) && !Object.keys(rest).length && ['POST', '/sprints/' + lead + '/clean', {}],
     // SECURITY.md § Start sprint: a sprint to prepare, and the owner's Start press (the approval record of its plan).
     newSprint: ({ id, title, ...rest }) => uuid(id) && typeof title === 'string' && !Object.keys(rest).length && ['POST', '/projects/' + id + '/sprints', { title }],
@@ -25,6 +25,12 @@ export const projectRoutes = (uuid) => {
     sprintStatus: ({ sprint, ...rest }) => uuid(sprint) && !Object.keys(rest).length && ['GET', '/sprints/' + sprint + '/status'],
     // Sprint View's Close sprint button (what close_sprint does for an agent, after asking you).
     closeSprint: ({ sprint, ...rest }) => uuid(sprint) && !Object.keys(rest).length && ['POST', '/sprints/' + sprint + '/close', {}],
+    // Folder sprints (SECURITY.md "Applying to your folder is a yes"): the copies, one copy's change to show, its close view, and
+    // the user's yes for exactly the change shown (the daemon checks the yes and the digest again).
+    sprintCopies: (rest) => !Object.keys(rest).length && ['GET', '/sprints'],
+    sprintPreview: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', '/sprints/' + id + '/apply'],
+    sprintClose: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', '/sprints/' + id + '/close'],
+    sprintApply: ({ id, shown, ...rest }) => uuid(id) && typeof shown === 'string' && !Object.keys(rest).length && ['POST', '/sprints/' + id + '/apply', { yes: true, shown }],
     // O164 part (3): the Sprint View's click on a v line (Role: owner), closing the owner's own item. No merge involved.
     ownerDone: ({ sprint, item, ...rest }) => uuid(sprint) && typeof item === 'string' && !Object.keys(rest).length && ['POST', '/sprints/' + sprint + '/owner-done', { item }],
     // SECURITY.md § Sprint scripts, "The library": the owner's saved scripts, and a run of one approved script of a sprint.

@@ -58,8 +58,8 @@ export function WorkersSection({ workers, asks = [], onAsk, onOpen, onClear, onC
   /** Clear N stopped: the stopped workers' ids, and true to clear this (a closed sprint's lead) chat after them: only when no
    *  worker is left after the clear, as the label says. */
   onClearAll?: (ids: string[], self: boolean) => void
-  /** Sprint view: the sprint's page. Left out: the button shows off and says why (no project); null: no button (the phone). */
-  onSprintView?: (() => void) | null
+  /** Sprint view: the sprint's page. Left out: the button shows off and says why (no project). */
+  onSprintView?: () => void
   /** This chat leads a sprint that was closed. */
   closed?: boolean
   className?: string
@@ -91,11 +91,9 @@ export function WorkersSection({ workers, asks = [], onAsk, onOpen, onClear, onC
         <span>Workers · {workers.length}</span>
         <span className="flex items-center gap-2">
           {asked > 0 && <span className="normal-case tracking-normal text-foreground">{asked} need you</span>}
-          {onSprintView !== null && (
-            <Button type="button" variant="ghost" size="xs" data-slot="workspace-sprint-view" aria-disabled={!onSprintView || undefined} onClick={() => onSprintView?.()}
-              title={onSprintView ? "Open this sprint's Sprint View" : "This chat has no project"}
-              className="h-6 px-1.5 text-xs font-normal normal-case tracking-normal text-muted-foreground hover:text-foreground aria-disabled:opacity-50 aria-disabled:hover:text-muted-foreground">Sprint view</Button>
-          )}
+          <Button type="button" variant="ghost" size="xs" data-slot="workspace-sprint-view" aria-disabled={!onSprintView || undefined} onClick={() => onSprintView?.()}
+            title={onSprintView ? "Open this sprint's Sprint View" : "This chat has no project"}
+            className="h-6 px-1.5 text-xs font-normal normal-case tracking-normal text-muted-foreground hover:text-foreground aria-disabled:opacity-50 aria-disabled:hover:text-muted-foreground">Sprint view</Button>
         </span>
       </div>
       {workers.map((w) => { const st = workerStatus(w), k = w.sprint, total = k?.work?.total ?? (k?.task?.item ? 1 : 0), done = k?.work ? k.work.done : st === "passed" ? 1 : 0

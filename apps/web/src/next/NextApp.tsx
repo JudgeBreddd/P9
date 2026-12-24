@@ -3342,6 +3342,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 ) : (
                   <SprintPage
                     lead={sprintLead}
+                    projectId={projectPage}
                     project={snap.projects.find((x: { id: string }) => x.id === projectPage)?.name ?? "Project"}
                     onBack={() => setSprintOpen(null)}
                     onOpenChat={handleSelectThread}

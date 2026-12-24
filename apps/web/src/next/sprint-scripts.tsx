@@ -10,8 +10,7 @@ import { ComposerPick } from "@/components/ui/composer"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { scriptLine, scriptsOf } from "../sprint-scripts-rules.mjs"
-import { liveCall } from "../live-call.mjs"
-import { ownCall } from "./phone-chat.mjs"
+import { projectCall } from "./phone-chat.mjs"
 import { say } from "./say"
 
 type Script = { name: string; command: string; point: string; blocking?: boolean; every?: number }
@@ -20,9 +19,6 @@ type Answer = { status?: number; body?: any }
 type Stands = { allowed: boolean; additional: Script[]; waiting: Script[]; hash: string }
 type Form = { name: string; command: string; point: string; blocking: boolean; every: string }
 
-// Writes carry an operation ID and are asked again under it when unsure (live-call.mjs), as the old window's calls.
-const call = (action: string, body: object): Promise<Answer> =>
-  liveCall(ownCall, action, body).then((x: { r: Answer }) => x.r, () => ({}))
 const stands = (b: any): Stands => ({ allowed: b.allowed === true, additional: b.additional ?? [], waiting: b.waiting ?? [], hash: b.hash ?? "" })
 // An agent's tools write these rows too (sprint_script_save, _add, request_sprint_scripts) and no event says so, so the
 // window reads again every few seconds while open, as Sprint Setup does. A read equal to the last keeps the old object.
@@ -37,6 +33,7 @@ export default function SprintScripts({ project, lead, read, close }: {
   read: (id: string) => Promise<{ status?: number; body?: { project?: { sprints?: Sprint[] } } }>
   close: () => void
 }) {
+  const call = React.useMemo(() => projectCall(project), [project])
   const [sp, setSp] = React.useState<Sprint | null>(null)
   const [lib, setLib] = React.useState<{ library: Script[]; points: string[]; blocking: string[] } | null>(null)
   const [st, setSt] = React.useState<Stands>({ allowed: false, additional: [], waiting: [], hash: "" })
@@ -66,7 +63,7 @@ export default function SprintScripts({ project, lead, read, close }: {
     setLib((was) => keep(was, { library: r.body.library, points: r.body.points, blocking: r.body.blocking })); setSt((was) => keep(was, stands(r.body)))
     setForm((f) => (f.point ? f : { ...f, point: r.body.points[0] }))
     return r
-  }, [lead])
+  }, [call, lead])
   // The first read says why it did not load. A timed read says the sprint is gone once it is (its rows go), and one that
   // loads both takes the not-loaded line away; what a press said stays.
   const both = React.useCallback((first: boolean) => Promise.all([readSprint(), readStands()]).then(([why, r]) => {

@@ -2,20 +2,17 @@
 // A folder sprint is a sprint from a folder with no remote: its work lives in P9's copy until
 // the user says yes. Applied: the three lists, partial marked partial, a reason for each path. Not applied: the change to
 // show, and the user's yes for exactly that change (its digest, checked again by the daemon); No closes without writing
-// anything. The words are sprint-view-rules.mjs's, shared with the old screen. The list is every copy on this computer,
-// as the old one is, and is left off the page when there are none. project-page.tsx loads it lazily, on the desktop and a phone.
+// anything. The words are sprint-view-rules.mjs's, shared with the old screen. The list is every copy on the
+// project's machine, and is left off the page when there are none. project-page.tsx loads it lazily, on the desktop and a phone.
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
-import { ownMission } from "./phone-chat.mjs"
+import { projectCall } from "./phone-chat.mjs"
 import { COPY_SHOWN, COPY_STALE, copiesFailed, copyChanges, copyFolder, copyRefusal, copyState } from "../sprint-view-rules.mjs"
 
 type Answer = { status?: number; body?: any }
 type Copy = { id: string; source: string; applied: boolean }
-// A call that throws answers like a refusal, so every caller has one shape to read.
-const mission = (action: Parameters<typeof ownMission>[0], body: object = {}): Promise<Answer> =>
-  Promise.resolve().then(() => ownMission(action, body)).catch((e: Error) => ({ status: 0, body: { error: e?.message || String(e) } }))
-const WHERE = "this computer"
+const WHERE = "this project's machine"
 
 const heading = (text: string) => <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{text}</h3>
 const none = <p className="text-xs text-muted-foreground">None.</p>
@@ -26,7 +23,7 @@ const reasons = (title: string, items: { path: string; reason: string }[]) => <>
 
 type Shown = { kind: "loading" } | { kind: "done"; v: any } | { kind: "cannot"; why: string } | { kind: "ask"; p: any }
 
-function Review({ copy, onClose }: { copy: Copy; onClose: () => void }) {
+function Review({ call, copy, onClose }: { call: ReturnType<typeof projectCall>; copy: Copy; onClose: () => void }) {
   const [shown, setShown] = React.useState<Shown>({ kind: "loading" })
   const [busy, setBusy] = React.useState(false)
   const [said, setSaid] = React.useState("")
@@ -34,19 +31,19 @@ function Review({ copy, onClose }: { copy: Copy; onClose: () => void }) {
   // Its record once applied, else the change to show; only the newest read draws, and none after the window closed.
   const show = React.useCallback(async () => {
     const mine = ++n.current
-    const [view, pre] = await Promise.all([mission("sprintClose", { id: copy.id }), mission("sprintPreview", { id: copy.id })])
+    const [view, pre] = await Promise.all([call("sprintClose", { id: copy.id }), call("sprintPreview", { id: copy.id })])
     if (mine !== n.current) return
     if (view.status === 200) setShown({ kind: "done", v: view.body })
     else if (pre.status !== 200) setShown({ kind: "cannot", why: copyRefusal(pre.body) })
     else setShown({ kind: "ask", p: pre.body })
-  }, [copy.id])
+  }, [call, copy.id])
   React.useEffect(() => { void show(); return () => { n.current++ } }, [show])
 
   // The yes: exactly the change shown (its digest); a refusal is said, and the change stays shown.
   const yes = async (p: any) => {
     if (busy) return
     setBusy(true); setSaid("")
-    const r = await mission("sprintApply", { id: copy.id, shown: p.shown })
+    const r = await call("sprintApply", { id: copy.id, shown: p.shown })
     if (r.status === 200) await show()
     else setSaid("Not applied: " + copyRefusal(r.body))
     setBusy(false)
@@ -84,18 +81,19 @@ function Review({ copy, onClose }: { copy: Copy; onClose: () => void }) {
   )
 }
 
-export default function FolderSprints() {
+export default function FolderSprints({ project }: { project: string }) {
+  const call = React.useMemo(() => projectCall(project), [project])
   const [r, setR] = React.useState<Answer | null>(null)
   const [open, setOpen] = React.useState<Copy | null>(null)
   const [tries, setTries] = React.useState(0)
   // Read on show, and again when a review closes (its yes may have applied one).
   React.useEffect(() => {
     let live = true
-    void mission("sprintCopies").then((a) => { if (live) setR(a) })
+    void call("sprintCopies").then((a) => { if (live) setR(a) })
     return () => { live = false }
-  }, [tries])
+  }, [call, tries])
   const copies: Copy[] | null = r?.status === 200 && Array.isArray(r.body?.copies) ? r.body.copies : null
-  // Nothing on the page until the first answer, and nothing when this computer has no copies: most projects never have
+  // Nothing on the page until the first answer, and nothing when that machine has no copies: most projects never have
   // one, so their pages carry no empty section. A list that does not read still says so.
   if (!r || (copies && !copies.length && !open)) return null
 
@@ -112,7 +110,7 @@ export default function FolderSprints() {
             <span className="shrink-0 text-xs text-muted-foreground">{copyState(c)}</span>
           </Button>
         ))}
-      {open && <Review copy={open} onClose={() => { setOpen(null); setTries((t) => t + 1) }} />}
+      {open && <Review call={call} copy={open} onClose={() => { setOpen(null); setTries((t) => t + 1) }} />}
     </section>
   )
 }

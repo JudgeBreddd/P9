@@ -542,7 +542,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
               )}
             </section>
           )}
-          <React.Suspense fallback={null}><FolderSprints /></React.Suspense>
+          <React.Suspense fallback={null}><FolderSprints project={p.id} /></React.Suspense>
           <Dialog open={naming !== null} onOpenChange={(o) => { if (!o && !busy) { setNaming(null); setMkErr("") } }}>
             <DialogContent data-slot="new-sprint">
               <DialogTitle>New sprint</DialogTitle>

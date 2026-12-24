@@ -45,7 +45,7 @@ import { devIpc } from './dev-ipc.mjs';
 import { changeWorkspace } from './workspace-change.mjs';
 import { localService } from './local-service.mjs';
 import { pingStore, pingUrl, quiet, sendPing } from './ping.mjs';
-import { chatRoutes as makeChatRoutes, uuid, NEXT_ACTIONS, NEXT_MISSION, sprintMission } from './chat-routes.mjs';
+import { chatRoutes as makeChatRoutes, uuid, NEXT_ACTIONS, NEXT_MISSION } from './chat-routes.mjs';
 
 // The window's one page; every IPC handler that serves the page checks the asking frame is this address.
 export const PAGE_URL = 'p9://app/next/index.html';
@@ -717,7 +717,6 @@ export async function createDesktop({ state, open } = {}) {
     dataAllow: ({ id: tile }) => id(tile) && ['POST', '/mission/data/allow', { id: tile }],
     fix: ({ id: item, path: file, mode }) => id(item) && typeof file === 'string' && ['POST', '/mission/fix', { id: item, path: file, ...(typeof mode === 'string' ? { mode } : {}) }], // MC-1: the pill's mode; the daemon checks it
     board: ({ space, board, base, confirm, file }) => (space === null || typeof space === 'string') && board !== undefined && ['POST', '/mission/board', { space, board, ...(base !== undefined ? { base } : {}), ...(file === null || typeof file === 'string' ? { file } : {}), ...(confirm === true ? { confirm } : {}) }], // #661: Bento's layout into the space
-    ...sprintMission,
     // Chat Focus file browser (threat model row 23): read-only; the daemon applies the file routes' path and File protection rules.
     list: ({ path: dir = '' }) => typeof dir === 'string' && ['GET', '/files/list?' + new URLSearchParams({ path: dir })],
     projectList: ({ project, path: dir = '' }) => uuid(project) && typeof dir === 'string' && ['GET', '/files/list?' + new URLSearchParams({ project, path: dir })],
