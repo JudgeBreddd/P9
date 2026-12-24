@@ -289,14 +289,17 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
 
-  await page.exposeFunction('__p9Primary', (action, payload) => tA(action, payload));
+  const saves = []; // every change a page sends to a machine's own record
+  const record = (action, payload) => { if (action === 'machine' && Object.keys(payload ?? {}).length) saves.push(payload); };
+  const wire = async (page) => {
+  await page.exposeFunction('__p9Primary', (action, payload) => { record(action, payload); return tA(action, payload); });
   await page.exposeFunction('__p9Peer', (address, action, payload) => {
+    record(action, payload);
     if (address === 'https://laptop.tailnet.ts.net') return tB(action, payload);
     if (address === 'https://old.tailnet.ts.net' && action === 'machine') return { status: 404, body: { error: 'not-found' } };
     return { status: 503, body: { error: 'daemon-unavailable' } };
   });
 
-  // 1. Single-machine load: no machine icon on sidebar rows.
   await page.addInitScript(() => {
     window.p9 = {
       version: '0.2.0',
@@ -309,7 +312,10 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
       machineChat: (address, action, payload) => window.__p9Peer(address, action, payload),
     };
   });
+  };
+  await wire(page);
 
+  // 1. Single-machine load: no machine icon on sidebar rows.
   const url = `http://127.0.0.1:${server.address().port}/next/`;
   await page.goto(url);
   await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Server monitoring' }).waitFor({ timeout: 20000 });
@@ -412,14 +418,26 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   }
   await page.keyboard.press('Escape');
 
-  // Reopen Settings > Remote Connect to toggle Hold and capture screenshots, over the harmless chat (see the Asks shots).
+  // Reopen Settings > Remote Connect to click Hold and capture screenshots, over the harmless chat (see the Asks shots).
   await showChat();
   await page.locator('[data-slot="sidebar-footer-settings"]').click();
   await page.getByRole('button', { name: 'Remote Connect' }).click();
   await machinesSection.waitFor({ timeout: 10000 });
 
-  await machinesSection.getByRole('checkbox', { name: 'Hold Work Laptop' }).click();
-  await page.waitForFunction(() => document.querySelector('[aria-label="Hold Work Laptop"]')?.getAttribute('aria-checked') === 'true');
+  // Hold is not built yet: a click says so beside the box, which stays unticked, and nothing is sent. The keyboard does the same.
+  const holdBox = (name) => machinesSection.getByRole('checkbox', { name: `Hold ${name}` });
+  const soon = (name) => machinesSection.locator('[data-slot="machine-row"]', { has: page.getByRole('checkbox', { name: `Hold ${name}` }) }).locator('[data-slot="machine-hold-soon"]');
+  assert.equal((await tB('machine', { hold: true })).body.hold, true); // saved before, by an older P9
+  assert.equal(await machinesSection.locator('[data-slot="machine-hold-soon"]').count(), 0, 'no message before a click');
+  await holdBox('Home Server').press('Space');
+  await soon('Home Server').waitFor();
+  assert.equal(await holdBox('Home Server').getAttribute('aria-checked'), 'false');
+  await holdBox('Work Laptop').click();
+  await soon('Work Laptop').waitFor();
+  assert.match(await soon('Work Laptop').textContent(), /^Coming soon/);
+  assert.equal(await holdBox('Work Laptop').getAttribute('aria-checked'), 'false');
+  assert.deepEqual(saves, [], 'a click on Hold saves nothing');
+  // A value saved before stays saved.
   assert.equal((await tB('machine', {})).body.hold, true);
 
   assert.equal(await page.getByText('P9_MCP_TOKEN').count(), 0, 'no MCP env on screen before the shots');
@@ -428,6 +446,28 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
     await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
     await page.waitForTimeout(500);
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT o524-settings-machines-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
+  }
+
+  // The same tap on a phone, where the message sits beside the box without running off the page.
+  const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  touch.on('pageerror', (e) => errors.push(e.message));
+  await wire(touch);
+  await touch.addInitScript(([key, list]) => localStorage.setItem(key, list), [MACHINES_STORAGE_KEY, await page.evaluate((key) => localStorage.getItem(key), MACHINES_STORAGE_KEY)]);
+  await touch.goto(url);
+  await touch.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 20000 });
+  await touch.locator('[data-slot="sidebar-footer-settings"]').click();
+  await touch.getByRole('button', { name: 'Remote Connect' }).click();
+  await touch.getByRole('checkbox', { name: 'Hold Work Laptop' }).tap();
+  const said = touch.locator('[data-slot="machine-hold-soon"]');
+  await said.waitFor();
+  assert.equal(await touch.getByRole('checkbox', { name: 'Hold Work Laptop' }).getAttribute('aria-checked'), 'false');
+  assert.ok(await said.evaluate((el) => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }), 'the message fits the phone');
+  assert.deepEqual(saves, [], 'a tap on Hold saves nothing');
+  assert.equal(await touch.getByText(/P9_MCP_TOKEN|\/tmp\/|\/run\/user\/|p9-(test|file)-/).count(), 0, 'no test path or MCP env on screen before the shots');
+  for (const dark of [false, true]) {
+    await touch.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+    await touch.waitForTimeout(500);
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT settings-hold-phone-${dark ? 'dark' : 'light'} ` + (await touch.screenshot({ type: 'png' })).toString('base64'));
   }
 
   assert.deepEqual(errors, []);

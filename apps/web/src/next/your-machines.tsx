@@ -1,5 +1,5 @@
 // Settings > Your machines: shows every machine on this client with its mono icon, status, version check,
-// Hold switch, unlinking, and linking a machine: over ssh or with a 6-digit code in the window (link-machine.tsx), with the code on a signed-in phone.
+// Hold (coming soon), unlinking, and linking a machine: over ssh or with a 6-digit code in the window (link-machine.tsx), with the code on a signed-in phone.
 // Lazy-loaded inside Settings so startup JS carries none of it.
 import * as React from "react"
 import { CircleHelpIcon } from "lucide-react"
@@ -33,6 +33,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   const [cat, setCat] = React.useState<MachineCatalog | null>(null)
   const [list, setList] = React.useState<MachineEntry[]>([])
   const [busy, setBusy] = React.useState<Record<string, boolean>>({})
+  const [soon, setSoon] = React.useState("") // the machine whose Hold was clicked
   const [note, setNote] = React.useState("")
   const [links, setLinks] = React.useState<LinkRecord[]>([])
   const [requests, setRequests] = React.useState<LinkRequest[]>([])
@@ -173,14 +174,6 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   const busyLinking = linking || running(ssh.job)
   const cut = list.filter((m) => linkedIds.has(m.id) && lost.includes(m.address))
 
-  const toggleHold = async (m: MachineEntry, hold: boolean) => {
-    setBusy((b) => ({ ...b, [m.id]: true }))
-    setNote("")
-    const r = await cat.setHold(m.id, hold)
-    setBusy((b) => ({ ...b, [m.id]: false }))
-    if (!r.ok) setNote(`Could not update Hold on ${m.name}: ${r.error || "no answer from P9"}.`)
-  }
-
   const recheck = async (m: MachineEntry) => {
     setBusy((b) => ({ ...b, [m.id]: true }))
     setNote("")
@@ -312,15 +305,12 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
               <span data-slot="machine-status" className={"text-xs font-medium " + statusClass}>{statusText}</span>
               {m.status === "connected" && (
                 <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <Checkbox
-                    aria-label={"Hold " + m.name}
-                    checked={m.hold}
-                    disabled={!!busy[m.id]}
-                    onCheckedChange={(v) => void toggleHold(m, !!v)}
-                  />
+                  {/* Nothing reads Hold yet, so a click says so: the box stays unticked and a saved value stays as it is. */}
+                  <Checkbox aria-label={"Hold " + m.name} checked={false} onCheckedChange={() => setSoon(m.id)} />
                   <span>Hold</span>
                 </label>
               )}
+              {m.status === "connected" && soon === m.id && <span data-slot="machine-hold-soon" role="status" className="text-xs text-muted-foreground">Coming soon: keeps this machine out of new-chat choices.</span>}
               {(m.status === "outdated" || m.status === "offline") && (
                 <Button variant="outline" size="sm" disabled={!!busy[m.id]} onClick={() => void recheck(m)}>Recheck</Button>
               )}
