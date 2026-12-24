@@ -2315,7 +2315,20 @@ answers whichever screen the window loaded (https or http only).
 - **GitHub references.** `GET /chat/:id/github/:number` (desktop and phone) reads issues, pull requests, check results,
   comments and, on demand, the patch from the chat's linked repository. The request supplies a number only. P9
   uses fixed GitHub endpoints and method, checks the link again before answering and returns bounded fields.
-  P9 displays reply and comment text without executing it. The route has no agent tool.
+  P9 displays reply and comment text without executing it. The route has no agent tool. `?kept=1` answers from the
+  GitHub cache (below) without asking GitHub, and never offers a merge.
+- **GitHub cache.** One reader in the daemon (`github-cache.mjs`) asks GitHub for every linked repository's open pull
+  requests and issues (the newest 100 of each), its 20 newest merged and 10 newest closed pull requests, and the
+  repository's allowed merge methods, with fixed GraphQL queries, the names as variables, through the same `gh` login.
+  It reads every 15 seconds while a P9 page is on screen (the page's live poll says so), never with none, and also when a
+  list or a view opens on data older than 5 seconds and after P9 pushes, or opens, readies or merges a pull request. It shares the login's hourly limit:
+  under 1,000 points left it reads once a minute, under 300 it stops until the limit resets, and it waits as long as
+  GitHub tells it to. The answers are kept in `p9.db`, in this user's own files like the chats, so they show at once
+  after a restart: a list row per pull request and issue, and for one somebody opened, its text, comments and diff as last
+  read (each only up to 500,000 characters; the diff is used again only for the same head commit). A pull request or
+  issue that is in none of the lists goes 30 days after it was last opened or changed; an unlinked repository's rows go at once. When the last read failed, is over two
+  minutes old, or waits for the limit, the Git card asks GitHub itself instead. The cache is for
+  showing only: merge, ready, Open PR and Work on PR read GitHub themselves and stay pinned to the head commit.
 - **What the PR view sends to the agent.** Explain this PR and Fix findings (desktop and phone) each send one message to
   the open chat, as if the user had typed it, only on a click. It goes through the normal send route with the chat's own
   mode, so it allows the agent nothing new, and always with `when: queue`: it waits behind a running turn and never
@@ -2330,9 +2343,9 @@ answers whichever screen the window loaded (https or http only).
   rewritten so it cannot pass as P9's own line, `@name` is split so no agent attaches a file or chat, and the fence is
   longer than any run of backticks inside. Quoting lowers the risk and does not remove it: the agent still reads the
   pull request with its own tools, and its mode and approvals are what limit it.
-- **PR list.** `GET /chat/:id/github` (desktop and phone) reads the linked repository's open pull requests (at most 50:
-  number, title, draft, head branch name, author login, head check state) and open issues (at most 50: number and
-  title) with one fixed GraphQL query, the repository passed as variables. The request supplies the chat id only. The
+- **PR list.** `GET /chat/:id/github` (desktop and phone) answers the linked repository's open pull requests (at most 100:
+  number, title, draft, head branch name, author login, head check state) and open issues (at most 100: number and
+  title) from the GitHub cache, with how old that is. The request supplies the chat id only. The
   PR list and the message box's `#` picker read it. The route has no agent tool.
 - **GitHub page.** The same route with `?wide=1` answers up to 100 of each with how many are open in all, and adds: opened and
   updated times, whether the author is a bot, label names and colours, assignee logins, an issue's author and comment
@@ -2340,8 +2353,8 @@ answers whichever screen the window loaded (https or http only).
   branch, the signed-in `gh` login, and the default branch's name, check state, failing check names and how long it has
   failed. Its queries are fixed too. The page reads by project ID, so a linked project with no chat is
   read, and a numbered reference and a pull request's artifacts take one as well; all still reach only that project's
-  linked repository. The page reads
-  each linked repository when it opens, on Refresh and each minute while it shows; it writes nothing to GitHub.
+  linked repository. These wider fields are read
+  when the page opens or shows and they are over 50 seconds old, and on Refresh (`&fresh=1`); it writes nothing to GitHub.
   `needsLabel` on a project (`POST /projects/:id`, at most 50 characters) is only compared with label names here.
 - **Pull request artifacts.** `GET /chat/:id/github/:number/artifacts` (desktop and phone) reads what GitHub holds beside a
   pull request (screenshots, notes) from the linked repository: at most 30, the first 100,000 characters of each. Anyone
@@ -2539,6 +2552,10 @@ answers whichever screen the window loaded (https or http only).
   decision, whether it merges cleanly) is one more `gh api --hostname github.com graphql` call with the repository and
   number as variables, never pasted into the query; a failed or odd answer leaves it out. The side panel shows the
   number on that chat's row with those words on hover, and never opens anything.
+  For a branch pushed to a linked repository the card's answer comes from the GitHub cache instead, without asking GitHub:
+  the open pull request from that branch of the repository itself, never a fork's branch of the same name. Only the
+  names of failing checks are then asked for, at most once a minute for one head commit. The checks of the folder,
+  remote and branch before and after are the same, and View PR's link is still made from the repository's name and the number.
 - **Merge and Ready act on the PR the card showed, at the head it showed.** The same GraphQL read also returns the
   PR's node id, draft flag, head commit, base branch, the names and links of failing checks (at most 20, `https` links
   only) and the repository's allowed merge methods; the card's PR row shows the checks and one action. Fix and Resolve

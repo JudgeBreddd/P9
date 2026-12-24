@@ -87,10 +87,10 @@ export const projectRoutes = (uuid) => {
     // One changed file's diff; the server takes only a path its own status lists.
     gitDiff: ({ id, file, ...rest }) => uuid(id) && typeof file === 'string' && file.length <= 4096 && !Object.keys(rest).length && ['GET', `/chat/${id}/git/diff?file=${encodeURIComponent(file)}`],
     // merge: { repo, prHead, confirm? } posts the merge instead, checked by the server (git-actions.mjs mergeReference),
-    // as gitAct's act is.
-    githubReference: ({ id, number, diff, merge, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (diff === undefined || diff === true)
-      && (merge === undefined || !diff && body(merge)) && !Object.keys(rest).length
-      && [merge ? 'POST' : 'GET', `/chat/${id}/github/${number}${merge ? '/merge' : diff ? '?diff=1' : ''}`, merge],
+    // as gitAct's act is. kept: as it was last opened, at once.
+    githubReference: ({ id, number, diff, merge, kept, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (diff === undefined || diff === true)
+      && (kept === undefined || kept === true && !diff && !merge) && (merge === undefined || !diff && body(merge)) && !Object.keys(rest).length
+      && [merge ? 'POST' : 'GET', `/chat/${id}/github/${number}${merge ? '/merge' : diff ? '?diff=1' : kept ? '?kept=1' : ''}`, merge],
     // act: { act: 'pick' | 'send' | 'auto-off', ... } posts it, checked by the server (pr-review.mjs); without one, the read.
     githubReview: ({ id, number, act, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (act === undefined || body(act)) && !Object.keys(rest).length
       && [act ? 'POST' : 'GET', `/chat/${id}/github/${number}/review`, act],
@@ -98,8 +98,8 @@ export const projectRoutes = (uuid) => {
     githubArtifacts: ({ id, number, artifact, picture, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && !Object.keys(rest).length
       && (artifact === undefined ? picture === undefined : Number.isSafeInteger(artifact) && artifact > 0 && Number.isSafeInteger(picture) && picture >= 0)
       && ['GET', `/chat/${id}/github/${number}/artifacts${artifact === undefined ? '' : `/${artifact}/${picture}`}`],
-    // wide: what the GitHub page's rows show. id may be a project's own there, as githubReference's may.
-    githubPulls: ({ id, wide, ...rest }) => uuid(id) && (wide === undefined || wide === true) && !Object.keys(rest).length && ['GET', `/chat/${id}/github${wide ? '?wide=1' : ''}`],
+    // wide: what the GitHub page's rows show. id may be a project's own there, as githubReference's may. fresh: GitHub is read first (Refresh).
+    githubPulls: ({ id, wide, fresh, ...rest }) => uuid(id) && (wide === undefined || wide === true) && (fresh === undefined || fresh === true) && !Object.keys(rest).length && ['GET', `/chat/${id}/github${wide ? '?wide=1' : ''}${fresh ? (wide ? '&' : '?') + 'fresh=1' : ''}`],
     gitPr: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/git/pr`],
     gitAct: ({ id, act, ...rest }) => uuid(id) && body(act) && !Object.keys(rest).length && ['POST', `/chat/${id}/git`, act],
     moveChat: ({ id, project, ...rest }) => uuid(id) && (project === null || uuid(project)) && !Object.keys(rest).length && ['POST', `/chat/${id}/project`, { project }],
