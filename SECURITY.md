@@ -1037,11 +1037,13 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   refused by field, never swapped. Outside a sprint any model and effort may be named. A provider profile chat refuses any model.
 - **Who reaches into a running turn.** Only you, a chat's lead and its own workers. A `send_chat`
   from any other chat (one beside it in the project, or one you linked) waits for the turn's end
-  whatever `when` says, behind what you have waiting there, and gets a turn of its own. The same
-  holds while the agent works on with no prompt (a background task of its own ended): the message
-  waits for that run's end, and a Stop of the run hands it back to its sender. P9 decides this
-  where the message is delivered, not where it is sent. So an agent you did not put above or
-  below a chat cannot change what that chat is doing while it works.
+  whatever `when` says, behind what you have waiting there, and gets a turn of its own. P9 decides
+  this where the message is delivered, not where it is sent. So an agent you did not put above
+  or below a chat cannot change what that chat is doing mid-turn. A front chat's back lane
+  counts as the front chat here, so its workers reach the lane. **Not covered:** work the agent
+  goes on with by itself after its turn ended (a background task of its own finished) is not a
+  turn, and a message from any chat that reaches this one is read at that work's next step, as
+  before.
 - **Notes (`send_chat` with `when: note`).** A note passes information on and asks for nothing: a
   result, a branch that is ready, something found. It is the one message that is not held to the
   sender's mode, and the one that reaches a worker's parent when the two share no project. What

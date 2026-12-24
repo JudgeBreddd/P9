@@ -1065,7 +1065,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!quiet) emit(id, 'note', { text: body.text, ...sender(body) });
     return { status: 202, noted: true };
   };
-  // News from a chat beside this one while it works: kept for its next message, never read in the running work, and shown
+  // News from a chat beside this one while its turn runs: kept for its next message, never read in that turn, and shown
   // whole as one entry of its back-lane line in place of a row of its own.
   const news = (id, body) => {
     const kept = park(id, body, true);
@@ -1231,8 +1231,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   };
   const row = (id) => db.prepare('SELECT * FROM conversations WHERE id = ?').get(id);
   // Another chat that neither started this one nor was started by it, at any depth. Its message never enters a turn running here.
+  // A front chat's back lane stands in for it, so its workers reach the lane as they would reach their lead.
   const startedBy = (id, lead) => { for (let c = row(id), n = 0; c?.parent && n < 50; c = row(c.parent), n += 1) if (c.parent === lead) return true; return false; };
-  const beside = (id, from) => ID.test(from ?? '') && from !== id && !startedBy(id, from) && !startedBy(from, id);
+  const beside = (lane, from, id = api.laneOf(lane) ?? lane) => ID.test(from ?? '') && from !== id && !startedBy(id, from) && !startedBy(from, id);
   const links = createLinks({ db, chatOf: row, emit });
   // A chat handed to Remote Control (handoff) runs in a terminal from then on. Its newest hand-off mark says which:
   // handed-off, until the user takes it back here on purpose (prompt's takeBack writes taken-back).
@@ -1547,12 +1548,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (ended) { clearTimeout(session.quiet); clearTimeout(session.ghost); session.quiet = session.ghost = session.marked = null; }
     if (ended && live.get(id) === session && !session.turn && !session.stopping && !session.unstop && !session.compacting && !session.pending.size) { emit(id, 'turn-end', { stopReason: 'end_turn', unprompted: true }); replyLimited(id, session); }
     if (live.get(id) === session && !session.turn && !session.stopping && !session.compacting && session.held.length + session.queued.length === 0) for (const hook of settledHooks) { try { hook(id, true, 'unprompted'); } catch {} }
-    // What a chat beside this one sent during the run goes now; a Stop of the run hands it back, as a turn's Stop does.
-    const waits = session.queued.filter((x) => beside(id, senders.get(x.body)));
-    if (!waits.length || live.get(id) !== session || session.turn || session.stopping || session.compacting) return;
-    if (ended) return void drain(id, session);
-    for (const x of waits) session.queued.splice(session.queued.indexOf(x), 1);
-    unheld(id, waits, 'cancelled');
   };
   // O194 FIX1: a marked run whose end mark never comes (the adapter crashed mid-run, a lost update) falls back to the
   // quiet-time end after UNPROMPTED_MARK_MS with no update and no tool call open. 5 min is 5 times the quiet time: inside
@@ -3537,7 +3532,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         } finally { release(); }
       }
       // No turn running: a note starts none. A chat that moved to another machine reads nothing here again, so its note is refused.
-      if (notes.has(body)) { release(); return ['moving', 'moved'].includes(conversation.state) ? refused(409, conversation.state) : unpromptedOn(id) && beside(id, from) ? news(id, body) : park(id, body); }
+      if (notes.has(body)) { release(); return ['moving', 'moved'].includes(conversation.state) ? refused(409, conversation.state) : park(id, body); }
       // A prompt during Stop, or after a cleanup P9 could not confirm, would launch a second adapter beside old work.
       if (!['idle', 'running', 'stopped'].includes(conversation.state)) { release(); return refused(409, conversation.state); }
       if (closing) { release(); return refused(503, 'shutting-down'); }
@@ -3556,9 +3551,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (first.status >= 300 && first.error !== 'turn-running' && first.error !== 'sprint-paused') return first;
         return api.prompt(id, body, held, from, solo, parts);
       }
-      // The agent's own unprompted work is no more open to a chat beside this one than a turn is: its message waits for
-      // that run's end (unpromptedEnd sends it).
-      if (!solo && unpromptedOn(id) && beside(id, from)) { try { return hold(id, live.get(id), body, images, 'queue', false, held ?? []); } finally { release(); } }
       // #638: the agent's own unprompted work takes a prompt in at its next step, so an idle-only one is refused there too.
       if (body.when === 'idle' && unpromptedOn(id)) { release(); return refused(409, 'turn-running'); }
       // O255: Interrupt during a run nobody prompted stops that run first, as it stops a prompted turn.

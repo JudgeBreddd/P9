@@ -72,23 +72,3 @@ test('a chat beside a working chat: its message waits behind the user\'s, its no
   assert.equal((await kid.tool('send_chat', { chat: a.conversation, text: 'done here', when: 'note' })).sent, 'as a note: into its running turn');
   assert.equal((await of(a.conversation, 'lane')).length, 0, 'a worker\'s note became a back-lane entry');
 });
-
-test('a chat beside one that works on with no prompt: its message waits for that run to end', { timeout: 120000 }, async (t) => {
-  const instance = await start(t, { P9_UNPROMPTED_QUIET_MS: '5000' });
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
-  const a = await agent(t, instance, { project }), b = await agent(t, instance, { project });
-  const B = b.conversation;
-  const state = async (id) => (await call(instance, '/chat')).body.conversations.find((c) => c.id === id).state;
-  for (const id of [a.conversation, B]) for (let i = 0; i < 100 && await state(id) === 'turn'; i += 1) await pause(100);
-  const mark = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
-  await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Auto' });
-  await until(instance, (e) => e.conversation === a.conversation && String(e.data?.content?.text ?? '').startsWith('mode:'), mark);
-  // The agent ends its turn and, four seconds on, works again by itself.
-  await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'bg-run', mode: 'Auto' });
-  await until(instance, (e) => e.conversation === B && e.data?.content?.text === 'bg-run done', mark);
-  assert.equal((await a.tool('send_chat', { chat: B, text: 'model' })).sent, 'waiting for the turn to end');
-  const went = await until(instance, (e) => e.conversation === B && e.type === 'user' && e.data.text === 'model', mark);
-  const ends = (await events(instance, B)).filter((e) => e.type === 'turn-end' && e.data.unprompted && e.cursor < went.hit.cursor);
-  assert.equal(ends.length, 1, 'the message went into the run the agent started itself');
-});
