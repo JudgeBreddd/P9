@@ -20,7 +20,7 @@ import { createCommunity } from './community.mjs';
 import { createAnymouse } from './anymouse.mjs';
 import { createHash } from 'node:crypto';
 import { parseSettings } from './mission.mjs';
-import { drainSaves, guardFolders, desktopFolders } from '../../packages/files/index.mjs';
+import { drainSaves, guardFolders, desktopFolders, inside } from '../../packages/files/index.mjs';
 import { childEnv } from './child-env.mjs';
 import { removeLaunchers } from './deps.mjs';
 import { internalEndpoint, lockFolders, lockPipe, trimLog, windowsLockEndpoint, windowsStateRoot } from './windows.mjs';
@@ -56,10 +56,6 @@ if (!workspace) {
   await mkdir(fallback, { recursive: true });
   workspace = await realpath(fallback);
   if (workspace !== saved) savedWorkspace = saved;
-}
-function inside(parent, child) {
-  const relative = path.relative(parent, child);
-  return !relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
 }
 async function canonicalDestination(directory) {
   try { return await realpath(directory); }

@@ -7,7 +7,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { realpath, readdir as fsReaddir, readFile as fsReadFile } from 'node:fs/promises';
-import { readFile, listDirectory, guardedSave, createFile, createDirectory, moveFile, lockedName, WALK_SKIP } from '../../packages/files/index.mjs';
+import { readFile, listDirectory, guardedSave, createFile, createDirectory, moveFile, lockedName, inside, WALK_SKIP } from '../../packages/files/index.mjs';
 import { replaceFile } from '../desktop/rollback.mjs';
 import { digest, object, text, upTo } from '../desktop/route.mjs';
 import { launchTree, endTree, stopScopes, system32, windowsArgv, windowsJobCommand } from './process-tree.mjs';
@@ -287,7 +287,6 @@ const archiveFolder = (entries, archive) => {
   const dirs = entries.filter((entry) => entry.dir), loose = dirs.filter((entry) => samePath(entry.name, archive));
   return dirs.find((entry) => entry.name === archive)?.name ?? (loose.length === 1 ? loose[0].name : archive);
 };
-export const inside = (parent, child) => { const relative = path.relative(parent, child); return !relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)); };
 // A folder P9 reaches outside the workspace (notes, threat model row 34; the Dev Focus root, row 41). One that holds the
 // workspace, the recovery folder, the home folder or one of `also` (a drive root holds them all), or sits inside recovery or
 // `also`, would reach P9's own files, and guardedSave keeps its drafts only outside the folder it saves in.

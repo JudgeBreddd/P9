@@ -16,7 +16,6 @@ import os from 'node:os';
 import * as acp from './acp.mjs';
 import { childEnv, testMs } from './child-env.mjs';
 import { agentDirs, claudeWindow } from './limits.mjs';
-import { imageType, protection } from '../../packages/files/index.mjs';
 import { authority, captureAuthority, stillAuthorized } from './authority.mjs';
 import { launchTree, endTree, hasUserManager, memoryDelegated, atCap, descendants, sweepJobFiles } from './process-tree.mjs';
 import events from './events.cjs';
@@ -24,7 +23,7 @@ import { createHolders, heldChild } from './holders.mjs';
 export const UNCAPPED = 'P9: this chat runs without its 4 GB memory cap, because this user has no systemd user manager P9 can reach '
   + '($XDG_RUNTIME_DIR/systemd/private), or it has no memory controller. A tool that grows very large can make P9 stop answering. '
   + 'Fix: run "loginctl enable-linger" as this user; in a container, also let it pass the memory controller to its users. Then restart P9.';
-import { listDirectory } from '../../packages/files/index.mjs';
+import { imageType, inside, listDirectory, protection } from '../../packages/files/index.mjs';
 import { createMove, movedNote, failedMoveNote } from './move.mjs';
 import { createProfiles } from './profiles.mjs';
 import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfile } from './provider-usage.mjs';
@@ -841,7 +840,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       for (const src of srcs) {
         if (content.length >= MAX_IMAGES) break;
         let real; try { real = realpathSync(src.startsWith('file:') ? fileURLToPath(src) : src); } catch { continue; }
-        if (!roots.some((r) => { const rel = path.relative(r, real); return rel && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel); })) continue;
+        if (!roots.some((r) => path.relative(r, real) && inside(r, real))) continue;
         const image = fileImage({ uri: real }, VISUAL_IMAGE, constants.O_NOFOLLOW ?? 0);
         if (image.type === 'image') content.push({ ...image, src });
       }
@@ -3222,7 +3221,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (!here(id)) return NO_CHAT;
       if (typeof file !== 'string' || file.length > 4096 || file.includes('\0') || !path.isAbsolute(file)) return BAD;
       const real = await realpath(file).catch(() => null);
-      const root = real && (await mineOf(id)).find((r) => { const rel = path.relative(r, real); return rel && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel); });
+      const root = real && (await mineOf(id)).find((r) => path.relative(r, real) && inside(r, real));
       return root ? { root, file: path.relative(root, real).split(path.sep).join('/'), privateRoot: true } : NOT_FOUND;
     },
     // A pdf or a listed document a reply links, in pieces, for desktop main on another machine: it copies the file there and
@@ -3914,7 +3913,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       gitCwd: async (conversation) => { const repo = repoOf(conversation.id); if (repo === null) return startOf(conversation); await folderCheck(repo); return folderPath(repo); },
       // Work on PR: the folder a new chat would start in for this absolute path (workspace-relative inside the workspace),
       // or a rejection under the same rules as a chat folder.
-      chatFolder: async (dir) => { const rel = path.relative(workspace, dir), at = rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel)) ? rel : dir; await folderCheck(at); return at; },
+      chatFolder: async (dir) => { const at = inside(workspace, dir) ? path.relative(workspace, dir) : dir; await folderCheck(at); return at; },
       projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null, lock: (id) => projects.lock(id, true),
       // The Git card's worktree list and the GitHub page: each open chat with the folder and branch it was last shown in
       // (its newest 'folder' event). of: only the chats it says yes to. archived: the archived ones instead.

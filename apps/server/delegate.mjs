@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import os from 'node:os';
 import path from 'node:path';
-import { createFile } from '../../packages/files/index.mjs';
+import { createFile, inside } from '../../packages/files/index.mjs';
 import { stillAuthorized } from './authority.mjs';
 import { childEnv, testMs } from './child-env.mjs';
 import { card } from './artifacts.mjs';
@@ -1546,7 +1546,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     const absolute = path.isAbsolute(file);
     const temp = absolute ? chat.tempFolder(conversation) : null;
     const inTemp = temp && path.relative(temp, file);
-    const insideTemp = inTemp && !inTemp.startsWith('..' + path.sep) && inTemp !== '..' && !path.isAbsolute(inTemp);
+    const insideTemp = inTemp && inside(temp, file);
     const destination = insideTemp ? { root: temp, privateRoot: true } : await chat.startTarget(caller);
     if (!destination) return { error: 'folder-unavailable' };
     const { root, privateRoot } = destination;

@@ -9,7 +9,7 @@ import { link, lstat, mkdir, open, readdir, readFile, rename, rm, unlink } from 
 import { renameSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { createDirectory, lockedName } from '../../packages/files/index.mjs';
+import { createDirectory, inside, lockedName } from '../../packages/files/index.mjs';
 import { MARKED, hashOf, isPlan, seenKey, writerKey } from './sprint-files.mjs';
 import { stillAuthorized } from './authority.mjs';
 import { MAX_LISTED, NAME, card, drop, listIn, onOf, publish, stage, walk } from './skills.mjs';
@@ -30,8 +30,6 @@ const partOk = (name) => typeof name === 'string' && name.length > 0 && name.isW
   && !/[\\/\x00-\x1f:]/.test(name) && name !== '.' && name !== '..' && !/^\.p9-/i.test(name) && !lockedName(name);
 const titled = (value) => text(value, MAX_NAME) && value.trim() !== '';
 const isFolder = async (at) => Boolean((await lstat(at).catch(() => null))?.isDirectory());
-// target is root or inside it.
-const inside = (root, target) => { const at = path.relative(root, target); return at !== '..' && !at.startsWith('..' + path.sep) && !path.isAbsolute(at); };
 // A body with only these keys (an unknown key is refused, not ignored).
 const only = (body, keys) => !!body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).every((key) => keys.includes(key));
 
