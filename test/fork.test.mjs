@@ -3,7 +3,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { openLedger, NOT_COPIED } from '../apps/server/ledger.mjs';
 import { boot, call, events, until } from './delegate-helpers.mjs';
 
 const text = (event) => event.data?.content?.text;
@@ -69,4 +71,25 @@ test('fork where it cannot be: refused with no new chat; an agent that refuses s
   assert.match(hit.data.message, /^The fork was not made/);
   fs.rmSync(path.join(instance.workspace, 'forks', 'refuse'));
   assert.equal(text(await turn(instance, fork, 'recall')), 'recall:plum,kite', 'the next message forks: nothing was faked meanwhile');
+});
+
+test('a fork\'s copied events: marked, with nothing spent, and passed by where turns are counted and learned from', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-fork-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ledger = openLedger(path.join(dir, 'ledger.db'));
+  ledger.append('a', 'user', { text: 'the "p9/fork":true marker, typed by a person' });
+  ledger.append('a', 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hi' }, _meta: { kept: 1 } });
+  ledger.append('a', 'update', { sessionUpdate: 'usage_update', used: 5, size: 10 });
+  ledger.append('a', 'update', { sessionUpdate: 'cursor_update', cursorId: 'after:1', capabilities: { fork: {} } });
+  ledger.append('a', 'usage', { usage: { inputTokens: 1 } });
+  ledger.append('a', 'held', { id: 'h1', text: 'queued' });
+  const end = ledger.append('a', 'turn-end', { stopReason: 'end_turn', usage: { inputTokens: 9 }, counted: { inputTokens: 9 } });
+  ledger.append('a', 'user', { text: 'later' });
+  assert.equal(ledger.copy('a', 'b', end), 3);
+  const of = (id, where = '1') => ledger.db.prepare(`SELECT type, data FROM events WHERE conversation = ? AND ${where} ORDER BY cursor`).all(id).map((row) => [row.type, JSON.parse(row.data)]);
+  assert.deepEqual(of('b'), [['user', { text: 'the "p9/fork":true marker, typed by a person', _meta: { 'p9/fork': true } }],
+    ['update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hi' }, _meta: { kept: 1, 'p9/fork': true } }],
+    ['turn-end', { stopReason: 'end_turn', _meta: { 'p9/fork': true } }]]);
+  assert.equal(of('b', NOT_COPIED).length, 0, 'no copy is counted');
+  assert.equal(of('a', NOT_COPIED).length, 8, 'and every event of the original still is, a typed marker included');
 });
