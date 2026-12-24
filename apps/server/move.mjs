@@ -151,8 +151,9 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
         if (!['idle', 'running', 'stopped'].includes(conversation.state)) return refused(409, conversation.state, { message: 'The chat is ' + conversation.state + '. Try again in a moment.' });
         const result = await stopConversation(id);
         if (result !== 'stopped') return { status: 500, result };
-        // A prompt that came in once the Stop finished wins: the chat is in a turn again, and stays here.
-        if (!db.prepare("UPDATE conversations SET state = 'moving' WHERE id = ? AND state = 'stopped'").run(id).changes) return refused(409, 'turn-running', { message: BUSY });
+        // A prompt that came in once the Stop finished wins: the chat is in a turn again, and stays here. So does a switch
+        // to another agent meanwhile: the session checked above is no longer the chat's.
+        if (!db.prepare("UPDATE conversations SET state = 'moving' WHERE id = ? AND state = 'stopped' AND provider = ? AND session = ?").run(id, conversation.provider, conversation.session).changes) return refused(409, 'turn-running', { message: BUSY });
         emit(id, 'moving');
       }
       try {

@@ -860,6 +860,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // A waiting message's words, edited where it waits. An edited one needs its editor signed in too, not only its sender (chat.mjs editHeld).
   api.post('/chat/:id/held-text', async (c) => reply(c, chat.editHeld(c.req.param('id'), await json(c), c.req.header('x-p9-op'))));
   api.post('/chat/:id/stop', async (c) => reply(c, await chat.stop(c.req.param('id'), c.req.header('content-type') ? await json(c) : {})));
+  // Switch the chat to another agent (chat.mjs switch): its plan's room is read here, as a worker's start reads it.
+  api.post('/chat/:id/switch', async (c) => reply(c, await chat.switch(c.req.param('id'), await json(c), { limits: (await usageNow()).limits })));
   // Hand off (PH5): the chat stops; a new P9 terminal opens in its folder with the claude command typed in. The user
   // presses Enter, so nothing reaches claude.ai before they do.
   api.post('/chat/:id/handoff', async (c) => {
