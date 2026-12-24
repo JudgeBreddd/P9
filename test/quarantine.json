@@ -10,5 +10,17 @@
     "name": "a phone's /next keeps the last reply line in view when the pinned cards show above the box, and when they fold away",
     "row": "O609",
     "since": "2026-12-24"
+  },
+  {
+    "file": "test/next-live-3.test.mjs",
+    "name": "/next: Settings New chats saves go one at a time, a thrown save does not hold the next, an older answer is not shown, and reopening reads what another window saved",
+    "row": "O613",
+    "since": "2026-12-24"
+  },
+  {
+    "file": "test/remote.test.mjs",
+    "name": "Server mode macro preview in the window: the saved address through the proxy, a port-less address, a close, a reload and a switch while it opens",
+    "row": "O614",
+    "since": "2026-12-24"
   }
 ]
