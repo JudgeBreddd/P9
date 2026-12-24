@@ -39,7 +39,6 @@ const ALLOW = {
   'apps/server/ledger.mjs': 14,
   'apps/server/macros.mjs': 16,
   'apps/server/main.mjs': 3,
-  'apps/server/mcp.mjs': 2,
   'apps/server/memory.mjs': 1,
   'apps/server/mission-fields.mjs': 1,
   'apps/server/mission.mjs': 13,

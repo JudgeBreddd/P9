@@ -44,7 +44,7 @@ const argSpec = (arg) => text(arg) || (object(arg) && text(arg.label)
   && optional(arg, 'choices', (choices) => NAMED_CHOICES.has(choices) || (some(choices) && listOf((choice) => choice && upTo(200)(choice), 50)(choices))));
 
 export const isId = matching(ID);
-const between = (min, max) => (value) => Number.isSafeInteger(value) && value >= min && value <= max;
+export const between = (min, max) => (value) => Number.isSafeInteger(value) && value >= min && value <= max;
 // One line of words, at most max characters.
 const line = (max) => (value) => upTo(max)(value) && Boolean(value.trim()) && !/[\r\n]/.test(value);
 // A field: what it may hold and what the docs say of it, with an example where describe_mission shows one.
@@ -274,7 +274,7 @@ export const BOARD = { columns: 24, layouts: 20, name: 40, tiles: 500, sections:
 export const BOARD_KEYS = 'section:<section id>, data:<data tile id>, card:<card id>, p9:<P9 panel: usage, waiting, apps or primary>, '
   + 'folder:<group>:<widget folder> (' + COMMUNITY.key + '<slug> a community widget, folder:tezukuri:<slug> one made here)';
 export const BOARD_SECTION = /^(main|s[0-9]{1,6})$/;
-const isBand = matching(BOARD_SECTION);
+export const isBand = matching(BOARD_SECTION);
 function pinsProblem(pins) {
   if (!object(pins) || Object.keys(pins).length > COMMUNITY.widgets) return 'pins is an object of at most ' + COMMUNITY.widgets + ' community widgets';
   for (const [slug, p] of Object.entries(pins)) {
@@ -294,7 +294,7 @@ export const BOARD_EXAMPLE = { active: 'Main', layouts: [
 // A layout's name as Bento reads it: runs of spaces are one space, ends trimmed, so names that differ only in spacing are one name.
 export const boardNameKey = (value) => value.replace(/\s+/g, ' ').trim();
 const boardName = (value) => upTo(BOARD.name)(value) && Boolean(value.trim());
-const boardKey = matching(/^[^\x00-\x1f\x7f]{1,200}$/);
+export const boardKey = matching(/^[^\x00-\x1f\x7f]{1,200}$/);
 // A tile's view on the board: min (one line), norm (its saved size) or exp (wide, as tall as its content).
 export const BOARD_VIEWS = ['min', 'norm', 'exp'];
 // What is wrong with a layout's views, in words, or undefined. Each part is optional.
@@ -449,6 +449,8 @@ export function sectionId(title, taken) {
   return id;
 }
 
+// A text field of a schema, with what it is for.
+export const str = (description) => ({ type: 'string', description });
 export function jsonSchema(fields, extra = {}, closed = false) {
   const properties = Object.fromEntries(Object.entries(fields).map(([key, { type, items, doc }]) => [key,
     { type, ...(items ? { items: { type: items } } : {}), description: doc, ...extra[key] }]));
@@ -461,11 +463,11 @@ const PLACE_SCHEMA = { type: 'object', required: ['x', 'y', 'w', 'h'], propertie
 const BOARD_SCHEMA = { type: 'object', required: ['layouts'], description: 'Optional. The Bento board\'s layouts, so the board follows the space to another machine (#661). '
   + 'The board is ' + BOARD.columns + ' columns wide (x + w at most ' + BOARD.columns + '). A tile is named by its key: ' + BOARD_KEYS + '. A tile with no place takes a free one. '
   + 'A bad board is named by validate_space and left out; Bento then keeps the layout it has. place_tile moves one tile.',
-  properties: { active: { type: 'string', description: 'The name of the layout shown. Bento\'s layout pills and show_layout set it; a write that changes only this field goes through with File protection on.' },
+  properties: { active: str('The name of the layout shown. Bento\'s layout pills and show_layout set it; a write that changes only this field goes through with File protection on.'),
     layouts: { type: 'array', minItems: 1, maxItems: BOARD.layouts, items: { type: 'object', required: ['name', 'items'], properties: {
       name: { type: 'string', minLength: 1, maxLength: BOARD.name },
       items: { type: 'object', description: 'Tile key to place.', additionalProperties: PLACE_SCHEMA },
-      hidden: { type: 'array', maxItems: BOARD.tiles, items: { type: 'string' }, description: 'Tile keys taken off this layout.' },
+      hidden: { type: 'array', maxItems: BOARD.tiles, items: str(), description: 'Tile keys taken off this layout.' },
       sections: { type: 'array', maxItems: BOARD.sections, description: 'Named bands of the board; a tile joins one with s.',
         items: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: BOARD_SECTION.source }, name: { type: 'string', maxLength: BOARD.name }, folded: { type: 'boolean', description: 'true: folded, its tiles hidden under its title. Bento\'s fold button and set_section_view (folded) set it.' } } } },
       views: { type: 'object', description: 'Optional. How tiles show on this layout: min is one line (icon, title, the key number), norm is the tile at its place\'s size, exp is at least 12 columns wide and as tall as its content. '
