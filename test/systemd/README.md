@@ -50,7 +50,7 @@ proven by `/goal`, which the stand-in keeps only in memory.
 | A desktop (not run as a systemd service, so no update ever writes a pass) | no holder process at all; stopped |
 | No user manager (a container) | no scope; recorded only, as before this change (row O318) |
 
-Last full run: 2026-12-22, a Linux server with a user manager, 14 of 14, plus the 5 `chat.test.mjs` tests.
+Last full run: 2026-12-23, a Linux server with a user manager, 14 of 14, plus the 5 `chat.test.mjs` tests.
 
 ## `memory-limit.mjs`: the memory limit against a real kernel
 
