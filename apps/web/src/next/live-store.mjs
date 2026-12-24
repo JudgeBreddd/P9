@@ -724,7 +724,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A chat P9 stopped by itself (server idle-stop.mjs, for idle time or memory) says which one and why; an archived one is done with.
     const by = ev.type === 'stopped' && !s.archived && ev.data?.by, name = `${NAMES[s.agent] ?? s.agent} chat “${s.title || 'New chat'}”`;
     if (by === 'idle') tell({ kind: 'chat stopped', txt: `${name} stopped after ${ev.data.minutes} minutes unused, to free its agent. A message resumes it.` });
-    if (by === 'memory') tell({ kind: 'chat stopped', level: 'warn', txt: `${name} stopped to free memory: P9 is near its memory limit. A message resumes it.` });
+    if (by === 'memory') tell({ kind: 'chat stopped', level: 'warn', txt: `${name} stopped to free memory. A message resumes it.` });
     if (ev.type === 'macro' && ev.data?.run?.id && ev.data.run.state !== 'running') card.turnEnded(s); // a finished run may have changed files too
     // A macro's end, once, as it happens (the old screen's carry): finished is a quiet toast, failed a red one, lost a warning;
     // all stay in the bell. A Stop the user pressed says nothing.

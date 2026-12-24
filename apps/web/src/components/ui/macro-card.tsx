@@ -159,11 +159,11 @@ export function MacroCard({
             {macro.running ? (
               <Button
                 type="button"
-                variant="destructive"
+                variant="ghost"
                 size="icon-xs"
                 aria-label={`Stop ${macro.title}`}
                 onClick={() => onStop(macro.id)}
-                className="size-6 shrink-0 rounded-md"
+                className="size-6 shrink-0 rounded-md text-muted-foreground hover:bg-destructive/15 dark:hover:bg-destructive/15 hover:text-destructive focus-visible:text-destructive active:text-destructive"
               >
                 <SquareIcon className="size-2.5 fill-current" />
               </Button>
