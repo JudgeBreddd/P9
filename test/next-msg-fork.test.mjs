@@ -63,12 +63,14 @@ test('/next Fork: under the replies a fork can be cut at, opens the new chat wit
   assert.deepEqual([await forkIn(page, 'Let me look.').count(), await forkIn(page, 'Before it: 91c0de17.').count()], [0, 1]);
   await reply(page, 'It is 4b33af2a.').hover();
   await shot(page, 'msg-fork-desktop');
-  // A refused fork: a cross, and the reason in the tooltip and for a screen reader. The chat stays.
+  // A refused fork: a cross and the reason beside it (read out too). The chat stays.
   await page.evaluate(() => window.__answers.push({ r: { status: 409, body: { error: 'fork-unavailable' } } }));
   await forkIn(page, 'It is 4b33af2a.').click();
   await reply(page, 'It is 4b33af2a.').locator('[data-slot="fork-failed"]').waitFor();
   assert.equal(await forkIn(page, 'It is 4b33af2a.').getAttribute('title'), 'This reply cannot be forked now.');
-  assert.equal(await reply(page, 'It is 4b33af2a.').locator('[data-slot="msg-controls"] > [aria-live]').last().textContent(), 'This reply cannot be forked now.');
+  const said = reply(page, 'It is 4b33af2a.').locator('[data-slot="fork-said"][aria-live]');
+  assert.equal(await said.textContent(), 'This reply cannot be forked now.');
+  assert.ok(await said.isVisible(), 'in words on the page: a touch screen has no tooltip');
   await shot(page, 'msg-fork-refused');
   // A fork that works names the reply by its first event, opens the new chat, and its first line says the files are shared.
   await page.evaluate((a) => window.__answers.push(a), made(F, 20, false));

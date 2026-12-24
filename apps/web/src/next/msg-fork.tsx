@@ -1,5 +1,5 @@
 // Fork under a reply: a new chat that holds this one up to and including that reply, opened when it is made. A fork
-// that could not be made shows a cross that says why. With from, it is the rest of a fork's first line instead: that
+// that could not be made shows a cross and why. With from, it is the rest of a fork's first line instead: that
 // the files are shared, and the way back to the chat it came from.
 import * as React from "react"
 import { GitForkIcon, XIcon } from "lucide-react"
@@ -32,6 +32,6 @@ export default function MsgFork({ store, chat, at, from }: { store: unknown; cha
     <Button type="button" variant="ghost" size="icon-xs" data-slot="msg-fork" aria-label="Fork from this reply" title={said || "Fork: a new chat up to this reply"} disabled={busy} onClick={() => void go()}>
       {said ? <XIcon data-slot="fork-failed" className="text-destructive" /> : <GitForkIcon />}
     </Button>
-    <span className="sr-only" aria-live="polite">{said}</span>
+    <span className="text-xs text-destructive" data-slot="fork-said" aria-live="polite">{said}</span>
   </>)
 }
