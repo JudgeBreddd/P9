@@ -51,6 +51,10 @@ test('/next: an idle chat stays still while its running PR checks are read again
     const row = page.locator('[data-slot="git-pr"]');
     if (name === 'desk') await row.filter({ hasText: '3 running' }).waitFor();
     await page.getByText('Answer 29:').waitFor();
+    // A message's Copy loads after the thread is drawn and is shown on a timer: let every one in before the thread is watched.
+    for (const rows = page.locator('[data-slot="msg-controls"]'); await rows.count() !== await rows.getByRole('button', { name: 'Copy this message' }).count();) await page.clock.runFor(500);
+    // A jump to the thread's last reply scrolls the thread only: nothing in a message sticks out of the stage, so the screen stays put.
+    assert.deepEqual(await page.locator('[data-reply]').last().evaluate(e => { e.scrollIntoView({ block: 'center' }); const moved = []; for (let p = e.closest('[data-slot="thread-scroll"]').parentElement; p; p = p.parentElement) if (p.scrollTop || p.scrollHeight > p.clientHeight) moved.push(p.tagName + '.' + p.className); return moved; }), [], name + ': a jump to the last reply moves the thread only');
     await page.locator('[data-slot="thread-scroll"]').evaluate(e => { e.scrollTop = Math.round((e.scrollHeight - e.clientHeight) / 2); });
     const watch = () => page.evaluate(() => {
       const thread = document.querySelector('[data-slot="thread-scroll"]'), card = document.querySelector('[data-slot="git-actions"]');
