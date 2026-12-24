@@ -158,9 +158,10 @@ test('O578: Suggest my next message in Codex chats: off by default; a change rea
   assert.deepEqual(JSON.parse(await said(c, 'guess ship it', 'air:')), { version: 1, capabilities: [] });
   for (let i = 0; i < 100 && !(await infos(c)).length; i += 1) await pause(100);
   assert.deepEqual(await infos(c), [{ promptSuggestions: { suggestions: [{ text: 'ship it' }] } }], 'the guess reaches the chat, and no goal with it');
+  await pause(500);
+  assert.equal((await rows(instance)).find((r) => r.id === c).state, 'running', 'a guess after the turn starts no turn'); // running: its process is live, 'turn' would be work
   const fresh = Number(await said(c, 'pid', 'pid:'));
   assert.notEqual(fresh, old);
-  assert.equal((await rows(instance)).find((r) => r.id === c).state, 'idle', 'a guess after the turn starts nothing');
   // The same value again replaces nothing, nor does Claude's switch.
   assert.deepEqual([await set({ codex: true }), await set({ on: false })], [[200, true, true], [200, false, true]]);
   assert.equal(Number(await said(await make(), 'pid', 'pid:')), fresh);
