@@ -272,6 +272,20 @@
       ],
       "identity": "-",
       "hardenedRuntime": false,
+      "minimumSystemVersion": "13.5.0",
+      "signIgnore": [
+        "/Contents/Resources/daemon/node$"
+      ],
+      "extraResources": [
+        {
+          "from": ".build/node-mac/bin/node",
+          "to": "daemon/node"
+        },
+        {
+          "from": ".build/tmux/tmux",
+          "to": "tmux/tmux"
+        }
+      ],
       "category": "public.app-category.developer-tools",
       "artifactName": "p9-event-horizon-${version}-mac-${arch}.${ext}",
       "extendInfo": {
