@@ -200,6 +200,9 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     await hub.getByText('Only the 1 last changed of 140 in example/tools are listed.').waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing hangs past the edge: ' + say);
     await shot('github-page-needs-me');
+    await page.evaluate(() => document.documentElement.classList.remove('dark'));
+    await shot('github-page-needs-me-light');
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
     // P9 hears of a change on GitHub: the page reads what P9 keeps again, without asking for a fresh read of GitHub.
     const changed = (title) => page.evaluate(([id, title]) => {
       const { body } = window.wide[id];

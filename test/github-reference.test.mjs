@@ -697,7 +697,10 @@ test('the PR view draws what P9 kept, then GitHub\'s answer: no merge from the k
       } };
     }, { LIST, history, pr });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-    const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${width} ` + (await page.screenshot()).toString('base64')); };
+    const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) for (const theme of ['light', 'dark']) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+      console.log(`P9_SHOT ${name}-${width}-${theme} ` + (await page.screenshot()).toString('base64'));
+    } };
     const asked = () => page.waitForFunction(() => window.waits.length === 1);
     const dialog = page.getByRole('dialog', { name: '#13 Update prices' }), merge = dialog.getByRole('button', { name: 'Merge pull request…' }), kept = dialog.locator('[data-slot="pr-kept"]');
     await page.getByRole('button', { name: '#13', exact: true }).click({ timeout: 15000 });
@@ -780,6 +783,9 @@ test('the # list and the PR list draw their last answer at once, and again when 
   await page.evaluate(() => window.moved({ checks: 'SUCCESS' }, { age: 180_000, problem: 'gh-limit' }));
   await prs.getByText('passed · prices · ann').waitFor();
   await prs.getByText(/^Read 3 min ago\. GitHub’s limit for this login/).waitFor();
-  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT github-pulls-kept-1440 ' + (await page.screenshot()).toString('base64'));
+  if (!process.env.GITHUB_ACTIONS) for (const theme of ['light', 'dark']) {
+    await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+    console.log(`P9_SHOT github-pulls-kept-1440-${theme} ` + (await page.screenshot()).toString('base64'));
+  }
   await page.close();
 });
