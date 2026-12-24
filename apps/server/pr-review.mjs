@@ -79,6 +79,7 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
   const rows = (ids) => { const known = ids.filter((id) => UUID.test(id) && link.row(id) && !chat.laneOf(id)); return known.length ? chat.list(new Map(), known) : []; }; // last used first
   const DEFAULT_BRANCHES = new Set(['main', 'master', 'dev', 'develop', 'trunk']);
   const likeEsc = (s) => s.replace(/[\\%_]/g, '\\$&');
+  const missedEvents = new Map(); // repo#number:branch -> timestamp of last empty scan (5 min TTL)
   // Fallback for worktree workers whose chat folder stays on the workspace root (or workers that opened several PRs):
   // find the non-front chat in this repository whose events mention the PR's non-default branch most, else the earliest
   // one whose events carry the PR's GitHub URL. Cached in pr-chat: once found so it runs at most once per PR.
@@ -92,7 +93,7 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
         if (hit?.conversation) return rows([hit.conversation])[0] ?? null;
       }
       const urlPat = new RegExp(`https://github\\.com/${repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/pull/${number}(?![0-9])`, 'i');
-      const hits = db.prepare(`SELECT conversation, data FROM events WHERE conversation IN (${ph}) AND data LIKE ? ESCAPE '\\' ORDER BY cursor ASC LIMIT 40`).all(...ids, `%/pull/${number}%`);
+      const hits = db.prepare(`SELECT conversation, data FROM events WHERE conversation IN (${ph}) AND (data GLOB ? OR data GLOB ?) ORDER BY cursor ASC LIMIT 40`).all(...ids, `*/pull/${number}[^0-9]*`, `*/pull/${number}`);
       for (const h of hits) if (urlPat.test(String(h.data ?? ''))) return rows([h.conversation])[0] ?? null;
     } catch { return null; }
     return null;
@@ -106,6 +107,7 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
     if (kept?.by === 'you' && (kept.chat === null || had)) return { chat: had || null, how: 'you' };
     const on = (archived) => { const ids = branch ? new Set(chatsOf(repo, archived)) : null; return ids?.size ? rows(link.chatsAt((id) => ids.has(id), archived).filter((c) => c.branch === branch).map((c) => c.id))[0] : null; };
     const worker = rows(workersOn(repo, number)).sort((a, b) => a.archived - b.archived)[0];
+    const missKey = `${at(repo, number)}:${branch ?? ''}`, canScan = (Date.now() - (missedEvents.get(missKey) ?? 0)) > 5 * 60_000;
     let found = null, how = null;
     if (worker) [found, how] = [worker, 'worker'];
     else if (had && (kept.by === 'opened' || !had.archived)) [found, how] = [had, kept.by];
@@ -113,20 +115,21 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
       const liveBranch = on(false);
       if (liveBranch) [found, how] = [liveBranch, 'branch'];
       else {
-        const liveEv = fromEvents(repo, number, branch, false);
+        const liveEv = canScan ? fromEvents(repo, number, branch, false) : null;
         if (liveEv) [found, how] = [liveEv, 'events'];
         else if (had) [found, how] = [had, kept.by];
         else {
           const oldBranch = on(true);
           if (oldBranch) [found, how] = [oldBranch, 'branch'];
           else {
-            const oldEv = fromEvents(repo, number, branch, true);
+            const oldEv = canScan ? fromEvents(repo, number, branch, true) : null;
             if (oldEv) [found, how] = [oldEv, 'events'];
+            else if (canScan) missedEvents.set(missKey, Date.now());
           }
         }
       }
     }
-    if (found && found.id !== kept?.chat) put(key, { chat: found.id, by: how });
+    if (found) { missedEvents.delete(missKey); if (found.id !== kept?.chat) put(key, { chat: found.id, by: how }); }
     return { chat: found, how: found ? how : null };
   }
   const brief = (c) => ({ id: c.id, title: c.title, archived: c.archived });
