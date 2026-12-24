@@ -28,6 +28,9 @@ await mkdir(out, { recursive: true });
 // The next version, as a release has it: the .zip and its latest-mac.yml. Its daemon says the new version too.
 const carried = path.join(root, '.build', 'daemon-extra', 'package.json');
 await writeFile(carried, JSON.stringify({ ...JSON.parse(await readFile(carried, 'utf8')), version: NEXT }, null, 2) + '\n');
+const bundled = path.join(root, '.build', 'daemon-extra', 'apps', 'server', 'main.mjs'), code = await readFile(bundled, 'utf8'); // /health's version is inlined here
+if (!code.includes(`"${version}"`)) throw new Error('no version in the daemon bundle');
+await writeFile(bundled, code.replaceAll(`"${version}"`, `"${NEXT}"`));
 const next = spawnSync('pnpm', ['dlx', 'electron-builder@26.15.3', '--mac', 'zip', '--' + process.arch, '--publish', 'never', '-c.detectUpdateChannel=false',
   '-c.directories.output=dist/mac-next', '-c.extraMetadata.version=' + NEXT, '-c.publish.provider=github', '-c.publish.owner=o', '-c.publish.repo=r'],
 { cwd: root, stdio: 'inherit', env: { ...process.env, CSC_FOR_PULL_REQUEST: 'true' } });
