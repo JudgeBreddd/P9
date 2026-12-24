@@ -107,6 +107,8 @@ test('/next draws each quote of a sent message in its own box, the pick marked a
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT sent-quotes-${name}-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
     // A waiting message is drawn the same way, and its pencil still opens the words as they will be sent.
     // A comment that ends in a quote mark, and an inch mark on both sides: the quote in its box, the comment under it.
+    await page.locator('[data-cur="7"]').scrollIntoViewIfNeeded();
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT sent-quotes-marks-${name}-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
     for (const [cur, [, pick, comment]] of [[7, TWO_WAYS[5]], [9, TWO_WAYS[6]]]) {
       const one = page.locator(`[data-cur="${cur}"]`);
       assert.deepEqual(await one.locator('[data-slot="sent-quote"] mark').allTextContents(), [pick]);
