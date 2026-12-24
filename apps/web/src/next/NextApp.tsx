@@ -107,6 +107,7 @@ import {
 import { createFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import type { UserAsk } from "./ask-block"
+import { SpaceArt } from "./space-art"
 const AskBlock = lazy(() => import("./ask-block").then((m) => ({ default: m.AskBlock })))
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
@@ -2652,6 +2653,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       data-slot="next-sidebar-surface"
       className="flex h-full min-h-0 flex-col gap-3 rounded-[20px] border border-border bg-panel p-3 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     >
+      {liveReady && <SpaceArt />}
       <div className="flex items-center gap-1.5">
       <div className="min-w-0 flex-1">
       <Button
