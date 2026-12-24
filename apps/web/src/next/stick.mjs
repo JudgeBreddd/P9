@@ -24,20 +24,18 @@ export const atEnd = (el) => gap(el) <= 2
 export const blank = (column, top) => { if (column) column.style.minHeight = top ? `calc(100% + ${top}px)` : "" }
 // The thread column's own height, without its blank.
 export function columnHeight(el, column) {
-  const kept = column.style.minHeight, top = el.scrollTop
-  blank(column)
+  const { style } = column, kept = style.minHeight, top = el.scrollTop
+  style.minHeight = ""
   const height = column.offsetHeight
-  if (kept) {
-    column.style.minHeight = kept
-    el.scrollTop = top // the shorter column may have clamped it
-  }
+  style.minHeight = kept
+  if (kept) el.scrollTop = top // the shorter column may have clamped it
   return height
 }
 // Put the view at top, on a blank when the column is too short to scroll that far, and say where it rests.
 export function readAt(el, column, top) {
   blank(column)
   if (top > end(el)) blank(column, top)
-  el.scrollTop = Math.max(0, top)
+  el.scrollTop = top
   return restTop(el)
 }
 // The reader scrolled up: only the blank still in view stays, so the end is where the last line shows. It never moves the
