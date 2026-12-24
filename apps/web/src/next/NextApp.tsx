@@ -4263,9 +4263,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </Dialog>
           ) })()}
         <Dialog open={!!news} onOpenChange={(open) => { if (!open) setNews(null) }}>
-          <DialogContent data-slot="whats-new" showCloseButton={false} className="sm:max-w-md">
+          <DialogContent data-slot="whats-new" showCloseButton={false} className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-md">
             <DialogTitle>Updated to {news?.version}</DialogTitle>
-            {news && ((changes) => <DialogDescription render={<div />} className="text-sm text-foreground">
+            {news && ((changes) => <DialogDescription render={<div />} className="min-h-0 overflow-y-auto text-sm text-foreground">
               <p>P9 went from {news.from || "an earlier version"} to {news.version}.{changes.length ? " What changed:" : ""}</p>
               {changes.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5">{changes.map((c, i) => <li key={i}>{c}</li>)}</ul>}
             </DialogDescription>)(WHATS_NEW.version === news.version ? WHATS_NEW.changes : [])}
