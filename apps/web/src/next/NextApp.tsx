@@ -147,7 +147,6 @@ let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false, focusWired =
 // The sidebar rows' hover card loads the first time one opens (it is never on screen at startup).
 // A project's page loads the first time one opens (never on screen at startup; pays for the hover card's bytes).
 const ProjectPage = lazy(() => import("./project-page"), "ProjectPage")
-const MachineIcon = lazy(() => import("./machine-icon"), "MachineIcon")
 import { agentColour, nameParts, namesIn } from "./at-names.mjs"
 import type { PreviewStore } from "./link-preview"
 const LinkPreview = lazy(() => import("./link-preview"))
@@ -2089,10 +2088,22 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const projectIcons = React.useMemo(() => new Map((snap.projects as { id: string; icon?: string; color?: string }[]).filter((p) => p.icon || p.color)
     .map((p) => [p.id, <ProjectIcon key={p.id} icon={p.icon} color={p.color} className="mr-1 inline size-[1em] align-[-0.125em] text-muted-foreground" />])), [snap.projects])
   const rowProjectIcon = (id?: string | null) => (id ? projectIcons.get(id) : undefined)
-  // Mono machine icons appear on sidebar rows only once 2+ machines are paired.
+  // Machine names appear on sidebar rows only once 2+ machines are paired (never "This computer", a raw id, or a full .ts.net address).
   const showMachineIcons = ((snap as { machines?: unknown[] }).machines?.length ?? 0) >= 2
-  const rowMachineIcon = (c: { machineIcon?: string; machineKind?: string; machineName?: string }) => (showMachineIcons && c.machineIcon
-    ? <React.Suspense fallback={null}><MachineIcon icon={c.machineIcon} kind={c.machineKind} label={c.machineName} className="size-3" /></React.Suspense> : undefined)
+  const rowMachineIcon = (c: { machineId?: string; machineIcon?: string; machineKind?: string; machineName?: string }) => {
+    if (!showMachineIcons || (!c.machineId && !c.machineName)) return undefined
+    let name = (c.machineName ?? "").trim()
+    if (!name || /^this computer$/i.test(name)) {
+      const local = (snap as { machines?: { id: string; local?: boolean; hostname?: string }[] }).machines?.find((m) => m.local)
+      if (!local || (c.machineId && c.machineId !== local.id && c.machineId !== "local")) return undefined
+      name = (local.hostname || machineName(machine, "")).trim()
+    }
+    if (!name || /^this computer$/i.test(name) || /^https?:\/\//i.test(name)) return undefined
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(name)) return undefined
+    if (/\.ts\.net\.?$/i.test(name)) name = name.split(".")[0] ?? ""
+    if (!name || /^local$/i.test(name) || (c.machineId && name === c.machineId && /^[0-9a-f-]{16,}$/i.test(name))) return undefined
+    return name
+  }
   // The front chat's row wears the headset (sidebar-nav's titleIcon), labelled with its name.
   const headset = <HeadsetIcon data-slot="thread-front" role="img" aria-label={front?.name || undefined} />
   const threads = families.sort((a, b) => Number(b[0].pinned) - Number(a[0].pinned)).flat() // pinned first in either store

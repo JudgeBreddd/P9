@@ -39,7 +39,7 @@ export type SidebarThread = {
   projectName?: string
   /** The project's picked icon, drawn before its name (the app makes it). */
   projectIcon?: React.ReactNode
-  /** Mono machine icon, drawn when 2+ machines are connected (the app makes it). */
+  /** Machine name shown when 2+ machines are connected (small muted text before the age). */
   machineIcon?: React.ReactNode
   updated?: string
   elapsed?: string
@@ -117,19 +117,26 @@ function ThreadCard({
           : "border-border/60 bg-card/[var(--thread-card,45%)] text-foreground hover:border-border hover:bg-accent/45"
       )}
     >
-      {/* Line 1: muted project name + age on right. Without a mouse the ⋯ button always shows in the top-right
-          corner, so the line leaves the button's width free and the age sits beside it, not under it. */}
-      <div className={cn("flex w-full items-center justify-between gap-2 text-[11px] leading-none text-muted-foreground", menu && "[@media(hover:none)]:pr-6")}>
-        <span data-slot="thread-project" className="min-w-0 truncate">{thread.projectIcon}{thread.projectName ?? "Workspace"}</span>
-        <span className="inline-flex shrink-0 items-center gap-1.5">
-          {thread.machineIcon && <span data-slot="thread-machine" className="inline-flex shrink-0 text-muted-foreground/80 [&_svg]:size-3">{thread.machineIcon}</span>}
-          {!!thread.asks && (
-            <span data-slot="thread-asks" className="rounded-full border border-(--status-amber)/50 px-1.5 py-0.5 font-medium text-(--status-amber) tabular-nums">
-              {thread.asks === 1 ? "1 Ask" : `${thread.asks} Asks`}
-            </span>
-          )}
-          {thread.updated && <span data-slot="thread-updated" className="tabular-nums text-muted-foreground/[var(--thread-time,80%)]">{thread.updated}</span>}
-        </span>
+      {/* Line 1: muted project name + Asks, machine name and age on right. Without a mouse the ⋯ button always shows in the
+          top-right corner, so the line leaves the button's width free and the age sits beside it, not under it. */}
+      <div className={cn("flex w-full items-center gap-1 text-[11px] leading-none text-muted-foreground", menu && "[@media(hover:none)]:pr-6")}>
+        <span data-slot="thread-project" className="mr-auto min-w-0 shrink truncate pr-1">{thread.projectIcon}{thread.projectName ?? "Workspace"}</span>
+        {!!thread.asks && (
+          <span data-slot="thread-asks" className="mr-0.5 shrink-0 whitespace-nowrap rounded-full border border-(--status-amber)/50 px-1.5 py-0.5 font-medium text-(--status-amber) tabular-nums">
+            {thread.asks === 1 ? "1 Ask" : `${thread.asks} Asks`}
+          </span>
+        )}
+        {thread.machineIcon && (
+          <span
+            data-slot="thread-machine"
+            title={typeof thread.machineIcon === "string" ? thread.machineIcon : undefined}
+            className="min-w-0 shrink truncate text-muted-foreground/[var(--thread-time,80%)]"
+          >
+            {thread.machineIcon}
+          </span>
+        )}
+        {thread.machineIcon && thread.updated && <span aria-hidden="true" className="shrink-0 text-muted-foreground/[var(--thread-time,80%)]">·</span>}
+        {thread.updated && <span data-slot="thread-updated" className="shrink-0 whitespace-nowrap tabular-nums text-muted-foreground/[var(--thread-time,80%)]">{thread.updated}</span>}
       </div>
 
       {/* Line 2: normal-weight chat title + agent icon or running status */}
