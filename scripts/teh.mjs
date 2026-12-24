@@ -9,6 +9,7 @@ import path from 'node:path';
 import { unitOf, windowsLockEndpoint, windowsStateRoot, windowsTaskName } from '../apps/server/windows.mjs';
 import { childEnv } from '../apps/server/child-env.mjs';
 import { found, placeTmux } from '../apps/server/deps.mjs';
+import { installedPlist, reload, setUpMac } from '../apps/server/launchd.mjs';
 import { health, daemonRequest, AGENT_START_MS, RESTART_UNIT, RESTART_GRACE } from '../apps/server/daemon-client.mjs';
 
 // One version, package.json's (release r2 R2-9).
@@ -158,12 +159,16 @@ export async function stageDaemon(source, share, check = async () => null) {
 // p9 diff open the AppImage kept for that version (P9_APP, scripts/p9.mjs). install.sh writes a source install's. Another
 // program's p9 there is left alone; uninstall-service.mjs removes P9's.
 export const COMMAND_MARK = '# Written by P9';
-export async function writeCommand(home = os.homedir()) {
+export async function writeCommand(home = os.homedir(), macApp = null) {
   const file = path.join(home, '.local', 'bin', 'p9');
   const now = await readFile(file, 'utf8').catch(() => null);
   if (now !== null && !now.split('\n')[1]?.startsWith(COMMAND_MARK)) return 'left as is: ' + file + ' is not P9\'s';
   await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file + '.new', '#!/bin/sh\n' + COMMAND_MARK + "'s AppImage: p9 doctor, run by the daemon copy daemon/current names; the app from the AppImage kept for it.\n"
+  // A Mac's daemon runs inside the app, so the command does too. launchd.mjs has the reason for the .p9 folder.
+  const inApp = macApp && `'${macApp.replaceAll("'", "'\\''")}/Contents`;
+  await writeFile(file + '.new', macApp ? '#!/bin/sh\n' + COMMAND_MARK + "'s Mac app: p9 doctor, or the app itself.\n"
+    + `export XDG_RUNTIME_DIR="$HOME/.p9"\nexport P9_APP=${inApp}/MacOS/P9 Event Horizon'\nexec ${inApp}/Resources/daemon/node' ${inApp}/Resources/daemon/scripts/p9.mjs' "$@"\n`
+    : '#!/bin/sh\n' + COMMAND_MARK + "'s AppImage: p9 doctor, run by the daemon copy daemon/current names; the app from the AppImage kept for it.\n"
     + 's="$HOME/.local/share/p9"; v="$(cat "$s/daemon/current")"; d="$s/daemon/$v"\nexport P9_APP="$s/appimage/$v.AppImage"\nexec "$d/node" "$d/scripts/p9.mjs" "$@"\n', { mode: 0o755 });
   await rename(file + '.new', file);
   return 'written: ' + file;
@@ -440,7 +445,14 @@ export const unitFor = (state) => unitOf(state) + '.service';
 const systemctl = (...args) => new Promise((resolve) => execFile('systemctl', ['--user', ...args], { timeout: 60_000 }, (error) => resolve(!error)));
 // Restart and Repair both restart the unit this way (Repair after its daemon-reload, reset-failed and enable).
 const restartUnit = (state, grace) => new Promise((resolve) => execFile('sh', ['-c', RESTART_UNIT, 'sh', unitFor(state), String(grace)], { timeout: (grace + 60) * 1000 }, (error) => resolve(!error)));
+// On a Mac both go through its LaunchAgent (launchd.mjs), which only the installed app's daemon has.
+async function macService(state, ms, act) {
+  if (unitOf(state) !== 'p9-foundation') return { error: 'service-missing' };
+  const before = await health(state).then((h) => h.boot, () => null), done = await act();
+  return done.error ? done : answered(state, before, ms);
+}
 export async function restartLinuxService(state, ms, grace = RESTART_GRACE) {
+  if (process.platform === 'darwin') return macService(state, ms, async () => await installedPlist() ? reload() : { error: 'service-missing' });
   if (!await systemctl('cat', unitFor(state))) return { error: 'service-missing' };
   const before = await health(state).then((h) => h.boot, () => null);
   if (!await restartUnit(state, grace)) return { error: 'restart-failed' };
@@ -452,6 +464,7 @@ export async function restartLinuxService(state, ms, grace = RESTART_GRACE) {
 // to without a unit was started by hand and holds the lock a new unit would need. A hung daemon is killed after the grace,
 // as in Restart (RS2).
 export async function repairLinuxService(state, ms, grace = RESTART_GRACE) {
+  if (process.platform === 'darwin') return macService(state, ms, () => setUpMac({ force: true }));
   if (!await systemctl('cat', unitFor(state))) return { error: 'service-missing', detail: 'run node scripts/install-service.mjs <workspace folder>' };
   const before = await health(state).then((h) => h.boot, () => null);
   for (const args of [['daemon-reload'], ['reset-failed', unitFor(state)], ['enable', unitFor(state)]]) await systemctl(...args);

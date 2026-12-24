@@ -279,11 +279,11 @@ test('/next desktop: the terminal is one of P9\'s own tmux shells through the de
 });
 
 test('/next desktop: with no terminal backend the terminal says so with the reason, and Refresh says the same', { timeout: 120000 }, async (t) => {
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--terminal-platform', 'darwin'] }));
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--terminal-platform', 'none'] }));
   const { page, shot } = await open(t, instance);
   await page.locator('[data-slot="sidebar-footer"], [data-sidebar="footer"]').getByRole('button', { name: 'Terminal' }).click();
   const dock = page.locator('[data-slot="dev-terminal"]'), state = page.locator('[data-slot="dev-terminal-state"]');
-  const reason = "Terminal isn't available on this computer yet: P9 has no terminal for macOS yet.";
+  const reason = "Terminal isn't available on this computer yet: P9 has no terminal for this system yet.";
   await dock.getByText(reason).waitFor({ timeout: 15000 });
   const seen = async () => [await state.innerText(), (await dock.innerText()).replace(/\u00a0/g, ' ')];
   const first = await seen();
@@ -292,7 +292,7 @@ test('/next desktop: with no terminal backend the terminal says so with the reas
   await shot('next-terminal-unavailable');
   await dock.getByRole('button', { name: 'Refresh', exact: true }).click(); await sleep(500);
   assert.deepEqual(await seen(), first, 'Refresh says the same');
-  assert.deepEqual(await call(instance, '/terminals', 'POST', {}), { error: 'terminal-unavailable', reason: 'P9 has no terminal for macOS yet.' });
+  assert.deepEqual(await call(instance, '/terminals', 'POST', {}), { error: 'terminal-unavailable', reason: 'P9 has no terminal for this system yet.' });
   console.log('PASS /next terminal, no backend: ' + JSON.stringify(first));
 });
 

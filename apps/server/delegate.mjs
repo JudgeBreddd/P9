@@ -15,6 +15,7 @@ const git = promisify(execFile);
 import { WORKER } from './worker-folders.mjs';
 import { LINK_ROUNDS } from './links.mjs';
 import { createAsks, NONE, QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, WHY_MAX, OPEN_MAX, CHOICE_MAX, MINUTES, MINUTES_MAX } from './asks.mjs';
+import { createLimitResume } from './limit-resume.mjs';
 import { quote, TOO_LONG } from './macro-tools.mjs';
 import { decide } from './carry.mjs';
 import { usageReport } from './limits.mjs';
@@ -122,7 +123,7 @@ export const DELEGATE_TOOLS = (input) => {
       + 'An empty text sends none. Without rules, it returns the text in force and changes nothing.',
     input({ rules: { type: 'string', maxLength: MAX_RULES } })],
     ['send_chat', 'Send a message to a chat in your project or one you started. when: auto (the default: starts a turn, or goes into the running one), steer (into the running turn), '
-      + 'queue (after the running turn) or now (only to a chat you started: its running turn stops and this goes first; for what cannot wait, as "stop that test"). An agent without steering cannot take a message into its running turn: while it works, auto and steer wait for that turn\'s end, as queue does. It runs no wider than your own mode: a chat working in a wider mode refuses it until its turn ends. '
+      + 'queue (after the running turn) or now (only to a chat you started: its running turn stops and this goes first; for what cannot wait, as "stop that test"). An agent without steering cannot take a message into its running turn: while it works, auto and steer wait for that turn\'s end, as queue does. Only a chat\'s lead and its own workers reach into its running turn: from any other chat, auto and steer wait for the turn\'s end, behind what the user has waiting there, and a note is read with its next message. It runs no wider than your own mode: a chat working in a wider mode refuses it until its turn ends. '
       + 'when: note passes information on and asks for nothing (a result, a branch that is ready, something you found): it never starts a turn, the chat reads it in its running turn '
       + 'or with its next message, and it also reaches your parent, whatever mode either of you is in. At most ' + NOTE_MAX + ' characters. Use a note to share context; use the others to ask for work. A handoff asks for work, so it is never a note: a note can sit unread. '
       + 'A chat the user linked to yours (list_chats: linked) takes your message as a turn of its own, after its turn and what the user has waiting there, whatever when says; write only what helps the user\'s request, and after ' + LINK_ROUNDS + ' with no word from the user P9 asks the user first. A stopped chat that is neither above nor below you takes your message only once the user says yes: P9 asks, and sends it then. Your worker\'s turn end reaches you from P9 as such a note by default, or as a message that starts your turn when Settings > Notices says so (see wait_chat). '
@@ -1298,6 +1299,13 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   const userAsks = chat.db ? createAsks({ chat, asleep, acts: { loop: pairAnswer, wake: wakeAnswer }, wake: (id) => (onHold(id) ? { error: 'paused' } : mayStart(id)), told: (kind, r) => { const front = frontOf(r.chat); if (!front) return;
     chat.planBar(front);
     if (kind === 'answered') notify(front, 'answered', `[p9] The user answered ${chat.info(r.chat)?.title ?? r.chat}'s Ask "${r.question.slice(0, 200)}": ${String(r.answer ?? '').slice(0, 600)}`, r.chat + ':answered:' + r.id); } }) : null, NO_ASKS = { error: 'asks-unavailable' };
+  const limitResume = chat.db && usage ? createLimitResume({ chat, usage, gate: (id) => {
+    const shut = asleep(id);
+    if (shut) return shut.again ? { hold: shut.error } : { drop: 'closed' };
+    if (onHold(id)) return { hold: 'sprint-paused' };
+    const place = mayStart(id);
+    return place?.error ? { hold: place.error } : place;
+  } }) : null;
   function askUser(caller, args) {
     if (!userAsks) return NO_ASKS;
     const front = frontOf(caller);
@@ -1450,13 +1458,13 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     if (!near(caller, args.chat)) return { error: 'chat-not-found' };
     if (args.when === 'now' && chat.info(args.chat).parent !== caller) return { error: 'request-refused', detail: 'when: now stops the turn, so it is only for a chat you started yourself. Use steer or queue.' };
     if (shelved(args.chat)) return SHELVED;
-    // A linked chat never steers or interrupts: its message waits for the turn's end, behind what the user has waiting there
-    // (chat.mjs's drain), and gets a turn of its own.
+    // Only a chat's lead and its workers steer it: chat.mjs makes any other chat's message wait for the turn's end, behind
+    // what the user has waiting there, whatever when says.
     const peer = chat.links?.peer(caller, args.chat) === true, when = peer ? 'queue' : args.when;
     const target = chat.info(args.chat), picked = modeFor(caller, target);
     if (picked.error) return picked;
-    // A message to a working chat joins the turn it is in, or the next one with whatever else waits, in that turn's mode
-    // and not the one picked above. So a chat working wider than the sender (or in a mode not known yet) takes nothing. Not a
+    // A message to a working chat joins the turn it is in (from its lead or its worker), or the next one with whatever else
+    // waits, in that turn's mode and not the one picked above. So a chat working wider than the sender (or in a mode not known yet) takes nothing. Not a
     // linked chat's, whose own turn runs in the mode picked; one that takes a waiting message's place is held to it.
     if ((!peer || args.replaces !== undefined) && stateOf(target) === 'working' && !(tierOf(target.provider, target.mode) <= picked.ceiling)) {
       return { error: 'mode-escalation', detail: 'It is running wider than you; wait_chat, then send.' };
@@ -2220,6 +2228,8 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     jobs,
     // Not tools: the Asks list's answer, dismiss and Settings switch (server.mjs /asks).
     ownerAsks: userAsks,
+    // Not tools: the chats a usage limit stopped, their row's buttons and the Settings switch (server.mjs /limit-resume).
+    limitResume,
     prWatch,
     ownerResume: (sprint) => press(() => resumeSprint(sprint, true)),
     // Not a tool: the page's Start button (setup-routes.mjs), the owner's press.

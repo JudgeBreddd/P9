@@ -1,8 +1,9 @@
 // The PR view's Checks tab with its own read (pr-checks.mjs): each check, a GitHub Actions check's log as plain text, and
 // Run again after a question. It reads the list again while something runs and the tab is showing.
 import * as React from "react"
-import { CircleCheck, CircleMinus, CircleX, ExternalLink, LoaderCircle } from "lucide-react"
+import { CircleCheck, CircleMinus, CircleX, ExternalLink } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
 
@@ -41,7 +42,7 @@ function CheckIcon({ state }: { state: string }) {
   if (state === "SUCCESS") return <CircleCheck aria-label="passed" className={cn(c, "text-success")} />
   if (FAILED.includes(state)) return <CircleX aria-label="failed" className={cn(c, "text-destructive")} />
   if (QUIET.includes(state)) return <CircleMinus aria-label="skipped" className={cn(c, "text-muted-foreground")} />
-  return <LoaderCircle aria-label="running" className={cn(c, "animate-spin text-muted-foreground")} />
+  return <Spinner aria-label="running" className={cn(c, "text-muted-foreground")} />
 }
 
 // Text only: React escapes it, and no address in it becomes a link. Lines between two errors are one piece, so a long log stays light.

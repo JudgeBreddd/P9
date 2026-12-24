@@ -1,0 +1,1 @@
+{ "name": "p9-mac-test", "productName": "P9 Mac Test", "version": "0.0.1", "main": "main.mjs", "type": "module", "description": "Checks what macOS asks before P9 is built for it", "author": "P9" }

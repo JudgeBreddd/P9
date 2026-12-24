@@ -39,6 +39,7 @@ import {
   XIcon,
   SettingsIcon,
   RadioTowerIcon,
+  ServerIcon,
   ArrowDownIcon,
   HeadsetIcon,
 } from "lucide-react"
@@ -46,7 +47,7 @@ import {
 import { cn } from "@/lib/utils"
 import { AskCard } from "@/components/ui/ask-card"
 import type { QuestionField } from "./question-form"
-const QuestionForm = lazy(() => import("./question-form").then((m) => ({ default: m.QuestionForm })))
+const QuestionForm = lazy(() => import("./question-form"), "QuestionForm")
 const QUEUED_HINT = "A message sent now waits on this phone and goes once you answer this."
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
@@ -83,7 +84,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { UsagePace } from "@/components/ui/usage-pace"
 import { WorkspacePanel, type WorkspaceInfo, type WorkspaceSection } from "@/components/ui/workspace-panel"
 import type { WorkerSprint } from "./workers"
-const WorkersSection = lazy(() => import("./workers").then((m) => ({ default: m.WorkersSection })))
+const WorkersSection = lazy(() => import("./workers"), "WorkersSection")
 import {
   ContextMenu,
   ContextMenuCheckboxItem,
@@ -107,30 +108,32 @@ import {
 import { createFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import type { UserAsk } from "./ask-block"
-const AskBlock = lazy(() => import("./ask-block").then((m) => ({ default: m.AskBlock })))
+import { SpaceArt } from "./space-art"
+const AskBlock = lazy(() => import("./ask-block"), "AskBlock")
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
+import { keyText, noLocal } from "./keys.mjs"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
+import { pastedFiles, quoted, sentParts, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
 import { artSig, changeDiff, turnEnded } from "./live-card.mjs"
 import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
-import { readDrafts, draftsMenu } from "../drafts.mjs"
+import { readDrafts } from "../draft-list.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
-const CodeView = lazy(() => import("@/components/ui/code-view").then((m) => ({ default: m.CodeView })))
+const CodeView = lazy(() => import("@/components/ui/code-view"), "CodeView")
 import { KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
 import { commands } from "../commands.mjs"
-const GoalBar = lazy(() => import("@/components/ui/goal-bar").then((m) => ({ default: m.GoalBar })))
-const AgentGoal = lazy(() => import("./goal-line").then((m) => ({ default: m.AgentGoal })))
-const GoalLine = lazy(() => import("./goal-line").then((m) => ({ default: m.GoalLine })))
-const QuickNote = lazy(() => import("./quick-note").then((m) => ({ default: m.QuickNote })))
-const NoteDot = lazy(() => import("./quick-note").then((m) => ({ default: m.NoteDot })))
+const GoalBar = lazy(() => import("@/components/ui/goal-bar"), "GoalBar")
+const AgentGoal = lazy(() => import("./goal-line"), "AgentGoal")
+const GoalLine = lazy(() => import("./goal-line"), "GoalLine")
+const QuickNote = lazy(() => import("./quick-note"), "QuickNote")
+const NoteDot = lazy(() => import("./quick-note"), "NoteDot")
 import { canonKey } from "../../../../packages/protocol/index.mjs"
 import type { RemoteStatus } from "./remote-connect"
 import type { MoveBus, MoveEvent, MoveStore } from "./move"
@@ -141,13 +144,16 @@ type ToChat = { path: string; lines?: string; text?: string }
 let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false, focusWired = false
 // The sidebar rows' hover card loads the first time one opens (it is never on screen at startup).
 // A project's page loads the first time one opens (never on screen at startup; pays for the hover card's bytes).
-const ProjectPage = lazy(() => import("./project-page").then((m) => ({ default: m.ProjectPage })))
-const MachineIcon = lazy(() => import("./machine-icon").then((m) => ({ default: m.MachineIcon })))
+const ProjectPage = lazy(() => import("./project-page"), "ProjectPage")
+const MachineIcon = lazy(() => import("./machine-icon"), "MachineIcon")
 import { agentColour, nameParts, namesIn } from "./at-names.mjs"
 import type { PreviewStore } from "./link-preview"
 const LinkPreview = lazy(() => import("./link-preview"))
-const ThreadPeek = lazy(() => import("./thread-peek").then((m) => ({ default: m.ThreadPeek })))
+const ThreadPeek = lazy(() => import("./thread-peek"), "ThreadPeek")
+const CarryDialog = lazy(() => import("./carry-ui"), "CarryDialog")
+const CarryStrip = lazy(() => import("./carry-ui"), "CarryStrip")
 const RemoteConnect = lazy(() => import("./remote-connect"))
+const MacWelcome = lazy(() => import("./mac-welcome"))
 const RemoteFolders = lazy(() => import("./remote-folders"))
 const ServerMenu = lazy(() => import("./server-menu"))
 const NewProject = lazy(() => import("./new-project"))
@@ -162,8 +168,8 @@ import { MODAL } from "./over-view"
 import { Bell, restart as restartP9 } from "./bell"
 import { wireRemoteNotices } from "./remote-notices"
 import { ChatSearch, type SearchHit } from "./chat-search"
-import { Box, focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
-const SettingsWindow = lazy(() => import("./settings").then((m) => ({ default: m.SettingsWindow })))
+import { focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
+const SettingsWindow = lazy(() => import("./settings"), "SettingsWindow")
 import { tellMode } from "./session-mode"
 import { oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
 const ChatPet = lazy(() => import("./pets"))
@@ -173,40 +179,43 @@ const MacroForm = lazy(() => import("./macro-form"))
 const ScheduleDialog = lazy(() => import("./schedule"))
 const Jobs = lazy(() => import("./jobs"))
 const Updates = lazy(() => import("./updates-popover"))
+const MsgCopy = lazy(() => import("./msg-copy"))
+const WhatsNew = lazy(() => import("./updates-popover"), "WhatsNew")
 // The picture viewer: loaded the first time a picture is opened.
-const PictureView = lazy(() => import("./picture-view").then((m) => ({ default: m.PictureView })))
-const ScheduledSection = lazy(() => import("./schedule").then((m) => ({ default: m.ScheduledSection })))
+const PictureView = lazy(() => import("./picture-view"), "PictureView")
+const ScheduledSection = lazy(() => import("./schedule"), "ScheduledSection")
 const SprintScripts = lazy(() => import("./sprint-scripts"))
 const SprintPage = lazy(() => import("./sprint-page"))
 const SprintSetup = lazy(() => import("./sprint-setup"))
-const MacroInputs = lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
-const MacroOutput = lazy(() => import("./macro-form").then((m) => ({ default: m.MacroOutput })))
-const PreviewPanel = lazy(() => import("./preview").then((m) => ({ default: m.PreviewPanel })))
+const MacroInputs = lazy(() => import("./macro-form"), "MacroInputs")
+const MacroOutput = lazy(() => import("./macro-form"), "MacroOutput")
+const PreviewPanel = lazy(() => import("./preview"), "PreviewPanel")
 // Dev Focus (the editor view, its files-only width and the terminal drawer): loaded on the first switch to Dev.
-const DevFocus = lazy(() => import("./dev").then((m) => ({ default: m.DevFocus })))
+const DevFocus = lazy(() => import("./dev"), "DevFocus")
 const loadFiles = () => import("./files")
-const LiveFiles = lazy(() => loadFiles().then((m) => ({ default: m.LiveFiles })))
-const PhoneFiles = lazy(() => loadFiles().then((m) => ({ default: m.PhoneFiles })))
-const Terminal = lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
-const PhoneBento = lazy(() => import("./phone-board").then((m) => ({ default: m.PhoneBento })))
-const DeskBento = lazy(() => import("./phone-board").then((m) => ({ default: m.DeskBento })))
-const ReplyFile = lazy(() => loadFiles().then((m) => ({ default: m.ReplyFile })))
+const LiveFiles = lazy(() => loadFiles(), "LiveFiles")
+const PhoneFiles = lazy(() => loadFiles(), "PhoneFiles")
+const Terminal = lazy(() => import("./dev"), "TerminalDrawer")
+const PhoneBento = lazy(() => import("./phone-board"), "PhoneBento")
+const DeskBento = lazy(() => import("./phone-board"), "DeskBento")
+const ReplyFile = lazy(() => loadFiles(), "ReplyFile")
 const Anymouse = lazy(() => import("./anymouse"))
 const CommandListDialog = lazy(() => import("./command-list"))
 const GithubPage = lazy(() => import("./github-page"))
-const UsagePage = lazy(() => import("./usage-page").then((m) => ({ default: m.UsagePage })))
+const UsagePage = lazy(() => import("./usage-page"), "UsagePage")
+const ChatDialogs = lazy(() => import("./chat-dialogs"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
 const moveBus: MoveBus = { q: [], take: null }
 let moveHeard = false
-const NO_LOAD = "Reload P9 (Ctrl R) to finish loading it."
+const NO_LOAD = keyText("Reload P9 (Ctrl R) to finish loading it.")
 // The ways to send while a turn runs: label, how handleSend sends it, its key in the box, what it does. The old screen's
 // keys: Enter steers, as the send mark does; Tab queues; Ctrl or Cmd Enter interrupts. Steer reaches the agent between
 // its tool calls without stopping it (the daemon's steering, which Claude and Codex both take).
 const MID_TURN = [
   ["Steer", "steer", "Enter", "Send into this turn when its current step ends"],
   ["Queue", undefined, "Tab", "Send when this turn ends"],
-  ["Interrupt", "now", "Ctrl Enter", "Stop this turn and send this now"],
+  ["Interrupt", "now", keyText("Ctrl Enter"), "Stop this turn and send this now"],
 ] as const
 
 const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
@@ -320,6 +329,7 @@ type ChatMessage = {
   level?: "notice" | "warn" | "error" // the divider's kind: an error is red, a warning amber
   restart?: boolean // an agent asked for a restart of P9: the divider has Restart P9
   text?: string
+  writing?: boolean // live: the agent may still be adding to this reply (live-store toMessages)
   cur?: number // live: the ledger cursor of its first event, where a search hit scrolls to (live-store toMessages)
   attached?: string[]
   parts?: ({ text: string } | { artifact: Artifact })[] // a live reply cut at its artifact blocks (live-store partsOf)
@@ -386,6 +396,16 @@ const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
 const named = (text: string, names: { title: string; agent?: string }[], box?: boolean, github?: boolean) => nameParts(text, names).map((p, k) =>
   typeof p !== "string" ? <span key={k} data-slot="at-name" className={box ? undefined : "font-semibold"} style={{ color: agentColour(p.agent), WebkitTextStroke: box ? "0.5px" : undefined }}>@{p.title}</span>
     : github ? <GitHubText key={k} text={p} /> : p)
+// The words beside a quote's pick, on one line and cut at a word, so a quote stays a line or two long.
+const NEAR = 40
+const nearBefore = (t: string) => { const s = t.replace(/\s+/g, " "); return s.length > NEAR ? "…" + s.slice(-NEAR).replace(/^\S*\s(?=\S)/, "") : s }
+const nearAfter = (t: string) => { const s = t.replace(/\s+/g, " "); return s.length > NEAR ? s.slice(0, NEAR).replace(/(\S)\s\S*$/, "$1") + "…" : s }
+// A sent message: each quote in its own box, the pick marked among the dim words around it, and what was typed as text.
+const sentBody = (text: string, words: (text: string) => React.ReactNode) => sentParts(text).map((p, k) => typeof p === "string" ? <div key={k}>{words(p)}</div> : (
+  <blockquote key={k} data-slot="sent-quote" title={p.before || p.after ? p.before + p.text + p.after : undefined} className="my-1.5 max-h-60 overflow-y-auto rounded-lg bg-foreground/5 px-2.5 py-1.5 wrap-anywhere text-muted-foreground dark:bg-black/35">
+    {nearBefore(p.before)}<mark className="rounded-sm bg-foreground/15 box-decoration-clone px-0.5 text-foreground">{p.text}</mark>{nearAfter(p.after)}
+  </blockquote>
+))
 function GitHubText({ text }: { text: string }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
   return React.useMemo(() => <span dangerouslySetInnerHTML={{ __html: pathAsk.links(esc(text), undefined, true) }} />, [text, v])
@@ -519,6 +539,9 @@ function QueuedLine({ held }: { held: { at?: number }[] }) {
 const keepBoxFocus = (e: React.SyntheticEvent) => { if ((e.target as Element).closest?.('button[aria-label="Send"], button[aria-label="Stop"]')) e.preventDefault() }
 const composerIn = (root: ParentNode | null = document) => (root ?? document).querySelector<HTMLTextAreaElement>('[data-slot="chat-dock"] textarea[aria-label="Message composer"]')
 
+// Copy under a message (the row's look: next.css msg-controls). It is not needed to draw the screen, so its code loads
+// with the first message; until then its room is held.
+const copyOf = (text: string) => <React.Suspense fallback={<span className="size-6" />}><MsgCopy text={text} /></React.Suspense>
 // The comment box for a quote, opened from its trigger (a reply's Quote, the Comment button over a selection, or a quote
 // chip's pencil): Enter adds it, Shift+Enter is a new line, Esc or Cancel closes it adding nothing. Clicking away keeps
 // what was typed (a new quote with no comment typed is not added). onAdd returns false to keep it open.
@@ -670,7 +693,7 @@ const CARD_STORAGE_KEY = "p9-next-workspace-card"
 // The kept list holds the sections changed from how they start: shown, except these.
 const offAtFirst = (id: CardSection) => id === "note"
 // The switcher's own list (focus-switcher.tsx is pinned), for dropping the modes switched off in Settings.
-const FOCUS_ITEMS: FocusItem[] = [{ id: "chat", label: "Chat", shortcut: "Ctrl 1" }, { id: "dev", label: "Dev", shortcut: "Ctrl 2" }, { id: "bento", label: "Bento", shortcut: "Ctrl 3" }]
+const FOCUS_ITEMS: FocusItem[] = [{ id: "chat", label: "Chat", shortcut: keyText("Ctrl 1") }, { id: "dev", label: "Dev", shortcut: keyText("Ctrl 2") }, { id: "bento", label: "Bento", shortcut: keyText("Ctrl 3") }]
 // A phone's /next (the daemon marks the page it serves one; no desktop bridge): the daemon refuses a phone the
 // plan windows, so that section leaves its card and its checklist; Dev is the desktop's screen.
 const onPhone = () => !(window as { p9?: { chat?: unknown } }).p9?.chat && !!document.querySelector('meta[name="p9-remote"]')
@@ -752,6 +775,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [isPhone] = React.useState(onPhone)
   // The window's first draw is on screen and its buttons answer: test/next-bundle.test.mjs counts the JS parsed before it.
   React.useEffect(() => { if (!pane) performance.mark("p9-next-usable") }, [])
+  // The dialogs a click opens (chat-dialogs.tsx) load after that mark and stay drawn, so they open and close as before.
+  const [late, setLate] = React.useState(false)
+  React.useEffect(() => setLate(true), [])
   // Load multi-machine client support after first paint so startup JS stays unchanged.
   React.useEffect(() => {
     if (pane) return
@@ -966,6 +992,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     for (const e of ["p9:machine-names", "p9:remote-up"]) addEventListener(e, readMachine)
     return () => { for (const e of ["p9:machine-names", "p9:remote-up"]) removeEventListener(e, readMachine) }
   }, [readMachine])
+  // A Mac with no P9 of its own and no machine picked: the welcome covers the window, and no shortcut works behind it.
+  const noMachine = !pane && !!machine && !machine.host && noLocal()
+  const noMachineRef = React.useRef(false)
+  noMachineRef.current = noMachine
   const [amOpen, setAmOpen] = React.useState(false)
   // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.
   const [cmdsOpen, setCmdsOpen] = React.useState(false)
@@ -1023,7 +1053,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, [])
   React.useEffect(() => {
     if (pane) return
-    const onKey = (e: KeyboardEvent) => { cmds.key(e) }
+    const onKey = (e: KeyboardEvent) => { if (!noMachineRef.current) cmds.key(e) }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [cmds])
@@ -1178,7 +1208,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const st = store as unknown as Record<string, (...a: unknown[]) => Promise<any>>
     if (!st.skills) return undefined
     return { list: (id: string | null) => st.skills(id), text: (id: string | null, n: string) => st.skillText(id, n), set: (id: string | null, n: string, on: boolean, digest?: string) => st.setSkill(id, n, on, digest),
-      remove: (id: string | null, n: string) => st.removeSkill(id, n), add: (id: string | null, f: string) => st.addSkill(id, f) }
+      remove: (id: string | null, n: string) => st.removeSkill(id, n), add: (id: string | null, f: string) => st.addSkill(id, f),
+      pick: () => st.pickDir("Choose the skill's folder", "Add", "skill"), here: (id: string | null) => (st as unknown as { skillsHere?: (id: string | null) => boolean }).skillsHere?.(id) ?? true }
   }, [store])
   const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
   const runners = React.useCallback(() => (store as { runners?: () => Runners }).runners?.() ?? { agents: [], profiles: [] }, [store])
@@ -1270,7 +1301,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // A chat moving to the remote, or moved there, is frozen here with the old screen's words: it carries on
   // on the remote. Read without the move bridge's gate, so a moved chat stays frozen however this window was opened.
   const away = isLive && activeChat ? moves.moveOf?.(activeChat.id) : undefined
-  const awayLine = away?.state === "moved" ? "Moved to " + (away.movedTo || "the remote") : away?.state === "moving" || away?.leaving ? "Moving to the remote…" : ""
+  const awayLine = away?.state === "moved" ? "Moved to " + (away.movedTo || "the remote") : away?.state === "moving" || away?.leaving ? "Moving to " + (away.movedTo || "the remote") + "…" : ""
   const disconnect = () => {
     setLeaving(true)
     const p9 = (window as { p9?: { serverOff?: () => Promise<unknown>; server?: (h: null) => Promise<unknown> } }).p9
@@ -1432,8 +1463,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
   // After an update, the old screen's What's new: main answers once per start, so a reload does not show it again. The list
   // ships with the app (only when it is this version's); Full list of changes opens the release's page.
-  const [news, setNews] = React.useState<{ version: string; from: string | null; link: string; ping?: boolean; changes: string[] } | null>(null)
-  const [newsPing, setNewsPing] = React.useState(true) // the usage ping, asked once in What's new, ticked: closing keeps it on
+  const [news, setNews] = React.useState<import("./updates-popover").News | null>(null)
   // The list is loaded only when there is news: a kilobyte or more of sentences, out of what every start parses.
   React.useEffect(() => { if (!pane) (window as any).p9?.whatsNew?.().then(async (w: any) => { if (!w) return; const { WHATS_NEW } = await import("../whats-new.mjs"); setNews({ ...w, changes: WHATS_NEW.version === w.version ? WHATS_NEW.changes : [] }) }).catch(() => {}) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => pane ? undefined : wireRemoteNotices(), []) // eslint-disable-line react-hooks/exhaustive-deps -- a remote's update steps, its dropped connection and missing setup, in the bell
@@ -1684,10 +1714,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     setAttachSay(filesStay(d))
   }
   // Bound to the chat it was opened from: nothing is taken once another chat shows.
-  const openDrafts = () => {
-    const root = chatMainRef.current ?? document, id = activeId, at = root.querySelector('[data-slot="drafts-button"]') ?? root.querySelector('[data-slot="chat-dock"] [aria-label="Attach file"]')
+  const openDrafts = async () => {
+    const id = activeId, menu = await import("../drafts.mjs").catch(() => null)
+    if (activeIdRef.current !== id) return // they went to another chat while the menu's code loaded
+    if (!menu) return setAttachSay("Could not load the saved drafts. Try again.")
+    const root = chatMainRef.current ?? document, at = root.querySelector('[data-slot="drafts-button"]') ?? root.querySelector('[data-slot="chat-dock"] [aria-label="Attach file"]')
     if (!at || !activeChat || activeChat.loading) return // as the button: nothing is taken into a chat still loading
-    draftsMenu({
+    menu.draftsMenu({
       // drafts.mjs lines the menu's right edge up with rect.right (the old button sat by Send); here the button is at the
       // left, so the menu starts at it: its width past the button's left edge.
       rect: (({ top, left }) => ({ top, right: left + Math.min(360, innerWidth - 16) }))(at.getBoundingClientRect()), key: DRAFTS, alive: () => activeIdRef.current === id && !!composerBox(),
@@ -2258,6 +2291,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     </div>
   )
   const [deleting, setDeleting] = React.useState<ChatThread | null>(null)
+  const [carried, setCarried] = React.useState<ChatThread | null>(null)
   React.useEffect(() => { if (!rowNote) return; const t = window.setTimeout(() => setRowNote(null), 6000); return () => window.clearTimeout(t) }, [rowNote])
   const chatAct = async (t: { id: string; title: string }, what: string, v?: unknown, done?: { text: string; undo?: () => void }) => {
     const e = await (store as unknown as { chatAction: (id: string, what: string, v?: unknown) => Promise<string | null> }).chatAction(t.id, what, v)
@@ -2369,7 +2403,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       </>
     )
   }
-  const rowMenu = (t: ChatThread) => (
+  const rowMenu = (t: ChatThread, move = moves.moveOf?.(t.id), going = move?.state?.startsWith("mov")) => (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
@@ -2428,7 +2462,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => setRenaming({ id: t.id, title: t.title })}><PencilIcon />Rename…</DropdownMenuItem>
         <DropdownMenuItem onClick={() => chatAct(t, "pin", !t.pinned)}><PinIcon />{t.pinned ? "Unpin" : "Pin"}</DropdownMenuItem>
-        {(store as { canHandOff?: (id?: string) => boolean }).canHandOff?.(t.agentId) && !t.archived && !["moving", "moved"].includes((store as { moveOf?: (id: string) => { state?: string } | undefined }).moveOf?.(t.id)?.state ?? "") && <DropdownMenuItem onClick={() => void handOff(t)}><RadioTowerIcon />Hand off to Remote Control</DropdownMenuItem>}
+        {(store as { canHandOff?: (id?: string) => boolean }).canHandOff?.(t.agentId) && !t.archived && !going && <DropdownMenuItem onClick={() => void handOff(t)}><RadioTowerIcon />Hand off to Remote Control</DropdownMenuItem>}
+        {showMachineIcons && !t.archived && !going && move?.moves !== false && <DropdownMenuItem data-slot="chat-carry" onClick={() => setCarried(t)}><ServerIcon />Send to another machine…</DropdownMenuItem>}
         <DropdownMenuItem onClick={() => archiveChat(t, !t.archived)}><ArchiveIcon />{t.archived ? "Unarchive" : "Archive"}</DropdownMenuItem>
         <DropdownMenuItem onClick={() => chatAct(t, "askable", !t.askable, { text: !t.askable ? `${t.title} is open to questions from other chats in its project. It answers them read-only.` : `${t.title} no longer takes questions from other chats.` })}>
           <MessageCircleQuestionIcon />{t.askable ? "Close to questions" : "Open to questions"}
@@ -2658,7 +2693,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       {daemon && <span data-slot="daemon-status" title={daemon.title} className="truncate">{daemon.text}</span>}
       {daemon?.remote && (
         <Button type="button" variant="ghost" size="xs" disabled={leaving} onClick={disconnect}
-          title={"Back to this computer, and turns P9 off on " + daemon.remote + (daemon.background ? "." : " until you connect again or it restarts.")}>Disconnect</Button>
+          title={(noLocal() ? "Turns P9 off on " : "Back to this computer, and turns P9 off on ") + daemon.remote + (daemon.background ? "." : " until you connect again or it restarts.")}>Disconnect</Button>
       )}
     </>
   )
@@ -2668,6 +2703,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       data-slot="next-sidebar-surface"
       className="flex h-full min-h-0 flex-col gap-3 rounded-[20px] border border-border bg-panel p-3 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     >
+      {liveReady && <SpaceArt />}
       <div className="flex items-center gap-1.5">
       <div className="min-w-0 flex-1">
       <Button
@@ -3339,7 +3375,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   Phone
                 </Button>
               )}
-              {moveView?.session && moveView.state !== "moved" && moveView.moves && (
+              {moveView?.session && moveView.state !== "moved" && moveView.moves && !(moveView.carried && moveView.state === "moving") && (
                 <Button type="button" variant="ghost" size="xs" data-slot="send-remote" onClick={() => sendAway(activeChat!.id)}
                   disabled={moveView.profile || moveView.leaving || moveView.state !== "moving" && moveView.busy}
                   title={moveView.profile ? "A chat on a provider profile stays on this computer: its key is not sent to a remote" : moveView.leaving ? "Moving this chat to the remote"
@@ -3398,7 +3434,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-6 md:px-8 md:pt-8 md:pb-8"
           >
           {scrollEl && activeChat && isLive && <React.Suspense fallback={null}>
-            <LinkPreview container={scrollEl} store={store as PreviewStore} chat={activeChat.id} />
+            <LinkPreview container={chatMainRef.current ?? scrollEl} store={store as PreviewStore} chat={activeChat.id} github={!!githubRepo} />
           </React.Suspense>}
           <div
             ref={threadColMount}
@@ -3603,7 +3639,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
 
                 if (msg.role === "user") {
                   return (
-                    <div key={msg.id} className="flex justify-end">
+                    <div key={msg.id} className="flex flex-col items-end gap-1">
                       <div className="max-w-[85%] rounded-2xl border border-glass-rim/60 bg-popover px-4 py-3 text-[13.5px] leading-relaxed text-foreground">
                         <div className="mb-1 text-[11px] text-muted-foreground">
                           <div className="flex items-center gap-1">
@@ -3643,7 +3679,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                           const edit = msg.held && activeChat && (store as HeldEdits).heldEdit?.(msg.held.id)
                           return edit && msg.held && activeChat
                             ? <HeldEdit key={edit.was} store={store as HeldEdits} chat={activeChat.id} held={msg.held.id} edit={edit} />
-                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}>{named(msg.text ?? "", activeChat?.names ?? NO_NAMES, false, !!githubRepo)}</div>
+                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}>{sentBody(msg.text ?? "", (t) => named(t, activeChat?.names ?? NO_NAMES, false, !!githubRepo))}</div>
                         })()}
                         {pictures(msg.images, "Sent picture")}
                         {msg.attached && msg.attached.length > 0 && (
@@ -3656,6 +3692,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                           </div>
                         )}
                       </div>
+                      {msg.text && !msg.held && <div data-slot="msg-controls">{copyOf(msg.text)}</div>}
                     </div>
                   )
                 }
@@ -3667,16 +3704,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         {msg.author ?? "Primary Agent · Model Large"}
                       </span>
                       {msg.time && <span className="text-muted-foreground" title={msg.timeFull}>· {msg.time}</span>}
-                      {msg.text && !msg.ask && (
-                        <QuoteBox box={composerBox}
-                          onAdd={(c) => quoteNow.current(msg.id, msg.text ?? "", c)}
-                          trigger={
-                            <Button type="button" variant="ghost" size="xs" aria-label="Quote this reply" className="ml-auto h-6 gap-1 px-1.5 text-[11.5px] text-muted-foreground hover:text-foreground">
-                              <QuoteIcon className="size-3" /> Quote
-                            </Button>
-                          }
-                        />
-                      )}
                     </div>
                     <div data-reply={msg.ask ? undefined : msg.id} data-cur={msg.cur} className={cn("text-sm leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
                       {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? p.artifact.mode === "inline" ? visual(p.artifact, k, msg.id, msg.pics) : chip(p.artifact, k)
@@ -3684,6 +3711,19 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         : <Markdown text={msg.text ?? ""} chat={activeChat?.id} github={!!githubRepo} />}
                     </div>
                     {pictures(msg.images, `Picture from ${msg.author ?? "the agent"}`)}
+                    {msg.text && !msg.ask && (
+                      <div data-slot="msg-controls" className={cn("-mt-1", msg.writing && "invisible")}>
+                        {copyOf(msg.text)}
+                        <QuoteBox box={composerBox}
+                          onAdd={(c) => quoteNow.current(msg.id, msg.text ?? "", c)}
+                          trigger={
+                            <Button type="button" variant="ghost" size="icon-xs" aria-label="Quote this reply" title="Quote">
+                              <QuoteIcon />
+                            </Button>
+                          }
+                        />
+                      </div>
+                    )}
                     {msg.ask && (
                       <div className="mt-1">
                         {msg.ask.chosen ? (
@@ -3918,6 +3958,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 )
               })()}
 
+              {away?.state === "moving" && <React.Suspense fallback={null}><CarryStrip key={activeChat!.id} store={store as never} chat={activeChat!} /></React.Suspense>}
               {hashFor !== undefined && activeId && <React.Suspense fallback={null}>
                 <HashPicker key={activeId} chat={activeId} draft={draft} word={hashFor} setDraft={setDraft} keys={hashKey} />
               </React.Suspense>}
@@ -3968,8 +4009,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 }}
                 disabled={!!awayLine}
                 placeholder={
-                  away?.state === "moved" ? "This chat carries on at " + (away.movedTo || "the remote") + ": open it there (the title-bar badge switches to it)"
-                  : awayLine ? "Moving to the remote…"
+                  away?.state === "moved" && !away.carried ? "This chat carries on at " + (away.movedTo || "the remote") + ": open it there (the title-bar badge switches to it)"
+                  : awayLine ? awayLine
                   : guess && !tapGuess ? guess + " (Tab to use)"
                   : isDesktop
                     ? isLive ? "Message agent… (/ for commands, @ for chats)" : "Message agent… (/ for commands)"
@@ -4075,7 +4116,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     </Button>
                   )}
                   {draftsN > 0 && (
-                    <Button type="button" variant="ghost" size="xs" data-slot="drafts-button" title="Saved drafts (Ctrl+S in the box saves one)" disabled={!activeChat || !!activeChat.loading} onClick={openDrafts} className="h-7 px-2 text-[12px] text-muted-foreground hover:text-foreground">
+                    <Button type="button" variant="ghost" size="xs" data-slot="drafts-button" title={keyText("Saved drafts (Ctrl+S in the box saves one)")} disabled={!activeChat || !!activeChat.loading} onClick={openDrafts} className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground">
                       Drafts {draftsN}
                     </Button>
                   )}
@@ -4093,8 +4134,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   </>
                 }
               />
-              {linked.length > 0 && activeChat && <React.Suspense fallback={null}>
-                <LinkRow links={linked} compact={isPhone} onOpen={handleSelectThread} onUnlink={(c) => {
+              {(linked.length > 0 || (githubRepo && draft.includes("#"))) && activeChat && <React.Suspense fallback={null}>
+                <LinkRow links={linked} compact={isPhone} onOpen={handleSelectThread}
+                  pr={githubRepo && draft.includes("#") ? { chat: activeChat.id, draft, onRemove: setDraft } : undefined}
+                  onUnlink={(c) => {
                   patchDraft((d) => ({ ...d, names: d.names?.filter((n) => n.id !== c.id) })) // still in the box: words now, no link
                   void chatAct(activeChat, "unlink", c.id)
                 }} />
@@ -4173,7 +4216,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             onValueChange={(next) => store.setFocus(next)}
           />}
           {sidebarShut !== null && (
-            <Button type="button" variant="ghost" size="icon-sm" aria-label="Chats sidebar" aria-pressed={sidebarOn} title="Chats sidebar (Ctrl B)"
+            <Button type="button" variant="ghost" size="icon-sm" aria-label="Chats sidebar" aria-pressed={sidebarOn} title={keyText("Chats sidebar (Ctrl B)")}
               onClick={flipSidebar} className="size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground">
               <PanelLeftIcon className="size-4" />
             </Button>
@@ -4214,7 +4257,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
         {jobsOpen && <React.Suspense fallback={null}><Jobs store={store as any} projects={snap.projects} project={activeChat?.projectId} close={() => setJobsOpen(false)} /></React.Suspense>}
-        {settingsOpen && <React.Suspense fallback={null}><SettingsWindow skills={skillsApi} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
+        {settingsOpen && <React.Suspense fallback={null}><SettingsWindow skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={runners}
           reloadProfiles={() => (store as { reloadProfiles?: () => unknown }).reloadProfiles?.()}
@@ -4313,23 +4356,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               </DialogContent>
             </Dialog>
           ) })()}
-        <Dialog open={!!news} onOpenChange={(open) => { if (!open) setNews(null) }}>
-          <DialogContent data-slot="whats-new" showCloseButton={false} className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-md">
-            <DialogTitle>Updated to {news?.version}</DialogTitle>
-            {news && ((changes) => <DialogDescription render={<div />} className="min-h-0 overflow-y-auto text-sm text-foreground">
-              <p>P9 went from {news.from || "an earlier version"} to {news.version}.{changes.length ? " What changed:" : ""}</p>
-              {changes.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5">{changes.map((c, i) => <li key={i}>{c}</li>)}</ul>}
-            </DialogDescription>)(news.changes)}
-            {news?.ping && <p data-slot="ping-ask" className="text-sm">The usage ping is on. Untick it to turn it off; Settings → Privacy changes it later.{" "}
-              <Button variant="link" className="h-auto p-0" onClick={() => openLink("https://github.com/JudgeBreddd/P9/blob/main/SECURITY.md#usage-ping")}>What is sent</Button></p>}
-            {news?.ping && <Box title="Send a usage ping" on={newsPing} busy={false} note={PING_NOTE}
-              change={(on) => (window as any).p9.ping(on).then((p: { on: boolean }) => setNewsPing(p.on), () => {})} />}
-            <DialogFooter>
-              <Button variant="outline" onClick={() => news && openLink(news.link)}>Full list of changes</Button>
-              <Button variant="outline" autoFocus onClick={() => setNews(null)}>Close</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        {news && <React.Suspense fallback={null}><WhatsNew news={news} openLink={openLink} close={() => setNews(null)} /></React.Suspense>}
         <Dialog open={!!linkAsk} onOpenChange={(open) => { if (!open) answerLink("no") }}>
           <DialogContent data-slot="link-ask" showCloseButton={false} className="sm:max-w-md">
             <DialogTitle>Open this link in your browser?</DialogTitle>
@@ -4340,12 +4367,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               <Button variant="outline" onClick={() => answerLink("never")}>Open, don't ask again</Button>
               <Button onClick={() => answerLink("yes")}>Open</Button>
             </DialogFooter>
-          </DialogContent>
-        </Dialog>
-        <Dialog open={!!workerNotes} onOpenChange={(open) => { if (!open) setWorkerNotes(null) }}>
-          <DialogContent data-slot="worker-notes" aria-describedby={undefined} className="sm:max-w-2xl">
-            <DialogTitle className="truncate pr-6">Notes · {workerNotes?.title}</DialogTitle>
-            <pre data-notes-text className="max-h-[70vh] overflow-auto font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">{workerNotes?.text}</pre>
           </DialogContent>
         </Dialog>
         <Dialog open={!!phone} onOpenChange={(open) => { if (!open) setPhone(null) }}>
@@ -4364,6 +4385,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </DialogFooter>
           </DialogContent>
         </Dialog>
+        {/* The wrapper shows only with a dialog asked for: a failed load's "did not load" line then floats there, never unasked. The loaded dialogs are drawn outside it. */}
+        {late && <div className={workerNotes || renaming || deleting ? "fixed right-4 bottom-4 z-50" : "hidden"}><React.Suspense fallback={null}><ChatDialogs workerNotes={workerNotes} setWorkerNotes={setWorkerNotes} renaming={renaming} setRenaming={setRenaming} deleting={deleting} setDeleting={setDeleting} chatAct={chatAct} /></React.Suspense></div>}
         {/* A picture full size, centred: a click anywhere or Esc closes it; arrows and swipes step through the chat's. */}
         {picture && <React.Suspense fallback={null}><PictureView at={picture} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} /></React.Suspense>}
         {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}
@@ -4382,40 +4405,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             {artifact && notes && <ArtifactNotes notes={notes} set={setNote} onSend={sendNotes} />}
           </DialogContent>
         </Dialog>
-        {/* The row menu's Rename and Delete, in the old screen's words. */}
-        <Dialog open={!!renaming} onOpenChange={(open) => { if (!open) setRenaming(null) }}>
-          <DialogContent data-slot="rename-chat" className="sm:max-w-md">
-            <DialogTitle>Rename chat</DialogTitle>
-            <form
-              className="flex flex-col gap-3"
-              onSubmit={(e) => {
-                e.preventDefault()
-                const r = renaming, t = String(new FormData(e.currentTarget).get("title") ?? "").trim()
-                setRenaming(null)
-                if (r && t && t !== r.title) chatAct(r, "rename", t)
-              }}
-            >
-              <Input name="title" aria-label="Chat name" defaultValue={renaming?.title} autoFocus onFocus={(e) => e.currentTarget.select()} />
-              <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => setRenaming(null)}>Cancel</Button>
-                <Button type="submit">Rename</Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
-        <Dialog open={!!deleting} onOpenChange={(open) => { if (!open) setDeleting(null) }}>
-          <DialogContent data-slot="delete-chat" showCloseButton={false} className="sm:max-w-md">
-            <DialogTitle>Delete “{deleting?.title}”?</DialogTitle>
-            <DialogDescription>
-              Deletes the chat, what P9 remembered from it and its photos no other chat uses; its files and what it spent stay.
-              {deleting && (deleting.state === "running" || deleting.state === "needs-review") ? " It stops first." : ""} This can't be undone.
-            </DialogDescription>
-            <DialogFooter>
-              <Button variant="outline" autoFocus onClick={() => setDeleting(null)}>Cancel</Button>
-              <Button variant="destructive" onClick={() => { const t = deleting; setDeleting(null); if (t) chatAct(t, "delete", undefined, { text: `Deleted ${t.title}.` }) }}>Delete chat</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        {carried && <React.Suspense fallback={null}><CarryDialog store={store as never} chat={carried} onClose={(sent) => { setCarried(null); if (sent) handleSelectThread(carried.id) }} /></React.Suspense>}
         {rowNote && (
           <div data-slot="row-note" role="status" className="fixed right-4 bottom-4 z-50 flex max-w-sm items-center gap-3 rounded-lg border border-border bg-popover px-3 py-2 text-[12.5px] text-popover-foreground shadow-md">
             <span className="min-w-0 flex-1">{rowNote.text}</span>
@@ -4451,6 +4441,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           foot of its Chats drawer instead, so the chat screen keeps the room; the footer still holds the dialogs below. */}
       {!pane && <footer data-slot={isPhone ? undefined : "status-bar"} className={isPhone ? "contents" : "next-status"}>
         {!isPhone && statusLine}
+        {noMachine && <React.Suspense fallback={null}><MacWelcome /></React.Suspense>}
         {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} ask={() => askNow.current()} /></React.Suspense>}
         {serverFolders && <React.Suspense fallback={null}><RemoteFolders pick={serverFolders} /></React.Suspense>}
         {newProject && (
