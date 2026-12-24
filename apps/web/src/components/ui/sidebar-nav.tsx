@@ -55,7 +55,7 @@ export type SidebarThread = {
   /** Steps in under the chat that started it: the row is indented, at most three steps on screen. */
   depth?: number
   /** The branch's open pull request, where the screen knows it: its number, draft, checks and hover lines. */
-  pr?: { number: number; draft: boolean; checks: string | null; title: string } | null
+  pr?: { number: number; draft: boolean; checks: string | null; tone?: string; title: string } | null
   /** Its agent's open Asks, waiting on the user's answer while it works: a count beside the age. */
   asks?: number
   /** What a pointer resting on the row shows in a card beside it (the app fills it); read only while the card is open. */
@@ -148,9 +148,9 @@ function ThreadCard({
         ) : (
           <span className="inline-flex shrink-0 items-center gap-1">
             {thread.pr && (
-              <span data-slot="thread-pr" data-draft={thread.pr.draft || undefined} data-checks={thread.pr.checks ?? undefined} title={thread.pr.title}
-                onClick={onPr && ((e) => { e.stopPropagation(); onPr(thread) })}
-                className={cn("text-[11px] tabular-nums", onPr && "hover:underline", thread.pr.checks === "FAILURE" || thread.pr.checks === "ERROR" ? "text-destructive" : "text-muted-foreground", thread.pr.draft && "opacity-70")}>
+              <span data-slot="thread-pr" data-draft={thread.pr.draft || undefined} data-checks={thread.pr.checks ?? undefined} data-pr-tone={thread.pr.tone ?? "blue"}
+                title={thread.pr.title} onClick={onPr && ((e) => { e.stopPropagation(); onPr(thread) })}
+                className={cn("text-[11px] tabular-nums", onPr && "hover:underline")}>
                 #{thread.pr.number}
               </span>
             )}
