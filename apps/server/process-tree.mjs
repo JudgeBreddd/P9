@@ -152,7 +152,7 @@ export function launchTree(argv, cwd, { instance = 'run', prefix = 'p9-chat', sc
 
 // How many processes the kernel has killed for memory in all of P9's scopes, ended ones included; null when unreadable.
 function oomKills() {
-  try { return Number(/^oom_kill (\d+)$/m.exec(readFileSync(path.join(managerDir(), SLICE, 'memory.events'), 'utf8'))[1]); } catch { return null; }
+  try { return Number(readFileSync(path.join(managerDir(), SLICE, 'memory.events'), 'utf8').match(/^oom_kill (\d+)$/m)[1]); } catch { return null; }
 }
 // The agent itself was killed for memory: a SIGKILL P9 did not send (137 from its holder), and the kernel's count has risen
 // since it started. Its scope goes with its last process, so nothing of its own is left to read.
