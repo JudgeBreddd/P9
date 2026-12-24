@@ -3027,6 +3027,7 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
           if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
           // A was connected (a session) before its history.
           if (action === 'events' && body.only) return { status: 200, body: { events: [{ cursor: 0, conversation: A, type: 'connected', at: 0, data: { session: 's1' } }, ...HISTORY].filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+          if (action === 'moveState') return { status: 200, body: { state: 'moving', to: null } }; // over ssh: no machine it goes to
           return new Promise(() => {});
         },
       };
