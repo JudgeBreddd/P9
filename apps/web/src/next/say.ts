@@ -9,7 +9,9 @@ import { toast } from "@/components/ui/toast"
 // steps/after: commands to run by hand, then what next; start: where to start; setup/host: a remote's missing setup items.
 export type SetupItem = { id: string; why?: string; command: string | null }
 export type Notice = { kind: string; txt: string; level?: string; at?: number; key?: string; restart?: boolean
-  steps?: string[]; after?: string; start?: string; setup?: SetupItem[]; host?: string }
+  steps?: string[]; after?: string; start?: string; setup?: SetupItem[]; host?: string
+  // chat: the chat it is about; command: the one program of that chat it names, which Stop command ends.
+  chat?: string; command?: { pid: number; start: string; text: string } }
 const TYPE: Record<string, string> = { ok: "success", warn: "warning", bad: "error" }
 
 let kept: Notice[] = []
