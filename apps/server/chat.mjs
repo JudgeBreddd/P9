@@ -1967,8 +1967,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     try { return found ? JSON.parse(found.data) : null; } catch { return null; }
   };
   const lastPicks = (id) => ({ config: lastOf(id, 'config'), mode: lastOf(id, 'mode')?.mode });
-  const restoreFailed = (name) => new Error('The agent could not restore ' + name + ' mode. Nothing was sent. Send your message again to retry.');
-  const carry = async (session, conversation, options, { config: was, mode } = lastPicks(conversation.id)) => {
+  const restoreFailed = (name) => new Error('The agent could not restore ' + name + ' mode. Nothing was sent. Send your message again to retry, or choose another mode.');
+  const carry = async (session, conversation, options, { config: was, mode: savedMode }, selection) => {
+    const mode = selection?.mode ?? savedMode;
     const set = (configId, value) => setOption(session, configId, value, (result) => result?.configOptions); // O273: on the one chain
     const listed = models(session, conversation.id, options, false), model = was?.model?.current;
     if (listed && typeof model === 'string' && model !== session.models.current && session.models.options.some((o) => o.value === model)) {
@@ -1977,13 +1978,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // After the model, as a prompt does: a model can change the effort list.
     for (const p of listed && Array.isArray(was?.pickers) ? was.pickers : []) {
       const o = session.pickers.find((x) => x.id === p?.id);
-      const pick = o?.options.find((x) => x.value === p.current);
-      if (!pick || p.current === o.current) continue;
-      const isMode = o.category === 'collaboration_mode';
+      const isMode = p.category === 'collaboration_mode';
+      const value = isMode ? (selection?.config.get(p.id) ?? p.current) : p.current;
+      const pick = o?.options.find((x) => x.value === value);
+      if (!pick || value === o.current) continue;
       try {
-        const restored = await set(o.id, p.current);
-        if (isMode && restored?.find((option) => option.id === o.id)?.currentValue !== p.current) throw new Error('Mode unconfirmed');
-        if (!models(session, conversation.id, restored, false)) o.current = p.current;
+        const restored = await set(o.id, value);
+        if (isMode && restored?.find((option) => option.id === o.id)?.currentValue !== value) throw new Error('Mode unconfirmed');
+        if (!models(session, conversation.id, restored, false)) o.current = value;
       } catch {
         if (isMode) throw restoreFailed(pick.name);
       }
@@ -2377,7 +2379,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
 
   // held: a manifest entry with its reattached holder (reattach above): the agent's session is already open, so it is
   // taken back as the last daemon left it instead of resumed or started.
-  async function connect(conversation, held = null) {
+  async function connect(conversation, held = null, selection) {
     if (live.has(conversation.id)) return live.get(conversation.id);
     const profile = profileOf(conversation.id);
     // PD-1 (d): the user event put the page on Running; 'stopped' takes it off, as after a failed start below.
@@ -2647,7 +2649,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // contracts.md rule 2 holds on resume too: the adapter's own default auto-approves.
           // Publish the mode after restore, so a failed start leaves the saved mode available for retry.
           await bounded(setMode(session, conversation.provider, undefined, false));
-          await bounded(carry(session, conversation, resumed?.configOptions ?? resumeOptions, was));
+          await bounded(carry(session, conversation, resumed?.configOptions ?? resumeOptions, was, selection));
           resumeOptions = undefined;
           const label = (item) => item?.options?.find((o) => o.value === item.current)?.name ?? item?.current ?? 'unknown';
           const changes = [];
@@ -2658,7 +2660,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
             if (previous.current !== current?.current) changes.push('Effort: ' + label(current));
           }
           // With the agent lock on, the mode is the lock's on purpose; that is not a setting that failed to come back.
-          if (!locked && was.mode && was.mode !== session.mode) changes.push('Mode: ' + (modeName(conversation.provider, session.mode) ?? 'unknown'));
+          if (!locked && !selection?.mode && was.mode && was.mode !== session.mode) changes.push('Mode: ' + (modeName(conversation.provider, session.mode) ?? 'unknown'));
           // MC-3: also when the chat has no mode on record (made before P9 told its mode), so the pill never shows a guess.
           if (session.mode && (locked || was.mode !== session.mode)) tellMode(session, conversation.provider); else session.told = true;
           emit(conversation.id, 'resumed', { session: conversation.session, ...(session.models && { model: label(session.models) }), ...(changes.length && { restoreNotice: changes }) });
@@ -3615,7 +3617,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // saved: the message is in the chat already, so whoever sent it does not send it again.
       const unsent = (status, error) => ({ ...refused(status, error), saved: true });
       let session;
-      try { session = await connect(conversation); } catch (error) { release(); return unsent(error.status ?? 500, error.reason ?? (error.status === 409 ? 'stopping' : 'adapter-start-failed')); }
+      const selection = solo ? undefined : { mode: MODES[conversation.provider][body.mode], config: new Map(picks) };
+      try { session = await connect(conversation, null, selection); } catch (error) { release(); return unsent(error.status ?? 500, error.reason ?? (error.status === 409 ? 'stopping' : 'adapter-start-failed')); }
       release();
       // #540 review 11 and 12: every way this start can end before its turn (a Stop, a refused or timed-out setting, a device
       // revoked meanwhile, a throw) leaves through this one exit (finally, below): the chat is back to running, and an Interrupt
@@ -3827,7 +3830,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const to = locked ? modeFor(conversation.provider) : session.back;
           if (!more && to && live.get(id) === session && !session.stopping) {
             setMode(session, conversation.provider, to).catch(() => {
-              if (live.get(id) !== session || session.stopping) return;
+              if (live.get(id) !== session || session.stopping || row(id)?.state === 'turn') return;
               emit(id, 'error', { message: 'The agent could not restore ' + modeName(conversation.provider, to)
                 + ' mode after answering another chat. Send your next message to try again.' });
             });

@@ -1873,10 +1873,10 @@ test('resume reports settings the agent refused without sending a notice in the 
   assert.ok(result.seen.some(said(id, 'echo:hello')), 'agent received only the original prompt');
 });
 
-for (const { provider, name, pick, value, text, result } of [
-  { provider: 'claude', name: 'Plan', pick: { mode: 'Plan' }, value: 'plan', text: 'mode', result: 'mode:plan' },
-  { provider: 'codex', name: 'Read-only', pick: { mode: 'Read-only' }, value: 'read-only', text: 'mode', result: 'mode:read-only' },
-  { provider: 'codex', name: 'Plan', pick: { config: { collaboration_mode: 'plan' } }, value: 'plan', text: 'config', result: 'collaboration_mode=plan' },
+for (const { provider, name, pick, value, text, result, choose, chosen } of [
+  { provider: 'claude', name: 'Plan', pick: { mode: 'Plan' }, value: 'plan', text: 'mode', result: 'mode:plan', choose: { mode: 'Manual' }, chosen: 'mode:default' },
+  { provider: 'codex', name: 'Read-only', pick: { mode: 'Read-only' }, value: 'read-only', text: 'mode', result: 'mode:read-only', choose: { mode: 'Workspace access' }, chosen: 'mode:workspace-write' },
+  { provider: 'codex', name: 'Plan', pick: { config: { collaboration_mode: 'plan' } }, value: 'plan', text: 'config', result: 'collaboration_mode=plan', choose: { config: { collaboration_mode: 'default' } }, chosen: 'collaboration_mode=default' },
 ]) {
   test(`resume stops before sending when ${provider} refuses the saved ${name} mode`, async (t) => {
     const first = await start(t);
@@ -1897,9 +1897,9 @@ for (const { provider, name, pick, value, text, result } of [
     const { hit } = await until(second, (e) => e.type === 'error' && e.conversation === id, done.cursor);
     assert.match(hit.data.message, new RegExp(`could not restore ${name} mode.*send.*again`, 'i'));
     assert.doesNotMatch(await readFile(calls, 'utf8'), / prompt$/m);
-    await writeFile(refusal, '');
-    assert.equal((await send(second)).status, 202);
-    await until(second, (e) => said(id, '')(e) && e.data.content.text.includes(result), hit.cursor);
+    assert.equal((await send(second)).status, 502, 'the retry must still enforce the saved mode');
+    assert.equal((await send(second, choose)).status, 202, 'the newly selected mode should work while the old mode is refused');
+    await until(second, (e) => said(id, '')(e) && e.data.content.text.includes(chosen), hit.cursor);
   });
 }
 
