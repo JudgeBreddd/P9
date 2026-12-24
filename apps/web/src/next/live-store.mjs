@@ -114,6 +114,7 @@ export const same = (a, b) => a === b || (!!a && !!b && typeof a === 'object' &&
 export function toMessages(s, titleOf = () => null, skip = null) {
   const out = [], lane = [], author = NAMES[s.agent] ?? s.agent;
   let front = null; // the chat agent's newest reply, where the back lane's line goes
+  let newest = null; // the newest reply with no tool call or message after it: the one a fork can be cut at with no point from the agent
   let last = null; // that reply while later text would still join it (chat-events sameReply): a working agent may still add to it
   // An Ask (apply's 'ask', above): one block, where it was first asked, in its newest state (Show earlier can put an older
   // copy of it in front).
@@ -129,6 +130,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
     if (!eventIds.has(e)) eventIds.set(e, `${s.id}:${++eventNo}`);
     const id = eventIds.get(e);
     if (!(e.t === 'tool' && e.sub) && e.t !== 'lane') last = null;
+    if (e.t === 'tool' || e.t === 'user') newest = null;
     if (e.t === 'tool') {
       // A failed or killed command's exit (helpers.mjs exitTag) leads its line, as the old screen's red tag, so a long command cut short still shows it.
       const step = { id: String(e.id ?? id), label: e.exit ? `${e.exit} · ${e.title}` : e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }), ...(shownInput(e) && { detail: shownInput(e) }), ...(e.plan && { plan: e.plan }), ...(e.diff?.length && { patch: patchOf(e.diff) }), ...(e.diff?.length >= 200 && { partial: true }) };
@@ -163,14 +165,14 @@ export function toMessages(s, titleOf = () => null, skip = null) {
       // A message P9 sent again after a restart (repeat) says so, as the agent was told.
       const who = e.ask || e.info || e.from, by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && 'sent again after a restart, may be a repeat'].filter(Boolean).join(' · ') || null;
       out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && stamp(e.at)), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
-    } else if (e.t === 'agent') { const parts = partsOf(e); out.push(front = last = { id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }), ...(picsOf(e.cur) && { pics: picsOf(e.cur) }) }); }
+    } else if (e.t === 'agent') { const parts = partsOf(e); out.push(front = last = newest = { id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(e.fork && s.forks && { fork: true }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }), ...(picsOf(e.cur) && { pics: picsOf(e.cur) }) }); }
     else if (e.t === 'userAsk') { if (asks.has(e.ask.id)) { out.push({ id: `${s.id}:userAsk:${e.ask.id}`, role: 'steps', userAsk: asks.get(e.ask.id) }); asks.delete(e.ask.id); } }
     else if (e === skip) return; // the open worker report: shown above the composer instead (the old screen's rule)
     // A worker report stays in the chat as a message under its own name, drawn as Markdown (the old screen's report block).
     else if (e.t === 'report') out.push({ id, role: 'assistant', author: 'Worker report', text: e.text ?? '', ...(e.at && stamp(e.at)) });
     // An agent not signed in here: its error has the old screen's Sign in, which opens the setup wizard.
     // level colours it (an error red, a warning amber); restart: an agent asked for a restart of P9 (request_restart).
-    else if (['notice', 'warn', 'error'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text, level: e.t, ...(e.t === 'error' && / is not signed in on this computer\./.test(e.text) && { signIn: true }), ...(e.t === 'notice' && e.restart && { restart: true }) });
+    else if (['notice', 'warn', 'error'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text, level: e.t, ...(e.origin && { origin: e.origin }), ...(e.t === 'error' && / is not signed in on this computer\./.test(e.text) && { signIn: true }), ...(e.t === 'notice' && e.restart && { restart: true }) });
     // An ask's ID names its request, not its place, so a card clicked after Show earlier answers the request it showed.
     // What an approval asks to approve shows above its buttons: Claude's plan, else the edit's diff (the old card's marks).
     // ponytail: as plain text, not a drawn diff; Claude's plan also opens as Markdown in the Plan view (ask.plan).
@@ -180,6 +182,8 @@ export function toMessages(s, titleOf = () => null, skip = null) {
   });
   // The back lane's line sits directly above the newest front reply (none yet: at the end) and holds the newest 10 turns.
   if (lane.length) out.splice(front ? out.indexOf(front) : out.length, 0, { id: `${s.id}:lane`, role: 'lane', events: lane.slice(-10), dropped: lane.length > 10 });
+  // Fork is offered on the newest reply of a chat at rest whose agent can fork, and on each older reply its agent gave a point for.
+  if (newest?.cur != null && s.forks && !s.working && !s.pending && !['moving', 'moved'].includes(s.state)) newest.fork = true;
   // The reply still being written has no controls (NextApp's row under a message).
   if (s.working && last) last.writing = true;
   // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).
@@ -1408,6 +1412,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     async handoff(chatId) {
       const r = await call('handoff', { id: chatId });
       return r?.status === 200 ? r.body ?? {} : { ...r?.body, error: r?.body?.error ?? String(r?.status ?? 'no-answer') };
+    },
+    // Fork: a new chat holding this one up to the reply whose first event is at, opened when the daemon made it. Resolves
+    // to null, or to why not in words.
+    async fork(chatId, at) {
+      const r = await call('fork', { id: chatId, at }), id = r?.status === 201 && r.body?.conversation, s = chats.get(chatId);
+      if (!id) return r?.body?.error === 'fork-unavailable' ? 'This reply cannot be forked now.' : 'Could not fork: ' + String(r?.body?.detail ?? r?.body?.error ?? r?.status ?? 'no answer from P9').replace(/\.?$/, '.');
+      if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: s?.agent, project: s?.project, folder: s?.folder, created: Date.now() }), loaded: true });
+      openChat(id); return null;
     },
     // reason: what sent the stop, written on the turn's end and said in the chat (helpers.mjs stopSaid): Escape says so.
     toggleThreadState(chatId, reason = 'next-stop') {

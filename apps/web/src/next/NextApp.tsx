@@ -178,6 +178,8 @@ const ScheduleDialog = lazy(() => import("./schedule"))
 const Jobs = lazy(() => import("./jobs"))
 const Updates = lazy(() => import("./updates-popover"))
 const MsgCopy = lazy(() => import("./msg-copy"))
+const MsgFork = lazy(() => import("./msg-fork"))
+const ForkOrigin = lazy(() => import("./msg-fork"), "ForkOrigin")
 const WhatsNew = lazy(() => import("./updates-popover"), "WhatsNew")
 // The picture viewer: loaded the first time a picture is opened.
 const PictureView = lazy(() => import("./picture-view"), "PictureView")
@@ -325,6 +327,8 @@ type ChatMessage = {
   signIn?: boolean // the divider says the agent is not signed in here: it has Sign in (live-store toMessages)
   level?: "notice" | "warn" | "error" // the divider's kind: an error is red, a warning amber
   restart?: boolean // an agent asked for a restart of P9: the divider has Restart P9
+  origin?: string // a fork's first line: the chat it was forked from
+  fork?: boolean // live: a new chat can be forked at this reply (live-store toMessages)
   text?: string
   writing?: boolean // live: the agent may still be adding to this reply (live-store toMessages)
   cur?: number // live: the ledger cursor of its first event, where a search hit scrolls to (live-store toMessages)
@@ -3587,6 +3591,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         <div data-slot="chat-notice" data-level={msg.level} className={cn("text-center text-xs", msg.level === "error" ? "text-destructive" : msg.level === "warn" ? "text-(--status-amber)" : "text-muted-foreground/80")}>
                           {msg.divider}
                           {msg.signIn && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => openSetup("agents", activeChat?.agentId)}>Sign in</Button>}
+                          {msg.origin && <React.Suspense><ForkOrigin store={store} id={msg.origin} /></React.Suspense>}
                           {msg.restart && !!(window as { p9?: { restartService?: unknown } }).p9?.restartService && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => void restartP9()}>Restart P9</Button>}
                         </div>
                       )}
@@ -3679,6 +3684,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     {msg.text && !msg.ask && (
                       <div data-slot="msg-controls" className={cn("-mt-1", msg.writing && "invisible")}>
                         {copyOf(msg.text)}
+                        {msg.fork && activeChat && <React.Suspense><MsgFork store={store} chat={activeChat.id} at={msg.cur} /></React.Suspense>}
                         <QuoteBox box={composerBox}
                           onAdd={(c) => quoteNow.current(msg.id, msg.text ?? "", c)}
                           trigger={

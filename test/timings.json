@@ -181,6 +181,7 @@
   "next-live-3.test.mjs": 290,
   "next-live.test.mjs": 300,
   "next-msg-controls.test.mjs": 8,
+  "next-msg-fork.test.mjs": 12,
   "next-multi-machine.test.mjs": 25,
   "next-pair-once.test.mjs": 25,
   "next-pets-links.test.mjs": 26,

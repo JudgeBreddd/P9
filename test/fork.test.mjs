@@ -47,7 +47,7 @@ test('fork at an earlier reply: the new chat shows the history up to it, its age
 });
 
 test('fork at the newest reply, and a fork of a fork', { timeout: 180000 }, async (t) => {
-  const { instance, id, second } = await chat(t);
+  const { instance, id, first, second } = await chat(t);
   const fork = (await call(instance, `/chat/${id}/fork`, 'POST', { at: second.cursor })).body.conversation;
   assert.equal(text(await turn(instance, fork, 'recall')), 'recall:plum,kite');
   await turn(instance, id, 'in two');
@@ -58,6 +58,15 @@ test('fork at the newest reply, and a fork of a fork', { timeout: 180000 }, asyn
   assert.equal(text(await turn(instance, long, 'recall')), 'recall:plum,kite,in two');
   const again = (await call(instance, `/chat/${fork}/fork`, 'POST', { at: (await events(instance, fork)).findLast((e) => text(e)).cursor })).body.conversation;
   assert.equal(text(await turn(instance, again, 'recall')), 'recall:plum,kite,recall', 'a fork is forked like any chat');
+  // The screen is told the chat can be forked, and a fork made while the original works says so in its first line.
+  assert.equal((await events(instance, id)).find((e) => e.type === 'connected').data.fork, true);
+  const after = (await events(instance, id)).at(-1).cursor;
+  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'slow' })).status, 202);
+  await until(instance, (event) => event.conversation === id && event.type === 'user', after);
+  const busy = (await call(instance, `/chat/${id}/fork`, 'POST', { at: first.cursor })).body.conversation;
+  assert.deepEqual((await events(instance, busy)).find((e) => e.type === 'forked').data, { from: id, title: 'Plans', working: true });
+  await call(instance, `/chat/${id}/cancel`, 'POST', {});
+  await until(instance, (event) => event.conversation === id && event.type === 'turn-end', after);
 });
 
 test('fork where it cannot be: refused with no new chat; an agent that refuses says so in the new chat', { timeout: 180000 }, async (t) => {
