@@ -1,5 +1,5 @@
 // Runs the packaged Mac app as a person would: installs it from its .dmg, finds P9's daemon running on this Mac, kills it,
-// uses a terminal, connects to a remote over the Mac's own ssh, closes and reopens the window, takes an update, moves the app
+// uses a terminal and Dev Focus's editor, connects to a remote over the Mac's own ssh, closes and reopens the window, takes an update, moves the app
 // away and uninstalls the service. For a throwaway Mac (GitHub's) after package:mac: it writes to /Applications, the ssh, LaunchAgents
 // and .local folders in the home folder. The remote is this Mac too: its own sshd on a spare port and a stand-in that answers
 // /health as a remote's P9 does.
@@ -10,6 +10,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
+import { EDITOR_COMMIT, EDITOR_DIR } from '../apps/desktop/editor-host.mjs';
 import { shareRoot } from '../apps/desktop/rollback.mjs';
 import { daemonRequest, health } from '../apps/server/daemon-client.mjs';
 import { macPlaces, macStatus, readPlist } from '../apps/server/launchd.mjs';
@@ -104,6 +105,33 @@ try {
   await sleep(2000);
   await shot('local');
 
+  // Dev Focus on this Mac: the editor server the app carried is installed, Command 2 opens it, and its terminal is a shell.
+  // The wizard opens by itself on a Mac with no agent signed in; skipped here as its own button does.
+  const product = path.join(EDITOR_DIR, 'codium-server', 'product.json');
+  await until('the editor server came with the app', async () => JSON.parse(await readFile(product, 'utf8')).commit === EDITOR_COMMIT, 120000);
+  await page.evaluate(() => localStorage.setItem('p9-welcome-skipped', '1'));
+  await page.reload();
+  const isDev = (each) => each.url().startsWith('p9://dev/'), devPage = () => p9app.windows().find(isDev);
+  await sleep(3000);
+  await page.keyboard.press('Meta+2');
+  await until('Command 2 opens Dev Focus', () => devPage()?.evaluate(() => !!window.devFocusReady && !!document.querySelector('.monaco-workbench')), 120000);
+  const typed = path.join(home, 'P9', 'from-the-editor.txt');
+  await devPage().evaluate((file) => {
+    const { v } = window.devFocus, terminal = v.window.createTerminal({ name: 'P9 check' });
+    terminal.show();
+    terminal.sendText('echo p9-$((40+2)) > "' + file + '"; echo p9-$((40+2))-done; umask');
+  }, typed);
+  await until("the editor's terminal runs a command", async () => await readFile(typed, 'utf8') === 'p9-42\n');
+  await sleep(2000);
+  await devPage().screenshot({ path: path.join(out, 'dev-focus.png') });
+  // The daemon's own editor, which a window on another machine uses: one more, on its socket.
+  const asked = await daemonRequest(places.state, 'POST', '/dev/editor', {}, undefined, 60000);
+  if (asked.status !== 200 || asked.body.commit !== EDITOR_COMMIT) throw new Error("the daemon's editor: " + JSON.stringify({ status: asked.status, error: asked.body.error, message: asked.body.message }));
+  const editors = () => run('ps', '-axo', 'pid=,command=').split('\n').filter((line) => line.includes(path.join(EDITOR_DIR, 'codium-server'))).map((line) => line.trim());
+  if (editors().length < 2) throw new Error('two editors expected: ' + editors().join('\n'));
+  console.log("ok   the daemon starts its own editor");
+  await page.keyboard.press('Meta+1');
+
   // The call Settings > Remote Connect makes; the window loads again on that machine.
   await page.evaluate(() => { void window.p9.server('studio'); });
   await until('connected to a remote over ssh', () => status().then((r) => r.status === 'ok' && r.mode === 'server'));
@@ -135,6 +163,9 @@ try {
   console.log('ok   the new version still runs');
   await until('the update brought the daemon with it', async () => (await health(places.state)).version === NEXT, 120000);
   if (readPlist(await readFile(places.plist, 'utf8')).version !== NEXT) throw new Error('the plist names the old version');
+
+  // The old window's editor and the old daemon's ended with them; the reopened window has not opened Dev Focus.
+  await until('no editor is left behind', () => editors().length === 0);
 
   // P9 in the Trash: launchd must not start a program that is gone again and again.
   spawnSync('pkill', ['-f', exe]);

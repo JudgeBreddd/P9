@@ -276,7 +276,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   };
   let auth = null; // made with the phone listener: at the start with the remote flags, or later by openRemote below
   links = createMachineLinks({ db: ledger.db, machine });
-  // Server mode's Dev Focus (threat model row 50): Linux daemons only, the editor's socket beside the daemon's own.
+  // Server mode's Dev Focus (threat model row 50): Linux and Mac daemons only, the editor's socket beside the daemon's own.
   const editor = transport === 'unix' && state ? daemonEditor({ socket: path.join(state, 'editor.sock'), unit: 'p9-editor-server-' + instance }) : null;
   // U11 macro preview on a remote P9 (SECURITY.md § Macros S9): pv.sock (0600) beside it, the tunnel's third forward.
   const preview = transport === 'unix' && state ? previewSock(path.join(state, 'pv.sock'), macros.previewAllowed) : null;

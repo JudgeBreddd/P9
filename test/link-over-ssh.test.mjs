@@ -17,7 +17,7 @@ import { connectWindows, powershell, START } from '../apps/desktop/remote-window
 import { asksPassword, createLinkOverSsh } from '../apps/server/link-over-ssh.mjs';
 import { createMachineLinks } from '../apps/server/machine-links.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
-import { tailnet } from '../apps/server/tailnet.mjs';
+import { tailnet, tailscale } from '../apps/server/tailnet.mjs';
 import { fakeTailscale, HOST } from './fake-tailscale.mjs';
 import { daemon, http, authenticated, ledgerPath, remoteDaemon, root } from './helpers.mjs';
 import { openDist } from './next-live-shared.mjs';
@@ -500,6 +500,19 @@ test('the list has only this person\'s own computers, with those unseen for 30 d
   assert.deepEqual(await tailnet(), { suffix: 'tail1234.ts.net', machines: [], error: 'tailscale-off' });
   process.env.PATH = path.join(os.tmpdir(), 'no-such-folder');
   assert.equal((await tailnet()).error, 'no-tailscale');
+});
+
+test('a Mac with Tailscale\'s app and no command on PATH is asked through the app, told to act as the command', { skip }, async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-ts-app-')), app = path.join(dir, 'Tailscale'), before = process.env.PATH;
+  t.after(() => { process.env.PATH = before; });
+  await writeFile(app, '#!/bin/sh\necho "app $TAILSCALE_BE_CLI $*"\n', { mode: 0o755 });
+  process.env.PATH = path.join(dir, 'none');
+  assert.equal((await tailscale(['status', '--json'], 3000, app)).stdout, 'app 1 status --json\n');
+  assert.equal((await tailscale(['status'], 3000, path.join(dir, 'missing'))).error.code, 'ENOENT', 'neither: Tailscale is not installed');
+  await writeFile(path.join(dir, 'tailscale'), '#!/bin/sh\necho "command $TAILSCALE_BE_CLI"; exit 1\n', { mode: 0o755 });
+  process.env.PATH = dir;
+  const said = await tailscale(['status'], 3000, app);
+  assert.equal(said.stdout, 'command \n', 'a command that is there answers, even with an error');
 });
 
 test('a linked machine\'s new address is taken over at the next sync, and only one that can be its own', async () => {

@@ -195,6 +195,8 @@ export function stillAlive(list, platform = process.platform) {
   const now = running(list.map(({ pid }) => pid), platform);
   return now && list.filter(({ pid, start }) => now.get(pid)?.start === start && now.get(pid).state !== 'Z');
 }
+// When the process at pid started, as the lists above have it; null when it does not run.
+export const processStart = (pid, platform = process.platform) => running([pid], platform)?.get(pid)?.start ?? null;
 // Processes by pid: those asked for, or all of them.
 function running(pids, platform) {
   if (platform === 'darwin') return psList(pids);

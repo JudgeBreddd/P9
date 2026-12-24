@@ -270,11 +270,15 @@ test('publishes only a draft whose feeds name this version and the files on it, 
   const assets = draftFiles(v).map(name => ({ name, size: 100 }));
   const hex = c => c.repeat(64), b64 = c => Buffer.from(c.repeat(128), 'hex').toString('base64');
   const hashes = { [exe('x64')]: { sha256: hex('a'), sha512: b64('1') }, [exe('arm64')]: { sha256: hex('b'), sha512: b64('2') }, [app]: { sha256: hex('c'), sha512: b64('3') } };
+  const mac = ['x64.zip', 'intel.dmg', 'arm64.zip', 'apple-chip.dmg'].map(end => `p9-event-horizon-${v}-mac-${end}`);
+  mac.forEach((name, i) => { hashes[name] = { sha256: hex('4567'[i]), sha512: b64('4567'[i]) }; });
   const entry = name => `  - url: ${name}\n    sha512: ${hashes[name].sha512}\n    size: 100\n`;
   const files = {
     'latest.yml': `version: ${v}\nfiles:\n${entry(exe('x64'))}${entry(exe('arm64'))}path: ${exe('x64')}\nsha512: ${b64('1')}\nreleaseDate: '2026-12-04T09:00:00.000Z'\n`,
     'latest-linux.yml': `version: ${v}\nfiles:\n${entry(app)}    blockMapSize: 9\npath: ${app}\nsha512: ${b64('3')}\n`,
     'SHA256SUMS-x64': `${hex('a')}  ${exe('x64')}\n`, 'SHA256SUMS-arm64': `${hex('b')}  ${exe('arm64')}\n`, 'SHA256SUMS-linux-x64': `${hex('c')}  ${app}\n`,
+    'latest-mac.yml': `version: ${v}\nfiles:\n${mac.map(entry).join('')}path: ${mac[0]}\nsha512: ${b64('4')}\n`,
+    'SHA256SUMS-mac-x64': `${hex('5')}  ${mac[1]}\n${hex('4')}  ${mac[0]}\n`, 'SHA256SUMS-mac-arm64': `${hex('7')}  ${mac[3]}\n${hex('6')}  ${mac[2]}\n`,
   };
   assert.deepEqual(checkDraft(v, assets, files, hashes), []);
   const bad = (change, why, h = hashes) => assert.match(checkDraft(v, assets, { ...files, ...change }, h).join('\n'), why);
@@ -284,6 +288,10 @@ test('publishes only a draft whose feeds name this version and the files on it, 
   bad({ 'latest.yml': files['latest.yml'].replace(entry(exe('arm64')), '') }, /latest\.yml lists .*x64\.exe, not/);
   bad({ 'SHA256SUMS-x64': `${hex('d')}  ${exe('x64')}\n` }, /SHA256SUMS-x64's .* is not the file on the draft/);
   bad({ 'SHA256SUMS-arm64': '' }, /SHA256SUMS-arm64 does not list/);
+  // One chip's feed never merged in: that chip's Macs would find no update. And a .dmg is not what the updater takes.
+  bad({ 'latest-mac.yml': files['latest-mac.yml'].replace(entry(mac[2]) + entry(mac[3]), '') }, /latest-mac\.yml lists .*, not .*mac-arm64\.zip/);
+  bad({ 'latest-mac.yml': files['latest-mac.yml'].replace(/^path: .*$/m, 'path: ' + mac[1]) }, /latest-mac\.yml's path is .*intel\.dmg/);
+  bad({ 'SHA256SUMS-mac-arm64': `${hex('6')}  ${mac[2]}\n` }, /SHA256SUMS-mac-arm64 does not list .*apple-chip\.dmg/);
   // A feed whose sha512 is not the installer's: the app would refuse the download.
   bad({ 'latest.yml': files['latest.yml'].replace(`sha512: ${b64('2')}`, `sha512: ${b64('9')}`) }, /latest\.yml's sha512 for .*arm64\.exe is /);
   bad({ 'latest-linux.yml': files['latest-linux.yml'].replace(/^sha512: .*$/m, `sha512: ${b64('9')}`) }, /latest-linux\.yml's sha512 for .*AppImage is /);
@@ -292,7 +300,7 @@ test('publishes only a draft whose feeds name this version and the files on it, 
   // The command line: sha256sum and sha512sum output (hex) for the downloaded installers.
   const sums = (key, text) => Object.entries(hashes).map(([name, h]) => `${text(h[key])}  ${name}`).join('\n');
   const args = ['scripts/nightly.mjs', 'check-draft', v, JSON.stringify(assets), sums('sha256', x => x), sums('sha512', x => Buffer.from(x, 'base64').toString('hex')),
-    ...['latest.yml', 'latest-linux.yml', 'SHA256SUMS-x64', 'SHA256SUMS-arm64', 'SHA256SUMS-linux-x64'].map(name => files[name])];
+    ...['latest.yml', 'latest-linux.yml', 'SHA256SUMS-x64', 'SHA256SUMS-arm64', 'SHA256SUMS-linux-x64', 'latest-mac.yml', 'SHA256SUMS-mac-x64', 'SHA256SUMS-mac-arm64'].map(name => files[name])];
   assert.equal((await run(process.execPath, args, { cwd: root })).stdout, '');
   args[6] = args[6].replace(b64('2'), b64('9'));
   await assert.rejects(run(process.execPath, args, { cwd: root }), error => error.code === 1 && /::error::latest\.yml's sha512 for .*arm64/.test(error.stdout));
@@ -331,7 +339,7 @@ const calls = async dir => (await readFile(path.join(dir, 'calls'), 'utf8').catc
 test('a retry never writes to a published nightly: each upload checks its release is still a draft', async () => {
   const yaml = await readFile(path.join(root, '.github/workflows/windows-installer.yaml'), 'utf8');
   const uploads = runBlocks(yaml, 'gh release upload');
-  assert.equal(uploads.length, 3, 'the Windows, AppImage and feed uploads');
+  assert.equal(uploads.length, 4, 'the Windows, AppImage, Mac and feed uploads');
   for (const block of uploads) {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-upload-'));
     try {
@@ -379,7 +387,7 @@ test('every file the feed job downloads outlives a rerun: kept as long as GitHub
   assert.deepEqual(patterns, ['feed-*']);
   const wanted = new RegExp(`^(${patterns.map((p) => p.replace(/[.]/g, '\\.').replace(/\*/g, '.*')).join('|')})$`);
   const uploads = steps.filter((s) => s.startsWith('uses: actions/upload-artifact')).filter((s) => wanted.test(s.match(/name: (.+)/)[1].trim()));
-  assert.equal(uploads.length, 2, 'the Windows feed (per arch) and the Linux feed');
+  assert.equal(uploads.length, 3, 'the Windows feed (per arch), the Linux feed and the Mac feed (per chip)');
   for (const s of uploads) assert.ok(Number(s.match(/retention-days: (\d+)/)?.[1]) >= 30, s.match(/name: (.+)/)[1]);
 });
 
