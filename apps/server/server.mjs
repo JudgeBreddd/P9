@@ -24,11 +24,11 @@ import { createCommunity } from './community.mjs';
 import { createChat } from './chat.mjs';
 import { autoArchive as archiveUnused } from './auto-archive.mjs';
 import { deleteOld } from './retention.mjs';
-import { idleStop as stopUnused } from './idle-stop.mjs';
+import { idleStop as stopUnused, subagentAtWork } from './idle-stop.mjs';
 import { startMemoryGuard } from './memory-guard.mjs';
 import { findCgroup } from './telemetry.mjs';
-// How often two checks run; the tests run them sooner.
-const P9_IDLE_CHECK_MS = testMs('P9_IDLE_CHECK_MS', 300_000), P9_LINK_SYNC_MS = testMs('P9_LINK_SYNC_MS', 300_000);
+// How often three checks run; the tests run them sooner.
+const P9_IDLE_CHECK_MS = testMs('P9_IDLE_CHECK_MS', 300_000), P9_LINK_SYNC_MS = testMs('P9_LINK_SYNC_MS', 300_000), P9_KEEP_WARM_MS = testMs('P9_KEEP_WARM_MS', 60_000);
 import { createMcp } from './mcp.mjs';
 import { createLifecycle } from './lifecycle.mjs';
 import { createTerminals } from './terminals.mjs';
@@ -207,7 +207,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const chat = createChat({ ledger, workspace, adapterOverride, share, instance, lifecycle, socketPath: credentials?.socketPath, state, ownership });
   const autoArchive = () => archiveUnused({ chat, db: ledger.db });
   const deleteArchived = () => deleteOld({ chat, ledger }).catch(() => []); // the next daily run tries again
-  const idleStop = (only) => stopUnused({ chat, db: ledger.db, only });
+  const idleStop = (only) => stopUnused({ chat, db: ledger.db, only, kept: (id) => mcp.ownerAsks?.warm.kept(id) });
   // Near P9's memory cap, the oldest quiet chat stops. Tests name a fake slice folder.
   const testing = process.env.P9_TEST_HOME;
   const memory = startMemoryGuard({ dir: testing ? process.env.P9_TEST_SLICE : findCgroup().slice,
@@ -858,7 +858,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // The open questions agents put to the user, answered or dismissed here and delivered to the chat that asked.
   const asks = (name, ...parts) => planned((...given) => mcp.ownerAsks?.[name](...given) ?? { status: 503, error: 'asks-unavailable' }, ...parts);
   api.get('/asks', asks('list', (c) => ({ chat: c.req.query('chat'), all: c.req.query('state') === 'all' })));
-  api.post('/asks/setting', asks('setOn', async (c) => (await soft(c))?.on));
+  api.post('/asks/setting', asks('setOn', async (c) => (await soft(c))?.on, async (c) => (await soft(c))?.warm));
   api.post('/asks/:id/answer', asks('answer', id, soft));
   api.post('/asks/:id/withdraw', asks('withdraw', id, () => 'user'));
   // Git actions (SECURITY.md § Git actions): the chat folder's status, commit, push and the rest, and the linked repo's PRs
@@ -1188,9 +1188,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   server.closeAccountUsage = () => accountUsage.close();
   server.on('close', () => { void accountUsage.close(); });
   // Saving one of these settings runs its check too. Unused chats: a minute after the start, then hourly. Archived chats past
-  // their days: five minutes after the start, then daily. Idle chats: every 5 minutes. Deleted items: at the start, then every 15.
+  // their days: five minutes after the start, then daily. Idle chats: every 5 minutes. The keep-warm message to a
+  // long chat waiting on an Ask: each minute. Deleted items: at the start, then every 15.
   const archiveTimers = [setTimeout(quietly(autoArchive), 60_000), setInterval(quietly(autoArchive), 3600_000),
-    setTimeout(deleteArchived, 300_000), setInterval(deleteArchived, 24 * 3600_000), setInterval(quietly(() => idleStop()), P9_IDLE_CHECK_MS)];
+    setTimeout(deleteArchived, 300_000), setInterval(deleteArchived, 24 * 3600_000), setInterval(quietly(() => idleStop()), P9_IDLE_CHECK_MS),
+    setInterval(() => { mcp.ownerAsks?.warm.tick(subagentAtWork).catch(() => { /* the next check tries again */ }); }, P9_KEEP_WARM_MS)];
   if (recovery) { void pruneDeleted(recovery); archiveTimers.push(setInterval(() => void pruneDeleted(recovery), 15 * 60_000)); }
   // The device lists both ways, so a revoke made while a machine was off still arrives. A change here also pushes at once.
   const linkSync = () => { void links?.broadcastSync().catch(() => { /* the next round tries again */ }); };

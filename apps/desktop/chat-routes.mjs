@@ -120,7 +120,7 @@ export const chatRoutes = (AGENT_IDS) => {
     asks: ({ all, ...rest }) => route('GET /asks', { chat: maybe(uuid), state: maybe(text) })({ ...rest, ...(all && { state: 'all' }) }),
     answerAsk: route('POST /asks/:id/answer', null),
     withdrawAsk: route('POST /asks/:id/withdraw'),
-    asksSetting: route('POST /asks/setting', { on: flag }),
+    asksSetting: body => route('POST /asks/setting', 'warm' in body ? { warm: flag } : { on: flag })(body),
     // The front chat (chat.mjs): its switch, name and the open one. Saved one at a time: the switch, whether it may wake
     // stopped chats, or one of its two prompts (text null: the shipped one).
     front: route('GET /front'),

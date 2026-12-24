@@ -191,14 +191,14 @@ export function MacroCard({
             </Button>
           )}
           {askCount !== undefined && (
-            // One waiting on the user reads a step brighter than its neighbour; none reads as it.
+            // Amber while one waits on the user; grey, as its neighbour, when none does.
             <Button
               type="button"
               variant="outline"
               size="sm"
               data-slot="asks-button"
               onClick={onOpenAsks}
-              className={cn("h-8 justify-center truncate rounded-lg bg-card text-[12px]", askCount ? "border-ring/60 text-foreground hover:border-ring" : "border-border text-muted-foreground hover:border-ring/60 hover:text-foreground")}
+              className={cn("h-8 justify-center truncate rounded-lg bg-card text-[12px]", askCount ? "border-(--status-amber)/60 text-(--status-amber) hover:border-(--status-amber) hover:text-(--status-amber)" : "border-border text-muted-foreground hover:border-ring/60 hover:text-foreground")}
             >
               Asks ({askCount})
             </Button>

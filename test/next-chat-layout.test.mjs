@@ -34,7 +34,7 @@ async function startStaticDist(t) {
   return server.address().port;
 }
 
-test('/next v4 chat layout: floating overlay clearance, model menu, project switcher, state groups, red stop, and 390px bounds', { timeout: 60000 }, async (t) => {
+test('/next v4 chat layout: floating overlay clearance, model menu, project switcher, state groups, round stop, and 390px bounds', { timeout: 60000 }, async (t) => {
   const port = await startStaticDist(t);
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -125,33 +125,23 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   await page.keyboard.press('Escape');
   await page.waitForTimeout(150);
 
-  // 6. Composer while running: send becomes a round red stop button
+  // 6. Composer while running: send becomes a round Stop, grey at rest (next-colour-touches covers its red).
   await cards.filter({ hasText: 'Working' }).first().click();
   await page.waitForTimeout(150);
-  // The button is the Send button restyled in place, so its fill fades in (transition-colors): wait until Stop exists and
-  // its fill is exactly the --destructive red (resolved through a probe beside it), and fail if it never gets there.
-  const red = () => {
-    const btn = document.querySelector('[data-slot="composer"] button[aria-label="Stop"]');
-    if (!btn) return false;
-    const probe = document.createElement('i');
-    probe.style.backgroundColor = 'var(--destructive)';
-    btn.parentElement.appendChild(probe);
-    const want = getComputedStyle(probe).backgroundColor;
-    probe.remove();
-    return want !== 'rgba(0, 0, 0, 0)' && getComputedStyle(btn).backgroundColor === want; // a missing token is no red
-  };
-  await page.waitForFunction(red, null, { timeout: 2000 }).catch(async () => {
-    const got = await page.evaluate(() => { const b = document.querySelector('[data-slot="composer"] button[aria-label="Stop"]'); return b ? getComputedStyle(b).backgroundColor : 'no Stop button'; });
-    assert.fail(`Stop button must have the red --destructive fill, got ${got}`);
-  });
   const stopBtnInfo = await page.evaluate(() => {
     const btn = document.querySelector('[data-slot="composer"] button[aria-label="Stop"]');
     if (!btn) return null;
+    const probe = document.createElement('i');
+    probe.style.backgroundColor = 'var(--destructive)';
+    btn.parentElement.appendChild(probe);
+    const red = getComputedStyle(probe).backgroundColor;
+    probe.remove();
     const cs = getComputedStyle(btn);
-    return { radius: parseFloat(cs.borderRadius), bg: cs.backgroundColor };
+    return { radius: parseFloat(cs.borderRadius), bg: cs.backgroundColor, red };
   });
   assert.ok(stopBtnInfo, 'running chat must show Stop button in composer');
   assert.ok(stopBtnInfo.radius >= 16, `Stop button must be round (radius=${stopBtnInfo.radius})`);
+  assert.notEqual(stopBtnInfo.bg, stopBtnInfo.red, 'Stop is not red at rest');
 
   // Switch back to Coordinator thread
   await page.locator('[data-slot="sidebar-chats"] [data-slot="sidebar-thread-card"]', { hasText: 'P9 0.1.9 Coordinator' }).click();
@@ -250,6 +240,13 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   await tasksRow.locator('[data-slot="collapsible-trigger"]').click();
   await page.waitForTimeout(200);
   assert.equal(await page.locator('[data-slot="workspace-task-row"]:visible').count(), 2, 'accordion lists both running tasks');
+  // A task's Stop is grey until pointed at. Only the preview has one: no live agent takes a stop for one task.
+  const taskStop = page.locator('button[aria-label="Stop Index workspace search"]');
+  const redNow = () => taskStop.evaluate((el) => { const i = el.appendChild(document.createElement('i')); i.style.color = 'var(--destructive)'; const same = getComputedStyle(i).color === getComputedStyle(el).color; i.remove(); return same; });
+  assert.equal(await redNow(), false, 'a task\'s Stop is not red at rest');
+  await taskStop.hover();
+  for (let i = 0; i < 40 && !await redNow(); i++) await page.waitForTimeout(50);
+  assert.equal(await redNow(), true, 'and red under the pointer');
   await page.click('button[aria-label="Stop Index workspace search"]');
   await page.waitForTimeout(100);
   assert.equal(await tasksRow.count(), 0, 'one running task drops the accordion');
@@ -1074,7 +1071,7 @@ test('phone: scrolling past the end of a chat moves only the thread, never the w
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT overscroll-end-390 ' + (await page.screenshot()).toString('base64'));
 });
 
-// L168: the sidebar's Updates arrow, colored while a P9 update or an agent program's update waits. It opens the Updates popover: a row for P9 and one for
+// The sidebar's Updates arrow, colored while a P9 update is ready or an agent program is too old. It opens the Updates popover: a row for P9 and one for
 // each agent program (Claude Code, Codex), each with its update, a green check when up to date, or the install command to
 // copy when missing. Settings no longer has an Updates row. A page with no daemon: no arrow.
 test('L168: the Updates arrow opens a popover with P9 and the agent programs, each updated or checked', { timeout: 60000 }, async (t) => {
@@ -1083,10 +1080,10 @@ test('L168: the Updates arrow opens a popover with P9 and the agent programs, ea
   const shot = async (page, name) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
   const program = (id, name, version, latest, error) => ({ id, name, version, latest, error, install: `install ${id}`, update: `${id} update`,
     message: error === 'not-installed' ? `${name} is not installed on this computer.` : error === 'too-old' ? `${name} ${version} is too old for P9.` : null });
-  // A failed download keeps its version but is not waiting; a window that can only open the updates page shows the arrow muted.
-  // Then: P9 is current but Codex is too old, so the arrow is colored for the program alone. Last: Claude Code is behind
+  // Ready colors it. A failed download keeps its version but is not waiting; a window that can only open the updates page shows
+  // the arrow muted. Then: P9 is current but Codex is too old, so the arrow is colored for the program alone. Last: Claude Code is behind
   // npm's newest but not too old (a stable channel runs behind it), so the arrow stays plain; its read does not ask npm.
-  for (const [state, waits, programOnly] of [[{ state: 'idle', available: '0.2.0' }, true], [{ state: 'idle' }, false], [{ state: 'error', available: '0.2.0' }, false], [{ only: true }, false],
+  for (const [state, waits, programOnly] of [[{ state: 'ready', available: '0.2.0' }, true], [{ state: 'idle' }, false], [{ state: 'error', available: '0.2.0' }, false], [{ only: true }, false],
     [{ state: 'idle' }, true, true], [{ state: 'idle' }, false, 'npm']]) {
     const programs = programOnly === 'npm' ? [program('claude', 'Claude Code', '2.1.399', null, null), program('codex', 'Codex', '0.180.0', null, null)]
       : waits ? [program('claude', 'Claude Code', '2.1.400', '2.1.400', null), program('codex', 'Codex', '0.170.0', '0.180.0', 'too-old')]
@@ -1106,20 +1103,21 @@ test('L168: the Updates arrow opens a popover with P9 and the agent programs, ea
       await page.waitForTimeout(300);
       assert.deepEqual(await page.evaluate(() => window.asked), [{ latest: false }], 'the arrow reads the programs without npm');
     }
-    assert.equal(await arrow.getAttribute('aria-label'), waits ? 'Update available' : 'Updates');
+    const says = !waits ? 'Updates' : programOnly ? 'Codex needs an update' : 'P9 0.2.0 is ready. Click to update';
+    await page.waitForFunction(label => document.querySelector('[data-slot="sidebar-footer-updates"]')?.getAttribute('aria-label') === label, says);
     const [c, muted] = await arrow.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el.nextElementSibling || el.previousElementSibling).color]);
     assert.equal(c !== muted, waits, `the arrow is ${waits ? '' : 'not '}colored (${c} vs ${muted})`);
-    if (state.state !== 'idle' || programOnly) continue;
+    if (!['idle', 'ready'].includes(state.state) || state.only || programOnly) continue;
     await arrow.click();
     const pop = page.locator('[data-slot="updates"]');
     await pop.waitFor();
     if (waits) {
-      await pop.getByText('P9 0.2.0 is out.', { exact: false }).waitFor();
+      await pop.getByText('P9 0.2.0 is downloaded.', { exact: false }).waitFor();
       await pop.getByText('Claude Code 2.1.400 is the newest.').waitFor();
       assert.equal(await pop.locator('[data-slot="up-to-date"]').count(), 1, 'Claude Code alone is up to date');
       await pop.getByText('Codex 0.170.0 is too old for P9.').waitFor();
       await shot(page, 'updates-popover-waiting');
-      await pop.getByRole('button', { name: 'Update' }).click();
+      await pop.getByRole('button', { name: 'Update', exact: true }).click();
       await pop.getByText('Updated from 0.170.0 to 0.180.0.').waitFor();
       assert.deepEqual(await page.evaluate(() => window.updated), { agent: 'codex' });
       assert.equal(await pop.locator('[data-slot="up-to-date"]').count(), 2, 'Codex is up to date after its update');

@@ -15,6 +15,6 @@ const newer = (a: string, b: string) => {
 }
 // An update waits: older than P9 needs, or behind npm's newest.
 export const behind = (p: Program) => p.error === "too-old" || (!!p.version && !!p.latest && newer(p.latest, p.version))
-// The sidebar's Updates arrow (NextApp): colored while a program is older than P9 needs. It does not ask npm: npm's
+// The sidebar's Updates arrow (NextApp): amber while a program is older than P9 needs; gives its name. It does not ask npm: npm's
 // latest can run ahead of a program's own release channel, and the popover shows that comparison.
-export const programsWaiting = () => chat("programs", { latest: false }).then((r) => r.status === 200 && !!r.body?.programs?.some((p: Program) => p.error === "too-old"))
+export const programsWaiting = (): Promise<string | undefined> => chat("programs", { latest: false }).then((r) => r.status === 200 ? r.body?.programs?.find((p: Program) => p.error === "too-old")?.name : undefined)

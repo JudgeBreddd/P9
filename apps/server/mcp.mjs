@@ -855,10 +855,12 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
   // A tool's answer. A refusal is one too (isError), never a protocol error, so the agent reads its reason.
   async function callTool(conversation, as, { name, arguments: sent }, signal) {
     if (!Object.hasOwn(calls, name) || (SPRINT_ONLY.has(name) ? chat.front(as) : FRONT_ONLY.has(name) && !chat.front(as))) throw rpcError(-32602, 'Unknown tool');
-    const args = object(sent) ? sent : {}, call = () => calls[name](args, as, signal);
+    const args = object(sent) ? sent : {}, call = () => calls[name](args, as, signal, conversation);
     let result;
     try {
       if (chat.answering(conversation) && !ANSWERING.has(name)) no('answer-only', 'This turn answers another chat\'s question and is read-only: answer in your reply.');
+      // P9's keep-warm message asks for no tool; one called anyway does nothing.
+      if (chat.warmTool?.(conversation)) no('keep-warm', 'This is P9\'s keep-warm message: use no tools, reply only: ok.');
       if (args.space === undefined || !SPACE_TOOLS.has(name)) result = await call();
       else result = args.space === '' || draftAt(drafts, args.space) ? await drafting.run(args.space, call) : badName();
     } catch (error) { result = error.answer ?? { error: error.code ?? error.message ?? 'failed', detail: error.detail }; }
