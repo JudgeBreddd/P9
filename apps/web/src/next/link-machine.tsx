@@ -39,7 +39,7 @@ export const linkWhy = (job: Job) => {
   const prefix = closing ? `P9 stopped while ${closing} with ${name}. ` : ""
   const said: Record<string, string> = {
     "link-request-failed": requestFailed(name),
-    "invalid-peer-response": requestFailed(name),
+    "invalid-peer-response": closing ? `P9 could not verify the reply from ${name}. Update P9 there, then try again.` : requestFailed(name),
     "ssh-failed": `P9 could not open an SSH connection to ${name}`,
     "ssh-host-key-changed": keyChanged(hostOf(job), job.knownHosts), // the name ssh keeps the key under
     "ssh-refused": `${name} did not let P9 log in over SSH`,

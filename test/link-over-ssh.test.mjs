@@ -708,6 +708,11 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     job = { ...job, phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'rate-limited', failedAt: 'completing' };
     await failed.getByText('P9 stopped while finishing the link with studio.').waitFor();
     await failed.getByText('Try again in 5 minutes.').waitFor();
+    await failed.getByRole('button', { name: 'Try again' }).click();
+    await progress.waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'invalid-peer-response', failedAt: 'completing' };
+    await failed.getByText('P9 could not verify the reply from studio.').waitFor();
+    assert.doesNotMatch(await failed.innerText(), /could not request/);
     await failed.getByRole('button', { name: 'Dismiss' }).click();
 
     // A jump host that wants a password: P9 can't use ssh there, so the code comes.
