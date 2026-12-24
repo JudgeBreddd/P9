@@ -473,10 +473,11 @@ test('chat-events: Fork is marked on a reply the agent gave a point for and on t
     return s;
   };
   const marks = (s) => toMessages(s).filter((m) => m.role === 'assistant').map((m) => [m.text, !!m.fork]);
+  const end = (s) => { applyEvent(s, { conversation: 'c1', type: 'turn-end', data: { stopReason: 'end_turn' }, at: 1 }); return s; };
   const s = build(true);
-  assert.deepEqual(marks(s), [['first', true], ['second', false], ['third', true]], 'a point after a tool call is not the reply\'s; the newest forks with no point');
-  assert.deepEqual(marks({ ...s, working: true }), [['first', true], ['second', false], ['third', false]], 'not the newest while a turn runs');
-  assert.deepEqual(marks(build(false)), [['first', false], ['second', false], ['third', false]], 'an agent that cannot fork');
+  assert.deepEqual(marks(s), [['first', true], ['second', false], ['third', false]], 'a point after a tool call is not the reply\'s; not the newest while its turn runs');
+  assert.deepEqual(marks(end(s)), [['first', true], ['second', false], ['third', true]], 'at rest the newest forks with no point');
+  assert.deepEqual(marks(end(build(false))), [['first', false], ['second', false], ['third', false]], 'an agent that cannot fork');
   const f = chat();
   applyEvent(f, { conversation: 'c1', type: 'forked', data: { from: 'c0', title: 'Plans', working: true }, at: 1 });
   assert.deepEqual(toMessages(f).map((m) => [m.divider, m.origin]), [['Forked from "Plans".', { id: 'c0', working: true }]]);
