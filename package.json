@@ -183,6 +183,7 @@
       "apps/server/update.mjs",
       "apps/server/pieces.mjs",
       "apps/server/preview-sock.mjs",
+      "apps/server/tailnet.mjs",
       "package.json",
       "!node_modules/@openai/**",
       "!node_modules/@anthropic-ai/**",

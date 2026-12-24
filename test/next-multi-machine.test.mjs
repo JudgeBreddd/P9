@@ -530,13 +530,16 @@ test('expandAddress: a bare MagicDNS name or a scheme-less ts.net name becomes a
   assert.equal(at('  My-Server '), 'https://my-server.tail1234.ts.net');
   assert.equal(at('other.tail9999.ts.net'), 'https://other.tail9999.ts.net');
   assert.equal(expandAddress('my-server.tail1234.ts.net./', null), 'https://my-server.tail1234.ts.net');
+  assert.equal(at('my-server:8445'), 'https://my-server.tail1234.ts.net:8445', 'a port after the name is kept');
+  assert.equal(at('other.tail9999.ts.net:8445'), 'https://other.tail9999.ts.net:8445');
   assert.equal(expandAddress('my-server', null), null, 'no suffix, no guess');
+  assert.equal(expandAddress('my-server:8445', null), null, 'no suffix, no guess');
   // Full addresses pass as before, with or without a suffix.
   for (const full of ['https://alpha.example/', 'http://127.0.0.1:4321', 'http://evil.example', 'https://a.example/path']) {
     assert.equal(at(full), normalizeAddress(full), full);
     assert.equal(expandAddress(full, null), normalizeAddress(full), full);
   }
-  for (const bad of ['', 'evil.example', 'my-server:8787', 'my-server/path', 'my_server', '-server', 'me@my-server', 'me@a.tail1234.ts.net', 'a.tail1234.ts.net/path', 'a.ts.net.evil.example', 'http:my-server']) {
+  for (const bad of ['', 'evil.example', 'my-server:', 'my-server:port', 'my-server:99999', 'my-server:8445/path', 'my-server/path', 'my_server', '-server', 'me@my-server', 'me@a.tail1234.ts.net', 'a.tail1234.ts.net/path', 'a.ts.net.evil.example', 'http:my-server']) {
     assert.equal(at(bad), null, bad);
   }
   // A suffix that is not a ts.net or DNS name never reaches the address.
@@ -586,13 +589,17 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
-    const errors = [], linked = [], docs = [];
+    const errors = [], linked = [], docs = [], cancelled = [];
+    let answers = () => ({ status: 502, body: { error: 'unreachable' } }), listed = null;
     page.on('pageerror', (e) => errors.push(e.message));
     await page.exposeFunction('__p9Docs', (section) => { docs.push(section); });
     // The link request itself stops here: no test reaches out to a tailnet.
     await page.exposeFunction('__p9Primary', (action, payload) => {
       if (action === 'machineLink' && 'ssh' in payload) return { status: 404, body: { error: 'not-found' } }; // as an older P9: straight to the code
-      if (action === 'machineLink' && payload.origin) { linked.push(payload.origin); return { status: 502, body: { error: 'unreachable' } }; }
+      if (action === 'machineLink' && payload.origin) { linked.push(payload.origin); return answers(payload.origin); }
+      if (action === 'machineLink' && payload.cancel) { cancelled.push(payload.cancel); return { status: 200, body: {} }; }
+      if (action === 'machineLink' && payload.complete) return { status: 403, body: { error: 'approval-required' } };
+      if (action === 'machineLink' && listed && !Object.keys(payload).length) return { status: 200, body: { links: [], requests: [], outbound: [listed] } };
       return desk(action, payload);
     });
     await page.addInitScript(() => {
@@ -663,6 +670,40 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
     await input.press('Enter');
     await section.getByRole('alert').filter({ hasText: 'Could not reach https://my-server.tail1234.ts.net' }).waitFor();
     assert.equal(linked.length, 2);
+
+    // A name that could not be looked up, and one that did not answer, are said apart.
+    answers = () => ({ status: 503, body: { error: 'name-not-found' } });
+    await input.press('Enter');
+    await section.getByRole('alert').filter({ hasText: 'could not look up the name my-server.tail1234.ts.net' }).waitFor();
+    await shots('o598-name-not-found');
+    answers = () => ({ status: 503, body: { error: 'peer-unreachable' } });
+    await input.press('Enter');
+    await section.getByRole('alert').filter({ hasText: 'https://my-server.tail1234.ts.net did not answer' }).waitFor();
+
+    // Linking another machine while a code waits cancels that request, not only its row here.
+    const ids = [randomUUID(), randomUUID()];
+    answers = (origin) => ({ status: 201, body: { requestId: ids[linked.length % 2], code: linked.length % 2 ? '222222' : '111111', peerName: 'Peer', peerOrigin: origin } });
+    await input.press('Enter');
+    const first = linked.length % 2 ? '222222' : '111111', firstId = ids[linked.length % 2];
+    await section.locator('[data-slot="machine-link-code"]').getByText(first).waitFor();
+    assert.deepEqual(cancelled, []);
+    await input.fill('other-server');
+    await input.press('Enter');
+    await section.locator('[data-slot="machine-link-code"]').getByText(first === '111111' ? '222222' : '111111').waitFor();
+    assert.deepEqual([...new Set(cancelled)], [firstId]);
+
+    // The list read can name a new request before the request's own answer arrives: that code stays, and is not cancelled.
+    const early = randomUUID(), code = section.locator('[data-slot="machine-link-code"]');
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    answers = async (origin) => { listed = { id: early, code: '333333', peerName: 'Peer', peerOrigin: origin }; await held; return { status: 201, body: { ...listed, requestId: early } }; };
+    await input.fill('third-server');
+    await input.press('Enter');
+    await code.getByText('333333').waitFor();
+    release();
+    await section.getByRole('button', { name: 'Link machine' }).waitFor(); // "Linking…" until the answer is handled
+    assert.ok(!cancelled.includes(early), 'the new request is not cancelled by its own answer');
+    assert.equal(await code.getByText('333333').count(), 1);
 
     assert.deepEqual(errors, []);
   } finally {
