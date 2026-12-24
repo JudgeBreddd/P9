@@ -130,7 +130,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
     if (!eventIds.has(e)) eventIds.set(e, `${s.id}:${++eventNo}`);
     const id = eventIds.get(e);
     if (!(e.t === 'tool' && e.sub) && e.t !== 'lane') last = null;
-    if (e.t === 'tool' || e.t === 'user') newest = null;
+    if (e.t === 'tool' || e.t === 'user' && !(e.info && e.cur == null)) newest = null; // a note (told, with no place in the chat's order) starts no turn
     if (e.t === 'tool') {
       // A failed or killed command's exit (helpers.mjs exitTag) leads its line, as the old screen's red tag, so a long command cut short still shows it.
       const step = { id: String(e.id ?? id), label: e.exit ? `${e.exit} · ${e.title}` : e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }), ...(shownInput(e) && { detail: shownInput(e) }), ...(e.plan && { plan: e.plan }), ...(e.diff?.length && { patch: patchOf(e.diff) }), ...(e.diff?.length >= 200 && { partial: true }) };

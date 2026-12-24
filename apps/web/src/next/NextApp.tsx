@@ -3689,7 +3689,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     {msg.text && !msg.ask && (
                       <div data-slot="msg-controls" className={cn("-mt-1", msg.writing && "invisible")}>
                         {copyOf(msg.text)}
-                        {msg.fork && activeChat && <React.Suspense><MsgFork store={store} chat={activeChat.id} at={msg.cur} /></React.Suspense>}
+                        {msg.fork && activeChat && <React.Suspense fallback={<span className="size-6" />}><MsgFork store={store} chat={activeChat.id} at={msg.cur} /></React.Suspense>}
                         <QuoteBox box={composerBox}
                           onAdd={(c) => quoteNow.current(msg.id, msg.text ?? "", c)}
                           trigger={
