@@ -41,7 +41,7 @@ test('fork at an earlier reply: the new chat shows the history up to it, its age
   const listed = (await call(instance, '/chat')).body.conversations.find((c) => c.id === fork);
   assert.equal(listed.repo, 'side', 'the git repository set on the original');
   assert.ok(listed.used >= listed.created, 'listed as new, not by the copied events\' times');
-  assert.ok(copied.find((e) => e.type === 'forked').cursor < copied.find((e) => e.type === 'user').cursor, 'the line that names the original comes first');
+  assert.equal(copied.at(-1).type, 'forked', 'the line that names the original comes after the copied history, where the new chat begins');
   assert.ok(!copied.some((e) => e.data?.sessionUpdate === 'cursor_update' || e.data?.usage), 'no fork point and no usage is copied');
   const row = (await call(instance, '/chat')).body.conversations.find((c) => c.id === fork);
   assert.equal(row.title, 'Fork of Plans');
@@ -71,7 +71,7 @@ test('fork at the newest reply, and a fork of a fork', { timeout: 180000 }, asyn
   assert.equal(text(await turn(instance, early, 'recall')), 'recall:plum,kite,in two,later');
   const again = (await call(instance, `/chat/${fork}/fork`, 'POST', { at: (await events(instance, fork)).findLast((e) => text(e)).cursor })).body.conversation;
   assert.equal(text(await turn(instance, again, 'recall')), 'recall:plum,kite,recall', 'a fork is forked like any chat');
-  // The screen is told the chat can be forked, and a fork made while the original works says so in its first line.
+  // The screen is told the chat can be forked, and a fork made while the original works says so in its line.
   assert.equal((await events(instance, id)).find((e) => e.type === 'connected').data.fork, true);
   const after = (await events(instance, id)).at(-1).cursor;
   assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'slow' })).status, 202);

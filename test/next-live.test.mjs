@@ -879,6 +879,20 @@ test('live store: Show earlier puts the TAIL events before the oldest drawn in f
   assert.ok(!b.calls.some(([act, body]) => act === 'events' && body.tail > TAIL_MAX), 'no read over the cap');
 });
 
+test('live store: a long fork keeps the line where it begins after its copied history, on a first read and after Show earlier', async (t) => {
+  const copied = Array.from({ length: 250 }, (_, i) => ev(i + 1, A, 'user', { text: 'm' + (i + 1), _meta: { 'p9/fork': true } }));
+  const b = bridge({ history: [...copied, ev(251, A, 'forked', { from: B, title: 'Old chat' }), ev(252, A, 'user', { text: 'new here' })] }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  const a = () => store.getState().chats.find(c => c.id === A);
+  const around = () => { const m = a().messages, i = m.findIndex(x => x.origin); return [m.filter(x => x.origin).length, m[i - 1]?.text, m[i]?.divider, m[i]?.origin, m[i + 1]?.text, m[0]?.text]; };
+  await until(store, () => a()?.messages.length);
+  assert.deepEqual(around(), [1, 'm250', 'Forked from "Old chat".', { id: B, working: false }, 'new here', 'm53']);
+  assert.ok(!a().working, 'the copied messages started no turn');
+  store.showEarlier(A);
+  await until(store, () => a().messages[0]?.text === 'm1');
+  assert.deepEqual(around(), [1, 'm250', 'Forked from "Old chat".', { id: B, working: false }, 'new here', 'm1']);
+});
+
 // A tool stopped mid-run (a Stop writes no closing update) whose call is above the drawn page stops running once
 // Show earlier brings it in, when a turn end is already drawn below it. With no turn end drawn yet it may still be going.
 test('live store: Show earlier ends an older page\'s open tool when a turn end is already drawn, and leaves it while none is', async (t) => {
