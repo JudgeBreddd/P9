@@ -116,10 +116,10 @@ try {
   run('open', app);
   await until('opening P9 again brings the window back', async () => await visible() === 'true');
 
-  const state = () => page.evaluate(() => window.p9.updates('read'));
+  const state = () => page.evaluate(() => window.p9.updates());
   await p9app.evaluate(({ dialog }) => { dialog.showMessageBox = async (...args) => { globalThis.asked = args.at(-1); return { response: 0 }; }; }).catch(() => {});
   const gone = new Promise((resolve) => p9app.process().once('exit', resolve));
-  if (['idle', 'error'].includes((await state()).state)) await page.evaluate(() => window.p9.updates('check'));
+  if (['idle', 'error'].includes((await state()).state)) await page.evaluate(() => window.p9.updates({ check: true }));
   await Promise.race([gone, sleep(180000).then(async () => { throw new Error('no update: ' + JSON.stringify(await state().catch(() => null))); })]);
   console.log('ok   Update now quit P9');
   const plist = (bundle) => run('/usr/libexec/PlistBuddy', '-c', 'Print :CFBundleShortVersionString', path.join(bundle, 'Contents', 'Info.plist')).trim();
