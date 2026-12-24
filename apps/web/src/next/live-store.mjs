@@ -2,13 +2,12 @@
 // window's bridge (window.p9.chat, via liveCall) and rebuilt by the same applyEvent the old Chat screen uses. Everything
 // not wired yet (the Files and Tasks panels, a project's scripts) still comes from base, the fake
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
-import { applyEvent, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, mergeRun, answerContent } from '../chat-events.mjs';
+import { applyEvent, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, answerContent } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
 import { defaultEffort } from '../../../../packages/protocol/effort.mjs';
 import { raises } from '../../../../packages/protocol/index.mjs';
 import { chatFailed, modes, LOOSE, imgSrc, md, filesRoot, shownInput, fenceClosed, touchScreen } from '../helpers.mjs';
 import { artifactInfo } from '../artifact.mjs';
-import { MACRO_WHY } from '../macro-words.mjs';
 import { liveCard } from './live-card.mjs';
 // A provider profile chat runs on Claude: the daemon starts one only there.
 const PROFILE_AGENT = 'claude';
@@ -942,6 +941,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   };
   const swappers = new Set();
   let remotePick = null, inputsAsk = null, previewOpen = null;
+  // What only a click runs loads at the first one (store-clicks.mjs). NO_CODE: why it did nothing when that code did not load.
+  const NO_CODE = 'this part of P9 did not load';
+  const clicks = () => import('./store-clicks.mjs').then(m => m.storeClicks({ call, chats, card, refused, failedMacro, clicked, edits, keepEdit, closeEdit, editGone, editNote,
+    fresh, replace, emit, EDIT, GOAL_FAIL, draw: () => { if (!stopped) emit(); }, gone: s => on.deleted(s), askInputs: m => inputsAsk?.(m), preview: m => previewOpen?.(m) }));
+  const pickLost = id => { const s = chats.get(id); if (s) { s.swapNote = `The folder was not changed: ${NO_CODE}.`; emit(); } };
   // A worker's events may move its review record or queue (ready, a verdict, an item merged), which only the list carries:
   // read it again, at most once a second and a half while workers are busy (the old screen reads it again the same way).
   let sprintTimer = null;
@@ -1389,23 +1393,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // No answer or an error says so under the box: the turn may still be running.
     // The chat row's menu, on the old screen's routes. The answer is applied as it comes; the daemon's event says the same
     // to every window. Resolves to null when it worked, else the daemon's error word (or the status when it gave none).
-    async chatAction(chatId, what, v) {
-      const s = chats.get(chatId); if (!s) return 'not-found';
-      const id = chatId, r = await ({
-        move: () => call('moveChat', { id, project: v ?? null }), rename: () => call('renameChat', { id, title: v }),
-        pin: () => call('pinChat', { id, on: v }), archive: () => call('archiveChat', { id, archived: v }),
-        askable: () => call('askableChat', { id, on: v }), unlink: () => call('unlinkChat', { id, chat: v }), delete: () => call('deleteChat', { id }),
-        repo: () => call('repoChat', { id, folder: v ?? null }),
-      })[what]();
-      if (r?.status !== 200 && r?.body?.error !== 'not-linked') return r?.body?.error ?? String(r?.status ?? 'no-answer'); // not-linked: gone already
-      const b = r.body ?? {};
-      if (what === 'unlink') { for (const [a, z] of [[s, v], [chats.get(v), id]]) if (a) a.links = (a.links ?? []).filter(x => x !== z); }
-      else if (what === 'move') s.project = v ?? null; else if (what === 'rename') { s.title = b.title ?? v; s.named = true; }
-      else if (what === 'pin') s.pinned = !!b.on; else if (what === 'archive') s.archived = v; else if (what === 'askable') s.askable = !!b.on;
-      else if (what === 'repo') s.repo = b.folder ?? null;
-      else if (chats.has(id)) on.deleted(s);
-      if (!stopped) emit(); return null;
-    },
+    chatAction(chatId, what, v) { return clicks().then(c => c.chatAction(chatId, what, v), () => NO_CODE); },
     // Hand off: the daemon stops the chat and opens a terminal in its folder with claude --resume … --remote-control typed in.
     // Resolves to the daemon's answer: terminal when one opened, else command (run it by hand) or message, or error.
     async handoff(chatId) {
@@ -1499,12 +1487,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // made by the daemon; else why not ({ say }). name: the row's title.
     async macroOutput(macroId) {
       const s = chats.get(active), run = s?.loaded ? card.lastRun(s, macroId) : null;
-      if (!run) return null;
-      const name = card.macro(s, macroId)?.name ?? run.name ?? 'Removed macro';
-      if (!['starting', 'running', 'ending'].includes(run.state)) return { name, run };
-      const r = await call('macroOutput', { id: s.id, macro: run.macro, run: run.id }).catch(() => null);
-      return r?.body?.terminal ? { name, terminal: r.body.terminal }
-        : { name, say: MACRO_WHY[r?.body?.error] ?? `Output did not show: ${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer')}.` };
+      return run && clicks().then(c => c.macroOutput(s, macroId, run), () => ({ name: run.name ?? 'Macro', say: `Output did not show: ${NO_CODE}.` }));
     },
     // The open chat's goal line: one save at a time per chat, and the newest text always goes; a
     // refused save says why in the chat's note line and keeps the text in the box (goal-line.tsx holds the draft until the saved text comes back).
@@ -1513,14 +1496,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const g = goals.get(s.id) ?? { busy: false }; g.want = text.trim(); goals.set(s.id, g);
       if (g.busy) return;
       g.busy = true;
-      (async () => {
-        let r, sent;
-        try { do { sent = g.want; r = await call('goalLine', { id: s.id, text: sent }); } while (sent !== g.want); } catch { r = null; } finally { g.busy = false; }
-        const c = chats.get(s.id); if (!c) return;
-        if (r?.status === 200) { c.goalLine = typeof r.body?.goal === 'string' ? r.body.goal : sent; if (refused.get(s.id)?.startsWith(GOAL_FAIL)) refused.delete(s.id); }
-        else refused.set(s.id, GOAL_FAIL + (r?.status === 400 ? ': ' + MACRO_WHY['goal-refused'] : ` (${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9')}).`));
-        emit();
-      })();
+      clicks().then(c => c.saveGoal(s.id, g), () => { g.busy = false; refused.set(s.id, `${GOAL_FAIL} (${NO_CODE}).`); emit(); });
     },
     // The agent's goal line's buttons (the old screen's data-goal, server chat.mjs setGoal): set sends the stored goal to the
     // agent again, clear clears it here and in the agent. The line follows the agent's report; a refusal goes in the chat's
@@ -1544,16 +1520,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (!run && Date.now() - (clicked.get(key) ?? 0) < TWICE) return true;
       if (!run) clicked.set(key, Date.now());
       macroBusy.add(key); const done = () => macroBusy.delete(key);
-      // A retry that went through clears that macro's failed try's words (not a newer or another message).
-      const fail = (r, what) => { const why = MACRO_WHY[r?.body?.error], text = what + (why ? ': ' + why : ` (${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer')}).`); refused.set(s.id, text); failedMacro.set(s.id, [macroId, text]); emit(); };
-      const cleared = () => { const [id, text] = failedMacro.get(s.id) ?? []; if (id === macroId && refused.get(s.id) === text) { refused.delete(s.id); failedMacro.delete(s.id); } };
-      const changed = r => ['macro-changed', 'unknown-macro'].includes(r?.body?.error) && card.macroList(s);
-      const took = r => { const c = chats.get(s.id); if (c && r.body?.run) mergeRun(c, r.body.run); };
-      if (run) call('stopMacro', { id: s.id, macro: run.macro, run: run.id }).then(r => { done(); if (r?.status === 200) { took(r); cleared(); emit(); } else fail(r, 'Not stopped'); });
-      else if (m.kind === 'prompt') send(s.id, m.text, [], undefined, { id: m.id, rev: m.rev }).then(why => { done(); if (why) card.macroList(s); });
-      // A macro with inputs asks for them first, through the page's ask (onAskInputs); Cancel (null) runs nothing, and the next click is a new one.
-      else (m.args?.length && inputsAsk ? inputsAsk(m).catch(() => null) : Promise.resolve(undefined)).then(inputs => inputs === null ? (clicked.delete(key), done())
-        : call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger, ...(inputs && { inputs }) }).then(r => { done(); if (r?.status === 201) { took(r); cleared(); card.macroList(s); emit(); if (m.openPreview && m.url) previewOpen?.(m); } else { changed(r); fail(r, m.name + ' did not start'); } }));
+      if (!run && m.kind === 'prompt') send(s.id, m.text, [], undefined, { id: m.id, rev: m.rev }).then(why => { done(); if (why) card.macroList(s); });
+      else {
+        const stop = run && call('stopMacro', { id: s.id, macro: run.macro, run: run.id }); // a Stop goes at once, whatever loads
+        clicks().then(c => c.toggleMacro(s, macroId, m, stop, trigger, done), () => {
+          done(); if (stop) return;
+          clicked.delete(key); refused.set(s.id, `${m.name} did not start: ${NO_CODE}.`); emit();
+        });
+      }
       return true;
     },
     // An approval, by the option clicked (labels: two that share a label are told apart); a question, by its form's
@@ -1584,21 +1558,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (e.text === e.was) { closeEdit(e); return emit(); }
       // A phone with no signal is told at once: the call would hold the editor shut while it tries again.
       if (isRemotePhone() && offline()) { editNote(e.chat, EDIT + ' was not saved: this phone is offline. It is still open.'); return emit(); }
-      e.saving = e.text; e.op = crypto.randomUUID(); e.lost = null; keepEdit(e); emit(); const base = e.base;
-      const r = await call('heldText', { op: e.op, id: e.chat, held, text: e.saving, was: e.was }).catch(() => null);
-      if (edits.get(held) !== e) return; // its own event or its message leaving settled it
-      const sent = e.saving, err = r?.body?.error, unsure = !r?.status || r.status === 503 || err === 'outcome-unknown', s = chats.get(e.chat);
-      e.saving = null;
-      if (unsure) e.lost = sent;
-      if (r?.status === 200) { closeEdit(e); editNote(e.chat, null); const h = s?.held?.find(h => h.id === held); if (h) h.text = sent; } // its event follows with the same words
-      // Its message already gone (a catch-up skipped its event): settled here.
-      else if (s && !s.held?.some(h => h.id === held)) editGone(e, false);
-      // A newer held-text event that came first already moved base on; the answer's older words do not set it back.
-      else if (err === 'changed' && typeof r.body.text === 'string') { if (e.base === base) e.base = r.body.text; e.was = e.base; editNote(e.chat, EDIT + ' was not saved: another window changed it to "' + e.base + '". ' + (touchScreen() ? 'Save puts yours over it; Cancel keeps that one.' : 'Enter saves yours over it; Esc keeps that one.')); }
-      else if (err === 'sender-signed-out') editNote(e.chat, EDIT + ' was not saved: a phone that wrote or edited this message is signed out, so it will not be sent. Take it back into the box to send it yourself.');
-      else if (err !== 'not-held') editNote(e.chat, EDIT + (unsure ? ' got no sure answer, so it may or may not be saved.' : ' was not saved (' + (err || 'HTTP ' + r.status) + ').') + ' It is still open.');
-      if (edits.get(held) === e) keepEdit(e);
-      emit();
+      e.saving = e.text; e.op = crypto.randomUUID(); e.lost = null; keepEdit(e); emit();
+      await clicks().then(c => c.saveHeld(e, held), () => {
+        if (edits.get(held) !== e) return;
+        e.saving = null; editNote(e.chat, EDIT + ` was not saved (${NO_CODE}). It is still open.`); keepEdit(e); emit();
+      });
     },
     unhold(chatId, held, drop, now) {
       // One waiting on this phone: Take back puts it in the box once storage no longer has it (a reopened app would send
@@ -1625,28 +1589,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // The old screen's folder button on an empty chat (pickChatFolder): the window's folder picker, then the empty chat is
     // replaced by one in that folder, the same agent and profile. null: refused by the window's folder rules.
-    async pickFolder(id) {
-      const s = chats.get(id); if (!s || s.project || !fresh(s)) return;
-      if (s.swapNote) { s.swapNote = null; emit(); } // a new pick clears the last one's words
-      const picked = await this.pickDir();
-      const note = picked === null ? 'Choose a folder inside the workspace, or turn off both restrictions to choose another folder.' : null;
-      if (note) { s.swapNote = note; return emit(); }
-      if (typeof picked !== 'string' || picked === s.folder || chats.get(id) !== s) return;
-      // A message went while the picker was open: the chat stays where it started, and the box says why.
-      if (!fresh(s)) { s.swapNote = 'This chat has a message now, so it stays in its folder.'; return emit(); }
-      await replace(s, s.agent, s.profile?.model, s.profile, picked);
-    },
+    pickFolder(id) { return clicks().then(c => c.pickFolder(this, id), () => pickLost(id)); },
     // The chat's git repository folder, from the Workspace card's menu: the window's folder picker (clear: the chat's own
     // folder again), checked by the daemon as a chat folder is. A refusal is said on the line above the box (swapNote).
-    async pickRepo(id, clear) {
-      const s = chats.get(id); if (!s) return;
-      if (s.swapNote) { s.swapNote = null; emit(); }
-      const picked = clear ? null : await this.pickDir('Git repository folder', 'Use for git', 'repo');
-      if (picked === undefined || !clear && picked === s.repo) return;
-      const why = picked === null && !clear ? 'folder-unavailable' : await this.chatAction(id, 'repo', picked);
-      if (why) { s.swapNote = 'P9 cannot use that folder for git' + (why === 'folder-unavailable' ? ': choose one in the workspace, or turn off both restrictions.' : ' (' + why + ').'); return emit(); }
-      card.gitMoved(s);
-    },
+    pickRepo(id, clear) { return clicks().then(c => c.pickRepo(this, id, clear), () => pickLost(id)); },
     // L167: the Project line on an empty chat. The chat is made again in the picked project (or none) with no folder, so it
     // starts where New chat in that project starts; false: not an empty chat, the page moves it instead.
     async pickProject(id, project) {
