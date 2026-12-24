@@ -76,8 +76,9 @@ if (host.startsWith('password')) {
 // A host named windows* is a Windows machine: its cmd can't run a Unix command, and PowerShell's lines (remote-windows.mjs,
 // base64) are played here, with FAKE_RUNTIME's daemon as the one behind the pipe. windows-git*: Git's shell is its login shell.
 // password-windows* wants a password first; *-profile's login shell prints a line before anything else; *-slow's PowerShell
-// takes 30 s to say what is there; *-dropped loses the connection on its first two reads, *-lost on every one; *-signed-out can't
-// start its P9. Its P9 starts by FAKE_START, a sh script the test wrote; without one none is installed.
+// takes 30 s to say what is there; *-dropped loses the connection on its first, second and fourth call, *-lost on every one;
+// *-signed-out can't start its P9, *-silent starts one that never comes, *-running has one that this login can't
+// reach. Its P9 starts by FAKE_START, a sh script the test wrote; without one none is installed.
 if (/^(password-)?windows/.test(host) && !tunnel) {
   if (host.endsWith('-profile')) process.stdout.write('Welcome back\r\n');
   if (command.join(' ') === 'exit 0') process.exit(0); // the password login (ssh-login.mjs): every shell there knows it
@@ -88,9 +89,12 @@ if (/^(password-)?windows/.test(host) && !tunnel) {
   if (!script && git) process.env.FAKE_RUNTIME = '/nonexistent';
   if (!script && !git) { process.stderr.write("'r' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n"); process.exit(1); }
   if (script && host.endsWith('-lost')) process.exit(255);
+  if (script && host.endsWith('-dropped')) {
+    const file = process.env.FAKE_RUNTIME + '-asked', asked = (existsSync(file) ? readFileSync(file, 'utf8').length : 0) + 1;
+    writeFileSync(file, 'x'.repeat(asked));
+    if ([1, 2, 4].includes(asked)) process.exit(255);
+  }
   if (script?.includes('P9_WINDOWS')) {
-    const drops = process.env.FAKE_RUNTIME + '-drops', dropped = existsSync(drops) ? readFileSync(drops, 'utf8').length : 0;
-    if (host.endsWith('-dropped') && dropped < 2) { writeFileSync(drops, 'x'.repeat(dropped + 1)); process.exit(255); }
     if (host.endsWith('-slow')) await new Promise((resolve) => setTimeout(resolve, 30_000));
     process.stdout.write('P9_WINDOWS\r\n');
     if (existsSync(path.join(there, 'desktop.json'))) process.stdout.write(JSON.stringify({ ...JSON.parse(readFileSync(path.join(there, 'desktop.json'), 'utf8')), socketPath: '\\\\.\\pipe\\' + PIPE }) + '\r\n');
@@ -98,7 +102,8 @@ if (/^(password-)?windows/.test(host) && !tunnel) {
   }
   if (script?.includes('Start-ScheduledTask')) {
     const installed = existsSync(process.env.FAKE_START ?? '');
-    if (host.endsWith('-signed-out')) { console.log('P9_START failed'); process.exit(0); }
+    const says = { '-signed-out': 'failed', '-silent': 'ok', '-running': 'running' }[/-(signed-out|silent|running)$/.exec(host)?.[0]];
+    if (says) { console.log('P9_START ' + says); process.exit(0); }
     if (installed) spawnSync('sh', [process.env.FAKE_START]);
     console.log('P9_START ' + (installed ? 'ok' : 'none'));
     process.exit(0);

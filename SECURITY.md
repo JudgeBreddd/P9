@@ -430,6 +430,7 @@ enrollment mutation; a missing or different Origin is 403.
     When this machine is Windows, its own end of the link is a named pipe that other users of this machine can open for
     reading only, as in Remote Connect: that starts an ssh login and shows them nothing, since they can send no request.
   - Where ssh cannot do it (no login, no answer, no P9 on a machine that is not Linux), P9 asks with the 6-digit code.
+    When a P9 on Windows stays silent after it was started, the card says why that can be and only offers the code.
 - **Naming a machine to link.** The daemon runs `tailscale status --json` when Your machines opens in the desktop
   app, or when a phone's address field is first used (read only, 3 s cap, the same trimmed environment as its other
   starts) and keeps the tailnet's DNS suffix and, for your own computers on it, the name, address, system, and whether

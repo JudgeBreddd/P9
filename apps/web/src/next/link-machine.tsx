@@ -40,7 +40,7 @@ export const linkWhy = (job: Job) => {
     "ssh-key-needed": `${name} takes only an ssh key, and this machine has none for it`,
     "server-unreachable": `${name} does not answer over SSH`,
     "no-p9-there": `P9 found no P9 on ${name}, and can install it over SSH only on Linux`,
-    "windows-not-running": `P9 on ${name} did not answer. On Windows it runs only while its user is signed in: sign in there, then press Try again.`,
+    "windows-not-running": `P9 on ${name} did not answer. On Windows it runs only while its user is signed in there, and SSH must log in as that user. Check both, then press Try again.`,
     "address-failed": `P9 could not turn on the private https address of ${job.where === "here" ? "this machine" : name}. Press Try again in a moment.`,
     "install-failed": installWhy(name, { phase: "failed", error: job.why, tail: job.tail, need: job.need, server: job.server }),
     "already-there": installWhy(name, { phase: "already-there" }),
@@ -189,7 +189,7 @@ export function LinkProgress({ job, where, start, code, cancel, dismiss }: { job
     <div data-slot="machine-link-failed" data-error={job.error} role="alert" className={card}>
       <p className="text-destructive">{job.error === "stopped" ? `P9 started again before ${name} was linked.` : linkWhy(job).replace(/[.]?$/, ".")}{job.unlinked && ` The link ${name} had with this machine was ended first, so they are not linked now.`}</p>
       {job.tail && <pre className="max-h-32 overflow-auto font-mono whitespace-pre-wrap text-muted-foreground">{job.tail}</pre>}
-      <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={again}>Try again</Button>{codeCan(job) && byCode}{close}</div>
+      <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={again}>Try again</Button>{(codeCan(job) || job.error === "windows-not-running") && byCode}{close}</div>
     </div>
   )
 }

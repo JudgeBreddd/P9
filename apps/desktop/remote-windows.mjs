@@ -8,15 +8,15 @@ import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { forgetCredentials, health } from '../server/daemon-client.mjs';
-import { HOST, forwardPath, sshCall, sshOptions } from './remote.mjs';
+import { HOST, forwardPath, sshCall, sshFailed, sshOptions } from './remote.mjs';
 
 const PIPE = /^\\\\\.\\pipe\\(p9-foundation-[0-9a-f]{20})$/;
 export const powershell = (script) => 'powershell.exe -NoLogo -NoProfile -NonInteractive -InputFormat None -EncodedCommand ' + Buffer.from(script, 'utf16le').toString('base64');
 // A first line that says it is Windows, then the desktop credentials of the P9 there, if one runs.
 export const READ = "$ProgressPreference='SilentlyContinue'; 'P9_WINDOWS'; $f=Join-Path $env:LOCALAPPDATA 'P9\\runtime\\desktop.json'; if(Test-Path -LiteralPath $f){[IO.File]::ReadAllText($f)}";
-// P9's own scheduled task (install-windows.ps1). It runs only while its user is signed in there. One that runs already is ok:
-// Windows refuses to start it twice.
-export const START = "$ProgressPreference='SilentlyContinue'; try{$t=Get-ScheduledTask -TaskName 'P9 Foundation' -ErrorAction Stop; if($t.State -ne 'Running'){$t|Start-ScheduledTask -ErrorAction Stop}; 'P9_START ok'} "
+// P9's own scheduled task (install-windows.ps1). It runs only while its user is signed in there. One that runs already
+// is left alone, and says that somebody is signed in.
+export const START = "$ProgressPreference='SilentlyContinue'; try{$t=Get-ScheduledTask -TaskName 'P9 Foundation' -ErrorAction Stop; if($t.State -eq 'Running'){'P9_START running'}else{$t|Start-ScheduledTask -ErrorAction Stop; 'P9_START ok'}} "
   + "catch{if($_.CategoryInfo.Category -eq 'ObjectNotFound'){'P9_START none'}else{'P9_START failed'}}";
 // MARK comes first: a login shell that is PowerShell runs the person's profile, and what that prints is not the P9's answer.
 export const MARK = 'P9_RELAY\n';
@@ -40,15 +40,16 @@ const afterMark = (from, client) => {
 };
 
 // stdin is closed at once: a PowerShell login shell may wait for its end. '' when the shell there can't run it, or on Cancel.
-// A connection that failed (ssh's own exit code is 255) or took too long says nothing about the machine, so it throws.
+// A connection that failed (ssh's own exit code is 255), took too long or never started (no exit code) says nothing about
+// the machine, so it throws.
 const ask = (host, ssh, script, signal) => new Promise((resolve, reject) => sshCall(execFile, ssh, host, [...sshOptions(), host, powershell(script)],
   { timeout: 60_000, maxBuffer: 65536, signal }, (error, out) => {
-    if (error && !signal?.aborted && (error.killed || error.code === 255)) reject(new Error('server-not-answering'));
+    if (error && !signal?.aborted && sshFailed(error)) reject(new Error('server-not-answering'));
     else resolve(error ? '' : String(out).replaceAll('\r', ''));
   }).then((child) => child.stdin?.end()));
 
-// 'ok' | 'none' (no P9 installed there) | 'failed'. Throws server-not-answering when the connection failed.
-export const startWindows = async (host, ssh = 'ssh', signal = undefined) => /^P9_START (ok|none)$/m.exec(await ask(host, ssh, START, signal))?.[1] ?? 'failed';
+// 'ok' | 'running' (it ran already) | 'none' (no P9 installed there) | 'failed'. Throws server-not-answering when the connection failed.
+export const startWindows = async (host, ssh = 'ssh', signal = undefined) => /^P9_START (ok|running|none)$/m.exec(await ask(host, ssh, START, signal))?.[1] ?? 'failed';
 
 // -> { state, host, windows: true, close(), check() } as connectServer's, or null when the machine is not Windows. folder: where
 // the credentials and the socket here go, removed by close(). Throws server-no-p9 or server-not-answering.

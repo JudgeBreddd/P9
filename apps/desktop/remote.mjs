@@ -169,17 +169,27 @@ export async function askpass(answer, dir = CONTROL_DIR) {
 export const PASSWORD_ONLY = ['-o', 'PreferredAuthentications=password'];
 export const ASKING = ['-o', 'BatchMode=no', '-o', 'NumberOfPasswordPrompts=1', ...PASSWORD_ONLY];
 // Every ssh call to host goes through here: run (execFile or spawn) with ssh and argv as given, plus, when a password is held
-// for host, ASKING and an askpass that answers it once from memory, closed when ssh ends. -> the child.
+// for host, ASKING and an askpass that answers it once from memory, closed when ssh ends. -> the child. An ssh that can't start
+// gives its error to callback, or throws without one, whichever way node reports it.
 export async function sshCall(run, ssh, host, argv, options = {}, callback) {
   const password = held.get(host);
   let given = false;
   const ask = password ? await askpass(() => given ? null : (given = true, password)).catch(() => null) : null;
   options = { windowsHide: true, env: ENV(), ...options };
-  const child = run(ssh, ask ? [...ASKING, ...argv] : argv, ask ? { ...options, env: { ...options.env, ...ask.env } } : options, ...(callback ? [callback] : []));
+  let child;
+  try { child = run(ssh, ask ? [...ASKING, ...argv] : argv, ask ? { ...options, env: { ...options.env, ...ask.env } } : options, ...(callback ? [callback] : [])); }
+  catch (error) {
+    await ask?.close().catch(() => {});
+    if (!callback) throw error;
+    callback(error, '', '');
+    return {};
+  }
   child.on('error', () => {}); // an ssh that can't start says so before a caller that awaits this can listen
   if (ask) child.once('close', () => ask.close().catch(() => {}));
   return child;
 }
+// Whether an execFile error is ssh's own (it exits 255, was stopped, or never ran) and not the other machine's answer.
+export const sshFailed = (error) => typeof error.code !== 'number' || error.code === 255;
 // What the server runs over ssh: its runtime folder, then its desktop credentials. The server's login shell expands $XDG_RUNTIME_DIR;
 // a non-tty ssh session can come without it (seen on a server), so systemd's own default /run/user/<uid> stands in.
 // exit 0: a server that answers always succeeds, so an ssh failure is server-unreachable and a missing file is server-no-p9.
