@@ -237,9 +237,10 @@ test('Suggest my next message: on by default; off tells each Claude chat\'s agen
   await said(instance, await create({ profile: profile.id, model: 'glm-5.3' }), 'hello');
   assert.deepEqual([seen(instance).at(-1).guesses, seen(instance).at(-1).keyHash], [false, hash(KEY)], 'a profile keeps its key');
 
+  assert.equal((await call(instance, '/next-message', 'POST', { codex: true })).codex, true); // Codex's own: codex-shared.test.mjs
   await stop(instance);
   const again = await restart(t, instance, 'state-2');
-  assert.equal((await call(again, '/next-message')).on, false, 'kept over a restart');
+  assert.deepEqual([(await call(again, '/next-message')).on, (await call(again, '/next-message')).codex], [false, true], 'kept over a restart');
   await said(again, first, 'hello again');
   assert.deepEqual([seen(again).at(-1).what, seen(again).at(-1).guesses], ['resume', false]);
   assert.equal((await call(again, '/next-message', 'POST', { on: true })).on, true);
