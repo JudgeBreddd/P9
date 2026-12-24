@@ -7,7 +7,7 @@
 export const PACE_MS = 15_000, SLOW_MS = 60_000, STALE_MS = 5000, WIDE_MS = 50_000, SEEN_MS = 12_000;
 // Points left of the account's hourly limit, shared with its agents: under low the pace drops, under stop reading waits for the reset.
 export const LEFT = { low: 1000, stop: 300 };
-const PER_CALL = 10, OPEN = 100, READ_TIMEOUT = 30_000, KEEP_DAYS = 30 * 86_400_000, KEEP_MAX = 500_000;
+const PER_CALL = 10, OPEN = 100, READ_TIMEOUT = 30_000, CARD_MS = 120_000, KEEP_DAYS = 30 * 86_400_000, KEEP_MAX = 500_000;
 
 const OID = /^[0-9a-f]{40,64}$/, FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
 const word = (v) => typeof v === 'string' && /^[A-Z_]+$/.test(v) ? v : null;
@@ -49,13 +49,18 @@ export function createGithubCache({ db, gh, why, changed = () => {}, now = () =>
     put: db.prepare('INSERT INTO github_cache (repo, number, data, moved) VALUES (?, ?, ?, ?) ON CONFLICT(repo, number) DO UPDATE SET data = excluded.data, moved = excluded.moved'),
     opened: db.prepare('UPDATE github_cache SET opened = ?, view = ? WHERE repo = ? AND number = ?'),
     diff: db.prepare('UPDATE github_cache SET diff = ? WHERE repo = ? AND number = ?'),
-    old: db.prepare('SELECT number FROM github_cache WHERE repo = ? AND number > 0 AND coalesce(opened, moved) < ?'),
+    old: db.prepare('SELECT number FROM github_cache WHERE repo = ? AND number > 0 AND max(coalesce(opened, 0), moved) < ?'),
     drop: db.prepare('DELETE FROM github_cache WHERE repo = ? AND number = ?'),
     repos: db.prepare('SELECT DISTINCT repo FROM github_cache'),
     forget: db.prepare('DELETE FROM github_cache WHERE repo = ?'),
   };
   let stopped = false, changes = 0, seenUntil = 0, timer = null, reading = null, after = null, startedAt = -Infinity, gap = PACE_MS, until = 0, low = false;
   const wides = new Map(); // repository -> its wide read in flight
+  // Reads overlap (a plain one, a wide one, a PR somebody opens) and may land in another order than they began: each
+  // takes a number as it begins, and an answer never replaces what a later one said.
+  let asked = 0;
+  const readFrom = new Map(), openedFrom = new Map(); // repository -> its newest stored read; repository#number -> when it was last opened
+  const older = (repo, began) => began < (readFrom.get(lc(repo)) ?? 0);
   const tell = () => { changes++; changed(); };
   const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
   // Linked repositories, each once however it is typed, by lower-case name -> the name as linked.
@@ -77,36 +82,44 @@ export function createGithubCache({ db, gh, why, changed = () => {}, now = () =>
     return { data: body?.data && typeof body.data === 'object' ? body.data : null, error: body?.data ? 'error' : until > t ? 'limit' : why(r) };
   }
 
-  // A repository's answer into its rows. An open one that is in none of the lists has left them unseen (closed or merged
-  // long ago in one step, or gone): its state is no longer known, never guessed. Only when the open list is whole.
-  function store(repo, x, wide, main) {
-    const t = now(), key = lc(repo), was = factsOf(repo), rows = new Map(sql.all.all(key).map((r) => [r.number, r.data]));
+  // A repository's answer into its rows. An open one missing from a list GitHub returned was closed, merged, or is past the
+  // newest OPEN: its state is no longer known, never guessed, and no list shows it. A wide answer older than what is kept
+  // gives only what no plain read has: labels, assignees, the default branch.
+  function store(repo, x, wide, main, began) {
+    const t = now(), key = lc(repo), was = factsOf(repo), late = older(repo, began), rows = new Map(sql.all.all(key).map((r) => [r.number, r.data]));
+    if (late && !(wide && was)) return false;
+    if (!late) readFrom.set(key, began);
     const nodes = (list) => (list?.nodes ?? []).filter((n) => Number.isInteger(n?.number) && n.number > 0);
     const listed = new Map([...[...nodes(x.closed), ...nodes(x.merged), ...nodes(x.pullRequests)].map((n) => [n.number, rowOf(n, 'pull', wide && n.labels)]), ...nodes(x.issues).map((n) => [n.number, rowOf(n, 'issue', wide)])]);
+    const newer = (number) => late || (openedFrom.get(key + '#' + number) ?? 0) > began;
     let differs = false;
     const put = (number, row) => { const data = JSON.stringify(row); if (data !== rows.get(number)) { sql.put.run(key, number, data, t); differs = true; } };
     all(() => {
-      for (const [number, row] of listed) { const old = parse(rows.get(number)); put(number, { ...row, labels: row.labels ?? old?.labels ?? [], assignees: row.assignees ?? old?.assignees ?? [] }); }
-      const whole = { pull: x.pullRequests?.totalCount <= OPEN, issue: x.issues?.totalCount <= OPEN };
-      for (const [number, data] of rows) { const row = parse(data); if (row?.state === 'OPEN' && whole[row.kind] && !listed.has(number)) put(number, { ...row, state: null }); }
+      for (const [number, row] of listed) {
+        const old = parse(rows.get(number)), labels = row.labels ?? old?.labels ?? [], assignees = row.assignees ?? old?.assignees ?? [];
+        if (!newer(number)) put(number, { ...row, labels, assignees }); else if (old) put(number, { ...old, labels, assignees });
+      }
+      const came = { pull: Array.isArray(x.pullRequests?.nodes), issue: Array.isArray(x.issues?.nodes) };
+      for (const [number, data] of rows) { const row = parse(data); if (row?.state === 'OPEN' && came[row.kind] && !listed.has(number) && !newer(number)) put(number, { ...row, state: null }); }
       for (const { number } of sql.old.all(key, t - KEEP_DAYS)) if (!listed.has(number)) sql.drop.run(key, number);
-      const facts = { name: text(x.nameWithOwner, 200) || repo, totals: { pulls: count(x.pullRequests?.totalCount), issues: count(x.issues?.totalCount) }, error: null,
-        methods: [x.squashMergeAllowed && 'squash', x.mergeCommitAllowed && 'merge', x.rebaseMergeAllowed && 'rebase'].filter(Boolean),
-        ...(wide ? { me: main.me, main: main.main } : was?.wideAt ? { me: was.me, main: was.main } : {}) };
       const { at, wideAt, ...same } = was ?? {};
+      const facts = { ...(late ? same : { name: text(x.nameWithOwner, 200) || repo, totals: { pulls: count(x.pullRequests?.totalCount), issues: count(x.issues?.totalCount) }, error: null,
+        methods: [x.squashMergeAllowed && 'squash', x.mergeCommitAllowed && 'merge', x.rebaseMergeAllowed && 'rebase'].filter(Boolean) }),
+        ...(wide ? { me: main.me, main: main.main } : wideAt ? { me: was.me, main: was.main } : {}), wideError: wide ? null : was?.wideError ?? null };
       if (JSON.stringify(facts) !== JSON.stringify(same)) differs = true;
-      sql.put.run(key, 0, JSON.stringify({ ...facts, at: t, ...(wide ? { wideAt: t } : wideAt && { wideAt }) }), t);
+      sql.put.run(key, 0, JSON.stringify({ ...facts, at: late ? at : t, ...(wide ? { wideAt: t } : wideAt && { wideAt }) }), t);
     });
     return differs;
   }
-  // Not read: what is kept stays, with why.
-  function failed(repo, error) {
-    const was = factsOf(repo) ?? {};
-    if (was.error === error) return false;
-    sql.put.run(lc(repo), 0, JSON.stringify({ ...was, error }), now());
+  // Not read: what is kept stays, with why. A wide read's why is its own, so a good plain read does not hide it.
+  function failed(repo, error, wide, began) {
+    const was = factsOf(repo) ?? {}, why = wide ? 'wideError' : 'error';
+    if (was[why] === error || (!wide && older(repo, began))) return false;
+    sql.put.run(lc(repo), 0, JSON.stringify({ ...was, [why]: error }), now());
     return true;
   }
-  const take = (repo, x, error, wide, main) => linked().has(lc(repo)) && (x ? store(repo, x, wide, main) : failed(repo, error)); // unlinked while GitHub answered: nothing is kept
+  const whyOf = (f, wide) => f?.error ?? (wide ? f?.wideError : null) ?? null;
+  const take = (repo, x, error, began, wide, main) => linked().has(lc(repo)) && (x ? store(repo, x, wide, main, began) : failed(repo, error, wide, began)); // unlinked while GitHub answered: nothing is kept
 
   async function readAll() {
     startedAt = now();
@@ -114,10 +127,10 @@ export function createGithubCache({ db, gh, why, changed = () => {}, now = () =>
     let differs = false, fine = true;
     for (let i = 0; i < repos.length; i += PER_CALL) {
       if (i && until > now()) break;
-      const some = repos.slice(i, i + PER_CALL);
+      const some = repos.slice(i, i + PER_CALL), began = ++asked;
       const { data, error } = await ask(queryOf(some.length), Object.fromEntries(some.flatMap((r, k) => { const [o, n] = r.split('/'); return [[`o${k}`, o], [`n${k}`, n]]; })));
       if (!data) fine = false;
-      for (const [k, r] of some.entries()) differs = take(r, data?.[`r${k}`], error) || differs;
+      for (const [k, r] of some.entries()) differs = take(r, data?.[`r${k}`], error, began) || differs;
     }
     gap = fine ? PACE_MS : SLOW_MS;
     if (differs) tell();
@@ -134,10 +147,10 @@ export function createGithubCache({ db, gh, why, changed = () => {}, now = () =>
     if (wides.has(key)) return wides.get(key);
     if (until > now() || now() - (factsOf(repo)?.wideAt ?? -Infinity) < (low ? Math.max(maxAge, 5 * SLOW_MS) : maxAge)) return Promise.resolve();
     const [o0, n0] = repo.split('/');
-    const job = (async () => {
+    const began = ++asked, job = (async () => {
       const { data, error } = await ask(queryOf(1, true), { o0, n0 }), x = data?.r0;
       const main = x && { me: text(data.viewer?.login, 100), main: await mainOf(x.defaultBranchRef, { o0, n0 }) };
-      if (take(repo, x, error, true, main)) tell();
+      if (take(repo, x, error, began, true, main)) tell();
     })().catch(() => {}).finally(() => wides.delete(key));
     wides.set(key, job);
     return job;
@@ -194,15 +207,15 @@ export function createGithubCache({ db, gh, why, changed = () => {}, now = () =>
       const job = wide ? readWide(repo, fresh ? 0 : WIDE_MS) : read(fresh ? 0 : STALE_MS);
       if (fresh || !has()) await job;
       const f = has(), wait = until > now() ? 'limit' : null;
-      if (!f) return { error: wait ?? factsOf(repo)?.error ?? 'error' };
+      if (!f) return { error: wait ?? whyOf(factsOf(repo), wide) ?? 'error' };
       const rows = sql.all.all(lc(repo)).map((r) => parse(r.data)).filter(Boolean).sort((a, b) => (a.updated ?? '') < (b.updated ?? '') ? 1 : (a.updated ?? '') > (b.updated ?? '') ? -1 : b.number - a.number);
-      return { ...f, error: wait ?? f.error, age: Math.max(0, now() - f.at), rows };
+      return { ...f, error: wait ?? whyOf(f, wide), age: Math.max(0, now() - (wide ? f.wideAt : f.at)), rows };
     },
     // The open PR from a branch of the repository itself (not a fork's of the same name): { name, methods, pull }. pull
-    // null: it has none. null: not known here, as the repository is not linked, not read yet, or has more than are read.
+    // null: it has none. null: not known here, as the repository is not linked, not read yet or not lately, or has more than are read.
     branch(repo, branch) {
       const f = factsOf(repo);
-      if (!f?.at || !linked().has(lc(repo))) return null;
+      if (!f?.at || f.error || until > now() || now() - f.at > CARD_MS || !linked().has(lc(repo))) return null;
       const pull = sql.all.all(lc(repo)).map((r) => parse(r.data)).filter((r) => r?.kind === 'pull' && r.state === 'OPEN' && !r.cross && r.branch === branch).sort((a, b) => b.number - a.number)[0] ?? null;
       return pull || f.totals.pulls <= OPEN ? { name: f.name, methods: f.methods, pull } : null;
     },
@@ -220,6 +233,7 @@ export function createGithubCache({ db, gh, why, changed = () => {}, now = () =>
       const row = { ...(old ?? { number: n, kind: view.kind, author: view.author, opened: view.opened, updated: view.updated, labels: [], assignees: [] }), title: view.title.slice(0, 300), state: view.state,
         ...(view.kind === 'pull' && { draft: view.draft, head: view.head ?? old?.head ?? null }) };
       const differs = JSON.stringify(row) !== JSON.stringify(old);
+      openedFrom.set(key + '#' + n, ++asked);
       all(() => { if (differs) sql.put.run(key, n, JSON.stringify(row), now()); sql.opened.run(now(), said.length > KEEP_MAX ? null : said, key, n); });
       if (differs && old) tell();
     },

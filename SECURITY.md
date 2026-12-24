@@ -2313,7 +2313,8 @@ answers whichever screen the window loaded (https or http only).
   GitHub tells it to. The answers are kept in `p9.db`, in this user's own files like the chats, so they show at once
   after a restart: a list row per pull request and issue, and for one somebody opened, its text, comments and diff as last
   read (each only up to 500,000 characters; the diff is used again only for the same head commit). A pull request or
-  issue that is in none of the lists goes 30 days after it was last opened or changed; an unlinked repository's rows go at once. The cache is for
+  issue that is in none of the lists goes 30 days after it was last opened or changed; an unlinked repository's rows go at once. When the last read failed, is over two
+  minutes old, or waits for the limit, the Git card asks GitHub itself instead. The cache is for
   showing only: merge, ready, Open PR and Work on PR read GitHub themselves and stay pinned to the head commit.
 - **What the PR view sends to the agent.** Explain this PR and Fix findings (desktop and phone) each send one message to
   the open chat, as if the user had typed it, only on a click. It goes through the normal send route with the chat's own

@@ -862,7 +862,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
   }
 
   // The same from the cache, without asking GitHub, for a branch pushed to a linked repository: { key, repo, gh, pr, detail },
-  // or null when it cannot say (not linked, not read yet, or no PR here where a fork's parent may have one). The cache reads
+  // or null when it cannot say (not linked, not read in the last two minutes or not readable now, or no PR here where a fork's parent may have one). The cache reads
   // behind it when it is old, and the page asks again when that changed something. The names of failing checks are not in
   // it: they are read from GitHub, at most once a minute for the same head commit.
   const failingReads = new Map();

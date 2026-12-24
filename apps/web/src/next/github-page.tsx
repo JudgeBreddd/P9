@@ -123,10 +123,16 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
     setBusy(fresh || !last.current.at)
     last.current = { at: Date.now(), busy: true }
     await Promise.all(repos.map(async (r) => {
-      // A repository two projects link may be on two machines: the next one is asked when the first cannot read it.
+      // A repository two projects link may be on two machines: the next one is asked when the first cannot read it,
+      // or has only what it kept. The first answer stays when none is better.
       const ask = { wide: true, ...(fresh && { fresh }) }
       let a = await call("githubPulls", { id: r.id, ...ask }), id = r.id
-      for (const next of r.projects.slice(1)) if (a.status !== 200) { a = await call("githubPulls", { id: next, ...ask }); id = next }
+      const good = (x: typeof a) => x.status !== 200 ? 0 : (x.body as unknown as Data)?.problem ? 1 : 2
+      for (const next of r.projects.slice(1)) {
+        if (good(a) === 2) break
+        const b = await call("githubPulls", { id: next, ...ask })
+        if (good(b) > good(a)) { a = b; id = next }
+      }
       if (mine !== seq.current) return
       const got = a.body as unknown as Data, now = Date.now(), at = now - (got?.age ?? 0)
       setNow(now)

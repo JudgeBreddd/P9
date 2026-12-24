@@ -118,6 +118,55 @@ test('merged and closed ones are said as such; an open one in no list is not gue
   assert.deepEqual(Object.fromEntries(got.rows.map((r) => [r.number, r.state])), { 1: 'OPEN', 2: 'MERGED', 3: 'CLOSED', 4: null });
 });
 
+test('with more open than are read, one that leaves the list is no longer said to be open', async () => {
+  const issue = (number) => ({ number, title: 'Issue ' + number, createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-02T10:00:00Z', author: { login: 'ann' }, comments: { totalCount: 0 } });
+  const many = (pulls, issues) => ({ ...repoOf(SHOP, pulls, { total: 140 }), issues: { totalCount: 140, nodes: issues } });
+  const hub = fakeHub({ [SHOP]: many([pull(1), pull(2)], [issue(5), issue(6)]) }), cache = cacheOf([SHOP], { gh: hub.gh });
+  const open = (got) => got.rows.filter((r) => r.state === 'OPEN').map((r) => r.number).sort();
+  assert.deepEqual(open(await cache.list(SHOP)), [1, 2, 5, 6]);
+  hub.repos[SHOP] = many([pull(1)], [issue(6)]);
+  assert.deepEqual(open(await cache.list(SHOP, { fresh: true })), [1, 6]);
+  assert.equal(cache.branch(SHOP, 'b2'), null, 'and the Git card asks GitHub for its branch');
+  hub.repos[SHOP] = { ...many([pull(1)], []), issues: null };
+  assert.deepEqual(open(await cache.list(SHOP, { fresh: true })), [1, 6], 'a list GitHub did not return says nothing');
+});
+
+test('an answer that comes late never replaces a newer one, and still gives its labels', async () => {
+  const label = { labels: { nodes: [{ name: 'bug', color: 'b60205' }] }, assignees: { nodes: [] } }, open = () => repoOf(SHOP, [pull(1, label)]), state = async () => (await cache.list(SHOP)).rows[0].state;
+  const hub = fakeHub({ [SHOP]: open() }), cache = cacheOf([SHOP], { gh: hub.gh });
+  await cache.list(SHOP);
+  const hold = () => { let go; hub.hold = new Promise((resolve) => { go = resolve; }); return go; };
+  let go = hold();
+  const wide = cache.list(SHOP, { wide: true, fresh: true }); await settle(); // out before the merge
+  hub.hold = null; hub.repos[SHOP] = repoOf(SHOP, [], { merged: [pull(1, { state: 'MERGED' })] });
+  await cache.wrote();
+  assert.equal(await state(), 'MERGED');
+  go(); const got = await wide;
+  assert.deepEqual([await state(), got.rows[0].labels.map((l) => l.name), got.me, got.totals.pulls], ['MERGED', ['bug'], 'me', 0]);
+  // The same for a PR somebody opened while a read was out.
+  hub.repos[SHOP] = open(); await cache.list(SHOP, { fresh: true });
+  go = hold();
+  const plain = cache.list(SHOP, { fresh: true }); await settle();
+  cache.keep(SHOP, 1, { repo: SHOP, number: 1, kind: 'pull', title: 'PR 1', state: 'MERGED', draft: false });
+  go(); await plain;
+  assert.equal(await state(), 'MERGED');
+});
+
+test('a wide list says how old the wide read is, and why that one failed', async () => {
+  let at = T0;
+  const hub = fakeHub({ [SHOP]: repoOf(SHOP, [pull(1)]) }), cache = cacheOf([SHOP], { gh: hub.gh, now: () => at });
+  hub.left = LEFT.low - 1;
+  await cache.list(SHOP, { wide: true });
+  at += 120_000; await cache.list(SHOP, { fresh: true });
+  assert.deepEqual([(await cache.list(SHOP, { wide: true, fresh: true })).age, (await cache.list(SHOP)).age], [120_000, 0]);
+  hub.left = 5000; at += 10 * 60_000; await cache.list(SHOP, { fresh: true });
+  hub.fail = 'gh: HTTP 502'; await cache.list(SHOP, { wide: true, fresh: true });
+  hub.fail = null; at += 10_000; await cache.list(SHOP, { fresh: true });
+  hub.hold = new Promise(() => {});
+  const [wide, plain] = [await cache.list(SHOP, { wide: true }), await cache.list(SHOP)];
+  assert.deepEqual([wide.error, wide.age, plain.error], ['error', 730_000, null]);
+});
+
 test('changes: counted and told once for a real change, not for the same answer again', async () => {
   let told = 0;
   const hub = fakeHub({ [SHOP]: repoOf(SHOP, [pull(1)]) }), cache = cacheOf([SHOP], { gh: hub.gh, changed: () => { told++; } });
@@ -149,6 +198,12 @@ test('rows not opened or changed for 30 days go, but never an open one GitHub st
   await cache.list(SHOP);
   hub.repos[SHOP] = repoOf(SHOP, [pull(1)]); at += 31 * 86_400_000;
   assert.deepEqual(numbers(await cache.list(SHOP, { fresh: true })), [1]);
+  // One opened long ago that changed since stays.
+  hub.repos[SHOP] = repoOf(SHOP, [pull(1), pull(3)]); await cache.list(SHOP, { fresh: true });
+  cache.keep(SHOP, 3, { repo: SHOP, number: 3, kind: 'pull', title: 'PR 3', state: 'OPEN', draft: false });
+  at += 31 * 86_400_000; hub.repos[SHOP] = repoOf(SHOP, [pull(1)], { merged: [pull(3, { state: 'MERGED' })] }); await cache.list(SHOP, { fresh: true });
+  at += 60_000; hub.repos[SHOP] = repoOf(SHOP, [pull(1)]);
+  assert.deepEqual(numbers(await cache.list(SHOP, { fresh: true })).sort(), [1, 3]);
 });
 
 const chatGit = (cache, repo = SHOP) => { const id = randomUUID(); return [createGit({ cache, link: { row: (x) => x === id ? { id } : null, githubOf: () => ({ repo }), projectGithub: () => undefined } }), id]; };
@@ -185,11 +240,19 @@ test('a view too big to keep is not kept, and the one before it goes', async () 
 });
 
 test('a branch\'s PR: the newest open one of the repository itself; none only when all were read', async () => {
+  let at = T0;
   const hub = fakeHub({ [SHOP]: repoOf(SHOP, [pull(1, { headRefName: 'fix' }), pull(2, { headRefName: 'fix', isCrossRepository: true }), pull(3, { headRefName: 'fix' })]) });
-  const cache = cacheOf([SHOP], { gh: hub.gh });
+  const cache = cacheOf([SHOP], { gh: hub.gh, now: () => at });
   assert.equal(cache.branch(SHOP, 'fix'), null, 'not read yet');
   await cache.list(SHOP);
   assert.deepEqual([cache.branch('Example/Shop', 'fix').pull.number, cache.branch(SHOP, 'other').pull, cache.branch('example/else', 'fix')], [3, null, null]);
+  const knows = () => !!cache.branch(SHOP, 'fix');
+  at += 121_000; assert.equal(knows(), false, 'read too long ago');
+  await cache.list(SHOP, { fresh: true }); assert.equal(knows(), true);
+  hub.fail = 'gh: HTTP 502'; await cache.list(SHOP, { fresh: true }); assert.equal(knows(), false, 'it cannot be read now');
+  hub.fail = null; hub.left = LEFT.stop - 1; hub.resetAt = new Date(at + 60_000).toISOString();
+  await cache.list(SHOP, { fresh: true }); assert.equal(knows(), false, 'waiting for the limit');
+  hub.left = 5000; at += 61_000;
   hub.repos[SHOP] = repoOf(SHOP, [pull(1)], { total: 140 });
   await cache.list(SHOP, { fresh: true });
   assert.equal(cache.branch(SHOP, 'other'), null, 'more are open than were read');
@@ -200,10 +263,11 @@ async function pathGh(t) {
   const bin = await mkdtemp(path.join(tmpdir(), 'p9-gh-')), before = process.env.PATH, file = (name) => path.join(bin, name);
   await writeFile(file('gh'), `#!/usr/bin/env node
 const fs = require('node:fs'); fs.appendFileSync(__dirname + '/log', process.argv.slice(2).join(' ').slice(0, 60) + '\\n');
+const no = __dirname + '/refused'; if (fs.existsSync(no)) { console.error(fs.readFileSync(no, 'utf8')); process.exit(1); }
 try { console.log(fs.readFileSync(__dirname + '/answer', 'utf8')); } catch { process.exit(1); }`, { mode: 0o755 });
   process.env.PATH = bin + path.delimiter + before;
   t.after(async () => { process.env.PATH = before; await rm(bin, { recursive: true, force: true }); });
-  return { answer: (v) => writeFile(file('answer'), JSON.stringify(v)), calls: async () => (await readFile(file('log'), 'utf8').catch(() => '')).split('\n').filter(Boolean).length };
+  return { refuse: (why) => writeFile(file('refused'), why), answer: (v) => writeFile(file('answer'), JSON.stringify(v)), calls: async () => (await readFile(file('log'), 'utf8').catch(() => '')).split('\n').filter(Boolean).length };
 }
 
 test('the Git card\'s PR comes from the cache without asking GitHub; only failing checks are named by a read, once a minute', async (t) => {
@@ -231,6 +295,9 @@ test('the Git card\'s PR comes from the cache without asking GitHub; only failin
   await cache.list(SHOP, { fresh: true });
   r = await git.pr(id);
   assert.deepEqual([r.gh, r.repo, r.pr, await gh.calls()], ['ok', SHOP, null, 1], 'a linked repository read whole has none for this branch');
+  hub.fail = 'To get started with GitHub CLI, please run: gh auth login'; await gh.refuse(hub.fail);
+  await cache.list(SHOP, { fresh: true });
+  assert.equal((await git.pr(id)).gh, 'signed-out', 'what is kept is not given as current');
 });
 
 test('the live poll carries the count of GitHub changes, answers at once when it moved, and only a page on screen makes P9 read', { timeout: 120000 }, async (t) => {

@@ -218,7 +218,15 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     await hub.getByRole('button', { name: /^A tool for every label/ }).waitFor();
     await hub.getByText('Read 2 min ago').waitFor();
     assert.equal(await page.evaluate(() => window.fresh), 0, say);
-    await changed('A tool for labels');
+    // The first project's machine has only what it kept: the other one's answer shows, unless that is no better.
+    const answers = (a, b) => page.evaluate(([a, b]) => { Object.assign(window.wide, a, b); dispatchEvent(new Event('p9-github-seen')); }, [{ [P2]: a }, { [P4]: b }]);
+    const named = (title, over) => ({ status: 200, body: { ...tools, pulls: [pr(4, title, { labels: tools.pulls[0].labels })], ...over } }), signedOut = { problem: 'gh-signed-out' };
+    await answers(named('Kept here', signedOut), named('Read there'));
+    await hub.getByRole('button', { name: /^Read there/ }).waitFor();
+    await answers(named('Kept here', signedOut), named('Kept there', signedOut));
+    await hub.getByRole('button', { name: /^Kept here/ }).waitFor();
+    await answers(wide[P2], undefined);
+    await page.evaluate(() => { window.reads = []; });
     await hub.getByRole('button', { name: /^A tool for labels/ }).waitFor();
     // Its first project has no chat: the view is read by the chat of the other project that links the repository.
     await hub.getByRole('button', { name: /^A tool for labels/ }).click();
