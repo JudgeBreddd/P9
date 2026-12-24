@@ -1,13 +1,11 @@
 import * as React from "react"
 import {
-  BotIcon,
   CheckIcon,
   ChevronDownIcon,
   EyeIcon,
   FlameIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
-  ShieldIcon,
   StarIcon,
   ZapIcon,
 } from "lucide-react"
@@ -37,7 +35,6 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 export type ModelAgent = {
   id: string
   name: string
-  icon: "bot" | "shield" | "zap"
 }
 
 export type ModelOption = {
@@ -87,12 +84,6 @@ const PERMISSIONS: PermissionChoice[] = [
   { value: "auto", label: "Auto edits", hint: "Apply workspace file edits automatically; confirm risky runs.", tier: 2 },
   { value: "full", label: "Full access", hint: "Run edits and shell commands freely without pausing.", tier: 4 },
 ]
-
-function AgentGlyph({ icon, className }: { icon: ModelAgent["icon"]; className?: string }) {
-  if (icon === "shield") return <ShieldIcon className={cn("size-4", className)} />
-  if (icon === "zap") return <ZapIcon className={cn("size-4", className)} />
-  return <BotIcon className={cn("size-4", className)} />
-}
 
 export function ModelMenu({
   agents,
@@ -182,11 +173,11 @@ export function ModelMenu({
             {note}
           </div>
         )}
-        <div className={cn("grid max-h-[min(62vh,380px)] grid-cols-1 overflow-y-auto", efforts.length ? "sm:grid-cols-[44px_minmax(0,1fr)_148px]" : "sm:grid-cols-[44px_minmax(0,1fr)]")}>
-          {/* Left rail: Favorites star + one icon per agent */}
+        <div className={cn("grid max-h-[min(62vh,380px)] grid-cols-1 overflow-y-auto", efforts.length ? "sm:grid-cols-[120px_minmax(0,1fr)_148px]" : "sm:grid-cols-[120px_minmax(0,1fr)]")}>
+          {/* Left rail: Favorites star + each agent by name; on a phone the names wrap */}
           <div
             data-slot="model-agent-rail"
-            className="flex flex-row items-center gap-1 border-b border-border bg-panel/70 p-1.5 sm:flex-col sm:border-r sm:border-b-0"
+            className="flex min-w-0 flex-row flex-wrap items-center gap-1 border-b border-border bg-panel/70 p-1.5 sm:flex-col sm:flex-nowrap sm:items-start sm:border-r sm:border-b-0"
           >
             <Button
               type="button"
@@ -211,18 +202,18 @@ export function ModelMenu({
                   key={ag.id}
                   type="button"
                   variant="ghost"
-                  size="icon-xs"
-                  aria-label={ag.name}
+                  size="xs"
+                  title={ag.name}
                   aria-pressed={selected}
                   onClick={() => setRailFilter(ag.id)}
                   className={cn(
-                    "size-8 rounded-lg",
+                    "h-8 max-w-full rounded-lg sm:w-full sm:justify-start",
                     selected
                       ? "bg-accent text-foreground"
                       : "text-muted-foreground hover:text-foreground"
                   )}
                 >
-                  <AgentGlyph icon={ag.icon} className="size-3.5" />
+                  <span className="truncate">{ag.name}</span>
                 </Button>
               )
             })}
