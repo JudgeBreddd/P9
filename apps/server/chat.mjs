@@ -167,7 +167,8 @@ export const tokenTaken = (session, httpMcp, lastMcp = null) => !session.stoppin
 export const acpAsk = (provider, env = process.env) => (/^[12]$/.test(env.P9_ACP_VERSION ?? '') ? Number(env.P9_ACP_VERSION) : Object.hasOwn(ACP_ASK, provider) ? ACP_ASK[provider] : 1); // hasOwn: a built-in name ('constructor') is not an agent
 // O194: _meta advertises claude-agent-acp's opt-in asyncTasks capability (its air-extension.js), so the adapter marks a
 // run it starts with no prompt. An ACP 2 start never sees it (acp-v2.mjs toAgent).
-export const clientCapabilities = { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} },
+// session.cursors: the agent announces each point a chat can be forked at (cursor_update); Claude's adapter only does when asked.
+export const clientCapabilities = { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} }, session: { cursors: {} },
   _meta: { jetbrains: { air: { version: 1, capabilities: ['asyncTasks'] } } } };
 // A GUESS_ASK agent (Codex) makes guesses at the next message for a client that declares the same extension, with none of
 // its optional parts. With its switch off it is told of no extension at all, so it makes none.
@@ -1959,6 +1960,24 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   };
   // was: read before anything is set on the new session (resume sets Codex's and the lock's mode first, which is an event too).
   const lastPicks = (id) => ({ config: lastOf(id, 'config'), mode: lastOf(id, 'mode')?.mode });
+  // A chat made by Fork that has not started yet: { from, session, cursorId? }, the original's session and the point to cut at.
+  const forkOf = (id) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('fork:' + id)?.value ?? 'null'); } catch { return null; } };
+  // Where a chat can be forked at the reply holding event `at`: the agent's fork point that follows it with no more of the
+  // reply, no tool call and no message between, and the last event that still belongs to that reply (through). A reply
+  // with no point forks only when it is the newest and no turn runs: the agent then cuts at the end. null: not here.
+  const forkPoint = (conversation, at) => {
+    const first = db.prepare("SELECT data FROM events WHERE cursor = ? AND conversation = ? AND type = 'update'").get(at, conversation.id);
+    let data; try { data = JSON.parse(first?.data ?? 'null'); } catch { data = null; }
+    if (data?.sessionUpdate !== 'agent_message_chunk') return null;
+    let cursorId, through = at, last = true;
+    for (const event of db.prepare('SELECT cursor, type, data FROM events WHERE conversation = ? AND cursor > ? ORDER BY cursor').iterate(conversation.id, at)) {
+      let update; try { update = event.type === 'update' ? JSON.parse(event.data) : null; } catch { update = null; }
+      if (event.type === 'user' || ['agent_message_chunk', 'tool_call'].includes(update?.sessionUpdate)) { last = false; break; }
+      if (cursorId === undefined && update?.sessionUpdate === 'cursor_update' && update.capabilities?.fork && typeof update.cursorId === 'string') cursorId = update.cursorId;
+      through = event.cursor;
+    }
+    return cursorId !== undefined ? { cursorId, through } : last && conversation.state !== 'turn' ? { through } : null;
+  };
   const carry = async (session, conversation, options, { config: was, mode } = lastPicks(conversation.id)) => {
     const set = (configId, value) => setOption(session, configId, value, (result) => result?.configOptions); // O273: on the one chain
     const listed = models(session, conversation.id, options, false), model = was?.model?.current;
@@ -2630,18 +2649,32 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           emit(conversation.id, 'resumed', { session: conversation.session, ...(session.models && { model: label(session.models) }), ...(changes.length && { restoreNotice: changes }) });
           if (session.models) emit(conversation.id, 'config', configOf(session));
         } else {
-          const created = await bounded(session.agent.newSession({ cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) }));
+          // A fork's first start: the agent makes this chat's session out of the original's, cut at the kept point, where any
+          // other chat gets a new one. Everything else about the start is the same.
+          const fork = forkOf(conversation.id), was = fork && lastPicks(conversation.id);
+          session.forking = !!fork;
+          if (fork && !init.agentCapabilities?.sessionCapabilities?.fork) throw new Error(SHORT[conversation.provider] + ' cannot fork a chat.');
+          const start = { cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) };
+          const created = await bounded(fork ? session.agent.forkSession({ sessionId: fork.session, ...(fork.cursorId && { cursorId: fork.cursorId }), ...start }) : session.agent.newSession(start));
           session.sessionId = created.sessionId;
           if (pool && session.stopping) await closeLate();
           if (pool) joinPool(pool, session);
-          db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id);
+          // The session, and with it the end of the fork: every later start resumes it.
+          db.exec('BEGIN');
+          try { db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id); db.prepare('DELETE FROM prefs WHERE key = ?').run('fork:' + conversation.id); db.exec('COMMIT'); }
+          catch (error) { db.exec('ROLLBACK'); throw error; }
+          session.forking = false;
           // contracts.md rule 2: P9 picks the starting mode, not the adapter (claude-agent-acp 0.104.1 starts in auto, 0.88.0 in default).
           // Claude's is quiet, as the adapter's own start was: the window's picked mode comes with the first prompt.
           await bounded(setMode(session, conversation.provider, undefined, TELL_START[conversation.provider] || locked));
           emit(conversation.id, 'connected', { session: session.sessionId });
-          session.fresh = true; // nobody has changed this session yet: its current values are the agent's defaults (MC-16)
-          models(session, conversation.id, created.configOptions);
-          session.fresh = false;
+          // A fork keeps the original's model and effort, as a resumed chat keeps its own.
+          if (fork) { await bounded(carry(session, conversation, created.configOptions, was)); if (session.models) emit(conversation.id, 'config', configOf(session)); }
+          else {
+            session.fresh = true; // nobody has changed this session yet: its current values are the agent's defaults (MC-16)
+            models(session, conversation.id, created.configOptions);
+            session.fresh = false;
+          }
         }
       }
       if (!session.stopping) setState(conversation.id, 'running');
@@ -2663,7 +2696,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const missing = !adapterOverride && !ADAPTER[conversation.provider] && !(await found(BINARY[conversation.provider]).catch(() => true));
       recordLimitHit(session, error);
       emit(conversation.id, 'error', { message: missing ? SHORT[conversation.provider] + ' is not installed on this computer, and it does not come with P9. Install it, sign in to it once in a terminal, then send again.'
-        : PROFILE_ERRORS[error?.message] ?? profileError(error, session), stderr: stderr().slice(-1000) });
+        : (session.forking ? 'The fork was not made, so the agent does not have the conversation above. ' : '') + (PROFILE_ERRORS[error?.message] ?? profileError(error, session)), stderr: stderr().slice(-1000) });
       settle(conversation.id, proc, result);
       emit(conversation.id, 'stopped', { result });
       throw Object.assign(new Error('adapter-start-failed'), { status: 502 });
@@ -3056,7 +3089,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id, 'came-back:' + id); // every pref keyed by the chat, so none outlives it
       const lane = api.backLane(id); // a deleted front chat's back lane goes with it, after this delete
       if (lane) Promise.resolve().then(() => projects.chats.delete(lane)).catch(() => {});
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id); // the back lane's own rows, and a move's (move.mjs)
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id, 'fork:' + id); // the back lane's own rows, and a move's (move.mjs)
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id); listMetaCache.delete(id);
       goals.delete(id); repoCleared.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
@@ -3937,6 +3970,35 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       emit(id, 'handed-off', { session: conversation.session });
       return { status: 200, session: conversation.session, cwd,
         command: 'claude --resume ' + conversation.session + ' --remote-control' };
+    },
+    // Fork: a new chat holding this one up to and including the reply that event `at` is part of. Same agent, project,
+    // folder and profile; the files are shared, not copied. The new chat gets the shown history (ledger.copy) and the
+    // record of where to cut (fork:<chat>); its agent's session is made at its first start (connect), so the original
+    // is never touched, running or not.
+    // ponytail: a sprint worker's chat is not forked: its folder is found through its parent and key, which a fork has not.
+    async fork(id, body) {
+      await recovered;
+      const conversation = ID.test(id) && row(id);
+      if (!conversation) return refused(404, 'unknown-conversation');
+      if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'at' || !Number.isSafeInteger(body.at)) return refused(400, 'request-refused');
+      const point = conversation.session && conversation.folder !== WORKER && !['moving', 'moved'].includes(conversation.state) && !api.laneOf(id) && forkPoint(conversation, body.at);
+      if (!point) return refused(409, 'fork-unavailable');
+      const profile = profileOf(id);
+      const made = await api.create({ provider: conversation.provider, title: ('Fork of ' + conversation.title).slice(0, 120), folder: conversation.folder,
+        ...(conversation.project && { project: conversation.project }), ...(profile && { profile: profile.id, model: profile.model }) });
+      if (made.status !== 201) return made;
+      const fork = made.conversation;
+      emit(fork, 'forked', { from: id, title: conversation.title });
+      flushChunks(id);
+      db.exec('BEGIN');
+      try {
+        ledger.copy(id, fork, point.through);
+        db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('fork:' + fork, JSON.stringify({ from: id, session: conversation.session, ...(point.cursorId && { cursorId: point.cursorId }) }));
+        db.exec('COMMIT');
+      } catch (error) { db.exec('ROLLBACK'); await projects.chats.delete(fork); throw error; }
+      indexLater();
+      wakeAll('update', fork);
+      return { status: 201, conversation: fork };
     },
     // A7 Delegate (delegate.mjs). info: one chat as the tools need it; mode is the name in MODES, null until its agent runs.
     // A2 step 5: the chat's goal as its agent last said it, or null (none, or cleared).

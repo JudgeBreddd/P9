@@ -889,6 +889,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const made = await terminals.create({}, { cwd, typed: command, phone: !!c.get('device') });
     return reply(c, made.terminal ? { ...result, terminal: made.terminal } : { ...made, command });
   });
+  api.post('/chat/:id/fork', async (c) => reply(c, await chat.fork(c.req.param('id'), await json(c))));
   // N1 (threat model row N1): projects and a chat's project, title, archive and delete, on both listeners like the chat
   // routes (the phone's list groups by project). Shapes: apps/server/projects.mjs; every POST carries its x-p9-op.
   api.get('/projects', async (c) => reply(c, await chat.projects.list()));

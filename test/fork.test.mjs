@@ -1,0 +1,72 @@
+// Fork: a new chat that holds another one up to and including a reply. The stand-in agent keeps each session's prompts
+// in forks/ and says them back on 'recall', so a test sees what the forked session really holds.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { boot, call, events, until } from './delegate-helpers.mjs';
+
+const text = (event) => event.data?.content?.text;
+// Sends one message and waits for its turn to end; answers the reply's last event.
+async function turn(instance, id, message) {
+  const after = (await events(instance, id)).at(-1)?.cursor ?? 0;
+  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: message })).status, 202);
+  await until(instance, (event) => event.conversation === id && event.type === 'turn-end', after);
+  return (await events(instance, id)).findLast((event) => event.data?.sessionUpdate === 'agent_message_chunk');
+}
+async function chat(t, extra) {
+  const instance = await boot(t);
+  fs.mkdirSync(path.join(instance.workspace, 'forks'));
+  for (const flag of extra ?? []) fs.writeFileSync(path.join(instance.workspace, 'forks', flag), '');
+  const id = (await call(instance, '/chat', 'POST', { provider: 'claude', title: 'Plans' })).body.conversation;
+  return { instance, id, first: await turn(instance, id, 'plum'), second: await turn(instance, id, 'kite') };
+}
+const spent = async (instance) => { const { totals, samples } = (await call(instance, '/usage')).body; return { totals, samples }; };
+
+test('fork at an earlier reply: the new chat shows the history up to it, its agent holds only that, and the original is untouched', { timeout: 180000 }, async (t) => {
+  const { instance, id, first } = await chat(t);
+  const before = await events(instance, id), usage = await spent(instance);
+  const made = await call(instance, `/chat/${id}/fork`, 'POST', { at: first.cursor });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const fork = made.body.conversation, copied = await events(instance, fork);
+  assert.deepEqual(copied.filter((e) => e.type === 'user').map((e) => e.data.text), ['plum'], 'the message after the reply is not there');
+  assert.deepEqual(copied.map(text).filter(Boolean), ['echo:plum']);
+  assert.deepEqual(copied.find((e) => e.type === 'forked')?.data, { from: id, title: 'Plans' });
+  assert.ok(copied.find((e) => e.type === 'forked').cursor < copied.find((e) => e.type === 'user').cursor, 'the line that names the original comes first');
+  assert.ok(!copied.some((e) => e.data?.sessionUpdate === 'cursor_update' || e.data?.usage), 'no fork point and no usage is copied');
+  const row = (await call(instance, '/chat')).body.conversations.find((c) => c.id === fork);
+  assert.equal(row.title, 'Fork of Plans');
+  assert.deepEqual(await spent(instance), usage, 'the copy spent nothing');
+
+  assert.equal(text(await turn(instance, fork, 'recall')), 'recall:plum', 'the agent was forked at the first reply');
+  assert.equal(text(await turn(instance, fork, 'recall')), 'recall:plum,recall', 'and later starts are its own session');
+  assert.deepEqual((await events(instance, id)).map((e) => e.cursor), before.map((e) => e.cursor), 'the original has no new event');
+  assert.equal(text(await turn(instance, id, 'recall')), 'recall:plum,kite', 'and its agent still holds everything');
+});
+
+test('fork at the newest reply, and a fork of a fork', { timeout: 180000 }, async (t) => {
+  const { instance, id, second } = await chat(t);
+  const fork = (await call(instance, `/chat/${id}/fork`, 'POST', { at: second.cursor })).body.conversation;
+  assert.equal(text(await turn(instance, fork, 'recall')), 'recall:plum,kite');
+  const again = (await call(instance, `/chat/${fork}/fork`, 'POST', { at: (await events(instance, fork)).findLast((e) => text(e)).cursor })).body.conversation;
+  assert.equal(text(await turn(instance, again, 'recall')), 'recall:plum,kite,recall', 'a fork is forked like any chat');
+});
+
+test('fork where it cannot be: refused with no new chat; an agent that refuses says so in the new chat', { timeout: 180000 }, async (t) => {
+  const { instance, id, first, second } = await chat(t, ['no-points']);
+  const count = async () => (await call(instance, '/chat')).body.conversations.length;
+  const chats = await count();
+  assert.equal((await call(instance, `/chat/${id}/fork`, 'POST', { at: first.cursor })).body.error, 'fork-unavailable', 'an earlier reply with no fork point');
+  assert.equal((await call(instance, `/chat/${id}/fork`, 'POST', { at: first.cursor - 1 })).body.error, 'fork-unavailable', 'not a reply');
+  assert.equal((await call(instance, `/chat/${id}/fork`, 'POST', { at: 'x' })).status, 400);
+  assert.equal(await count(), chats);
+  const made = await call(instance, `/chat/${id}/fork`, 'POST', { at: second.cursor });
+  assert.equal(made.status, 201, 'the newest reply forks with no point: ' + JSON.stringify(made.body));
+  fs.writeFileSync(path.join(instance.workspace, 'forks', 'refuse'), '');
+  const fork = made.body.conversation, after = (await events(instance, fork)).at(-1).cursor;
+  await call(instance, `/chat/${fork}/prompt`, 'POST', { text: 'recall' });
+  const { hit } = await until(instance, (event) => event.conversation === fork && event.type === 'error', after);
+  assert.match(hit.data.message, /^The fork was not made/);
+  fs.rmSync(path.join(instance.workspace, 'forks', 'refuse'));
+  assert.equal(text(await turn(instance, fork, 'recall')), 'recall:plum,kite', 'the next message forks: nothing was faked meanwhile');
+});

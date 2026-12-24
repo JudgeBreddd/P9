@@ -187,12 +187,12 @@ export function v1Stream(stream) {
       const air = clientCapabilities?._meta?.jetbrains?.air, guesses = Array.isArray(air?.capabilities) && !air.capabilities.length;
       // Both versions' fields: an agent that only knows v1 answers 1 and reads its own.
       return { ...message, params: { ...message.params, info: clientInfo ?? { name: 'p9', version: '0' },
-        capabilities: { ...(clientCapabilities?.elicitation && { elicitation: clientCapabilities.elicitation }), ...(guesses && { _meta: { jetbrains: { air } } }) } } };
+        capabilities: { ...(clientCapabilities?.elicitation && { elicitation: clientCapabilities.elicitation }), ...(clientCapabilities?.session && { session: clientCapabilities.session }), ...(guesses && { _meta: { jetbrains: { air } } }) } } };
     }
     if (!v2 || message.id === undefined || !message.method) return message;
     const params = message.params ?? {};
     if (message.method === 'session/prompt') { sent.set(message.id, { prompt: params.sessionId }); turns.set(params.sessionId, { id: message.id, live: false }); }
-    else if (message.method === 'session/new' || message.method === 'session/resume') {
+    else if (message.method === 'session/new' || message.method === 'session/resume' || message.method === 'session/fork') {
       sent.set(message.id, { config: true });
       // v2 names each MCP server's transport; v1 leaves it off a stdio one. Without it codex-acp 2.6.0 refuses the session.
       if (Array.isArray(params.mcpServers)) return { ...message, params: { ...params, mcpServers: params.mcpServers.map((server) => (server.type ? server : { ...server, type: 'stdio' })) } };
@@ -298,7 +298,7 @@ export function v1Stream(stream) {
       // close, resume and list are v2's baseline, so v2 does not list them; v1 code asks before closing.
       return [{ ...message, result: { protocolVersion: r.protocolVersion, agentInfo: r.info, authMethods: r.authMethods ?? [], ...(r._meta && { _meta: r._meta }),
         agentCapabilities: { promptCapabilities: { image: !!session.prompt?.image, embeddedContext: !!session.prompt?.embeddedContext, audio: !!session.prompt?.audio },
-          mcpCapabilities: { http: !!session.mcp?.http, sse: !!session.mcp?.sse }, sessionCapabilities: { close: {}, resume: {}, list: {}, ...(session.systemPrompt && { systemPrompt: session.systemPrompt }) },
+          mcpCapabilities: { http: !!session.mcp?.http, sse: !!session.mcp?.sse }, sessionCapabilities: { close: {}, resume: {}, list: {}, ...(session.systemPrompt && { systemPrompt: session.systemPrompt }), ...(session.fork && { fork: session.fork }) },
           ...(r.capabilities?._meta && { _meta: r.capabilities._meta }) } } }];
     }
     if (!v2) return [message];

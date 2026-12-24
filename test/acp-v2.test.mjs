@@ -377,9 +377,9 @@ test('O578: Codex is asked for guesses only with its switch on; no other agent\'
     await p9.writable.getWriter().write({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 2, clientCapabilities } });
     return (await got).value.params.capabilities;
   };
-  const elicitation = { form: {} };
-  assert.deepEqual(await declared(helloCapabilities('codex', false, 2)), { elicitation });
-  assert.deepEqual(await declared(helloCapabilities('codex', true, 2)), { elicitation, _meta: { jetbrains: { air: { version: 1, capabilities: [] } } } });
+  const elicitation = { form: {} }, session = { cursors: {} };
+  assert.deepEqual(await declared(helloCapabilities('codex', false, 2)), { elicitation, session });
+  assert.deepEqual(await declared(helloCapabilities('codex', true, 2)), { elicitation, session, _meta: { jetbrains: { air: { version: 1, capabilities: [] } } } });
   assert.equal(helloCapabilities('codex', false, 1)._meta, undefined, 'nor on ACP 1');
   assert.equal(helloCapabilities('codex', true, 1)._meta, undefined, 'on ACP 1 nothing puts back what guesses change, so none are asked for');
   for (const id of ['claude', 'agy']) {
@@ -422,4 +422,16 @@ test('O578: a Codex question that takes another answer keeps its None of the abo
   assert.deepEqual(form.fields.map((f) => [f.key, f.kind, f.options?.map(([v]) => v)]), [['q', 'choice', ['A', 'B', 'None of the above']], ['q_note', 'text', undefined]], 'P9 draws it');
   assert.deepEqual((await asked(field(true, choice('A'), other))).properties.q.oneOf, [choice('A'), other], 'not twice when Codex adds it');
   assert.deepEqual((await asked(field(false, choice('A')))).properties.q.oneOf, [choice('A')], 'not on a question that takes no other answer');
+});
+
+test('fork: an ACP 2 agent is asked for its fork points, its fork capability is passed on, and session/fork names each MCP server\'s transport', async () => {
+  const toAgent = new TransformStream(), fromAgent = new TransformStream();
+  const p9 = v1Stream({ readable: fromAgent.readable, writable: toAgent.writable });
+  const write = p9.writable.getWriter(), agent = fromAgent.writable.getWriter(), read = p9.readable.getReader(), sent = toAgent.readable.getReader();
+  await write.write({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 2, clientCapabilities: helloCapabilities('claude', false, 2) } });
+  assert.deepEqual((await sent.read()).value.params.capabilities.session, { cursors: {} });
+  agent.write({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 2, info: { name: 'x' }, capabilities: { session: { fork: {} } } } });
+  assert.deepEqual((await read.read()).value.result.agentCapabilities.sessionCapabilities.fork, {});
+  await write.write({ jsonrpc: '2.0', id: 2, method: 'session/fork', params: { sessionId: 's', cursorId: 'c', cwd: '/w', mcpServers: [{ name: 'p9', command: 'node', args: [], env: [] }] } });
+  assert.equal((await sent.read()).value.params.mcpServers[0].type, 'stdio');
 });
