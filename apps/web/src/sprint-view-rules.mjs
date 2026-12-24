@@ -72,7 +72,7 @@ export const copiesFailed = (where, r) => `P9 could not list the folder sprints 
 export const copiesNone = where => `No folder sprints on ${where}.`;
 export const COPY_SHOWN = 'These are the files that were edited during the sprint, only in P9. Do you want to save them to your linked project folder?';
 export const COPY_STALE = 'A file changed since this was shown is refused.';
-export const copyRefusal = b => b?.refused || b?.error || b?.cause || 'refused';
+export const copyRefusal = b => !b ? 'P9 did not answer' : b.refused || b.error || b.cause || 'refused';
 export const copyChanges = p => p.changes.map(c => `${c.status} ${c.path}`);
 export const closeSaid = r => r.status === 200 ? '' : 'Not closed: ' + (r.body?.detail || r.body?.error || r.status || 'no answer');
 export const applySaid = r => r.status === 200 ? '' : 'Not saved: ' + (r.body?.refused || r.body?.detail || r.body?.error || r.status || 'no answer');

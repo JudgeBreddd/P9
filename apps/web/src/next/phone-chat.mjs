@@ -61,10 +61,10 @@ export const ownChat = () => { const p9 = /** @type {any} */ (globalThis).p9; re
 export const ownCall = (/** @type {string} */ action, body = {}) => ownChat()?.(action, body) ?? Promise.resolve({ status: 503, body: { error: 'daemon-unavailable' } });
 
 // The sprint screens' calls, each answered by the machine the project is on, which may be a linked one (the store's
-// chatCall, with its operation ID and retries). The project's id, not the lead's: a sprint not started may have no chat.
+// chatCall, with its operation ID and retries). No answer at all is {}, which each screen says in its own words.
+// The project's id, not the lead's: a sprint not started may have no chat.
 export const projectCall = (/** @type {string} */ project) => async (/** @type {string} */ action, /** @type {object} */ body = {}) => {
-  const r = await shownChat.call?.(project, action, body);
-  return r?.status ? r : { status: 503, body: { error: 'daemon-unavailable' } };
+  return await shownChat.call?.(project, action, body) ?? {};
 };
 
 // No agent ids: the routes that check them (agentTerminal, the agents fetch) are not /next's.
