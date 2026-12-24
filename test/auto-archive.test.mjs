@@ -133,7 +133,7 @@ test('O302: a paused sprint and a report with no verdict keep their chats; the o
   console.log('PASS O302 review: paused and awaiting-verdict chats kept; the owner\'s message brought an auto-archived chat back; the last check is kept');
 });
 
-// O625: an archive withdraws a worker's Asks, so the check would take a question from the user unseen.
+// An archive withdraws a worker's Asks, so the check would take a question from the user unseen.
 test('O625: a chat with an open Ask, a worker or not, is not archived as unused; once dismissed it is', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false }); // open_chat does not ask first

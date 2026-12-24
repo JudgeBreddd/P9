@@ -5,7 +5,7 @@
 // sprint in use loses no idle worker. Also left alone: a chat never sent to; one that is working, waiting on an answer
 // or not settled (archive_chat's rule, delegate.mjs unsettled); one with a worker still listed (it goes at a later check,
 // once its workers have); one a scheduled prompt (not paused) is from or to; one brought back from Archived within the hours;
-// a chat the owner pinned, with its workers (O305); one with an open Ask (its archive could take the question from the user, O625);
+// a chat the owner pinned, with its workers (O305); one with an open Ask (its archive could take the question from the user);
 // and a chat and its workers whole while their sprint is paused (its held messages are not events, so "used" does not see
 // them). A report with no verdict yet counts as use at the time it was made, for the same reason.
 // Each check that archived anything is kept in prefs ('archive-checks': [{ hours, at, ids }], oldest first) for a window

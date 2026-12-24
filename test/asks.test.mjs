@@ -83,7 +83,7 @@ test('an answer steers into a working chat, and opens a new chat in the folder, 
   await said(instance, moved.body.delivered.chat, 'mode:plan');
 });
 
-// O625: a worker's Asks go with it. Nobody is left to need the answer once it is archived; only stopped, it may still need it.
+// A worker's Asks go with it. Nobody is left to need the answer once it is archived; only stopped, it may still need it.
 test('a worker archived withdraws its open Ask, and one only stopped keeps it; a chat above it, at any depth, withdraws its Ask and no other chat does', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false }); // a worker starts its own worker without asking first
@@ -124,7 +124,7 @@ test('a worker archived withdraws its open Ask, and one only stopped keeps it; a
   console.log('PASS O625: archived withdraws, stopped keeps, a chat above withdraws');
 });
 
-// O625: the user can go on writing to a worker they archived. What it asks then is a new question, and P9 runs the archive's
+// The user can go on writing to a worker they archived. What it asks then is a new question, and P9 runs the archive's
 // hooks again at that turn's end.
 test('a worker the user writes to after archiving it keeps the Ask it makes then', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
@@ -188,7 +188,7 @@ test('asks store: at most 10 open per chat; answered and withdrawn are pruned af
   assert.equal((await asks.answer(ids[0], { text: 'A', via: 'list' })).ask.state, 'answered');
   assert.deepEqual(sent, [['c1', 'Answer to your Ask: Q0\n\nA\n\nIf you already went another way, say so before you redo anything.']]);
   asks.withdraw(ids[1], 'agent', 'c1');
-  // O625: P9's own question stays the user's, from the chat it is about and from one above it.
+  // P9's own question stays the user's, from the chat it is about and from one above it.
   const raised = asks.raise('c1', { question: 'Go on?', options: ['Yes', 'No'], act: { kind: 'none' } });
   for (const caller of ['c1', 'c0']) assert.equal(asks.withdraw(raised, 'agent', caller).error, 'not-your-ask');
   assert.equal(asks.withdraw(raised, 'user').ask.state, 'withdrawn');
