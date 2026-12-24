@@ -274,7 +274,7 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   // A held Ask, shown to the user (the front chat's lane could not answer it). held(id): its row while held, else null.
   const held = (id) => { const r = get(id); return r?.state === 'held' ? r : null; };
   const release = (id) => { if (db.prepare("UPDATE asks SET state = 'open', due = CASE WHEN chosen IS NULL THEN ? + minutes * ? END WHERE id = ? AND state = 'held'").run(now(), MINUTE, id).changes) { push(id); arm(); isOpen(id); } };
-  // Every Ask a chat has open or held, withdrawn by P9 (its front chat worker was archived: nobody is left to need the answer).
+  // Every Ask a chat had open or held at before, withdrawn by P9 (another chat started it, and it was archived: nobody is left to need the answer).
   const closeAll = (one, before) => { for (const { id } of db.prepare("SELECT id FROM asks WHERE chat = ? AND at <= ? AND state IN ('open', 'held')").all(one, before)) if (close(id, "state = 'withdrawn', withdrawnBy = 'p9'", [])) push(id); };
   const openOf = (one) => db.prepare("SELECT id, question FROM asks WHERE chat = ? AND state = 'open' ORDER BY at LIMIT 1").get(one) ?? null;
   // The Asks that wait on the user: one its agent already went on from waits for nothing.
