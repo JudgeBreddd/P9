@@ -85,7 +85,7 @@ export function ownLimit(info, error, at = Date.now()) {
 // Whether a rate-limit error says only that requests come too fast, not that the plan's usage ran out.
 const USED_UP = /(?<!not your )usage[\s_-]?limit|you['’]ve hit your\b.{0,40}\blimit\b|quota/i;
 export const onlyBusy = (error) => error.code !== QUOTA_EXCEEDED && error.data?.rateLimit?.status !== 'rejected'
-  && ![error.message, error.data?.errorKind, error.data?.codexErrorInfo, error.data?.code].some((said) => USED_UP.test(String(said ?? '')));
+  && ![error, error.error].flatMap((e) => [e?.message, e?.code, e?.data?.errorKind, e?.data?.codexErrorInfo, e?.data?.code]).some((said) => USED_UP.test(String(said ?? '')));
 
 // An agent that ends its turn normally at a limit says so in its reply. Only the reply's last line counts, and only as the
 // agents' own programs write it, so a chat that talks about limits is not taken for one that hit its own.

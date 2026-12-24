@@ -52,6 +52,7 @@ test('a refusal for sending too fast is told apart from a used-up plan', () => {
   assert.equal(onlyBusy(claude('Turn failed', { rateLimit: { status: 'rejected' } })), false);
   assert.equal(onlyBusy(Object.assign(new Error('Turn failed'), { code: -32003 })), false);
   assert.equal(onlyBusy(Object.assign(new Error('Turn failed'), { data: { codexErrorInfo: 'usageLimitExceeded' } })), false);
+  assert.equal(onlyBusy({ message: 'Turn failed', error: { data: { codexErrorInfo: 'usageLimitExceeded' } } }), false);
   for (const text of [CLAUDE, CODEX, OLLAMA]) assert.equal(onlyBusy(new Error(text)), false, text);
 });
 
