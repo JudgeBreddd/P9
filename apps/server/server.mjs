@@ -37,6 +37,7 @@ import { createMacros, attachLine } from './macros.mjs';
 import { createProcessRunner } from './macro-process.mjs';
 import { createGit, ghApi, ghWhy, githubCheckout } from './git-actions.mjs';
 import { createGithubCache } from './github-cache.mjs';
+import { createPrComments } from './pr-comments.mjs';
 import { createPrManage } from './pr-manage.mjs';
 import { createPrReview } from './pr-review.mjs';
 import { previewSock } from './preview-sock.mjs';
@@ -258,6 +259,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const github = createGithubCache({ db: ledger.db, gh: ghApi, why: ghWhy, changed: chat.wakeAll });
   chat.projectsChanged(github.relinked);
   const git = createGit({ link: chat.macroLink, cache: github, chatOf: (...pr) => prReview.find(...pr).chat, stopAfter: () => chat.stopAfter() || STOP_AFTER, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
+  const prComments = createPrComments({ linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request comments
   const prReview = createPrReview({ db: ledger.db, chat, link: chat.macroLink, linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request review
   const prManage = createPrManage({ chat, linkedRepo: git.linkedRepo, find: prReview.find, onBranch: prReview.onBranch, wrote: github.wrote }); // SECURITY.md § Managing a pull request
   const machine = createMachine({ db: ledger.db, version: VERSION });
@@ -955,6 +957,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/github/:number/manage', async (c) => reply(c, await prManage.read(c.req.param('id'), c.req.param('number'))));
   api.post('/chat/:id/github/:number/manage', async (c) => reply(c,
     await prManage.act(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
+  // Its review threads and comments, and the user's Reply, Resolve, Comment and 👍 (SECURITY.md § Pull request comments).
+  api.get('/chat/:id/github/:number/comments', async (c) => reply(c, await prComments.read(c.req.param('id'), c.req.param('number'))));
+  api.post('/chat/:id/github/:number/comments', async (c) => reply(c,
+    await prComments.act(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
   api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'), c.req.query('wide') === '1', c.req.query('fresh') === '1')));
   api.get('/chat/:id/github/:number', async (c) => reply(c,
     await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1', c.req.query('kept') === '1')));

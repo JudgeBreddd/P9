@@ -1,6 +1,7 @@
 import * as React from "react"
 import { GIT_WHY, METHOD, failText } from "../git-state.mjs"
 import { Artifacts, usePictures, type Artifact } from "./github-artifacts"
+import { GithubComments, type CommentsAnswer } from "./github-comments"
 import { GithubManage, type ManageAnswer } from "./github-manage"
 import { GithubReview, type ReviewAnswer } from "./github-review"
 import { shownChat } from "./phone-chat.mjs"
@@ -145,7 +146,7 @@ const outcomes = (later: Comment[]) => {
 }
 // One finding's own outcome, or a later comment's; undefined while it is open.
 const settled = (f: Finding, said?: Map<number, string> | null) => f.outcome ? outcomeWord(f.outcome) : said?.get(f.n)
-type Comment = ReferenceResult["comments"][number]
+type Comment = Omit<ReferenceResult["comments"][number], "id">
 
 // Fix findings: the newest findings block, less what later comments settled (outcomes, as the Comments tab shows it).
 // Only a block by someone GitHub ties to the repository counts: anyone can comment on a public one, and this text goes to
@@ -180,7 +181,7 @@ ${block}
 ${fence}`
 }
 
-function CommentCard({ c, later, jump, Markdown }: { c: Comment; later: Comment[]; jump?: (file: string) => void; Markdown: MarkdownView }) {
+function CommentCard({ c, later, jump, Markdown, end }: { c: Comment; later: Comment[]; jump?: (file: string) => void; Markdown: MarkdownView; end?: React.ReactNode }) {
   const [raw, setRaw] = React.useState(false)
   const findings = React.useMemo(() => findingsOf(c.body), [c.body])
   const said = React.useMemo(() => findings ? outcomes(later) : null, [findings, later])
@@ -188,7 +189,7 @@ function CommentCard({ c, later, jump, Markdown }: { c: Comment; later: Comment[
     <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
       <b className="font-medium text-foreground">{c.author || "GitHub user"}</b>{c.at && <span>{day(c.at)}</span>}
       {c.path && <span className="truncate font-mono">{c.path}</span>}
-      {findings && <Button type="button" variant="ghost" size="xs" className="ml-auto" onClick={() => setRaw(!raw)}>{raw ? "Hide raw" : "Show raw"}</Button>}
+      <span className="ml-auto flex items-center gap-1">{findings && <Button type="button" variant="ghost" size="xs" onClick={() => setRaw(!raw)}>{raw ? "Hide raw" : "Show raw"}</Button>}{end}</span>
     </p>
     {raw || !findings ? (raw ? <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs">{c.body}</pre> : <Markdown text={c.body} github />) : <>
       <Markdown text={c.body.split(/\n\s*\n/)[0]} github />
@@ -262,7 +263,7 @@ const WORK_WHY: Record<string, string> = {
   "github-reference-unavailable": "GitHub did not find this pull request.",
 }
 
-function GithubReferenceDialog({ number, chat, review, manage, carryOn, unarchive, openChat, read, artifacts, merge, work, say, ask, pane, close, back, openLink, Markdown }: {
+function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments, unarchive, openChat, read, artifacts, merge, work, say, ask, pane, close, back, openLink, Markdown }: {
   number: number
   /** The chat (or, on the GitHub page, maybe the project) the view was opened from. */
   chat: string
@@ -286,6 +287,8 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, unarchiv
   read: (diff?: boolean, kept?: boolean) => Promise<GithubAnswer>
   /** The pull request's artifacts, or one picture of one. */
   artifacts: (artifact?: number, picture?: number) => Promise<GithubAnswer>
+  /** The Comments tab: its read, or one act. */
+  comments: (act?: object) => Promise<CommentsAnswer>
   merge: (action: GithubMerge) => Promise<GithubAnswer>
   /** Work on PR: makes or finds the worktree and opens a chat there; what went wrong, or null. */
   work: (anyway: boolean) => Promise<string | { note: string } | null>
@@ -312,6 +315,8 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, unarchiv
   const [sameChat, setSameChat] = React.useState(false) // the review's Ask goes to this chat too: one Ask is enough
   const [picks, setPicks] = React.useState(0) // the review's chat was chosen by hand: Continue goes there
   const [tab, setTab] = React.useState<Tab>("overview")
+  const [talk, setTalk] = React.useState(false) // the Comments tab was opened: read then, and kept
+  const [said, setSaid] = React.useState<number | null>(null) // how many that read found
   const [target, setTarget] = React.useState<{ file: string; line: number } | null>(null)
   const panel = React.useRef<HTMLDivElement>(null)
   React.useEffect(() => {
@@ -407,9 +412,9 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, unarchiv
   // A P9 too old for this read has no such route: a linked machine's, or a phone's, answers a 404 with no word for it.
   const tooOld = art?.body?.error === "daemon-outdated" || (art?.status === 404 && !art.body?.error)
   const tabs: [Tab, string, number?][] = pull
-    ? [["overview", "Overview"], ["diff", "Diff"], ["checks", "Checks", item.checks?.length], ["comments", "Comments", item.comments.length], ["commits", "Commits", item.commits?.length],
+    ? [["overview", "Overview"], ["diff", "Diff"], ["checks", "Checks", item.checks?.length], ["comments", "Comments", said ?? item.comments.length], ["commits", "Commits", item.commits?.length],
       ...(art && !tooOld && (!artList || artList.length || tab === "artifacts") ? [["artifacts", "Artifacts", artList?.length] as [Tab, string, number?]] : [])]
-    : [["overview", "Overview"], ["comments", "Comments", item?.comments.length]]
+    : [["overview", "Overview"], ["comments", "Comments", said ?? item?.comments.length]]
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
       <DialogContent data-slot="github-reference" data-github-pane={pane} className="flex max-h-dvh flex-col gap-3 max-sm:h-dvh max-sm:max-w-none max-sm:rounded-none sm:h-5/6 sm:max-w-5xl">
@@ -474,7 +479,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, unarchiv
           {mergeError && <p role="alert" className="text-sm text-destructive">{mergeError}</p>}
           {merged && <p role="status" className="text-sm">Merged pull request #{number}.</p>}
           <div role="tablist" aria-label={pull ? "Pull request" : "Issue"} className="flex shrink-0 gap-1 overflow-x-auto border-b border-border max-sm:gap-0">
-            {tabs.map(([k, label, n]) => <Button key={k} type="button" variant="ghost" size="sm" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+            {tabs.map(([k, label, n]) => <Button key={k} type="button" variant="ghost" size="sm" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); if (k === "comments") setTalk(true) }}
               className="rounded-b-none border-0 border-b-2 border-transparent text-muted-foreground max-sm:px-1.5 aria-selected:border-b-link aria-selected:text-foreground">
               {label}{n != null && <span className="text-xs tabular-nums text-muted-foreground">{n}</span>}
             </Button>)}
@@ -488,11 +493,13 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, unarchiv
                 <span className="font-mono text-xs tabular-nums text-muted-foreground">{took(c.seconds)}</span>
                 {c.url && <Button type="button" variant="ghost" size="xs" onClick={() => openLink(c.url!)}>Log<ExternalLink /></Button>}
               </li>)}</ul>)}
-            {tab === "comments" && <div className="flex flex-col gap-2">
+            {talk && <div hidden={tab !== "comments"}><GithubComments where={`${item.repo}#${number}`} count={setSaid} pull={pull} call={comments} stamp={attempt} jump={pull ? jump : undefined}
+              refresh={() => void readRef.current().then((r) => { if (up.current && r.status === 200) setAnswer(r) })}
+              card={(c, later, end) => <CommentCard c={c} later={later} jump={pull ? jump : undefined} Markdown={Markdown} end={end} />} flat={<div className="flex flex-col gap-2">
               {item.commentsIncomplete && <p className="text-xs text-muted-foreground">Some comments may be missing.</p>}
               {item.comments.length === 0 && !item.commentsIncomplete && <p className="text-muted-foreground">No comments.</p>}
               {item.comments.map((c, i) => <CommentCard key={`${c.path ? "inline" : "thread"}-${c.id}`} c={c} later={item.comments.slice(i + 1)} jump={pull ? jump : undefined} Markdown={Markdown} />)}
-            </div>}
+            </div>} /></div>}
             {tab === "diff" && (patch?.status === 200 ? <div data-slot="pr-diff" className="flex flex-col gap-3">
               {files?.length ? files.map((f) => <FileDiff key={f.path} file={f} target={target?.file === f.path ? target.line : null} />) : <p className="text-muted-foreground">No diff.</p>}
               {patch.body?.truncated && <p className="text-xs text-muted-foreground">Showing the first part of the diff.</p>}
@@ -547,6 +554,7 @@ export default function GithubReferences({ chat, project, store, say, ask, onCha
   return number ? <GithubReferenceDialog key={number} number={number} chat={chat} openChat={onChat && ((id) => { show(null); if (id !== chat || pane === "page") onChat(id) })}
     review={(act) => call("githubReview", { id: chat, number, ...(act && { act }) }) as Promise<ReviewAnswer>}
     manage={(act) => call("githubManage", { id: chat, number, ...(act && { act }) }) as Promise<ManageAnswer>} carryOn={carryOn && number === first}
+    comments={(act) => call("githubComments", { id: chat, number, ...(act && { act }) }) as Promise<CommentsAnswer>}
     // Asked of the machine this view's chat is on: the pull request's chat is there too.
     unarchive={async (id) => (await shownChat.call?.(chat, "archiveChat", { id, archived: false })) ?? {}}
     close={() => show(null)} back={fromList ? () => show(0) : undefined}

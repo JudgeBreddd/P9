@@ -1,7 +1,8 @@
 // Agents survive a server update, and only an update: the end-to-end check on a real systemd user manager.
-// CI and the dev space have no user manager, so this is run by hand on a Linux machine that has one, whenever a change
-// touches scripts/chat-holder.mjs, apps/server/holders.mjs, the holder parts of chat.mjs (reattach, detach, shutdown),
-// process-tree.mjs launchTree, update.mjs or scripts/update-swap.mjs. How and why: test/systemd/README.md.
+// CI does not run it. Run it in the maintainers' dev space (name this file) or on a Linux machine that has a user
+// manager, whenever a change touches scripts/chat-holder.mjs, apps/server/holders.mjs, the holder parts of chat.mjs
+// (reattach, detach, shutdown), process-tree.mjs launchTree, update.mjs or scripts/update-swap.mjs. How and why:
+// test/systemd/README.md.
 //
 //   node test/systemd/survive-update.mjs            (all of it, about 3 minutes)
 //   node test/systemd/survive-update.mjs crash      (only the checks whose name has "crash")
