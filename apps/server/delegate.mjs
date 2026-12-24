@@ -1455,8 +1455,8 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     const peer = chat.links?.peer(caller, args.chat) === true, when = peer ? 'queue' : args.when;
     const target = chat.info(args.chat), picked = modeFor(caller, target);
     if (picked.error) return picked;
-    // A message to a working chat joins the turn it is in, or the next one with whatever else waits, in that turn's mode
-    // and not the one picked above. So a chat working wider than the sender (or in a mode not known yet) takes nothing. Not a
+    // A message to a working chat joins the turn it is in (from its lead or its worker), or the next one with whatever else
+    // waits, in that turn's mode and not the one picked above. So a chat working wider than the sender (or in a mode not known yet) takes nothing. Not a
     // linked chat's, whose own turn runs in the mode picked; one that takes a waiting message's place is held to it.
     if ((!peer || args.replaces !== undefined) && stateOf(target) === 'working' && !(tierOf(target.provider, target.mode) <= picked.ceiling)) {
       return { error: 'mode-escalation', detail: 'It is running wider than you; wait_chat, then send.' };

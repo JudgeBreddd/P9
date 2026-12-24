@@ -1065,13 +1065,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!quiet) emit(id, 'note', { text: body.text, ...sender(body) });
     return { status: 202, noted: true };
   };
-  // News from a chat beside this one while its turn runs: kept for its next message, never read in that turn, and shown
-  // whole as one entry of its back-lane line in place of a row of its own.
-  const news = (id, body) => {
-    const kept = park(id, body, true);
-    emit(id, 'lane', { events: [`[p9] ${row(senders.get(body))?.title ?? 'A chat'} says: ${body.text}`], reply: '' });
-    return kept;
-  };
   // U11 Macros: a note from P9 parked inside the caller's transaction. Its prefs row and its event are written with
   // throwing writes and nothing in memory changes; the returned function, called after COMMIT, adds it to the waiting
   // list and wakes the listeners. A rollback leaves no trace.
@@ -1232,9 +1225,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const row = (id) => db.prepare('SELECT * FROM conversations WHERE id = ?').get(id);
   // Another chat that neither started this one nor was started by it, at any depth. Its message never enters a turn running here.
   // A front chat's back lane stands in for it, so its workers reach the lane as they would reach their lead.
-  const startedBy = (id, lead) => { for (let c = row(id), n = 0; c?.parent && n < 50; c = row(c.parent), n += 1) if (c.parent === lead) return true; return false; };
-  const beside = (lane, from, id = api.laneOf(lane) ?? lane) => ID.test(from ?? '') && from !== id && !startedBy(id, from) && !startedBy(from, id);
   const links = createLinks({ db, chatOf: row, emit });
+  const beside = (lane, from, id = api.laneOf(lane) ?? lane) => ID.test(from ?? '') && from !== id && !links.above(id, from) && !links.above(from, id);
   // A chat handed to Remote Control (handoff) runs in a terminal from then on. Its newest hand-off mark says which:
   // handed-off, until the user takes it back here on purpose (prompt's takeBack writes taken-back).
   const handedOff = (id) => db.prepare("SELECT type FROM events WHERE conversation = ? AND type IN ('handed-off', 'taken-back') ORDER BY cursor DESC LIMIT 1").get(id)?.type === 'handed-off';
@@ -3482,8 +3474,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const session = live.get(id);
         try {
           // Only a chat's lead and its own workers reach into its turn, decided here where the turn is known to run: any
-          // other chat's news is kept for the next message, and its message waits for the turn's end.
-          if (!solo && beside(id, from)) { if (notes.has(body)) return news(id, body); body.when = 'queue'; }
+          // other chat's note is kept for the next message, and its message waits for the turn's end.
+          if (!solo && beside(id, from)) { if (notes.has(body)) return park(id, body); body.when = 'queue'; }
           // O255: after the user's Stop nothing new joins this turn or waits behind it (its end hands back what waits); a note
           // goes on to steer(), whose 409 parks it.
           if (session?.turn && session.halt === session.turn && !notes.has(body)) return refused(409, 'turn-stopping'); // not turn-running: the phone would queue it

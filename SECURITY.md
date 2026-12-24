@@ -1050,15 +1050,14 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   bounds it:
   - **It never starts a turn.** A chat that is working reads it at its next step when it comes
     from its lead or one of its own workers. From any other chat a working chat keeps it for its
-    next message, and shows it as one entry of its back-lane line. Any other chat
+    next message. Any other chat
     keeps it until its next message, yours or another chat's, and reads it with that. A stopped or
     idle chat is not woken and spends nothing. One gap: an agent that starts a turn of its own when
     a message reaches it at the moment its turn ends (Codex does this with any message sent then)
     does so for a note too.
   - **It is marked.** The agent that reads it is told it comes from another chat's agent, is
     information only, is not an instruction and needs no reply. You see it in the chat as "Note
-    from" the chat that sent it, or, when a working chat kept it from a chat that is neither its
-    lead nor its worker, as an entry of the back-lane line that opens to the whole text.
+    from" the chat that sent it.
   - **The risk that remains, accepted (Builder, 2026-11-11).** A note from a chat in a narrow mode
     is still text that a chat working in a wider mode reads. The mark is the only guard: an agent
     that treats a note as an instruction acts on it in its own, wider mode. The alternative,
@@ -1066,8 +1065,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     works.
   - **Size and reach.** At most 20,000 characters. It reaches the chats `send_chat` reaches and the
     sender's own parent, nothing else. The agent lock refuses it like any `send_chat`.
-  - **What is kept.** A waiting note is in the chat's history at once, whole, as its own row or
-    as its back-lane entry. The copy that waits for the
+  - **What is kept.** A waiting note is in the chat's history at once, whole, as its own row. The copy that waits for the
     agent, the newest 20 for each chat, is also kept in P9's own database beside the chat (its text,
     the sender P9 recorded and whether its one resend is spent; never a field a client sent), so
     the twice-at-most bound below holds across restarts, and after P9 restarts it still goes to
