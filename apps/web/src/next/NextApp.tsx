@@ -47,7 +47,7 @@ import {
 import { cn } from "@/lib/utils"
 import { AskCard } from "@/components/ui/ask-card"
 import type { QuestionField } from "./question-form"
-const QuestionForm = lazy(() => import("./question-form").then((m) => ({ default: m.QuestionForm })))
+const QuestionForm = lazy(() => import("./question-form"), "QuestionForm")
 const QUEUED_HINT = "A message sent now waits on this phone and goes once you answer this."
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
@@ -85,7 +85,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { UsagePace } from "@/components/ui/usage-pace"
 import { WorkspacePanel, type WorkspaceInfo, type WorkspaceSection } from "@/components/ui/workspace-panel"
 import type { WorkerSprint } from "./workers"
-const WorkersSection = lazy(() => import("./workers").then((m) => ({ default: m.WorkersSection })))
+const WorkersSection = lazy(() => import("./workers"), "WorkersSection")
 import {
   ContextMenu,
   ContextMenuCheckboxItem,
@@ -109,7 +109,7 @@ import {
 import { createFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import type { UserAsk } from "./ask-block"
-const AskBlock = lazy(() => import("./ask-block").then((m) => ({ default: m.AskBlock })))
+const AskBlock = lazy(() => import("./ask-block"), "AskBlock")
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs"
@@ -125,14 +125,14 @@ import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
-const CodeView = lazy(() => import("@/components/ui/code-view").then((m) => ({ default: m.CodeView })))
+const CodeView = lazy(() => import("@/components/ui/code-view"), "CodeView")
 import { KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
 import { commands } from "../commands.mjs"
-const AgentGoal = lazy(() => import("./goal-line").then((m) => ({ default: m.AgentGoal })))
-const GoalLine = lazy(() => import("./goal-line").then((m) => ({ default: m.GoalLine })))
-const QuickNote = lazy(() => import("./quick-note").then((m) => ({ default: m.QuickNote })))
-const NoteDot = lazy(() => import("./quick-note").then((m) => ({ default: m.NoteDot })))
+const AgentGoal = lazy(() => import("./goal-line"), "AgentGoal")
+const GoalLine = lazy(() => import("./goal-line"), "GoalLine")
+const QuickNote = lazy(() => import("./quick-note"), "QuickNote")
+const NoteDot = lazy(() => import("./quick-note"), "NoteDot")
 import { canonKey } from "../../../../packages/protocol/index.mjs"
 import type { RemoteStatus } from "./remote-connect"
 import type { MoveBus, MoveEvent, MoveStore } from "./move"
@@ -143,14 +143,14 @@ type ToChat = { path: string; lines?: string; text?: string }
 let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false, focusWired = false
 // The sidebar rows' hover card loads the first time one opens (it is never on screen at startup).
 // A project's page loads the first time one opens (never on screen at startup; pays for the hover card's bytes).
-const ProjectPage = lazy(() => import("./project-page").then((m) => ({ default: m.ProjectPage })))
-const MachineIcon = lazy(() => import("./machine-icon").then((m) => ({ default: m.MachineIcon })))
+const ProjectPage = lazy(() => import("./project-page"), "ProjectPage")
+const MachineIcon = lazy(() => import("./machine-icon"), "MachineIcon")
 import { agentColour, nameParts, namesIn } from "./at-names.mjs"
 import type { PreviewStore } from "./link-preview"
 const LinkPreview = lazy(() => import("./link-preview"))
-const ThreadPeek = lazy(() => import("./thread-peek").then((m) => ({ default: m.ThreadPeek })))
-const CarryDialog = lazy(() => import("./carry-ui").then((m) => ({ default: m.CarryDialog })))
-const CarryStrip = lazy(() => import("./carry-ui").then((m) => ({ default: m.CarryStrip })))
+const ThreadPeek = lazy(() => import("./thread-peek"), "ThreadPeek")
+const CarryDialog = lazy(() => import("./carry-ui"), "CarryDialog")
+const CarryStrip = lazy(() => import("./carry-ui"), "CarryStrip")
 const RemoteConnect = lazy(() => import("./remote-connect"))
 const RemoteFolders = lazy(() => import("./remote-folders"))
 const ServerMenu = lazy(() => import("./server-menu"))
@@ -167,7 +167,7 @@ import { Bell, restart as restartP9 } from "./bell"
 import { wireRemoteNotices } from "./remote-notices"
 import { ChatSearch, type SearchHit } from "./chat-search"
 import { Box, focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
-const SettingsWindow = lazy(() => import("./settings").then((m) => ({ default: m.SettingsWindow })))
+const SettingsWindow = lazy(() => import("./settings"), "SettingsWindow")
 import { tellMode } from "./session-mode"
 import { oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
 const ChatPet = lazy(() => import("./pets"))
@@ -178,27 +178,27 @@ const ScheduleDialog = lazy(() => import("./schedule"))
 const Jobs = lazy(() => import("./jobs"))
 const Updates = lazy(() => import("./updates-popover"))
 // The picture viewer: loaded the first time a picture is opened.
-const PictureView = lazy(() => import("./picture-view").then((m) => ({ default: m.PictureView })))
-const ScheduledSection = lazy(() => import("./schedule").then((m) => ({ default: m.ScheduledSection })))
+const PictureView = lazy(() => import("./picture-view"), "PictureView")
+const ScheduledSection = lazy(() => import("./schedule"), "ScheduledSection")
 const SprintScripts = lazy(() => import("./sprint-scripts"))
 const SprintPage = lazy(() => import("./sprint-page"))
 const SprintSetup = lazy(() => import("./sprint-setup"))
-const MacroInputs = lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
-const MacroOutput = lazy(() => import("./macro-form").then((m) => ({ default: m.MacroOutput })))
-const PreviewPanel = lazy(() => import("./preview").then((m) => ({ default: m.PreviewPanel })))
+const MacroInputs = lazy(() => import("./macro-form"), "MacroInputs")
+const MacroOutput = lazy(() => import("./macro-form"), "MacroOutput")
+const PreviewPanel = lazy(() => import("./preview"), "PreviewPanel")
 // Dev Focus (the editor view, its files-only width and the terminal drawer): loaded on the first switch to Dev.
-const DevFocus = lazy(() => import("./dev").then((m) => ({ default: m.DevFocus })))
+const DevFocus = lazy(() => import("./dev"), "DevFocus")
 const loadFiles = () => import("./files")
-const LiveFiles = lazy(() => loadFiles().then((m) => ({ default: m.LiveFiles })))
-const PhoneFiles = lazy(() => loadFiles().then((m) => ({ default: m.PhoneFiles })))
-const Terminal = lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
-const PhoneBento = lazy(() => import("./phone-board").then((m) => ({ default: m.PhoneBento })))
-const DeskBento = lazy(() => import("./phone-board").then((m) => ({ default: m.DeskBento })))
-const ReplyFile = lazy(() => loadFiles().then((m) => ({ default: m.ReplyFile })))
+const LiveFiles = lazy(() => loadFiles(), "LiveFiles")
+const PhoneFiles = lazy(() => loadFiles(), "PhoneFiles")
+const Terminal = lazy(() => import("./dev"), "TerminalDrawer")
+const PhoneBento = lazy(() => import("./phone-board"), "PhoneBento")
+const DeskBento = lazy(() => import("./phone-board"), "DeskBento")
+const ReplyFile = lazy(() => loadFiles(), "ReplyFile")
 const Anymouse = lazy(() => import("./anymouse"))
 const CommandListDialog = lazy(() => import("./command-list"))
 const GithubPage = lazy(() => import("./github-page"))
-const UsagePage = lazy(() => import("./usage-page").then((m) => ({ default: m.UsagePage })))
+const UsagePage = lazy(() => import("./usage-page"), "UsagePage")
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
 const moveBus: MoveBus = { q: [], take: null }
@@ -3946,7 +3946,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 }}
                 disabled={!!awayLine}
                 placeholder={
-                  away?.state === "moved" ? "This chat carries on at " + (away.movedTo || "the remote") + (away.carried ? ": open it from the chats list" : ": open it there (the title-bar badge switches to it)")
+                  away?.state === "moved" && !away.carried ? "This chat carries on at " + (away.movedTo || "the remote") + ": open it there (the title-bar badge switches to it)"
                   : awayLine ? awayLine
                   : guess && !tapGuess ? guess + " (Tab to use)"
                   : isDesktop
