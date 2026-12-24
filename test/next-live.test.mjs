@@ -1859,6 +1859,53 @@ test('/next: Show earlier puts the older page above and the message being read s
   assert.deepEqual(errors, []);
 });
 
+test('/next: Show earlier in a chat too short to scroll keeps the text read where it was, in a shorter window too', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  // 250 short messages, then two questions whose replies are a page of events each and one line on the screen.
+  const turn = (from, ask) => [ev(from, A, 'user', { text: ask }), ...Array.from({ length: 199 }, (_, i) => ev(from + 1 + i, A, 'update',
+    { sessionUpdate: 'agent_message_chunk', messageId: 'r' + from, content: { type: 'text', text: '.' } }))];
+  const HISTORY = [...Array.from({ length: 250 }, (_, i) => ev(i + 1, A, 'user', { text: 'm' + (i + 1) })), ...turn(251, 'ask one'), ...turn(451, 'ask two')];
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 650 } };
+      if (action === 'events' && body.only) {
+        const all = HISTORY.filter(e => body.only.includes(e.conversation) && e.cursor <= (body.until ?? Infinity)), events = all.slice(-body.tail);
+        return { status: 200, body: { events, cursor: 650, ...(events.length < all.length && { more: { [body.only[0]]: events[0].cursor } }) } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const msg = text => page.getByText(text, { exact: true });
+  const y = async text => (await msg(text).boundingBox()).y;
+  const scroller = page.locator('[data-slot="thread-scroll"]'), earlier = page.locator('[data-slot="show-earlier"]');
+  await msg('ask two').waitFor({ timeout: 15000 });
+  assert.ok(await scroller.evaluate(e => e.scrollHeight <= e.clientHeight), 'the chat is too short to scroll');
+  const shot = async name => { if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT short-chat-' + name + ' ' + (await page.screenshot()).toString('base64')); };
+  const before = await y('ask two');
+  await shot('before');
+  await earlier.click();
+  await msg('ask one').waitFor({ state: 'attached' });
+  await shot('after');
+  assert.ok(Math.abs(await y('ask two') - before) < 3, `a short older page: the text read stays put (${before} then ${await y('ask two')})`);
+  // Again from the top, with the blank now kept under the chat: it does not count as the chat's own height.
+  await scroller.evaluate(e => { e.scrollTop = 0; });
+  const again = await y('ask one');
+  await earlier.click();
+  await msg('m250').waitFor({ state: 'attached' });
+  assert.ok(Math.abs(await y('ask one') - again) < 3, `a long older page: the text read stays put (${again} then ${await y('ask one')})`);
+  // A shorter window (a phone's keyboard) takes the blank, not the text.
+  await page.setViewportSize({ width: 1440, height: 500 });
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  assert.ok(Math.abs(await y('ask one') - again) < 3, `a shorter window keeps the text read in view (${again} then ${await y('ask one')})`);
+  await shot('low-window');
+  assert.deepEqual(errors, []);
+});
+
 test('/next: the top bar leaves the window buttons their room and drags the window, its buttons still pressable', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });

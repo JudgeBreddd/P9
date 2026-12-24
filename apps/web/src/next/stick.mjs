@@ -19,3 +19,21 @@ export function follow(el) {
 // The follow starts again only at the end itself: a view a little short of it is the reader's place, even when a redraw
 // (the browser's scroll anchoring as a line above changes height) moved it down without them.
 export const atEnd = (el) => gap(el) <= 2
+// The thread column's own height, without the blank readAt keeps under it.
+export function columnHeight(el, column) {
+  const kept = column.style.minHeight, top = el.scrollTop
+  if (!kept) return column.offsetHeight
+  column.style.minHeight = ""
+  const height = column.offsetHeight
+  column.style.minHeight = kept
+  el.scrollTop = top // the shorter column may have clamped it
+  return height
+}
+// Put the view at top and say where it rests. A column too short to scroll that far keeps the blank it had under its last
+// line; newer lines fill it, and it follows the scroller's own height (a phone's keyboard).
+export function readAt(el, column, top) {
+  column.style.minHeight = ""
+  if (top > end(el)) column.style.minHeight = `calc(100% + ${top}px)`
+  el.scrollTop = top
+  return restTop(el)
+}

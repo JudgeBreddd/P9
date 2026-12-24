@@ -111,7 +111,7 @@ import type { UserAsk } from "./ask-block"
 const AskBlock = lazy(() => import("./ask-block").then((m) => ({ default: m.AskBlock })))
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
-import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs"
+import { atEnd, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { askingChat } from "../phone-projects.mjs"
@@ -1940,7 +1940,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const line = el.querySelector<HTMLElement>('[data-slot="lane-line"]'), column = el.querySelector('[data-slot="thread-column"]')
     return line && column ? line.offsetHeight + (parseFloat(getComputedStyle(column).rowGap) || 0) : 0
   }
-  // Show earlier pressed: how far the view was from the bottom, kept until the older page is drawn.
+  // Show earlier pressed: how far the view's top was from the chat's last line, kept until the older page is drawn.
   const earlierRef = React.useRef<{ below: number; line: number; pages?: number } | null>(null)
   // Where the scroller was last seen at rest: set by the reader's scroll (onScroll) and by each scroll made here, so a scroll
   // made here is never read later as the reader's own. movedUp: the reader scrolled up since then, and its scroll event has
@@ -1955,13 +1955,14 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     setFarUp(false)
     readTopRef.current = 0 // the chat left behind's place stops nothing here
     earlierRef.current = null // a page still loading for the chat left behind does not move this one
+    if (threadColRef.current) threadColRef.current.style.minHeight = "" // nor does the blank kept under it
   }, [activeChat?.id])
   React.useLayoutEffect(() => {
     const el = threadScrollRef.current
     // Show earlier's page went in above (the store counted one more page): the reader stays where they were (the old screen's
     // rule), not at the top. A live event or a failed read meanwhile leaves it waiting for the page.
-    const pressed = earlierRef.current
-    if (el && pressed && activeChat?.pages !== pressed.pages) { el.scrollTop = el.scrollHeight - pressed.below - (laneHeight(el) - pressed.line); earlierRef.current = null; readTopRef.current = el.scrollTop }
+    const pressed = earlierRef.current, column = threadColRef.current
+    if (el && column && pressed && activeChat?.pages !== pressed.pages) { readTopRef.current = readAt(el, column, columnHeight(el, column) - pressed.below - (laneHeight(el) - pressed.line)); earlierRef.current = null }
     else if (el && followRef.current && !page && !projectPage && chatShown) { // a page drawn in this scroller keeps its own place
       if (movedUp(el)) followRef.current = false
       else readTopRef.current = follow(el)
@@ -1971,6 +1972,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // again puts the reader back where they were, or at the bottom when they were following.
   React.useLayoutEffect(() => {
     const el = threadScrollRef.current
+    if (page || projectPage || !chatShown) { // a page drawn here has no blank under it, and an older page still loading does not move it
+      earlierRef.current = null
+      if (threadColRef.current) threadColRef.current.style.minHeight = ""
+    }
     if (el && !page && !projectPage && chatShown) { if (followRef.current) readTopRef.current = follow(el); else { el.scrollTop = readTopRef.current; readTopRef.current = restTop(el) } }
   }, [page, projectPage, chatShown])
   // The scroller itself got shorter (a phone's pinned cards opened above the box, the box grew): no redraw runs the follow
@@ -3490,8 +3495,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   size="xs"
                   data-slot="show-earlier"
                   onClick={() => {
-                    const el = threadScrollRef.current
-                    if (el) earlierRef.current = { below: el.scrollHeight - el.scrollTop, line: laneHeight(el), pages: activeChat.pages }
+                    const el = threadScrollRef.current, column = threadColRef.current
+                    if (el && column) earlierRef.current = { below: columnHeight(el, column) - el.scrollTop, line: laneHeight(el), pages: activeChat.pages }
                     ;(store as { showEarlier?: (id: string) => void }).showEarlier?.(activeChat.id)
                   }}
                   className="self-center text-muted-foreground"
