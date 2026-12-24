@@ -19,7 +19,7 @@ const LIFE = [
   ['switched', { from: 'claude', to: 'claude', profile: FAR, mode: 'Manual', by: 'user', handover: 'x'.repeat(2000) }],
   ['user', { text: 'two' }], cost(3), end(500),
   ['switched', { from: 'claude', fromProfile: FAR, to: 'codex', mode: 'Read-only', by: 'user', handover: 'y' }],
-  ['config', { model: { current: 'gpt-9', options: [] } }],
+  ['config', { model: { current: 'cdx-9', options: [] } }],
   ['user', { text: 'three' }], cost(5, 70), end(200),
   ['switched', { from: 'codex', to: 'claude', mode: 'Manual', by: 'user', resumes: true }],
 ];
@@ -77,4 +77,23 @@ test('Switch usage: a switched chat\'s turns stay with the agent that ran them a
   assert.deepEqual(seen(ledger), both, 'after the delete, read from the start');
   assert.deepEqual(ledger.usage().contexts.map((c) => [c.conversation, c.provider, c.used]), [[Y, 'codex', 30]]);
   console.log('PASS Switch usage: plan 1300 in / $7.50 and the profile 500 in / $3 as it happened, from the start and after the delete; the chat itself $10.50 over 4 turns; a switch empties the context meter');
+});
+
+test('Switch usage: a chat deleted while it is on a profile, its other events already blanked by the old-chat cleanup, leaves the plan\'s share and the profile\'s where they were', async (t) => {
+  const { ledgerFile } = await scratch(t);
+  let ledger = openLedger(ledgerFile);
+  t.after(() => { try { ledger.db.close(); } catch {} });
+  for (const event of LIFE.slice(0, 7)) { live(ledger, X, event); ledger.usage(); }
+  const want = { totals: { inputTokens: 1000, outputTokens: 1, cachedTokens: 0, costUsd: 2 }, samples: 1, profiles: WANT.profiles };
+  assert.deepEqual(seen(ledger), want, 'before the delete');
+  // The cleanup blanks first: the chat's switches must still be there for the delete to split its spend by agent.
+  assert.ok(ledger.blank(X, 1000) > 0, 'the cleanup blanked nothing');
+  const { usage } = ledger.remove(X);
+  assert.deepEqual([usage.inputTokens, usage.costUsd], [500, 3], 'the event\'s own figures are the profile\'s');
+  assert.deepEqual(usage.parts.map((p) => [p.profile, p.inputTokens, p.costUsd, p.samples]), [[null, 1000, 2, 1]], 'the plan\'s share is its one other part');
+  ledger.append(X, 'deleted', { usage });
+  assert.deepEqual(seen(ledger), want, 'after the delete');
+  ledger = again(ledger, ledgerFile);
+  assert.deepEqual(seen(ledger), want, 'after the delete, read from the start');
+  console.log('PASS Switch usage: deleted on a profile after the cleanup: plan 1000 in / $2 in parts, the profile 500 in / $3 as the event\'s own, the same read from the start');
 });

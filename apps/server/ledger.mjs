@@ -7,7 +7,7 @@ import { copyFileSync, existsSync, linkSync, readdirSync, readFileSync, renameSy
 import path from 'node:path';
 import { RAISE, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
 import { checkpoint } from './checkpoint.mjs';
-import { agentKey } from './handover.mjs';
+import { agentKey } from './agents.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const WEEK = 7 * 24 * 3600 * 1000;
@@ -318,8 +318,8 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   // A chat that switched agents is a row of stretches, one per agent it was on. A usage row belongs to the agent of its
   // stretch, not to the one the chat is on now, and each session's running cost is kept under a key of its own (the
   // chat's id for its first stretch), so a new session's cost never replaces an earlier one's. An agent that got its
-  // old session back goes on under that session's key. placed gives a row its stretch: the switch that ended it (none
-  // for the stretch the chat is in) and its cost key.
+  // old session back goes on under that session's key. stretchOf sets a row's cost key and returns the switch that ended
+  // its stretch (none for the stretch the chat is in).
   const stretches = (ids) => {
     const chats = new Map();
     const agent = (provider, profile) => { try { return agentKey(provider, profile && JSON.parse(profile)); } catch { return provider; } };
@@ -332,7 +332,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     }
     return chats;
   };
-  const placed = (chats, row) => {
+  const stretchOf = (chats, row) => {
     const chat = chats.get(row.conversation), end = chat?.ends.find((e) => e.cursor > row.cursor);
     row.costKey = end ? end.key : chat?.key;
     return end;
@@ -346,7 +346,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     const profiles = new Map(statements.usageProfiles.all().map((r) => [r.key.slice('profile:'.length), r.value]));
     const chats = stretches([...new Set(rows.map((row) => row.conversation))]);
     for (const row of rows) {
-      const end = placed(chats, row);
+      const end = stretchOf(chats, row);
       row.provider = end ? end.provider : providers.get(row.conversation); row.profile = end ? end.profile : profiles.get(row.conversation);
       add(fold, row);
       if (end) fold.contexts.delete(row.conversation);
@@ -469,7 +469,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     // call reads only that chat's usage rows after it. usage is null until the chat reports a turn's tokens or a cost.
     spent(id, into = fresh()) {
       const rows = statements.spent.all(id, into.cursor), chats = stretches(rows.length ? [id] : []);
-      for (const row of rows) { placed(chats, row); add(into, row); }
+      for (const row of rows) { stretchOf(chats, row); add(into, row); }
       let costUsd = 0;
       for (const amount of into.costs.values()) costUsd += amount;
       const { inputTokens, outputTokens, cachedTokens } = into.totals;
@@ -495,7 +495,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       try { now = db.prepare('SELECT value FROM prefs WHERE key = ?').get('profile:' + id)?.value ?? null; const p = JSON.parse(now ?? 'null'); if (typeof p?.id === 'string') profile = { id: p.id, name: String(p.name) }; } catch {}
       // Its own fold, each row with the agent that ran it: the plan's part in own, a profile's part in own.profiles.
       const own = fresh(), chats = stretches([id]);
-      for (const row of statements.spent.all(id, 0)) { const end = placed(chats, row); row.profile = end ? end.profile : now; add(own, row); }
+      for (const row of statements.spent.all(id, 0)) { const end = stretchOf(chats, row); row.profile = end ? end.profile : now; add(own, row); }
       const sum = (map) => { let n = 0; for (const amount of map.values()) n += amount; return n; };
       const part = (from) => ({ ...from.totals, costUsd: sum(from.costs), samples: from.samples });
       // The event's own figures are those of the agent the chat is on; what it spent elsewhere goes in parts.
