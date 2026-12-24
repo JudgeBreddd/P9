@@ -1079,7 +1079,12 @@ test('the Updates popover leaves a too-old program to its Update button, and giv
     const programs = [program('claude', 'Claude Code', '2.1.200', '2.1.400', '2.1.300'), program('codex', 'Codex', '0.170.0', '0.180.0', '0.177.4')];
     window.p9 = { updates: async () => ({ state: 'idle' }), chat: async (action, body) => {
       if (action === 'programs') return { status: 200, body: { programs } };
-      if (action === 'updateProgram') return { status: 200, body: { before: '0.170.0', after: '0.170.0', failed: true, output: 'no network', program: programs.find((p) => p.id === body.agent) } };
+      // The first try changes nothing; the second moves the version but stops short of what P9 needs.
+      if (action === 'updateProgram') {
+        const after = window.tried ? '0.175.0' : '0.170.0';
+        window.tried = true;
+        return { status: 200, body: { before: '0.170.0', after, failed: after === '0.170.0', output: after === '0.170.0' ? 'no network' : '', program: { ...programs.find((p) => p.id === body.agent), version: after } } };
+      }
       throw new Error('not in this test');
     } };
   });
@@ -1099,6 +1104,8 @@ test('the Updates popover leaves a too-old program to its Update button, and giv
   await shot('updates-popover-failed-dark');
   await page.evaluate(() => document.documentElement.classList.remove('dark'));
   await shot('updates-popover-failed-light');
+  await pop.getByRole('button', { name: 'Update', exact: true }).last().click();
+  await pop.getByText('Codex is now 0.175.0, still too old for P9. In a terminal: codex update').waitFor();
 });
 
 // The sidebar's Updates arrow, colored while a P9 update is ready or an agent program is too old. It opens the Updates popover: a row for P9 and one for

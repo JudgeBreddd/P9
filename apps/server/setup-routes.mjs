@@ -189,7 +189,7 @@ export function setupRoutes(outer) {
   const program = async (agent, phone, ask) => {
     const [cli, latest] = await Promise.all([agentCli(agent), ask ? latestCli(agent) : null]);
     const name = CATALOG.find((a) => a.id === agent).name;
-    const message = cli.error === 'too-old' ? `${name} ${cli.version} is too old for P9, which needs ${CLI_OF[agent].min} or newer.` : phone ? pathless(cli) : cli.message ?? null;
+    const message = cli.short ?? (phone ? pathless(cli) : cli.message ?? null);
     return { id: agent, name, version: cli.version ?? null, latest, error: cli.error ?? null, message,
       install: process.platform === 'win32' ? CLI_OF[agent].installWindows : CLI_OF[agent].install, update: CLI_OF[agent].update };
   };
@@ -205,7 +205,7 @@ export function setupRoutes(outer) {
       const phone = !!c.get('device'), program_ = await program(body.agent, phone, true);
       if (done.error === 'not-installed' || done.error === 'no-version') return outer.reply(c, { status: 409, error: 'agent-not-installed', detail: phone ? pathless(done) : done.message });
       const { path: _, ...answer } = done;
-      return outer.reply(c, { status: 200, ...answer, message: phone ? pathless(done) : done.message ?? null, ...(phone ? { output: undefined } : {}), program: program_ });
+      return outer.reply(c, { status: 200, ...answer, message: program_.message, ...(phone ? { output: undefined } : {}), program: program_ });
     } finally { updating.delete(body.agent); }
   });
   // Item 15 (threat model row 61): a system package P9 cannot carry, installed with the admin password. The command comes
