@@ -2470,6 +2470,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         session.solo?.end({ error: 'stopped' });
         if (live.get(conversation.id) !== session) return;
         live.delete(conversation.id);
+        dropCopy(conversation.id); // no turn runs now, so the chat answers its next question itself
         cancelAsks(session, conversation.id);
         if (session.stopping) return;
         // The turn a death cut: its own end may run first (the agent's pipe closes before its exit is seen) and clear it.
@@ -3931,7 +3932,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const at = list.findIndex((item) => item.id === body.held);
         if (at >= 0) { const [item] = list.splice(at, 1); unheld(id, [item], body.drop ? 'dropped' : 'removed'); return { status: 200, ok: true, text: item.body.text }; } // text: as edited (A2 step 3)
       }
-      return refused(409, 'not-held');
+      const copy = copies.get(id)?.made; // a question to this chat may wait in its copy
+      return copy ? api.unhold(copy, body) : refused(409, 'not-held');
     },
     // A2 step 3: the pencil on a message still waiting in this turn changes its text in place: its place in the queue, its
     // files and its picks stay. Gone already (sent, or handed back): 409, and the page puts the edit in the box.
@@ -4247,15 +4249,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         copies.set(id, copy);
         copy.open += 1;
         // The copy gave no answer: it is removed, and this question and the turn's later ones wait for the turn's end.
-        const failed = (made) => { copy.open -= 1; copy.id = Promise.resolve(null); if (made) projects.chats.delete(made).catch(() => {}); return self(); };
-        const made = await copy.id;
+        const failed = (made) => { copy.open -= 1; copy.id = Promise.resolve(null); copy.made = null; if (made) projects.chats.delete(made).catch(() => {}); return self(); };
+        const made = copy.made = await copy.id;
         if (!made) return failed();
         const back = (outcome) => {
-          if (outcome?.reply === undefined) return void Promise.resolve(failed(made)).then((sent) => { if (sent.status !== 202) end({ error: sent.error ?? 'failed' }); }, () => end({ error: 'failed' }));
+          // The copy broke while the asker still waits: the chat answers. A question taken back or refused just ends.
+          if (outcome?.reply === undefined && ['stopped', 'failed', 'cancelled'].includes(outcome?.error) && still?.() !== false) return void Promise.resolve(failed(made)).then((sent) => { if (sent.status !== 202) end({ error: sent.error ?? 'failed' }); }, () => end({ error: 'failed' }));
           copy.open -= 1;
           if (copy.gone && !copy.open) removeCopy(copy);
-          const line = (titleOf(from) ?? 'A chat') + ' asked: ' + text.slice(0, 2000), reply = outcome.reply.slice(0, 4000);
-          if (row(id)) {
+          const line = (titleOf(from) ?? 'A chat') + ' asked: ' + text.slice(0, 2000), reply = outcome?.reply?.slice(0, 4000);
+          if (reply !== undefined && row(id)) {
             api.laneRow(id, { events: [line], reply });
             const body = { text: '[P9: while you worked, a copy of this chat from your last finished turn answered a question for you. ' + line + '\nAnswered: ' + reply + ']' };
             waitingFor(id); notes.set(body, noteCount += 1); senders.set(body, 'p9');

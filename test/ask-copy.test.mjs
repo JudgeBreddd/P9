@@ -38,7 +38,7 @@ async function pair(t, flags = []) {
   await quiet(B); await quiet(a.conversation);
   assert.equal((await call(instance, `/chat/${B}/askable`, 'POST', { on: true })).body.on, true);
   await tell('kite');
-  return { instance, a, b, B, state, quiet, head, tell, pids, of };
+  return { instance, project, a, b, B, state, quiet, head, tell, pids, of };
 }
 
 test('a question to a working chat: a hidden copy from its last finished turn answers, read-only, and the chat keeps working; the copy goes when the turn ends', { timeout: 240000 }, async (t) => {
@@ -128,4 +128,23 @@ test('a P9 restart removes every copy and its process', { timeout: 240000 }, asy
   assert.ok(await gone(made), 'the copy\'s agent outlived the restart');
   const removed = (await until(instance, (e) => e.type === 'deleted')).hit;
   assert.ok(![a.conversation, B].includes(removed.conversation), 'the copy is still stored after the restart');
+});
+
+test('a question taken back while it waits behind another in the copy never runs, and the copy lives on', { timeout: 240000 }, async (t) => {
+  const { instance, project, a, B, tell, pids, of } = await pair(t);
+  const c = await agent(t, instance, { project, title: 'Third' });
+  await tell('slow', false);
+  const first = a.tool('ask_chat', { chat: B, text: 'late' });
+  for (let i = 0; i < 100 && !pids().length; i += 1) await pause(50);
+  await pause(300); // the copy is on the first question
+  const second = c.tool('ask_chat', { chat: B, text: 'recall' });
+  await pause(300);
+  const took = await c.tool('ask_chat', { cancel: true });
+  assert.equal(took.cancelled, true, JSON.stringify(took));
+  assert.equal(took.detail, undefined, 'the question was not taken out of the copy: ' + took.detail);
+  await second;
+  assert.equal((await first).answered, true);
+  assert.deepEqual((await of(B, 'lane')).map((e) => e.data.events), [['Asker asked: late']]);
+  assert.equal((await a.tool('ask_chat', { chat: B, text: 'mode' })).reply, 'mode:plan');
+  assert.equal(pids().length, 1, 'taking a question back cost the chat its copy');
 });
