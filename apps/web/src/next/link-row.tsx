@@ -8,7 +8,7 @@ import PrRow from "./pr-row"
 import { ThreadPeek } from "./thread-peek"
 
 type Linked = React.ComponentProps<typeof ThreadPeek>["c"] & { id: string; agentId?: string }
-type PrProps = { chat: string; draft: string; onRemove: (nextDraft: string) => void; onRefs?: (tones: Record<number, string>) => void }
+type PrProps = { chat: string; draft: string; pane?: boolean; onRemove: (nextDraft: string) => void; onRefs?: (tones: Record<number, string>) => void }
 const ACROSS = 4
 
 // The chats this one is linked to (and any #N PRs/issues in the draft), under the message box: the newest first. Wide: up
@@ -41,7 +41,7 @@ export default function LinkRow({ links, compact, onOpen, onUnlink, pr }: {
   if (listed && !compact && !more) setListed(false) // its last one unlinked: the next +N starts closed
   return (
     <>
-      {pr && <PrRow chat={pr.chat} draft={pr.draft} compact={compact} onRemove={pr.onRemove} onRefs={pr.onRefs} />}
+      {pr && <PrRow chat={pr.chat} draft={pr.draft} compact={compact} pane={pr.pane} onRemove={pr.onRemove} onRefs={pr.onRefs} />}
       {links.length > 0 && (
         <div data-slot="link-row" role="group" aria-label="Linked chats" className="flex min-w-0 items-center gap-1.5 px-1">
           {across.map((c) => <span key={c.id} data-slot="link" className="flex max-w-48 min-w-0 items-center">{name(c)}{x(c)}</span>)}

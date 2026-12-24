@@ -11,14 +11,15 @@ const ACROSS = 4
 // The PRs and issues named with #N in the draft, under the message box (like link-row.tsx): each existing one shows as
 // symbol, number and short title. Click opens the PR view, resting on it shows the hover card (link-preview.tsx), x takes
 // that #N out of the draft. Phone (compact): the first and +N.
-export default function PrRow({ chat, draft, compact, onRemove, onRefs }: {
+export default function PrRow({ chat, draft, compact, pane, onRemove, onRefs }: {
   chat: string
   draft: string
   compact: boolean
+  pane?: boolean
   onRemove: (nextDraft: string) => void
   onRefs?: (tones: Record<number, string>) => void
 }) {
-  const onOpen = (n: number) => window.dispatchEvent(new CustomEvent("p9-github", { detail: n }))
+  const onOpen = (n: number) => window.dispatchEvent(new CustomEvent(pane ? "p9-github-pane" : "p9-github", { detail: n }))
   const [listed, setListed] = React.useState(false)
   const store = useChatRefs(chat)
   const numbers = React.useMemo(() => {
@@ -71,7 +72,7 @@ export default function PrRow({ chat, draft, compact, onRemove, onRefs }: {
         data-github-reference={r.number}
         data-pr-tone={tone}
         aria-label={`#${r.number}: ${r.title} (${state})`}
-        onClick={() => { setListed(false); onOpen(r.number) }}
+        onClick={(e) => { e.stopPropagation(); setListed(false); onOpen(r.number) }}
         className="h-6 min-w-0 shrink justify-start gap-1 px-1 text-xs font-medium"
       >
         <RefSymbol item={r} className="size-3" />

@@ -971,7 +971,11 @@ test('#N row under the box, hover card, state colours in list and messages, live
 async function openComposerPrPage(t) {
   const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
   const { server, browser } = await openDist(t);
-  const projects = [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }];
+  const projects = [
+    { id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } },
+    { id: 'p2', name: 'Second repo', github: { repo: 'example/other', folder: 'other' } },
+  ];
+  const chats = LIST.map((c, i) => (i === 1 ? { ...c, projectId: 'p2', projectName: 'Second repo' } : c));
   const nowIso = new Date(Date.now() - 2 * 3_600_000).toISOString();
   const initialRefs = {
     repo: 'example/shop', age: 0,
@@ -985,20 +989,28 @@ async function openComposerPrPage(t) {
     ],
     closed: [],
   };
+  const otherRefs = {
+    repo: 'example/other', age: 0,
+    pulls: [{ number: 42, title: 'Right pane PR', state: 'OPEN', draft: false, branch: 'other', author: 'bo', checks: 'SUCCESS', mergeable: 'MERGEABLE', opened: nowIso, updated: nowIso }],
+    issues: [], merged: [], closed: [],
+  };
   const pull21 = { repo: 'example/shop', number: 21, kind: 'pull', url: 'https://github.com/example/shop/pull/21', title: 'Ready PR', state: 'OPEN', body: 'Ready.', checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [] };
+  const pull42 = { repo: 'example/other', number: 42, kind: 'pull', url: 'https://github.com/example/other/pull/42', title: 'Right pane PR', state: 'OPEN', body: 'Other.', checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [] };
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
-  await page.addInitScript(({ LIST, HISTORY, projects, initialRefs, pull21 }) => {
+  await page.addInitScript(({ chats, HISTORY, projects, initialRefs, otherRefs, pull21, pull42 }) => {
+    const rightId = chats[1]?.id;
     window.p9 = { chat: async (action, body) => {
-      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'list') return { status: 200, body: { conversations: chats, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
-      if (action === 'githubPulls') return { status: 200, body: initialRefs };
+      if (action === 'githubPulls') return { status: 200, body: body.id === rightId ? otherRefs : initialRefs };
       if (action === 'githubReference' && body.summary) return { status: 404, body: { error: 'github-reference-unavailable' } };
-      if (action === 'githubReference' && body.number === 21) return { status: 200, body: pull21 };
+      if (action === 'githubReference' && body.number === 21 && body.id !== rightId) return { status: 200, body: pull21 };
+      if (action === 'githubReference' && body.number === 42 && body.id === rightId) return { status: 200, body: pull42 };
       return new Promise(() => {});
     } };
-  }, { LIST, HISTORY, projects, initialRefs, pull21 });
+  }, { chats, HISTORY, projects, initialRefs, otherRefs, pull21, pull42 });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
   await box.waitFor({ timeout: 15000 });
@@ -1039,15 +1051,36 @@ test('#N in the message box is coloured for an existing PR and clicking it opens
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached', timeout: 5000 });
 
+  // Double-clicking #21 selects it and does not open the PR view.
+  await page.mouse.dblclick(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-slot="github-reference"]').count(), 0, 'double-clicking #21 does not open PR view');
+  const dblSelected = await box.evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd));
+  assert.ok(dblSelected.includes('21'), `double-clicking selected 21, got ${JSON.stringify(dblSelected)}`);
+
   // Dragging across #21 selects text and does not open the PR view.
   await page.mouse.move(rect.x - 10, rect.y + rect.height / 2);
   await page.mouse.down();
   await page.mouse.move(rect.x + rect.width + 20, rect.y + rect.height / 2, { steps: 5 });
   await page.mouse.up();
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(300);
   assert.equal(await page.locator('[data-slot="github-reference"]').count(), 0, 'dragging across #21 does not open PR view');
   const selected = await box.evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd));
   assert.ok(selected.includes('#21'), `dragging selected text containing #21, got ${JSON.stringify(selected)}`);
+
+  // Split view: clicking #42 in the right pane opens that pane's own PR view, not the left pane's.
+  await page.locator('[data-slot="sidebar-footer-split"]').click();
+  const paneBox = page.locator('[data-slot="split-pane"] textarea[aria-label="Message composer"]');
+  await paneBox.waitFor({ timeout: 5000 });
+  await paneBox.fill('See #42 in right pane');
+  const paneMark = page.locator('[data-slot="split-pane"] [data-slot="composer-marks"] [data-slot="pr-mark"][data-mark-click="42"]');
+  await paneMark.waitFor({ timeout: 5000 });
+  const paneRect = await paneMark.boundingBox();
+  assert.ok(paneRect && paneRect.width > 0, 'right pane #42 mark has layout geometry');
+  await page.mouse.click(paneRect.x + paneRect.width / 2, paneRect.y + paneRect.height / 2);
+  await page.getByRole('dialog', { name: '#42 Right pane PR' }).waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('[data-slot="github-reference"]').count(), 1, 'only the right pane PR view opened');
+  assert.equal(await paneBox.inputValue(), 'See #42 in right pane', 'right pane draft unchanged');
   assert.deepEqual(errors, []);
   await page.close();
 });

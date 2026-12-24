@@ -93,7 +93,7 @@
       "source": "_engine/registry/ui/composer.tsx",
       "target": "src/components/ui/composer.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "2479617c2d8bfe1d16a26845fbbbe34c4efe4716e1b8447930309ee809af42a6",
+      "sha256": "689bb883f9fe4d1b2c46b8f35ec0f46e39f5119c1736095f5d26c9f3cc5e1d87",
       "origin": "p9/composed/composer",
       "customizations": "onMarkClick hit-tests [data-mark-click] spans in the marks overlay without altering textarea editing or selection. Not in DUWOP yet; carry over."
     },

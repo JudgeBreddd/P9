@@ -394,13 +394,14 @@ let pathsSeen = 0
 const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
 // A text with each linked chat's name in its provider's colour. In the box it is drawn over the words themselves (composer.tsx
 // marks), so there only a look that keeps the letters' widths: a stroke, no weight.
-const markPrs = (text: string, tones: Record<number, string>, prefix: number) =>
-  referenceParts(text).map((p, j) => typeof p === "number" && tones[p]
-    ? <span key={`${prefix}:${j}`} data-slot="pr-mark" data-mark-click={String(p)} data-pr-tone={tones[p]} className="underline">#{p}</span>
-    : typeof p === "number" ? `#${p}` : p)
-const named = (text: string, names: { title: string; agent?: string }[], box?: boolean, github?: boolean, prTones?: Record<number, string>) => nameParts(text, names).map((p, k) =>
+const named = (text: string, names: { title: string; agent?: string }[], box?: boolean, github?: boolean) => nameParts(text, names).map((p, k) =>
   typeof p !== "string" ? <span key={k} data-slot="at-name" className={box ? undefined : "font-semibold"} style={{ color: agentColour(p.agent), WebkitTextStroke: box ? "0.5px" : undefined }}>@{p.title}</span>
-    : prTones ? markPrs(p, prTones, k) : github ? <GitHubText key={k} text={p} /> : p)
+    : github ? <GitHubText key={k} text={p} /> : p)
+const markBox = (text: string, names: { title: string; agent?: string }[], prTones?: Record<number, string>) =>
+  prTones ? referenceParts(text).map((p, k) => typeof p === "number" && prTones[p]
+    ? <span key={k} data-slot="pr-mark" data-mark-click={String(p)} data-pr-tone={prTones[p]} className="underline">#{p}</span>
+    : <React.Fragment key={k}>{named(typeof p === "number" ? `#${p}` : p, names, true)}</React.Fragment>)
+    : named(text, names, true)
 // The words beside a quote's pick, on one line and cut at a word, so a quote stays a line or two long.
 const NEAR = 40
 const nearBefore = (t: string) => { const s = t.replace(/\s+/g, " "); return s.length > NEAR ? "…" + s.slice(-NEAR).replace(/^\S*\s(?=\S)/, "") : s }
@@ -2487,7 +2488,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const onPrRefs = React.useCallback((tones: Record<number, string>) => setPrRefs({ chat: activeId, tones }), [activeId])
   const activePrTones = githubRepo && draft.includes("#") && prRefs.chat === activeId ? prRefs.tones : undefined
   const hasPrMarks = !!activePrTones && Object.keys(activePrTones).length > 0
-  const boxMarks = inBox.length || hasPrMarks ? named(draft, inBox, true, false, hasPrMarks ? activePrTones : undefined) : undefined
+  const boxMarks = inBox.length || hasPrMarks ? markBox(draft, inBox, hasPrMarks ? activePrTones : undefined) : undefined
   const linked = (activeChat?.links ?? []).flatMap((id) => chats.find((c) => c.id === id) ?? [])
   const onSlashKey = (e: React.KeyboardEvent) => {
     const first = slashList[0]
@@ -4005,7 +4006,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 }
                 textareaProps={{ "aria-label": "Message composer" }}
                 marks={boxMarks}
-                onMarkClick={hasPrMarks ? (v) => window.dispatchEvent(new CustomEvent("p9-github", { detail: Number(v) })) : undefined}
+                onMarkClick={hasPrMarks ? (v) => window.dispatchEvent(new CustomEvent(pane ? "p9-github-pane" : "p9-github", { detail: Number(v) })) : undefined}
                 className="border border-transparent focus-within:border-ring/50"
                 trailing={
                   <>
@@ -4124,7 +4125,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               />
               {(linked.length > 0 || (githubRepo && draft.includes("#"))) && activeChat && <React.Suspense fallback={null}>
                 <LinkRow links={linked} compact={isPhone} onOpen={handleSelectThread}
-                  pr={githubRepo && draft.includes("#") ? { chat: activeChat.id, draft, onRemove: setDraft, onRefs: onPrRefs } : undefined}
+                  pr={githubRepo && draft.includes("#") ? { chat: activeChat.id, draft, pane: !!pane, onRemove: setDraft, onRefs: onPrRefs } : undefined}
                   onUnlink={(c) => {
                   patchDraft((d) => ({ ...d, names: d.names?.filter((n) => n.id !== c.id) })) // still in the box: words now, no link
                   void chatAct(activeChat, "unlink", c.id)

@@ -85,6 +85,9 @@ function Composer({
   const textarea = React.useRef<HTMLTextAreaElement>(null)
   const over = React.useRef<HTMLDivElement>(null)
   const down = React.useRef<{ x: number; y: number } | null>(null)
+  const clickTimer = React.useRef(0)
+  const clearClick = () => { if (clickTimer.current) { window.clearTimeout(clickTimer.current); clickTimer.current = 0 } }
+  React.useEffect(() => clearClick, [])
   const hitMark = (x: number, y: number): HTMLElement | null => {
     const box = over.current
     if (!box) return null
@@ -155,8 +158,9 @@ function Composer({
         value={value}
         placeholder={placeholder}
         disabled={disabled}
-        onChange={(event) => onValueChange(event.target.value)}
+        onChange={(event) => { clearClick(); onValueChange(event.target.value) }}
         onKeyDown={(event) => {
+          clearClick()
           // Enter that picks a candidate in an input method belongs to the
           // input method, not to sending. Safari reports that key after
           // composition has ended, with keyCode 229 as the only sign.
@@ -176,7 +180,7 @@ function Composer({
           }
         }}
         onScroll={(event) => { if (over.current) over.current.scrollTop = event.currentTarget.scrollTop }}
-        onPointerDown={(event) => { down.current = { x: event.clientX, y: event.clientY } }}
+        onPointerDown={(event) => { clearClick(); down.current = { x: event.clientX, y: event.clientY } }}
         onPointerMove={(event) => {
           if (!onMarkClick || !marks || event.pointerType !== "mouse") return
           const next = hitMark(event.clientX, event.clientY) ? "pointer" : ""
@@ -185,11 +189,15 @@ function Composer({
         onPointerLeave={(event) => { if (event.currentTarget.style.cursor) event.currentTarget.style.cursor = "" }}
         onClick={(event) => {
           const start = down.current; down.current = null
+          if (event.detail > 1) { clearClick(); return }
           if (!onMarkClick || !marks || event.button !== 0 || event.shiftKey || event.altKey) return
           if (event.currentTarget.selectionStart !== event.currentTarget.selectionEnd) return
           if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return
-          const hit = hitMark(event.clientX, event.clientY)
-          if (hit?.dataset.markClick) onMarkClick(hit.dataset.markClick)
+          const val = hitMark(event.clientX, event.clientY)?.dataset.markClick
+          if (!val) return
+          clearClick()
+          // Wait past a double-click so double-clicking #N selects it instead of opening the PR view.
+          clickTimer.current = window.setTimeout(() => { clickTimer.current = 0; onMarkClick(val) }, 220)
         }}
         className={cn(
           // The placeholder keeps to one line: wrapped, it makes an empty box two lines tall.

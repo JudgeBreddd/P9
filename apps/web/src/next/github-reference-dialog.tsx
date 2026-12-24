@@ -528,9 +528,10 @@ export default function GithubReferences({ chat, project, store, say, ask, onCha
       if (button && String(at?.dataset.githubPane ?? !!at) === String(pane ?? false)) show(Number(button.dataset.githubReference))
     }
     const asked = (event: Event) => show((event as CustomEvent<number>).detail)
+    const ev = pane ? "p9-github-pane" : "p9-github"
     document.addEventListener("click", click)
-    if (!pane) window.addEventListener("p9-github", asked)
-    return () => { document.removeEventListener("click", click); window.removeEventListener("p9-github", asked) }
+    if (pane !== "page") window.addEventListener(ev, asked)
+    return () => { document.removeEventListener("click", click); if (pane !== "page") window.removeEventListener(ev, asked) }
   }, [])
   if (number === 0) return <PullList read={() => call("githubPulls", { id: chat, refs: true })} pick={(n) => show(n, true)} close={() => show(null)} />
   return number ? <GithubReferenceDialog key={number} number={number} chat={chat} openChat={onChat && ((id) => { show(null); if (id !== chat || pane === "page") onChat(id) })}
