@@ -17,6 +17,10 @@
 //   command output   terminal_update, base64, id = the tool call's;  -> the tool call's text content (its last 20,000 chars)
 //                    streamed as terminal_output_chunk pieces          (O219: each new piece once, marked _meta['p9/append'])
 //   its exit         exitStatus {exitCode, signal}                  -> O220: if not 0 or a signal, a tool_call_update with _meta['p9/exit']
+//   questions        a Codex question that takes another answer     -> its "None of the above" choice, which Codex leaves
+//                                                                     out for a client that asks for guesses
+//   the guess at the next message (session_info_update _meta.promptSuggestions) -> passed on, with nothing beside it
+//   _meta.jetbrains (a goal, a message's phase, a skill's file), sent to a client that asks for guesses: dropped
 //   the prompt's echo, Codex's cursor_update (a fork anchor no reader uses), running/requires_action states, session_info_update with only _meta (Codex's thread status,
 //   about eight a turn), sign-in status: dropped. P9 writes the user's message itself, and the sign-in notices
 //   carry the account's email, which must not reach the ledger or a log.
@@ -42,6 +46,17 @@ const DROPPED_UPDATES = new Set(['user_message', 'user_message_chunk', 'cursor_u
 const OUTPUT_CHARS = 20000, OUTPUT_LIVE_CHARS = 2000, OUTPUT_EVERY_MS = 1000;
 // The last n UTF-16 units of a text, never starting with half a surrogate pair.
 const tail = (text, n) => { const t = text.slice(-n); return /^[\uDC00-\uDFFF]/.test(t) ? t.slice(1) : t; };
+// An update without its _meta.jetbrains, and a list of commands without each one's.
+const plain = (v) => {
+  if (!v || typeof v !== 'object' || !v._meta || typeof v._meta !== 'object' || !Object.hasOwn(v._meta, 'jetbrains')) return v;
+  const { _meta: { jetbrains, ..._meta }, ...rest } = v;
+  return Object.keys(_meta).length ? { ...rest, _meta } : rest;
+};
+const plainUpdate = (u) => { const next = plain(u); return Array.isArray(next?.availableCommands) ? { ...next, availableCommands: next.availableCommands.map(plain) } : next; };
+// codex-acp's own words for the choice, so its answer reads the same as when it adds the choice itself.
+const OTHER = 'None of the above';
+const withOther = (field) => (field?._meta?.codex?.isOther === true && Array.isArray(field.oneOf) && !field.oneOf.some((o) => o?.const === OTHER)
+  ? { ...field, oneOf: [...field.oneOf, { const: OTHER, title: OTHER, description: 'Provide a different answer in the note field.' }] } : field);
 const DROPPED_NOTIFICATIONS = new Set(['auth/status_update', '_auth/status_update']);
 
 const options = (list) => Array.isArray(list) ? list.map(({ configId, ...rest }) => (configId === undefined ? rest : { id: configId, ...rest })) : list;
@@ -166,9 +181,12 @@ export function v1Stream(stream) {
     if (message.method === 'initialize' && message.params?.protocolVersion >= 2) {
       initId = message.id;
       const { clientInfo, clientCapabilities } = message.params;
+      // The extension goes on only when it asks for nothing optional: that is chat.mjs asking for guesses (GUESSES). The one
+      // every other start carries names asyncTasks, which is for an ACP 1 agent only.
+      const air = clientCapabilities?._meta?.jetbrains?.air, guesses = Array.isArray(air?.capabilities) && !air.capabilities.length;
       // Both versions' fields: an agent that only knows v1 answers 1 and reads its own.
       return { ...message, params: { ...message.params, info: clientInfo ?? { name: 'p9', version: '0' },
-        capabilities: { ...(clientCapabilities?.elicitation && { elicitation: clientCapabilities.elicitation }) } } };
+        capabilities: { ...(clientCapabilities?.elicitation && { elicitation: clientCapabilities.elicitation }), ...(guesses && { _meta: { jetbrains: { air } } }) } } };
     }
     if (!v2 || message.id === undefined || !message.method) return message;
     const params = message.params ?? {};
@@ -192,8 +210,8 @@ export function v1Stream(stream) {
     return message;
   }
 
-  function update(sessionId, u) {
-    const kind = u?.sessionUpdate;
+  function update(sessionId, raw) {
+    const u = plainUpdate(raw), kind = u?.sessionUpdate;
     if (DROPPED_UPDATES.has(kind)) return [];
     if (kind === 'state_update') {
       // Each state names the session's background work (codex-acp: a command left running in a terminal). It goes on as
@@ -213,7 +231,10 @@ export function v1Stream(stream) {
       if (u.stopReason === 'error') return [...held, { jsonrpc: '2.0', id: turn.id, error: { code: u.error?.code ?? -32603, message: String(u.error?.message ?? 'The agent reported an error'), ...(u.error?.data !== undefined && { data: u.error.data }) } }];
       return [...held, { jsonrpc: '2.0', id: turn.id, result: { stopReason: u.stopReason ?? 'end_turn', ...(u.usage && { usage: u.usage }), ...(u._meta && { _meta: u._meta }) } }];
     }
-    if (kind === 'session_info_update' && !Object.keys(u).some((k) => k !== 'sessionUpdate' && k !== '_meta')) return [];
+    if (kind === 'session_info_update' && !Object.keys(u).some((k) => k !== 'sessionUpdate' && k !== '_meta')) {
+      const promptSuggestions = u._meta?.promptSuggestions;
+      return promptSuggestions ? [{ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: kind, _meta: { promptSuggestions } } } }] : [];
+    }
     if (kind === 'terminal_update' || kind === 'terminal_output_chunk') {
       // Both agents use the tool call's id as the terminal's. A terminal_update's output is the whole text so far; a
       // chunk is the next piece of it.
@@ -296,6 +317,10 @@ export function v1Stream(stream) {
     }
     if (DROPPED_NOTIFICATIONS.has(message.method)) return [];
     if (message.method === 'session/update') return update(message.params?.sessionId, message.params?.update);
+    if (message.method === 'elicitation/create' && message.params?.requestedSchema?.properties) {
+      const { requestedSchema } = message.params;
+      return [{ ...message, params: { ...message.params, requestedSchema: { ...requestedSchema, properties: Object.fromEntries(Object.entries(requestedSchema.properties).map(([id, field]) => [id, withOther(field)])) } } }];
+    }
     if (message.method === 'session/request_permission') {
       const { title, description, subject, ...rest } = message.params ?? {};
       const call = subject?.type === 'tool_call' && subject.toolCall ? tool(subject.toolCall)

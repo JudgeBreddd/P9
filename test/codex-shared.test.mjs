@@ -128,3 +128,49 @@ test('Codex shared process: a close answered late keeps it; one never answered g
   for (let i = 0; i < 50 && alive(pid); i += 1) await pause(100);
   assert.equal(alive(pid), false, 'the replaced process outlived its last chat');
 });
+
+test('O578: Suggest my next message in Codex chats: off by default; a change reaches each chat at its next start, in a new process', { timeout: 180000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-v2-agent.mjs'), '--acp-share', 'codex'] }));
+  const texts = async (id, head) => (await events(instance, id)).filter((e) => e.type === 'update' && String(e.data?.content?.text).startsWith(head)).map((e) => e.data.content.text.slice(head.length));
+  const said = async (id, text, head) => {
+    const before = (await texts(id, head)).length;
+    assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text })).status < 300, true, text + ': refused');
+    for (let i = 0; i < 300; i += 1) { const all = await texts(id, head); if (all.length > before) return all.at(-1); await pause(100); }
+    assert.fail(text + ': no reply');
+  };
+  const infos = async (id) => (await events(instance, id)).filter((e) => e.data?.sessionUpdate === 'session_info_update').map((e) => e.data._meta);
+  const make = async () => (await call(instance, '/chat', 'POST', { provider: 'codex' })).body.conversation;
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const set = async (body) => { const r = await call(instance, '/next-message', 'POST', body); return [r.status, r.body.on, r.body.codex]; };
+
+  assert.deepEqual((await call(instance, '/next-message')).body, { on: true, codex: false });
+  for (const bad of [{ codex: 'on' }, { codex: null }, { codex: 1, on: true }]) assert.equal((await set(bad))[0], 400, JSON.stringify(bad));
+  const a = await make(), b = await make();
+  assert.equal(await said(a, 'guess run it', 'air:'), 'null', 'off: Codex is told of no extension');
+  const old = Number(await said(b, 'pid', 'pid:'));
+  await pause(500);
+  assert.deepEqual(await infos(a), [], 'and makes no guess');
+
+  // On: the chats now running stay where they are; a chat that starts next has a new process that makes guesses.
+  assert.deepEqual(await set({ codex: true }), [200, true, true]);
+  assert.equal(Number(await said(a, 'pid', 'pid:')), old, 'a running chat was moved');
+  const c = await make();
+  assert.deepEqual(JSON.parse(await said(c, 'guess ship it', 'air:')), { version: 1, capabilities: [] });
+  for (let i = 0; i < 100 && !(await infos(c)).length; i += 1) await pause(100);
+  assert.deepEqual(await infos(c), [{ promptSuggestions: { suggestions: [{ text: 'ship it' }] } }], 'the guess reaches the chat, and no goal with it');
+  const fresh = Number(await said(c, 'pid', 'pid:'));
+  assert.notEqual(fresh, old);
+  assert.equal((await rows(instance)).find((r) => r.id === c).state, 'idle', 'a guess after the turn starts nothing');
+  // The same value again replaces nothing, nor does Claude's switch.
+  assert.deepEqual([await set({ codex: true }), await set({ on: false })], [[200, true, true], [200, false, true]]);
+  assert.equal(Number(await said(await make(), 'pid', 'pid:')), fresh);
+  // A stopped chat comes back in the new process; the old one ends with its last chat.
+  for (const id of [a, b]) assert.equal((await call(instance, `/chat/${id}/stop`, 'POST', {})).status, 200);
+  for (let i = 0; i < 50 && alive(old); i += 1) await pause(100);
+  assert.equal(alive(old), false, 'the old process outlived its last chat');
+  assert.equal(Number(await said(a, 'pid', 'pid:')), fresh);
+
+  // Off again: the next chat to start is told nothing. (Kept over a restart: profiles.test.mjs, with Claude's switch.)
+  assert.deepEqual(await set({ codex: false }), [200, false, false]);
+  assert.equal(await said(await make(), 'guess no', 'air:'), 'null');
+});

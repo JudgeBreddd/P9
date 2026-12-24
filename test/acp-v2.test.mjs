@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { daemon, http, authenticated, root } from './helpers.mjs';
-import { acpAsk, askReason, askText } from '../apps/server/chat.mjs';
+import { acpAsk, askReason, askText, helloCapabilities, formSpec } from '../apps/server/chat.mjs';
 import { diffs, v1Stream } from '../apps/server/acp-v2.mjs';
 import { agentWarning, upKept, cutText } from '../apps/web/src/helpers.mjs';
 
@@ -147,7 +147,7 @@ async function v2Pipe() {
   const texts = (id) => said.filter((m) => m.params?.update?.sessionUpdate === 'tool_call_update' && m.params.update.toolCallId === id && m.params.update.content)
     .map((m) => [m.params.update.content.filter((c) => c.type === 'content').map((c) => c.content.text).join(''), m.params.update._meta?.['p9/append'] === true ? '+' : '=']);
   const joined = (id) => texts(id).reduce((all, [text, how]) => (how === '+' ? all + text : text), '');
-  return { step, said, texts, joined, write, asked };
+  return { step, said, texts, joined, write, asked, agent };
 }
 const b64 = (s) => Buffer.from(s).toString('base64');
 const run = (id) => [{ sessionUpdate: 'terminal_update', terminalId: id, command: 'make', cwd: '/w' },
@@ -367,4 +367,57 @@ test('an approval card names what the call wants: a Monitor gets its description
   assert.deepEqual(askText(claudeAsk.toolCall, askReason(claudeAsk)), { why: hook }, "Claude's reason rides on the request, not the tool call");
   assert.deepEqual(askText({ title: 'Tool call' }), {});
   assert.deepEqual(askText({ title: 'Read', rawInput: { file_path: '/w/a.md' } }), { input: '{\n  "file_path": "/w/a.md"\n}' });
+});
+
+test('O578: Codex is asked for guesses only with its switch on; no other agent\'s start changes', async () => {
+  const declared = async (clientCapabilities) => {
+    const toAgent = new TransformStream(), p9 = v1Stream({ readable: new TransformStream().readable, writable: toAgent.writable });
+    const got = toAgent.readable.getReader().read();
+    await p9.writable.getWriter().write({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 2, clientCapabilities } });
+    return (await got).value.params.capabilities;
+  };
+  const elicitation = { form: {} };
+  assert.deepEqual(await declared(helloCapabilities('codex', false)), { elicitation });
+  assert.deepEqual(await declared(helloCapabilities('codex', true)), { elicitation, _meta: { jetbrains: { air: { version: 1, capabilities: [] } } } });
+  assert.equal(helloCapabilities('codex', false)._meta, undefined, 'nor on ACP 1');
+  for (const id of ['claude', 'agy']) {
+    assert.deepEqual(helloCapabilities(id, true), helloCapabilities(id, false));
+    assert.deepEqual(await declared(helloCapabilities(id, true)), { elicitation }, id + ' on ACP 2 is told nothing more');
+  }
+});
+
+test('O578: of what Codex then sends beside its guess, only the guess goes on', async () => {
+  const p = await v2Pipe(), suggestions = [{ text: 'run the tests' }], air = (more) => ({ jetbrains: { air: { version: 1, ...more } } });
+  await p.step({ sessionUpdate: 'session_info_update', _meta: { promptSuggestions: { suggestions }, codex: { threadStatus: { type: 'idle' } }, ...air({ goal: { objective: 'x' } }) } },
+    { sessionUpdate: 'session_info_update', _meta: { promptSuggestions: { suggestions: [] } } }, // it clears the last one
+    { sessionUpdate: 'session_info_update', _meta: air({ goal: { objective: 'x' } }) },
+    { sessionUpdate: 'session_info_update', _meta: { codex: { threadStatus: { type: 'idle' } } } },
+    { sessionUpdate: 'session_info_update', title: 'Notes edit', _meta: air({ goal: null }) },
+    { sessionUpdate: 'agent_message_chunk', messageId: 'm', content: { type: 'text', text: 'hi' }, _meta: air({ phase: 'final' }) },
+    { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'review', description: 'Review', _meta: { ...air({ skill: { path: '/w/SKILL.md' } }), codex: { a: 1 } } }, { name: 'plan', description: 'Plan' }] });
+  assert.deepEqual(p.said.map((m) => m.params.update), [
+    { sessionUpdate: 'session_info_update', _meta: { promptSuggestions: { suggestions } } },
+    { sessionUpdate: 'session_info_update', _meta: { promptSuggestions: { suggestions: [] } } },
+    { sessionUpdate: 'session_info_update', title: 'Notes edit' },
+    { sessionUpdate: 'agent_message_chunk', messageId: 'm', content: { type: 'text', text: 'hi' } },
+    { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'review', description: 'Review', _meta: { codex: { a: 1 } } }, { name: 'plan', description: 'Plan' }] },
+  ]);
+});
+
+// The question as codex-acp 2.6.0 sent it to a client that declares air (recorded, words changed).
+test('O578: a Codex question that takes another answer keeps its None of the above choice', async () => {
+  const p = await v2Pipe(), choice = (name) => ({ const: name, title: name }), other = { ...choice('None of the above'), description: 'Provide a different answer in the note field.' };
+  const asked = async (question) => {
+    p.agent.write({ jsonrpc: '2.0', id: 7, method: 'elicitation/create', params: { sessionId: 's', mode: 'form', message: 'Which?', requestedSchema: { type: 'object', properties: { q: question,
+      q_note: { type: 'string', title: 'Additional answer or note', _meta: { codex: { questionId: 'q', role: 'user_note', isSecret: false }, jetbrains: { air: { version: 1, customAnswer: true } } } } } } } });
+    await p.step();
+    return p.said.at(-1).params.requestedSchema;
+  };
+  const field = (isOther, ...oneOf) => ({ title: 'Which?', _meta: { codex: { isOther, isSecret: false } }, type: 'string', oneOf });
+  const schema = await asked(field(true, choice('A'), choice('B')));
+  assert.deepEqual(schema.properties.q.oneOf, [choice('A'), choice('B'), other]);
+  const form = formSpec(schema);
+  assert.deepEqual(form.fields.map((f) => [f.key, f.kind, f.options?.map(([v]) => v)]), [['q', 'choice', ['A', 'B', 'None of the above']], ['q_note', 'text', undefined]], 'P9 draws it');
+  assert.deepEqual((await asked(field(true, choice('A'), other))).properties.q.oneOf, [choice('A'), other], 'not twice when Codex adds it');
+  assert.deepEqual((await asked(field(false, choice('A')))).properties.q.oneOf, [choice('A')], 'not on a question that takes no other answer');
 });
