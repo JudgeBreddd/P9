@@ -26,9 +26,18 @@
   --status-green: color-mix(in srgb, var(--success) 80%, black);
   --status-red: color-mix(in srgb, var(--destructive) 90%, black);
   --status-amber: color-mix(in srgb, var(--status-interrupted) 64%, black);
+  --status-purple: #7e22ce;
   --status-amber-bg: color-mix(in oklch, var(--status-interrupted) 14%, transparent);
   --status-amber-line: color-mix(in oklch, var(--status-interrupted) 45%, transparent);
 }
+
+/* PR and issue #N link colours by state (data-pr-tone), updated in place without re-parsing replies. */
+[data-github-reference] { color: var(--link); }
+[data-pr-tone="purple"] { color: var(--status-purple); }
+[data-pr-tone="red"] { color: var(--status-red); }
+[data-pr-tone="green"] { color: var(--status-green); }
+[data-pr-tone="grey"] { color: var(--muted-foreground); }
+[data-pr-tone="blue"] { color: var(--link); }
 
 /* P9 Full-Black Monochrome + Starlight tokens mapped onto Solid Glass CSS variables. */
 .dark {
@@ -52,6 +61,7 @@
 
   --status-green: #34d399;
   --status-amber: #fbbf24;
+  --status-purple: #c084fc;
   --status-amber-bg: #231b0e;
   --status-amber-line: #5a4319;
   --status-red: #f87171;

@@ -213,18 +213,14 @@ test('a detached folder switches to main from the Git card, and Pull requests li
   const rows = list.locator('[data-pull]');
   assert.deepEqual(await rows.evaluateAll(r => r.map(b => b.innerText.replace(/\s+/g, ' ').trim())), [
     '#21 Card prices keep their cents passed · prices · ann', '#20 Checkout totals failing · totals · bo', '#19 A draft idea running · draft · idea · ann']);
-  // The theme's --link: clearly blue in both themes (rgb or oklch, as the theme writes it).
-  const blue = async () => {
-    const c = await rows.first().locator('b').evaluate((b) => getComputedStyle(b).color);
-    const o = /^oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)$/.exec(c), r = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(c);
-    return o ? +o[2] > 0.1 && +o[3] >= 240 && +o[3] <= 270 : !!r && +r[3] - Math.max(+r[1], +r[2]) > 40;
-  };
-  assert.ok(await blue(), '#N in P9\'s blue');
+  // State colours in the PR list: ready green, failing red, draft grey, in both dark and light.
+  const tones = () => rows.locator('b').evaluateAll((bs) => bs.map((b) => b.dataset.prTone));
+  assert.deepEqual(await tones(), ['green', 'red', 'grey'], 'PR list state tones');
   await shot('github-pulls-dark', list);
   await page.evaluate(() => document.documentElement.classList.remove('dark'));
   await page.waitForTimeout(500); // the theme's colour fade
   await shot('github-pulls-light', list);
-  assert.ok(await blue(), 'blue in light too, not the light theme\'s grey --ring');
+  assert.deepEqual(await tones(), ['green', 'red', 'grey'], 'PR list state tones in light too');
   // A row opens that PR's view; All pull requests comes back to the list.
   await rows.first().click();
   const detail = page.getByRole('dialog', { name: '#21 Card prices keep their cents' });
@@ -793,4 +789,182 @@ test('the # list and the PR list draw their last answer at once, and again when 
     console.log(`P9_SHOT github-pulls-kept-1440-${theme} ` + (await page.screenshot()).toString('base64'));
   }
   await page.close();
+});
+
+test('#N row under the box, hover card, state colours in list and messages, live recolouring without re-parsing, and x removes the right number', { timeout: 120000 }, async (t) => {
+  const { openDist, LIST, HISTORY, chunk } = await import('./next-live-shared.mjs');
+  const { server, browser } = await openDist(t);
+  const projects = [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }];
+  const nowIso = new Date(Date.now() - 2 * 3_600_000).toISOString();
+  const initialRefs = {
+    repo: 'example/shop', age: 0,
+    pulls: [
+      { number: 21, title: 'Ready PR', state: 'OPEN', draft: false, branch: 'ready', author: 'ann', checks: 'SUCCESS', mergeable: 'MERGEABLE', opened: nowIso, updated: nowIso },
+      { number: 20, title: 'Failing PR', state: 'OPEN', draft: false, branch: 'fail', author: 'bo', checks: 'FAILURE', mergeable: 'MERGEABLE', opened: nowIso, updated: nowIso },
+      { number: 19, title: 'Failing draft PR', state: 'OPEN', draft: true, branch: 'draft', author: 'ann', checks: 'FAILURE', mergeable: 'MERGEABLE', opened: nowIso, updated: nowIso },
+      { number: 18, title: 'Conflict PR', state: 'OPEN', draft: false, branch: 'conflict', author: 'bo', checks: 'SUCCESS', mergeable: 'CONFLICTING', opened: nowIso, updated: nowIso },
+      { number: 17, title: 'Running PR', state: 'OPEN', draft: false, branch: 'run', author: 'ann', checks: 'PENDING', mergeable: 'MERGEABLE', opened: nowIso, updated: nowIso },
+    ],
+    issues: [
+      { number: 7, title: 'Open issue', state: 'OPEN', author: 'ann', opened: nowIso, updated: nowIso },
+      { number: 2, title: 'Short issue', state: 'OPEN', author: 'bo', opened: nowIso, updated: nowIso },
+    ],
+    merged: [
+      { number: 15, title: 'Merged PR', state: 'MERGED', draft: false, branch: 'done', author: 'ann', checks: 'SUCCESS', mergeable: 'UNKNOWN', opened: nowIso, updated: nowIso, mergedAt: nowIso },
+    ],
+    closed: [
+      { number: 14, title: 'Closed PR', state: 'CLOSED', draft: false, branch: 'drop', author: 'bo', checks: 'FAILURE', mergeable: 'UNKNOWN', opened: nowIso, updated: nowIso },
+    ],
+  };
+  const msgHistory = [
+    ...HISTORY,
+    chunk(9, LIST[0].id, 'States: #21 #20 #19 #18 #17 #7 #15 #14'),
+  ];
+  const pull21 = { repo: 'example/shop', number: 21, kind: 'pull', url: 'https://github.com/example/shop/pull/21', title: 'Ready PR', state: 'OPEN', body: 'Ready.', checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [] };
+
+  for (const phone of [false, true]) {
+    const page = await browser.newPage({ viewport: { width: phone ? 390 : 1440, height: 900 }, hasTouch: phone });
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    const say = phone ? 'phone' : 'desktop';
+    if (phone) {
+      await page.route('**/next/', async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, body: (await response.text()).replace('</head>', '<meta name="p9-remote"></head>') });
+      });
+      await page.addInitScript(({ LIST, msgHistory, projects, initialRefs, pull21 }) => {
+        window.refs = structuredClone(initialRefs);
+        const fetchReal = window.fetch.bind(window);
+        window.fetch = (url, init) => {
+          const { pathname, searchParams } = new URL(url, location.href);
+          if (pathname.startsWith('/_astro/')) return fetchReal(url, init);
+          if (/^\/chat\/[^/]+\/github$/.test(pathname)) return Promise.resolve(Response.json(window.refs));
+          if (/^\/chat\/[^/]+\/github\/21$/.test(pathname)) return Promise.resolve(Response.json(pull21));
+          if (/^\/chat\/[^/]+\/github\/\d+$/.test(pathname)) return Promise.resolve(Response.json({ error: 'github-reference-unavailable' }, { status: 404 }));
+          if (pathname === '/chat') return Promise.resolve(Response.json({ conversations: LIST, lists: {} }));
+          if (pathname === '/projects') return Promise.resolve(Response.json({ projects }));
+          if (pathname === '/chat/events') {
+            const only = searchParams.get('only')?.split(',') ?? [];
+            return only.length ? Promise.resolve(Response.json({ events: msgHistory.filter(e => only.includes(e.conversation)), cursor: 9 })) : new Promise(() => {});
+          }
+          return Promise.resolve(Response.json({}));
+        };
+        window.moveState = (fn) => { fn(window.refs); dispatchEvent(new Event('p9-github-seen')); };
+      }, { LIST, msgHistory, projects, initialRefs, pull21 });
+    } else await page.addInitScript(({ LIST, msgHistory, projects, initialRefs, pull21 }) => {
+      window.refs = structuredClone(initialRefs);
+      window.prompts = [];
+      window.summaryCalls = [];
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: msgHistory.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+        if (action === 'githubPulls') return { status: 200, body: window.refs };
+        if (action === 'githubReference' && body.summary) { window.summaryCalls.push(body.number); return { status: 404, body: { error: 'github-reference-unavailable' } }; }
+        if (action === 'githubReference' && body.number === 21) return { status: 200, body: pull21 };
+        if (action === 'prompt') { window.prompts.push(body); return { status: 202, body: {} }; }
+        return new Promise(() => {});
+      } };
+      window.moveState = (fn) => { fn(window.refs); dispatchEvent(new Event('p9-github-seen')); };
+    }, { LIST, msgHistory, projects, initialRefs, pull21 });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
+    await box.waitFor({ timeout: 15000 });
+
+    // 1. Message #N links have the exact "anywhere else" colour table (draft is blue, not grey!).
+    const msgLink = (n) => page.locator(`[data-msg] [data-github-reference="${n}"]`).first();
+    await page.waitForFunction(() => document.querySelector('[data-msg] [data-github-reference="21"]')?.getAttribute('data-pr-tone') === 'green', { timeout: 10000 });
+    const expectedMsg = [[21, 'green'], [20, 'red'], [19, 'blue'], [18, 'red'], [17, 'blue'], [7, 'blue'], [15, 'purple'], [14, 'blue']];
+    for (const [n, tone] of expectedMsg) {
+      assert.equal(await msgLink(n).getAttribute('data-pr-tone'), tone, `${say} message #${n} tone`);
+    }
+    assert.match(await msgLink(21).getAttribute('aria-label') ?? '', /ready/, 'state in link label');
+    assert.match(await msgLink(15).getAttribute('aria-label') ?? '', /merged/, 'merged state in link label');
+
+    // 2. Live recolouring without re-parsing replies: DOM node stays identical (===).
+    await page.evaluate(() => { window.__btn20 = document.querySelector('[data-msg] [data-github-reference="20"]'); });
+    await page.evaluate(() => window.moveState((r) => { r.pulls.find((p) => p.number === 20).checks = 'SUCCESS'; }));
+    await page.waitForFunction(() => document.querySelector('[data-msg] [data-github-reference="20"]')?.getAttribute('data-pr-tone') === 'green', { timeout: 5000 });
+    assert.equal(await page.evaluate(() => window.__btn20 === document.querySelector('[data-msg] [data-github-reference="20"]')), true, 'recoloured without re-parsing reply');
+    // Restore failing state for screenshots.
+    await page.evaluate(() => window.moveState((r) => { r.pulls.find((p) => p.number === 20).checks = 'FAILURE'; }));
+    await page.waitForFunction(() => document.querySelector('[data-msg] [data-github-reference="20"]')?.getAttribute('data-pr-tone') === 'red', { timeout: 5000 });
+
+    // 3. # list order (open PRs -> issues -> recently merged) and list colour table (draft is grey even when failing!).
+    await box.fill('#');
+    const list = page.locator('[data-slot="hash-list"]');
+    await list.waitFor();
+    const order = await list.locator('[data-ref]').evaluateAll((els) => els.map((e) => [Number(e.dataset.ref), e.dataset.prTone]));
+    assert.deepEqual(order, [
+      [21, 'green'], [20, 'red'], [19, 'grey'], [18, 'red'], [17, 'blue'],
+      [7, 'blue'], [2, 'blue'],
+      [15, 'purple'],
+    ], `${say} # list order and colours`);
+    if (!process.env.GITHUB_ACTIONS) {
+      for (const theme of ['dark', 'light']) {
+        await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+        await page.waitForTimeout(400);
+        console.log(`P9_SHOT o577-list-${say}-${theme} ` + (await page.screenshot()).toString('base64'));
+      }
+      await page.evaluate(() => document.documentElement.classList.add('dark'));
+    }
+
+    // 4. Typed existing and missing numbers: row under box shows only existing ones; x removes the shorter number cleanly.
+    await box.fill('Check #21 #2 #15 #999');
+    const row = page.locator('[data-slot="pr-row"]');
+    await row.waitFor({ timeout: 5000 });
+    if (phone) {
+      await row.locator('[data-slot="pr-more"]').waitFor();
+      assert.match(await row.locator('[data-slot="pr-more"]').textContent() ?? '', /#21.*\+2/, 'phone shows first and +2');
+      if (!process.env.GITHUB_ACTIONS) {
+        for (const theme of ['dark', 'light']) {
+          await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+          await page.waitForTimeout(400);
+          console.log(`P9_SHOT o577-row-${say}-${theme} ` + (await page.screenshot()).toString('base64'));
+        }
+      }
+      await row.locator('[data-slot="pr-more"]').click();
+      const pop = page.locator('[data-slot="pr-list"]');
+      await pop.waitFor();
+      await pop.locator('[data-slot="pr-remove"][aria-label="Remove #2"]').click();
+      assert.equal(await box.inputValue(), 'Check #21 #15 #999', 'phone x removes #2 without touching #21');
+    } else {
+      assert.deepEqual(await row.locator('[data-slot="pr-chip"]').evaluateAll((els) => els.map((e) => Number(e.dataset.githubReference))), [21, 2, 15], 'missing #999 omitted from row');
+      // Hover card on a message link and on a row chip (desktop mouse feature).
+      await msgLink(21).hover();
+      const card = page.locator('[data-slot="link-preview"][data-pr-preview="21"]');
+      await card.waitFor({ timeout: 5000 });
+      const cardText = await card.innerText();
+      assert.match(cardText, /#21\s+Ready PR/);
+      assert.match(cardText, /Checks: passed/i);
+      assert.match(cardText, /ann/);
+      if (!process.env.GITHUB_ACTIONS) {
+        for (const theme of ['dark', 'light']) {
+          await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+          await page.waitForTimeout(400);
+          await msgLink(21).hover();
+          await card.waitFor({ timeout: 5000 });
+          console.log(`P9_SHOT o577-card-${say}-${theme} ` + (await page.screenshot()).toString('base64'));
+        }
+        await page.evaluate(() => document.documentElement.classList.add('dark'));
+      }
+      // Hover card on the composer row chip too.
+      await row.locator('[data-slot="pr-chip"][data-github-reference="15"]').hover();
+      await page.locator('[data-slot="link-preview"][data-pr-preview="15"]').waitFor({ timeout: 5000 });
+      // Typing a multi-digit trailing number does not fire summary lookups for intermediate prefixes.
+      await page.evaluate(() => { window.summaryCalls = []; });
+      await box.fill('Check #1527');
+      await page.waitForTimeout(400);
+      assert.deepEqual(await page.evaluate(() => window.summaryCalls), [], 'trailing digits wait before lookup');
+      await box.fill('Check #21 #2 #15 #999');
+      await row.waitFor({ timeout: 5000 });
+      // x removes the shorter number without touching the longer one.
+      await row.locator('[data-slot="pr-remove"][aria-label="Remove #2"]').click();
+      assert.equal(await box.inputValue(), 'Check #21 #15 #999', 'desktop x removes #2 without touching #21');
+      // Click chip opens PR view.
+      await row.locator('[data-slot="pr-chip"][data-github-reference="21"]').click();
+      await page.getByRole('dialog', { name: '#21 Ready PR' }).waitFor({ timeout: 5000 });
+    }
+    assert.deepEqual(errors, [], say);
+    await page.close();
+  }
 });
