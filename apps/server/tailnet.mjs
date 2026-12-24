@@ -11,8 +11,8 @@ const LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
 const SUFFIX = new RegExp(`^(?:${LABEL}\\.)+${LABEL}$`);
 
 // Fixed arguments, no shell, the allow-list environment and a time cap. Never throws: the error comes with what it printed.
-const ran = (file, args, timeout, env) => new Promise((resolve) => {
-  const child = execFile(file, args, { timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: { ...childEnv(), PATH: toolPath(), ...env } },
+const ran = (file, args, timeout, macApp = false) => new Promise((resolve) => {
+  const child = execFile(file, args, { timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: { ...childEnv(), PATH: toolPath(), ...(macApp ? { TAILSCALE_BE_CLI: '1' } : {}) } },
     (error, stdout, stderr) => resolve({ error, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') }));
   child.stdin?.on('error', () => {}).end(); // a question it asks is answered with nothing, not waited on
 });
@@ -21,7 +21,7 @@ const ran = (file, args, timeout, env) => new Promise((resolve) => {
 const MAC_APP = process.platform === 'darwin' ? '/Applications/Tailscale.app/Contents/MacOS/Tailscale' : null;
 export const tailscale = async (args, timeout = 3000, app = MAC_APP) => {
   const said = await ran('tailscale', args, timeout);
-  return app && said.error?.code === 'ENOENT' ? ran(app, args, timeout, { TAILSCALE_BE_CLI: '1' }) : said;
+  return app && said.error?.code === 'ENOENT' ? ran(app, args, timeout, true) : said;
 };
 
 const SYSTEMS = { linux: 'linux', windows: 'windows', macos: 'macos' };
