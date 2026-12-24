@@ -674,7 +674,7 @@ async function capcom(t, viewport = { width: 1440, height: 900 }) {
   await row('Capcom').waitFor({ timeout: 15000 });
   // The busy workers keep talking: an event every 50 ms.
   await page.evaluate(([one]) => { let c = 100; setInterval(() => window.__push({ cursor: ++c, conversation: one, type: 'update', at: Date.now(), data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'x ' }, messageId: 'w1' } }), 50); }, [worker(1)]);
-  const shot = async name => { if (process.env.GITHUB_ACTIONS) return; for (const look of ['light', 'dark']) { await page.evaluate(d => document.documentElement.classList.toggle('dark', d), look === 'dark'); await page.waitForTimeout(300); console.log(`P9_SHOT ${name}-${look} ` + (await page.screenshot()).toString('base64')); } };
+  const shot = async name => { if (process.env.GITHUB_ACTIONS) return; for (const look of ['light', 'dark']) { await page.evaluate(d => document.documentElement.classList.toggle('dark', d), look === 'dark'); await page.waitForTimeout(300); console.log(`P9_SHOT ${name}-${look} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64')); } };
   return { page, errors, row, shot, ASKS };
 }
 
