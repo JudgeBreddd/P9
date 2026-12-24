@@ -171,7 +171,7 @@ async function assetPicture(asset, fetch) {
 }
 
 // cache: github-cache.mjs's, what the lists, the card and the view are drawn from.
-export function createGit({ link, writer = null, fetch = globalThis.fetch, cache = null }) {
+export function createGit({ link, writer = null, fetch = globalThis.fetch, cache = null, chatOf = null, stopAfter = null }) {
   // Repositories with an action running, one at a time each: keyed by git's common folder, which every worktree of a
   // repository shares with its refs and origin, so two worktrees' fetch and push never race for the same ref lock.
   const busy = new Set();
@@ -929,8 +929,8 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
   // out, as the cache keeps them (age: how long ago GitHub was read; problem: why it could not be since): { repo, age,
   // pulls: [{ number, title, draft, branch, author, checks (the head's rollup or null) }], issues: [{ number, title }] }.
   // wide (the GitHub page): what its rows show too, how many there are in all, the signed-in account (me) and the default
-  // branch's checks (main). A row's chats: the open ones last shown on that PR's branch, in a project linked to the same
-  // repository. fresh (Refresh): GitHub is read first.
+  // branch's checks (main), and the minutes a chat may sit idle (stopAfter), past which a PR nobody touches is stalled.
+  // A row's chat: the one the PR belongs to (pr-review.mjs find), an archived one too, or null. fresh (Refresh): GitHub is read first.
   async function pulls(id, wide = false, fresh = false) {
     const repo = linkedRepo(id);
     if (repo === undefined) return refuse(404, 'not-found');
@@ -938,14 +938,14 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
     const k = await cache.list(repo, { wide, fresh });
     if (!linkedTo(id, repo)) return refuse(409, 'github-link-changed');
     if (!k.rows) return refuse(502, 'gh-' + k.error);
-    const chats = wide ? (link.chatsAt?.(id => linkedRepo(id)?.toLowerCase() === repo.toLowerCase()) ?? []).filter(c => c.branch) : [];
+    const chatOn = (p) => { const c = chatOf?.(repo, p.number, p.cross ? null : p.branch, true); return c ? { id: c.id, title: c.title, archived: c.archived } : null; };
     const more = (x) => ({ opened: x.opened, updated: x.updated, bot: x.bot, labels: x.labels, assignees: x.assignees });
     const open = (kind) => k.rows.filter(x => x.state === 'OPEN' && x.kind === kind);
     return { status: 200, body: { repo, age: k.age, ...(k.error && { problem: 'gh-' + k.error }),
       pulls: open('pull').map(p => ({ number: p.number, title: p.title, draft: p.draft, branch: p.branch, author: p.author, checks: p.checks,
-        ...(wide && { ...more(p), mergeable: p.mergeable, additions: p.additions, deletions: p.deletions, chats: p.cross ? [] : chats.filter(c => c.branch === p.branch).map(c => c.id) }) })),
+        ...(wide && { ...more(p), mergeable: p.mergeable, additions: p.additions, deletions: p.deletions, quietAt: p.quietAt ?? null, chat: chatOn(p) }) })),
       issues: open('issue').map(i => ({ number: i.number, title: i.title, ...(wide && { ...more(i), author: i.author, comments: i.comments }) })),
-      ...(wide && { me: k.me, totals: k.totals, main: k.main }) } };
+      ...(wide && { me: k.me, totals: k.totals, main: k.main, stopAfter: stopAfter?.() ?? null }) } };
   }
 
   // A GitHub time as it came (ISO 8601, UTC), or null.

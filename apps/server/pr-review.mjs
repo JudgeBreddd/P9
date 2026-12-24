@@ -21,7 +21,9 @@ const DISABLE = 'mutation($i:ID!){disablePullRequestAutoMerge(input:{pullRequest
 const refuse = (status, error, more = {}) => ({ status, error, ...more });
 const words = (text) => String(text ?? '').replace(/\r\n/g, '\n').trim();
 // GitHub's own sentence from a refusal, not gh's whole output.
-const said = (x) => { try { const j = JSON.parse(x.stdout); return (j.errors ?? []).map((e) => e?.message ?? e).filter((m) => typeof m === 'string').join(' ') || j.message || x.out; } catch { return x.out; } };
+export const said = (x) => { try { const j = JSON.parse(x.stdout); return (j.errors ?? []).map((e) => e?.message ?? e).filter((m) => typeof m === 'string').join(' ') || j.message || x.out; } catch { return x.out; } };
+// A GraphQL refusal says so in its answer; anything else (cut off, a gateway's error) may still have landed.
+export const refusedOutright = (x) => { if (x.code === 'killed') return false; try { return JSON.parse(x.stdout).errors.length > 0; } catch { return /HTTP 4\d\d/.test(x.out); } };
 const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
 
 // What the chat is told, as the user's own message. Only the number, repository and commit come from GitHub.
@@ -63,25 +65,33 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
     } catch { return refuse(502, 'gh-error'); }
   }
 
+  // What a list of pull requests asks for again at each row (find) is read once: kept until this run of code ends.
+  const now = new Map();
+  const once = (key, make) => { if (!now.size) queueMicrotask(() => now.clear()); if (!now.has(key)) now.set(key, make()); return now.get(key); };
+
   // Chats in a project linked to the repository.
   const chatsOf = (repo, archived) => {
     const linked = new Map(), yes = (project) => { if (!linked.has(project)) linked.set(project, same(link.projectGithub(project)?.repo, repo)); return linked.get(project); };
     return db.prepare('SELECT id, project FROM conversations WHERE project IS NOT NULL AND archived = ?').all(archived ? 1 : 0).filter((c) => yes(c.project)).map((c) => c.id);
   };
   // Workers whose ledger row holds this PR's link.
-  const workersOn = (repo, number) => db.prepare("SELECT value FROM prefs WHERE key LIKE 'ledger:%'").all().flatMap(({ value }) => {
-    try { return Object.entries(JSON.parse(value)?.workers ?? {}).filter(([, w]) => { const m = PR_URL.exec(w?.pr ?? ''); return m && Number(m[2]) === number && same(m[1], repo); }).map(([id]) => id); } catch { return []; }
-  });
+  const workersOn = (repo, number) => once('workers', () => db.prepare("SELECT value FROM prefs WHERE key LIKE 'ledger:%'").all().flatMap(({ value }) => {
+    try { return Object.entries(JSON.parse(value)?.workers ?? {}).flatMap(([id, w]) => { const m = PR_URL.exec(w?.pr ?? ''); return m ? [{ id, repo: m[1], number: Number(m[2]) }] : []; }); } catch { return []; }
+  })).filter((w) => w.number === number && same(w.repo, repo)).map((w) => w.id);
   // A front chat's back lane is hidden from the user, so it is never a PR's chat.
   const rows = (ids) => { const known = ids.filter((id) => UUID.test(id) && link.row(id) && !chat.laneOf(id)); return known.length ? chat.list(new Map(), known) : []; }; // last used first
 
+  // The chats last seen on a branch, in a project linked to the repository, last used first.
+  const onBranch = (repo, branch, archived = false) => rows(once(`${repo} ${archived}`, () => { const ids = new Set(chatsOf(repo, archived)); return ids.size ? link.chatsAt((id) => ids.has(id), archived) : []; }).filter((c) => c.branch === branch).map((c) => c.id));
+
   // The chat a PR belongs to: the user's own pick, a worker's PR link, the chat that opened it through P9 or was found
   // before, then a chat last seen on its branch. A fork's branch names nothing here. What is found is kept, so it
-  // outlives the branch and the folder.
-  function find(repo, number, branch) {
+  // outlives the branch and the folder. quick (a whole list): the archived chats' branches are not looked through, since
+  // the first look at each walks its events.
+  function find(repo, number, branch, quick = false) {
     const key = 'pr-chat:' + at(repo, number), kept = get(key), had = kept?.chat && rows([kept.chat])[0];
     if (kept?.by === 'you' && (kept.chat === null || had)) return { chat: had || null, how: 'you' };
-    const on = (archived) => { const ids = branch ? new Set(chatsOf(repo, archived)) : null; return ids?.size ? rows(link.chatsAt((id) => ids.has(id), archived).filter((c) => c.branch === branch).map((c) => c.id))[0] : null; };
+    const on = (archived) => branch && !(archived && quick) ? onBranch(repo, branch, archived)[0] : null;
     const worker = rows(workersOn(repo, number)).sort((a, b) => a.archived - b.archived)[0];
     const [found, how] = worker ? [worker, 'worker'] : had && (kept.by === 'opened' || !had.archived) ? [had, kept.by] : [on(false) ?? had ?? on(true) ?? null, 'branch'];
     if (found && found.id !== kept?.chat) put(key, { chat: found.id, by: how });
@@ -108,9 +118,6 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
       chat: owner ? brief(owner) : null, how, choices: choices.map(brief), reviewed: last ? { verdict: last.verdict, current: last.head === p.head } : null,
       merge: chat.projects.mergeOf(setting), auto: { on: p.on, stale: p.on && !!pin && !pin.off && pin.head !== p.head, offered: !p.on && !p.why && !!p.method, why: p.why ?? (p.method ? null : 'no-method'), ended: !p.on && !!pin?.off } } };
   }
-
-  // A GraphQL refusal says so in its answer; anything else (cut off, a gateway's error) may still have landed.
-  const refusedOutright = (x) => { if (x.code === 'killed') return false; try { return JSON.parse(x.stdout).errors.length > 0; } catch { return /HTTP 4\d\d/.test(x.out); } };
 
   // One body: { act: 'pick', chat } | { act: 'auto-off', repo } | { act: 'send', repo, prHead (the commit the view showed),
   // verdict, note, merge (approve only), steps (what is still to do, of STEPS), chat, confirm }.
@@ -269,7 +276,7 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
 
   return {
     read: async (id, number) => { const s = await look(id, number); return s.view ?? s; },
-    act, watch,
+    act, watch, find, onBranch,
     // A pull request P9 opened from this chat (Open PR). The user's own pick stands.
     opened(id, repo, number) { const key = 'pr-chat:' + at(repo, number); if (get(key)?.by !== 'you') put(key, { chat: id, by: 'opened' }); },
   };

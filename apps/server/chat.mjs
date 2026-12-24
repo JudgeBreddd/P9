@@ -49,6 +49,7 @@ const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
 const ID = /^[0-9a-f-]{36}$/;
 const MAX_TEXT = 100_000, MAX_EVENT = 64 * 1024;
+export const STOP_AFTER = 61; // minutes a chat may sit idle, unless the user set others
 const CHUNK_MS = 250; // how long streamed text may wait to be stored; live windows see it within this
 // O197: each P9 notice kind and how it reaches a parent by default (Settings > Notices changes it).
 export const NOTICES = Object.freeze({ ready: 'note', approval: 'message', question: 'message', compacting: 'note', ended: 'note', sprint: 'note' });
@@ -4241,7 +4242,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // #646: Settings > Chats, "Stop idle chats after": the minutes a running chat sits unused before idle-stop.mjs stops
     // it quietly (its next prompt resumes it); 0 never. Unset is the default, 61 (past the 1 h prompt cache). Kept in
     // prefs under 'stop-after'.
-    stopAfter: () => { const v = db.prepare("SELECT value FROM prefs WHERE key = 'stop-after'").get()?.value, n = Number(v ?? 61); return Number.isInteger(n) && n >= 0 && n <= 10080 ? n : 61; },
+    stopAfter: () => { const v = db.prepare("SELECT value FROM prefs WHERE key = 'stop-after'").get()?.value, n = Number(v ?? STOP_AFTER); return Number.isInteger(n) && n >= 0 && n <= 10080 ? n : STOP_AFTER; },
     setStopAfter(minutes) { db.prepare("INSERT INTO prefs (key, value) VALUES ('stop-after', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(minutes)); return this.stopAfter(); },
     // #646: the chats with an agent process running and nothing in flight P9 can see (no turn, prompt held, compaction,
     // unprompted run, background task or stop); idle-stop.mjs applies the rest of its rules.

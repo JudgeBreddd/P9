@@ -790,7 +790,7 @@ export async function createDesktop({ state, open } = {}) {
     // host: which P9 did not answer, so the page can say so in words (chatFailed in helpers.mjs).
     const where = serverHost ? { host: serverHost } : {};
     if (!state) return { status: 503, body: { error: 'daemon-unavailable', ...where } };
-    const timeoutMs = action === 'prompt' ? AGENT_START_MS : ['startSprint', 'runSprintScript', 'gitAct', 'githubReview', 'updateProgram'].includes(action) ? SPRINT_START_MS : ['gitStatus', 'gitPr', 'githubArtifacts'].includes(action) || action === 'machineLink' && rest.address !== undefined ? 60_000 : undefined;
+    const timeoutMs = action === 'prompt' ? AGENT_START_MS : ['startSprint', 'runSprintScript', 'gitAct', 'githubReview', 'githubManage', 'updateProgram'].includes(action) ? SPRINT_START_MS : ['gitStatus', 'gitPr', 'githubArtifacts'].includes(action) || action === 'machineLink' && rest.address !== undefined ? 60_000 : undefined;
     // window-10: Start sprint waits for the lead's agent (up to a minute) and then each chat under it, staggered. The daemon
     // goes on if this gives up first (its route takes no signal); a press meanwhile is refused as sprint-starting.
     // A git status read is several git calls, each up to 10 s: it waits as long as the page's own deadline (60 s), so a

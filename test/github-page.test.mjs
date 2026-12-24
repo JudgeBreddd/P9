@@ -34,28 +34,28 @@ const page = (history, pulls = [], issues = []) => ({
   defaultBranchRef: { name: 'main', target: { history: { nodes: history } } },
   pullRequests: { totalCount: pulls.length, nodes: pulls }, issues: { totalCount: issues.length, nodes: issues } });
 
-test('the GitHub page reads a linked repository by its project or a chat: PRs, issues, and each PR\'s chats', async (t) => {
+test('the GitHub page reads a linked repository by its project or a chat: PRs, issues, each PR\'s chat and when it was last touched', async (t) => {
   const answer = await fakeGh(t), project = randomUUID(), other = randomUUID(), chat = randomUUID(), far = randomUUID(), twin = randomUUID(), near = randomUUID();
   const pull = { number: 21, title: 'Card prices', isDraft: false, headRefName: 'prices', isCrossRepository: false, mergeable: 'CONFLICTING',
     createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-02T10:00:00Z', additions: 42, deletions: 7, author: { __typename: 'User', login: 'ann' },
     labels: { nodes: [{ name: 'critical path', color: 'd93f0b' }, { name: 'odd', color: 'red;}' }] }, assignees: { nodes: [{ login: 'bo' }] },
-    statusCheckRollup: { state: 'SUCCESS' } };
-  const shop = page([commit('a', null, 'SUCCESS')], [pull, { ...pull, number: 22, updatedAt: '2026-12-02T09:00:00Z', isCrossRepository: true, author: { __typename: 'Bot', login: 'renovate' } }],
+    statusCheckRollup: { state: 'SUCCESS' }, timelineItems: { nodes: [{ commit: { committedDate: '2026-12-01T12:00:00Z' } }] } };
+  const shop = page([commit('a', null, 'SUCCESS')], [pull, { ...pull, number: 22, updatedAt: '2026-12-02T09:00:00Z', isCrossRepository: true, author: { __typename: 'Bot', login: 'renovate' }, timelineItems: { nodes: [] } }],
     [{ number: 7, title: 'Broken total', createdAt: '2026-12-01T10:00:00Z', updatedAt: 'soon', author: null, labels: { nodes: [] }, assignees: { nodes: [] }, comments: { totalCount: 3 } }]);
   shop.pullRequests.totalCount = 140;
   await answer({ 'example/shop': { page: shop } });
   const projects = { [project]: 'example/shop', [other]: 'example/gone', [twin]: 'Example/Shop' }, rows = { [chat]: project, [far]: other, [near]: twin }; // twin links the same one, typed another way
   const git = createGit({ cache: cacheOf(Object.values(projects)), link: { row: (id) => rows[id] ? { id, project: rows[id] } : null, githubOf: (row) => ({ repo: projects[row.project] }),
-    projectGithub: (id) => projects[id] && { repo: projects[id] },
-    chatsAt: (of) => [{ id: chat, folder: '/x', branch: 'prices' }, { id: far, folder: '/y', branch: 'prices' }, { id: near, folder: '/w', branch: 'prices' }, { id: randomUUID(), folder: '/z', branch: null }].filter((c) => of(c.id)) } });
+    projectGithub: (id) => projects[id] && { repo: projects[id] } }, stopAfter: () => 61,
+    chatOf: (repo, number, branch) => repo.toLowerCase() === 'example/shop' && branch === 'prices' ? { id: chat, title: 'Prices', archived: true, project } : null });
   const { age, ...got } = await git.pulls(project, true), again = async (id) => { const { age, ...rest } = await git.pulls(id, true); return rest; };
   assert.ok(age >= 0 && age < 5000);
-  assert.deepEqual(got, { status: 200, repo: 'example/shop', me: 'me', totals: { pulls: 140, issues: 1 },
+  assert.deepEqual(got, { status: 200, repo: 'example/shop', me: 'me', totals: { pulls: 140, issues: 1 }, stopAfter: 61,
     main: { branch: 'main', state: 'green', running: false, failed: [], since: null, least: false },
     pulls: [{ number: 21, title: 'Card prices', draft: false, branch: 'prices', author: 'ann', checks: 'SUCCESS', opened: '2026-12-01T10:00:00Z',
       updated: '2026-12-02T10:00:00Z', bot: false, labels: [{ name: 'critical path', color: 'd93f0b' }, { name: 'odd', color: null }],
-      assignees: ['bo'], mergeable: 'CONFLICTING', additions: 42, deletions: 7, chats: [chat, near] },
-    { ...got.pulls?.[0], number: 22, updated: '2026-12-02T09:00:00Z', author: 'renovate', bot: true, chats: [] }], // a fork's branch of the same name is not this chat's
+      assignees: ['bo'], mergeable: 'CONFLICTING', additions: 42, deletions: 7, quietAt: '2026-12-01T12:00:00Z', chat: { id: chat, title: 'Prices', archived: true } },
+    { ...got.pulls?.[0], number: 22, updated: '2026-12-02T09:00:00Z', author: 'renovate', bot: true, quietAt: '2026-12-01T10:00:00Z', chat: null }], // a fork's branch of the same name is not this chat's
     issues: [{ number: 7, title: 'Broken total', opened: '2026-12-01T10:00:00Z', updated: null, bot: false, labels: [], assignees: [], author: '', comments: 3 }] });
   assert.deepEqual(await again(chat), got); // a chat of that project reads the same
   assert.deepEqual([(await git.pulls(other, true)).status, (await git.pulls(other, true)).error], [502, 'gh-error']); // its own failure only
@@ -115,9 +115,24 @@ test('the GitHub page\'s rows: one repository once, Needs me, ready first then o
   assert.equal(mainWords({ ...red, state: 'green' }, now).text, 'main green, running');
   assert.equal(mainWords({ ...red, state: null }, now).text, 'main running');
   assert.deepEqual([span(30_000), span(59 * 60_000), span(OLD_MS), span(50 * 3_600_000)], ['under 1 min', '59 min', '3 h', '2 d']);
-  assert.deepEqual(chatOf(['a', 'b'], [{ id: 'a', title: 'Old', usedAt: 1, state: 'running' }, { id: 'b', title: 'New', usedAt: 2, state: 'idle', asks: 1 }, { id: 'c', usedAt: 3 }]),
-    { id: 'b', title: 'New', state: 'waiting on you' });
-  assert.equal(chatOf(['z'], []), null);
+  assert.deepEqual(chatOf({ id: 'b', title: 'Then' }, [{ id: 'a', title: 'Old', state: 'running' }, { id: 'b', title: 'New', state: 'idle', asks: 1 }]), { id: 'b', title: 'New', state: 'waiting on you' });
+  assert.deepEqual([chatOf({ id: 'z', title: 'Far' }, []).state, chatOf({ id: 'z', title: 'Far', archived: true }, []).state, chatOf(null, [])], ['', 'archived', null]);
+});
+
+test('the GitHub page\'s stalled PRs: quiet for as long as a chat may sit idle, no check running, and its chat at rest or none', () => {
+  const now = Date.parse('2026-12-01T12:00:00Z'), chats = ['running', 'stopped', 'idle', 'needs-review'].map((state) => ({ id: state, title: state, state })).concat({ id: 'asks', title: 'asks', state: 'stopped', asks: 1 });
+  const row = (over, more = {}) => rowsOf([{ repo: 'example/shop', projects: [], labels: [] }], { 'example/shop': { data: { me: 'me', stopAfter: 61, ...more,
+    pulls: [{ number: 1, author: 'me', bot: false, checks: 'SUCCESS', labels: [], quietAt: '2026-12-01T10:00:00Z', chat: { id: 'stopped' }, ...over }] } } }, 'pulls', chats, now)[0];
+  assert.equal(row({}).stalled, 'Nothing for 2 h: its chat is stopped, checks passed');
+  assert.equal(row({ chat: { id: 'idle' }, checks: null }).stalled, 'Nothing for 2 h: its chat is idle, no checks');
+  assert.equal(row({ chat: { id: 'gone', archived: true } }).stalled, 'Nothing for 2 h: its chat is archived, checks passed');
+  assert.equal(row({ chat: null, author: 'renovate', bot: true }).stalled, 'Nothing for 2 h: no chat found, checks passed');
+  // Working, touched since, a check running, a chat on another machine, or a P9 too old to say: not stalled.
+  for (const over of [{ chat: { id: 'running' } }, { quietAt: '2026-12-01T11:00:00Z' }, { checks: 'PENDING' }, { chat: { id: 'elsewhere' } }, { quietAt: undefined }]) assert.equal(row(over).stalled, null, JSON.stringify(over));
+  assert.equal(row({}, { stopAfter: undefined }).stalled, null);
+  assert.equal(row({ quietAt: '2026-12-01T10:58:00Z' }, { stopAfter: 120 }).stalled, null);
+  // Its chat waits on the user: Needs me, not stalled. So is anything else that needs them.
+  for (const over of [{ chat: { id: 'asks' } }, { chat: { id: 'needs-review' } }, { checks: 'FAILURE' }, { author: 'ann' }]) assert.deepEqual([row(over).needs, row(over).stalled], [true, null], JSON.stringify(over));
 });
 
 test('the GitHub page: Needs me first over every linked repository, main\'s line, filters, the PR view and the row\'s chat, on a desktop and a phone', { timeout: 120000 }, async (t) => {
@@ -128,12 +143,12 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
   const chat = LIST.find((c) => !c.archived && !c.parent), second = LIST.find((c) => !c.archived && !c.parent && c !== chat),
     list = LIST.map((c) => (c.id === chat.id ? { ...c, project: P1 } : c === second ? { ...c, project: P4 } : c));
   const pr = (number, title, over = {}) => ({ number, title, draft: false, branch: 'b' + number, author: 'ann', bot: false, checks: 'SUCCESS', mergeable: 'MERGEABLE', labels: [], assignees: [],
-    additions: number * 7, deletions: number, chats: [], opened: ago(1), updated: ago(0.2), ...over });
-  const shop = { repo: 'example/shop', me: 'ann', totals: { pulls: 5, issues: 2 },
+    additions: number * 7, deletions: number, chat: null, quietAt: ago(0.2), opened: ago(1), updated: ago(0.2), ...over });
+  const shop = { repo: 'example/shop', me: 'ann', stopAfter: 61, totals: { pulls: 5, issues: 2 },
     main: { branch: 'main', state: 'red', running: true, failed: ['linux (0)'], since: ago(0.5), least: false },
-    pulls: [pr(21, 'Card prices keep their cents when a sale ends and the old price comes back', { chats: [chat.id], labels: [{ name: 'critical path', color: 'b60205' }], draft: true, opened: ago(5) }),
+    pulls: [pr(21, 'Card prices keep their cents when a sale ends and the old price comes back', { chat: { id: chat.id, title: chat.title, archived: false }, labels: [{ name: 'critical path', color: 'b60205' }], draft: true, opened: ago(5) }),
       pr(20, 'Checkout totals', { checks: 'FAILURE', author: 'bo', mergeable: 'CONFLICTING', assignees: ['ann'], labels: [{ name: 'checkout', color: '0e8a16' }] }),
-      pr(19, 'Own work that passes'), pr(18, 'Update dependency hono to v5', { author: 'renovate', bot: true, opened: ago(200) }), pr(17, 'Search is faster', { author: 'bo', checks: 'PENDING', opened: ago(2) })],
+      pr(19, 'Own work that passes', { quietAt: ago(3), chat: { id: second.id, title: second.title, archived: false } }), pr(18, 'Update dependency hono to v5', { author: 'renovate', bot: true, opened: ago(200), quietAt: ago(50) }), pr(17, 'Search is faster', { author: 'bo', checks: 'PENDING', opened: ago(2) })],
     issues: [{ number: 7, title: 'Broken total', author: 'bo', bot: false, labels: [], assignees: [], comments: 3, opened: ago(30), updated: ago(3) },
       { number: 2, title: 'Second total', author: 'ann', bot: false, labels: [{ name: 'bug', color: null }], assignees: ['ann'], comments: 0, opened: ago(90), updated: ago(9) }] };
   const tools = { repo: 'example/tools', me: 'ann', totals: { pulls: 140, issues: 0 }, main: { branch: 'trunk', state: 'green', running: false, failed: [], since: null, least: false },
@@ -182,6 +197,8 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
         if (action === 'githubReference' && body.kept) return { status: 404, body: { error: 'not-kept' } };
         if (action === 'githubReference') { window.reads.push([body.id, 'view']); return { status: 200, body: window.owner ? { ...view, head: 'a'.repeat(40) } : view }; }
         if (action === 'githubReview' && window.owner) return { status: 200, body: { repo: view.repo, number: 21, account: 'ann', author: 'ann', mine: true, state: 'OPEN', draft: false, head: 'a'.repeat(40), chat: { id: body.id, title: 'Its chat', archived: false }, how: 'branch', choices: [], reviewed: null, merge: 'me', auto: { on: false, stale: false, offered: false, why: null, ended: false } } };
+        if (action === 'githubManage' && window.owner) return { status: 200, body: { repo: view.repo, number: 21, account: 'ann', state: 'OPEN', draft: false, head: 'a'.repeat(40), author: 'ann', base: 'main', behind: 0, conflicts: false,
+          labels: [], assignees: [], reviewers: [], teams: [], choices: { labels: [], people: [] }, can: { triage: true, edit: true, close: true, reopen: true, branch: true }, chat: { id: body.id, title: 'Its chat', archived: false }, text: 'Carry on.' } };
         return new Promise(() => {});
       } };
     }, given);
@@ -240,6 +257,24 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     await page.keyboard.press('Escape');
     await page.getByRole('dialog').waitFor({ state: 'hidden' });
     assert.deepEqual(await page.evaluate(() => window.reads.filter((r) => r[1] === 'view')), [[second.id, 'view']], say);
+    // Stalled: nobody is on it, and why.
+    await hub.getByRole('button', { name: /^Stalled 2$/ }).click();
+    assert.deepEqual(await ids(), ['example/shop#18', 'example/shop#19'], say);
+    await hub.locator('[data-row="example/shop#18"]').getByText('Nothing for 2 d: no chat found, checks passed').waitFor();
+    await hub.locator('[data-row="example/shop#18"]').getByRole('button', { name: 'Start a chat…' }).waitFor();
+    await hub.locator('[data-row="example/shop#19"]').getByText('Nothing for 3 h: its chat is stopped, checks passed').waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing hangs past the edge: ' + say);
+    await shot('github-page-stalled');
+    // Continue opens the PR view with its words ready.
+    if (!phone) {
+      await page.evaluate(() => { window.owner = true; });
+      await hub.locator('[data-row="example/shop#19"]').getByRole('button', { name: 'Continue…' }).click();
+      assert.equal(await page.getByRole('dialog').getByLabel('Message to its chat').inputValue(), 'Carry on.');
+      await page.keyboard.press('Escape');
+      await page.getByRole('dialog').waitFor({ state: 'hidden' });
+      await page.evaluate(() => { window.owner = false; });
+    }
+    await page.evaluate(() => { window.reads = window.reads.filter((r) => r[1] !== 'view'); window.reads.push(['x', 'view']); });
     // One repository, All, search and a filter.
     await hub.locator('[data-repo="example/shop"] button').click();
     await hub.getByRole('button', { name: 'All', exact: true }).click();
@@ -262,7 +297,7 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     const dialog = page.getByRole('dialog', { name: '#21 Card prices' });
     await dialog.waitFor();
     assert.equal(await dialog.getByRole('button', { name: 'Explain' }).count(), 0, 'no chat is showing to send it to: ' + say);
-    assert.deepEqual(await page.evaluate(() => window.reads.filter((r) => r[1] === 'view')), [[second.id, 'view'], [chat.id, 'view']], say);
+    assert.deepEqual(await page.evaluate(() => window.reads.filter((r) => r[1] === 'view')), [['x', 'view'], [chat.id, 'view']], say);
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
     // A failed Refresh keeps the rows and says why.
