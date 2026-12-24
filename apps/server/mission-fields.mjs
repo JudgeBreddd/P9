@@ -8,14 +8,16 @@ import homelab from './templates/homelab.json' with { type: 'json' };
 import blank from './templates/blank.json' with { type: 'json' };
 // A section's parts, in the order they draw when its order field names none; the page and the phone read the same list.
 import { PARTS, WIDGETS as WIDGET_LIST, PINS_BYTES } from '../../packages/protocol/index.mjs';
+import { count as nat, flag, listOf, matching, object, oneOf, text, upTo } from '../desktop/route.mjs';
 
 export const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export function relativePath(value) {
   return typeof value === 'string' && value && !path.isAbsolute(value) && !value.split('/').some((part) => !part || part === '.' || part === '..');
 }
+const absolute = (value) => text(value) && path.isAbsolute(value) && !value.includes('\0');
 export const strings = (value) => Array.isArray(value) && value.every((item) => typeof item === 'string' && item && !item.includes('\0'));
 export const optional = (record, key, check) => !(key in record) || check(record[key]);
-export const web = (value) => typeof value === 'string' && /^https?:\/\/[^\s]+$/.test(value);
+export const web = matching(/^https?:\/\/[^\s]+$/);
 // One file or folder name every system can open: not hidden, no control or reserved characters, not a name Windows keeps for a
 // device (CON, nul.txt, "com1 .md", CONIN$, CONOUT$), not ending in a dot or space (the file manager, sync tools and Node could not open or remove those).
 export const DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])\s*(\.|$)/i;
@@ -29,129 +31,137 @@ const SCHEME = /^[a-z][a-z0-9+.-]{1,31}$/;
 const schemeOf = (url) => url.match(/^([a-z][a-z0-9+.-]*):/i)?.[1].toLowerCase();
 // A space link (threat model row 74): http(s), or another scheme that is not on the never list. Whether it may open is
 // settings.page_schemes, checked when it opens: the space is read without the settings.
-export const linkUrl = (value) => web(value) || (typeof value === 'string' && value.length <= 2000 && !/[\s\x00-\x1f\x7f]/.test(value)
+export const linkUrl = (value) => web(value) || (upTo(2000)(value) && !/[\s\x00-\x1f\x7f]/.test(value)
   && schemeOf(value) !== undefined && !NEVER_SCHEMES.has(schemeOf(value)) && value.length > schemeOf(value).length + 1);
 export { NEVER_SCHEMES, schemeOf };
 // A page link: http(s), or a scheme from settings.page_schemes that is not on the never list (M6).
-const pageUrl = (value, schemes = []) => web(value) || (typeof value === 'string' && value.length <= 2000 && !/[\s\x00-\x1f\x7f]/.test(value)
-  && schemeOf(value) !== undefined && !NEVER_SCHEMES.has(schemeOf(value)) && schemes.includes(schemeOf(value)) && value.length > schemeOf(value).length + 1);
+const pageUrl = (value, schemes = []) => web(value) || (linkUrl(value) && schemes.includes(schemeOf(value)));
 // A button argument may be a plain label or {label, choices: [...]}: the server then accepts only those values (M5).
 // choices may also name a list P9 fills itself: "plans" is every plan.md under the scripts root (workspace-hub's list).
 const NAMED_CHOICES = new Set(['plans']);
-const argSpec = (arg) => typeof arg === 'string' || (arg && typeof arg === 'object' && typeof arg.label === 'string'
-  && optional(arg, 'choices', (choices) => NAMED_CHOICES.has(choices) || (Array.isArray(choices) && choices.length >= 1 && choices.length <= 50
-    && choices.every((choice) => typeof choice === 'string' && choice && choice.length <= 200))));
+const some = (value) => Object.keys(value ?? {}).length > 0;
+const argSpec = (arg) => text(arg) || (object(arg) && text(arg.label)
+  && optional(arg, 'choices', (choices) => NAMED_CHOICES.has(choices) || (some(choices) && listOf((choice) => choice && upTo(200)(choice), 50)(choices))));
 
-const text = (value) => typeof value === 'string';
-const flag = (value) => typeof value === 'boolean';
-const id = { type: 'string', required: true, check: (value) => typeof value === 'string' && ID.test(value),
-  doc: 'Lowercase letters, digits and dashes, starting with a letter or digit, at most 64 characters. Unique: a duplicated ID drops every record that has it.' };
+const isId = matching(ID);
+const between = (min, max) => (value) => Number.isSafeInteger(value) && value >= min && value <= max;
+// One line of words, at most max characters.
+const line = (max) => (value) => upTo(max)(value) && Boolean(value.trim()) && !/[\r\n]/.test(value);
+// A field: what it may hold and what the docs say of it, with an example where describe_mission shows one.
+const field = (type) => (check, doc, example) => ({ type, check, doc, ...(example !== undefined && { example }) });
+const string = field('string'), integer = field('integer'), map = field('object'), array = field('array');
+const boolean = (doc) => field('boolean')(flag, doc);
+const words = (...rest) => ({ items: 'string', ...array(...rest) });
+const records = (fields, doc, example) => ({ fields, ...array(Array.isArray, doc, example) });
+const required = (made) => ({ ...made, required: true });
+const title = (doc) => required(string(text, doc));
+const id = required(string(isId,
+    'Lowercase letters, digits and dashes, starting with a letter or digit, at most 64 characters. Unique: a duplicated ID drops every record that has it.'));
 // A tile icon: an emoji or a few letters, never a link or a file path (no / \\ :), so nothing is fetched or opened for it.
-const icon = { type: 'string', check: (value) => typeof value === 'string' && /^[^\s\x00-\x1f\x7f/\\:]{1,16}$/u.test(value),
-  doc: 'The tile icon: an emoji, or up to 16 characters of text with no spaces. Never a link or a file path (no / \\ or :). Omit it for the lettered default.' };
+const icon = string(matching(/^[^\s\x00-\x1f\x7f/\\:]{1,16}$/u),
+    'The tile icon: an emoji, or up to 16 characters of text with no spaces. Never a link or a file path (no / \\ or :). Omit it for the lettered default.');
 // A tile picture: the name P9 gave a file it stored in the icons folder beside the registry (a hash and an extension), never a path.
 export const PICTURE = /^[0-9a-f]{16}\.(png|jpg|webp|ico|svg)$/;
-const picture = { type: 'string', check: (value) => typeof value === 'string' && PICTURE.test(value),
-  doc: 'The tile picture, set by the Mission edit form: the name of a file P9 stored in the icons folder beside the registry. Never a path or a link.' };
-const relative = (doc) => ({ type: 'string', check: relativePath, doc: doc + ' A relative path with / separators and no empty, . or .. parts.' });
+const picture = string(matching(PICTURE),
+    'The tile picture, set by the Mission edit form: the name of a file P9 stored in the icons folder beside the registry. Never a path or a link.');
+const relative = (doc) => string(relativePath, doc + ' A relative path with / separators and no empty, . or .. parts.');
 
 // A registry script or app, and a space section's button (which runs like a registry script).
 export const RECORD = {
   id,
-  title: { type: 'string', required: true, check: text, doc: 'The button label.' },
+  title: title('The button label.'),
   icon,
   picture,
-  cmd: { type: 'array', items: 'string', required: true, check: (value) => strings(value) && value.length > 0,
-    doc: 'The program and its fixed arguments, run without a shell. At least one non-empty string. ~ and ~/workspace expand (to the home folder and settings.scripts_root).' },
-  args: { type: 'array', check: (value) => Array.isArray(value) && value.length <= 4 && value.every(argSpec),
-    doc: 'Up to 4 arguments the user gives when running it, each a label string, or {label, choices}: 1 to 50 non-empty strings of at most 200 characters, or "plans" for every plan.md under the scripts root; only those are accepted. They go after cmd, before tail.' },
-  tail: { type: 'array', items: 'string', check: strings, doc: 'Fixed arguments after the typed ones. Non-empty strings.' },
+  cmd: required(words((value) => strings(value) && value.length > 0,
+    'The program and its fixed arguments, run without a shell. At least one non-empty string. ~ and ~/workspace expand (to the home folder and settings.scripts_root).')),
+  args: array(listOf(argSpec, 4),
+    'Up to 4 arguments the user gives when running it, each a label string, or {label, choices}: 1 to 50 non-empty strings of at most 200 characters, or "plans" for every plan.md under the scripts root; only those are accepted. They go after cmd, before tail.'),
+  tail: words(strings, 'Fixed arguments after the typed ones. Non-empty strings.'),
   cwd: relative('Where it runs, under settings.scripts_root (default: the workspace).'),
-  url: { type: 'string', check: web, doc: 'Apps: an http(s) link opened after launch.' },
-  repo: { type: 'string', check: (value) => typeof value === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/.test(value) && !/\/\.\.?$/.test(value),
-    doc: 'Apps: the app\'s GitHub repository, https://github.com/<owner>/<name> and nothing after it. The overview carries it, so a Mission page may show a GitHub button.' },
-  terminal: { type: 'boolean', check: flag, doc: 'Run in a new terminal window instead of capturing output.' },
-  confirm: { type: 'boolean', check: flag, doc: 'Ask the user before every run.' },
-  print_url: { type: 'boolean', check: flag, doc: 'Apps: run up to 30 s and open the last line it prints if it is an http(s) link.' },
-  detach: { type: 'boolean', check: flag, doc: 'Scripts: let what it starts outlive the run.' },
-  url_delay: { type: 'integer', check: (value) => Number.isSafeInteger(value) && value >= 0 && value <= 30000, doc: 'Apps: milliseconds to wait before opening url, 0 to 30000.' },
-  desc: { type: 'string', check: text, doc: 'One line shown under the title.' },
-  group: { type: 'string', check: text, doc: 'The heading it is listed under. A registry group named like a space section joins that section (the first one with the title). A space button keeps its group but draws in its own section.' },
-  where: { type: 'string', check: text, doc: 'Which machine it runs on, shown to the user.' },
+  url: string(web, 'Apps: an http(s) link opened after launch.'),
+  repo: string((value) => typeof value === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/.test(value) && !/\/\.\.?$/.test(value),
+    'Apps: the app\'s GitHub repository, https://github.com/<owner>/<name> and nothing after it. The overview carries it, so a Mission page may show a GitHub button.'),
+  terminal: boolean('Run in a new terminal window instead of capturing output.'),
+  confirm: boolean('Ask the user before every run.'),
+  print_url: boolean('Apps: run up to 30 s and open the last line it prints if it is an http(s) link.'),
+  detach: boolean('Scripts: let what it starts outlive the run.'),
+  url_delay: integer(between(0, 30000), 'Apps: milliseconds to wait before opening url, 0 to 30000.'),
+  desc: string(text, 'One line shown under the title.'),
+  group: string(text, 'The heading it is listed under. A registry group named like a space section joins that section (the first one with the title). A space button keeps its group but draws in its own section.'),
+  where: string(text, 'Which machine it runs on, shown to the user.'),
 };
 export const PAGE = {
   id,
-  title: { type: 'string', required: true, check: text, doc: 'The link label.' },
+  title: title('The link label.'),
   icon,
   picture,
-  url: { type: 'string', required: true, check: pageUrl,
-    doc: 'An http(s) link, or a link whose scheme is listed in settings.page_schemes (never javascript, file, data, vbscript or blob). A non-http(s) link asks the user before it opens.' },
+  url: required(string(pageUrl,
+    'An http(s) link, or a link whose scheme is listed in settings.page_schemes (never javascript, file, data, vbscript or blob). A non-http(s) link asks the user before it opens.')),
 };
 // A folder list (threat model row M2-a): file names and times only, read through packages/files. Its only write is archive: one
 // file moved into a subfolder and back, never over a name.
 export const FOLDER = {
   id,
-  title: { type: 'string', required: true, check: text, doc: 'The list label.' },
-  root: { type: 'string', check: (value) => typeof value === 'string' && ID.test(value),
-    doc: 'A key of settings.notes_roots: the folder is in that root. Without it, the folder is in the workspace. Never a path.' },
+  title: title('The list label.'),
+  root: string(isId,
+    'A key of settings.notes_roots: the folder is in that root. Without it, the folder is in the workspace. Never a path.'),
   path: relative('The folder inside the root or the workspace. Without it, the root itself.'),
-  pattern: { type: 'string', check: (value) => typeof value === 'string' && /^[^/\\\0]{1,120}$/.test(value),
-    doc: 'File names to list: * is any run of characters, ? is one character, e.g. *.md. Default *. Names starting with a dot are never listed.' },
-  recursive: { type: 'boolean', check: (value) => typeof value === 'boolean', doc: 'Look in subfolders too, 8 deep. Default false.' },
-  match: { type: 'string', check: (value) => typeof value === 'string' && Boolean(value.trim()) && value.length <= 200 && !/[\r\n\0]/.test(value),
-    doc: 'Only files holding a line that is exactly this text (spaces at either end ignored); the newest 200 files are checked.' },
-  fix: { type: 'string', check: (value) => typeof value === 'string' && Boolean(value.trim()) && value.length <= 2000,
-    doc: 'What a Claude chat should do with an opened file, at most 2000 characters. With it, the file viewer has Fix with Claude: a new Claude chat gets this text, then the file.',
-    example: 'This is a doctor incident. Find the cause and fix it, then run doctor.sh --fix to confirm it passes.' },
+  pattern: string(matching(/^[^/\\\0]{1,120}$/),
+    'File names to list: * is any run of characters, ? is one character, e.g. *.md. Default *. Names starting with a dot are never listed.'),
+  recursive: boolean('Look in subfolders too, 8 deep. Default false.'),
+  match: string((value) => line(200)(value) && !value.includes('\0'),
+    'Only files holding a line that is exactly this text (spaces at either end ignored); the newest 200 files are checked.'),
+  fix: string((value) => upTo(2000)(value) && Boolean(value.trim()),
+    'What a Claude chat should do with an opened file, at most 2000 characters. With it, the file viewer has Fix with Claude: a new Claude chat gets this text, then the file.',
+    'This is a doctor incident. Find the cause and fix it, then run doctor.sh --fix to confirm it passes.'),
   // Not a name File protection keeps (_private, secrets): the move would always be refused.
-  archive: { type: 'string', check: (value) => portableName(value) && value.length <= 64 && !/^(_private|secrets)$/i.test(value),
-    doc: 'A subfolder name. With it, the overview carries archive and POST /mission/folder/archive moves one file listed directly in the folder '
-    + 'into this subfolder (made when missing), or back with back: true; a name already there is never replaced. A Mission page may show this as Archive and Undo.', example: '_archive' },
+  archive: string((value) => portableName(value) && value.length <= 64 && !/^(_private|secrets)$/i.test(value),
+    'A subfolder name. With it, the overview carries archive and POST /mission/folder/archive moves one file listed directly in the folder '
+    + 'into this subfolder (made when missing), or back with back: true; a name already there is never replaced. A Mission page may show this as Archive and Undo.', '_archive'),
 };
 // A checklist (threat model row M4-a): rows like "- [x] text" and a "review: word" line in .md files, each changed one mark or
 // one line at a time through the guarded save. The audit's Approve, Park, Deny and Apply, the Wiki inbox's merge or reject.
 export const MARK = /^[^\[\]\r\n]{1,32}$/;
-const label = (value) => typeof value === 'string' && Boolean(value.trim()) && value.length <= 40 && !/[\r\n]/.test(value);
+const label = line(40);
 export const CHECKLIST = {
   id,
-  title: { type: 'string', required: true, check: text, doc: 'The checklist label.' },
-  root: { type: 'string', check: (value) => typeof value === 'string' && ID.test(value),
-    doc: 'A key of settings.notes_roots (allow_folder asks the user, naming these writes): the path is in that root. Without it, in the workspace. Never a path.' },
+  title: title('The checklist label.'),
+  root: string(isId,
+    'A key of settings.notes_roots (allow_folder asks the user, naming these writes): the path is in that root. Without it, in the workspace. Never a path.'),
   path: relative('A .md file; with file, a folder whose subfolders each hold that file. Without it, the root itself.'),
-  file: { type: 'string', check: (value) => typeof value === 'string' && /^[^/\\\0.][^/\\\0]{0,119}$/.test(value) && /\.md$/i.test(value),
-    doc: 'The .md file each subfolder of path holds, e.g. _decision.md: one entry per subfolder, by name.' },
-  newest: { type: 'boolean', check: (value) => typeof value === 'boolean', doc: 'Only the newest dated subfolder: the last by name of those starting YYYY-MM-DD (other folders are skipped). Default false.' },
-  heading: { type: 'string', check: (value) => typeof value === 'string' && Boolean(value.trim()) && value.length <= 200 && !/[\r\n]/.test(value),
-    doc: 'Only rows under the heading with this text, up to the next heading.' },
-  marks: { type: 'object', check: (value) => object(value) && Object.keys(value).length >= 1
-    && Object.keys(value).length <= 8 && Object.entries(value).every(([mark, name]) => MARK.test(mark) && label(name)),
-    doc: 'The marks a row may take, each mark (what goes between [ and ], 1 to 32 characters, no brackets or line breaks) to its button label, 1 to 8: '
-      + '{"x": "Approve", "parked": "Park", " ": "Deny"}. Rows show only when marks are set.' },
-  review: { type: 'array', items: 'string', check: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 8 && new Set(value).size === value.length
-    && value.every((word) => typeof word === 'string' && /^[\w-]{1,32}$/.test(word)),
-    doc: 'The words the file\'s one "review:" line may be set to, 1 to 8, e.g. ["merge", "reject", "pending"].' },
-  apply: { type: 'string', check: (value) => typeof value === 'string' && ID.test(value),
-    doc: 'A script or space button ID taking one arg: Apply sets "review: pending" to "review: apply", then runs it with the subfolder\'s name. Only from pending.' },
+  file: string((value) => typeof value === 'string' && /^[^/\\\0.][^/\\\0]{0,119}$/.test(value) && /\.md$/i.test(value),
+    'The .md file each subfolder of path holds, e.g. _decision.md: one entry per subfolder, by name.'),
+  newest: boolean('Only the newest dated subfolder: the last by name of those starting YYYY-MM-DD (other folders are skipped). Default false.'),
+  heading: string(line(200),
+    'Only rows under the heading with this text, up to the next heading.'),
+  marks: map((value) => object(value) && some(value)
+    && listOf(([mark, name]) => MARK.test(mark) && label(name), 8)(Object.entries(value)),
+    'The marks a row may take, each mark (what goes between [ and ], 1 to 32 characters, no brackets or line breaks) to its button label, 1 to 8: '
+      + '{"x": "Approve", "parked": "Park", " ": "Deny"}. Rows show only when marks are set.'),
+  review: words((value) => some(value) && listOf(matching(/^[\w-]{1,32}$/), 8)(value) && new Set(value).size === value.length,
+    'The words the file\'s one "review:" line may be set to, 1 to 8, e.g. ["merge", "reject", "pending"].'),
+  apply: string(isId,
+    'A script or space button ID taking one arg: Apply sets "review: pending" to "review: apply", then runs it with the subfolder\'s name. Only from pending.'),
 };
 // A data tile (M3, threat model row 70): a registry script or space button, by ID, that P9 runs on its own and draws.
 export const DATA_LIMITS = { everyMs: 30_000, timeoutMs: 10_000, bytes: 64 * 1024 };
 export const DATA = {
   id,
-  title: { type: 'string', required: true, check: text, doc: 'The tile label.' },
-  script: { type: 'string', required: true, check: (value) => typeof value === 'string' && ID.test(value),
-    doc: 'The ID of a registry script or space button with no args, confirm, terminal or detach. It runs only after the user answers Allow on the tile, '
+  title: title('The tile label.'),
+  script: required(string(isId,
+    'The ID of a registry script or space button with no args, confirm, terminal or detach. It runs only after the user answers Allow on the tile, '
       + 'only while Mission shows the tile, at most every 30 s, stopped at 10 s, 64 KiB of output read. It prints one JSON object: '
       + '{"type":"stat","value":12,"label":"Inbox","unit":"notes"}, {"type":"list","rows":[{"title":"Note","subtitle":"2 h ago","link":"https://example.com","badge":"new"}]}, '
       + '{"type":"table","columns":["Name","State"],"rows":[["web","up"]]} or {"type":"rings","rings":[{"label":"Disk","percent":42}]}. Any of them may add "level":"ok", "warn" or "bad": warn or bad draws the tile, '
-      + 'its section\'s panel and the section\'s top-row tile amber or red. Anything else shows what it printed.' },
-  frame: { type: 'boolean', check: (value) => typeof value === 'boolean', doc: 'false draws the tile without its own box and title (its section\'s already says it); title-bar buttons still show. Default true.' },
+      + 'its section\'s panel and the section\'s top-row tile amber or red. Anything else shows what it printed.')),
+  frame: boolean('false draws the tile without its own box and title (its section\'s already says it); title-bar buttons still show. Default true.'),
 };
 // A custom card (M5, threat model row M5): a workspace .html file drawn in the chat-artifact frame (no network, no P9,
 // no navigation), fed one data script's JSON as data. The script runs under the data tile rules above.
 export const CARD_BYTES = 256 * 1024;
 export const CARD = {
   id,
-  title: { type: 'string', required: true, check: text, doc: 'The card label.' },
+  title: title('The card label.'),
   html: { ...relative('The workspace .html file the card draws (256 KiB at most). An agent writes it with its own file tool, which the user approves; Mission tools never write it.'), required: true, check: (value) => relativePath(value) && /\.html$/i.test(value) },
   script: { ...DATA.script, doc: 'The ID of a registry script or space button with no args, confirm, terminal or detach, run under the data tile rules: only after the user answers Allow on the card, '
     + 'only while Mission shows it, at most every 30 s, stopped at 10 s, 64 KiB read. It prints any JSON. The card reads it as window.p9data, and gets a p9data event (event.detail) on each run: '
@@ -160,30 +170,28 @@ export const CARD = {
     + 'so system colours (Canvas, CanvasText) follow it; P9\'s own theme colours are not passed in. '
     + 'The card runs with no network (no fetch, no images or CSS from the web), no access to P9 and no navigation, like a chat artifact: put styles and scripts inline. '
     + 'This script is not drawn as its own button row.' },
-  buttons: { type: 'array', items: 'string', check: (value) => Array.isArray(value) && value.length <= 4 && value.every((item) => typeof item === 'string' && ID.test(item)),
-    doc: 'Up to 4 IDs of registry scripts or space buttons, drawn as small buttons in the card\'s title bar instead of as rows. A press opens the button\'s run window, '
-    + 'which still asks before a confirm button runs. An ID nothing has shows "not found".', example: ['sprint-start', 'sprint-close'] },
-  folder: { type: 'object', check: (value) => object(value)
+  buttons: words(listOf(isId, 4),
+    'Up to 4 IDs of registry scripts or space buttons, drawn as small buttons in the card\'s title bar instead of as rows. A press opens the button\'s run window, '
+    + 'which still asks before a confirm button runs. An ID nothing has shows "not found".', ['sprint-start', 'sprint-close']),
+  folder: map((value) => object(value)
     && Object.entries(value).every(([key, item]) => ['root', 'path', 'pattern', 'recursive', 'match', 'fix'].includes(key) && FOLDER[key].check(item)),
-    doc: 'Files the card may open in P9\'s text viewer: root, path, pattern, recursive, match and fix as in a folder list, drawn as no row. The card calls '
+    'Files the card may open in P9\'s text viewer: root, path, pattern, recursive, match and fix as in a folder list, drawn as no row. The card calls '
     + 'p9open(path) from a click (a call with no click is ignored), path as the folder list gives it (from the root or the workspace). A file outside the list does not open.',
-    example: { path: 'logs', pattern: '*.log' } },
-  frame: { type: 'boolean', check: (value) => typeof value === 'boolean', doc: 'false draws the card without its own box and title (its section\'s already says it); title-bar buttons still show. Default true.' },
+    { path: 'logs', pattern: '*.log' }),
+  frame: boolean('false draws the card without its own box and title (its section\'s already says it); title-bar buttons still show. Default true.'),
 };
 // A plain web link (M3): http and https only, so javascript:, file: and data: never open from a section.
 export const WEBLINK = {
   id,
-  title: { type: 'string', required: true, check: text, doc: 'The link label.' },
-  url: { type: 'string', required: true, check: linkUrl,
-    doc: 'An http:// or https:// address, or a link whose scheme is in settings.page_schemes (e.g. obsidian://open); never javascript, file, data, vbscript or blob. '
-      + 'A link that is not http(s) shows the full link and asks before it opens, on the device that asked.' },
-  ask: { type: 'string', check: (value) => typeof value === 'string' && Boolean(value.trim()) && value.length <= 40 && !/[\r\n]/.test(value),
-    doc: 'Ask for one line of text first (this is its label, e.g. "Note title"). The text is URL-encoded and added to the end of url, which must end in =.' },
+  title: title('The link label.'),
+  url: required(string(linkUrl,
+    'An http:// or https:// address, or a link whose scheme is in settings.page_schemes (e.g. obsidian://open); never javascript, file, data, vbscript or blob. '
+      + 'A link that is not http(s) shows the full link and asks before it opens, on the device that asked.')),
+  ask: string(line(40),
+    'Ask for one line of text first (this is its label, e.g. "Note title"). The text is URL-encoded and added to the end of url, which must end in =.'),
 };
 // What a data tile's script printed, checked against the four shapes: null when it fits, else what is wrong in plain words.
 const cell = (value) => typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value));
-const listOf = (value, max, check) => Array.isArray(value) && value.length <= max && value.every(check);
-const object = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 // Any shape may carry a level: warn or bad draws the tile, and the section holding it, amber or red.
 export const LEVELS = ['ok', 'warn', 'bad'];
 export function dataShape(value) {
@@ -191,11 +199,11 @@ export function dataShape(value) {
   if (!optional(value, 'level', (l) => LEVELS.includes(l))) return 'printed a level that is not ok, warn or bad';
   if (value.type === 'stat') return cell(value.value) && optional(value, 'label', text) && optional(value, 'unit', text) ? null
     : 'printed a stat without a value (a number or text), or with a label or unit that is not text';
-  if (value.type === 'list') return listOf(value.rows, 200, (row) => object(row) && text(row.title) && optional(row, 'subtitle', text) && optional(row, 'badge', cell)
-    && optional(row, 'link', web)) ? null : 'printed a list whose rows are not each a title with an optional subtitle, badge and http(s) link (200 at most)';
-  if (value.type === 'table') return listOf(value.columns, 20, text) && listOf(value.rows, 200, (row) => listOf(row, 20, cell)) ? null
+  if (value.type === 'list') return listOf((row) => object(row) && text(row.title) && optional(row, 'subtitle', text) && optional(row, 'badge', cell)
+    && optional(row, 'link', web), 200)(value.rows) ? null : 'printed a list whose rows are not each a title with an optional subtitle, badge and http(s) link (200 at most)';
+  if (value.type === 'table') return listOf(text, 20)(value.columns) && listOf(listOf(cell, 20), 200)(value.rows) ? null
     : 'printed a table without columns (text) and rows (lists of text or numbers)';
-  if (value.type === 'rings') return listOf(value.rings, 12, (ring) => object(ring) && text(ring.label) && typeof ring.percent === 'number' && ring.percent >= 0 && ring.percent <= 100)
+  if (value.type === 'rings') return listOf((ring) => object(ring) && text(ring.label) && typeof ring.percent === 'number' && ring.percent >= 0 && ring.percent <= 100, 12)(value.rings)
     ? null : 'printed rings that are not each a label with a percent from 0 to 100 (12 at most)';
   return 'printed JSON whose type is not stat, list, table or rings';
 }
@@ -206,55 +214,55 @@ export const WIDGETS = WIDGET_LIST.map((w) => w.id);
 // Where a section draws on the desktop page: a top-row tile that opens its window, or open in one of up to six columns (W-G).
 export const PLACES = ['tile', 'col1', 'col2', 'col3', 'col4', 'col5', 'col6'];
 export const SECTION = {
-  id: { type: 'string', check: (value) => typeof value === 'string' && ID.test(value),
-    doc: 'The section\'s id: lowercase letters, digits and dashes, unique among sections, and the key the tools and the page use (titles may repeat). Optional: P9 makes one from the title and saves it on the first write.' },
-  title: { type: 'string', required: true, check: (value) => typeof value === 'string' && Boolean(value.trim()), doc: 'The section heading. Not blank.' },
+  id: string(isId,
+    'The section\'s id: lowercase letters, digits and dashes, unique among sections, and the key the tools and the page use (titles may repeat). Optional: P9 makes one from the title and saves it on the first write.'),
+  title: required(string((value) => text(value) && Boolean(value.trim()), 'The section heading. Not blank.')),
   icon,
   picture,
-  text: { type: 'string', check: text, doc: 'A paragraph shown under the heading.' },
-  buttons: { type: 'array', check: Array.isArray, fields: RECORD, doc: 'Buttons, each a script record. They share the registry scripts\' IDs: an ID used in both drops both.',
-    example: [{ id: 'disk-free', title: 'Disk free', icon: '💾', cmd: ['df', '-h'] }, { id: 'greet', title: 'Greet', cmd: ['echo', 'hello'], args: ['Name'] }] },
-  notes: { type: 'string', check: (value) => typeof value === 'string' && ID.test(value),
-    doc: 'A key of settings.notes_roots: the section shows that folder\'s .md notes (threat model row 34). Never a path.', example: 'vault' },
+  text: string(text, 'A paragraph shown under the heading.'),
+  buttons: records(RECORD, 'Buttons, each a script record. They share the registry scripts\' IDs: an ID used in both drops both.',
+    [{ id: 'disk-free', title: 'Disk free', icon: '💾', cmd: ['df', '-h'] }, { id: 'greet', title: 'Greet', cmd: ['echo', 'hello'], args: ['Name'] }]),
+  notes: string(isId,
+    'A key of settings.notes_roots: the section shows that folder\'s .md notes (threat model row 34). Never a path.', 'vault'),
   // Threat model row 76: a create-only form for one folder; no example, so the build guide's item list leaves it out.
-  quick_note: { type: 'object', check: (value) => object(value)
-    && Object.keys(value).every((key) => key === 'root' || key === 'path') && typeof value.root === 'string' && ID.test(value.root) && relativePath(value.path),
-    doc: 'A Quick note form: {root, path}. Save writes one new .md (title as file name, at most 64 KiB) into that folder of the settings.notes_roots key; an existing name is refused, never replaced. POST /mission/notes/attach adds one file of any type, as its bytes, at most 8 MiB, to the same folder the same way: no type or byte check, the name must be one every system can open (not hidden, no device names such as CON), and the file is never made executable.' },
-  folders: { type: 'array', check: Array.isArray, fields: FOLDER, doc: 'Folder lists: files in a folder, newest first, with a count. Each opens read-only; with archive, a file can be moved into a subfolder and back. A folder outside the workspace needs a notes_roots key (allow_folder asks the user).',
-    example: [{ id: 'open-handoffs', title: 'Open handoffs', path: 'projects', pattern: 'HANDOFF.md', recursive: true, match: 'Status: open' }] },
-  refs: { type: 'array', items: 'string', check: (value) => Array.isArray(value) && value.length <= 64 && value.every((item) => typeof item === 'string' && ID.test(item)),
-    doc: 'IDs of registry scripts, apps or pages (or space buttons) shown in this section too, at most 64. An ID nothing has shows "not found".', example: ['disk-free', 'dashboard'] },
-  data: { type: 'array', check: Array.isArray, fields: DATA, doc: 'Data tiles: a script\'s JSON drawn as a number, list, table or rings (threat model row 70).',
-    example: [{ id: 'inbox-count', title: 'Inbox', script: 'count-inbox' }] },
-  cards: { type: 'array', check: Array.isArray, fields: CARD, doc: 'Custom cards: your own HTML file, drawn in a sandbox with no network, showing one script\'s JSON (threat model row M5). Write the .html file first, then add the card here.',
-    example: [{ id: 'inbox-card', title: 'Inbox', html: 'cards/inbox.html', script: 'count-inbox' }] },
-  checklists: { type: 'array', check: Array.isArray, fields: CHECKLIST, doc: 'Checklists: the user sets each row\'s mark, or the file\'s review line, one at a time (threat model row M4-a). Each needs a .md path or a file.',
-    example: [{ id: 'wiki-audit', title: 'Weekly Wiki audit', root: 'audit', path: 'runs', file: '_decision.md', newest: true, heading: 'Proposed register changes',
-      marks: { x: 'Approve', parked: 'Park', ' ': 'Deny' }, apply: 'audit-apply' }] },
-  links: { type: 'array', check: Array.isArray, fields: WEBLINK, doc: 'Web links, http and https only.',
-    example: [{ id: 'docs', title: 'Docs', url: 'https://example.com/docs' }] },
+  quick_note: map((value) => object(value)
+    && Object.keys(value).every(oneOf('root', 'path')) && isId(value.root) && relativePath(value.path),
+    'A Quick note form: {root, path}. Save writes one new .md (title as file name, at most 64 KiB) into that folder of the settings.notes_roots key; an existing name is refused, never replaced. POST /mission/notes/attach adds one file of any type, as its bytes, at most 8 MiB, to the same folder the same way: no type or byte check, the name must be one every system can open (not hidden, no device names such as CON), and the file is never made executable.'),
+  folders: records(FOLDER, 'Folder lists: files in a folder, newest first, with a count. Each opens read-only; with archive, a file can be moved into a subfolder and back. A folder outside the workspace needs a notes_roots key (allow_folder asks the user).',
+    [{ id: 'open-handoffs', title: 'Open handoffs', path: 'projects', pattern: 'HANDOFF.md', recursive: true, match: 'Status: open' }]),
+  refs: words(listOf(isId, 64),
+    'IDs of registry scripts, apps or pages (or space buttons) shown in this section too, at most 64. An ID nothing has shows "not found".', ['disk-free', 'dashboard']),
+  data: records(DATA, 'Data tiles: a script\'s JSON drawn as a number, list, table or rings (threat model row 70).',
+    [{ id: 'inbox-count', title: 'Inbox', script: 'count-inbox' }]),
+  cards: records(CARD, 'Custom cards: your own HTML file, drawn in a sandbox with no network, showing one script\'s JSON (threat model row M5). Write the .html file first, then add the card here.',
+    [{ id: 'inbox-card', title: 'Inbox', html: 'cards/inbox.html', script: 'count-inbox' }]),
+  checklists: records(CHECKLIST, 'Checklists: the user sets each row\'s mark, or the file\'s review line, one at a time (threat model row M4-a). Each needs a .md path or a file.',
+    [{ id: 'wiki-audit', title: 'Weekly Wiki audit', root: 'audit', path: 'runs', file: '_decision.md', newest: true, heading: 'Proposed register changes',
+      marks: { x: 'Approve', parked: 'Park', ' ': 'Deny' }, apply: 'audit-apply' }]),
+  links: records(WEBLINK, 'Web links, http and https only.',
+    [{ id: 'docs', title: 'Docs', url: 'https://example.com/docs' }]),
   // Fresh-install finding 3a (threat model row 72): P9's built-in panels draw on a space only where a section names them.
-  widget: { type: 'string', check: (value) => WIDGETS.includes(value),
-    doc: 'One of P9\'s built-in panels, drawn as this section: ' + 'waiting (Waiting on you), usage (Usage: the plan limits; its window adds Tokens and Cost tabs unless Settings > General hides them), apps (Apps and pages) or notifications (Notifications)'
-      + ' or primary (the Main project card). Without a space the first four show; on a space only the ones a section names.', example: 'waiting' },
-  widgets: { type: 'array', items: 'string', check: (value) => Array.isArray(value) && value.length <= WIDGETS.length && value.every((item) => WIDGETS.includes(item)),
-    doc: 'Built-in panels drawn inside this section, after its other parts unless order says otherwise; unlike widget, the section keeps its title, icon, text and buttons. Any of ' + WIDGETS.join(', ')
+  widget: string(oneOf(...WIDGETS),
+    'One of P9\'s built-in panels, drawn as this section: ' + 'waiting (Waiting on you), usage (Usage: the plan limits; its window adds Tokens and Cost tabs unless Settings > General hides them), apps (Apps and pages) or notifications (Notifications)'
+      + ' or primary (the Main project card). Without a space the first four show; on a space only the ones a section names.', 'waiting'),
+  widgets: words(listOf(oneOf(...WIDGETS), WIDGETS.length),
+    'Built-in panels drawn inside this section, after its other parts unless order says otherwise; unlike widget, the section keeps its title, icon, text and buttons. Any of ' + WIDGETS.join(', ')
       + '. A panel named here shows as if a section named it in widget. On the phone each is a row that opens the phone\'s own window for it '
-      + '(waiting, primary, apps), or a line saying where it is (usage, notifications).', example: ['notifications'] },
-  order: { type: 'array', items: 'string', check: (value) => Array.isArray(value) && value.length <= 32 && value.every((item) => typeof item === 'string'),
-    doc: 'The order the section\'s parts draw in, by field name, any of: ' + PARTS.join(', ') + ' (buttons are its button rows, widgets its panels). Parts left out follow '
-      + 'the named ones in their usual order, the order of that list; an unknown name is ignored. At most 32. The phone keeps it too.', example: ['cards', 'checklists', 'folders', 'buttons'] },
-  place: { type: 'string', check: (value) => PLACES.includes(value),
-    doc: 'Where the section draws on the desktop Mission page: tile (the default) is a tile in the top row that opens the section\'s window; col1 to col6 draws it open in that column, '
+      + '(waiting, primary, apps), or a line saying where it is (usage, notifications).', ['notifications']),
+  order: words(listOf(text, 32),
+    'The order the section\'s parts draw in, by field name, any of: ' + PARTS.join(', ') + ' (buttons are its button rows, widgets its panels). Parts left out follow '
+      + 'the named ones in their usual order, the order of that list; an unknown name is ignored. At most 32. The phone keeps it too.', ['cards', 'checklists', 'folders', 'buttons']),
+  place: string(oneOf(...PLACES),
+    'Where the section draws on the desktop Mission page: tile (the default) is a tile in the top row that opens the section\'s window; col1 to col6 draws it open in that column, '
       + 'its items shown in place (a widget section draws its panel there), in file order. Once any section has a column, the columns hold only the sections placed in them; '
-      + 'a column nothing is placed in is left out and the others share its width. The phone ignores it.', example: 'col2' },
+      + 'a column nothing is placed in is left out and the others share its width. The phone ignores it.', 'col2'),
   // MC-20 / MC-8: the daemon keeps a tile's answer this long, so the page's ask every 30 s runs a remote or slow script less often.
-  refresh: { type: 'integer', check: (value) => Number.isSafeInteger(value) && value >= 30 && value <= 3600,
-    doc: 'How often, in seconds (30 to 3600, default 30), this section\'s data tiles and cards run their scripts. The page asks every 30 s and gets the last answer until it is older than this, '
-      + 'so a script that opens an ssh connection or reads something slow runs less often.', example: 300 },
-  span: { type: 'integer', check: (value) => Number.isSafeInteger(value) && value >= 1 && value <= 6,
-    doc: 'How wide the section\'s column is, 1 to 6, against the other columns (2 is twice as wide as 1). A column takes the largest span of the sections placed in it, 1 when none has one. '
-      + 'Only for a placed section (col1 to col6). While no section has span and only col1 to col3 are used, the columns keep P9\'s own widths. The phone ignores it.', example: 2 },
+  refresh: integer(between(30, 3600),
+    'How often, in seconds (30 to 3600, default 30), this section\'s data tiles and cards run their scripts. The page asks every 30 s and gets the last answer until it is older than this, '
+      + 'so a script that opens an ssh connection or reads something slow runs less often.', 300),
+  span: integer(between(1, 6),
+    'How wide the section\'s column is, 1 to 6, against the other columns (2 is twice as wide as 1). A column takes the largest span of the sections placed in it, 1 when none has one. '
+      + 'Only for a placed section (col1 to col6). While no section has span and only col1 to col3 are used, the columns keep P9\'s own widths. The phone ignores it.', 2),
 };
 
 // The Bento board (#661): its named layouts, kept in the space so the board follows the space to another machine. The
@@ -266,11 +274,12 @@ export const BOARD = { columns: 24, layouts: 20, name: 40, tiles: 500, sections:
 export const BOARD_KEYS = 'section:<section id>, data:<data tile id>, card:<card id>, p9:<P9 panel: usage, waiting, apps or primary>, '
   + 'folder:<group>:<widget folder> (' + COMMUNITY.key + '<slug> a community widget, folder:tezukuri:<slug> one made here)';
 export const BOARD_SECTION = /^(main|s[0-9]{1,6})$/;
+const isBand = matching(BOARD_SECTION);
 function pinsProblem(pins) {
-  if (!pins || typeof pins !== 'object' || Array.isArray(pins) || Object.keys(pins).length > COMMUNITY.widgets) return 'pins is an object of at most ' + COMMUNITY.widgets + ' community widgets';
+  if (!object(pins) || Object.keys(pins).length > COMMUNITY.widgets) return 'pins is an object of at most ' + COMMUNITY.widgets + ' community widgets';
   for (const [slug, p] of Object.entries(pins)) {
-    const ok = COMMUNITY.slug.test(slug) && p && typeof p === 'object' && !Array.isArray(p) && Object.keys(p).every((k) => ['commit', 'tree', 'json', 'html'].includes(k))
-      && COMMUNITY.sha.test(p.commit ?? '') && COMMUNITY.sha.test(p.tree ?? '') && typeof p.json === 'string' && typeof p.html === 'string'
+    const ok = COMMUNITY.slug.test(slug) && object(p) && Object.keys(p).every(oneOf('commit', 'tree', 'json', 'html'))
+      && COMMUNITY.sha.test(p.commit ?? '') && COMMUNITY.sha.test(p.tree ?? '') && text(p.json) && text(p.html)
       && Buffer.byteLength(p.json) <= COMMUNITY.bytes['widget.json'] && Buffer.byteLength(p.html) <= COMMUNITY.bytes['card.html'];
     if (!ok) return 'pins maps a community widget folder name to { commit, tree, json, html }: two 40-character shas, widget.json and card.html as text (16 KB and 200 KB at most)';
   }
@@ -284,9 +293,8 @@ export const BOARD_EXAMPLE = { active: 'Main', layouts: [
   { name: 'School', items: {}, hidden: [], sections: [] }] };
 // A layout's name as Bento reads it: runs of spaces are one space, ends trimmed, so names that differ only in spacing are one name.
 export const boardNameKey = (value) => value.replace(/\s+/g, ' ').trim();
-const boardName = (value) => typeof value === 'string' && value.trim().length >= 1 && value.length <= BOARD.name;
-const boardKey = (value) => typeof value === 'string' && value.length >= 1 && value.length <= 200 && !/[\x00-\x1f\x7f]/.test(value);
-const nat = (value) => Number.isSafeInteger(value) && value >= 0;
+const boardName = (value) => upTo(BOARD.name)(value) && Boolean(value.trim());
+const boardKey = matching(/^[^\x00-\x1f\x7f]{1,200}$/);
 // A tile's view on the board: min (one line), norm (its saved size) or exp (wide, as tall as its content).
 export const BOARD_VIEWS = ['min', 'norm', 'exp'];
 // What is wrong with a layout's views, in words, or undefined. Each part is optional.
@@ -300,32 +308,32 @@ function viewsProblem(v) {
   for (const [key, view] of Object.entries(v.tiles ?? {})) if (!boardKey(key) || !BOARD_VIEWS.includes(view)) return 'views.tiles maps a tile key to min, norm or exp';
   for (const [id, view] of Object.entries(v.secs ?? {})) if (!BOARD_SECTION.test(id) || !BOARD_VIEWS.includes(view)) return 'views.secs maps a section id (main or s1, s2, ...) to min, norm or exp';
   for (const [key, size] of Object.entries(v.mins ?? {})) {
-    if (!boardKey(key) || !object(size) || !Number.isSafeInteger(size.w) || size.w < 1 || size.w > BOARD.columns) return 'views.mins maps a tile key to { w }, w 1 to ' + BOARD.columns;
+    if (!boardKey(key) || !object(size) || !between(1, BOARD.columns)(size.w)) return 'views.mins maps a tile key to { w }, w 1 to ' + BOARD.columns;
   }
   return undefined;
 }
 // What is wrong with a tile's place, in words, or undefined.
 export function placeProblem(p) {
-  if (!p || typeof p !== 'object' || Array.isArray(p)) return 'a place is an object { x, y, w, h, s? }';
+  if (!object(p)) return 'a place is an object { x, y, w, h, s? }';
   if (!['x', 'y', 'w', 'h'].every((k) => nat(p[k]))) return 'x, y, w and h are whole numbers from 0';
   if (p.w < 1 || p.x + p.w > BOARD.columns) return 'w is at least 1 and x + w at most ' + BOARD.columns + ' (the board is ' + BOARD.columns + ' columns)';
   if (p.h < 1 || p.h > BOARD.maxH) return 'h is 1 to ' + BOARD.maxH;
   if (p.y > BOARD.maxY) return 'y is at most ' + BOARD.maxY;
-  if (p.s !== undefined && !(typeof p.s === 'string' && BOARD_SECTION.test(p.s))) return 's is a section id (main or s1, s2, ...)';
+  if (p.s !== undefined && !isBand(p.s)) return 's is a section id (main or s1, s2, ...)';
   return undefined;
 }
 // The first thing wrong with a board, in words, or undefined when Bento can draw it.
 export function boardProblem(board) {
-  if (!board || typeof board !== 'object' || Array.isArray(board)) return 'board is an object { active, layouts }';
+  if (!object(board)) return 'board is an object { active, layouts }';
   if (!Array.isArray(board.layouts) || !board.layouts.length || board.layouts.length > BOARD.layouts) return 'layouts is a list of 1 to ' + BOARD.layouts + ' layouts';
   const names = new Set();
   for (const [n, l] of board.layouts.entries()) {
     const at = 'layout ' + (n + 1) + ': ';
-    if (!l || typeof l !== 'object' || Array.isArray(l)) return at + 'a layout is an object { name, items, hidden, sections }';
+    if (!object(l)) return at + 'a layout is an object { name, items, hidden, sections }';
     if (!boardName(l.name)) return at + 'name is 1 to ' + BOARD.name + ' characters';
     if (names.has(boardNameKey(l.name))) return at + 'another layout is already named ' + boardNameKey(l.name);
     names.add(boardNameKey(l.name));
-    if (!l.items || typeof l.items !== 'object' || Array.isArray(l.items)) return at + 'items is an object of tile key to place';
+    if (!object(l.items)) return at + 'items is an object of tile key to place';
     const keys = Object.keys(l.items);
     if (keys.length > BOARD.tiles) return at + 'at most ' + BOARD.tiles + ' tiles';
     for (const key of keys) {
@@ -333,22 +341,22 @@ export function boardProblem(board) {
       const wrong = placeProblem(l.items[key]);
       if (wrong) return at + key + ': ' + wrong;
     }
-    if (l.hidden !== undefined && !(Array.isArray(l.hidden) && l.hidden.length <= BOARD.tiles && l.hidden.every(boardKey))) return at + 'hidden is a list of tile keys';
+    if (l.hidden !== undefined && !listOf(boardKey, BOARD.tiles)(l.hidden)) return at + 'hidden is a list of tile keys';
     if (l.sections !== undefined) {
       if (!Array.isArray(l.sections) || l.sections.length > BOARD.sections) return at + 'sections is a list of at most ' + BOARD.sections;
       if (l.sections.length >= BOARD.sections && !l.sections.some((s) => s?.id === 'main')) return at + 'sections holds at most ' + (BOARD.sections - 1) + ' of its own without main, as the board adds main (Everything else) to them';
       const ids = new Set();
       for (const s of l.sections) {
-        if (!s || typeof s !== 'object' || typeof s.id !== 'string' || !BOARD_SECTION.test(s.id) || ids.has(s.id)) return at + 'each section has its own id: main or s1, s2, ...';
+        if (!s || typeof s !== 'object' || !isBand(s.id) || ids.has(s.id)) return at + 'each section has its own id: main or s1, s2, ...';
         ids.add(s.id);
         if (s.name !== undefined && !boardName(s.name)) return at + 'a section name is 1 to ' + BOARD.name + ' characters';
-        if (s.folded !== undefined && typeof s.folded !== 'boolean') return at + 'folded is true or false';
+        if (s.folded !== undefined && !flag(s.folded)) return at + 'folded is true or false';
       }
     }
     const wrong = l.views === undefined ? undefined : viewsProblem(l.views);
     if (wrong) return at + wrong;
   }
-  if (board.active !== undefined && !(typeof board.active === 'string' && names.has(boardNameKey(board.active)))) return 'active names one of the layouts';
+  if (board.active !== undefined && !(text(board.active) && names.has(boardNameKey(board.active)))) return 'active names one of the layouts';
   if (board.pins !== undefined) return pinsProblem(board.pins);
   return undefined;
 }
@@ -385,26 +393,25 @@ export const SETTINGS = {
   primary: relative('The main project: its folder, or a workspace file naming it ("**Main project: Name** (`folder/`"). Optional.'),
   registry: relative('The registry JSON file (scripts, apps, pages). Optional: without it Mission has no registry buttons, apps or pages.'),
   waiting: relative('The folder of needs-you .md items. Optional: without it the Waiting on you list is empty.'),
-  scripts_root: { type: 'string', check: (value) => typeof value === 'string' && path.isAbsolute(value) && !value.includes('\0'),
-    doc: 'An absolute folder where registry commands run and ~/workspace expands to. Default: the workspace.' },
+  scripts_root: string(absolute,
+    'An absolute folder where registry commands run and ~/workspace expands to. Default: the workspace.'),
   // Read by the old built-in hub, gone since 0.1.6; still accepted so a settings file that names it keeps loading.
   hub: relative('Ignored: the workspace-hub folder the old built-in hub read.'),
-  space: { type: 'string', check: (value) => relativePath(value) || (typeof value === 'string' && path.isAbsolute(value) && !value.includes('\0') && path.basename(value) === SPACE_FILE),
-    doc: 'The space JSON file (free-form sections with text, buttons and the rest): a relative workspace path, or the absolute path of a file named ' + SPACE_FILE + ' (P9 makes one beside settings.json on the first space write). A relative workspace path has / separators and no empty, . or .. parts.' },
-  space_name: { type: 'string', check: spaceName,
-    doc: 'The scratch space Mission shows instead of the main space: ' + SPACE_NAME_RULE + '. Absent: the main space.' },
-  page_schemes: { type: 'array', items: 'string', check: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 16 && value.every((scheme) => typeof scheme === 'string' && SCHEME.test(scheme)),
-    doc: 'Extra link schemes pages may use (e.g. obsidian), 1 to 16 lowercase schemes of 2 to 32 characters. javascript, file, data, vbscript and blob never open.' },
-  server_host: { type: 'string', check: (value) => typeof value === 'string' && /^[\w.-]{1,64}$/.test(value), doc: 'Ignored: the server\'s host name the old built-in hub read, letters, digits, _ . and -, at most 64.' },
-  notes_roots: { type: 'object', check: (value) => object(value) && Object.keys(value).length >= 1
-    && Object.keys(value).length <= 16 && Object.entries(value).every(([name, folder]) => ID.test(name) && typeof folder === 'string' && path.isAbsolute(folder) && !folder.includes('\0')),
-    doc: 'Notes folders a space section may show, by name (threat model row 34): 1 to 16 entries, each an ID mapped to an absolute folder, e.g. {"vault": "/srv/notes/Vault"}. A folder holding the workspace, the home folder or P9\'s recovery folder is refused.' },
+  space: string((value) => relativePath(value) || (absolute(value) && path.basename(value) === SPACE_FILE),
+    'The space JSON file (free-form sections with text, buttons and the rest): a relative workspace path, or the absolute path of a file named ' + SPACE_FILE + ' (P9 makes one beside settings.json on the first space write). A relative workspace path has / separators and no empty, . or .. parts.'),
+  space_name: string(spaceName,
+    'The scratch space Mission shows instead of the main space: ' + SPACE_NAME_RULE + '. Absent: the main space.'),
+  page_schemes: words((value) => some(value) && listOf(matching(SCHEME), 16)(value),
+    'Extra link schemes pages may use (e.g. obsidian), 1 to 16 lowercase schemes of 2 to 32 characters. javascript, file, data, vbscript and blob never open.'),
+  server_host: string(matching(/^[\w.-]{1,64}$/), 'Ignored: the server\'s host name the old built-in hub read, letters, digits, _ . and -, at most 64.'),
+  notes_roots: map((value) => object(value) && some(value) && listOf(([name, folder]) => ID.test(name) && absolute(folder), 16)(Object.entries(value)),
+    'Notes folders a space section may show, by name (threat model row 34): 1 to 16 entries, each an ID mapped to an absolute folder, e.g. {"vault": "/srv/notes/Vault"}. A folder holding the workspace, the home folder or P9\'s recovery folder is refused.'),
 };
 
 // The first thing wrong with a record, in words, or undefined when the table accepts it. closed: unknown keys are wrong too.
 // schemes: settings.page_schemes, for a page's url.
 export function problem(record, fields, closed = false, schemes) {
-  if (!record || typeof record !== 'object' || Array.isArray(record)) return 'must be a JSON object';
+  if (!object(record)) return 'must be a JSON object';
   for (const [key, field] of Object.entries(fields)) {
     if (!(key in record)) { if (field.required) return key + ' is required'; continue; }
     if (!field.check(record[key], schemes)) return key + ': ' + field.doc;
@@ -414,7 +421,7 @@ export function problem(record, fields, closed = false, schemes) {
 
 // Every field of record that fields does not know, in words, with the nearest known name when one is close (a typo).
 export function unknownFields(record, fields, what) {
-  if (!record || typeof record !== 'object' || Array.isArray(record)) return [];
+  if (!object(record)) return [];
   return Object.keys(record).filter((key) => !Object.hasOwn(fields, key)).map((key) => {
     const near = Object.keys(fields).map((name) => [name, distance(key.toLowerCase(), name)]).sort((a, b) => a[1] - b[1])[0];
     const guess = near && near[1] <= Math.max(2, Math.floor(key.length / 2)) ? ' Did you mean ' + near[0] + '?' : '';
