@@ -472,7 +472,7 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
               {label}{n != null && <span className="text-xs tabular-nums text-muted-foreground">{n}</span>}
             </Button>)}
           </div>
-          {pull && <PersonalMarks body={item.body} comments={said?.comments ?? item.comments} waiting={said === undefined} old={!!said?.old} textCut={said === null || !!said?.cut || item.body.length >= 60000 || (said?.comments ?? item.comments).some((c) => [12000, 65536].includes(c.body.length))} files={files} diffCut={!!patch?.body?.truncated} diffFailed={!!patch && patch.status !== 200 && !loadingDiff}
+          {pull && <PersonalMarks body={item.body ?? ""} comments={said?.comments ?? item.comments} waiting={said === undefined} old={!!said?.old} textCut={said === null || !!said?.cut || (item.body ?? "").length >= 60000 || (said?.comments ?? item.comments).some((c) => [12000, 65536].includes(c.body.length))} files={files} diffCut={!!patch?.body?.truncated} diffFailed={!!patch && patch.status !== 200 && !loadingDiff}
             retry={() => void loadDiff()} panel={panel} tab={tab} show={(at) => { setTarget(at.file ? { file: at.file, line: at.line ?? 0 } : null); setTab(at.tab) }} />}
           <div ref={panel} role="tabpanel" aria-label={tabs.find(([k]) => k === tab)?.[1]} className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 text-sm">
             {tab === "overview" && (item.body ? <div data-pr-text="overview"><Markdown text={item.body} github /></div> : <p className="text-muted-foreground">No description.</p>)}
