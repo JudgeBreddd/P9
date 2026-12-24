@@ -18,7 +18,7 @@ import { TIER, AUTO, MODES, offersMode, CATALOG, AGENT_IDS, SHORT, GOALS, PROFIL
 import { EVERY_MAX, SCHEDULES_MAX, SCHEDULE_TEXT_MAX, createSchedules } from './schedules.mjs';
 import { MAX_FILE, SENT, hashOf, notesLine, planItems } from './sprint-files.mjs';
 import { BLOCKING, EVERY_MAX as SCRIPT_EVERY_MAX, EVERY_MIN as SCRIPT_EVERY_MIN, POINTS, REPORTED as SCRIPT_REPORTED, createHooks, parse as parseScripts, said as scriptSaid } from './sprint-hooks.mjs';
-import { prefsOf } from './prefs.mjs';
+import { prefsOf } from './ledger.mjs';
 
 const ID = /^[0-9a-f-]{36}$/;
 const KEY = /^[a-z0-9][a-z0-9._-]{0,63}$/;

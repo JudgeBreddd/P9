@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { FRONT_NAME, SHORT } from './agents.mjs';
 import { authority } from './authority.mjs';
-import { prefsOf } from './prefs.mjs';
+import { prefsOf } from './ledger.mjs';
 
 export const QUESTION_MAX = 500, OPTION_MAX = 120, OPTIONS_MAX = 6, WHY_MAX = 500, OPEN_MAX = 10, ANSWER_MAX = 10_000;
 export const CHOICE_MAX = 800, MINUTES = 10, MINUTES_MAX = 7 * 24 * 60; // CHOICE_MAX fits every option of a tick-some Ask, one a line

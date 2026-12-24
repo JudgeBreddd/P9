@@ -35,7 +35,7 @@ import { MARKED, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from
 import { NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { defaultEffort } from '../../packages/protocol/effort.mjs';
 import { readPiece } from './pieces.mjs';
-import { counted, eachImage, openAsk, placed, NOTE_MAX } from './ledger.mjs';
+import { counted, eachImage, openAsk, placed, NOTE_MAX, prefsOf } from './ledger.mjs';
 import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
@@ -44,7 +44,6 @@ import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE } from './agents.mjs';
 import { AGENT_IDS, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
-import { prefsOf } from './prefs.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);

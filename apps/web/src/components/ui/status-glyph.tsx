@@ -198,7 +198,6 @@ const FIGURES: Record<Activity, Figure> = {
   compacting: gather,
 }
 
-
 /** How long one figure takes to become another. */
 const MORPH_MS = 450
 const RADIUS = 1.7

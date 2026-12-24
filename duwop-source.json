@@ -18,8 +18,8 @@
       "registry": "theme",
       "source": "_engine/registry/theme/theme.ts",
       "target": "src/lib/theme.ts",
-      "sha256": "c125d5130c8a89d04df1bf93f10a5d1b9250d54fff5cfbcd38c7aa2938a0ac5b",
-      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file. Parts P9 does not use are removed. Parts P9 does not use are removed."
+      "sha256": "5aef3742b8c0ec6b52d4e85e4163b11c2d11d4215bcc2dbfb6c0c2ab989bc493",
+      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file. Parts P9 does not use are removed. Parts P9 does not use are removed. Parts P9 does not use are removed."
     },
     {
       "registry": "command-center",
@@ -70,7 +70,7 @@
       "commit": "6e8903e494a15491ceda38fafea5056c95a74d44",
       "source": "deeplethe/solid-glass/solid-glass",
       "target": "src/solid-glass.css",
-      "sha256": "a3114dc3e20d3cf78e921bc233b8a4d3952434c86f7ba65a4b2d806eaa15e2f5",
+      "sha256": "dca65c8fcd5d5f6a431782783494ac621ed1e608a733726ea90dee36ae5960ce",
       "customizations": "No longer matches source at commit: parts P9 does not use are removed."
     },
     {
@@ -86,7 +86,7 @@
       "source": "_engine/registry/ui/composer.tsx",
       "target": "src/components/ui/composer.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "38f5abea04b1d7e5daa70c351cdbab6b7a427aea4530e4cba28d7c1e186f70dd",
+      "sha256": "2ba1dbc0e08667b130cb630a65a94a0356e05a9c7047c6ebaaf0d4440ac98acb",
       "origin": "p9/composed/composer",
       "customizations": "No longer matches source at commit: parts P9 does not use are removed."
     },
@@ -111,7 +111,7 @@
       "source": "_engine/registry/ui/status-glyph.tsx",
       "target": "src/components/ui/status-glyph.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "6965c89ef9460b580d694c627421f2d16970c325018c3903b61f446e2ca42fbb",
+      "sha256": "f52a4ee45277ac7cb2dae9de82919f1b2cab122ae5f755fd465811f89f2b95c8",
       "origin": "deeplethe/solid-glass/status-glyph",
       "customizations": "No longer matches source at commit: parts P9 does not use are removed."
     },
@@ -128,7 +128,7 @@
       "source": "_engine/registry/ui/toast.tsx",
       "target": "src/components/ui/toast.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "7aaa9f70ff3f142629a32e2759922e3e79435d87ffa73cc0b6c647215271eeaa",
+      "sha256": "dc49cb8a3f860bc8fcbbbd619e8c3a9d44fd8922f3ac9abc38a28f248ce0f5f5",
       "origin": "deeplethe/solid-glass/toast",
       "customizations": "No longer matches source at commit: parts P9 does not use are removed."
     },
@@ -153,7 +153,7 @@
       "source": "_engine/registry/ui/dropdown-menu.tsx",
       "target": "src/components/ui/dropdown-menu.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "aa5703e0a3a4c75773941675c0582dac6846054d6c46a14cbc4abfe4a39662fd",
+      "sha256": "ff5a271f61e17906188c981bde76827602693615dda9f628cd00d07090be5be2",
       "origin": "shadcn/base-nova/dropdown-menu",
       "customizations": "No longer matches source at commit: parts P9 does not use are removed."
     },
@@ -170,7 +170,7 @@
       "source": "_engine/registry/ui/kbd.tsx",
       "target": "src/components/ui/kbd.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "d46b6cbd401854ca97151390fce80da4fe04f08be252c660977bbf2afe376762",
+      "sha256": "bebf85f8d356f83535a578047ad1cda5cda76f1aaad2dd9937f9b6e284d37183",
       "origin": "shadcn/base-nova/kbd",
       "customizations": "No longer matches source at commit: parts P9 does not use are removed."
     },
@@ -179,7 +179,7 @@
       "source": "_engine/registry/ui/popover.tsx",
       "target": "src/components/ui/popover.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "e938d19392a20ec034800e11c06eae100b40c84908a4ea5af5fdc5f53a127c25",
+      "sha256": "fcb75c2f27cdb86bf530efaf38913ed34e1eb5f71a0b6d906ec038a3db27cde9",
       "origin": "shadcn/base-nova/popover",
       "customizations": "No longer matches source at commit: parts P9 does not use are removed."
     },
@@ -260,7 +260,7 @@
       "source": "_engine/registry/ui/dialog.tsx",
       "target": "src/components/ui/dialog.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "f139064a104092ff2a8a11d117359093f8777990758bc8d80fae02c0ae7e6f07",
+      "sha256": "51e0eef39ff4c32c8bd2708d8f2738e1af540c89714c80102f5172de4bc21e9c",
       "origin": "shadcn/base-nova/dialog",
       "customizations": "No longer matches source at commit: parts P9 does not use are removed."
     },
@@ -269,7 +269,7 @@
       "source": "_engine/registry/ui/input-group.tsx",
       "target": "src/components/ui/input-group.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "0f07a1a31e910904b83a61d79d2be027fa7420dafbdf17afdef8bceb95222a34",
+      "sha256": "abf44209bd797edea7bf64fa8b9fb857c504af52b53fdc395137bb6bda92c5d6",
       "origin": "shadcn/base-nova/input-group",
       "customizations": "No longer matches source at commit: parts P9 does not use are removed."
     },
@@ -286,7 +286,7 @@
       "source": "_engine/registry/ui/toggle.tsx",
       "target": "src/components/ui/toggle.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "acb6a469b4b463205838406735c81dd3d316e38758b6ce26298b93b85ad201de",
+      "sha256": "37412ec3b00c3342dbe66133dffed3c02e94880556b37eb64b7caaca5aa84e37",
       "origin": "shadcn/base-nova/toggle",
       "customizations": "No longer matches source at commit: parts P9 does not use are removed."
     },
@@ -336,7 +336,7 @@
       "source": "_engine/registry/ui/context-menu.tsx",
       "target": "src/components/ui/context-menu.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "7eb2be93f55231aa59ba42800952167a79044579e117a6e65fb44546afeb0636",
+      "sha256": "9c054f1db26ccdf1a7c56889264e73b742ad52bc504196f272a8ae8924303a6c",
       "origin": "shadcn/base-nova/context-menu",
       "customizations": "No longer matches source at commit: parts P9 does not use are removed."
     },

@@ -195,8 +195,6 @@ function Composer({
   )
 }
 
-
-
 /**
  * A choice among a few, shown as its current value: the mode, the model, how
  * hard it thinks. Held lit while its menu is open, like every other control

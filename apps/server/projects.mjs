@@ -13,7 +13,7 @@ import { createDirectory, lockedName } from '../../packages/files/index.mjs';
 import { MARKED, hashOf, isPlan, seenKey, writerKey } from './sprint-files.mjs';
 import { stillAuthorized } from './authority.mjs';
 import { MAX_LISTED, NAME, card, drop, listIn, onOf, publish, stage, walk } from './skills.mjs';
-import { prefsOf } from './prefs.mjs';
+import { prefsOf } from './ledger.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_NAME = 120, MAX_ABOUT = 4000, MAX_INSTRUCTIONS = 32000, MAX_FILE = 4 * 1024 * 1024, MAX_FILES = 200;

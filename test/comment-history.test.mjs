@@ -42,7 +42,7 @@ const ALLOW = {
   'apps/server/mcp.mjs': 2,
   'apps/server/memory.mjs': 1,
   'apps/server/mission-fields.mjs': 1,
-  'apps/server/mission.mjs': 21,
+  'apps/server/mission.mjs': 13,
   'apps/server/move.mjs': 3,
   'apps/server/phone-errors.mjs': 1,
   'apps/server/projects.mjs': 17,

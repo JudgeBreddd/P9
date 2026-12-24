@@ -4,7 +4,7 @@
 // Kept in prefs under link:<a>:<b>, the two IDs sorted, as { at, n, stopped, wake }. n: messages between the two since the user last
 // wrote in either (the loop guard, delegate.mjs). stopped: the user stopped them; nothing goes until the user writes again.
 // wake: the ends whose next message may start the other when it is stopped, one each, given by the user's @ (delegate.mjs, wakeFirst).
-import { prefsOf } from './prefs.mjs';
+import { prefsOf } from './ledger.mjs';
 export const LINK_ROUNDS = 6;
 const keyOf = (a, b) => 'link:' + [a, b].sort().join(':');
 

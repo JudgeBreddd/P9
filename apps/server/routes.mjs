@@ -26,3 +26,11 @@ export const call = (run, ...parts) => async (c) => {
 export const send = (run) => call(run, json);
 export const askFor = (run) => call(run, id);
 export const sendTo = (run) => call(run, id, json);
+// A refusal is thrown from anywhere in a call and is that call's answer: { status, error, ...extra }.
+export class Refusal extends Error { constructor(answer) { super(answer.error); this.answer = answer; } }
+export const refuse = (status, error, extra) => { throw new Refusal({ status, error, ...extra }); };
+// For a catch: what a refusal means there; any other error passes through.
+export const onRefusal = (meaning) => (error) => { if (error instanceof Refusal) return meaning(error.answer); throw error; };
+export const refusal = onRefusal((answer) => answer);
+// These calls, each answering its refusals; done: what a finished call's result becomes.
+export const answering = (calls, done) => Object.fromEntries(Object.entries(calls).map(([name, call]) => [name, (...args) => call(...args).then(done, refusal)]));

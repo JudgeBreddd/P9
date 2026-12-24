@@ -11,7 +11,7 @@
 // Each check that archived anything is kept in prefs ('archive-checks': [{ hours, at, ids }], oldest first) for a window
 // that was not open, so it says each check once and counts each chat once (#601 r2).
 import { unsettled } from './delegate.mjs';
-import { prefsOf } from './prefs.mjs';
+import { prefsOf } from './ledger.mjs';
 
 export const ARCHIVE_HOURS = [0, 24, 48, 72, 168, 720, 2160]; // 0: never. The choices Settings offers, in hours.
 

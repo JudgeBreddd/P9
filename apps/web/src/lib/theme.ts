@@ -68,7 +68,6 @@ export const fonts = [
   { id: "chakra", name: "Chakra Petch", family: "Chakra Petch", adjust: 0.529, note: "Squared-off, sci-fi HUD." },
 ] as const;
 
-
 const googleFont = (family: string) =>
   `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family)}:wght@400;500;600;700&display=swap`;
 
@@ -106,8 +105,6 @@ if (typeof matchMedia === "function")
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
     if (shown?.mode === "system") applyLook(shown);
   });
-
-
 
 /** Puts a look on the page now, remembers it for the next load, and tells onLookChange subscribers.
  *  Returns the look as applied (a removed theme or effect comes back as the default look). */

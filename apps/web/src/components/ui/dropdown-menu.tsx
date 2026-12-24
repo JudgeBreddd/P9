@@ -6,7 +6,6 @@ function DropdownMenu({ ...props }: MenuPrimitive.Root.Props) {
   return <MenuPrimitive.Root data-slot="dropdown-menu" {...props} />
 }
 
-
 function DropdownMenuTrigger({ ...props }: MenuPrimitive.Trigger.Props) {
   return <MenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />
 }
@@ -88,9 +87,6 @@ function DropdownMenuItem({
     />
   )
 }
-
-
-
 
 function DropdownMenuCheckboxItem({
   className,
@@ -179,7 +175,6 @@ function DropdownMenuSeparator({
     />
   )
 }
-
 
 export {
   DropdownMenu,

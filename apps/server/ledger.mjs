@@ -7,7 +7,6 @@ import { copyFileSync, existsSync, linkSync, readdirSync, readFileSync, renameSy
 import path from 'node:path';
 import { RAISE, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
 import { checkpoint } from './checkpoint.mjs';
-import { prefsOf } from './prefs.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const WEEK = 7 * 24 * 3600 * 1000;
@@ -144,6 +143,17 @@ function compact(db, file) {
 
 // The longest quick note, in UTF-16 units, as a textarea's maxLength counts them.
 export const NOTE_MAX = 20000;
+
+// The ledger's prefs table: one text per key. json and put read and save a value as JSON; json gives the fallback for a
+// key that is missing or cannot be read.
+export function prefsOf(db) {
+  const get = (key) => db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value;
+  const set = (key, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+  const json = (key, fallback = null) => { try { return JSON.parse(get(key) ?? 'null') ?? fallback; } catch { return fallback; } };
+  const put = (key, value) => set(key, JSON.stringify(value));
+  const drop = (key) => db.prepare('DELETE FROM prefs WHERE key = ?').run(key);
+  return { get, set, json, put, drop };
+}
 
 export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   const marker = file + '.migrating';

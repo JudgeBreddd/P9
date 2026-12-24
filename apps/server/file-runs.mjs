@@ -4,7 +4,7 @@ import path from 'node:path';
 import { stillAuthorized } from './authority.mjs';
 import { runsWith } from '../../packages/protocol/index.mjs';
 import { createDirectory, createFile, listDirectory, readFile } from '../../packages/files/index.mjs';
-import { prefsOf } from './prefs.mjs';
+import { prefsOf } from './ledger.mjs';
 import { json, reply } from './routes.mjs';
 
 // The line typed into the new terminal, or null for a file P9 does not run. The name is one quoted word, never shell text,

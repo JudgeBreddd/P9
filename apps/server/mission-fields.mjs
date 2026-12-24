@@ -43,7 +43,7 @@ const some = (value) => Object.keys(value ?? {}).length > 0;
 const argSpec = (arg) => text(arg) || (object(arg) && text(arg.label)
   && optional(arg, 'choices', (choices) => NAMED_CHOICES.has(choices) || (some(choices) && listOf((choice) => choice && upTo(200)(choice), 50)(choices))));
 
-const isId = matching(ID);
+export const isId = matching(ID);
 const between = (min, max) => (value) => Number.isSafeInteger(value) && value >= min && value <= max;
 // One line of words, at most max characters.
 const line = (max) => (value) => upTo(max)(value) && Boolean(value.trim()) && !/[\r\n]/.test(value);

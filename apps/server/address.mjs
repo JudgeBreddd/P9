@@ -4,7 +4,7 @@
 import net from 'node:net';
 import { tailnetRpId } from '../../packages/protocol/machine.mjs';
 import { tailscale, DOWNLOAD } from './tailnet.mjs';
-import { prefsOf } from './prefs.mjs';
+import { prefsOf } from './ledger.mjs';
 
 export const PHONE_PORT = 8743;
 // 443 first, then ports people rarely use. Never one that `tailscale funnel` has opened: that is the public internet.

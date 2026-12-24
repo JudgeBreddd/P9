@@ -7,7 +7,6 @@ function ContextMenu({ ...props }: ContextMenuPrimitive.Root.Props) {
   return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
 }
 
-
 function ContextMenuTrigger({
   className,
   ...props
@@ -104,9 +103,6 @@ function ContextMenuItem({
   )
 }
 
-
-
-
 function ContextMenuCheckboxItem({
   className,
   children,
@@ -137,8 +133,6 @@ function ContextMenuCheckboxItem({
   )
 }
 
-
-
 function ContextMenuSeparator({
   className,
   ...props
@@ -151,7 +145,6 @@ function ContextMenuSeparator({
     />
   )
 }
-
 
 export {
   ContextMenu,

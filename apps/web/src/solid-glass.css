@@ -946,7 +946,6 @@
    surface, so the light falls the other way: a shade under the upper lip, a
    line of light along the lower one. */
 
-
 [data-slot="progress-track"],
 [data-slot="slider-track"],
 [data-slot="switch"]:not([data-checked]),

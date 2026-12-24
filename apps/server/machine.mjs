@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { MULTI_MACHINE_PROTOCOL, MACHINE_KINDS, MACHINE_KIND_ICON, MACHINE_ICON_SLUG, parseMachinePatch } from '../../packages/protocol/machine.mjs';
-import { prefsOf } from './prefs.mjs';
+import { prefsOf } from './ledger.mjs';
 
 const inferKind = () => (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? 'server' : 'desktop');
 

@@ -12,7 +12,7 @@ import { replace } from './projects.mjs';
 import { tmuxPath } from './terminals.mjs';
 import { hasUserManager } from './process-tree.mjs';
 import { canonKey, previewUrl } from '../../packages/protocol/index.mjs';
-import { prefsOf } from './prefs.mjs';
+import { prefsOf } from './ledger.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const LIMITS = { macros: 50, text: 100000, live: 8, lines: 40, tail: 4000 };

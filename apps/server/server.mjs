@@ -18,7 +18,7 @@ import { createUpdate, toolPath } from './update.mjs';
 import { childEnv, testMs, TOOL_NAMES } from './child-env.mjs';
 import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, inside, stripBom } from './mission.mjs';
 import { SPACES_DIR, activeOnly, pickedText } from './mission-fields.mjs';
-import { openLedger, operations } from './ledger.mjs';
+import { openLedger, operations, prefsOf } from './ledger.mjs';
 import { createAnymouse } from './anymouse.mjs';
 import { createCommunity } from './community.mjs';
 import { createChat } from './chat.mjs';
@@ -61,7 +61,6 @@ import { createMachineLinks } from './machine-links.mjs';
 import { createLinkOverSsh } from './link-over-ssh.mjs';
 import { tailnet } from './tailnet.mjs';
 import { sshHosts } from '../desktop/remote.mjs';
-import { prefsOf } from './prefs.mjs';
 
 // A restart is done when /health names a different boot, not when the old process is gone.
 const boot = { pid: process.pid, started: Date.now() };

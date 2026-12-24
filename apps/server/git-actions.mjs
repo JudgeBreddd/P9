@@ -9,6 +9,7 @@ import path from 'node:path';
 import { imageType, MAX_IMAGE } from '../../packages/files/index.mjs';
 import { stillAuthorized } from './authority.mjs';
 import { childEnv } from './child-env.mjs';
+import { answering, onRefusal, Refusal, refuse } from './routes.mjs';
 
 // actionMs: one action, every command in it together, ends inside the window's 10 minute wait (live-call.mjs).
 // prMs: the PR read, from the request's arrival, inside the desktop's 60 s wait.
@@ -16,13 +17,8 @@ export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEADS = 'refs/heads/';
 
-// A refusal is thrown from anywhere in a call and is that call's answer (createGit's `answered`): { status, error, ...extra }.
-class Refusal extends Error { constructor(answer) { super(answer.error); this.answer = answer; } }
-const refuse = (status, error, extra) => { throw new Refusal({ status, error, ...extra }); };
 const asked = (ok, error) => { if (!ok) refuse(400, error); };
 const stopIf = (bad, error, extra) => { if (bad) refuse(409, error, extra); };
-// For a catch: what a refusal means there; any other error passes through.
-const refused = (answer) => (error) => { if (error instanceof Refusal) return answer(error.answer); throw error; };
 
 const str = (v, max) => typeof v === 'string' && v.length <= max;
 const short = (v, max) => String(v ?? '').slice(0, max);
@@ -315,7 +311,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
     const out = { ...st, root: cwd, op, stamp, unmerged: st.files.some(x => x.unmerged), files: st.files.slice(0, LIMITS.files), more: Math.max(0, st.files.length - LIMITS.files), remote,
       ...(github && { github: github.repo }), upRemote: remotes.includes(upRemote) ? upRemote : null, upBranch: upBranch || null, upLocal: !!upRemote && !remotes.includes(upRemote), defaultBranch, isDefault, aheadOfDefault };
     // Why Push would refuse this branch's destination (push-elsewhere, many-urls...), so the card says it before a click.
-    out.pushBlock = out.branch && remote ? await destination(cwd, out).then(() => null, refused(x => x.error)) : null;
+    out.pushBlock = out.branch && remote ? await destination(cwd, out).then(() => null, onRefusal(x => x.error)) : null;
     return out;
   }
 
@@ -344,7 +340,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
     return { remote, ref, url };
   }
 
-  const status = async (id, folder) => read(await folderOf(id, folder)).catch(refused(({ error }) => ({ error })));
+  const status = async (id, folder) => read(await folderOf(id, folder)).catch(onRefusal(({ error }) => ({ error })));
 
   // What every action's request names: the folder and the branch the card showed.
   function shown(b) { asked(str(b.branch, 255), 'bad-branch'); asked(str(b.root, 4096), 'bad-root'); }
@@ -356,7 +352,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
     stopIf(st.branch !== b.branch || !anyHead && st.head !== b.head, 'branch-moved', { now: st.branch });
   }
   const settled = (st) => stopIf(st.op, 'in-progress', { op: st.op });
-  const statusNow = (f) => read(f).catch(refused(() => null));
+  const statusNow = (f) => read(f).catch(onRefusal(() => null));
   // Runs an action on the checkout the request names, alone in its repository. at: that checkout, for a read after it.
   async function acting(id, b, action) {
     const f = await folderOf(id, b.folder), st = await read(f), at = { cwd: st.root, github: f.github };
@@ -1056,7 +1052,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
   // GitHub's answers hold only for the checkout they were asked for: refused when the chat's folder, its status or its
   // push destination are no longer d's (or its commit, when head is given).
   async function notMoved(id, cwd, d, head) {
-    const f = await folderOf(id).catch(refused(() => null)), now = f && await statusNow(f);
+    const f = await folderOf(id).catch(onRefusal(() => null)), now = f && await statusNow(f);
     const same = now && f.cwd === cwd && (head === undefined || now.head === head) && JSON.stringify(await dest(now)) === JSON.stringify(d);
     stopIf(!same, 'branch-moved', { now: now?.branch ?? null });
   }
@@ -1184,7 +1180,6 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
   }
 
   // Every call answers { status, ...body }, as server.mjs's reply() takes it.
-  const answered = (call) => (...args) => call(...args).then((body) => ({ status: 200, ...body }), refused((answer) => answer));
   const calls = { mergeReference, reference, fileDiff, pulls, artifacts: (id, number) => artifacts(id, number), artifactPicture, status, worktrees, pr, act };
-  return Object.fromEntries(Object.entries(calls).map(([name, call]) => [name, answered(call)]));
+  return answering(calls, (body) => ({ status: 200, ...body }));
 }

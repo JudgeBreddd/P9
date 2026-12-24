@@ -47,7 +47,6 @@ function PopoverContent({
   )
 }
 
-
 function PopoverTitle({ className, ...props }: PopoverPrimitive.Title.Props) {
   return (
     <PopoverPrimitive.Title
@@ -57,7 +56,6 @@ function PopoverTitle({ className, ...props }: PopoverPrimitive.Title.Props) {
     />
   )
 }
-
 
 export {
   Popover,
