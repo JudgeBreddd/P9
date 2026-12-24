@@ -459,3 +459,25 @@ test('chat-events: the agent\'s guess at the next message is kept on the chat un
   }
   assert.ok(!s.events.some((e) => JSON.stringify(e).includes('again')), 'the guess is no line in the chat');
 });
+
+test('chat-events: Fork is marked on a reply the agent gave a point for and on the newest reply at rest, only where the agent can fork', () => {
+  const say = (s, text, cursor) => applyEvent(s, { ...up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }), cursor });
+  const point = (s) => applyEvent(s, up({ sessionUpdate: 'cursor_update', cursorId: 'p', capabilities: { fork: {} } }));
+  const build = (fork) => {
+    const s = chat();
+    applyEvent(s, { conversation: 'c1', type: 'connected', data: { session: 's', ...(fork && { fork }) }, at: 1 });
+    applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'one' }, at: 1, cursor: 1 }); say(s, 'first', 2); point(s);
+    applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'two' }, at: 1, cursor: 3 }); say(s, 'second', 4);
+    applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't', title: 'Read', kind: 'read', status: 'completed' })); point(s);
+    applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'three' }, at: 1, cursor: 6 }); say(s, 'third', 7);
+    return s;
+  };
+  const marks = (s) => toMessages(s).filter((m) => m.role === 'assistant').map((m) => [m.text, !!m.fork]);
+  const s = build(true);
+  assert.deepEqual(marks(s), [['first', true], ['second', false], ['third', true]], 'a point after a tool call is not the reply\'s; the newest forks with no point');
+  assert.deepEqual(marks({ ...s, working: true }), [['first', true], ['second', false], ['third', false]], 'not the newest while a turn runs');
+  assert.deepEqual(marks(build(false)), [['first', false], ['second', false], ['third', false]], 'an agent that cannot fork');
+  const f = chat();
+  applyEvent(f, { conversation: 'c1', type: 'forked', data: { from: 'c0', title: 'Plans', working: true }, at: 1 });
+  assert.deepEqual(toMessages(f).map((m) => [m.divider, m.origin]), [['Forked from "Plans".', { id: 'c0', working: true }]]);
+});
