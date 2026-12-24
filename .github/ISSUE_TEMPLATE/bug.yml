@@ -31,6 +31,8 @@ body:
         - Windows installer (x64)
         - Windows installer (arm64)
         - Linux AppImage
+        - Mac (Intel)
+        - Mac (Apple chip)
         - Linux, from source
         - Other
     validations:

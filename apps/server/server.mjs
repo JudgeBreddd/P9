@@ -30,6 +30,7 @@ import { biggestCommand, stopCommand } from './chat-command.mjs';
 import { ownMachine, ownPrograms } from './own-programs.mjs';
 const P9_IDLE_CHECK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_IDLE_CHECK_MS) > 0 ? Number(process.env.P9_IDLE_CHECK_MS) : 300_000; // tests: check sooner
 const P9_KEEP_WARM_MS = process.env.P9_TEST_HOME && Number(process.env.P9_KEEP_WARM_MS) > 0 ? Number(process.env.P9_KEEP_WARM_MS) : 60_000;
+const P9_LIMIT_CHECK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_LIMIT_CHECK_MS) > 0 ? Number(process.env.P9_LIMIT_CHECK_MS) : 30_000;
 const P9_LINK_SYNC_MS = process.env.P9_TEST_HOME && Number(process.env.P9_LINK_SYNC_MS) > 0 ? Number(process.env.P9_LINK_SYNC_MS) : 300_000; // tests: sync sooner
 import { createMcp } from './mcp.mjs';
 import { createLifecycle } from './lifecycle.mjs';
@@ -964,6 +965,17 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/asks/setting', async (c) => { const body = await json(c).catch(() => null); return asked(c, mcp.ownerAsks?.setOn(body?.on, body?.warm)); });
   api.post('/asks/:id/answer', async (c) => asked(c, await mcp.ownerAsks?.answer(c.req.param('id'), await json(c).catch(() => null))));
   api.post('/asks/:id/withdraw', (c) => asked(c, mcp.ownerAsks?.withdraw(c.req.param('id'), 'user')));
+  // A chat a usage limit stopped (limit-resume.mjs): the Settings switch, and each chat's own row and buttons, on the
+  // desktop and a signed-in phone. No MCP tool.
+  const only = (body, key) => body && typeof body === 'object' && Object.keys(body).join() === key ? body[key] : undefined;
+  api.get('/limit-resume', (c) => planned(c, mcp.limitResume ? { on: mcp.limitResume.on() } : { error: 'limit-resume-unavailable' }));
+  api.post('/limit-resume', async (c) => { const on = only(await json(c).catch(() => null), 'on');
+    return planned(c, typeof on !== 'boolean' ? { error: 'request-refused' } : mcp.limitResume ? { on: mcp.limitResume.setOn(on) } : { error: 'limit-resume-unavailable' }); });
+  api.get('/chat/:id/limit', (c) => planned(c, { limit: mcp.limitResume?.view(c.req.param('id')) ?? null }));
+  api.post('/chat/:id/limit', async (c) => { const id = c.req.param('id'), action = only(await json(c).catch(() => null), 'action');
+    if (!['at-reset', 'now', 'cancel'].includes(action)) return planned(c, { error: 'request-refused' });
+    const done = mcp.limitResume ? await mcp.limitResume.act(id, action) : { error: 'limit-resume-unavailable' };
+    return planned(c, done.error ? done : { limit: mcp.limitResume.view(id) }); });
   // Git actions (SECURITY.md § Git actions): the chat folder's status, the card's commit, push and the
   // rest, and the linked repo's PRs and issues; the desktop and a signed-in phone, no MCP tool.
   api.get('/chat/:id/git', async (c) => reply(c, await git.status(c.req.param('id'), c.req.query('folder'))));
@@ -1077,13 +1089,6 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   });
   // The person's machines on the tailnet, for the list Link starts from: the desktop's, before the shared route that gives a phone the name alone.
   app.get('/machines/tailnet', async (c) => c.json(await tailnet({ hosts: await sshHosts() })));
-  // Send to server (D14, threat model row 51, move.mjs): the desktop moves a chat; the phone never sees these routes.
-  app.post('/chat/:id/send-away', async (c) => reply(c, await chat.sendAway(c.req.param('id'))));
-  app.get('/chat/:id/move-part', async (c) => reply(c, await chat.part(c.req.param('id'), c.req.query('kind'), Number(c.req.query('offset')))));
-  app.post('/chat/:id/moved', async (c) => reply(c, await chat.moved(c.req.param('id'), await json(c))));
-  app.post('/chat-import/:id/part', async (c) => reply(c, await chat.take(c.req.param('id'), await json(c))));
-  app.post('/chat-import/:id/cancel', async (c) => reply(c, await chat.cancelUpload(c.req.param('id'))));
-  app.post('/chat-import/:id', async (c) => reply(c, await chat.land(c.req.param('id'), await json(c))));
   // Send files over the tunnel (item 23, xfer.mjs): desktop main copies a folder between two daemons; never the phone's.
   app.post('/xfer/manifest', async (c) => reply(c, await xfer.manifest(await json(c))));
   app.get('/xfer/file', async (c) => reply(c, await xfer.file(c.req.query('path'), Number(c.req.query('offset')), c.req.query('root'))));
@@ -1284,6 +1289,16 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const { error, ...result } = await mcp.saveBoard(body.space, body.board, body.base, body.confirm, body.file);
     return c.json(error ? { error, ...result } : result, !error ? 200 : error === 'registry-read-only' ? 403 : ['space-changed', 'hash-conflict', 'board-changed'].includes(error) ? 409 : ['save-failed', 'file-missing'].includes(error) ? 500 : 400);
   });
+  // Send to server (threat model row 51, move.mjs): a chat moves to another P9, its pieces carried by the desktop over ssh or
+  // by a signed-in page between two linked machines.
+  const optional = async (c) => (c.req.header('content-type') ? await json(c) ?? {} : {});
+  api.get('/chat/:id/move', async (c) => reply(c, await chat.moveState(c.req.param('id'), c.req.query('carry'))));
+  api.post('/chat/:id/send-away', async (c) => reply(c, await chat.sendAway(c.req.param('id'), await optional(c))));
+  api.get('/chat/:id/move-part', async (c) => reply(c, await chat.part(c.req.param('id'), c.req.query('kind'), Number(c.req.query('offset')), c.req.query('move'), c.req.query('size') === undefined ? undefined : Number(c.req.query('size')))));
+  api.post('/chat/:id/moved', async (c) => reply(c, await chat.moved(c.req.param('id'), await json(c), !!c.get('device'))));
+  api.post('/chat-import/:id/part', async (c) => reply(c, await chat.take(c.req.param('id'), await json(c))));
+  api.post('/chat-import/:id/cancel', async (c) => reply(c, await chat.cancelUpload(c.req.param('id'), await optional(c))));
+  api.post('/chat-import/:id', async (c) => reply(c, await chat.land(c.req.param('id'), await json(c))));
   // Devices and linked machines: the desktop, or a signed-in phone. A linked machine's window (link:<id>) reads them and
   // changes nothing here: what it approved would outlive its own unlinking.
   const actor = (c) => c.get('device') ?? 'desktop';
@@ -1362,6 +1377,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   archiveTimers.push(setInterval(() => { try { idleStop(); } catch { /* the next check tries again */ } }, P9_IDLE_CHECK_MS));
   // the keep-warm message to a long chat waiting on an Ask, when its cache hour is nearly up.
   archiveTimers.push(setInterval(() => { mcp.ownerAsks?.warm.tick(subagentAtWork).catch(() => { /* the next check tries again */ }); }, P9_KEEP_WARM_MS));
+  // The chats a usage limit stopped, whose usage has reset.
+  archiveTimers.push(setInterval(() => { mcp.limitResume?.tick().catch(() => { /* the next check tries again */ }); }, P9_LIMIT_CHECK_MS));
   // Deleted items past their keep time: at start, then every 15 minutes.
   if (recovery) { void pruneDeleted(recovery); archiveTimers.push(setInterval(() => void pruneDeleted(recovery), 15 * 60_000)); }
   // Linked machines: the device lists both ways shortly after the start, then every 5 minutes, so a revoke made while

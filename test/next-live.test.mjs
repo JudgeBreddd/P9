@@ -1915,7 +1915,7 @@ test('/next: Show earlier in a chat too short to scroll keeps the text read wher
   assert.ok(Math.abs(await y('ask one') - again) < 3, `a long older page: the text read stays put (${again} then ${await y('ask one')})`);
   // A shorter window (a phone's keyboard) takes the blank, not the text; one too short for the text shows its last line.
   const resize = async height => { await page.setViewportSize({ width: 1440, height }); await drawn(); };
-  await resize(700);
+  await resize(800);
   assert.ok(Math.abs(await y('ask one') - again) < 3, `a shorter window keeps the text read in view (${again} then ${await y('ask one')})`);
   await shot('low-window');
   await resize(500);

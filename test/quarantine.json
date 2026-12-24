@@ -1,6 +1,6 @@
 [
   {
-    "file": "test/next-live-2.test.mjs",
+    "file": "test/next-live-3.test.mjs",
     "name": "/next: the PR row readies, fixes into the box, merges after its ask, views and opens a PR",
     "row": "O583",
     "since": "2026-12-24"
@@ -9,12 +9,6 @@
     "file": "test/next-phone-continue.test.mjs",
     "name": "a phone's /next keeps the last reply line in view when the pinned cards show above the box, and when they fold away",
     "row": "O609",
-    "since": "2026-12-24"
-  },
-  {
-    "file": "test/machine-links.test.mjs",
-    "name": "a name this system's DNS does not know: P9 asks tailscale for the address, and still checks the certificate against the name",
-    "row": "O610",
     "since": "2026-12-24"
   }
 ]

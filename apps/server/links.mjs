@@ -20,6 +20,8 @@ export function createLinks({ db, chatOf, emit }) {
   const gone = (a, b) => { told(a, b, false); for (const hook of goneHooks) { try { hook(a, b); } catch {} } };
   return {
     of,
+    // Whether top started id, at any depth.
+    above,
     // Every chat's links in one read, the newest first, for the chat list.
     all: (prefs) => { const map = new Map(), at = (value) => { try { return JSON.parse(value).at ?? 0; } catch { return 0; } }; for (const [key] of [...prefs].filter(([key]) => key.startsWith('link:')).sort((x, y) => at(y[1]) - at(x[1]))) { const [a, b] = ends(key); map.set(a, [...(map.get(a) ?? []), b]); map.set(b, [...(map.get(b) ?? []), a]); } return map; },
     // Linked, and neither started the other: a lead and its worker keep the rules they have.

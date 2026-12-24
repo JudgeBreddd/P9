@@ -10,7 +10,7 @@ The repository is public, so downloading and updating need no GitHub account. Ev
 
 - **Linux** with a graphical session, systemd user services and Chromium sandbox support (user namespaces). P9 is built and tested daily on Arch-based CachyOS, and runs headless on Ubuntu Server. `tmux` and util-linux `flock` are needed; without a system `tmux`, P9 uses a pinned copy of its own (no admin password).
 - **Windows 11**, x64 or Arm. A per-user install, no admin rights.
-- **macOS** is not supported.
+- **macOS 13.5 or later**, Apple chip or Intel: see [Mac](#mac). P9 runs agents and terminals on the Mac itself, or works on another machine's P9. Dev Focus has no editor on the Mac itself yet.
 - **For chat:** a Claude and/or Codex account. P9 ships both CLIs and puts a launcher for each in its own `bin` folder. The setup wizard's *Claude, Codex or both?* step installs the ones you pick, and its next step signs you in. P9 never stores your provider login.
 - **For Remote Connect, Send to remote and Send files:** an `ssh` client here, and a Linux machine there that takes your key or your password. P9 need not be on the remote; the first connect installs it.
 - **Optional:** `konsole` for buttons marked `"terminal": true`, `xdg-open` for apps and pages that open a link, and VS Code at `/usr/bin/code` for **Open in VS Code**. Everything else works without them.
@@ -31,6 +31,20 @@ A terminal window that flashes up and takes the focus now and then, with Antigra
 2. `chmod +x` it and run it. A stock Ubuntu Desktop opens it with no extra packages and no admin password.
 
 On its first start it copies its daemon to `~/.local/share/p9/daemon`, installs the Dev Focus editor server it carries into `~/.local/share/p9/codium-server` (checked against a pinned SHA-256), puts `p9` in `~/.local/bin`, and installs the `p9-foundation` user service with `~/P9` as the workspace. If it finds a `p9-foundation` service from a source install, it leaves that alone. On Ubuntu 23.10 and newer, AppArmor can stop an AppImage's sandbox from starting: allow it with an AppArmor profile for the file, never with `--no-sandbox`. Like the Windows app, it updates itself.
+
+### Mac
+
+P9 on a Mac runs agents and terminals on the Mac itself, and can work on the P9 on another machine you reach with ssh. The editor doesn't run on the Mac itself yet. The Mac files aren't on the release page yet; every run of the *Mac app* workflow on GitHub has them.
+
+1. Pick the file for your Mac. Apple menu > **About This Mac**: if it says **Chip** (M1, M2 and so on), take the `.dmg` that ends in `mac-apple-chip`; if it says **Processor** (Intel), take the one that ends in `mac-intel`.
+2. Open the `.dmg` and drag P9 to **Applications**. Updates only work from there.
+3. Open P9. P9 has no paid Apple signature, so macOS stops it the first time: click **Done**, not Move to Trash.
+4. Open **System Settings > Privacy & Security**, scroll down to the line about P9, click **Open Anyway** and give your password. You do this once.
+5. The setup wizard opens. To work on another machine instead, choose **Connect to a remote** there, or later in Settings → Remote Connect.
+
+P9 keeps a small background service running, so chats, terminals and schedules go on with the window closed; macOS says so once, and lists it under **System Settings > General > Login Items & Extensions**. It starts when you log in. Your projects go in a new `P9` folder in your home folder until you pick another in Settings. macOS asks before P9 or an agent reads Desktop, Documents or Downloads. A sleeping Mac stops its agents until it wakes: run long work on a machine that stays on.
+
+Closing the window leaves P9 running in the Dock, still connected; Command Q quits the window, not the background service. Updates arrive inside P9, are checked against the published checksum, and keep the version before. macOS may ask again about your folders after an update.
 
 ### Linux from source
 
@@ -105,7 +119,7 @@ What this proves: the file you have is the file that was uploaded, not damaged o
 p9 doctor
 ```
 
-It says what is wrong with P9 on this computer, one line per check in plain words, with the fix for each ✗. It reads the service (the systemd unit or the Scheduled Task), the logs and the update record directly, so it works even when P9 won't start. The fixes it can make itself (restart, repair, go back to the last version that started) it asks about one by one; `p9 doctor --yes` makes them without asking. For the rest it names the log to read and the issue to file. The app's bug reports carry the same text.
+It says what is wrong with P9 on this computer, one line per check in plain words, with the fix for each ✗. It reads the service (the systemd unit, the Scheduled Task or the Mac's LaunchAgent), the logs and the update record directly, so it works even when P9 won't start. The fixes it can make itself (restart, repair, go back to the last version that started) it asks about one by one; `p9 doctor --yes` makes them without asking. For the rest it names the log to read and the issue to file. The app's bug reports carry the same text.
 
 It needs only Node, no window. The installers and `install.sh` put `p9` on your PATH (`~/.local/bin/p9` on Linux, P9's `bin\p9.cmd` on Windows). If `p9` isn't found, `install.sh` printed the PATH line to add, or run `node scripts/p9.mjs doctor` in the clone.
 
@@ -188,7 +202,7 @@ The agent names each worker's provider, model and effort; left out, the worker s
 
 An agent can list, read, wait on and message any chat in its own project; it can stop or answer requests only for chats it started, directly or through workers. The parent agent can answer a worker's question and can answer an approval after the usual check; in Unrestricted mode the approval needs no extra question.
 
-**Notes.** A chat's agent can also pass information to another chat without asking for anything: a result, a branch that is ready, something it found. A note never starts work in the other chat. A chat that is working reads it at its next step; any other chat reads it with its next message. It shows in that chat as **Note from** the chat that sent it. A worker can always send a note to the chat that started it, whatever mode either is in, so a worker never has to wait to report. A note is information from another agent, not an instruction from you, and the agent reading it is told so.
+**Notes.** A chat's agent can also pass information to another chat without asking for anything: a result, a branch that is ready, something it found. A note never starts work in the other chat. A chat that is working reads it at its next step when it comes from the chat that started it or from one of its own workers; from any other chat it waits for the working chat's next message. A chat that is not working reads it with its next message. It shows in that chat as **Note from** the chat that sent it. A worker can always send a note to the chat that started it, whatever mode either is in, so a worker never has to wait to report. A note is information from another agent, not an instruction from you, and the agent reading it is told so.
 
 **Asking a chat beside it.** A chat's agent can also put one question to another chat of the same project and get its answer back, so it need not work out again what that chat already knows. A chat takes such questions only after you choose **Open to questions** in its menu in the sidebar (on the computer; it is off for every chat until then). The asking chat's agent may ask only a chat beside it — never its parent, a chat above it, or a chat it started (those it can message directly) — and only one question at a time. The asking call waits a short time and may get the answer straight back; only if none is ready by then does the chat carry on with its own work, ask again later for the answer, or drop the question. When an answer comes while the chat is running and not already waiting for it, one line in the chat says so. The question gets a turn of its own in that chat, after whatever it is doing, and that turn is read-only: no file edits, nothing that needs approval, and no question passed on to a third chat. You see the question in that chat, marked with the chat it came from. P9 does not ask you before a stopped or long-idle chat is woken to answer, and such a chat reads its whole context again, so close a large chat to questions when you no longer want that cost. A chat with no project has no chats beside it to ask.
 
@@ -324,6 +338,8 @@ If a connection drops on its own and is still down 30 s later, a notification sa
 ### Send to remote
 
 In a Claude or Codex chat, **Send to remote** moves that chat to the remote and carries on there. Codex chats move too. A black-hole animation with a progress bar shows the move; **Cancel** stops it. Before the chat moves, P9 sends the workspace's files the same way as Send files (below), so the chat finds what it was working on. When the move finishes, P9 asks **Open it on <host>?**; tick "Don't show again" to always open it, or always stay. A loosened mode (Bypass permissions, Full access) does not carry to the new chat.
+
+**From a phone, or between linked machines.** Once two machines are linked (Settings → Remote Connect → Your machines), a chat's menu has **Send to another machine…**. The chat goes through the page you are holding, so keep P9 open and the screen on until it finishes. Only the chat goes: the other machine must already have the files it changed, and P9 names any that are missing before it sends anything. If the page closes or the connection drops, the chat shows **Move paused** on every device: **Continue** goes on with it, and **Keep it here** ends the move. Both need the other machine to be on, because it may already have the chat. A chat that has moved to a machine cannot be sent back.
 
 ### Send files
 
@@ -477,7 +493,7 @@ For when P9 misbehaves. Each button is also in the command palette (Ctrl K).
 
 - **Reload window** loads the window again. Chats keep running in the background service; text you have not sent is lost.
 - **Restart daemon** restarts P9's background service (the daemon that runs your chats, scripts and terminals) and waits until the new one answers. Running chats, scripts and terminals stop.
-- **Repair daemon service** sets P9's background service (the daemon that runs your chats, scripts and terminals) up again and starts it. On Windows it runs the installer's own setup step: use it when P9 says its task is missing or out of date. On Linux it enables the `p9-foundation` unit again. Running chats, scripts and terminals stop.
+- **Repair daemon service** sets P9's background service (the daemon that runs your chats, scripts and terminals) up again and starts it. On Windows it runs the installer's own setup step: use it when P9 says its task is missing or out of date. On Linux it enables the `p9-foundation` unit again. On a Mac it writes the LaunchAgent again, with the `PATH` your shell has now: use it after installing an agent P9 can't find. Running chats, scripts and terminals stop.
 - **Rebuild + reload** shows only when P9 runs from a source checkout. It runs `pnpm build`, then reloads the window with the new build.
 
 ## Update, roll back, uninstall
@@ -501,6 +517,7 @@ A source checkout never updates itself.
 
 - **Windows:** turn **Private https address** off if it is on, then uninstall P9 from Settings → Apps. It stops and removes the Scheduled Task, the launcher and the daemon copies. The rest of your state in `%LOCALAPPDATA%\P9` stays; delete it if you want it gone.
 - **AppImage:** `node ~/.local/share/p9/daemon/<version>/scripts/uninstall-service.mjs`, then delete the AppImage.
+- **Mac:** paste `R="/Applications/P9 Event Horizon.app/Contents/Resources/daemon"; "$R/node" "$R/scripts/uninstall-service.mjs"` in Terminal, then move P9 to the Trash. With P9 only moved to the Trash, the service stops starting but its file, `com.judgebreddd.p9.plist`, stays in the Library folder's LaunchAgents.
 - **Source checkout:** `node scripts/uninstall-service.mjs` in the clone.
 
 The uninstall script turns the Private https address off (if Tailscale keeps the entry, it prints the command that takes it out), runs Stop All (agent chats, button runs and P9 tmux terminals), then removes the `p9-foundation` unit and its drop-ins, and the P9 Event Horizon menu entry. If the daemon isn't answering it says so and exits 1; check for leftovers with `systemctl --user list-units 'p9-*'`. To remove everything: uninstall, then delete the clone (`~/p9`) and each folder below that you no longer want.
@@ -521,6 +538,8 @@ On Linux:
 | `~/.config/systemd/user/p9-foundation.service.d/` | drop-ins: phone flags, the optional GitHub token | token: yes |
 | `$XDG_RUNTIME_DIR/p9-foundation/` | the socket and its cookie; gone at logout | yes |
 | the user journal (`journalctl --user -u p9-foundation`) | daemon log lines, including sign-in events | some |
+| the `.p9` folder in your home folder (Mac) | the socket and its cookie, and `daemon.log`, the daemon's log lines | yes |
+| `com.judgebreddd.p9.plist` in your Library folder's LaunchAgents (Mac) | the background service | no |
 | the clone (`~/p9`) | the app itself and its `node_modules` (source installs) | no |
 
 On Windows, the same things live under `%LOCALAPPDATA%\P9` and `%APPDATA%\P9` (Bento's `settings.json`).
