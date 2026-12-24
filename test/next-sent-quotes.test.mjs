@@ -32,6 +32,7 @@ test('a sent message is cut back into its quotes and the words between them; any
   for (const [reply, pick, comment] of [
     ['Use a 6" pipe', 'pipe', 'Say "yes"'], ['One. Two.\n\nThree', 'Three', 'Make it 5"'],
     ['Intro.\n\nIt said "One. Two. Three."\n\nNext para here. End.', '. Three', 'why?'],
+    ['The first page says "Backup failed. The disk is full. Free some space."\n\nThe second page says "Backup paused. Try again later." Both are wrong.', 'Free some space.', 'why?'],
   ]) assert.deepEqual(sentParts(picked(reply, pick, comment)), [picked(reply, pick, comment)], reply);
   for (const [reply, pick] of [['Use a 6" pipe', 'pipe'], ['One. Two.\n\nThree', 'Three']]) assert.equal(sentParts(picked(reply, pick, 'why "this" one?'))[1], 'why "this" one?', reply);
   for (const near of [
