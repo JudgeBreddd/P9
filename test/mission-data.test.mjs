@@ -131,9 +131,13 @@ test('MC-20: a wall clock that steps back does not hold a tile past its refresh'
   t.mock.method(performance, 'now', () => steady() + steadyAhead);
   assert.equal((await mission.allow({ id: 'tile-stat' })).status, 200);
   assert.ok((await mission.data('tile-stat')).shape);
-  // 31 s pass, and the wall clock is set back 1.2 s on the way.
+  // 31 s pass, and the wall clock is set back further than that on the way.
   steadyAhead = 31000;
-  wallAhead = 29800;
+  wallAhead = -1200;
   assert.ok((await mission.data('tile-stat')).shape);
   assert.equal(await ran({ workspace }, 'stat'), 'xx', 'the tile ran again after its 30 s');
+  // A sleeping computer stops the monotonic clock; the wall clock shows the time that passed.
+  wallAhead += 31000;
+  assert.ok((await mission.data('tile-stat')).shape);
+  assert.equal(await ran({ workspace }, 'stat'), 'xxx', 'the tile ran again after a sleep');
 });
