@@ -1198,6 +1198,27 @@ const connection = acp.connectAgent(stream, {
       held.length = 0;
       return { stopReason: 'cancelled' };
     }
+    // Memory the agent keeps between turns, and a command of its own that grows to a size at a rate (bytes, bytes a second)
+    // and keeps it while the turn stays open (test/systemd/memory-limit.mjs).
+    if (text.startsWith('mem-hold ')) {
+      (globalThis.memHeld ??= []).push(Buffer.alloc(Number(text.slice(9)), 1));
+      await say('mem-held');
+      return { stopReason: 'end_turn' };
+    }
+    if (text.startsWith('mem-command ')) {
+      cancelled.delete(sessionId);
+      const [size, rate] = text.slice(12).split(' ').map(Number);
+      process.title = 'claude'; // the name P9 knows a real agent's process by, so what it starts counts as a command (chat-command.mjs)
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'mem-1', title: 'Run', kind: 'execute', status: 'in_progress' } });
+      const child = spawn(process.execPath, ['-e', `const held = []; let left = ${size}; const step = ${Math.ceil(rate / 10)};
+        setInterval(() => { if (left > 0) { held.push(Buffer.alloc(Math.min(step, left), 1)); left -= step; } }, 100);`], { stdio: 'ignore', detached: true }); // its own session, as an agent runs a command
+      const ended = new Promise((resolve) => child.once('exit', (code, signal) => resolve(signal ?? code)));
+      await say('mem-command:' + child.pid);
+      while (!cancelled.has(sessionId) && child.exitCode === null && child.signalCode === null) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (cancelled.has(sessionId)) return { stopReason: 'cancelled' };
+      await say('mem-ended:' + await ended);
+      return { stopReason: 'end_turn' };
+    }
     // Two calls at once (parallel calls, a subagent's): the newer, a read, ends first; the older execute stays open 20 s.
     if (text === 'tool-pair') {
       cancelled.delete(sessionId);
