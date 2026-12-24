@@ -41,14 +41,18 @@ test('his own words match whole and in any case; nothing is marked twice', () =>
   assert.deepEqual(found('在李小龙家 1234 91234', finder('李小龙\n1234')).map((x) => x[1]), ['李小龙', '1234'], 'no spaces between words there');
 });
 
-test('a diff written to be slow is still read quickly', () => {
+test('a diff written to be slow is still read quickly', (t) => {
   for (const s of ['a-', 'token=', 'token=1a', 'eyJaaaaaaaaaa-', 'a@a.', 'a.', '1.', '10.', '+44 ', '312-', 'f', '/Us' + 'ers/a', '-----BEGIN A ', ' ', '-']) {
     const from = performance.now(); find(s.repeat(Math.ceil(250000 / s.length)) + '(');
     assert.ok(performance.now() - from < 3000, `${JSON.stringify(s)}: ${Math.round(performance.now() - from)} ms`);
   }
   // As many words of one's own as the setting takes, none of them there, though every place starts like many of them.
-  const full = finder(Array.from({ length: 1000 }, (_, i) => 'ab' + (i + 1296).toString(36).slice(-2)).join('\n')), from = performance.now(); full('ab-ab '.repeat(42000));
-  assert.ok(performance.now() - from < 3000, `a full list: ${Math.round(performance.now() - from)} ms`);
+  // The pattern is built on the first run, so the clock covers the build too.
+  const own = Array.from({ length: 1666 }, (_, i) => String.fromCodePoint(97 + i % 26, 0x100 + Math.floor(i / 26))).join('\n');
+  assert.ok(own.length <= 5000 && own.length > 4990, 'the longest list');
+  const from = performance.now(), full = finder(own); full('ab-ab '.repeat(42000)); const ms = Math.round(performance.now() - from);
+  t.diagnostic(`a full list of words: ${ms} ms`);
+  assert.ok(ms < 3000, `a full list: ${ms} ms`);
 });
 
 test('the daemon keeps his words for the page alone: no agent tool, no log', { timeout: 120000 }, async (t) => {
