@@ -242,11 +242,22 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   assert.equal(await page.locator('[data-slot="workspace-task-row"]:visible').count(), 2, 'accordion lists both running tasks');
   // A task's Stop is grey until pointed at. Only the preview has one: no live agent takes a stop for one task.
   const taskStop = page.locator('button[aria-label="Stop Index workspace search"]');
-  const redNow = () => taskStop.evaluate((el) => { const i = el.appendChild(document.createElement('i')); i.style.color = 'var(--destructive)'; const same = getComputedStyle(i).color === getComputedStyle(el).color; i.remove(); return same; });
+  const redNow = (stop = taskStop) => stop.evaluate((el) => { const i = el.appendChild(document.createElement('i')); i.style.color = 'var(--destructive)'; const same = getComputedStyle(i).color === getComputedStyle(el).color; i.remove(); return same; });
   assert.equal(await redNow(), false, 'a task\'s Stop is not red at rest');
   await taskStop.hover();
   for (let i = 0; i < 40 && !await redNow(); i++) await page.waitForTimeout(50);
   assert.equal(await redNow(), true, 'and red under the pointer');
+  // A running macro's Stop is the same: grey at rest, red under the pointer.
+  await page.locator('[data-slot="macro-card"] button', { hasText: 'Run Test Suite' }).click();
+  const macroStop = page.locator('button[aria-label="Stop Run Test Suite"]');
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(300);
+  assert.equal(await redNow(macroStop), false, 'a macro\'s Stop is not red at rest');
+  await macroStop.hover();
+  for (let i = 0; i < 40 && !await redNow(macroStop); i++) await page.waitForTimeout(50);
+  assert.equal(await redNow(macroStop), true, 'and red under the pointer');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT colour-macro-stop ' + (await page.locator('[data-slot="macro-card"]').screenshot()).toString('base64'));
+  await macroStop.click();
   await page.click('button[aria-label="Stop Index workspace search"]');
   await page.waitForTimeout(100);
   assert.equal(await tasksRow.count(), 0, 'one running task drops the accordion');

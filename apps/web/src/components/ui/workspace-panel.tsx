@@ -270,7 +270,7 @@ export function WorkspacePanel({
                   className={cn(
                     "size-6 shrink-0 rounded-md",
                     sc.running
-                      ? "text-destructive hover:bg-destructive/15"
+                      ? "text-muted-foreground hover:bg-destructive/15 hover:text-destructive focus-visible:text-destructive active:text-destructive"
                       : "text-muted-foreground hover:bg-accent hover:text-foreground"
                   )}
                 >

@@ -228,7 +228,7 @@
       "source": "_engine/registry/ui/macro-card.tsx",
       "target": "src/components/ui/macro-card.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "22b10c9f2b5b5fe911e2edc53edbcab598542e91b94bb6e3ff30afd3d2328276",
+      "sha256": "d003161a78367dd58aff21de63f8179b0ba7ffc6be4b6efe44de58659ae1a1cd",
       "origin": "p9/composed/macro-card"
     },
     {
@@ -348,7 +348,7 @@
       "source": "_engine/registry/ui/workspace-panel.tsx",
       "target": "src/components/ui/workspace-panel.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "88bb0adeb4cee4de047df8c2c5361ead99d6ff22df133622c6dc97fd49aa3b82",
+      "sha256": "bf7eed1595f553a4b8c8bdda3b284f704a0f485841fff4cbca8d220a7bad184e",
       "origin": "p9/composed/workspace-panel"
     },
     {
