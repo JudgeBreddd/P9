@@ -51,3 +51,12 @@ proven by `/goal`, which the stand-in keeps only in memory.
 | No user manager (a container) | no scope; recorded only, as before this change (row O318) |
 
 Last full run: 2026-12-22, a Linux server with a user manager, 14 of 14, plus the 5 `chat.test.mjs` tests.
+
+## `memory-limit.mjs`: the memory limit against a real kernel
+
+Run it by hand before merging a change to `apps/server/memory-guard.mjs`, `apps/server/memory-limit.mjs` or the caps in
+`process-tree.mjs`. It fills several GB, so it refuses to run outside a container with a memory limit of its own (6 GB is
+enough) or a CI runner: `node --test test/systemd/memory-limit.mjs`, about 5 minutes. It proves that a new limit reaches the
+running slice, that P9 gives memory back to another program by stopping its oldest idle chat, that a runaway command is
+named and no idle chat stops for it, that ten working chats all go on, and that at the hard cap the kernel ends a chat's
+command and not the daemon. Its `P9_MEASURE` lines are the times. The swap check skips where there is no swap.
