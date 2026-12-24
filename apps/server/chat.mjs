@@ -24,6 +24,8 @@ import { createHolders, heldChild } from './holders.mjs';
 export const UNCAPPED = 'P9: this chat runs without its 4 GB memory cap, because this user has no systemd user manager P9 can reach '
   + '($XDG_RUNTIME_DIR/systemd/private), or it has no memory controller. A tool that grows very large can make P9 stop answering. '
   + 'Fix: run "loginctl enable-linger" as this user; in a container, also let it pass the memory controller to its users. Then restart P9.';
+export const UNCAPPED_MAC = 'P9: this chat runs without a memory cap, because macOS has none P9 can set for one program. A tool that grows very '
+  + 'large can slow this Mac down and make P9 stop answering. Watch it in Activity Monitor, and press Stop on the chat to end it.';
 import { listDirectory } from '../../packages/files/index.mjs';
 import { createMove, movedNote, failedMoveNote } from './move.mjs';
 import { createProfiles } from './profiles.mjs';
@@ -2388,10 +2390,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const pool = shared ? poolOf(conversation.provider, env, held?.proc) : null;
     const proc = pool ? pool.proc : held ? held.proc : launchTree(command(conversation.provider), workspace, { instance, scope: true, env, hold: holderArgv, watch: true });
     // On Linux a chat without its scope runs in the daemon's own cgroup, and a scope without the memory controller has no
-    // cap either: a runaway tool can freeze P9. Said once per chat per daemon run, to the user only (not parked for the agent).
-    if (process.platform === 'linux' && (!proc.unit || !memoryDelegated()) && !uncapped.has(conversation.id)) {
+    // cap either: a runaway tool can freeze P9. A Mac never has one. Said once per chat per daemon run, to the user only (not parked for the agent).
+    const macos = process.platform === 'darwin';
+    if ((macos || process.platform === 'linux' && (!proc.unit || !memoryDelegated())) && !uncapped.has(conversation.id)) {
       uncapped.add(conversation.id);
-      emit(conversation.id, 'uncapped', { from: 'p9', text: UNCAPPED }); // its own type: not a note the agent reads or a test counts
+      emit(conversation.id, 'uncapped', { from: 'p9', text: macos ? UNCAPPED_MAC : UNCAPPED }); // its own type: not a note the agent reads or a test counts
     }
     let errText = '';
     if (!pool) proc.child.stderr.on('data', (chunk) => { errText = (errText + chunk).slice(-4096); });

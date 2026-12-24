@@ -105,9 +105,11 @@ test('Restart and Repair: a dev window\'s missing task is refused before any dia
   const cancel = await world(t, { answer: 0 });
   assert.deepEqual(await cancel.local.service(false), { cancelled: true });
   assert.deepEqual(cancel.log, ['ask Restart P9?']);
-  const linux = await world(t, { platform: 'linux', localState: '/s' });
-  await linux.local.service(false); await linux.local.service(true);
-  assert.deepEqual(linux.log, ['ask Restart P9?', 'POST /stop-all', 'restart unit /s', 'ask Repair P9?', 'POST /stop-all', 'repair unit /s']);
+  for (const platform of ['linux', 'darwin']) { // teh.mjs picks the unit or the Mac's LaunchAgent
+    const own = await world(t, { platform, localState: '/s' });
+    await own.local.service(false); await own.local.service(true);
+    assert.deepEqual(own.log, ['ask Restart P9?', 'POST /stop-all', 'restart unit /s', 'ask Repair P9?', 'POST /stop-all', 'repair unit /s'], platform);
+  }
 });
 
 test('Restart on a remote restarts the remote daemon, never this machine\'s task; Repair there is refused', async (t) => {
