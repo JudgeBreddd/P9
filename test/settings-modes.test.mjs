@@ -1,9 +1,9 @@
 // settings-modes: the Settings window on /next in real Electron, where a stand-in bridge cannot show it: main's settings
 // handler and file, main's File protection warning, the daemon's lock, the Bento Pick refusals. The old screen's tests
 // went to /next here and in next-live (the mode a new chat starts in; Unrestricted taking a Codex chat out of Plan); the
-// old loosened-mode and New chats start in tests are covered by next-live "the Permission control is the agent's
-// modes" and "Settings → Chat Focus sets each agent's New chats start in", and next-live "the Permission control offers
-// the agent's modes". The old mid-turn queued mode was the old screen's: /next sends the mode with every message.
+// old loosened-mode and New chats start in tests are covered by next-live-3 "Settings → Chat Focus sets each agent's
+// New chats start in" and next-live "the Permission control offers the agent's modes".
+// The old mid-turn queued mode was the old screen's: /next sends the mode with every message.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
