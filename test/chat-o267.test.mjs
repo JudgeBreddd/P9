@@ -215,7 +215,9 @@ test('O267b: an Interrupt held while a start sets its model is handed back when 
 
 test('O267b: a handed-back message another chat sent says who sent it', async (t) => {
   const { chat, dir, id, until, started } = await setup(t, 'o267b-from');
-  const other = (await chat.create({ provider: 'claude' })).conversation;
+  // Its own worker: a chat that neither started this one nor was started by it cannot cut in.
+  const other = (await chat.create({ provider: 'claude' }, undefined, { parent: id })).conversation;
+  assert.ok(other);
   await writeFile(path.join(dir, 'slow-config'), '3000');
   const first = chat.prompt(id, { text: 'on haiku', model: 'haiku' });
   await started();

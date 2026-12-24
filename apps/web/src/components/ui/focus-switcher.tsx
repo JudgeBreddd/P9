@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils"
-import { Button } from "@/components/ui/button"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 
 export type FocusMode = "chat" | "dev" | "mission" | "bento"
 
@@ -26,11 +26,14 @@ export function FocusSwitcher({
   items?: FocusItem[]
   className?: string
 }) {
+  // The one Tab stop is the shown mode: Base UI would leave it on the first item until one is focused.
+  const current = items.some((item) => item.id === value) ? value : items[0]?.id
+
   return (
-    <div
+    <ToggleGroup
       data-slot="focus-switcher"
-      role="group"
       aria-label="Focus mode"
+      value={[value]}
       className={cn(
         "inline-flex items-center gap-0.5 rounded-lg border border-ring bg-panel p-0.5",
         className
@@ -39,25 +42,23 @@ export function FocusSwitcher({
       {items.map((item) => {
         const active = item.id === value
         return (
-          <Button
+          <ToggleGroupItem
             key={item.id}
-            type="button"
-            variant={active ? "default" : "ghost"}
-            size="xs"
-            aria-pressed={active}
+            value={item.id}
+            tabIndex={item.id === current ? 0 : -1}
             title={item.shortcut ? `${item.label} (${item.shortcut})` : item.label}
             onClick={() => onValueChange(item.id)}
             className={cn(
-              "h-6 rounded-md px-3 text-[12.5px] font-medium transition-colors",
+              "h-6 min-w-0 rounded-md border-1 border-transparent bg-clip-padding px-3 text-[12.5px] font-medium transition-colors select-none active:translate-y-px",
               active
-                ? "bg-primary text-primary-foreground shadow-none hover:bg-primary/90"
+                ? "bg-primary text-primary-foreground shadow-none hover:bg-primary/90 hover:text-primary-foreground aria-pressed:bg-primary"
                 : "text-muted-foreground hover:bg-accent hover:text-foreground"
             )}
           >
             {item.label}
-          </Button>
+          </ToggleGroupItem>
         )
       })}
-    </div>
+    </ToggleGroup>
   )
 }
