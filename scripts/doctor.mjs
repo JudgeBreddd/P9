@@ -20,6 +20,7 @@ import { probeServer } from '../apps/desktop/remote.mjs';
 import { newer, triedBefore } from '../apps/server/update.mjs';
 import { updateServer } from '../apps/desktop/server-update.mjs';
 import { SLICE } from '../apps/server/process-tree.mjs';
+import { readLimit, sliceFile } from '../apps/server/memory-limit.mjs';
 import { serverUpdateNotice } from '../packages/protocol/index.mjs';
 
 export const VERSION = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -174,6 +175,7 @@ export function computer({ state, from = 'the default', platform = process.platf
       return { current: bytes(capped.MemoryCurrent), high: bytes(capped.MemoryHigh), max: bytes(capped.MemoryMax), some: avg('some'), full: avg('full'),
         swap: { total: kb('SwapTotal'), used: kb('SwapTotal') - kb('SwapFree') }, ram: kb('MemTotal'),
         tmp: disk && { used: (disk.blocks - disk.bfree) * disk.bsize, size: disk.blocks * disk.bsize }, chatTmp, chatTmpWhy, chatTmpDir, outside, idle,
+        limit: await readLimit({ file: sliceFile(home) }).catch(() => null),
         slice: await sliceEvidence(slice.ControlGroup ? path.join('/sys/fs/cgroup', slice.ControlGroup) : null) };
     },
     // The daemon's own log: daemon.log beside the state folder on Windows (install-windows.ps1) and a Mac, the journal on Linux.
@@ -337,11 +339,15 @@ export async function sliceEvidence(dir, { proc = '/proc' } = {}) {
     groups: sized.slice(0, 5).map(({ name, bytes }) => ({ name, bytes })), procs: top(procs) };
 }
 
+// Which limit applies, in words: P9's automatic one, the person's pick in Settings, or one P9 did not set and leaves alone.
+export const limitWords = (l) => ({ automatic: l?.past ? `automatic, from an older P9 (${l.max}; this P9 brings it up to date when it starts)` : `automatic (${l?.max} of RAM)`, percent: `${l?.percent}% of RAM, picked in Settings`,
+  env: `${l?.max}, from P9_MEMORY_MAX at the install`, other: `${l?.max}, set by hand${l?.dropIn ? ` or in ${l.dropIn}` : ''}: P9 leaves it alone` })[l?.kind] ?? null;
+
 // The figures behind every memory ✗, shown under the first one: the issue reader cannot ask the machine afterwards.
 export function memoryEvidence(m) {
   const s = m.slice, n = (v) => (v == null ? 'unread' : GB(v));
   const cap = m.high != null ? `cap ${GB(m.high)} (MemoryHigh: P9 is slowed down at it, not stopped)` : m.max != null ? `cap ${GB(m.max)} (MemoryMax: P9 is killed at it)` : 'no cap read';
-  const out = [`P9's memory: ${n(m.current)}, ${cap}.`];
+  const limit = limitWords(m.limit), out = [`P9's memory: ${n(m.current)}, ${cap}.${limit ? ` The limit is ${limit}.` : ''}`];
   if (s?.stat && 'anon' in s.stat) out.push(`Of that: anon ${n(s.stat.anon)} (real use), file ${n(s.stat.file)} (cache, ${n(s.stat.inactive_file)} of it inactive; shmem and tmpfs ${n(s.stat.shmem)}); in swap ${n(s.swap)}.`);
   if (s?.events && 'high' in s.events) out.push(`Since the slice started: throttled at the cap ${s.events.high} times, at the hard limit ${s.events.max ?? 0}, killed ${s.events.oom_kill ?? 0}.`);
   out.push(`Pressure: in P9's slice ${s?.pressure || 'unread'}; this computer, last minute: some ${Number.isFinite(m.some) ? m.some.toFixed(0) + '%' : 'unread'}, full ${Number.isFinite(m.full) ? m.full.toFixed(0) + '%' : 'unread'}.`);
@@ -382,7 +388,7 @@ export function memoryLines(m, headless) {
   const bad = lines.find((line) => !line.ok);
   if (bad) bad.evidence = memoryEvidence(m);
   else {
-    const figures = [Number.isFinite(m.some) && `pressure ${m.some.toFixed(0)}%`, m.current != null && `P9 uses ${GB(m.current)}${cap ? ` of ${GB(cap)}` : ''}`].filter(Boolean);
+    const figures = [Number.isFinite(m.some) && `pressure ${m.some.toFixed(0)}%`, m.current != null && `P9 uses ${GB(m.current)}${cap ? ` of ${GB(cap)}` : ''}`, limitWords(m.limit) && `limit ${limitWords(m.limit)}`].filter(Boolean);
     lines.unshift(figures.length ? { ok: true, text: `Memory is fine (${figures.join(', ')}).` }
       : { ok: true, mark: '–', text: 'Memory could not be read: neither the pressure nor P9\'s use was readable.' });
   }
