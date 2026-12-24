@@ -40,3 +40,55 @@ for (const provider of AGENT_IDS) {
     assert.equal(result?.sessionId, undefined, 'an unknown session is not forked');
   });
 }
+
+// A real fork, with real turns: set P9_REAL_FORK_HOME to a writable home folder that holds the agents' logins. Four
+// short turns per agent. It proves a fork of the whole chat knows both words, a fork at the cursor announced after
+// the first reply knows only the first, and prints every cursor the agent announced and where it came in the stream.
+const realHome = process.env.P9_REAL_FORK_HOME;
+for (const provider of AGENT_IDS) {
+  test('real ' + provider + ': a fork of the whole chat, and one at an earlier reply', { timeout: 900000, skip: !realHome && 'P9_REAL_FORK_HOME is not set' }, async (t) => {
+    const cli = CLI[provider] ? await agentCli(provider) : {};
+    const program = ADAPTER[provider] ? process.execPath : await locate(BINARY[provider]);
+    if (!program || (provider !== 'claude' && cli.error)) return t.skip('no installed ' + BINARY[provider]);
+    process.env.HOME = realHome;
+    const cwd = await mkdtemp(path.join(os.tmpdir(), 'p9-fork-real-'));
+    const tree = launchTree(ADAPTER[provider] ? [program, adapterEntry(provider)] : [program, ...ACP_ARGS[provider]], cwd, cli.path ? { env: { [CLI[provider].env]: cli.path } } : {});
+    t.after(() => endTree(tree));
+    let stderr = '';
+    tree.child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-4000); });
+    const updates = [];
+    const agent = acp.connectClient(acp.ndJsonStream(Writable.toWeb(tree.child.stdin), Readable.toWeb(tree.child.stdout)), { sessionUpdate: async (params) => { updates.push(params); },
+      requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }), createElicitation: async () => ({ action: 'cancel' }) });
+    const bounded = (what, work, ms = 180000) => Promise.race([work, new Promise((resolve, reject) => setTimeout(() => reject(new Error(what + ' timed out; stderr: ' + stderr)), ms))]);
+    const init = await bounded('initialize', agent.initialize({ protocolVersion: acpAsk(provider), clientCapabilities: { ...clientCapabilities, session: { cursors: {} } } }));
+    // One turn; the reply's text is what the agent said in that session from here on.
+    const say = async (sessionId, text) => {
+      const from = updates.length;
+      const done = await bounded('prompt', agent.prompt({ sessionId, prompt: [{ type: 'text', text }] }));
+      const reply = updates.slice(from).filter((u) => u.sessionId === sessionId && u.update?.sessionUpdate === 'agent_message_chunk').map((u) => u.update.content?.text ?? '').join('');
+      console.log('REAL ' + provider + ' turn: ' + JSON.stringify({ text, reply, stopReason: done?.stopReason }));
+      return reply;
+    };
+    const source = (await bounded('session/new', agent.newSession({ cwd, mcpServers: [] }))).sessionId;
+    await say(source, 'The first secret word is PLUM. Reply with only: ok');
+    const second = updates.length;
+    await say(source, 'The second secret word is KITE. Reply with only: ok');
+    const kinds = updates.map((u, at) => ({ at, session: u.sessionId === source ? 'source' : 'other', kind: u.update?.sessionUpdate, cursor: u.update?.cursorId, capabilities: u.update?.capabilities, anchor: u.update?.anchor, messageId: u.update?.messageId }));
+    console.log('REAL ' + provider + ' stream (second prompt sent at ' + second + '): ' + JSON.stringify(kinds.filter((k, i) => k.kind === 'cursor_update' || kinds[i - 1]?.kind !== k.kind)));
+    const cursors = kinds.filter((k) => k.kind === 'cursor_update' && k.session === 'source' && k.capabilities?.fork);
+    const firstSaid = kinds.find((k) => k.at >= second && k.kind === 'agent_message_chunk')?.at ?? Infinity;
+    // The point after the first reply: the newest fork cursor announced before the second reply began.
+    const early = cursors.findLast((k) => k.at < firstSaid);
+    const ask = 'Which secret words were you told in this conversation? Reply with only the words.';
+    const whole = await bounded('session/fork', agent.request('session/fork', { sessionId: source, cwd, mcpServers: [] }));
+    console.log('REAL ' + provider + ' fork of the whole chat: ' + JSON.stringify({ sessionId: whole.sessionId, keys: Object.keys(whole) }));
+    assert.ok(whole.sessionId && whole.sessionId !== source, 'the fork is a new session');
+    const all = await say(whole.sessionId, ask);
+    assert.match(all, /PLUM/i); assert.match(all, /KITE/i);
+    if (!early) { console.log('RESULT real ' + provider + ' (protocol ' + init.protocolVersion + '): whole chat forks; NO fork cursor was announced after the first reply, so an earlier reply cannot be forked. Cursors: ' + JSON.stringify(cursors)); return; }
+    const part = await bounded('session/fork at a cursor', agent.request('session/fork', { sessionId: source, cursorId: early.cursor, cwd, mcpServers: [] }));
+    const some = await say(part.sessionId, ask);
+    assert.match(some, /PLUM/i); assert.doesNotMatch(some, /KITE/i, 'a fork at the first reply does not know what came after');
+    console.log('RESULT real ' + provider + ' (protocol ' + init.protocolVersion + '): whole chat forks; a fork at cursor ' + early.cursor + ' knows only the first word. ' + cursors.length + ' fork cursors announced.');
+  });
+}

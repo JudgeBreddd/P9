@@ -55,7 +55,8 @@ test('an agent that answers ACP 2 reaches the ledger in ACP 1 shapes: turn end, 
   assert.ok(says(seen).includes('Warning: A setting was ignored.\n\n'), 'O221: the warning line shape');
   // Nothing v2-only is stored, and the sign-in notices' email reaches neither the ledger nor the event stream.
   const kinds = new Set(seen.filter((event) => event.type === 'update').map((event) => event.data.sessionUpdate));
-  for (const kind of ['state_update', 'user_message_chunk', 'terminal_update', 'plan_update', 'notice', 'cursor_update']) assert.ok(!kinds.has(kind), kind);
+  for (const kind of ['state_update', 'user_message_chunk', 'terminal_update', 'plan_update', 'notice']) assert.ok(!kinds.has(kind), kind);
+  assert.ok(kinds.has('cursor_update'), 'a fork point is kept');
   assert.equal(updates(seen, 'session_info_update').length, 1, 'status-only session_info_update is dropped, the title kept');
   const all = JSON.stringify(seen);
   for (const leak of ['person@example.com', 'configId', 'git_patch']) assert.ok(!all.includes(leak), leak);
