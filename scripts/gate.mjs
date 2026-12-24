@@ -20,12 +20,10 @@ function handsOff() {
     '--object-path', '/org/freedesktop/Notifications', '--method', 'org.freedesktop.Notifications.CloseNotification', String(id)]));
 }
 async function gate() {
-  if (['--all', '--phase4', '--phase5', '--phase6', '--phase7', '--phase8', '--phase9', '--phase10', '--phase11', '--phase12', '--phase16', '--phase17'].some((flag) => process.argv.includes(flag))) handsOff();
-  if (['--all', '--phase4', '--phase5', '--phase6', '--phase7', '--phase8', '--phase9', '--phase10', '--phase11', '--phase12', '--phase16', '--phase17'].some((flag) => process.argv.includes(flag))) await duwopPins(root);
-  if (process.argv.includes('--all')) {
-    const spike = path.resolve(root, '../spikes/gate.py');
-    run('python3', [spike, '--all']);
-  }
+  const asked = (...phases) => phases.some((phase) => process.argv.includes('--phase' + phase));
+  const all = process.argv.includes('--all');
+  if (all || asked(4, 5, 6, 7, 8, 9, 10, 11, 12, 16, 17)) { handsOff(); await duwopPins(root); }
+  if (all) run('python3', [path.resolve(root, '../spikes/gate.py'), '--all']);
   run(process.execPath, ['--test', 'test/diagnostics.test.mjs', 'test/files.test.mjs', 'test/save-faults.test.mjs', 'test/scanner.test.mjs', 'test/server.test.mjs', 'test/startup.test.mjs', 'test/inventory.test.mjs']);
   const files = await paths(root); // one walk for the scan and the inventory (licenses.mjs here writes nothing)
   await scan(root, files);
@@ -34,38 +32,32 @@ async function gate() {
   await mutationInventory(root, files);
   console.log('PASS phase3 mutation inventory: filesystem/process imports and mutation sites confined to enumerated reviewed modules; not an OS sandbox');
   console.log('PASS phase3 foundation code checks; run the project plan gate separately for review and Required threat-model acceptance');
-  const phase6 = process.argv.includes('--all') || process.argv.includes('--phase6');
-  const phase7 = process.argv.includes('--all') || process.argv.includes('--phase7');
-  const phase8 = process.argv.includes('--all') || process.argv.includes('--phase8') || process.argv.includes('--phase15');
+  const phase6 = all || asked(6);
+  const phase8 = all || asked(8, 15);
   // Phase 16 (Mission owned by P9): Mission's sections are checked by the mission (phase 5) and phone (phase 11) tests.
-  const phase11 = process.argv.includes('--all') || process.argv.includes('--phase11') || process.argv.includes('--phase16') || process.argv.includes('--phase17');
-  const phase10 = phase11 || process.argv.includes('--all') || process.argv.includes('--phase10');
-  const phase9 = process.argv.includes('--all') || process.argv.includes('--phase9');
-  const phase12 = process.argv.includes('--all') || process.argv.includes('--phase12');
-  const phase13 = process.argv.includes('--all') || process.argv.includes('--phase13');
-  const phase5 = phase6 || phase8 || phase9 || phase10 || phase12 || process.argv.includes('--phase5');
+  const phase11 = all || asked(11, 16, 17);
+  const phase10 = phase11 || asked(10);
+  const phase9 = all || asked(9);
+  const phase12 = all || asked(12);
+  const phase5 = phase6 || phase8 || phase9 || phase10 || phase12 || asked(5);
+  const tests = (options, ...files) => run(process.execPath, ['--test', '--test-concurrency=1', ...options, ...files.map((name) => 'test/' + name + '.test.mjs')]);
   if (phase5) run(process.execPath, ['--test', 'test/mission.test.mjs']);
-  if (phase6) run(process.execPath, ['--test', '--test-concurrency=1', 'test/chat.test.mjs', 'test/acp-contract.test.mjs']);
-  if (phase7) run(process.execPath, ['--test', '--test-concurrency=1', 'test/windows-process-tree.test.mjs']);
-  if (phase5 || process.argv.includes('--phase4')) {
+  if (phase6) tests([], 'chat', 'acp-contract');
+  if (all || asked(7)) tests([], 'windows-process-tree');
+  if (phase5 || asked(4)) {
     run('pnpm', ['build']);
     run('pnpm', ['check']);
-    run(process.execPath, ['--test', '--test-concurrency=1', 'test/desktop.test.mjs', 'test/duwop.test.mjs']);
+    tests([], 'desktop', 'duwop');
   }
-  if (phase8) {
-    run('pnpm', ['build:dev']);
-    // ponytail: --test-force-exit; something in the Electron/REH run keeps node's loop alive after every test passed (cause not found).
-    run(process.execPath, ['--test', '--test-concurrency=1', '--test-force-exit', '--test-timeout=200000', 'test/dev.test.mjs']);
-  }
-  if (phase9) run(process.execPath, ['--test', '--test-concurrency=1', '--test-timeout=120000', 'test/session-durability.test.mjs', 'test/terminals-recovery.test.mjs']);
-  if (phase10) run(process.execPath, ['--test', '--test-concurrency=1', '--test-timeout=180000', 'test/remote-auth.test.mjs', 'test/auth-races.test.mjs']);
-  if (phase11) run(process.execPath, ['--test', '--test-concurrency=1', '--test-timeout=180000', 'test/phone.test.mjs', 'test/surface2.test.mjs']);
-  if (phase12) {
-    if (!phase8) run('pnpm', ['build:dev']);
-    // auth-races already ran with phase 10 under --all.
-    run(process.execPath, ['--test', '--test-concurrency=1', '--test-force-exit', '--test-timeout=240000', 'test/adversarial.test.mjs', ...(phase10 ? [] : ['test/auth-races.test.mjs'])]);
-  }
-  if (phase13) run(process.execPath, ['--test', '--test-concurrency=1', '--test-timeout=120000', 'test/release-state.test.mjs', 'test/anymouse.test.mjs', 'test/teh-devices.test.mjs', 'test/release-install.test.mjs', 'test/saved-workspace-window.test.mjs']);
+  if (phase8 || phase12) run('pnpm', ['build:dev']);
+  // ponytail: --test-force-exit; something in the Electron/REH run keeps node's loop alive after every test passed (cause not found).
+  if (phase8) tests(['--test-force-exit', '--test-timeout=200000'], 'dev');
+  if (phase9) tests(['--test-timeout=120000'], 'session-durability', 'terminals-recovery');
+  if (phase10) tests(['--test-timeout=180000'], 'remote-auth', 'auth-races');
+  if (phase11) tests(['--test-timeout=180000'], 'phone', 'surface2');
+  // auth-races already ran with phase 10 under --all.
+  if (phase12) tests(['--test-force-exit', '--test-timeout=240000'], 'adversarial', ...(phase10 ? [] : ['auth-races']));
+  if (all || asked(13)) tests(['--test-timeout=120000'], 'release-state', 'anymouse', 'teh-devices', 'release-install', 'saved-workspace-window');
 }
 
 export async function duwopPins(directory) {
