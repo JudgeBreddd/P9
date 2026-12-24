@@ -131,7 +131,8 @@ try {
   const state = () => page.evaluate(() => window.p9.updates());
   await p9app.evaluate(() => { globalThis.updateNow = true; });
   const gone = new Promise((resolve) => p9app.process().once('exit', resolve));
-  if (['idle', 'error'].includes((await state()).state)) await page.evaluate(() => window.p9.updates({ check: true }));
+  // P9 may have found the update by itself and be closing already: then there is no window left to ask.
+  if (['idle', 'error'].includes((await state().catch(() => null))?.state)) await page.evaluate(() => window.p9.updates({ check: true }));
   await Promise.race([gone, sleep(180000).then(async () => { throw new Error('no update: ' + JSON.stringify(await state().catch(() => null))); })]);
   console.log('ok   Update now quit P9');
   const plist = (bundle) => run('/usr/libexec/PlistBuddy', '-c', 'Print :CFBundleShortVersionString', path.join(bundle, 'Contents', 'Info.plist')).trim();
