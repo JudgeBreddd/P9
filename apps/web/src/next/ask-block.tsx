@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -51,14 +51,19 @@ function AskLine({ ask }: { ask: UserAsk }) {
   )
 }
 
+// What was typed or ticked and not sent, by Ask id: it outlives the block, which goes when the drawer closes or another chat opens.
+const unsent = new Map<string, { text?: string; picked?: string[] }>()
+const keep = (id: string, more: { text?: string; picked?: string[] }) => unsent.set(id, { ...unsent.get(id), ...more })
+
 // The Ask's block, under the message that asked it (place 'chat') or in the Asks list ('list', with jump to its message).
 // Open: the question, why, the recommended answer as the main button, the other options, None of these (always), and a box
 // for an answer in the user's own words; its age while it waits. Once its agent went on with a choice: that choice and why,
 // with Keep it as the main button instead (sent as the choice itself, which asks.mjs reads as kept).
 // pick some: the options are tick boxes and one Send. Answered, being delivered or withdrawn: one line.
-export function AskBlock({ ask, onAnswer, onJump }: { ask: UserAsk; onAnswer: (text: string) => void; onJump?: () => void }) {
-  const [text, setText] = useState("")
-  const [picked, setPicked] = useState<string[]>(ask.ticked ?? [])
+// prose: draws the Ask's texts (not its answer buttons) with their #N as links to the PR view (NextApp.tsx's askProse).
+export function AskBlock({ ask, onAnswer, onJump, prose = (s) => s }: { ask: UserAsk; onAnswer: (text: string) => void; onJump?: () => void; prose?: (text: string) => ReactNode }) {
+  const [text, setText] = useState(unsent.get(ask.id)?.text ?? "")
+  const [picked, setPicked] = useState<string[]>(unsent.get(ask.id)?.picked ?? ask.ticked ?? [])
   const [, tick] = useState(0)
   const open = ask.state === "open"
   useEffect(() => {
@@ -91,14 +96,14 @@ export function AskBlock({ ask, onAnswer, onJump }: { ask: UserAsk; onAnswer: (t
       }
     >
       <div className="flex min-w-0 flex-col gap-2 px-2.5 pb-2.5">
-        <p className="text-sm whitespace-pre-wrap break-words">{ask.question}</p>
-        {ask.why && <p className="text-xs whitespace-pre-wrap break-words text-muted-foreground">{ask.why}</p>}
+        <p className="text-sm whitespace-pre-wrap break-words">{prose(ask.question)}</p>
+        {ask.why && <p className="text-xs whitespace-pre-wrap break-words text-muted-foreground">{prose(ask.why)}</p>}
         {chose && (
           <div data-ask-chose="" className="flex min-w-0 flex-col items-start gap-1.5 rounded-md bg-muted px-2.5 py-2">
             <p className="max-w-full text-sm font-medium whitespace-pre-wrap break-words">
-              {agent} went with {chose.choice.replaceAll("\n", ", ")}
+              {agent} went with {prose(chose.choice.replaceAll("\n", ", "))}
             </p>
-            {(chose.why || chose.by === "timer") && <p className="max-w-full text-xs whitespace-pre-wrap break-words text-muted-foreground">{chose.why ?? "No answer came in time."}</p>}
+            {(chose.why || chose.by === "timer") && <p className="max-w-full text-xs whitespace-pre-wrap break-words text-muted-foreground">{prose(chose.why ?? "No answer came in time.")}</p>}
             <Button type="button" disabled={busy} className={choice} onClick={() => onAnswer(chose.choice)}>
               Keep it
             </Button>
@@ -106,15 +111,19 @@ export function AskBlock({ ask, onAnswer, onJump }: { ask: UserAsk; onAnswer: (t
         )}
         {!chose && ask.ifNoAnswer && (
           <p data-ask-if-none="" className="text-xs break-words text-muted-foreground">
-            With no answer, {agent} goes with {ask.ifNoAnswer.choice.replaceAll("\n", ", ")} {left < 60 ? `in ${left} min` : `at ${new Date(ask.ifNoAnswer.at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`}.
+            With no answer, {agent} goes with {prose(ask.ifNoAnswer.choice.replaceAll("\n", ", "))} {left < 60 ? `in ${left} min` : `at ${new Date(ask.ifNoAnswer.at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`}.
           </p>
         )}
         {some && (
           <div className="flex flex-col gap-1.5">
             {ask.options!.map((o) => (
               <label key={o} className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
-                <Checkbox checked={picked.includes(o)} className="mt-0.5" onCheckedChange={(v) => setPicked((p) => (v ? [...p, o] : p.filter((x) => x !== o)))} />
-                {o}
+                <Checkbox checked={picked.includes(o)} className="mt-0.5" onCheckedChange={(v) => {
+                  const next = v ? [...picked, o] : picked.filter((x) => x !== o)
+                  keep(ask.id, { picked: next })
+                  setPicked(next)
+                }} />
+                <span className="min-w-0 break-words">{prose(o)}</span>
               </label>
             ))}
             <Button type="button" variant={chose ? "outline" : "default"} disabled={busy || !picked.length} className={choice + " self-start"} onClick={() => onAnswer(picked.join("\n"))}>
@@ -144,7 +153,7 @@ export function AskBlock({ ask, onAnswer, onJump }: { ask: UserAsk; onAnswer: (t
             if (text.trim() && !busy) onAnswer([...picked, text.trim()].join("\n")) // the ticks stay (picked is empty unless pick some)
           }}
         >
-          <Input value={text} maxLength={ANSWER_MAX} disabled={busy} aria-label="Your answer" placeholder="Your own answer" onChange={(e) => setText(e.target.value)} className="pointer-coarse:h-11" />
+          <Input value={text} maxLength={ANSWER_MAX} disabled={busy} aria-label="Your answer" placeholder="Your own answer" onChange={(e) => { keep(ask.id, { text: e.target.value }); setText(e.target.value) }} className="pointer-coarse:h-11" />
           <Button type="submit" variant="outline" disabled={busy || !text.trim()} className="pointer-coarse:h-11">
             {busy ? "Sending…" : "Send"}
           </Button>

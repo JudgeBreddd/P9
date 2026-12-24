@@ -11,7 +11,7 @@ export type Machine = { name: string; address: string; host: string; os: "linux"
 export type Tailnet = { suffix: string | null; machines?: Machine[]; error?: string; link?: string }
 export type Job = {
   phase: string; host: string; name?: string; error?: string; ago?: number; line?: string; turns?: number; where?: "here" | "there"; link?: string; command?: string
-  need?: string[]; why?: string; tail?: string; server?: string; version?: string; temporary?: boolean; knownHosts?: { file: string; line: number }
+  need?: string[]; why?: string; tail?: string; server?: string; version?: string; by?: string; temporary?: boolean; knownHosts?: { file: string; line: number }
   unlinked?: boolean; updating?: boolean; slim?: boolean; address?: string
 }
 type Start = { ssh: string; password?: string; update?: true }
@@ -179,8 +179,8 @@ export function LinkProgress({ job, where, start, code, cancel, dismiss }: { job
   if (job.phase === "old") {
     return (
       <div data-slot="machine-link-old" role="status" className={card}>
-        <p>P9 on {name} is too old{job.version ? ` (v${job.version})` : ""}: update it first, then link. {job.slim ? "It is on Temporary now. Update and link installs P9 there to run all the time (Always on)." : "The update waits for running turns there to finish."}</p>
-        <div className="flex flex-wrap gap-2"><Button size="sm" onClick={() => start({ ssh: job.host, update: true })}>Update and link</Button>{byCode}{close}</div>
+        <p>P9 on {name} is too old{job.version ? ` (v${job.version})` : ""}: update it {job.by === "hand" ? "there" : "first"}, then link.{job.by === "hand" ? "" : job.slim ? " It is on Temporary now. Update and link installs P9 there to run all the time (Always on)." : " The update waits for running turns there to finish."}</p>
+        <div className="flex flex-wrap gap-2">{job.by === "hand" ? <Button size="sm" variant="outline" onClick={again}>Try again</Button> : <Button size="sm" onClick={() => start({ ssh: job.host, update: true })}>Update and link</Button>}{byCode}{close}</div>
       </div>
     )
   }

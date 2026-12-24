@@ -4,11 +4,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
+import { connect } from 'node:net';
+import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, readdir, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
+import { connectWindows } from '../apps/desktop/remote-windows.mjs';
 import { asksPassword } from '../apps/server/link-over-ssh.mjs';
 import { createMachineLinks } from '../apps/server/machine-links.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
@@ -22,13 +25,13 @@ const skip = process.platform === 'win32';
 
 // The other machine as ssh sees it: its $XDG_RUNTIME_DIR, holding the state folder of the daemon that runs there.
 async function sshTo(state = null) {
-  const top = await mkdtemp(path.join(os.tmpdir(), 'p9-ls-')), runtime = path.join(top, 'there'), bin = path.join(top, 'bin'), log = path.join(top, 'ssh.log'), install = path.join(top, 'install');
+  const top = await mkdtemp(path.join(os.tmpdir(), 'p9-ls-')), runtime = path.join(top, 'there'), bin = path.join(top, 'bin'), log = path.join(top, 'ssh.log'), install = path.join(top, 'install'), start = path.join(top, 'start');
   await mkdir(runtime); await mkdir(bin);
   if (state) await symlink(state, path.join(runtime, 'p9-foundation'));
-  await writeFile(path.join(bin, 'ssh'), `#!/bin/sh\nFAKE_RUNTIME='${runtime}' FAKE_SSH_LOG='${log}' FAKE_PASSWORD='${PASSWORD}' FAKE_INSTALL='${install}' FAKE_HOME='${top}' exec '${process.execPath}' '${path.join(root, 'test/fake-ssh.mjs')}' "$@"\n`);
+  await writeFile(path.join(bin, 'ssh'), `#!/bin/sh\nFAKE_RUNTIME='${runtime}' FAKE_SSH_LOG='${log}' FAKE_PASSWORD='${PASSWORD}' FAKE_INSTALL='${install}' FAKE_START='${start}' FAKE_HOME='${top}' exec '${process.execPath}' '${path.join(root, 'test/fake-ssh.mjs')}' "$@"\n`);
   await chmod(path.join(bin, 'ssh'), 0o755);
   return { bin, top, runtime, env: { PATH: bin + path.delimiter + process.env.PATH },
-    install: (script) => writeFile(install, script),
+    install: (script) => writeFile(install, script), start: (script) => writeFile(start, script),
     calls: async () => (await readFile(log, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) };
 }
 const deskOf = (d) => async (route, method = 'GET', body) => {
@@ -258,7 +261,7 @@ test('Link over ssh says what stopped it: a changed host key, no answer, a refus
   const dropped = await link(a.desk, { ssh: 'dropped-b' });
   assert.deepEqual([dropped.phase, dropped.error], ['failed', 'ssh-failed'], 'a lost connection is not "no P9 there"');
   assert.equal((await a.desk('/machines/links/ssh/cancel', 'POST', {})).status, 409, 'nothing runs');
-  for (const body of [{ ssh: 'slow-b' }, { ssh: 'password-slow', password: PASSWORD }, { ssh: 'starting-b' }, { ssh: 'asking-b' }]) {
+  for (const body of [{ ssh: 'slow-b' }, { ssh: 'password-slow', password: PASSWORD }, { ssh: 'starting-b' }, { ssh: 'asking-b' }, { ssh: 'windows-git-slow' }]) {
     assert.equal((await a.desk('/machines/links/ssh', 'POST', body)).status, 202);
     await new Promise((resolve) => setTimeout(resolve, 2000)); // ssh is waiting for the machine by now
     const from = Date.now();
@@ -334,6 +337,71 @@ test('Link over ssh to a P9 from before private addresses says too old and chang
   assert.ok(done.seen.some((now) => now.phase === 'updating'));
   assert.deepEqual(asked.filter((line) => !line.startsWith('GET')), ['POST /update/fetch']);
   assert.deepEqual((await linked(b.desk)).links.map((l) => l.origin), [a.origin]);
+});
+
+test('Link over ssh to a Windows machine goes through its pipe and starts the P9 there', { timeout: 120000, skip }, async (t) => {
+  const b = await remoteDaemon(t), ssh = await sshTo(), a = await remoteDaemon(t, { setup: () => ({ env: ssh.env }) });
+  for (const host of ['windows-b', 'windows-git-b']) {
+    const none = await link(a.desk, { ssh: host });
+    assert.deepEqual([none.phase, none.error], ['failed', 'no-p9-there'], host + ' ' + JSON.stringify(none));
+  }
+  await ssh.start(`ln -s '${b.state}' '${path.join(ssh.runtime, 'p9-foundation')}'\n`);
+  const done = await link(a.desk, { ssh: 'windows-b' });
+  assert.equal(done.phase, 'done', JSON.stringify(done));
+  const [atA, atB] = [await linked(a.desk), await linked(b.desk)];
+  assert.equal(await passes(a.desk, atA.links[0].machineId), 200);
+  assert.equal(await passes(b.desk, atB.links[0].machineId), 200);
+  assert.equal((await link(a.desk, { ssh: 'windows-git-b' })).phase, 'done');
+  const calls = await ssh.calls(), control = calls.flatMap((call) => call.argv).find((arg) => arg.startsWith('ControlPath=/')).slice('ControlPath='.length);
+  assert.ok(!calls.some((call) => call.argv.includes('-L')), 'no port or socket is forwarded');
+  assert.ok(!JSON.stringify(calls).includes(b.credentials.cookie), 'the credentials are in no ssh argument');
+  assert.deepEqual((await readdir(path.dirname(control)).catch(() => [])).filter((name) => name.startsWith('link-')), []);
+  for (const { pid } of calls) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, 'no ssh is left running');
+});
+
+test('Link over ssh to a Windows machine with no control master here keeps the password for its reads, and skips what a profile there prints', { timeout: 120000, skip }, async (t) => {
+  const b = await remoteDaemon(t), ssh = await sshTo(b.state), a = await remoteDaemon(t, { setup: () => ({ env: { ...ssh.env, P9_SSH_NO_MASTER: '1' } }) });
+  assert.equal((await link(a.desk, { ssh: 'password-windows-b' })).phase, 'password');
+  const done = await link(a.desk, { ssh: 'password-windows-b', password: PASSWORD });
+  assert.equal(done.phase, 'done', JSON.stringify(done));
+  assert.equal((await link(a.desk, { ssh: 'windows-profile' })).phase, 'done');
+  assert.ok(!JSON.stringify(await ssh.calls()).includes(PASSWORD));
+});
+
+test('A connection to a Windows machine leaves no ssh and no credentials once it is aborted, and none in a folder another user owns', { timeout: 60000, skip }, async (t) => {
+  const b = await remoteDaemon(t), ssh = await sshTo(b.state), program = path.join(ssh.bin, 'ssh'), folder = path.join(ssh.top, 'link', 'one'), stop = new AbortController();
+  const tunnel = await connectWindows({ host: 'windows-b', ssh: program, folder, signal: stop.signal });
+  assert.equal(JSON.parse(await readFile(path.join(folder, 'desktop.json'), 'utf8')).cookie, b.credentials.cookie);
+  const held = connect(path.join(folder, 'daemon.sock')); held.on('error', () => {}); // a request under way
+  const relays = async () => (await ssh.calls()).filter((call) => /EncodedCommand/.test(call.argv.at(-1)));
+  for (const before = (await relays()).length, until = Date.now() + 10_000; (await relays()).length === before && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 50));
+  stop.abort();
+  for (const until = Date.now() + 10_000; existsSync(folder) && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(!existsSync(folder), 'the folder with the credentials is gone');
+  for (const { pid } of await relays()) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  await tunnel.close();
+  const other = path.join('/tmp', 'link-' + randomUUID());
+  if (process.getuid() && (await stat('/tmp')).uid !== process.getuid()) {
+    await assert.rejects(connectWindows({ host: 'windows-b', ssh: program, folder: other }), { code: 'EPERM' });
+    assert.ok(!existsSync(other));
+  }
+});
+test('Link over ssh to a Windows P9 from before private addresses says to update it there', { timeout: 60000, skip }, async (t) => {
+  const state = await mkdtemp(path.join(os.tmpdir(), 'p9-old-')), socketPath = path.join(state, 'daemon.sock'), asked = [];
+  const old = createServer((req, res) => {
+    asked.push(req.method + ' ' + req.url);
+    const body = { 'GET /health': { status: 'ok', version: '0.1.9' }, 'GET /machine': { id: randomUUID(), name: 'Old Tower', version: '0.1.9' } }[req.method + ' ' + req.url];
+    res.writeHead(body ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify(body ?? { error: 'not-found' }));
+  });
+  await new Promise((resolve) => old.listen(socketPath, resolve));
+  t.after(() => new Promise((resolve) => { old.close(resolve); old.closeAllConnections(); }));
+  await writeFile(path.join(state, 'desktop.json'), JSON.stringify({ socketPath, cookie: 'a'.repeat(64), csrf: 'b'.repeat(64) }));
+  const ssh = await sshTo(state), a = await remoteDaemon(t, { setup: () => ({ env: ssh.env }) });
+  for (const body of [{ ssh: 'windows-b' }, { ssh: 'windows-b', update: true }]) {
+    const end = await link(a.desk, body);
+    assert.deepEqual([end.phase, end.error, end.by, end.name], ['old', 'too-old', 'hand', 'Old Tower'], JSON.stringify(end));
+  }
+  assert.ok(asked.every((line) => line.startsWith('GET')), 'nothing was changed there');
 });
 
 test('Link over ssh names the machine a missing Tailscale step is on, and turns nothing else on', { timeout: 60000, skip }, async (t) => {
@@ -540,6 +608,14 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Update and link').click();
     await progress.waitFor();
     assert.deepEqual(asked.at(-1), { ssh: 'studio' + TAIL, update: true });
+    // On Windows the update is done there.
+    job = { phase: 'old', host: 'studio' + TAIL, name: 'studio', error: 'too-old', version: '0.1.9', by: 'hand' };
+    await section.getByText('P9 on studio is too old (v0.1.9): update it there, then link.').waitFor();
+    assert.equal(await button('Update and link').count(), 0);
+    await shots('o553-too-old-windows');
+    await button('Try again').click();
+    await progress.waitFor();
+    assert.deepEqual(asked.at(-1), { ssh: 'studio' + TAIL });
 
     job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'linked-elsewhere', address: 'https://attic' + TAIL };
     await failed.getByText('linked already, at https://attic' + TAIL).waitFor();

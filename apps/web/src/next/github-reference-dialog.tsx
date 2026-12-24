@@ -2,6 +2,7 @@ import * as React from "react"
 import { GIT_WHY, METHOD, failText } from "../git-state.mjs"
 import { Artifacts, usePictures, type Artifact } from "./github-artifacts"
 import { shownChat } from "./phone-chat.mjs"
+import { CHECKS } from "./github-rows.mjs"
 import { CircleCheck, CircleMinus, CircleX, ExternalLink, LoaderCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -56,8 +57,7 @@ export const messages: Record<string, string> = {
 
 export type Pull = { number: number; title: string; draft: boolean; branch: string; author: string; checks: string | null }
 // #N in P9's blue (the kit's, apps/web/src/k9/kit.mjs: the light theme's --ring is grey). The head's checks as a word and its colour: green passed, red failing, plain while running or with none.
-export const CHECKS: Record<string, [string, string]> = { SUCCESS: ["passed", "text-success"], FAILURE: ["failing", "text-destructive"], ERROR: ["failing", "text-destructive"],
-  PENDING: ["running", ""], EXPECTED: ["waiting", ""] }
+export { CHECKS }
 
 // The linked repository's open PRs, read from GitHub (git-actions.mjs pulls), whatever the folder has checked out;
 // a row opens that PR's view.
@@ -249,12 +249,13 @@ const WORK_WHY: Record<string, string> = {
 
 function GithubReferenceDialog({ number, read, artifacts, merge, work, say, ask, pane, close, back, openLink, Markdown }: {
   number: number
-  /** Explain and Fix findings: sends the text to the chat; why it was not sent, or null once it was (the view closes). */
-  say: (text: string) => Promise<string | null>
+  /** Explain and Fix findings: sends the text to the chat; why it was not sent, or null once it was (the view closes).
+   *  Without say and ask (the GitHub page: no chat is showing) those three buttons are not there. */
+  say?: (text: string) => Promise<string | null>
   /** Ask a question: the view closes and #N goes in the message box. */
-  ask: () => void
-  /** Split view's right pane has its own view. */
-  pane?: boolean
+  ask?: () => void
+  /** Split view's right pane has its own view, and so has the GitHub page. */
+  pane?: boolean | "page"
   /** Opened from the PR list: a way back to it. */
   back?: () => void
   read: (diff?: true) => Promise<GithubAnswer>
@@ -299,7 +300,7 @@ function GithubReferenceDialog({ number, read, artifacts, merge, work, say, ask,
   React.useEffect(() => { up.current = true; return () => { up.current = false } }, [])
   const send = (what: "explain" | "fix", text: string) => {
     setSaying(what); setSayError("")
-    void say(text).catch(() => "P9 did not answer.").then((why) => {
+    void say?.(text).catch(() => "P9 did not answer.").then((why) => {
       if (up.current) { setSaying(""); setSayError(why ?? ""); if (!why) close() }
       else if (why) toast.add({ title: `Pull request #${number}: the message was not sent`, description: why, type: "error" })
     })
@@ -406,7 +407,7 @@ function GithubReferenceDialog({ number, read, artifacts, merge, work, say, ask,
               {working ? "Making the folder…" : workNote ? "Start the chat there" : "Work on PR"}</Button>}
             {item.canMerge && !mergeAsk && !merged && <Button type="button" variant="outline" size="sm" disabled={merging}
               onClick={() => void sendMerge()}>{merging ? "Checking merge…" : "Merge pull request…"}</Button>}
-            {pull && <>
+            {pull && say && <>
               <Button type="button" variant="outline" size="sm" data-slot="pr-explain" disabled={!!saying} onClick={() => send("explain", explainText(item))}>
                 {saying === "explain" ? "Sending…" : "Explain this PR"}</Button>
               <Button type="button" variant="outline" size="sm" data-slot="pr-ask" onClick={ask}>Ask a question</Button>
@@ -414,7 +415,7 @@ function GithubReferenceDialog({ number, read, artifacts, merge, work, say, ask,
                 {saying === "fix" ? "Sending…" : `Fix findings (${toFix.length})`}</Button>}
             </>}
           </div>
-          {!toFix && <p role="status" data-slot="pr-fix-unread" className="text-sm text-muted-foreground">The newest review’s findings could not be read here, so there is no Fix findings. Open on GitHub shows them.</p>}
+          {say && !toFix && <p role="status" data-slot="pr-fix-unread" className="text-sm text-muted-foreground">The newest review’s findings could not be read here, so there is no Fix findings. Open on GitHub shows them.</p>}
           {sayError && <p role="alert" data-slot="pr-say-error" className="text-sm text-destructive">{sayError}</p>}
           {workError && <p role="alert" data-slot="pr-work-error" className="text-sm text-destructive">{workError}</p>}
           {workNote && <p role="status" data-slot="pr-work-note" className="text-sm text-link">{workNote}</p>}
@@ -481,8 +482,8 @@ export const call = async (action: string, body: { id: string; [k: string]: unkn
 // Mounted by NextApp only while a chat of a linked project is showing (keyed by chat and repository, so either
 // changing closes the view). A #N reference button in the chat, or the Git card's View PR (the "p9-github" event),
 // opens that number here, and the card's Pull requests (the event with 0) the list; kept out of NextApp so none of it is parsed before /next is usable.
-// Split view's right pane mounts its own (pane), for the #N pressed in it: what the view sends goes to the chat it was opened from.
-export default function GithubReferences({ chat, project, store, say, ask, pane, openLink, Markdown, first, took }: { chat: string; project?: string | null; store: unknown; say: (text: string) => Promise<string | null>; ask: (n: number) => void; pane?: boolean; openLink: (url: string) => void; Markdown: MarkdownView; first?: number; took?: () => void }) {
+// Split view's right pane mounts its own (pane), for the #N pressed in it, and so does the GitHub page: what the view sends goes to the chat it was opened from.
+export default function GithubReferences({ chat, project, store, say, ask, pane, openLink, Markdown, first, took }: { chat: string; project?: string | null; store: unknown; say?: (text: string) => Promise<string | null>; ask?: (n: number) => void; pane?: boolean | "page"; openLink: (url: string) => void; Markdown: MarkdownView; first?: number; took?: () => void }) {
   const [number, setNumber] = React.useState<number | null>(first ?? null)
   const [fromList, setFromList] = React.useState(false)
   const show = (n: number | null, listed = false) => { setNumber(n); setFromList(listed) }
@@ -490,7 +491,8 @@ export default function GithubReferences({ chat, project, store, say, ask, pane,
     if (first) took?.() // a sidebar row's PR number, opened as this chat's view mounts
     const click = (event: MouseEvent) => {
       const button = (event.target as Element | null)?.closest?.<HTMLElement>("[data-github-reference]")
-      if (button && !!button.closest('[data-slot="split-pane"], [data-github-pane="true"]') === !!pane) show(Number(button.dataset.githubReference))
+      const at = button?.closest<HTMLElement>('[data-slot="split-pane"], [data-github-pane]')
+      if (button && String(at?.dataset.githubPane ?? !!at) === String(pane ?? false)) show(Number(button.dataset.githubReference))
     }
     const asked = (event: Event) => show((event as CustomEvent<number>).detail)
     document.addEventListener("click", click)
@@ -515,6 +517,6 @@ export default function GithubReferences({ chat, project, store, say, ask, pane,
       show(null); return null
     }}
     say={say}
-    ask={() => { show(null); ask(number) }} pane={pane}
+    ask={() => { show(null); ask?.(number) }} pane={pane}
     openLink={openLink} Markdown={Markdown} /> : null
 }

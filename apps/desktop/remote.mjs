@@ -222,8 +222,9 @@ function readServer(host, ssh, signal, script = READ) {
   // 60 s: a background start waits up to 30 s for its daemon.
   return new Promise((resolve, reject) => sshCall(execFile, ssh, host, [...sshOptions(), host, script], { timeout: 60000, maxBuffer: 65536, signal }, (error, out, err) => {
     // No ssh program on this computer: said as such, not as an unreachable remote.
+    // answered: ssh got in and the shell there failed (ssh's own failures exit 255), as Windows' does with this script.
     // An abort (P9 quits, or a newer attempt) is not ssh refusing: it keeps a held password (connectServer).
-    if (error) return error.code === 'ENOENT' ? reject(new Error('ssh-missing')) : error.name === 'AbortError' ? reject(error) : askable(ssh).then((asks) => reject(sshFailure(err, !asks)));
+    if (error) return error.code === 'ENOENT' ? reject(new Error('ssh-missing')) : error.name === 'AbortError' ? reject(error) : askable(ssh).then((asks) => reject(Object.assign(sshFailure(err, !asks), { answered: typeof error.code === 'number' && error.code !== 255 })));
     // U8: a slim line before the JSON marks the Temporary remote's small P9 (remote-install.mjs slimScript).
     let [runtime, ...rest] = out.split('\n');
     const slim = rest[0] === 'slim';
@@ -232,7 +233,7 @@ function readServer(host, ssh, signal, script = READ) {
     try { credentials = JSON.parse(rest.join('\n')); } catch { return reject(new Error('server-no-p9')); }
     if (!/^\/[\w./-]+$/.test(runtime) || runtime.includes('..') || typeof credentials?.cookie !== 'string' || typeof credentials.csrf !== 'string') return reject(new Error('server-no-p9'));
     resolve({ remoteSocket: runtime + '/p9-foundation/daemon.sock', remoteEditor: runtime + '/p9-foundation/editor.sock', remotePreview: runtime + '/p9-foundation/pv.sock', credentials: { cookie: credentials.cookie, csrf: credentials.csrf }, background: runtime.endsWith('/.local/share/p9/run'), slim });
-  }));
+  }).then((child) => child.stdin?.end())); // PowerShell as the login shell there may wait for its end
 }
 
 // remoteMode(host, action): Keep P9 running there, Yes ('keep': linger for the user's own account, then the service) or No
@@ -325,9 +326,9 @@ export function restartServer(host, ssh = 'ssh') {
 // and a relay here carries socketPath's connections to it. Any local process can
 // reach the port; the server daemon's cookie still guards every route (threat model row 50, Windows).
 // A connect that ssh itself refused forgets the password held for host; the next one asks again. Not one that logged in
-// and found no P9 (or none answering yet), nor an abort: setUp starts or installs P9 there with the same password.
+// and found no P9 (or none answering yet, or a shell that can't run the read: answered), nor an abort: setUp starts or installs P9 there with the same password.
 const SSH_REFUSED = new Set(['ssh-login-needed', 'ssh-host-key-changed', 'ssh-key-needed', 'server-unreachable']);
-export const connectServer = (options) => connectOnce(options).catch((error) => { if (SSH_REFUSED.has(error.message)) forgetPassword(options.host); throw error; });
+export const connectServer = (options) => connectOnce(options).catch((error) => { if (SSH_REFUSED.has(error.message) && !error.answered) forgetPassword(options.host); throw error; });
 async function connectOnce({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), editor = true, onDrop = () => {}, signal, tcp = WINDOWS, folder = null }) {
   if (typeof host !== 'string' || !HOST.test(host)) throw new Error('server-host-refused');
   const { remoteSocket, remoteEditor, remotePreview, credentials, background, slim } = await readServer(host, ssh, signal);
