@@ -7,6 +7,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { connectServer, startServer, sshCall, sshOptions, sshTarget, noMaster, forgetPassword, sweepAsks, useEnv, useKey, CONTROL_DIR, HOST, PASSWORD } from '../desktop/remote.mjs';
+import { connectWindows, startWindows } from '../desktop/remote-windows.mjs';
 import { sshLogin } from '../desktop/ssh-login.mjs';
 import { installRemote, sourceArchive } from '../desktop/remote-install.mjs';
 import { updateServer } from '../desktop/server-update.mjs';
@@ -14,7 +15,7 @@ import { desktopFolders } from '../../packages/files/index.mjs';
 import { childEnv } from './child-env.mjs';
 import { daemonRequest } from './daemon-client.mjs';
 
-const START_MS = 30_000, REACH_MS = 60_000, RETRY_MS = 2000, ADDRESS_MS = 60_000;
+const START_MS = 30_000, REACH_MS = 60_000, RETRY_MS = 2000, ADDRESS_MS = 60_000, WINDOWS_MS = 30_000, WINDOWS_START_MS = 90_000;
 // What address.mjs answers when the person has something to do, on either machine.
 const STEPS = new Set(['no-certificates', 'no-operator', 'serve-denied', 'no-tailscale', 'tailscale-off', 'no-port', 'serve-failed', 'set-by-flags']);
 // P9's own ssh key, which the desktop app makes in its data folder after a yes in Remote Connect.
@@ -72,14 +73,28 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     if (elsewhere) throw stop('failed', 'ssh-jump-password');
     throw stop('failed', 'ssh-refused');
   };
-  const connect = (host) => connectServer({ host, ssh, editor: false, signal: job.signal, folder: path.join(CONTROL_DIR, 'link-' + process.pid + '-' + randomBytes(4).toString('hex')) });
+  const folder = () => path.join(CONTROL_DIR, 'link-' + process.pid + '-' + randomBytes(4).toString('hex'));
+  const connect = (host) => connectServer({ host, ssh, editor: false, signal: job.signal, folder: folder() });
+  const connectPipe = (host) => connectWindows({ host, ssh, signal: job.signal, folder: folder() });
   // Right after P9 was started or installed there: it takes a moment to answer.
-  const connectSoon = async (host) => {
-    for (const end = Date.now() + START_MS; ;) {
-      try { return await connect(host); } catch (error) {
+  const connectSoon = async (host, reach = connect, ms = START_MS) => {
+    for (const end = Date.now() + ms; ;) {
+      try { return await reach(host); } catch (error) {
         if (!/^server-(no-p9|not-answering)$/.test(error.message) || Date.now() > end || job.signal.aborted) throw error;
         await sleep(RETRY_MS);
       }
+    }
+  };
+  // The P9 on a Windows machine, started if it is not running. null: the machine is not Windows.
+  const openWindows = async (host) => {
+    try { return await connectPipe(host); } catch (error) {
+      if (!/^server-(no-p9|not-answering)$/.test(error.message)) throw error;
+      live();
+      const started = await startWindows(host, ssh, job.signal);
+      live();
+      if (started === 'none') throw stop('failed', 'no-p9-there');
+      if (started !== 'ok') throw new Error('server-not-answering');
+      return connectSoon(host, connectPipe, WINDOWS_START_MS); // PowerShell's own start there can take 20 s
     }
   };
   // The full P9, running all the time: a machine is linked so that it can be reached later.
@@ -88,6 +103,10 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     live();
     // ssh's own exit code is 255: the connection failed. Any other is the machine's answer, which has no uname.
     if (system === null) throw new Error('ssh-failed');
+    // A Unix shell on Windows (Git's, Cygwin) answers uname, and has no P9 of its own.
+    const windows = /^(MINGW|MSYS|CYGWIN)/.test(system) ? await openWindows(host) : null;
+    live(); // a cancelled read says nothing, as a machine with no P9 does
+    if (windows) return windows;
     if (system !== 'Linux') throw stop('failed', 'no-p9-there');
     set({ phase: 'installing' });
     const done = await installRemote({ host, ssh, version, keep: true, archive: packaged ? null : sourceArchive(root),
@@ -98,6 +117,9 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
   };
   const open = async (host, password) => {
     const first = () => connect(host).catch(async (error) => {
+      // cmd and PowerShell can't run the read a Unix shell gets.
+      const windows = error.answered ? await openWindows(host) : null;
+      if (windows) return windows;
       if (!/^server-(no-p9|not-answering)$/.test(error.message)) throw error;
       live();
       const started = await startServer(host, ssh, job.signal);
@@ -130,7 +152,8 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
 
   async function run(host, password, update) {
     let tunnel = null, unlinked = false, asked = null;
-    const there = async (method, route, body, timeout) => {
+    // On Windows every call is its own ssh login and PowerShell start.
+    const there = async (method, route, body, timeout = tunnel.windows ? WINDOWS_MS : undefined) => {
       const answer = await daemonRequest(tunnel.state, method, route, body, randomUUID(), timeout);
       if (answer.status === 401) throw new Error('server-not-answering');
       return answer;
@@ -140,11 +163,11 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
       // A P9 from before linking over ssh has no such route. Asked first, so nothing there or here has changed by then.
       const old = async () => (await there('GET', '/machines/links/ssh')).status === 404;
       let dated = await old();
-      if (dated && update) { tunnel = await updated(tunnel, host); dated = await old(); }
+      if (dated && update && !tunnel.windows) { tunnel = await updated(tunnel, host); dated = await old(); }
       const addressed = await there('GET', '/machines/address'), known = await there('GET', '/machine'), peer = known.body, self = machine.read();
       if (peer?.id && peer.id === self.id) throw stop('failed', 'self-link');
       if (typeof peer?.name === 'string') state.name = text(peer.name, 64);
-      if (dated || known.status === 404) throw stop('old', 'too-old', { version: text(peer?.version, 64), slim: tunnel.slim || undefined });
+      if (dated || known.status === 404) throw stop('old', 'too-old', { version: text(peer?.version, 64), slim: tunnel.slim || undefined, by: tunnel.windows ? 'hand' : undefined });
       if (addressed.status !== 200 || typeof peer?.id !== 'string') throw stop('failed', 'address-failed', { where: 'there' });
       live();
 

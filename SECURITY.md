@@ -399,8 +399,8 @@ enrollment mutation; a missing or different Origin is 403.
   address, only within the same tailnet, and never with this machine's or another linked machine's address.
 - **Linking over ssh.** **Link** on a machine starts it, and the route is on the owner-only desktop socket: a phone, a
   linked machine and an agent's P9 tools have none. P9 logs in with your own `ssh`, keys first (P9's own key too, once you
-  let Remote Connect make one), and reaches the P9 there on its owner-only socket, as you would sitting at it. There it
-  may do these things, and nothing else: start or install P9 when it is not running or not there (Linux; the Always-on P9
+  let Remote Connect make one), and reaches the P9 there on its owner-only socket (on Windows its named
+  pipe, below), as you would sitting at it. There it may do these things, and nothing else: start or install P9 when it is not running or not there (Linux; the Always-on P9
   for your user, never as root: what needs an admin is shown as a command for you to run), update a P9 that is too old
   after you press **Update and link** (one on Temporary is replaced by the Always-on P9, and the card says so first), turn
   on **Private https address** on both machines, end the link it already has with this machine when that is only half
@@ -420,10 +420,15 @@ enrollment mutation; a missing or different Origin is 403.
   - A **password**, when no key works, goes from the form through the desktop socket to ssh as in "Server mode ssh
     passwords" below, answers one password question once, and only that machine's: when a jump host on the way (as `ssh
     -G` shows) asks for a password, P9 stops. An ssh from before it put user@host in front of a machine's own questions
-    can't show a jump host that words its question as the other machine's. On Windows P9 can't see whose question it is,
-    so there it gives no password when there is a jump host. The password is in no file, log, command line, or state P9
+    can't show a jump host that words its question as the other machine's. When this machine is Windows, P9 can't see
+    whose question it is, so it gives no password when there is a jump host. The password is in no file, log, command line, or state P9
     can be asked for. On Linux and macOS that login stays open to P9 for 10 idle minutes, so **Check again** does not ask
     for it again.
+  - **On Windows** the pipe lets in only the user P9 runs as, so ssh must log in as that user. ssh cannot forward a pipe, so
+    each connection is one ssh that runs a few lines of PowerShell there, copying between that ssh and the pipe. No port is
+    opened on either machine. P9 there is started by its own scheduled task; it is never installed or updated this way.
+    When this machine is Windows, its own end of the link is a named pipe that other users of this machine can open for
+    reading only, as in Remote Connect: that starts an ssh login and shows them nothing, since they can send no request.
   - Where ssh cannot do it (no login, no answer, no P9 on a machine that is not Linux), P9 asks with the 6-digit code.
 - **Naming a machine to link.** The daemon runs `tailscale status --json` when Your machines opens in the desktop
   app, or when a phone's address field is first used (read only, 3 s cap, the same trimmed environment as its other
