@@ -3515,8 +3515,8 @@ test('/next: an idle chat stays still while its running PR checks are read again
     const row = page.locator('[data-slot="git-pr"]');
     if (name === 'desk') await row.filter({ hasText: '3 running' }).waitFor();
     await page.getByText('Answer 29:').waitFor();
-    // A message's Copy loads after the thread is drawn and is shown on a timer: let it in before the thread is watched.
-    for (const copy = page.getByRole('button', { name: 'Copy this message' }); !(await copy.count());) await page.clock.runFor(500);
+    // A message's Copy loads after the thread is drawn and is shown on a timer: let every one in before the thread is watched.
+    for (const rows = page.locator('[data-slot="msg-controls"]'); await rows.count() !== await rows.getByRole('button', { name: 'Copy this message' }).count();) await page.clock.runFor(500);
     await page.locator('[data-slot="thread-scroll"]').evaluate(e => { e.scrollTop = Math.round((e.scrollHeight - e.clientHeight) / 2); });
     const watch = () => page.evaluate(() => {
       const thread = document.querySelector('[data-slot="thread-scroll"]'), card = document.querySelector('[data-slot="git-actions"]');
