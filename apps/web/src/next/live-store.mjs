@@ -945,8 +945,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let remotePick = null, inputsAsk = null, previewOpen = null;
   // What only a click runs loads at the first one (store-clicks.mjs). NO_CODE: why it did nothing when that code did not load.
   const NO_CODE = 'this part of P9 did not load';
-  const clicks = () => import('./store-clicks.mjs').then(m => m.storeClicks({ call, chats, card, refused, failedMacro, clicked, edits, keepEdit, closeEdit, editGone, editNote,
-    fresh, replace, emit, EDIT, GOAL_FAIL, draw: () => { if (!stopped) emit(); }, gone: s => on.deleted(s), askInputs: m => inputsAsk?.(m), preview: m => previewOpen?.(m) }));
+  // Kept once loaded, so only the first click waits; a failed load is dropped, so the next click tries again.
+  let clickCode = null;
+  const clicks = () => { clickCode ??= import('./store-clicks.mjs').then(m => m.storeClicks({ call, chats, card, refused, failedMacro, clicked, edits, keepEdit, closeEdit, editGone, editNote,
+    fresh, replace, emit, EDIT, GOAL_FAIL, draw: () => { if (!stopped) emit(); }, gone: s => on.deleted(s), askInputs: m => inputsAsk?.(m), preview: m => previewOpen?.(m) })); clickCode.catch(() => { clickCode = null; }); return clickCode; };
   const pickLost = id => { const s = chats.get(id); if (s) { s.swapNote = `The folder was not changed: ${NO_CODE}.`; emit(); } };
   // A worker's events may move its review record or queue (ready, a verdict, an item merged), which only the list carries:
   // read it again, at most once a second and a half while workers are busy (the old screen reads it again the same way).
