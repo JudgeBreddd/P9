@@ -21,9 +21,12 @@ const ENABLE = 'mutation($i:ID!,$m:PullRequestMergeMethod!,$h:GitObjectID!){enab
 const DISABLE = 'mutation($i:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$i}){pullRequest{id}}}';
 
 const refuse = (status, error, more = {}) => ({ status, error, ...more });
-const words = (text) => String(text ?? '').replace(/\r\n/g, '\n').trim();
+export const words = (text) => String(text ?? '').replace(/\r\n/g, '\n').trim();
 // GitHub's own sentence from a refusal, not gh's whole output.
-const said = (x) => { try { const j = JSON.parse(x.stdout); return (j.errors ?? []).map((e) => e?.message ?? e).filter((m) => typeof m === 'string').join(' ') || j.message || x.out; } catch { return x.out; } };
+export const said = (x) => { try { const j = JSON.parse(x.stdout); return (j.errors ?? []).map((e) => e?.message ?? e).filter((m) => typeof m === 'string').join(' ') || j.message || x.out; } catch { return x.out; } };
+// A GraphQL refusal says so in its answer; anything else (cut off, a gateway's error, GitHub's own "Something went
+// wrong") may still have landed.
+export const refusedOutright = (x) => { if (x.code === 'killed') return false; try { const { errors } = JSON.parse(x.stdout); return errors.length > 0 && !errors.some((e) => /something went wrong|timed? ?out/i.test(e?.message)); } catch { return /HTTP 4\d\d/.test(x.out); } };
 const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
 
 // What the chat is told, as the user's own message. Only the number, repository and commit come from GitHub.
@@ -108,9 +111,6 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
       chat: owner ? brief(owner) : null, how, choices: choices.map(brief), reviewed: last ? { verdict: last.verdict, current: last.head === p.head } : null,
       merge: chat.projects.mergeOf(setting), auto: { on: p.on, stale: p.on && !!pin && !pin.off && pin.head !== p.head, offered: !p.on && !p.why && !!p.method, why: p.why ?? (p.method ? null : 'no-method'), ended: !p.on && !!pin?.off } } };
   }
-
-  // A GraphQL refusal says so in its answer; anything else (cut off, a gateway's error) may still have landed.
-  const refusedOutright = (x) => { if (x.code === 'killed') return false; try { return JSON.parse(x.stdout).errors.length > 0; } catch { return /HTTP 4\d\d/.test(x.out); } };
 
   // One body: { act: 'pick', chat } | { act: 'auto-off', repo } | { act: 'send', repo, prHead (the commit the view showed),
   // verdict, note, merge (approve only), steps (what is still to do, of STEPS), chat, confirm }.

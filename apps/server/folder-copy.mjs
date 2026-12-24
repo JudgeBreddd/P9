@@ -11,6 +11,7 @@ import path from 'node:path';
 import { hash, isGuarded, openSafe, protection, replaceFile, removeFile } from '../../packages/files/index.mjs';
 import os from 'node:os';
 import { childEnv } from './child-env.mjs';
+import { stillAuthorized } from './authority.mjs';
 
 // Every git P9 runs: allow-listed environment, never a prompt, no hooks, no file-system monitor, no external diff.
 // ponytail: a clean or smudge filter in the repository's own config still runs on status (SECURITY.md says so).
@@ -245,6 +246,7 @@ export async function applySprint(sprintDir, { yes, shown, tag, between, afterWr
   if (!changes) return { refused: 'copy-unreadable' };
   if (shown !== digestOf(changes)) return { refused: 'changed-since-shown' };
   await onVerified?.(head);
+  stillAuthorized(); // the last step a sign-out stops: from the pending record on, the apply finishes or rolls back whole
   // The outcome is written as pending before the owner's files change. If the final result cannot be written after they
   // change, it reads as unknown and still blocks another apply; if even pending cannot be written, nothing is changed.
   const about = { source: record.source, at: new Date().toISOString(), head };

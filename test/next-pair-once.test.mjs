@@ -299,11 +299,25 @@ test('/next Settings > Your machines: 6-digit link code, desktop approval, and D
       if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT o524-link-code-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
     }
 
-    // Approve the matching 6-digit request on Studio Rig; Home Server auto-completes and shows Studio Rig Connected.
+    // Leaving the page and coming back while the code waits shows the same code.
+    await page.reload();
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: 'Remote Connect' }).click();
+    await codeBanner.getByText(code).waitFor();
+
+    // Approved on Studio Rig with that page gone: Home Server links by itself, and shows it Connected on the next visit.
+    await page.goto('about:blank');
     const pendingB = (await b.desk('/machines/links')).body.requests;
     assert.equal(pendingB.length, 1);
     assert.equal(pendingB[0].code, code);
     assert.equal((await b.desk('/machines/links/requests/' + pendingB[0].id + '/approve', 'POST')).status, 200);
+    for (const end = Date.now() + 20000; !(await a.desk('/machines/links')).body.links.length;) {
+      assert.ok(Date.now() < end, 'the link completes with no page open');
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: 'Remote Connect' }).click();
 
     await page.locator(`[data-slot="machine-row"][data-machine="${idB}"][data-status="connected"]`).waitFor({ timeout: 15000 });
     assert.ok(await page.getByRole('button', { name: 'Unlink machine Studio Rig' }).isVisible());

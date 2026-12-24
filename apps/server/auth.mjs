@@ -210,8 +210,9 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       if (device.state === 'locked') notifyChange();
       return { status: 200, device: device.id, ...issue(device.id, device.state === 'locked') };
     },
-    // Every remote request: 0 with the session, or 401 / 423.
-    session(token) {
+    // Every remote request: 0 with the session, or 401 / 423. renew false only looks: a check made later, outside the answer
+    // that would carry the renewed cookie.
+    session(token, renew = true) {
       if (typeof token !== 'string' || !token) return { status: 401 };
       const row = db.prepare('SELECT s.device, s.csrf, s.expires, s.created, d.state FROM sessions s LEFT JOIN devices d ON d.id = s.device WHERE s.hash = ?').get(hash(token));
       if (!row || row.expires < now()) return { status: 401 };
@@ -224,7 +225,7 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       const created = row.created ?? (row.expires - SESSION_MS);
       // Sliding: use in the second half of the 12 h moves the end to 12 h from now, capped at 7 days from the login.
       const end = Math.min(now() + SESSION_MS, created + SESSION_MAX_MS);
-      if (end - row.expires > SESSION_MS / 2) {
+      if (renew && end - row.expires > SESSION_MS / 2) {
         db.prepare('UPDATE sessions SET expires = ? WHERE hash = ?').run(end, hash(token));
         return { status: 0, device: row.device, csrf: row.csrf, expires: end, created, renewed: true };
       }

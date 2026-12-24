@@ -1071,6 +1071,43 @@ test('phone: scrolling past the end of a chat moves only the thread, never the w
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT overscroll-end-390 ' + (await page.screenshot()).toString('base64'));
 });
 
+// Too old with an Update button: no terminal command on screen. It comes only after the update really failed.
+test('the Updates popover leaves a too-old program to its Update button, and gives the terminal command after a failed update', { timeout: 60000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 }, () => {
+    const program = (id, name, version, latest, needs) => ({ id, name, version, latest, error: 'too-old', install: `install ${id}`, update: `${id} update`,
+      message: `${name} ${version} is too old for P9, which needs ${needs} or newer.` });
+    const programs = [program('claude', 'Claude Code', '2.1.200', '2.1.400', '2.1.300'), program('codex', 'Codex', '0.170.0', '0.180.0', '0.177.4')];
+    window.p9 = { updates: async () => ({ state: 'idle' }), chat: async (action, body) => {
+      if (action === 'programs') return { status: 200, body: { programs } };
+      // The first try changes nothing; the second moves the version but stops short of what P9 needs.
+      if (action === 'updateProgram') {
+        const after = window.tried ? '0.175.0' : '0.170.0';
+        window.tried = true;
+        return { status: 200, body: { before: '0.170.0', after, failed: after === '0.170.0', output: after === '0.170.0' ? 'no network' : '', program: { ...programs.find((p) => p.id === body.agent), version: after } } };
+      }
+      throw new Error('not in this test');
+    } };
+  });
+  await page.locator('[data-slot="sidebar-footer-updates"]').click();
+  const pop = page.locator('[data-slot="updates"]');
+  await pop.getByText('Codex 0.170.0 is too old for P9, which needs 0.177.4 or newer.').waitFor();
+  assert.equal(await pop.getByRole('button', { name: 'Update', exact: true }).count(), 2, 'Claude Code and Codex each have the button');
+  assert.doesNotMatch(await pop.innerText(), /terminal|codex update|claude update/i);
+  const shot = async (name) => { await page.waitForTimeout(300); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
+  await shot('updates-popover-too-old-dark');
+  await page.evaluate(() => document.documentElement.classList.remove('dark'));
+  await shot('updates-popover-too-old-light');
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  await pop.getByRole('button', { name: 'Update', exact: true }).last().click();
+  await pop.getByText('Codex is still 0.170.0. It said: no network In a terminal: codex update').waitFor();
+  assert.doesNotMatch(await pop.innerText(), /claude update/i);
+  await shot('updates-popover-failed-dark');
+  await page.evaluate(() => document.documentElement.classList.remove('dark'));
+  await shot('updates-popover-failed-light');
+  await pop.getByRole('button', { name: 'Update', exact: true }).last().click();
+  await pop.getByText('Codex is now 0.175.0, still too old for P9. In a terminal: codex update').waitFor();
+});
+
 // The sidebar's Updates arrow, colored while a P9 update is ready or an agent program is too old. It opens the Updates popover: a row for P9 and one for
 // each agent program (Claude Code, Codex), each with its update, a green check when up to date, or the install command to
 // copy when missing. Settings no longer has an Updates row. A page with no daemon: no arrow.

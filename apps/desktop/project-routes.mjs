@@ -22,7 +22,7 @@ export const projectRoutes = (uuid) => {
     addProjectFile: route('POST /projects/:id/files', { name: text, data: text }),
     removeProjectFile: route('POST /projects/:id/files/remove', { name: text }),
     sprintFile: route('POST /projects/:id/sprint-file', { lead: uuid, name: text, text, hash: text }),
-    // SECURITY.md § Worker folders, "Who cleans up": a desktop-only daemon route; lead is the sprint's lead chat.
+    // SECURITY.md § Worker folders, "Who cleans up": lead is the sprint's lead chat.
     cleanSprint: route('POST /sprints/:lead/clean'),
     // SECURITY.md § Start sprint: a sprint to prepare, and the owner's Start press (the approval record of its plan).
     newSprint: route('POST /projects/:id/sprints', { title: text }),
@@ -33,6 +33,12 @@ export const projectRoutes = (uuid) => {
     // What sprint_status tells an agent, and what close_sprint does for one after asking you.
     sprintStatus: route('GET /sprints/:sprint/status'),
     closeSprint: route('POST /sprints/:sprint/close'),
+    // Folder sprints (SECURITY.md "Applying to your folder is a yes"): the copies, one copy's change to show, its close view, and
+    // the user's yes for exactly the change shown (the daemon checks the yes and the digest again).
+    sprintCopies: route('GET /sprints'),
+    sprintPreview: route('GET /sprints/:id/apply'),
+    sprintClose: route('GET /sprints/:id/close'),
+    sprintApply: ({ id, shown, ...rest }) => uuid(id) && text(shown) && !Object.keys(rest).length && ['POST', `/sprints/${id}/apply`, { yes: true, shown }],
     // The Sprint View's click on a v line (Role: owner), closing the owner's own item. No merge involved.
     ownerDone: route('POST /sprints/:sprint/owner-done', { item: text }),
     // SECURITY.md § Sprint scripts, "The library": the owner's saved scripts, and a run of one approved script of a sprint.
@@ -88,6 +94,9 @@ export const projectRoutes = (uuid) => {
     // act: { act: 'pick' | 'send' | 'auto-off', ... } posts it, checked by the server (pr-review.mjs); without one, the read.
     githubReview: ({ id, number: n, act, ...rest }) => uuid(id) && number(n) && maybe(object)(act) && !Object.keys(rest).length
       && [act ? 'POST' : 'GET', `/chat/${id}/github/${n}/review`, act],
+    // The same shape for the Comments tab (pr-comments.mjs): 'reply', 'comment', 'resolve' or 'like', or its read.
+    githubComments: ({ id, number: n, act, ...rest }) => uuid(id) && number(n) && maybe(object)(act) && !Object.keys(rest).length
+      && [act ? 'POST' : 'GET', `/chat/${id}/github/${n}/comments`, act],
     // artifact and picture (its place in the artifact's text): that one picture instead of the list.
     githubArtifacts: (body) => route('GET /chat/:id/github/:number/artifacts' + ('artifact' in body || 'picture' in body ? '/:artifact/:picture' : ''),
       { number, ...(('artifact' in body || 'picture' in body) && { artifact: number, picture: count }) })(body),

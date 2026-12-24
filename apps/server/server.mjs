@@ -36,6 +36,7 @@ import { createMacros, attachLine } from './macros.mjs';
 import { createProcessRunner } from './macro-process.mjs';
 import { createGit, ghApi, ghWhy, githubCheckout } from './git-actions.mjs';
 import { createGithubCache } from './github-cache.mjs';
+import { createPrComments } from './pr-comments.mjs';
 import { createPrReview } from './pr-review.mjs';
 import { previewSock } from './preview-sock.mjs';
 import { createAuth, SESSION_MS } from './auth.mjs';
@@ -881,6 +882,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Which chat pushed the PR, and the user's Approve, Request changes and Ask (SECURITY.md § Pull request review).
   api.get('/chat/:id/github/:number/review', call(prReview.read, id, number));
   api.post('/chat/:id/github/:number/review', call(prReview.act, id, number, soft));
+  // Its review threads and comments, and the user's Reply, Resolve, Comment and 👍 (SECURITY.md § Pull request comments).
+  api.get('/chat/:id/github/:number/comments', call(prComments.read, id, number));
+  api.post('/chat/:id/github/:number/comments', call(prComments.act, id, number, soft));
   api.get('/chat/:id/github', call(git.pulls, id, yesIn('wide'), yesIn('fresh')));
   api.get('/chat/:id/github/:number', call(git.reference, id, number, yesIn('diff'), yesIn('kept')));
   api.get('/chat/:id/github/:number/artifacts', call(git.artifacts, id, number));
@@ -1157,15 +1161,18 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // claimHash is for the check link-over-ssh.mjs makes through the desktop socket; no other caller gets it.
   api.get('/machines/links', (c) => {
     const all = links.list(), device = c.get('device');
-    return c.json(device ? { ...all, requests: all.requests.map(({ claimHash, ...request }) => request), self: device } : all);
+    if (!device) return c.json(all);
+    // A linked machine's window can neither finish nor cancel a request made here, so it hears of none.
+    return c.json({ ...all, requests: all.requests.map(({ claimHash, ...request }) => request), outbound: device.startsWith('link:') ? [] : all.outbound, self: device });
   });
   api.get('/machines/tailnet', async (c) => c.json({ suffix: (await tailnet()).suffix }));
   api.post('/machines/links/request', async (c) => {
-    const { claimHash, ...asked } = await links.startRequest((await json(c))?.origin);
+    const { claimHash, ...asked } = await links.askToLink((await json(c))?.origin, actor(c));
     return reply(c, asked);
   });
   api.post('/machines/links/complete', call(links.finishRequest, async (c) => (await json(c))?.requestId, actor));
   api.post('/machines/links/requests/:id/approve', call(links.approveRequest, id, actor));
+  api.post('/machines/links/requests/:id/cancel', call(links.cancelRequest, id));
   api.post('/machines/links/requests/:id/refuse', call(links.refuseRequest, id, actor));
   api.post('/machines/links/:id/unlink', call(links.removeLink, id, actor));
   api.post('/machines/links/sync', async (c) => { await links.broadcastSync(); return c.json({ ok: true }); });
@@ -1344,7 +1351,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       // Handlers call stillAuthorized() before a side effect that follows an await; this is the check they run. Counted until
       // the response has gone out: queued bytes stay cuttable.
       c.env.outgoing.once('close', () => running.set(device, running.get(device) - 1));
-      await authority.run(() => auth.session(token).status === 0, next);
+      await authority.run(() => auth.session(token, false).status === 0, next);
       if (linkedOrigin) setCors(c, headers.origin);
       // So the browser keeps a renewed session as long as the daemon does.
       if (result.renewed) c.header('Set-Cookie', cookie(token, result.expires - Date.now()), { append: true });

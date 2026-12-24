@@ -3,7 +3,8 @@
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { parsePeerOrigin, tailnetRpId } from '../../packages/protocol/machine.mjs';
-import { stillAuthorized } from './authority.mjs';
+import { captureAuthority, stillAuthorized } from './authority.mjs';
+import { tailnetFetch } from './tailnet.mjs';
 import { ID } from '../../packages/protocol/index.mjs';
 
 const APPROVAL_MS = 10 * 60 * 1000;
@@ -13,6 +14,13 @@ const MAX_PENDING = 3;
 const MAX_OUTBOUND = 8;
 const MAX_PEER_RESPONSE = 256 * 1024;
 const UUID = new RegExp(ID, 'i');
+const CHECK_MS = 2000;
+const FIND_MS = 3000;
+// Where P9 may be when an address names no port and 443 is not it: the ports address.mjs takes, and the ones people
+// pick by hand beside 8443.
+const OTHER_PORTS = [8443, 8444, 8445, 8446, 8447, 8448, 8449, 8450, 9443, 10443];
+// The answers that end a wait: linked, refused or expired there, already linked. Anything else is asked again.
+const FINAL = [200, 404, 409];
 const HEX64 = /^[0-9a-f]{64}$/;
 const NAME = /^[\p{L}\p{N} ._'-]{1,64}$/u;
 
@@ -85,8 +93,8 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     return null;
   };
 
-  async function peerPost(origin, route, body, bearer) {
-    const payload = JSON.stringify(body ?? {});
+  const peerPost = (origin, route, body, bearer) => peerCall(origin, route, { payload: JSON.stringify(body ?? {}), bearer });
+  async function peerCall(origin, route, { method = 'POST', payload, bearer, ms = 10000 }) {
     const headers = {
       'content-type': 'application/json',
       ...(bearer ? { authorization: 'Bearer ' + bearer } : {}),
@@ -99,9 +107,9 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
           host: '127.0.0.1',
           port: Number(url.port) || 80,
           path: url.pathname + url.search,
-          method: 'POST',
-          headers: { ...headers, host: url.host, 'content-length': Buffer.byteLength(payload) },
-          timeout: 10000,
+          method,
+          headers: { ...headers, host: url.host, ...(payload === undefined ? {} : { 'content-length': Buffer.byteLength(payload) }) },
+          timeout: ms,
         }, (res) => {
           const chunks = [];
           let bytes = 0;
@@ -122,12 +130,12 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       });
     }
     try {
-      const response = await (customFetch ?? globalThis.fetch)(origin + route, {
-        method: 'POST',
+      const response = await (customFetch ?? tailnetFetch)(origin + route, {
+        method,
         redirect: 'error',
         headers,
         body: payload,
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(ms),
       });
       const reader = response.body?.getReader?.();
       let text = '';
@@ -149,10 +157,31 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       let parsed = {};
       try { parsed = JSON.parse(text); } catch {}
       return { status: response.status, body: parsed };
-    } catch {
-      return { status: 503, body: { error: 'peer-unreachable' } };
+    } catch (error) {
+      return { status: 503, body: { error: error?.message === 'name-not-found' ? 'name-not-found' : 'peer-unreachable' } };
     }
   }
+
+  // The address P9 answers at on that machine. A GET on the link route asks for nothing: P9 answers it 405, and one from
+  // before linking 401, each with its own error word, so another site on 443 is passed over and never sent a request.
+  async function findPort(origin) {
+    if (new URL(origin).port) return origin;
+    const places = [origin, ...OTHER_PORTS.map((port) => origin + ':' + port)];
+    const answers = places.map((place) => peerCall(place, '/machines/link', { method: 'GET', ms: FIND_MS }));
+    for (const [i, answer] of answers.entries()) {
+      const { status, body } = await answer;
+      if ((status === 405 && body?.error === 'request-refused') || (status === 401 && body?.error === 'login-required')) return places[i];
+    }
+    return origin; // none found: the request itself says what is wrong there
+  }
+
+  const dropExpired = () => { for (const [k, v] of outboundPending) if (v.expires < now()) outboundPending.delete(k); };
+  // Requests made here that still wait for the other machine's owner. One whose phone was signed out is not among them,
+  // so no page picks it up and finishes it by itself.
+  const waiting = () => {
+    dropExpired();
+    return [...outboundPending].filter(([, v]) => v.allowed?.() && !v.result && !isLinkActive(v.peerMachineId));
+  };
 
   function upsertLink({ machineId, name, origin, outboundToken, inboundHash }) {
     const t = now();
@@ -207,7 +236,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     await Promise.allSettled(rows.map((row) => syncPeer(row)));
   }
 
-  return {
+  const api = {
     // The phone listener opened (or closed) while this daemon runs: its address and device logins from here on.
     bind(next) { remote = next.remote; auth = next.auth; },
     activeOrigins,
@@ -319,12 +348,13 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     },
 
     // From the desktop or a signed-in phone: initiate a link request to a peer machine's remote origin.
+    // The caller finishes it: askToLink below, or link-over-ssh.mjs, which has the exact address.
     async startRequest(originInput) {
       const peerOrigin = peerOriginOf(originInput);
       if (!peerOrigin) return { status: 400, error: 'invalid-origin' };
       if (remote?.origin && peerOrigin === remote.origin) return { status: 400, error: 'self-link' };
-      for (const [k, v] of outboundPending) if (v.expires < now()) outboundPending.delete(k);
-      if (outboundPending.size >= MAX_OUTBOUND) return { status: 429, error: 'too-many-pending' };
+      dropExpired();
+      if ([...outboundPending.values()].filter((v) => !v.result).length >= MAX_OUTBOUND) return { status: 429, error: 'too-many-pending' };
       const claimSecret = randomBytes(32).toString('base64url'), claimHash = hash(claimSecret);
       const self = machine.read();
       const res = await peerPost(peerOrigin, '/machines/link', {
@@ -347,6 +377,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
         peerOrigin,
         peerMachineId: res.body.machineId ?? null,
         peerName: res.body.name ?? peerOrigin,
+        code: res.body.code,
         claimSecret,
         expires: now() + APPROVAL_MS,
       });
@@ -364,20 +395,62 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     // A request from here that will not be finished: it takes no room among the ones that wait.
     forgetRequest(requestId) { outboundPending.delete(String(requestId)); },
 
-    // Desktop or signed-in phone: finish a link once the other machine's owner approved the 6-digit code.
-    async finishRequest(requestId, by) {
+    // From the desktop or a signed-in phone: ask that machine to link, and finish it here once its owner approves the
+    // 6-digit code, whether or not the page that asked is still open.
+    async askToLink(originInput, by) {
+      const typed = peerOriginOf(originInput);
+      if (!typed) return { status: 400, error: 'invalid-origin' };
+      const found = await findPort(typed);
+      stillAuthorized();
+      const asked = await api.startRequest(found);
+      const pending = outboundPending.get(asked.requestId);
+      if (!pending) return asked;
+      pending.allowed = captureAuthority();
+      const check = async () => {
+        if (outboundPending.get(asked.requestId) !== pending || pending.result || pending.expires < now() || !pending.allowed()) return;
+        try { await api.finishRequest(asked.requestId, by); } catch { /* the next check tries again */ }
+        setTimeout(check, CHECK_MS).unref();
+      };
+      setTimeout(check, CHECK_MS).unref();
+      return asked;
+    },
+    // A Temporary daemon stays up while one waits (main.mjs).
+    waiting: () => waiting().length > 0,
+
+    // Cancelled here: approving it there later links nothing. A claim already on its way may link, so its answer comes first.
+    async cancelRequest(requestId) {
       const pending = outboundPending.get(String(requestId));
-      if (!pending || pending.expires < now()) {
-        outboundPending.delete(String(requestId));
-        return { status: 404, error: 'unknown-request' };
-      }
+      if (!pending) return { status: 404, error: 'unknown-request' };
+      await pending.claiming?.catch(() => {});
+      if (pending.result?.status === 200) return { status: 409, error: 'already-linked' };
+      outboundPending.delete(String(requestId));
+      return { status: 200, result: 'cancelled' };
+    },
+
+    // Desktop or signed-in phone: finish a link once the other machine's owner approved the 6-digit code.
+    // The page and the daemon's own check both ask: they share one call, and after the end both hear the same answer.
+    async finishRequest(requestId, by) {
+      dropExpired();
+      const pending = outboundPending.get(String(requestId));
+      if (!pending) return { status: 404, error: 'unknown-request' };
+      if (pending.result) return pending.result;
+      // The phone that asked was signed out: no other page finishes it either.
+      if (pending.allowed?.() === false) { outboundPending.delete(String(requestId)); return { status: 404, error: 'unknown-request' }; }
+      pending.claiming ??= api.claim(requestId, pending, by)
+        .then((result) => { if (FINAL.includes(result.status)) pending.result = result; return result; })
+        .finally(() => { pending.claiming = null; });
+      return pending.claiming;
+    },
+    async claim(requestId, pending, by) {
       const tokenForPeer = remote?.origin ? randomBytes(32).toString('base64url') : null;
       const res = await peerPost(pending.peerOrigin, '/machines/link/' + encodeURIComponent(requestId) + '/complete', {
         claimSecret: pending.claimSecret,
         ...(tokenForPeer ? { tokenForPeer } : {}),
       });
-      // A phone signed out meanwhile links nothing here; the other side's half ends itself on its next sync (401).
-      stillAuthorized();
+      // A phone signed out meanwhile links nothing here, whichever page made this call; the other side's half ends itself on
+      // its next sync (401).
+      if (pending.allowed?.() === false) return { status: 404, error: 'unknown-request' };
+      if (!pending.allowed) stillAuthorized();
       if (res.status !== 200) return peerRefusal(res, 'complete-failed');
       const self = machine.read();
       if (typeof res.body?.machineId !== 'string' || !UUID.test(res.body.machineId) || res.body.machineId === self.id
@@ -385,7 +458,6 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
           || typeof res.body?.tokenForPeer !== 'string' || res.body.tokenForPeer.length < 32 || res.body.tokenForPeer.length > 256) {
         return { status: 502, error: 'invalid-peer-response' };
       }
-      outboundPending.delete(String(requestId));
       // An answer naming a machine that is already linked must not replace that link's address and token.
       if (isLinkActive(res.body.machineId)) return { status: 409, error: 'already-linked' };
       const link = upsertLink({
@@ -450,10 +522,12 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       return {
         links: db.prepare("SELECT machine_id AS machineId, name, origin, state, created, updated FROM machine_links WHERE state = 'active' ORDER BY created").all(),
         requests: db.prepare("SELECT id, machine_id AS machineId, name, origin, code, claim_hash AS claimHash, state, created, COALESCE(approved, created) + ? AS expires FROM link_requests WHERE state IN ('pending', 'approved') ORDER BY created").all(APPROVAL_MS),
+        outbound: waiting().map(([id, v]) => ({ id, code: v.code, peerName: v.peerName, peerOrigin: v.peerOrigin, expires: v.expires })),
       };
     },
     listPeers() {
       return db.prepare("SELECT machine_id AS machineId, name, origin FROM machine_links WHERE state = 'active' AND origin IS NOT NULL ORDER BY created").all();
     },
   };
+  return api;
 }

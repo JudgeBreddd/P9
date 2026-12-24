@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createWorkerFolders, git, gitFacts, remoteOk, setupShell } from '../apps/server/worker-folders.mjs';
+import { authority } from '../apps/server/authority.mjs';
 import { setupRoutes } from '../apps/server/setup-routes.mjs';
 import { daemon, http, authenticated, root } from './helpers.mjs';
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
@@ -231,6 +232,23 @@ test('Worker folders A6: clean-up removes a removed folder\'s agent scratch fold
   assert.ok(fs.existsSync(path.join(named(dashed), 'tasks', 'one.output')), 'a.b went, but a-b is kept and shares the scratch: it stays');
   assert.ok(fs.existsSync(path.join(scratch, 'unrelated', 'x')), 'another folder\'s scratch is not touched');
   console.log('PASS Worker folders A6 scratch');
+});
+
+// A phone signed out while its clean-up runs: the folder begun is finished, scratch included, and no other is touched.
+test('Worker folders A6: a sign-out during clean-up leaves no scratch folder behind for a folder already removed, and removes no further one', { timeout: 60000 }, async (t) => {
+  const { dir, remote, owner, home } = repos(t);
+  const scratch = path.join(dir, 'scratch'), named = (folder) => path.join(scratch, folder.replace(/[^a-zA-Z0-9]/g, '-'));
+  const folders = createWorkerFolders({ home, scratch }), all = [];
+  for (const item of ['one', 'two', 'tri']) {
+    const { folder } = await folders.make(ID, item, owner);
+    write(path.join(folder, item + '.txt'), item + '\n'); g(folder, 'add', '.'); g(folder, 'commit', '-qm', item); g(folder, 'push', '-q', 'origin', 'HEAD');
+    squash(dir, remote, 'sprint/0123abcd/' + item, item); write(path.join(named(folder), 'tasks', 'one.output'), 'output\n'); all.push(folder);
+  }
+  const [one, two, tri] = all;
+  await assert.rejects(authority.run(() => fs.existsSync(one), () => folders.clean(ID)), /session-ended/); // signed in until the first folder goes
+  assert.deepEqual([one, two, tri].map((f) => [fs.existsSync(f), fs.existsSync(named(f))]), [[false, false], [true, true], [true, true]]);
+  assert.deepEqual((await folders.clean(ID)).removed, ['tri', 'two'], 'the next press takes the rest');
+  assert.equal(fs.existsSync(named(two)), false);
 });
 
 // Fix 2 (review of #464): the scratch name is lossy and the scratch place is shared by every folder of this user, so a

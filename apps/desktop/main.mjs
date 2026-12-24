@@ -719,12 +719,6 @@ export async function createDesktop({ state, open } = {}) {
     dataAllow: route('POST /mission/data/allow', { id }),
     fix: route('POST /mission/fix', { id, path: text, mode: maybe(text) }), // mode: the pill's; the daemon checks it
     board: body => body.board !== undefined && route('POST /mission/board', { space: orNull(text), board: () => true, base: () => true, file: maybe(orNull(text)), confirm: maybe(flag) })(body), // Bento's layout into the space
-    // Folder sprints (SECURITY.md "Applying to your folder is a yes"): the copies, one copy's change to show, its close view,
-    // and the owner's yes for exactly the change shown (the daemon checks yes and the digest again).
-    sprintCopies: route('GET /sprints'),
-    sprintPreview: route('GET /sprints/:id/apply', { id: uuid }),
-    sprintClose: route('GET /sprints/:id/close', { id: uuid }),
-    sprintApply: ({ id: sprint, shown, ...rest }) => uuid(sprint) && text(shown) && !Object.keys(rest).length && ['POST', `/sprints/${sprint}/apply`, { yes: true, shown }],
     // Chat Focus file browser (threat model row 23): read-only; the daemon applies the file routes' path and File protection rules.
     list: route('GET /files/list', { path: maybe(text) }),
     projectList: route('GET /files/list', { project: uuid, path: maybe(text) }),
@@ -779,12 +773,12 @@ export async function createDesktop({ state, open } = {}) {
     // host: which P9 did not answer, so the page can say so in words (chatFailed in helpers.mjs).
     const where = serverHost ? { host: serverHost } : {};
     if (!state) return { status: 503, body: { error: 'daemon-unavailable', ...where } };
-    const timeoutMs = action === 'prompt' ? AGENT_START_MS : ['startSprint', 'runSprintScript', 'gitAct', 'githubReview', 'updateProgram'].includes(action) ? SPRINT_START_MS : ['gitStatus', 'gitPr', 'githubArtifacts'].includes(action) || action === 'machineLink' && rest.address !== undefined ? 60_000 : undefined;
+    const timeoutMs = action === 'prompt' ? AGENT_START_MS : ['startSprint', 'runSprintScript', 'gitAct', 'githubReview', 'githubComments', 'updateProgram'].includes(action) ? SPRINT_START_MS : ['gitStatus', 'gitPr', 'githubArtifacts'].includes(action) || action === 'machineLink' && (rest.address !== undefined || rest.origin !== undefined) ? 60_000 : undefined;
     // window-10: Start sprint waits for the lead's agent (up to a minute) and then each chat under it, staggered. The daemon
     // goes on if this gives up first (its route takes no signal); a press meanwhile is refused as sprint-starting.
     // A git status read is several git calls, each up to 10 s: it waits as long as the page's own deadline (60 s), so a
     // slow one is answered once instead of timing out here and being asked again. An artifact's picture is the same: the
-    // daemon gives it 20 s once its turn comes.
+    // daemon gives it 20 s once its turn comes. A link request looks for the port and then asks there: up to 13 s.
     try {
       return await sendChat(peerChat, { state, action, peer, route, rest, op, timeoutMs }, () => daemonRequest(state, route[0], route[1], route[2], op, timeoutMs));
     } catch (error) { const reply = failedReply(error); return { ...reply, body: { ...reply.body, ...where } }; }

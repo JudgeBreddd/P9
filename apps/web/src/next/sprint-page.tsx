@@ -4,13 +4,13 @@
 // 5 s while shown, once when closed (a closed record does not change). The merge switch and Pause or Resume are Sprint
 // Setup's (sprint-setup.tsx), drawn from the same answer (with its paused). Its roles, files and Start again
 // are its Setup (onSetup). Each chat's Details, what you can do to it and its Model or effort are ChatRow's; Clean up worker
-// folders is the header's. NextApp loads it lazily; the desktop only, as the daemon serves these routes to the desktop alone.
+// folders is the header's. NextApp loads it lazily, on the desktop and a phone.
 import * as React from "react"
 import { ChevronLeftIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
-import { bridgeCall as call } from "../live-call.mjs"
+import { projectCall } from "./phone-chat.mjs"
 import { copy } from "../helpers.mjs"
 import { lastModels, lastPickers, pickerKind } from "../model-lists.mjs"
 import { Pick } from "./settings"
@@ -31,7 +31,7 @@ const muted = (text: string, slot?: string) => <p data-slot={slot} className="te
 // One chat of the sprint: its row (a press opens it), then Details (what it reads, and what you can do to it with no lead in
 // between) and Model or effort, with sprint-view-rules.mjs's rules.
 // Its own state, so what is open, typed and answered stays across the 5 s re-reads. A closed sprint's chat: Details, read only.
-function ChatRow({ w, s, end, doneWord, onOpenChat }: { w: any; s: any; end: boolean; doneWord: string; onOpenChat: (id: string) => void }) {
+function ChatRow({ call, w, s, end, doneWord, onOpenChat }: { call: ReturnType<typeof projectCall>; w: any; s: any; end: boolean; doneWord: string; onOpenChat: (id: string) => void }) {
   const [open, setOpen] = React.useState(false)
   const [picking, setPicking] = React.useState(false)
   const [text, setText] = React.useState("")
@@ -41,8 +41,7 @@ function ChatRow({ w, s, end, doneWord, onOpenChat }: { w: any; s: any; end: boo
   const [rsaid, setRsaid] = React.useState("")
   const [st, word] = stands(w), q = w.work, pct = ctxPct(w.context), L = w.look, mine = lookItems(w, s) as string[][]
   const name = w.key ?? w.title ?? "this chat"
-  // The chat's own call (the old screen's too); a throw answers as a refusal with its message.
-  const go = (a: string, b: object): Promise<Answer> => window.p9.chat(a, { id: w.chat, ...b }).catch((e: Error) => ({ status: 0, body: { error: e?.message || String(e) } }))
+  const go = (a: string, b: object): Promise<Answer> => call(a, { id: w.chat, ...b })
   // While one press is out the others wait, so two answers never cross in the line beside them.
   const act = async (a: string) => {
     if (busy) return
@@ -128,14 +127,16 @@ function ChatRow({ w, s, end, doneWord, onOpenChat }: { w: any; s: any; end: boo
   )
 }
 
-export default function SprintPage({ lead, project, onBack, onOpenChat, onSetup, onScripts }: {
+export default function SprintPage({ lead, projectId, project, onBack, onOpenChat, onSetup, onScripts }: {
   lead: string
+  projectId: string
   project: string // the project's name, for the way back
   onBack: () => void
   onOpenChat: (id: string) => void
   onSetup: () => void // its Sprint Setup, in this place
   onScripts?: () => void
 }) {
+  const call = React.useMemo(() => projectCall(projectId), [projectId])
   const [s, setS] = React.useState<any>(null)
   const [err, setErr] = React.useState("")
   const [asking, setAsking] = React.useState(false)
@@ -147,10 +148,10 @@ export default function SprintPage({ lead, project, onBack, onOpenChat, onSetup,
 
   const read = React.useCallback(async () => {
     const mine = ++n.current
-    const r: Answer = await window.p9.chat("sprintStatus", { sprint: lead }).catch(() => ({}))
+    const r: Answer = await call("sprintStatus", { sprint: lead })
     if (mine !== n.current) return
     if (r.status === 200) { setS(r.body); setErr("") } else setErr(r.body?.detail || r.body?.error || "P9 did not answer")
-  }, [lead])
+  }, [call, lead])
   // Read now, then every 5 s until its record says closed.
   const closed = !!s?.closed
   React.useEffect(() => {
@@ -177,7 +178,7 @@ export default function SprintPage({ lead, project, onBack, onOpenChat, onSetup,
     setCleaned(cleanText(await call("cleanSprint", { lead })))
     setCleaning(false)
   }
-  const apply = (shown: string) => press(async () => applySaid(await Promise.resolve().then(() => window.p9.mission("sprintApply", { id: lead, shown })).catch((e: Error) => ({ body: { error: e?.message } }))))
+  const apply = (shown: string) => press(async () => applySaid(await call("sprintApply", { id: lead, shown })))
 
   const t = s && tally(s), end = s?.closed, c = end && s.copy
   const row: Sprint | null = s && { lead, title: "", prep: false, paused: !!s.paused, merge: !!s.standing_merge, closed: end, files: [] }
@@ -228,7 +229,7 @@ export default function SprintPage({ lead, project, onBack, onOpenChat, onSetup,
         {end ? <p data-slot="sprint-closed" className="text-sm text-muted-foreground">{closedLine(end)}</p> : (
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" size="sm" disabled={busy} title={CLOSE_TITLE} onClick={() => setAsking(true)}>{busy ? "Working…" : "Close sprint"}</Button>
-            {row && <SprintControls sp={row} after={read} />}
+            {row && <SprintControls call={call} sp={row} after={read} />}
             {said && <span role="status" data-slot="sprint-said" className="text-xs text-muted-foreground">{said}</span>}
           </div>
         )}
@@ -261,7 +262,7 @@ export default function SprintPage({ lead, project, onBack, onOpenChat, onSetup,
 
         <section aria-label="Chats" className="flex flex-col gap-1">
           {heading("Chats")}
-          {s.workers.length ? s.workers.map((w: any) => <ChatRow key={w.chat} w={w} s={s} end={!!end} doneWord={t.doneWord} onOpenChat={onOpenChat} />) : <p className="px-2 text-sm text-muted-foreground">No chats yet.</p>}
+          {s.workers.length ? s.workers.map((w: any) => <ChatRow call={call} key={w.chat} w={w} s={s} end={!!end} doneWord={t.doneWord} onOpenChat={onOpenChat} />) : <p className="px-2 text-sm text-muted-foreground">No chats yet.</p>}
         </section>
 
         {s.owner?.total > 0 && (

@@ -7,6 +7,7 @@ import { execFile, spawn } from 'node:child_process';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { devNull } from 'node:os';
 import { childEnv } from './child-env.mjs';
+import { authority, captureAuthority } from './authority.mjs';
 import { quote } from './macro-tools.mjs';
 import { budgetOf, hashOf, phasesOf, planItems } from './sprint-files.mjs';
 import { ID } from '../../packages/protocol/index.mjs';
@@ -602,7 +603,7 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
     return approveRows(sprint, before);
   });
 
-  // The owner's own (the project page, desktop only): the library, and a run of one approved script.
+  // The owner's own (the project page): the library, and a run of one approved script.
   // sprint named: that sprint's hooks.json (checked and saved as the tools do); left out: the library.
   const known = (sprint) => ID.test(sprint ?? '') && chat.sprintFiles.exists(sprint), unknown = { error: 'unknown-sprint' };
   const ownEdit = (sprint, edit) => (sprint === undefined ? libraryWrite(edit) : known(sprint) ? fileWrite(sprint, edit, 'the user') : unknown);
@@ -638,8 +639,10 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
       if (!known(sprint)) return unknown;
       const script = runnable(sprint, name);
       // Asked again after the state is gathered (it waits): a Close or a changed script meanwhile runs nothing.
-      const still = () => { const now = runnable(sprint, name); return now.error ? now : !same(now, script) ? { error: 'scripts-changed', detail: 'The approved scripts changed. Press Run now again.' } : null; };
-      return script.error ? script : runNow(sprint, script, 'owner', still);
+      // The sign-in too: a phone signed out by then runs nothing. The run itself is outside the request, so a lock ends none.
+      const signedIn = captureAuthority();
+      const still = () => { if (!signedIn()) throw new Error('session-ended'); const now = runnable(sprint, name); return now.error ? now : !same(now, script) ? { error: 'scripts-changed', detail: 'The approved scripts changed. Press Run now again.' } : null; };
+      return script.error ? script : authority.exit(() => runNow(sprint, script, 'owner', still));
     },
   };
   return { fire, ordered, event, read, status, view, standing, approved, save, remove, add, run: runAsked, request, owner, where, say, tick, stop };

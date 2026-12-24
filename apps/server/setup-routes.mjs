@@ -178,10 +178,13 @@ export function setupRoutes(outer) {
   // The Updates popover and p9 doctor, on the phone too: each agent program P9 runs, its version here, the newest on npm, and
   // its official install and update commands. Update runs the program's own update command (one at a time per agent) and
   // answers the version it reads afterwards. The phone gets no file paths: its messages drop " at <path>" and an update's
-  // output is left out. ?latest=0 (the sidebar arrow, read on every page load): npm is not asked and latest is null.
+  // output is left out. A too-old program's message is only its version and what P9 needs: the row's Update button does the
+  // rest. ?latest=0 (the sidebar arrow, read on every page load): npm is not asked and latest is null.
   const program = async (agent, phone, ask) => {
     const [cli, latest] = await Promise.all([agentCli(agent), ask ? latestCli(agent) : null]);
-    return { id: agent, name: CATALOG.find((a) => a.id === agent).name, version: cli.version ?? null, latest, error: cli.error ?? null, message: phone ? pathless(cli) : cli.message ?? null,
+    const name = CATALOG.find((a) => a.id === agent).name;
+    const message = cli.short ?? (phone ? pathless(cli) : cli.message ?? null);
+    return { id: agent, name, version: cli.version ?? null, latest, error: cli.error ?? null, message,
       install: process.platform === 'win32' ? CLI_OF[agent].installWindows : CLI_OF[agent].install, update: CLI_OF[agent].update };
   };
   api.get('/setup/programs', async (c) => c.json({ programs: await Promise.all(AGENTS.filter((agent) => CLI_OF[agent]).map((agent) => program(agent, !!c.get('device'), c.req.query('latest') !== '0'))) }));
@@ -190,10 +193,9 @@ export function setupRoutes(outer) {
     if (updating.has(agent)) return refused(c, 'update-running', 409);
     updating.add(agent);
     try {
-      const done = await updateCli(agent), phone = !!c.get('device'), message = phone ? pathless(done) : done.message;
-      const now = await program(agent, phone, true);
-      if (done.error === 'not-installed' || done.error === 'no-version') return c.json({ error: 'agent-not-installed', detail: message }, 409);
-      return reply(c, { status: 200, ...done, path: undefined, message: message ?? null, ...(phone ? { output: undefined } : {}), program: now });
+      const done = await updateCli(agent), phone = !!c.get('device'), now = await program(agent, phone, true);
+      if (done.error === 'not-installed' || done.error === 'no-version') return c.json({ error: 'agent-not-installed', detail: phone ? pathless(done) : done.message }, 409);
+      return reply(c, { status: 200, ...done, path: undefined, message: now.message, ...(phone ? { output: undefined } : {}), program: now });
     } finally { updating.delete(agent); }
   }));
   // A system package P9 cannot carry, installed with the admin password. The command comes from deps.mjs's table for a
@@ -278,7 +280,7 @@ export function setupRoutes(outer) {
     const stopped = ran(idleStop);
     return c.json({ ...stopping(), stopped });
   });
-  // Every sprint route is desktop only: no phone route reaches one, and no agent tool does what these do.
+  // Every sprint route is the user's own, on a signed-in phone as on the desktop; no agent tool calls any of them.
   // Cleaning and applying are refused while a worker the lead started is not stopped, and while the lead is in a turn or has a
   // message waiting: it may be making a worker folder, which has nothing of its own yet and would read as merged.
   const whenIdle = (run) => async (c, body) => {
@@ -289,12 +291,12 @@ export function setupRoutes(outer) {
   };
   // One sprint's worker folders, by the store's own rules. A closed sprint's Clean up (a chat of it closed it, so Close
   // cleaned nothing) bundles as Close does.
-  app.post('/sprints/:id/clean', whenIdle(async (c, sprint) => answered(c, await chat.workers.clean(sprint, { bundle: Boolean(chat.projects?.closed?.(sprint)) }), { 400: ['request-refused'] }, 500)));
+  api.post('/sprints/:id/clean', whenIdle(async (c, sprint) => answered(c, await chat.workers.clean(sprint, { bundle: Boolean(chat.projects?.closed?.(sprint)) }), { 400: ['request-refused'] }, 500)));
   // The change the owner is shown, then the owner's yes for exactly that change.
-  app.get('/sprints/:id/apply', async (c) => c.json(await chat.workers.preview(id(c))));
-  app.get('/sprints', async (c) => c.json(await chat.workers.copies()));
-  app.get('/sprints/:id/close', async (c) => answered(c, await chat.workers.close(id(c)), { 400: ['request-refused'], 404: ['not-applied'] }, 200));
-  app.post('/sprints/:id/apply', takes({ yes, shown: text }, whenIdle(async (c, sprint, body) => {
+  api.get('/sprints/:id/apply', async (c) => c.json(await chat.workers.preview(id(c))));
+  api.get('/sprints', async (c) => c.json(await chat.workers.copies()));
+  api.get('/sprints/:id/close', async (c) => answered(c, await chat.workers.close(id(c)), { 400: ['request-refused'], 404: ['not-applied'] }, 200));
+  api.post('/sprints/:id/apply', takes({ yes, shown: text }, whenIdle(async (c, sprint, body) => {
     const result = await chat.workers.apply(sprint, body);
     // A change that landed whose result could not be recorded is not a success: 500, and the close view reads it as unknown.
     return c.json(result, result.recordError ? 500 : !result.refused ? 200
@@ -302,49 +304,49 @@ export function setupRoutes(outer) {
   })));
   // A sprint to prepare, and the owner's Start press, which is the approval record of its plan; an agent's start_sprint asks
   // the user in its chat.
-  app.post('/projects/:id/sprints', sendTo(chat.projects.newSprint));
+  api.post('/projects/:id/sprints', sendTo(chat.projects.newSprint));
   // hooks: the SHA-256 of the hooks.json the page showed; nothing else is taken.
-  app.post('/sprints/:id/start', takes({ hooks: maybe(digest) }, async (c, { hooks }) => answered(c, await mcp.ownerStart(id(c), undefined, hooks), {
+  api.post('/sprints/:id/start', takes({ hooks: maybe(digest) }, async (c, { hooks }) => answered(c, await mcp.ownerStart(id(c), undefined, hooks), {
     409: ['sprint-starting', 'scripts-changed', 'project-archived'],
     400: ['role-refused', 'too-many-roles', 'request-refused', 'delegate-off', 'scripts-refused', 'script-refused'] }, 500)));
   // The Sprint View's Close sprint button; an agent's close_sprint asks the user in its chat.
-  app.post('/sprints/:id/close', takes({}, async (c) => answered(c, await mcp.ownerClose(id(c)), {
+  api.post('/sprints/:id/close', takes({}, async (c) => answered(c, await mcp.ownerClose(id(c)), {
     409: ['sprint-closed', 'sprint-not-started', 'sprint-starting'], 400: ['request-refused', 'script-refused'] }, 500)));
   // The Sprint View's click that closes the owner's own item: no merge is involved, it is the owner's own call, recorded by P9.
-  app.post('/sprints/:id/owner-done', takes({ item: text }, (c, { item }) => answered(c, mcp.ownerDone(id(c), item), {
+  api.post('/sprints/:id/owner-done', takes({ item: text }, (c, { item }) => answered(c, mcp.ownerDone(id(c), item), {
     409: ['sprint-not-started', 'sprint-closed'], 422: ['not-the-owners'] }, 400)));
   // The owner's script library and a run of one approved script; an agent has tools of its own for these.
   const scripted = (c, result) => answered(c, result, { 404: ['unknown-sprint', 'unknown-script'], 500: ['not-saved'],
     409: ['script-not-approved', 'sprint-file-changed', 'scripts-changed', 'sprint-not-started', 'too-many-scripts'] }, 400);
   // Sprint View's numbers: the answer the sprint_status tool gives an agent. A closed sprint's page also gets its copy's change
   // and the yes's digest; the tool's answer does not.
-  app.get('/sprints/:id/status', async (c) => {
+  api.get('/sprints/:id/status', async (c) => {
     const result = await mcp.ownerScripts.status(id(c));
     if (result?.closed) result.copy = await chat.workers.change(id(c), (result.items ?? []).map((i) => i.review?.commit)).catch(() => ({ applied: false, refused: 'copy-unreadable' }));
     return scripted(c, result);
   });
-  app.get('/sprint-scripts', (c) => c.json(mcp.ownerScripts.library(c.req.query('sprint'))));
+  api.get('/sprint-scripts', (c) => c.json(mcp.ownerScripts.library(c.req.query('sprint'))));
   // The owner's switch and Approve, for scripts added after Start.
-  app.post('/sprint-scripts/allow', async (c) => {
+  api.post('/sprint-scripts/allow', async (c) => {
     const body = await json(c);
     return scripted(c, fits(body, { on: any }) && 'on' in body ? mcp.ownerScripts.allow(body.on) : { error: 'request-refused' });
   });
-  app.post('/sprints/:id/approve-scripts', takes({ hash: any, names: maybe((given) => listOf(text)(given) && given.length > 0) },
+  api.post('/sprints/:id/approve-scripts', takes({ hash: any, names: maybe((given) => listOf(text)(given) && given.length > 0) },
     (c, { hash, names: given }) => scripted(c, mcp.ownerScripts.approve(id(c), hash, given))));
-  app.post('/sprint-scripts', async (c) => {
+  api.post('/sprint-scripts', async (c) => {
     // One of save (a row), remove (a name) or add (a library name, into a sprint); sprint: that sprint's hooks.json instead of the library.
     const body = await json(c), scripts = mcp.ownerScripts;
     const [does] = Object.entries({ save: [object, maybe(text)], remove: [text, maybe(text)], add: [text, text] }).filter(([key, [ok, sprint]]) => fits(body, { [key]: ok, sprint }));
     return scripted(c, does ? scripts[does[0]](body[does[0]], body.sprint) : { error: 'request-refused' });
   });
-  app.post('/sprints/:id/run-script', takes({ name: text }, async (c, { name }) => scripted(c, await mcp.ownerScripts.run(id(c), name))));
+  api.post('/sprints/:id/run-script', takes({ name: text }, async (c, { name }) => scripted(c, await mcp.ownerScripts.run(id(c), name))));
   // The project page's Pause and Resume.
-  for (const [verb, press] of [['pause', 'ownerPause'], ['resume', 'ownerResume']]) app.post(`/sprints/:id/${verb}`, takes({}, async (c) => answered(c, await mcp[press](id(c)), {}, 404)));
+  for (const [verb, press] of [['pause', 'ownerPause'], ['resume', 'ownerResume']]) api.post(`/sprints/:id/${verb}`, takes({}, async (c) => answered(c, await mcp[press](id(c)), {}, 404)));
   // The standing-merge switch on Sprint Setup.
-  app.post('/sprints/:id/merge', takes({ on: any }, async (c, { on }) => reply(c, await chat.projects.setMerge(id(c), on))));
+  api.post('/sprints/:id/merge', takes({ on: any }, async (c, { on }) => reply(c, await chat.projects.setMerge(id(c), on))));
   // The owner's Seen press on a Setup file an agent wrote.
-  app.post('/sprints/:id/seen', sendTo(chat.projects.seen));
+  api.post('/sprints/:id/seen', sendTo(chat.projects.seen));
   // A project's sprint source (an address) and its own setup command.
-  app.post('/projects/:id/sprint-settings', sendTo(chat.projects.setSprintSet));
+  api.post('/projects/:id/sprint-settings', sendTo(chat.projects.setSprintSet));
   return { signedIn };
 }

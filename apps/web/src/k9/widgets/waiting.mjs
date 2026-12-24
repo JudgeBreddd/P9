@@ -100,7 +100,7 @@ function mountWaiting(box, inst, ctx) {
   const call = async (what, body) => { try { return await ctx.bridge.mission(what, body); } catch { return null; } };
   const forget = (name) => { for (const m of [answers, decided, chosen]) m.delete(name); };
   // Items that can still be saved: an answer line in the file, and not saved or changed on disk since.
-  const open = () => (snap?.items ?? []).filter((it) => it.answerable !== false && !['saved', 'conflict'].includes(state.get(it.name)?.kind));
+  const unsent = () => (snap?.items ?? []).filter((it) => it.answerable !== false && !['saved', 'conflict'].includes(state.get(it.name)?.kind));
   // Every project as one snap: its items in the groups' order, each knowing its project.
   const allSnap = (ps) => {
     const items = ps.flatMap((p) => p.items.map((it) => ({ ...it, proj: p.name })));
@@ -156,7 +156,7 @@ function mountWaiting(box, inst, ctx) {
   const left = () => {
     const el = side?.querySelector('.k9-side-left'); if (!el) return;
     const n = missing().length, due = ruled().some((it) => it.due);
-    const todo = open(), nd = todo.filter((it) => decided.get(it.name)).length, na = todo.filter((it) => !decided.get(it.name) && answerFor(it)).length;
+    const todo = unsent(), nd = todo.filter((it) => decided.get(it.name)).length, na = todo.filter((it) => !decided.get(it.name) && answerFor(it)).length;
     const what = na + nd ? `Save sends ${[na && plural(na, 'answer'), nd && plural(nd, 'decision')].filter(Boolean).join(' and ')}`
       + (hasSweep(d) ? `; the next sweep runs at ${sweepAt()}` : '') : '';
     el.textContent = n ? needs(n) : [due && 'Every old item has an answer or a decision.', what].filter(Boolean).join(' ');
@@ -303,7 +303,7 @@ function mountWaiting(box, inst, ctx) {
     const stop = (why, at) => { err.textContent = why; side.querySelector(at)?.focus(); };
     const box1 = (it) => `[data-q="${CSS.escape(it.name)}"] textarea`, miss = missing();
     if (miss.length) return stop(needs(miss.length) + ': answer it, hand it to Claude, park it or drop it.', box1(miss[0]));
-    const out = open().map((it) => ({ it, answer: decided.get(it.name) ? decisionText(decided.get(it.name), Date.now()) : answerFor(it) })).filter((x) => x.answer);
+    const out = unsent().map((it) => ({ it, answer: decided.get(it.name) ? decisionText(decided.get(it.name), Date.now()) : answerFor(it) })).filter((x) => x.answer);
     if (!out.length) return stop('Choose or write at least one answer first.', 'textarea:not(:disabled)');
     const long = out.find((x) => x.answer.length > ANSWER_MAX);
     if (long) return stop(`That answer is too long: keep it under ${ANSWER_MAX} characters.`, box1(long.it));
