@@ -20,10 +20,11 @@ const shown = async (file) => JSON.stringify((await read(file)).filter((event) =
 // Linux: a scope has a cap only where the user manager has the memory controller.
 const capped = process.platform === 'win32' || (Object.keys(userBus()).length === 2 && memoryDelegated());
 
-test('runaway: an agent near its memory cap writes pressure, and its end at the cap writes capped, with the chat and tool', { skip: !capped && 'no systemd user bus with the memory controller', timeout: 120000 }, async (t) => {
+// held: under its holder (holders.mjs), as on a server, where the daemon sees the holder's exit and not the agent's.
+for (const held of process.platform === 'win32' ? [false] : [false, true]) test(`runaway: an agent near its memory cap writes pressure, and its end at the cap writes capped, with the chat and tool${held ? ', under its holder' : ''}`, { skip: !capped && 'no systemd user bus with the memory controller', timeout: 120000 }, async (t) => {
   const fake = path.join(root, 'test/fake-acp-agent.mjs');
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake],
-    env: { ...userBus(), P9_HEARTBEAT_MS: '1000', P9_AGENT_MEM_MAX: String(CAP) } }));
+    env: { ...userBus(), ...(held && { INVOCATION_ID: 'runaway' }), P9_HEARTBEAT_MS: '1000', P9_AGENT_MEM_MAX: String(CAP) } }));
   const file = blackBox(instance);
   const call = (route, method = 'GET', body) => http({ socketPath: instance.credentials.socketPath, route, method,
     headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) });

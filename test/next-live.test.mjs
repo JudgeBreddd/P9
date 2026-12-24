@@ -1859,6 +1859,125 @@ test('/next: Show earlier puts the older page above and the message being read s
   assert.deepEqual(errors, []);
 });
 
+// A dark page on a chat whose newest page is too short to scroll, a short older page above it and a long one above that.
+async function shortChat(t) {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  // 250 short messages, then two questions whose replies are a page of events each and one line on the screen.
+  const turn = (from, ask) => [ev(from, A, 'user', { text: ask }), ...Array.from({ length: 199 }, (_, i) => ev(from + 1 + i, A, 'update',
+    { sessionUpdate: 'agent_message_chunk', messageId: 'r' + from, content: { type: 'text', text: '.' } }))];
+  const HISTORY = [...Array.from({ length: 250 }, (_, i) => i === 239 ? ev(240, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 's', title: 'Run the build', kind: 'execute', status: 'completed' })
+    : ev(i + 1, A, 'user', { text: 'm' + (i + 1) })), ...turn(251, 'ask one'), ...turn(451, 'ask two')];
+  await page.addInitScript(({ LIST, HISTORY, A }) => {
+    const later = []; let cur = 650;
+    window.push = text => { cur++; later.push({ conversation: A, type: 'user', at: Date.now(), data: { text }, cursor: cur }); };
+    window.hold = () => { window.held = new Promise(r => { window.release = r; }); }; // an older page waits for release()
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 650 } };
+      if (action === 'events' && body.only) {
+        if (body.until) await window.held;
+        const all = HISTORY.filter(e => body.only.includes(e.conversation) && e.cursor <= (body.until ?? Infinity)), events = all.slice(-body.tail);
+        return { status: 200, body: { events, cursor: 650, ...(events.length < all.length && { more: { [body.only[0]]: events[0].cursor } }) } };
+      }
+      if (action === 'events') { await new Promise(r => setTimeout(r, 50)); return { status: 200, body: { events: later.splice(0), cursor: cur } }; }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY, A });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const msg = text => page.getByText(text, { exact: true });
+  const y = async text => (await msg(text).boundingBox()).y;
+  const scroller = page.locator('[data-slot="thread-scroll"]'), earlier = page.locator('[data-slot="show-earlier"]');
+  await msg('ask two').waitFor({ timeout: 15000 });
+  assert.ok(await scroller.evaluate(e => e.scrollHeight <= e.clientHeight), 'the chat is too short to scroll');
+  // A window too short for the text, or a reader back at its end, shows the last line at the bottom.
+  const under = async line => { const view = await scroller.boundingBox(), b = await line.boundingBox(); return view.y + view.height - b.y - b.height; };
+  const drawn = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  return { page, errors, msg, y, scroller, earlier, under, drawn, reply: msg('.'.repeat(199)).last() };
+}
+
+test('/next: Show earlier in a chat too short to scroll keeps the text read where it was, in a shorter window too', { timeout: 60000 }, async (t) => {
+  const { page, errors, msg, y, scroller, earlier, under, drawn, reply } = await shortChat(t);
+  const shot = async name => { if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT short-chat-' + name + ' ' + (await page.screenshot()).toString('base64')); };
+  const before = await y('ask two');
+  await shot('before');
+  await earlier.click();
+  await msg('ask one').waitFor({ state: 'attached' });
+  await shot('after');
+  assert.ok(Math.abs(await y('ask two') - before) < 3, `a short older page: the text read stays put (${before} then ${await y('ask two')})`);
+  // Again from the top, with the blank now kept under the chat: it does not count as the chat's own height.
+  await scroller.evaluate(e => { e.scrollTop = 0; });
+  const again = await y('ask one');
+  await earlier.click();
+  await msg('m250').waitFor({ state: 'attached' });
+  assert.ok(Math.abs(await y('ask one') - again) < 3, `a long older page: the text read stays put (${again} then ${await y('ask one')})`);
+  // A shorter window (a phone's keyboard) takes the blank, not the text; one too short for the text shows its last line.
+  const resize = async height => { await page.setViewportSize({ width: 1440, height }); await drawn(); };
+  await resize(700);
+  assert.ok(Math.abs(await y('ask one') - again) < 3, `a shorter window keeps the text read in view (${again} then ${await y('ask one')})`);
+  await shot('low-window');
+  await resize(500);
+  const left = await under(reply);
+  assert.ok(left >= 0 && left < 80, `a window too short for the text ends at its last line (${left} px under it)`);
+  assert.deepEqual(errors, []);
+});
+
+test('/next: the blank Show earlier keeps under a short chat fills with new messages, and goes with a reload or a scroll up', { timeout: 60000 }, async (t) => {
+  const { page, errors, msg, y, scroller, earlier, under, drawn, reply } = await shortChat(t);
+  const near = async (text, want, why) => { const at = await y(text); assert.ok(Math.abs(at - want) < 3, `${why} (${want} then ${at})`); };
+  const start = await y('ask two');
+  const reload = async () => { await page.getByRole('button', { name: 'Reload chats' }).click(); await msg('ask one').waitFor({ state: 'detached' }); await reply.waitFor(); await drawn(); };
+  const older = async () => { await earlier.click(); await msg('ask one').waitFor({ state: 'attached' }); };
+  const oldest = async () => { await older(); await scroller.evaluate(e => { e.scrollTop = 0; }); await earlier.click(); await msg('m250').waitFor({ state: 'attached' }); await drawn(); };
+  await older();
+  await page.evaluate(() => window.push('fills the blank'));
+  await msg('fills the blank').waitFor();
+  await near('ask two', start, 'a new message goes into the blank');
+  await reload();
+  await oldest();
+  const read = await y('ask two'), tall = () => scroller.evaluate(e => [...e.querySelector('[data-slot="thread-messages"]').children].reduce((n, c) => n + c.offsetHeight, 0)), whole = await tall();
+  await page.locator('[data-slot="steps-button"]').click(); await drawn();
+  assert.ok(await tall() < whole, 'the steps are hidden');
+  await near('ask two', read, 'steps hidden above leave the text read where it was');
+  await reload();
+  await near('ask two', start, 'a reload shows the chat as it opened, not the blank');
+  await oldest();
+  await scroller.evaluate(e => { e.scrollTop = 0; }); await drawn();
+  await scroller.evaluate(e => { e.scrollTop = e.scrollHeight; }); await drawn();
+  const left = await under(reply);
+  assert.ok(left >= 0 && left < 80, `after a scroll up the chat ends at its last line (${left} px under it)`);
+  await page.evaluate(() => { for (let i = 0; i < 12; i++) window.push('new ' + i); });
+  await msg('new 11').waitFor(); await drawn();
+  const last = await under(msg('new 11'));
+  assert.ok(last >= 0 && last < 80, `back at the end, new messages are followed (${last} px under the last)`);
+  assert.deepEqual(errors, []);
+});
+
+test('/next: Show earlier keeps the place when the chat grows, or Usage opens, before the older page is in', { timeout: 60000 }, async (t) => {
+  const { page, errors, msg, y, earlier, drawn } = await shortChat(t);
+  const near = async (want, why) => { const at = await y('ask two'); assert.ok(Math.abs(at - want) < 3, `${why} (${want} then ${at})`); };
+  const start = await y('ask two');
+  await page.evaluate(() => window.hold());
+  await earlier.click();
+  await page.evaluate(() => window.push('came meanwhile'));
+  await msg('came meanwhile').waitFor();
+  await page.evaluate(() => window.release());
+  await msg('ask one').waitFor({ state: 'attached' }); await drawn();
+  await near(start, 'a message that came meanwhile does not move the text read');
+  await page.getByRole('button', { name: 'Reload chats' }).click();
+  await msg('ask one').waitFor({ state: 'detached' }); await msg('ask two').waitFor(); await drawn();
+  const again = await y('ask two'), usage = page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'Usage', exact: true });
+  await page.evaluate(() => window.hold());
+  await earlier.click();
+  await usage.click(); await msg('ask two').waitFor({ state: 'detached' });
+  await page.evaluate(() => window.release()); await page.waitForTimeout(300);
+  await usage.click(); await msg('ask one').waitFor({ state: 'attached' }); await drawn();
+  await near(again, 'the chat shown again is where it was read');
+  assert.deepEqual(errors, []);
+});
+
 test('/next: the top bar leaves the window buttons their room and drags the window, its buttons still pressable', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });

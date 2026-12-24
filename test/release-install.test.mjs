@@ -9,7 +9,6 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { root } from './helpers.mjs';
 import { startEditorHost } from '../apps/desktop/editor-host.mjs';
-import { sliceLimits } from '../scripts/teh.mjs';
 
 test('Phase 13: an editor host that is not the pinned VSCodium commit is refused before it starts', { skip: process.platform !== 'linux' }, async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-wrong-host-'));
@@ -41,14 +40,6 @@ test('Phase 13: a unit that fails to start is removed, so the installer can be r
   }
 });
 
-// The cap has a floor: a small machine's 25% (2 GB of 8 GB) filled with three chats' cache in minutes. Daemon plus three
-// running chats measured about 1.9 GB (anon plus kernel), so 3 GiB high and 4 GiB max, never past 40% and 50% of RAM;
-// from 12 GB up the shares win and stay shares.
-test('the memory cap has a floor for small machines, never more than half of one; big machines keep the shares', () => {
-  const G = 2 ** 30;
-  assert.deepEqual([4, 8, 12, 16, 64].map((g) => sliceLimits(g * G)), [{ max: '2048M' }, { max: '4096M' }, { max: '4096M' }, { max: '33%' }, { max: '33%' }]);
-});
-
 test('Phase 13: a unit that starts but whose daemon never answers is removed too', { skip: process.platform !== 'linux' }, async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-install-home-')), bin = path.join(home, 'bin'), workspace = path.join(home, 'ws');
   await mkdir(bin); await mkdir(workspace); await mkdir(path.join(home, 'run'));
@@ -57,17 +48,25 @@ test('Phase 13: a unit that starts but whose daemon never answers is removed too
   await writeFile(path.join(bin, 'systemctl'), '#!/bin/sh\ncp "$HOME/.config/systemd/user/p9-foundation.service" "$HOME/unit.copy" 2>/dev/null\nexit 0\n');
   await chmod(path.join(bin, 'systemctl'), 0o755);
   const env = { ...process.env, HOME: home, XDG_RUNTIME_DIR: path.join(home, 'run'), PATH: bin + ':' + process.env.PATH };
-  // P9_MEMORY_HIGH still overrides the floor; MemoryMax unset keeps it (sliceLimits).
-  const result = spawnSync(process.execPath, [path.join(root, 'scripts', 'install-service.mjs'), workspace], { env: { ...env, P9_MEMORY_HIGH: '5G' }, encoding: 'utf8' });
+  const slice = path.join(home, '.config', 'systemd', 'user', 'p9.slice'), install = (more) => spawnSync(process.execPath, [path.join(root, 'scripts', 'install-service.mjs'), workspace], { env: { ...env, ...more }, encoding: 'utf8' });
+  // P9_MEMORY_HIGH alone keeps the automatic hard cap.
+  const result = install({ P9_MEMORY_HIGH: '5G' });
   // The unit carries the installer's PATH, so tmux and agent CLIs found here are found by the service (R1-10).
   assert.ok(readFileSync(path.join(home, 'unit.copy'), 'utf8').includes('\nEnvironment="PATH=' + bin + ':'));
-  // The daemon runs in p9.slice, capped so P9 can only take itself down (a share of RAM with a floor when unset).
+  // The daemon runs in p9.slice, capped so P9 can only take itself down (half of RAM when unset).
   assert.ok(readFileSync(path.join(home, 'unit.copy'), 'utf8').includes('\nSlice=p9.slice\n'));
-  assert.ok(readFileSync(path.join(home, '.config', 'systemd', 'user', 'p9.slice'), 'utf8').includes(`\nMemoryHigh=5G\nMemoryMax=${sliceLimits().max}\n`));
+  assert.ok(readFileSync(slice, 'utf8').includes('\n# P9 limit: P9_MEMORY_MAX\nMemoryHigh=5G\nMemoryMax=50%\n'));
   // Unset, the slice has no throttle of its own (each chat's scope has one), only the hard cap.
-  spawnSync(process.execPath, [path.join(root, 'scripts', 'install-service.mjs'), workspace], { env, encoding: 'utf8' });
-  assert.ok(readFileSync(path.join(home, '.config', 'systemd', 'user', 'p9.slice'), 'utf8').includes(`\nMemoryHigh=infinity\nMemoryMax=${sliceLimits().max}\n`));
-  const bad = spawnSync(process.execPath, [path.join(root, 'scripts', 'install-service.mjs'), workspace], { env: { ...env, P9_MEMORY_MAX: '10G\nExecStart=/bin/sh' }, encoding: 'utf8' });
+  install({});
+  assert.ok(readFileSync(slice, 'utf8').includes('\n# P9 limit: automatic\nMemoryHigh=infinity\nMemoryMax=50%\n'));
+  // A share picked in Settings and a value a person wrote themselves both live through a reinstall (systemctl fails here, so
+  // it ends right after the files are written).
+  await writeFile(path.join(bin, 'systemctl'), '#!/bin/sh\nexit 1\n');
+  for (const kept of ['# P9 limit: 60%\nMemoryHigh=infinity\nMemoryMax=60%\n', 'MemoryMax=6G\n']) {
+    await writeFile(slice, '[Slice]\n' + kept); install({});
+    assert.equal(readFileSync(slice, 'utf8'), '[Slice]\n' + kept);
+  }
+  const bad = install({ P9_MEMORY_MAX: '10G\nExecStart=/bin/sh' });
   assert.match(bad.stderr, /invalid-P9_MEMORY_MAX/);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /daemon-not-answering/);

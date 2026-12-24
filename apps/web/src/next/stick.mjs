@@ -19,3 +19,29 @@ export function follow(el) {
 // The follow starts again only at the end itself: a view a little short of it is the reader's place, even when a redraw
 // (the browser's scroll anchoring as a line above changes height) moved it down without them.
 export const atEnd = (el) => gap(el) <= 2
+// A blank under the thread column's last line, so the view can rest at top; none without one. Newer lines fill it, and it
+// follows the scroller's own height (a phone's keyboard).
+export const blank = (column, top) => { if (column) column.style.minHeight = top ? `calc(100% + ${top}px)` : "" }
+// The thread column's own height, without its blank.
+export function columnHeight(el, column) {
+  const { style } = column, kept = style.minHeight, top = el.scrollTop
+  style.minHeight = ""
+  const height = column.offsetHeight
+  style.minHeight = kept
+  if (kept) el.scrollTop = top // the shorter column may have clamped it
+  return height
+}
+// Put the view at top, on a blank when the column is too short to scroll that far, and say where it rests.
+export function readAt(el, column, top) {
+  blank(column)
+  if (top > end(el)) blank(column, top)
+  el.scrollTop = top
+  return restTop(el)
+}
+// The reader scrolled up: only the blank still in view stays, so the end is where the last line shows. It never moves the
+// view: a write to scrollTop mid-scroll cuts a wheel's or a finger's scroll short.
+export function trim(el, column) {
+  if (!column.style.minHeight) return
+  blank(column, restTop(el))
+  if (gap(el) > 2) blank(column) // the text alone reaches past the view
+}
