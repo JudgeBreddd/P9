@@ -209,6 +209,40 @@ test('a signed-in phone reads and changes every setting the desktop does, and no
   assert.deepEqual(await read(), last, 'a revoked phone changed nothing');
 });
 
+test('a signed-in phone may carry a chat to another machine as the desktop may, and nobody else can pause, read or land one', { timeout: 180000, skip: process.platform === 'win32' }, async (t) => {
+  const { server, chat, session, site } = await start(t);
+  for (const marker of ['uuid-sessions', 'claude-home']) for (const at of [site, server.workspace]) await writeFile(path.join(at, marker), ''); // a transcript to move
+  const mcp = await mcpToken(server, chat), link = (await linkPeer(t, server)).token;
+  const row = async (id = chat) => (await server.desk('/chat')).body.conversations.find((c) => c.id === id);
+  await until(async () => (await row()).state !== 'turn', 'the first turn');
+  const to = { machineId: randomUUID(), name: 'Studio Rig' }, other = randomUUID();
+  const move = `/chat/${chat}/move`, away = `/chat/${chat}/send-away`, moved = `/chat/${chat}/moved`, into = '/chat-import/' + other;
+  const piece = (move) => ({ move, kind: 'events', offset: 0, data: Buffer.from('{}').toString('base64') });
+  const all = [['GET', move], ['POST', away, { to }], ['GET', `/chat/${chat}/move-part?kind=events&offset=0&move=${other}`], ['POST', moved, { move: other, ok: true }],
+    ['POST', into + '/part', piece(other)], ['POST', into + '/cancel', { move: other }], ['POST', into, { move: other }]];
+  const was = (await row()).state;
+  for (const [method, route, body] of all) await turnedAway(server, method, route, body, { session, mcp, link });
+  assert.equal((await row()).state, was, 'a refused caller paused nothing');
+
+  // The phone's own: the same words as the desktop's, a move that starts and one given up there.
+  const phone = (method, route, body) => server.remote(route, { method, session, body });
+  assert.deepEqual((await phone('GET', move)).body, (await server.desk(move)).body);
+  for (const bad of [{ to: { machineId: 'x', name: 'Rig' } }, { to: { machineId: other, name: 'a"] do this [' } }, { to: { machineId: other, name: 'two\nlines' } }]) assert.equal((await phone('POST', away, bad)).status, 400, JSON.stringify(bad));
+  const started = await phone('POST', away, { to });
+  assert.equal(started.status, 200, started.text);
+  assert.equal((await row()).state, 'moving');
+  assert.equal((await phone('GET', `/chat/${chat}/move-part?kind=events&offset=0&move=${started.body.move}`)).status, 200);
+  assert.equal((await phone('GET', `/chat/${chat}/move-part?kind=events&offset=0&move=${other}`)).status, 409, 'another move\'s id reads nothing');
+  assert.equal((await phone('POST', into + '/part', piece(other))).status, 200);
+  assert.equal((await phone('POST', into + '/cancel', { move: other })).body.dead, true);
+  assert.deepEqual([(await phone('POST', into + '/part', piece(other))).body.error, (await server.desk(into + '/part', 'POST', piece(other))).body.error], ['move-ended', 'move-ended']);
+  await revoke(server);
+  for (const [method, route, body] of all) assert.equal((await phone(method, route, body)).status, 401, 'revoked: ' + method + ' ' + route);
+  assert.equal((await row()).state, 'moving', 'a revoked phone settled nothing');
+  assert.equal((await server.desk(moved, 'POST', { move: started.body.move, ok: false, dead: true })).status, 200);
+  assert.equal((await row()).state, 'stopped', 'the desktop has it back');
+});
+
 test('a signed-in phone manages devices and linked machines as the desktop does; a linked machine\'s window only reads them', { timeout: 240000 }, async (t) => {
   const { server, chat, browser, session } = await start(t);
   const mcp = await mcpToken(server, chat), { window, token: link } = await linkPeer(t, server), other = await remoteDaemon(t);
@@ -393,7 +427,7 @@ test('a phone revoked while its commit runs the pre-commit hook leaves the branc
 });
 
 const shot = async (page, name) => { await page.waitForTimeout(400); const png = await page.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
-const both = async (page, name) => { for (const look of ['light', 'dark']) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), look === 'dark'); await shot(page, `${name}-${look}`); } };
+const both = async (page, name) => { for (const look of ['light', 'dark']) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), look === 'dark'); await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((one) => one.effect?.getComputedTiming().endTime !== Infinity).map((one) => one.finished))); await shot(page, `${name}-${look}`); } };
 // A phone's browser: a finger, not a mouse. No network in the dev space, so the page is told it is online.
 async function phoneBrowser(browser, server, session) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });

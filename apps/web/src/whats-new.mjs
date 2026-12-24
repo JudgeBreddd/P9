@@ -20,6 +20,7 @@ export const WHATS_NEW = {
     "Run a Python, TypeScript or JavaScript file from Files, on the phone too. Scratch makes a new file to try things in.",
     "On the phone, Files shows what the open chat changed: read each file's changes, then Commit and Push from there.",
     "Move to… in a file's menu puts it in another folder. Open scratch folder, in the Scratch menu, shows your scratch files.",
+    "A chat's menu has Send to another machine: a phone can move a chat between two linked machines.",
     "A #number in an Ask now opens that pull request or issue in P9, on the phone too.",
   ],
 };
