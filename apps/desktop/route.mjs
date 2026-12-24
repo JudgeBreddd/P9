@@ -7,6 +7,10 @@ export const flag = (value) => typeof value === 'boolean';
 export const object = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 export const count = (value) => Number.isSafeInteger(value) && value >= 0;
 export const pixels = (value) => count(value) && value <= 100000; // a place or size in the window
+const SIDES = ['x', 'y', 'width', 'height'];
+export const isPlace = (value) => SIDES.every((side) => pixels(value[side]));
+// A place the page measured in its own zoomed CSS pixels, in window pixels.
+export const placed = (place, zoom) => Object.fromEntries(SIDES.map((side) => [side, Math.round(place[side] * zoom)]));
 export const upTo = (max) => (value) => text(value) && value.length <= max;
 export const oneOf = (...values) => (value) => values.includes(value);
 export const yes = oneOf(true);

@@ -4,8 +4,9 @@
 // The address is not in the source: a release build writes resources/ping/url (P9_PING_URL at package time). Without it
 // there is no ping and no switch.
 import { randomUUID } from 'node:crypto';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { replaceFile } from './rollback.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -47,7 +48,7 @@ export function pingStore(file) {
   const read = async () => { try { return checkPing(JSON.parse(await readFile(file, 'utf8'))) ?? { on: false }; } catch { return { on: false }; } };
   const write = (next) => {
     const { asked, ...rest } = next, body = asked ? { ...rest, asked: ROUND } : rest;
-    const saved = saving.then(async () => { await writeFile(file + '.tmp', JSON.stringify(body) + '\n', { mode: 0o600 }); await rename(file + '.tmp', file); });
+    const saved = saving.then(() => replaceFile(file, JSON.stringify(body) + '\n'));
     saving = saved.catch(() => {});
     return saved.then(() => next);
   };

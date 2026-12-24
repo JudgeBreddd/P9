@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, session, shell, WebContentsView } from 'electron';
 import { execFile, spawn } from 'node:child_process';
-import { appendFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { appendFileSync, openSync, readFileSync, watch } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -25,11 +25,11 @@ import { createKeeper } from './keep.mjs';
 import { XFER_LIMITS } from './xfer.mjs';
 import { ORIGIN, FILE_PROTECTION_RISK, FRAME_CSP, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl, PROGRAM } from '../../packages/protocol/index.mjs';
 import { WebSocket } from 'ws';
-import { windowMenu, windowsFullName } from './native.mjs';
+import { LOCKED, noPopups, windowMenu, windowsFullName } from './native.mjs';
 import { startEditorHost, stablePort, stopEditorHost, installEditorHost, editorDownload, EDITOR_DIR, EDITOR_COMMIT, EDITOR_DOWNLOADS } from './editor-host.mjs';
 import { offReason, startUpdater, updateAction } from './updater.mjs';
 import { readState, writeState, begin, timedOut, healthy, quit, rolledBack, startHealthy, failedStart, launcherCommand, promoteLauncher, readRollback, markShown,
-  rollbackLog, sanitize, reportLink, shareRoot, START_MS } from './rollback.mjs';
+  replaceFile, rollbackLog, sanitize, reportLink, shareRoot, START_MS } from './rollback.mjs';
 import { REPO, NEW_ISSUE } from '../server/anymouse.mjs';
 import { copyName } from '../server/file-kind.mjs';
 import { updatedFrom } from './whats-new.mjs';
@@ -45,7 +45,7 @@ import { changeWorkspace } from './workspace-change.mjs';
 import { localService } from './local-service.mjs';
 import { pingStore, pingUrl, quiet, sendPing } from './ping.mjs';
 import { chatRoutes as makeChatRoutes, NEXT_ACTIONS, NEXT_MISSION } from './chat-routes.mjs';
-import { count, digest, flag, makeRoute, matching, maybe, object, oneOf, orNull, pixels, text, upTo, uuid, yes } from './route.mjs';
+import { count, digest, flag, isPlace, makeRoute, matching, maybe, object, oneOf, orNull, placed, text, upTo, uuid, yes } from './route.mjs';
 
 // The window's one page; every IPC handler that serves the page checks the asking frame is this address.
 export const PAGE_URL = 'p9://app/next/index.html';
@@ -72,24 +72,30 @@ export { FILE_PROTECTION_RISK }; // the warning's words, in protocol so the phon
 // Skipper is the System pet a new profile starts with, but every focus starts with pets off: a fresh install shows no pet
 // and loads no sheet until pets are turned on in Settings.
 const petLook = on => Object.freeze({ on, size: 48, claude: null, codex: null, system: 'skipper', top: null, pane: null });
+// One value per focus mode every settings file has. bento (the widget board) is optional and off when missing.
+const FOCUSES = ['chat', 'dev', 'mission'], everyFocus = make => Object.fromEntries(FOCUSES.map(focus => [focus, make(focus)]));
 // name: what cards waiting on the user call them ("needs <name>"; '' leaves the name out).
 // xfer: Send files' limits (apps/desktop/xfer.mjs), each a whole number from 1 to its ceiling.
 const XFER_DEFAULTS = Object.freeze(Object.fromEntries(Object.entries(XFER_LIMITS).map(([key, limit]) => [key, limit.default])));
 const checkXfer = x => exactly(x, 'fileMiB,files,sendGiB') && Object.entries(XFER_LIMITS).every(([key, limit]) => Number.isInteger(x[key]) && x[key] >= 1 && x[key] <= limit.max);
-export const DEFAULT_SETTINGS = Object.freeze({ zoom: 1, closeOnSend: false, focus: Object.freeze({ chat: true, dev: true, mission: true }),
-  pet: Object.freeze({ chat: petLook(false), dev: petLook(false), mission: petLook(false) }), name: '', xfer: XFER_DEFAULTS });
+export const DEFAULT_SETTINGS = Object.freeze({ zoom: 1, closeOnSend: false, focus: Object.freeze(everyFocus(() => true)),
+  pet: Object.freeze(everyFocus(() => petLook(false))), name: '', xfer: XFER_DEFAULTS });
 const NAME = /^[^\p{Cc}\p{Cf}]{0,40}$/u;
-const exactly = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join() === keys;
-const petName = name => name === null || (typeof name === 'string' && PET_NAME.test(name));
-const spot = at => at === null || (Array.isArray(at) && at.length === 2 && at.every(n => Number.isFinite(n) && n >= 0 && n <= 1));
+const exactly = (value, keys) => object(value) && Object.keys(value).sort().join() === keys;
+const isPet = matching(PET_NAME), petName = orNull(isPet);
+const spot = orNull(at => Array.isArray(at) && at.length === 2 && at.every(n => Number.isFinite(n) && n >= 0 && n <= 1));
+// The agents of the catalog whose value in from passes ok, with that value.
+const agentPets = (from, ok) => Object.fromEntries(AGENT_IDS.filter(a => Object.hasOwn(from, a) && ok(from[a], a)).map(a => [a, from[a]]));
 // A pet per agent: any agent of the catalog (agents.mjs) may have its own key; one with none uses the System pet, so a file from
 // before an agent was added still loads. A key shaped like an agent id the catalog no longer has is dropped, not refused, so
 // the rest of the file is kept.
 const PET_KEYS = ['on', 'pane', 'size', 'system', 'top'];
-const checkPet = p => p && typeof p === 'object' && !Array.isArray(p) && PET_KEYS.every(k => Object.hasOwn(p, k)) && Object.keys(p).every(k => PET_KEYS.includes(k) || AGENT_IDS.includes(k))
-  && typeof p.on === 'boolean' && Number.isInteger(p.size) && p.size >= 24 && p.size <= 128
-  && [p.system, ...AGENT_IDS.filter(a => Object.hasOwn(p, a)).map(a => p[a])].every(petName) && spot(p.top) && spot(p.pane)
-  && { on: p.on, size: p.size, ...Object.fromEntries(AGENT_IDS.filter(a => Object.hasOwn(p, a)).map(a => [a, p[a]])), system: p.system, top: p.top && [...p.top], pane: p.pane && [...p.pane] };
+const checkPet = p => {
+  if (!object(p) || !PET_KEYS.every(k => Object.hasOwn(p, k)) || !Object.keys(p).every(k => PET_KEYS.includes(k) || AGENT_IDS.includes(k))) return false;
+  const agents = agentPets(p, () => true);
+  return flag(p.on) && Number.isInteger(p.size) && p.size >= 24 && p.size <= 128 && [p.system, ...Object.values(agents)].every(petName) && spot(p.top) && spot(p.pane)
+    && { on: p.on, size: p.size, ...agents, system: p.system, top: p.top && [...p.top], pane: p.pane && [...p.pane] };
+};
 // Older P9 versions refuse a settings file whose pet blocks hold any key but petLook's (their check is exact) and start
 // from defaults, then overwrite the file on the next save. So p9-settings.json keeps petLook's shape, and the other catalog
 // agents' pets live in p9-pets.json, { focus: { agent: pet } }, which older versions never read. Main merges the two on
@@ -98,7 +104,7 @@ const FILE_PET = Object.keys(petLook(true)), FILE_ROLES = FILE_PET.filter(k => !
 export function splitPets(settings) {
   const side = {}, pet = {};
   for (const [focus, p] of Object.entries(settings.pet)) {
-    const extra = Object.fromEntries(AGENT_IDS.filter(a => !FILE_ROLES.includes(a) && p[a] != null).map(a => [a, p[a]]));
+    const extra = agentPets(p, (name, agent) => !FILE_ROLES.includes(agent) && name != null);
     if (Object.keys(extra).length) side[focus] = extra;
     pet[focus] = Object.fromEntries(FILE_PET.map(k => [k, p[k] ?? null]));
   }
@@ -106,38 +112,31 @@ export function splitPets(settings) {
 }
 // A side file that is missing, unreadable or holds a bad name adds nothing; it never costs the settings file.
 export function mergePets(file, side) {
-  if (!file?.pet || typeof file.pet !== 'object' || !side || typeof side !== 'object' || Array.isArray(side)) return file;
+  if (!file?.pet || typeof file.pet !== 'object' || !object(side)) return file;
   const pet = { ...file.pet };
-  for (const focus of ['chat', 'dev', 'mission']) {
-    const extra = side[focus], p = pet[focus];
-    if (!p || typeof p !== 'object' || Array.isArray(p) || !extra || typeof extra !== 'object' || Array.isArray(extra)) continue;
-    pet[focus] = { ...p, ...Object.fromEntries(AGENT_IDS.filter(a => !FILE_ROLES.includes(a) && Object.hasOwn(extra, a) && typeof extra[a] === 'string' && PET_NAME.test(extra[a])).map(a => [a, extra[a]])) };
+  for (const focus of FOCUSES) if (object(pet[focus]) && object(side[focus])) {
+    pet[focus] = { ...pet[focus], ...agentPets(side[focus], (name, agent) => !FILE_ROLES.includes(agent) && isPet(name)) };
   }
   return { ...file, pet };
 }
 export function checkSettings(file) {
   // nextChat: the switch to /next from before it was the only page. An older file may still carry it; it is dropped on the next save.
-  const { nextChat, ...value } = file && typeof file === 'object' && !Array.isArray(file) ? file : {};
-  if (!exactly(value, 'closeOnSend,focus,name,pet,xfer,zoom') || !checkXfer(value.xfer) || typeof value.closeOnSend !== 'boolean' || !Number.isFinite(value.zoom)
-      || typeof value.name !== 'string' || !NAME.test(value.name)
-      || value.zoom < 0.5 || value.zoom > 3 || !(exactly(value.focus, 'chat,dev,mission') || exactly(value.focus, 'bento,chat,dev,mission'))
-      || !exactly(value.pet, 'chat,dev,mission')) return null;
-  const focus = value.focus, pet = { chat: checkPet(value.pet.chat), dev: checkPet(value.pet.dev), mission: checkPet(value.pet.mission) };
-  // bento (the widget board, apps/web/src/k9-board.mjs) is optional and off when missing, so older files load as they are.
-  const bento = 'bento' in focus ? [focus.bento] : [];
-  if (![focus.chat, focus.dev, focus.mission, ...bento].every(on => typeof on === 'boolean') || !(focus.chat || focus.dev || focus.mission || focus.bento)) return null;
-  if (!pet.chat || !pet.dev || !pet.mission) return null;
-  return { zoom: value.zoom, closeOnSend: value.closeOnSend, focus: { chat: focus.chat, dev: focus.dev, mission: focus.mission, ...(bento.length ? { bento: focus.bento } : {}) }, pet, name: value.name,
-    xfer: { fileMiB: value.xfer.fileMiB, files: value.xfer.files, sendGiB: value.xfer.sendGiB }};
+  const { nextChat, ...value } = object(file) ? file : {}, { zoom, closeOnSend, focus, name, xfer } = value;
+  if (!exactly(value, 'closeOnSend,focus,name,pet,xfer,zoom') || !checkXfer(xfer) || !flag(closeOnSend) || !Number.isFinite(zoom) || !matching(NAME)(name)
+      || zoom < 0.5 || zoom > 3 || !(exactly(focus, 'chat,dev,mission') || exactly(focus, 'bento,chat,dev,mission')) || !exactly(value.pet, 'chat,dev,mission')) return null;
+  const pet = everyFocus(key => checkPet(value.pet[key])), shown = Object.values(focus);
+  if (!shown.every(flag) || !shown.includes(true) || !Object.values(pet).every(Boolean)) return null;
+  return { zoom, closeOnSend, focus: { ...everyFocus(key => focus[key]), ...('bento' in focus && { bento: focus.bento }) }, pet, name,
+    xfer: { fileMiB: xfer.fileMiB, files: xfer.files, sendGiB: xfer.sendGiB } };
 }
 // Older files: no pet, one pet name, or one pet per agent ({ claude, codex, system }) become every focus's pets, shown in Chat only.
 // Files from before the name get the account's (below). startLast (0.1.8's "Start in my last focus mode") went with the landing
 // page (O122): an old file's is dropped, so the file still loads.
 export function upgradeSettings(file, name = '') {
   const old = file?.pet;
-  if (old === undefined || old === null || typeof old === 'string' || exactly(old, 'claude,codex,system')) {
-    const roles = typeof old === 'string' || old == null ? { claude: null, codex: null, system: old ?? null } : old; // an older file keeps its own (no) pet
-    file = { ...file, pet: Object.fromEntries(['chat', 'dev', 'mission'].map(f => [f, { ...petLook(f === 'chat'), ...roles }])) };
+  if (old == null || text(old) || exactly(old, 'claude,codex,system')) {
+    const roles = old == null || text(old) ? { claude: null, codex: null, system: old ?? null } : old; // an older file keeps its own (no) pet
+    file = { ...file, pet: everyFocus(f => ({ ...petLook(f === 'chat'), ...roles })) };
   }
   const { startLast, ...rest } = file ?? {};
   return { name, xfer: XFER_DEFAULTS, ...rest };
@@ -155,13 +154,18 @@ export async function accountName() {
 // The Dev Focus page itself (query and hash aside); any other p9://dev/ file is an asset, never a page with IPC.
 const isDevPage = url => url.split(/[?#]/)[0] === DEV_URL;
 
-
-// A page in the user's own browser. P9_OPEN_URL: the program the tests open it with instead.
+// P9_OPEN_URL: the program the tests open a page or a file with, instead of the browser or its app. True when it took it.
+function testOpens(what) {
+  if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [what], { shell: false, stdio: 'ignore' }).on('error', () => {});
+  return !!process.env.P9_OPEN_URL;
+}
+// A page in the user's own browser.
 async function openOutside(url) {
-  if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [url], { shell: false, stdio: 'ignore' }).on('error', () => {});
-  else await shell.openExternal(url);
+  if (!testOpens(url)) await shell.openExternal(url);
   return { opened: true };
 }
+const here = file => fileURLToPath(new URL(file, import.meta.url)), checkoutRoot = here('../../');
+const stamped = line => new Date().toISOString() + ' ' + line + '\n';
 
 export async function createDesktop({ state, open } = {}) {
   // outer: createDesktop's names that the modules split out of it (F9) read and set; getters and setters keep them live.
@@ -182,9 +186,14 @@ export async function createDesktop({ state, open } = {}) {
   app.commandLine.appendSwitch('enable-features', 'DocumentPolicyIncludeJSCallStacksInCrashReports');
   await app.whenReady();
   sweepAsks().catch((error) => console.error('p9: stale ssh helper files were not removed:', error.message));
-  // F3 (list 21): these reads start together, beside appSite() below (accountName runs 'net user' on Windows); each is awaited where it was.
-  const settingsFile = path.join(app.getPath('userData'), 'p9-settings.json'), sidePetsFile = path.join(app.getPath('userData'), 'p9-pets.json'), serverFile = path.join(app.getPath('userData'), 'p9-server.json');
-  const petsFolder = path.join(app.getPath('userData'), 'pets');
+  const profile = (...names) => path.join(app.getPath('userData'), ...names);
+  // source: a source checkout, not a packaged build; P9_PACKAGED=1 lets a test see what a packaged build does.
+  const source = !app.isPackaged && process.env.P9_PACKAGED !== '1';
+  const ask = options => dialog.showMessageBox(window, options);
+  const toPage = (...message) => { if (!window.isDestroyed()) window.webContents.send(...message); };
+  // These reads start together, beside appSite() below (accountName runs 'net user' on Windows); each is awaited where it is used.
+  const settingsFile = profile('p9-settings.json'), sidePetsFile = profile('p9-pets.json'), serverFile = profile('p9-server.json');
+  const petsFolder = profile('pets');
   const nameSoon = accountName(), settingsSoon = readFile(settingsFile, 'utf8'), sidePetsSoon = readFile(sidePetsFile, 'utf8').then(JSON.parse).catch(() => null), savedSoon = readFile(serverFile, 'utf8'), petsSoon = lstat(petsFolder).catch(() => null);
   settingsSoon.catch(() => {}); savedSoon.catch(() => {}); // read below; a missing file is handled there
   let rebuilding = false;
@@ -203,7 +212,7 @@ export async function createDesktop({ state, open } = {}) {
   if (editorCopy) readFile(path.join(EDITOR_DIR, 'codium-server', 'product.json'), 'utf8').then(text => JSON.parse(text).commit, () => null)
     .then(commit => commit === EDITOR_COMMIT || installEditor().then(() => console.log('P9: editor server installed from the AppImage'),
       error => console.error('P9: the editor server was not installed from the AppImage: ' + error.message)));
-  const webDist = fileURLToPath(new URL('../web/dist/', import.meta.url));
+  const webDist = here('../web/dist/');
   const appSite = async () => {
     const page = new URL(PAGE_URL).pathname;
     // A packaged build reads now only the page hashed for its CSP, the rest when the window asks. A source checkout reads
@@ -238,12 +247,7 @@ export async function createDesktop({ state, open } = {}) {
   // a crash between the two never leaves a pet only in neither file.
   const writeSettings = (next) => {
     const [file, side] = splitPets(next);
-    const saved = settingsSaving.then(async () => {
-      await writeFile(sidePetsFile + '.tmp', JSON.stringify(side, null, 2) + '\n', { mode: 0o600 });
-      await rename(sidePetsFile + '.tmp', sidePetsFile);
-      await writeFile(settingsFile + '.tmp', JSON.stringify(file, null, 2) + '\n', { mode: 0o600 });
-      await rename(settingsFile + '.tmp', settingsFile);
-    });
+    const saved = settingsSaving.then(async () => { for (const [name, value] of [[sidePetsFile, side], [settingsFile, file]]) await replaceFile(name, JSON.stringify(value, null, 2) + '\n'); });
     settingsSaving = saved.catch(() => {});
     return saved;
   };
@@ -268,18 +272,20 @@ export async function createDesktop({ state, open } = {}) {
   const local = localService({ platform: process.platform, isPackaged: app.isPackaged, resources: process.resourcesPath, localState,
     get serverHost() { return serverHost; }, get server() { return server; }, get state() { return state; },
     unitOf, windowsTask, windowsTaskName, repairWindowsTask, restartWindowsTask, restartLinuxService, repairLinuxService, execFile, health,
-    daemonRequest, answered, restartServer: host => restartServer(host, sshCommand), ask: options => dialog.showMessageBox(window, options) });
+    daemonRequest, answered, restartServer: host => restartServer(host, sshCommand), ask });
   // D3: the remotes added in Settings, beside the ~/.ssh/config hosts. None is built in.
-  let remotes = Array.isArray(saved?.remotes) ? saved.remotes.filter(named) : [];
+  const savedHosts = key => Array.isArray(saved?.[key]) ? saved[key].filter(named) : [], savedFor = key => Object.entries(object(saved?.[key]) ? saved[key] : {});
+  let remotes = savedHosts('remotes');
   // The names chosen in Settings > Remote Connect: host ('' for this computer) -> a name shown in its place. None: its hostname.
   const machineName = n => typeof n === 'string' && (n = n.trim()) && n.length <= 64 && !/[\p{Cc}]/u.test(n) ? n : null;
-  let names = Object.fromEntries(Object.entries(saved?.names && typeof saved.names === 'object' ? saved.names : {}).flatMap(([h, n]) => (h === '' || named(h)) && machineName(n) ? [[h, machineName(n)]] : []).slice(0, 51));
-  // Row 79: P9's own ssh key, in its data folder; noKey: the remotes whose key offer got Don't ask again.
-  const sshKeyFile = path.join(app.getPath('userData'), 'ssh', 'p9_ed25519');
+  let names = Object.fromEntries(savedFor('names').flatMap(([h, n]) => (h === '' || named(h)) && machineName(n) ? [[h, machineName(n)]] : []).slice(0, 51));
+  const namesBut = host => { const { [host]: _, ...rest } = names; return rest; };
+  // P9's own ssh key, in its data folder; noKey: the remotes whose key offer got Don't ask again.
+  const sshKeyFile = profile('ssh', 'p9_ed25519');
   useKey(sshKeyFile);
-  let noKey = Array.isArray(saved?.noKey) ? saved.noKey.filter(named) : [];
+  let noKey = savedHosts('noKey');
   // O250, O258 (stablePort): host ('' for this computer's own editor) -> its editor ports, the one in use first. No prototype: a host may be named constructor.
-  const devPorts = Object.assign(Object.create(null), Object.fromEntries(Object.entries(saved?.devPorts && typeof saved.devPorts === 'object' ? saved.devPorts : {})
+  const devPorts = Object.assign(Object.create(null), Object.fromEntries(savedFor('devPorts')
     .map(([h, ports]) => [h, Array.isArray(ports) ? ports.filter(p => Number.isInteger(p) && p > 1023 && p < 65536) : []]).filter(([h, ports]) => (h === '' || named(h)) && ports.length)));
   // stablePort's kept and others for one editor; keepPort puts the port it got first and saves it.
   const portsOf = key => [devPorts[key] ?? [], new Set(Object.entries(devPorts).flatMap(([h, ports]) => h === key ? [] : ports))];
@@ -299,8 +305,8 @@ export async function createDesktop({ state, open } = {}) {
   let serverSaving = Promise.resolve();
   const keepServer = () => serverSaving = serverSaving.catch(() => {}).then(() => {
     const wrote = openOn;
-    return writeFile(serverFile + '.tmp', JSON.stringify({ host: serverHost, last: serverLast, remotes, keep: keeper.keep, noKey, devPorts, ...(openOn !== null && { openOn }), ...(Object.keys(names).length && { names }) }), { mode: 0o600 })
-      .then(() => rename(serverFile + '.tmp', serverFile)).then(() => { openOnKept = wrote; });
+    return replaceFile(serverFile, JSON.stringify({ host: serverHost, last: serverLast, remotes, keep: keeper.keep, noKey, devPorts, ...(openOn !== null && { openOn }), ...(Object.keys(names).length && { names }) }))
+      .then(() => { openOnKept = wrote; });
   });
   // The server update's last event, kept for a window that loads after it (a switch reloads the window); tellUpdate is
   // pointed at the window once it exists.
@@ -310,8 +316,9 @@ export async function createDesktop({ state, open } = {}) {
   // D15a (remote-install.mjs, threat model row 67; U6: no separate yes): the install on this remote, its last event for the
   // status poll; phase 'starting' while setUp tries startServer first.
   let remoteInstall = null;
+  const installFailed = (error, started) => { remoteInstall = { phase: 'failed', error, started }; };
   // P9's own package.json, not app.getVersion(): started as electron start.cjs (scripts/p9.mjs, the tests) that is Electron's version.
-  const ownVersion = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8')).version;
+  const version = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8')).version;
   // One attempt chain per choice (serverTry): retried 1 s, then doubling to 30 s; a drop starts it again.
   // Row 78: the ssh login waiting on the password window: { id, prompt, again, resolve }. One at a time; a new connect ends it.
   // dropped: the connection was up and fell (said in the password window). keyOffer: { host, id }, after a password login.
@@ -343,8 +350,8 @@ export async function createDesktop({ state, open } = {}) {
       if (!serverUpdating) {
         // Item 14 (server-update.mjs): an older server is updated from this app; a newer one only says to update this app.
         serverUpdating = true;
-        updateServer({ state: s.state, check: s.check, version: ownVersion, host: serverHost, live: () => attempt === serverTry,
-          checkout: !app.isPackaged && process.env.P9_PACKAGED !== '1' ? fileURLToPath(new URL('../../', import.meta.url)) : null,
+        updateServer({ state: s.state, check: s.check, version, host: serverHost, live: () => attempt === serverTry,
+          checkout: source ? checkoutRoot : null,
           reinstall: s.slim ? old => {
             if (attempt !== serverTry || remoteInstall?.phase === 'running') return;
             if (!slimFirst(serverHost, old)) return false; // L2: once per host and old version, each launch
@@ -374,7 +381,7 @@ export async function createDesktop({ state, open } = {}) {
       if (serverError === 'ssh-login-needed') { serverError = 'ssh-failed'; return; }
       // A start that said ok but whose P9 still does not answer 30 s later (setUp's until) stops with Try again, never
       // "Starting P9" forever; the timer below keeps trying, so a late answer still connects. Try again starts it again.
-      if ((remoteInstall?.phase === 'starting' && serverError !== 'server-no-p9' || remoteInstall?.phase === 'done') && remoteInstall.until < Date.now()) remoteInstall = { phase: 'failed', error: 'not-answering', started: remoteInstall.started };
+      if ((remoteInstall?.phase === 'starting' && serverError !== 'server-no-p9' || remoteInstall?.phase === 'done') && remoteInstall.until < Date.now()) installFailed('not-answering', remoteInstall.started);
       else if (serverError === 'server-no-p9' || serverError === 'server-not-answering') setUp(serverHost, serverError === 'server-not-answering');
       setTimeout(() => connect(attempt, Math.min(wait * 2, 30000)), wait);
     }
@@ -400,38 +407,40 @@ export async function createDesktop({ state, open } = {}) {
   if (process.platform === 'win32' && localState) health(localState).catch(local.wake);
   app.on('will-quit', () => { serverTry++; leaving.abort(); server?.close().catch(() => {}); forgetPassword(); }); // a held ssh password goes with the window
   // A profile with no pets folder yet gets the bundled Skipper through Add's checks; one the user removes stays removed.
-  if (!(await petsSoon)) await addPet(petsFolder, fileURLToPath(new URL('pets/skipper', import.meta.url))).catch(() => null);
+  if (!(await petsSoon)) await addPet(petsFolder, here('pets/skipper')).catch(() => null);
   // Copy buttons write plain text (threat model row 19) and turn-finished notices show (row 21); everything else, clipboard read included, stays refused.
   // Only for the shell itself: an artifact's frame (item 19, row 65) gets neither.
-  session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) => callback(details?.isMainFrame !== false && (permission === 'clipboard-sanitized-write' || permission === 'notifications')));
-  session.defaultSession.setPermissionCheckHandler((_contents, permission, _origin, details) => details?.isMainFrame !== false && (permission === 'clipboard-sanitized-write' || permission === 'notifications'));
+  const allowed = (permission, details) => details?.isMainFrame !== false && ['clipboard-sanitized-write', 'notifications'].includes(permission);
+  session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) => callback(allowed(permission, details)));
+  session.defaultSession.setPermissionCheckHandler((_contents, permission, _origin, details) => allowed(permission, details));
   // Item 19 (row 65), behind the frame's CSP: the window's session refuses every request a subframe makes; only the frame's page loads.
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
     let sub = false; try { sub = !!details.frame?.parent; } catch {} // no frame (a worker, a frame already gone): the CSP alone decides
     callback({ cancel: sub && !(details.resourceType === 'subFrame' && details.url === FRAME_URL) });
   });
-  const version = ownVersion;
   // Auto-update's lines (threat model row 39) and the rollback's (row 40) go to p9-update.log in the profile folder.
   // ponytail: never rotated, a few lines per check.
-  const updateLog = line => appendFile(path.join(app.getPath('userData'), 'p9-update.log'), new Date().toISOString() + ' ' + line + '\n').catch(() => {});
+  const updateLog = line => appendFile(profile('p9-update.log'), stamped(line)).catch(() => {});
   // AU5 (threat model row 40, rollback.mjs): wherever updates are on, each start is watched. A version never seen healthy
   // that has failed 2 starts goes back to the newest healthy one, through the launcher outside the install, and quits.
   const watched = offReason({ packaged: app.isPackaged, resources: process.resourcesPath, platform: process.platform, env: process.env }) === null;
-  const startFile = path.join(app.getPath('userData'), 'update-state.json'), share = shareRoot();
+  const startFile = profile('update-state.json'), share = shareRoot();
   // D13: once per start, read before the window asks: the version this profile ran before, when this start is an update.
-  let whatsNew = (from => from === null ? null : { version: ownVersion, from, link: 'https://github.com/' + REPO + '/releases/tag/v' + ownVersion })(updatedFrom(app.getPath('userData'), ownVersion));
+  let whatsNew = (from => from === null ? null : { version, from, link: 'https://github.com/' + REPO + '/releases/tag/v' + version })(updatedFrom(app.getPath('userData'), version));
   // The black box (p9-events.jsonl, apps/server/events.cjs), which start.cjs opened. It writes stop at will-quit, which
   // goBack's app.exit and a Windows session end skip, so those two write it here: neither is a crash.
-  const blackBox = path.join(app.getPath('userData'), 'p9-events.jsonl');
+  const blackBox = profile('p9-events.jsonl'), record = (proc, kind, more) => events.record(blackBox, { proc, kind, ...more });
   // Every 30 s, one heartbeat line per Electron process, named as the gone lines name them (Browser is main, Tab the window).
   const PROC = { Browser: 'main', Tab: 'window' };
   startHeartbeat({ record: (event) => events.record(blackBox, event), sample: () => ({ lines: app.getAppMetrics().map((metric) => ({
     proc: PROC[metric.type] ?? metric.type.toLowerCase(), pid: metric.pid, mem: metric.memory.workingSetSize * 1024, cpu: Math.round(metric.cpu.percentCPUUsage * 10) / 10 })) }) });
+  // A profile folder that cannot be written loses the watch, not the app.
+  const keepStart = (start, log) => { try { writeState(startFile, start); } catch (error) { log('update-state.json not written: ' + error.message); } };
   const goBack = (start, to) => {
-    events.record(blackBox, { proc: 'main', kind: 'stop', reason: 'rollback' });
+    record('main', 'stop', { reason: 'rollback' });
     // Sync lines, and the exit only once the launcher's start is known: app.exit drops pending writes.
-    const line = text => { try { appendFileSync(path.join(app.getPath('userData'), 'p9-update.log'), new Date().toISOString() + ' ' + text + '\n'); } catch {} };
-    const save = () => { try { writeState(startFile, start); } catch (error) { line('update-state.json not written: ' + error.message); } };
+    const line = text => { try { appendFileSync(profile('p9-update.log'), stamped(text)); } catch {} };
+    const save = () => keepStart(start, line);
     // The count is saved now and cleared only once the launcher has started: a launcher that does not start leaves it, so
     // the next start of this version goes back again at once. skip goes in now: a launcher reported as not started may
     // still run, and the version it puts back must not be offered this one again. A second launcher in a row that does not
@@ -442,6 +451,7 @@ export async function createDesktop({ state, open } = {}) {
     save();
     const started = (text) => { rolledBack(start, version); save(); line(text); };
     const notStarted = (text) => { if (retry) { rolledBack(start, version); save(); } line(text); };
+    const failed = why => 'rollback launcher did not start: ' + why;
     line(`rollback: ${version} failed 2 starts, going back to ${to}`);
     const { file, args, env, launcher } = launcherCommand({ to, from: version });
     // The exact command, and the names (not values) of what it inherits: the CI step replays it.
@@ -453,7 +463,7 @@ export async function createDesktop({ state, open } = {}) {
       // cost the hop its CREATE_NO_WINDOW. Not 'close': the launcher inherits the pipes' handles and holds them open.
       let output = '', errors = '', finished = false;
       const done = (text, ok) => { if (finished) return; finished = true; clearTimeout(timer); (ok ? started : notStarted)(text); app.exit(0); };
-      const timer = setTimeout(() => done('rollback launcher did not start: the hop did not answer in 60 s'), 60000);
+      const timer = setTimeout(() => done(failed('the hop did not answer in 60 s')), 60000);
       try {
         const hop = spawn(file, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env });
         hop.stdout.on('data', (data) => {
@@ -462,10 +472,10 @@ export async function createDesktop({ state, open } = {}) {
           if (pid) done(`rollback launcher started (pid ${pid})`, true);
         });
         hop.stderr.on('data', (data) => { errors += data; });
-        hop.on('error', (error) => done('rollback launcher did not start: ' + error.message));
+        hop.on('error', (error) => done(failed(error.message)));
         // Output still in the pipe when the hop exits gets 1 s.
-        hop.on('exit', (code) => setTimeout(() => done(`rollback launcher did not start: hop exit ${code}: ` + (output + errors).slice(-2000)), 1000));
-      } catch (error) { done('rollback launcher did not start: ' + error.message); }
+        hop.on('exit', (code) => setTimeout(() => done(failed(`hop exit ${code}: ` + (output + errors).slice(-2000))), 1000));
+      } catch (error) { done(failed(error.message)); }
       return;
     }
     // The launcher's own output (an sh error before its first rollback.log line) goes to rollback-launch.log beside
@@ -475,8 +485,8 @@ export async function createDesktop({ state, open } = {}) {
     try {
       const child = spawn(file, args, { detached: true, stdio: ['ignore', out, out], windowsHide: true, env });
       child.on('spawn', () => { started(`rollback launcher started (pid ${child.pid})`); child.unref(); app.exit(0); });
-      child.on('error', error => { notStarted('rollback launcher did not start: ' + error.message); app.exit(0); });
-    } catch (error) { notStarted('rollback launcher did not start: ' + error.message); app.exit(0); }
+      child.on('error', error => { notStarted(failed(error.message)); app.exit(0); });
+    } catch (error) { notStarted(failed(error.message)); app.exit(0); }
   };
   // A deliberate quit (the user quits or closes the last window) before the start is healthy clears it; a crash emits no
   // event, so it still counts at the next start. Sync: Electron does not wait for promises on quit. session-end is a Windows
@@ -484,34 +494,30 @@ export async function createDesktop({ state, open } = {}) {
   const quitting = () => {
     const now = readState(startFile);
     if (!quit(now, version)) return;
-    try { writeState(startFile, now); } catch (error) { updateLog('update-state.json not written: ' + error.message); }
+    keepStart(now, updateLog);
     updateLog(`quit before a healthy start of ${version}: not counted`);
   };
   if (watched) {
     const start = readState(startFile), to = begin(start, version);
-    // A profile folder that cannot be written loses the watch, not the app.
-    try { writeState(startFile, start); } catch (error) { updateLog('update-state.json not written: ' + error.message); }
+    keepStart(start, updateLog);
     if (to) { goBack(start, to); return null; }
     app.on('before-quit', quitting);
   }
-  // MT1: Rebuild + reload is for source checkouts only; P9_PACKAGED=1 lets a test see what a packaged build shows.
-  const source = !app.isPackaged && process.env.P9_PACKAGED !== '1';
   // No OS title bar on Windows and Linux; P9's top row is the title bar (drag region in next.css) and the window
   // buttons are drawn over its right end, in the theme's foreground (p9:look). macOS keeps its own title bar.
   const overlay = process.platform !== 'darwin' && { color: '#00000000', symbolColor: '#ffffff', height: 44 };
   const window = new BrowserWindow({ width: 1440, height: 900, minWidth: 720, minHeight: 600, backgroundColor: '#000000',
     ...(overlay && { titleBarStyle: 'hidden', titleBarOverlay: overlay }),
-    webPreferences: { preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)), sandbox: true, contextIsolation: true,
-      nodeIntegration: false, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false,
+    webPreferences: { preload: here('./preload.cjs'), ...LOCKED,
       additionalArguments: ['--p9-version=' + version, '--p9-defaults=' + JSON.stringify(DEFAULT_SETTINGS), ...(process.env.P9_FIRST_RUN === 'off' ? ['--p9-first-run=off'] : []), // the test runs click the shell straight away
         ...(source ? ['--p9-source'] : []), ...(source && /^\d+$/.test(process.env.P9_SEND_CAP_MS ?? '') ? ['--p9-send-cap=' + process.env.P9_SEND_CAP_MS] : [])] } });
   window.removeMenu();
   // D13.5: opens maximised every time. ponytail: a later un-maximise is not remembered; a saved flag if people ask.
   window.maximize();
   // O135 part B: the offer to move a service that runs another copy onto the installed daemon (installed-offer.mjs).
-  if (serviceResult) offerInstalled({ home: os.homedir(), state: localState, ownVersion, box: o => dialog.showMessageBox(window, o), destroyed: () => window.isDestroyed(),
+  if (serviceResult) offerInstalled({ home: os.homedir(), state: localState, ownVersion: version, box: ask, destroyed: () => window.isDestroyed(),
     health, useInstalledDaemon, updateLog, stat, readFile, mkdir, writeFile }, serviceResult);
-  window.on('session-end', () => events.record(blackBox, { proc: 'main', kind: 'stop', reason: 'session-end' }));
+  window.on('session-end', () => record('main', 'stop', { reason: 'session-end' }));
   if (watched) {
     window.on('session-end', quitting);
     const ready = new Promise(resolve => window.once('ready-to-show', resolve));
@@ -544,7 +550,7 @@ export async function createDesktop({ state, open } = {}) {
       markShown(share, record);
       const log = sanitize(await rollbackLog({ share, profile: app.getPath('userData') }));
       updateLog('rollback notice shown');
-      const { response } = await dialog.showMessageBox(window, { type: 'warning', title: 'P9 went back to ' + record.to,
+      const { response } = await ask({ type: 'warning', title: 'P9 went back to ' + record.to,
         message: `P9 ${record.from} did not start, so P9 went back to ${record.to}.`,
         detail: 'Your workspace and chats are as you left them, and P9 works as before. P9 will not install ' + record.from
           + ' again; a newer version will come as usual.\n\nReport on GitHub opens a prefilled bug report in your browser with the log below '
@@ -556,22 +562,21 @@ export async function createDesktop({ state, open } = {}) {
     }).catch(error => updateLog('rollback notice failed: ' + error.message));
   }
   window.webContents.on('dom-ready', () => window.webContents.setZoomFactor(settings.zoom));
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  noPopups(window.webContents);
   window.webContents.on('context-menu', (_event, params) => {
     const menu = windowMenu(window.webContents, clipboard, params);
     if (menu.length) Menu.buildFromTemplate(menu).popup({ window });
   });
   window.webContents.on('will-navigate', (event, url) => { if (url !== PAGE_URL) event.preventDefault(); });
   window.webContents.on('will-frame-navigate', event => { if (!event.isMainFrame && event.url !== FRAME_URL) event.preventDefault(); }); // item 19: only the artifact frame's page
-  window.webContents.on('will-attach-webview', event => event.preventDefault());
   // Freeze record (the window froze until the app was closed and reopened): when the window
   // stops answering, the JavaScript it is stuck in goes to p9-freeze.log in the profile folder, then how long it lasted.
   // "no stack" means it was stuck outside JavaScript (layout, paint, an IPC wait). Kept as daemon.log is (trimLog): over 5 MB
   // it goes to p9-freeze.log.1 and starts again, checked before each line; the lines are written one at a time, in order.
-  const freezeLog = path.join(app.getPath('userData'), 'p9-freeze.log');
+  const freezeLog = profile('p9-freeze.log');
   let noting = Promise.resolve();
   const note = line => {
-    const text = new Date().toISOString() + ' ' + line + '\n';
+    const text = stamped(line);
     noting = noting.then(() => trimLog(freezeLog)).then(() => appendFile(freezeLog, text)).catch(() => {});
   };
   // The same moments go to the black box. hang is dated at the freeze; a recovery inside the stack wait is written after
@@ -582,23 +587,21 @@ export async function createDesktop({ state, open } = {}) {
     const at = new Date(frozeAt).toISOString();
     hanging = Promise.race([window.webContents.mainFrame.collectJavaScriptCallStack().catch(() => null), new Promise(resolve => setTimeout(resolve, 5000))]).then(stack => {
       note(stack ? 'stuck in:' + stack.replace(/\s*\n\s*/g, ' | ') : 'no stack: not stuck in JavaScript');
-      events.record(blackBox, { proc: 'window', kind: 'hang', at, stack: stack || null, ...!stack && { reason: 'no-stack' } });
+      record('window', 'hang', { at, stack: stack || null, ...!stack && { reason: 'no-stack' } });
     });
   });
   window.webContents.on('responsive', () => {
     const after = `after ${Math.round((Date.now() - frozeAt) / 1000)} s`, at = new Date().toISOString();
     note('window responsive again ' + after);
-    hanging.then(() => events.record(blackBox, { proc: 'window', kind: 'recovered', at, reason: after }));
+    hanging.then(() => record('window', 'recovered', { at, reason: after }));
   });
-  window.webContents.on('render-process-gone', (_event, details) => {
-    note('window process gone: ' + details.reason);
-    events.record(blackBox, { proc: 'window', kind: 'gone', reason: details.reason, exitCode: details.exitCode });
-  });
+  const gone = (proc, shown, { reason, exitCode }) => {
+    note(shown + ' process gone: ' + reason);
+    record(proc, 'gone', { reason, exitCode });
+  };
+  window.webContents.on('render-process-gone', (_event, details) => gone('window', 'window', details));
   // type GPU or Utility (Electron's names), as gpu or utility.
-  app.on('child-process-gone', (_event, details) => {
-    note(details.type + ' process gone: ' + details.reason);
-    events.record(blackBox, { proc: details.type.toLowerCase(), kind: 'gone', reason: details.reason, exitCode: details.exitCode });
-  });
+  app.on('child-process-gone', (_event, details) => gone(details.type.toLowerCase(), details.type, details));
   const fromPage = event => event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame && event.senderFrame.url === PAGE_URL;
   // A handler for calls from the loaded page (onPage) or Dev Focus's (onDev) only. checks: one per argument, or one function of
   // them all; a call that fails them is refused.
@@ -641,7 +644,7 @@ export async function createDesktop({ state, open } = {}) {
       const h = state && await health(state);
       // O135: an update can leave the service on another daemon (a unit or drop-in naming an older copy). Say which, and where
       // it runs from (/health from; a daemon older than #261 has none), instead of Daemon connected.
-      const other = versionNote(ownVersion, h, missingLib);
+      const other = versionNote(version, h, missingLib);
       if (h?.status === 'ok') return { status: 'ok', ...(h.savedWorkspace ? { savedWorkspace: h.savedWorkspace, workspace: h.workspace } : {}), ...(other && { note: other }) };
     } catch {}
     if (process.platform !== 'win32' || !state) return { status: 'unavailable', ...(missingLib && { reason: 'missing-library', library: missingLib }) };
@@ -649,9 +652,7 @@ export async function createDesktop({ state, open } = {}) {
     return { status: 'unavailable', reason: local.reason() };
   }));
   // The plan windows: /next's card (Part 2 PR 5b) reads them, so the loaded page may ask.
-  ipcMain.handle('p9:usage', onPage([], async () => {
-    return await askDaemon('GET', '/usage') ?? NO_USAGE;
-  }));
+  ipcMain.handle('p9:usage', onPage([], async () => await askDaemon('GET', '/usage') ?? NO_USAGE));
   // A3 (2): the Usage window's Tokens and Cost tabs (/next's Usage page, from the loaded page), one range of the route's (usage-turns.mjs RANGES) a call.
   ipcMain.handle('p9:usage-turns', onPage([oneOf(1, 7, 30, 90)], async (days) => {
     if (!state) return NO_USAGE;
@@ -663,7 +664,6 @@ export async function createDesktop({ state, open } = {}) {
   ipcMain.handle('p9:anymouse', onPage([object], async (payload) => {
     // /next's top bar (the loaded page) sends it.
     if (!state) return NO_DAEMON;
-    let result;
     // A bug note carries p9 doctor's check of this computer (scripts/doctor.mjs), names, addresses and keys removed; the
     // box says so. A check that fails, or a note it would push past the 50,000 limit, sends the note as written.
     let note = payload;
@@ -674,9 +674,8 @@ export async function createDesktop({ state, open } = {}) {
       const text = payload.text.trim() + '\n\n<details><summary>p9 doctor</summary>\n\n```\n' + report + '\n```\n</details>';
       if (report && text.length <= 50000) note = { ...payload, text };
     }
-    try { result = await daemonRequest(state, 'POST', '/anymouse', note); }
-    catch { return NO_DAEMON; }
-    const open = result.body?.open;
+    const result = await askDaemon('POST', '/anymouse', note), open = result?.body?.open;
+    if (!result) return NO_DAEMON;
     if (open === undefined) return result;
     if (typeof open !== 'string' || !open.startsWith(NEW_ISSUE) || /[\s]/.test(open)) return { status: 502, body: { error: 'request-refused' } };
     await openOutside(open);
@@ -689,16 +688,17 @@ export async function createDesktop({ state, open } = {}) {
   ipcMain.handle('p9:agent-login', onPage((action, agent, code) => (action === 'state' ? agent === undefined : ['start', 'open', 'code', 'stop'].includes(action) && text(agent) && Object.hasOwn(SIGN_IN_ORIGINS, agent)) && (action === 'code') === (code !== undefined), async (action, agent, code) => {
     if (!state) return NO_DAEMON;
     try {
-      if (action === 'start') return await daemonRequest(state, 'POST', '/setup/login', { agent });
-      if (action === 'code') return await daemonRequest(state, 'POST', '/setup/login/code', { agent, code });
-      if (action === 'stop') return await daemonRequest(state, 'POST', '/setup/login/stop', { agent });
+      const to = { start: '', code: '/code', stop: '/stop' }[action];
+      if (to !== undefined) return await daemonRequest(state, 'POST', '/setup/login' + to, { agent, code });
       const result = await daemonRequest(state, 'GET', '/setup/login');
       if (result.status !== 200) return result;
-      if (action === 'state') return { status: 200, body: Object.fromEntries(Object.keys(SIGN_IN_ORIGINS).map(name => [name,
-        { running: result.body[name]?.running === true, url: typeof result.body[name]?.url === 'string' && signInUrl(name, result.body[name].url) !== null,
-          code: SIGN_IN_KIND[name] === 'device-code' && typeof result.body[name]?.code === 'string' && DEVICE_CODE.test(result.body[name].code) ? result.body[name].code : null,
-          unsupported: result.body[name]?.unsupported === true, exit: Number.isInteger(result.body[name]?.exit) ? result.body[name].exit : null }])) };
-      const open = typeof result.body[agent]?.url === 'string' ? signInUrl(agent, result.body[agent].url) : null;
+      const page = name => { const url = result.body[name]?.url; return text(url) ? signInUrl(name, url) : null; };
+      if (action === 'state') return { status: 200, body: Object.fromEntries(Object.keys(SIGN_IN_ORIGINS).map(name => {
+        const { running, code, unsupported, exit } = result.body[name] ?? {};
+        return [name, { running: running === true, url: page(name) !== null, code: SIGN_IN_KIND[name] === 'device-code' && matching(DEVICE_CODE)(code) ? code : null,
+          unsupported: unsupported === true, exit: Number.isInteger(exit) ? exit : null }];
+      })) };
+      const open = page(agent);
       if (!open) return { status: 409, body: { error: 'no-sign-in-page' } };
       await openOutside(open);
       return { status: 200, body: { opened: true } };
@@ -814,6 +814,14 @@ export async function createDesktop({ state, open } = {}) {
   }));
   let dockSocket = null, dockSerial = 0;
   const endDock = () => { dockSerial++; dockSocket?.terminate(); dockSocket = null; };
+  // The window goes on to host's daemon (null: this computer's). Dev Focus follows: the next show asks the new daemon (its own
+  // editor, or the server's). Open Folder's choice was the old machine's.
+  const moveTo = async host => {
+    await useServer(host);
+    devFolder = null; devServing = null; devRoot = null;
+    if (devView) reopenDev();
+    setTimeout(() => { if (!window.isDestroyed()) window.webContents.reload(); });
+  };
   // Settings > Server: no argument reads the mode and the ~/.ssh/config hosts; null is Local; a host name connects there, and
   // the window reloads onto that daemon. Neither daemon is stopped.
   ipcMain.handle('p9:server', onPage([maybe(orNull(isHost))], async (to) => {
@@ -822,11 +830,7 @@ export async function createDesktop({ state, open } = {}) {
     endDock(); outer.closePreview(); // the preview's relay was the old machine's
     // O8: a Connect right after Disconnect waits for that stop, then starts P9 again, unless a newer ask came meanwhile.
     if (stopping.has(to)) { await stopping.get(to); if (mine !== intent) return { ok: true, superseded: true }; }
-    await useServer(to);
-    // Dev Focus follows: the next show asks the new daemon (its own editor, or the server's). Open Folder's choice was this computer's.
-    devFolder = null; devServing = null; devRoot = null;
-    if (devView) reopenDev();
-    setTimeout(() => { if (!window.isDestroyed()) window.webContents.reload(); });
+    await moveTo(to);
     return { ok: true };
   }));
   // O8: Disconnect turns P9 off on the remote it leaves (stopServer); Switch (p9:server with another host) leaves it running.
@@ -838,10 +842,7 @@ export async function createDesktop({ state, open } = {}) {
     if (!host) return { ok: false };
     ++intent;
     endDock(); outer.closePreview();
-    await useServer(null);
-    devFolder = null; devServing = null; devRoot = null;
-    if (devView) reopenDev();
-    setTimeout(() => { if (!window.isDestroyed()) window.webContents.reload(); });
+    await moveTo(null);
     for (let busy; busy !== remoteBusy.get(host);) await (busy = remoteBusy.get(host)); // a full-there install hands on to a second one
     // Connected to it again meanwhile: that newer Connect wins, and P9 there stays on.
     if (serverHost === host) return { ok: true, stopped: 'kept' };
@@ -851,7 +852,7 @@ export async function createDesktop({ state, open } = {}) {
     if (stopping.get(host) === done) stopping.delete(host);
 
     if (stopped === 'failed' && !window.isDestroyed()) {
-      dialog.showMessageBox(window, { type: 'warning', title: 'P9 is still on ' + host, message: 'P9 could not turn itself off on ' + host + '.',
+      ask({ type: 'warning', title: 'P9 is still on ' + host, message: 'P9 could not turn itself off on ' + host + '.',
         detail: 'This window is back on this computer. P9 on ' + host + ' keeps running: connect to it and press Disconnect again, or stop it there.' }).catch(() => {});
     }
     return { ok: true, stopped };
@@ -868,18 +869,18 @@ export async function createDesktop({ state, open } = {}) {
     // A wrong password keeps what the window showed: the same list and command, asked again.
     const tell = e => { if (serverHost === host) remoteInstall = { ...(/^(wrong-password|not-allowed)$/.test(e.error ?? '') && { need: asked?.need, command: asked?.command }), ...e, started }; };
     const job = (async () => {
-      const slim = full || keep ? null : await slimSource({ packaged: app.isPackaged || process.env.P9_PACKAGED === '1', resources: process.resourcesPath, temp: () => app.getPath('temp') });
+      const slim = full || keep ? null : await slimSource({ packaged: !source, resources: process.resourcesPath, temp: () => app.getPath('temp') });
       try {
-        const e = slim ? await installRemote({ host, ssh: sshCommand, version: ownVersion, archive: slimArchive(slim.folder), slim: true, admin, tell })
-          : await installRemote({ host, ssh: sshCommand, version: ownVersion, keep, admin, tell,
-            archive: !app.isPackaged && process.env.P9_PACKAGED !== '1' ? sourceArchive(fileURLToPath(new URL('../../', import.meta.url))) : null });
+        const e = slim ? await installRemote({ host, ssh: sshCommand, version, archive: slimArchive(slim.folder), slim: true, admin, tell })
+          : await installRemote({ host, ssh: sshCommand, version, keep, admin, tell,
+            archive: source ? sourceArchive(checkoutRoot) : null });
         if (e.phase === 'full-there' && serverHost === host) return void runInstall(admin, { full: true, keep });
         // 30 s for the new P9 to answer, as a start gets; then Try again, never "Connecting…" forever.
         if (e.phase === 'done' && serverHost === host) { remoteInstall = { ...remoteInstall, until: Date.now() + 30000 }; await useServer(host); }
       } finally {
         if (slim?.built) await rm(slim.folder, { recursive: true, force: true }).catch(() => {});
       }
-    })().catch(error => { remoteInstall = { phase: 'failed', error: error.message, started }; });
+    })().catch(error => installFailed(error.message, started));
     busyWith(host, job);
     return { ok: true };
   };
@@ -894,10 +895,10 @@ export async function createDesktop({ state, open } = {}) {
       remoteInstall = { phase: 'starting', started };
       busyWith(host, startServer(host, sshCommand).then(r => {
         if (serverHost !== host || remoteInstall?.started !== started) return;
-        if (r !== 'ok') return void (answers ? (remoteInstall = { phase: 'failed', error: 'not-answering', started }) : runInstall());
+        if (r !== 'ok') return void (answers ? installFailed('not-answering', started) : runInstall());
         remoteInstall = { phase: 'starting', started, until: Date.now() + 30000 };
         return useServer(host);
-      }).catch(error => { remoteInstall = { phase: 'failed', error: error.message, started }; }));
+      }).catch(error => installFailed(error.message, started)));
     } else if (!answers && remoteInstall?.phase === 'starting' && remoteInstall.until < Date.now()) runInstall();
   };
   // Row I2: the admin password typed into the window, for the one admin step this remote is waiting on: the install's
@@ -985,8 +986,7 @@ export async function createDesktop({ state, open } = {}) {
     return name === undefined && (action === 'open-on' ? at === null || at === '' || isHost(at) : ['add', 'remove'].includes(action) && isHost(at));
   }, async (action, host, name) => {
     if (action === 'name') {
-      const { [host]: _, ...rest } = names;
-      const next = name ? { ...rest, [host]: machineName(name) } : rest;
+      const next = name ? { ...namesBut(host), [host]: machineName(name) } : namesBut(host);
       if (Object.keys(next).length > 51) throw new Error('too-many-names'); // ponytail: this computer and 50 remotes
       names = next;
       await keepServer();
@@ -996,7 +996,7 @@ export async function createDesktop({ state, open } = {}) {
     // gives its choice up (unless a newer choice was made since, even the same value), so no later save writes it unasked.
     if (action === 'open-on') { const turn = ++openOnTurn; openOn = host; try { await keepServer(); } catch (error) { if (turn === openOnTurn) openOn = openOnKept; throw error; } return { remotes, openOn: openOnKept }; }
     remotes = action === 'add' ? [...new Set([...remotes, host])].slice(-50) : remotes.filter(h => h !== host); // ponytail: 50 kept, the oldest go
-    if (action === 'remove') { noKey = noKey.filter(h => h !== host); const { [host]: _, ...rest } = names; names = rest; } // row 79: a removed remote's Don't ask again, and its name, go with it
+    if (action === 'remove') { noKey = noKey.filter(h => h !== host); names = namesBut(host); } // row 79: a removed remote's Don't ask again, and its name, go with it
     await keepServer();
     return { remotes };
   }));
@@ -1011,7 +1011,7 @@ export async function createDesktop({ state, open } = {}) {
     const ws = new WebSocket('ws+unix:' + (credentials.socketPath ?? path.join(state, 'daemon.sock')) + ':/terminals/' + id + '/socket',
       { origin: ORIGIN, headers: { host: 'p9.local', cookie: 'p9=' + credentials.cookie, 'x-p9-csrf': credentials.csrf } });
     dockSocket = ws;
-    const tell = message => { if (!window.isDestroyed()) window.webContents.send('p9:terminal', serial, message); };
+    const tell = message => toPage('p9:terminal', serial, message);
     ws.on('open', () => tell({ open: true }));
     ws.on('message', (data, binary) => tell(binary ? { bytes: new Uint8Array(data) } : { text: String(data) }));
     ws.on('close', code => { if (dockSocket === ws) dockSocket = null; tell({ close: code }); });
@@ -1035,7 +1035,7 @@ export async function createDesktop({ state, open } = {}) {
   // The editor page's build (about 18 MB; review item 22), kept while its index.html keeps the same mtime: every Dev Focus open
   // and reopen used to read it all again. Any build (Rebuild or a hand-run pnpm build:dev, which empties and rewrites dist)
   // writes a new index.html, so the next open reads the new build. A failed stat or read is tried again on the next open.
-  const devDist = fileURLToPath(new URL('../dev/dist/', import.meta.url));
+  const devDist = here('../dev/dist/');
   let devBuild = null, devBuilt = null;
   const devAssets = async () => {
     const built = await stat(path.join(devDist, 'index.html')).then(info => info.mtimeMs, () => null);
@@ -1107,7 +1107,7 @@ export async function createDesktop({ state, open } = {}) {
     return { port, token: body.token, commit: body.commit, data: body.data, server: host };
   };
   // O294: a replaced or lost editor page takes what it said with it; the shell goes back to the whole view until the new page speaks.
-  const devFilesGone = () => { outer.devFiles = null; outer.devOnly = false; if (!window.isDestroyed()) window.webContents.send('p9:dev-files', null); };
+  const devFilesGone = () => { outer.devFiles = null; outer.devOnly = false; toPage('p9:dev-files', null); };
   const openDev = () => dev ??= trackOpen((async () => {
     // FIX2: a newer open (reopenDev) owns the page from here; an older one still running when it ends writes nothing.
     const mine = ++devGen, next = {};
@@ -1123,15 +1123,13 @@ export async function createDesktop({ state, open } = {}) {
     const clipboardOk = (permission, main) => permission === 'clipboard-sanitized-write' || (permission === 'clipboard-read' && main);
     devSession.setPermissionRequestHandler((_contents, permission, callback, details) => callback(clipboardOk(permission, details?.isMainFrame === true && details.requestingUrl?.startsWith(DEV_URL))));
     devSession.setPermissionCheckHandler((_contents, permission, origin, details) => clipboardOk(permission, details?.isMainFrame === true && (details.requestingUrl ?? origin + '/').startsWith(DEV_URL)));
-    devView = new WebContentsView({ webPreferences: { preload: fileURLToPath(new URL('./dev-preload.cjs', import.meta.url)), session: devSession, sandbox: true,
-      contextIsolation: true, nodeIntegration: false, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false } });
+    devView = new WebContentsView({ webPreferences: { preload: here('./dev-preload.cjs'), session: devSession, ...LOCKED } });
     devView.setBackgroundColor('#05070e');
     devView.webContents.on('dom-ready', () => devView?.webContents.setZoomFactor(settings.zoom));
-    devView.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    noPopups(devView.webContents);
     devView.webContents.on('will-navigate', (event, url) => { if (!isDevPage(url)) event.preventDefault(); });
     // Subframes (the workbench's webviews) stay on p9://dev/ and p9://webview/; the CSP's frame-src says the same.
     devView.webContents.on('will-frame-navigate', event => { if (!event.isMainFrame && !event.url.startsWith(DEV_URL) && !event.url.startsWith(WEBVIEW_URL) && !/^about:(blank|srcdoc)$/.test(event.url)) event.preventDefault(); });
-    devView.webContents.on('will-attach-webview', event => event.preventDefault());
     // Only the view in use: a replaced view's end says nothing about the one that took its place (#581 r1).
     const view = devView;
     devView.webContents.on('render-process-gone', () => { if (view !== devView) return; dev = null; devReady = false; devFilesGone(); });
@@ -1190,6 +1188,7 @@ export async function createDesktop({ state, open } = {}) {
     if (config.error) dev = null;
     return config;
   })()).catch(error => { dev = null; throw error; });
+  const showDev = () => openDev().catch(error => console.error('p9: Dev Focus failed to open:', error.message));
   // Every open still running, older ones included (reopenDev starts a new one without waiting): devAgain waits for them.
   function trackOpen(open) { devOpening.add(open); open.finally(() => devOpening.delete(open)).catch(() => {}); return open; }
   // A new folder (Open Folder, a workspace change) loads a new editor page in the same place; its open-ready delivers what is queued.
@@ -1197,7 +1196,7 @@ export async function createDesktop({ state, open } = {}) {
     if (!devView) return;
     const bounds = devView.getBounds(), shown = devView.getVisible();
     dev = null;
-    openDev().catch(error => console.error('p9: Dev Focus failed to open:', error.message));
+    showDev();
     devView.setBounds(bounds);
     devView.setVisible(shown);
     if (shown) devView.webContents.focus();
@@ -1251,7 +1250,7 @@ export async function createDesktop({ state, open } = {}) {
   // "Don't ask again" on Trust this folder? (U2, review 2 L4): per place (this computer or the server's host), honoured only
   // while Unrestricted mode is on, and dropped by the first check that finds the mode off there (dev-folder.mjs).
   // ponytail: no Settings switch to clear it; turning the mode off and opening a folder, or deleting p9-trust.json, does.
-  const trustFile = path.join(app.getPath('userData'), 'p9-trust.json'), trustPlace = () => serverHost ?? 'local';
+  const trustFile = profile('p9-trust.json'), trustPlace = () => serverHost ?? 'local';
   const trustText = () => readFile(trustFile, 'utf8').catch(() => '');
   const trustAll = async () => trusted(await trustText(), trustPlace());
   const trust = async on => { const next = setTrust(await trustText(), trustPlace(), on); if (next) await writeFile(trustFile, next, { mode: 0o600 }).catch(() => {}); };
@@ -1259,7 +1258,7 @@ export async function createDesktop({ state, open } = {}) {
   // so the reply is not sent to the page being replaced.
   const folderSide = {
     get server() { return serverHost; }, health: async () => state && health(state), request: (...a) => daemonRequest(state, ...a), failedReply, realpath,
-    pick: options => dialog.showOpenDialog(window, options), ask: options => dialog.showMessageBox(window, options),
+    pick: options => dialog.showOpenDialog(window, options), ask,
     get folder() { return devFolder; }, setFolder: next => { devFolder = next; }, loose: looseNow, trustAll, trust,
     platform: process.platform, sep: path.sep, reopen: () => setTimeout(reopenDev),
   };
@@ -1273,24 +1272,24 @@ export async function createDesktop({ state, open } = {}) {
     return openFolder(folderSide, [], join.isAbsolute(folder) ? folder : join.join(workspace, folder));
   }));
   // The loaded page places the view (Dev Focus).
-  ipcMain.handle('p9:dev-view', onPage([b => !!b && flag(b.visible) && (!b.visible || ['x', 'y', 'width', 'height'].every(key => pixels(b[key]))) && maybe(flag)(b.only) && maybe(oneOf(false))(b.focus)], async (b) => {
+  ipcMain.handle('p9:dev-view', onPage([b => !!b && flag(b.visible) && (!b.visible || isPlace(b)) && maybe(flag)(b.only) && maybe(oneOf(false))(b.focus)], async (b) => {
     if (!b.visible) { devView?.setVisible(false); return { ok: true }; }
     const shown = devView?.getVisible();
     // D11 (the editor side flashed white while sliding, only when not connected): a failed start
     // left dev unset, so each placement (every frame of a drag) built a new view. Shown and failed, a placement only moves it; coming
     // back to Dev Focus tries again, as the page says.
-    if (!(shown && devFailed)) openDev().catch(error => console.error('p9: Dev Focus failed to open:', error.message));
+    if (!(shown && devFailed)) showDev();
     // Server mode: coming back asks the server's daemon again, for an editor that ended while the tunnel stayed up (devAgain).
     if (!shown) devAgain();
     // The shell measures in its own (zoomed) CSS pixels; the view is placed in window pixels.
-    const z = window.webContents.getZoomFactor(), px = value => Math.round(value * z);
+    const place = placed(b, window.webContents.getZoomFactor());
     // O294: only = the shell shows the view files-only (no editor tab open, a panel beside it). The editor page is told the
     // width the view gets then (false when not), before the view is sized: it gives its file list the editor area's width
     // only while its own width is that one, so a resize and this message may arrive in either order (#581 r1). The width is
     // in the editor page's own CSS pixels (the window's pixels over the page's zoom), which is what the page measures (#581 r2).
-    const only = b.only ? Math.round(px(b.width) / devView.webContents.getZoomFactor()) : false;
+    const only = b.only ? Math.round(place.width / devView.webContents.getZoomFactor()) : false;
     if (only !== outer.devOnly) { outer.devOnly = only; devView.webContents.send('p9dev:only', only); }
-    devView.setBounds({ x: px(b.x), y: px(b.y), width: px(b.width), height: px(b.height) });
+    devView.setBounds(place);
     devView.setVisible(true);
     // focus false: shown again after a menu, popover or dialog of the page, the keys stay with the page.
     if (!shown && b.focus !== false) devView.webContents.focus();
@@ -1321,13 +1320,13 @@ export async function createDesktop({ state, open } = {}) {
     return settings;
   }));
   // The usage ping's switch. No argument reads it ({ address, on, asked }); a boolean sets it. A build with no address has none.
-  const ping = pingStore(path.join(app.getPath('userData'), 'p9-ping.json')), pingAt = quiet(process.env, app.isPackaged) ? Promise.resolve(null) : pingUrl(app.isPackaged ? process.resourcesPath : process.env.P9_PING_RESOURCES); // a source checkout: only a test's folder. DO_NOT_TRACK: no ping and no switch
+  const ping = pingStore(profile('p9-ping.json')), pingAt = quiet(process.env, app.isPackaged) ? Promise.resolve(null) : pingUrl(app.isPackaged ? process.resourcesPath : process.env.P9_PING_RESOURCES); // a source checkout: only a test's folder. DO_NOT_TRACK: no ping and no switch
   ipcMain.handle('p9:ping', onPage([maybe(flag)], async (on) => {
     if (!await pingAt) return { address: false, on: false };
     const state = on !== undefined ? await ping.set(on) : await ping.read();
     return { address: true, on: state.on, asked: !!state.asked };
   }));
-  pingAt.then(url => sendPing({ store: ping, url, version: ownVersion })).then(said => said === 'sent' && console.log('P9: usage ping sent'));
+  pingAt.then(url => sendPing({ store: ping, url, version })).then(said => said === 'sent' && console.log('P9: usage ping sent'));
   petsIpc(outer);
   // New chat folder (threat model row 24): the system dialog returns an inside folder relative to the workspace,
   // or an outside folder only in Unrestricted mode. The daemon checks it again when the chat is made.
@@ -1359,7 +1358,7 @@ export async function createDesktop({ state, open } = {}) {
       health, daemonRequest, unitFor, unitOf, windowsTask, repairWindowsTask, execFile, devToWorkspace, hold: local.hold,
       pick: async old => { const r = await dialog.showOpenDialog(window, { title: 'Choose the workspace folder', buttonLabel: 'Use this folder',
         properties: ['openDirectory', 'createDirectory'], defaultPath: old }); return r.canceled ? null : r.filePaths[0] ?? null; },
-      confirm: async folder => (await dialog.showMessageBox(window, { type: 'warning', title: 'Change the workspace folder?', message: 'Use ' + folder + ' as the workspace?',
+      confirm: async folder => (await ask({ type: 'warning', title: 'Change the workspace folder?', message: 'Use ' + folder + ' as the workspace?',
         detail: 'P9 restarts its background service. Running chats, scripts and terminals stop.', buttons: ['Cancel', 'Change folder'], defaultId: 0, cancelId: 0, noLink: true })).response === 1 });
   }));
   // Restart and Repair (M2, MT1): local-service.mjs; main checks the sender and passes the dialog and the remote in.
@@ -1371,7 +1370,7 @@ export async function createDesktop({ state, open } = {}) {
     rebuilding = true;
     try {
       const [command, more] = process.env.P9_BUILD ? [process.env.P9_BUILD, []] : ['pnpm', ['build']];
-      const built = await new Promise(resolve => execFile(command, more, { cwd: fileURLToPath(new URL('../../', import.meta.url)), timeout: 600_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
+      const built = await new Promise(resolve => execFile(command, more, { cwd: checkoutRoot, timeout: 600_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
         (error, _stdout, stderr) => resolve(error ? { error: 'build-failed', detail: String(stderr).trim().split('\n').slice(-3).join('\n').slice(0, 300) } : null)));
       if (built) return built;
       sites.app = await appSite();
@@ -1403,8 +1402,8 @@ export async function createDesktop({ state, open } = {}) {
   // channel: the Nightly switch (O2), its own file beside update-state.json; anything but { nightly: true } is Stable.
   // O24b: update-pending.json (0.1.9's "install at the next open" mark) is left over from an earlier version; nothing
   // reads it now, and it must never install anything, so it goes at each start.
-  const channelFile = path.join(app.getPath('userData'), 'update-channel.json');
-  rm(path.join(app.getPath('userData'), 'update-pending.json'), { force: true }).catch(() => {});
+  const channelFile = profile('update-channel.json');
+  rm(profile('update-pending.json'), { force: true }).catch(() => {});
   const updater = startUpdater({ app, version, log: updateLog, skip: {
     get: () => readState(startFile).skip,
     clear: () => { const start = readState(startFile); start.skip = null; writeState(startFile, start); } }, channel: {
@@ -1413,7 +1412,7 @@ export async function createDesktop({ state, open } = {}) {
     // O24: the update-ready popup (the release's own list of changes), a native dialog, as the rollback notice above.
     // O24b: only Update now installs; Later, or closing the box without an answer, installs nothing, and the next open
     // asks again.
-    ready: async ({ version: next, notes }) => (await dialog.showMessageBox(window, { type: 'info', title: 'P9 is ready to update',
+    ready: async ({ version: next, notes }) => (await ask({ type: 'info', title: 'P9 is ready to update',
       message: `P9 ${next} is ready to install.`,
       detail: (notes.length ? 'What changes:\n' + notes.map(line => '• ' + line).join('\n') + '\n\n' : '')
         + 'Update now closes P9, installs the update and opens P9 again by itself. Later asks again the next time you open P9.'
@@ -1434,7 +1433,7 @@ export async function createDesktop({ state, open } = {}) {
   // refused here even when the daemon calls it 'other'. A chat on a remote has the file there: it comes over the tunnel first
   // (fromServer), then opens as a file here does.
   // The copies: in this app's own folder, kept while P9 runs (the default app may read its file late), cleared at the next start.
-  const opened = path.join(app.getPath('userData'), 'opened');
+  const opened = profile('opened');
   const cleared = rm(opened, { recursive: true, force: true }).catch(() => {});
   const OPEN_MAX = 1024 ** 3; // ponytail: a bigger file (each one) is refused rather than copied; raise when someone links one
   // One copy per chat and words: a click while it comes waits for the same copy, and a later click reuses it while the
@@ -1483,25 +1482,26 @@ export async function createDesktop({ state, open } = {}) {
       return done;
     } finally { if (out) await rm(path.dirname(out), { recursive: true, force: true }).catch(() => {}); }
   }
+  const unopened = why => ({ opened: false, why });
   ipcMain.handle('p9:open-found', onPage([uuid, words => !!words && upTo(1024)(words)], async (chat, text) => {
-    if (!state || serverHost && !server) return { opened: false, why: 'daemon-unavailable' };
+    if (!state || serverHost && !server) return unopened('daemon-unavailable');
     let f;
-    if (serverHost) { f = await fromServer(chat, text); if (f.why) return { opened: false, why: f.why }; }
+    if (serverHost) { f = await fromServer(chat, text); if (f.why) return unopened(f.why); }
     else { const r = await daemonRequest(state, 'POST', `/chat/${chat}/paths`, { paths: [text] }).catch(() => null);
       f = r?.status === 200 && Array.isArray(r.body?.found) ? r.body.found[0] : null; }
-    if (!f || typeof f.real !== 'string' || !path.isAbsolute(f.real) || !['pdf', 'other'].includes(f.type)) return { opened: false, why: 'gone' };
+    if (!f || typeof f.real !== 'string' || !path.isAbsolute(f.real) || !['pdf', 'other'].includes(f.type)) return unopened('gone');
     const info = await stat(f.real).catch(() => null);
-    if (!info?.isFile() || PROGRAM.test(f.real) || process.platform !== 'win32' && info.mode & 0o111) return { opened: false, why: 'program' };
-    if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [f.type + ':' + f.real], { shell: false, stdio: 'ignore' }).on('error', () => {});
-    else if (f.type === 'pdf') {
+    if (!info?.isFile() || PROGRAM.test(f.real) || process.platform !== 'win32' && info.mode & 0o111) return unopened('program');
+    if (testOpens(f.type + ':' + f.real)) return { opened: true, type: f.type };
+    if (f.type === 'pdf') {
       const view = new BrowserWindow({ width: 1000, height: 1200, title: path.basename(f.real), backgroundColor: '#000000',
-        webPreferences: { plugins: true, sandbox: true, contextIsolation: true, nodeIntegration: false, partition: 'p9-pdf', webviewTag: false } });
+        webPreferences: { plugins: true, partition: 'p9-pdf', ...LOCKED } });
       session.fromPartition('p9-pdf').setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
       view.removeMenu();
-      view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      noPopups(view.webContents);
       view.webContents.on('will-navigate', (e) => e.preventDefault());
       await view.loadURL(pathToFileURL(f.real).href);
-    } else { const why = await shell.openPath(f.real); if (why) return { opened: false, why: 'no-app' }; }
+    } else { const why = await shell.openPath(f.real); if (why) return unopened('no-app'); }
     return { opened: true, type: f.type };
   }));
   ipcMain.handle('p9:open-petdex', onPage([], () => openOutside(PETDEX_URL)));
@@ -1519,7 +1519,7 @@ export async function createDesktop({ state, open } = {}) {
     try {
       if (on === undefined) return await daemonRequest(state, 'GET', '/file-protection');
       while (!on) {
-        const { response } = await dialog.showMessageBox(window, { type: 'warning', title: 'Turn off file protection?', message: 'Turn off file protection?',
+        const { response } = await ask({ type: 'warning', title: 'Turn off file protection?', message: 'Turn off file protection?',
           detail: FILE_PROTECTION_RISK, buttons: ['Keep protection on', 'Turn off protection', 'Read about the risk'], defaultId: 0, cancelId: 0, noLink: true });
         if (response === 1) break;
         // O267b: "Keep protection on" is no write: cancelled, with the setting as it is for display and no rev, so Unrestricted
