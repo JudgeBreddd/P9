@@ -1,4 +1,4 @@
-// A Linux chat that starts without its memory-capped scope (no systemd user manager) tells the user once per daemon run,
+// A chat that starts without a memory cap (Linux with no systemd user manager, or a Mac) tells the user once per daemon run,
 // as its own event type, so the agent's notes and the tests that count P9 notes are untouched.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,9 +7,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { hasUserManager, memoryDelegated } from '../apps/server/process-tree.mjs';
-import { UNCAPPED } from '../apps/server/chat.mjs';
+import { UNCAPPED, UNCAPPED_MAC } from '../apps/server/chat.mjs';
 
-test('#653: a chat with no memory cap says so once, through a stop and a second start', { timeout: 120000, skip: process.platform !== 'linux' || hasUserManager() ? 'needs Linux with no user manager (the dev space)' : false }, async (t) => {
+test('#653: a chat with no memory cap says so once, through a stop and a second start', { timeout: 120000, skip: process.platform === 'win32' || hasUserManager() ? 'needs a Mac, or Linux with no user manager (the dev space)' : false }, async (t) => {
   const instance = await start(t);
   const of = async (id, type) => (await events(instance, id)).filter((e) => e.type === type);
   const ended = async (id, n) => { for (let i = 0; i < 300 && (await of(id, 'turn-end')).length < n; i += 1) await pause(100); assert.equal((await of(id, 'turn-end')).length, n, 'turn-end ' + n); };
@@ -20,7 +20,7 @@ test('#653: a chat with no memory cap says so once, through a stop and a second 
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hello' });
   await ended(id, 2);
   const told = await of(id, 'uncapped');
-  assert.deepEqual(told.map((e) => [e.data.from, e.data.text]), [['p9', UNCAPPED]], 'one warning across two starts');
+  assert.deepEqual(told.map((e) => [e.data.from, e.data.text]), [['p9', process.platform === 'darwin' ? UNCAPPED_MAC : UNCAPPED]], 'one warning across two starts');
   assert.equal((await of(id, 'note')).length, 0, 'not a note');
   console.log('PASS #653: one uncapped warning across two starts');
 });

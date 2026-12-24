@@ -9,7 +9,7 @@ import os from 'node:os';
 import net from 'node:net';
 import events from '../server/events.cjs';
 import { startHeartbeat } from '../server/heartbeat.mjs';
-import { health, daemonRequest, windowsTask, repairWindowsTask, restartWindowsTask, restartLinuxService, repairLinuxService, unitFor, appImageService, useInstalledDaemon, answered, AGENT_START_MS, failedReply } from '../../scripts/teh.mjs';
+import { health, daemonRequest, windowsTask, repairWindowsTask, restartWindowsTask, restartLinuxService, repairLinuxService, unitFor, writeCommand, appImageService, useInstalledDaemon, answered, AGENT_START_MS, failedReply } from '../../scripts/teh.mjs';
 import { sshLogin, makeKey, installKey } from './ssh-login.mjs';
 import { offerInstalled } from './installed-offer.mjs';
 import { versionNote } from './use-installed.mjs';
@@ -44,6 +44,7 @@ import { previewIpc } from './preview-ipc.mjs';
 import { petsIpc } from './pets-ipc.mjs';
 import { devIpc } from './dev-ipc.mjs';
 import { changeWorkspace } from './workspace-change.mjs';
+import { macPlaces, setUpMac } from '../server/launchd.mjs';
 import { localService } from './local-service.mjs';
 import { pingStore, pingUrl, quiet, sendPing } from './ping.mjs';
 import { chatRoutes as makeChatRoutes, uuid, NEXT_ACTIONS, NEXT_MISSION } from './chat-routes.mjs';
@@ -248,8 +249,15 @@ export async function createDesktop({ state, open } = {}) {
   // Server mode (remote.mjs, threat model row 50): while a host is chosen, state is that server's forward, else this machine's
   // daemon. Both daemons keep running; switching reloads the window onto the other. The choice is kept in p9-server.json.
   const localState = state;
-  // noLocal: a Mac has no P9 of its own, so its window only works on a remote and never offers this computer.
+  // noLocal: a Mac whose P9 is not in Applications has no P9 of its own, so its window only works on a remote.
   const mac = isMac({ packaged: app.isPackaged }), noLocal = mac && !localState;
+  // The Mac's background service, set up or brought onto this version once per launch, as the AppImage does (launchd.mjs, which
+  // logs and never throws). A window on another daemon (--state) leaves it alone.
+  let macError = null;
+  if (process.platform === 'darwin' && app.isPackaged && localState === macPlaces().state) {
+    setUpMac().then(result => { macError = result.error ?? null; });
+    writeCommand(undefined, path.dirname(path.dirname(process.resourcesPath))).catch(error => console.error('P9: the p9 command was not written: ' + error.message));
+  }
   const sshCommand = (!app.isPackaged && process.env.P9_SSH) || 'ssh'; // P9_SSH: the tests' stand-in, source checkouts only
   if (app.isPackaged) delete process.env.P9_SSH_NO_MASTER; // the same for remote.mjs noMaster's test switch
   // last: the host used before, so Local can show a one-click way back.
@@ -535,9 +543,11 @@ export async function createDesktop({ state, open } = {}) {
       }
       if (start.pending !== version) return; // quit first: not counted (timedOut checks the same)
       // The daemon's own log: daemon.log beside the state folder on Windows (install-windows.ps1), the journal on Linux.
+      const macLog = file => noLocal ? '' : readFile(file, 'utf8').catch(() => '');
       const daemonLog = process.platform === 'win32' ? await readFile(path.join(localState, '..', 'daemon.log'), 'utf8').catch(() => '')
-        : noLocal ? '' : await new Promise(resolve => execFile('journalctl', ['--user', '-u', unitFor(localState), '-n', '40', '-o', 'cat', '--no-pager'], { timeout: 10000 }, (error, out) => resolve(error ? '' : out)));
-      const installLog = process.platform === 'win32' ? await readFile(path.join(process.resourcesPath, '..', 'service-install.log'), 'utf8').catch(() => '') : '';
+        : process.platform === 'darwin' ? (await macLog(macPlaces().log)).slice(-20000) : await new Promise(resolve => execFile('journalctl', ['--user', '-u', unitFor(localState), '-n', '40', '-o', 'cat', '--no-pager'], { timeout: 10000 }, (error, out) => resolve(error ? '' : out)));
+      const installLog = process.platform === 'win32' ? await readFile(path.join(process.resourcesPath, '..', 'service-install.log'), 'utf8').catch(() => '')
+        : process.platform === 'darwin' ? await macLog(macPlaces().installLog) : '';
       await failedStart({ share, version, seen, daemonLog, installLog });
       const to = timedOut(start, version);
       if (to && await canGoBack(to)) return goBack(start, to);
@@ -639,9 +649,10 @@ export async function createDesktop({ state, open } = {}) {
       // O135: an update can leave the service on another daemon (a unit or drop-in naming an older copy). Say which, and where
       // it runs from (/health from; a daemon older than #261 has none), instead of Daemon connected.
       const other = versionNote(ownVersion, h, missingLib);
+      if (h?.status === 'ok') macError = null;
       if (h?.status === 'ok') return { status: 'ok', ...(h.savedWorkspace ? { savedWorkspace: h.savedWorkspace, workspace: h.workspace } : {}), ...(other && { note: other }) };
     } catch {}
-    if (process.platform !== 'win32' || !state) return { status: 'unavailable', ...(missingLib && { reason: 'missing-library', library: missingLib }) };
+    if (process.platform !== 'win32' || !state) return { status: 'unavailable', ...(missingLib && { reason: 'missing-library', library: missingLib }), ...(macError && { reason: macError }) };
     await local.wake();
     return { status: 'unavailable', reason: local.reason() };
   });
@@ -1412,7 +1423,7 @@ export async function createDesktop({ state, open } = {}) {
     // /next's wizard (the loaded page).
     if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');
     return changeWorkspace({ platform: process.platform, serverHost, state, home: os.homedir(), resources: process.resourcesPath,
-      health, daemonRequest, unitFor, unitOf, windowsTask, repairWindowsTask, execFile, devToWorkspace, hold: local.hold,
+      health, daemonRequest, unitFor, unitOf, windowsTask, repairWindowsTask, execFile, devToWorkspace, setUpMac, hold: local.hold,
       pick: async old => { const r = await dialog.showOpenDialog(window, { title: 'Choose the workspace folder', buttonLabel: 'Use this folder',
         properties: ['openDirectory', 'createDirectory'], defaultPath: old }); return r.canceled ? null : r.filePaths[0] ?? null; },
       confirm: async folder => (await dialog.showMessageBox(window, { type: 'warning', title: 'Change the workspace folder?', message: 'Use ' + folder + ' as the workspace?',

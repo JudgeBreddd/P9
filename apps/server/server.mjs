@@ -29,6 +29,7 @@ import { readMachine, readSlice, startMemoryGuard } from './memory-guard.mjs';
 import { biggestCommand, stopCommand } from './chat-command.mjs';
 const P9_IDLE_CHECK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_IDLE_CHECK_MS) > 0 ? Number(process.env.P9_IDLE_CHECK_MS) : 300_000; // tests: check sooner
 const P9_KEEP_WARM_MS = process.env.P9_TEST_HOME && Number(process.env.P9_KEEP_WARM_MS) > 0 ? Number(process.env.P9_KEEP_WARM_MS) : 60_000;
+const P9_LIMIT_CHECK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_LIMIT_CHECK_MS) > 0 ? Number(process.env.P9_LIMIT_CHECK_MS) : 30_000;
 const P9_LINK_SYNC_MS = process.env.P9_TEST_HOME && Number(process.env.P9_LINK_SYNC_MS) > 0 ? Number(process.env.P9_LINK_SYNC_MS) : 300_000; // tests: sync sooner
 import { createMcp } from './mcp.mjs';
 import { createLifecycle } from './lifecycle.mjs';
@@ -960,6 +961,17 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/asks/setting', async (c) => { const body = await json(c).catch(() => null); return asked(c, mcp.ownerAsks?.setOn(body?.on, body?.warm)); });
   api.post('/asks/:id/answer', async (c) => asked(c, await mcp.ownerAsks?.answer(c.req.param('id'), await json(c).catch(() => null))));
   api.post('/asks/:id/withdraw', (c) => asked(c, mcp.ownerAsks?.withdraw(c.req.param('id'), 'user')));
+  // A chat a usage limit stopped (limit-resume.mjs): the Settings switch, and each chat's own row and buttons, on the
+  // desktop and a signed-in phone. No MCP tool.
+  const only = (body, key) => body && typeof body === 'object' && Object.keys(body).join() === key ? body[key] : undefined;
+  api.get('/limit-resume', (c) => planned(c, mcp.limitResume ? { on: mcp.limitResume.on() } : { error: 'limit-resume-unavailable' }));
+  api.post('/limit-resume', async (c) => { const on = only(await json(c).catch(() => null), 'on');
+    return planned(c, typeof on !== 'boolean' ? { error: 'request-refused' } : mcp.limitResume ? { on: mcp.limitResume.setOn(on) } : { error: 'limit-resume-unavailable' }); });
+  api.get('/chat/:id/limit', (c) => planned(c, { limit: mcp.limitResume?.view(c.req.param('id')) ?? null }));
+  api.post('/chat/:id/limit', async (c) => { const id = c.req.param('id'), action = only(await json(c).catch(() => null), 'action');
+    if (!['at-reset', 'now', 'cancel'].includes(action)) return planned(c, { error: 'request-refused' });
+    const done = mcp.limitResume ? await mcp.limitResume.act(id, action) : { error: 'limit-resume-unavailable' };
+    return planned(c, done.error ? done : { limit: mcp.limitResume.view(id) }); });
   // Git actions (SECURITY.md § Git actions): the chat folder's status, the card's commit, push and the
   // rest, and the linked repo's PRs and issues; the desktop and a signed-in phone, no MCP tool.
   api.get('/chat/:id/git', async (c) => reply(c, await git.status(c.req.param('id'), c.req.query('folder'))));
@@ -1361,6 +1373,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   archiveTimers.push(setInterval(() => { try { idleStop(); } catch { /* the next check tries again */ } }, P9_IDLE_CHECK_MS));
   // the keep-warm message to a long chat waiting on an Ask, when its cache hour is nearly up.
   archiveTimers.push(setInterval(() => { mcp.ownerAsks?.warm.tick(subagentAtWork).catch(() => { /* the next check tries again */ }); }, P9_KEEP_WARM_MS));
+  // The chats a usage limit stopped, whose usage has reset.
+  archiveTimers.push(setInterval(() => { mcp.limitResume?.tick().catch(() => { /* the next check tries again */ }); }, P9_LIMIT_CHECK_MS));
   // Deleted items past their keep time: at start, then every 15 minutes.
   if (recovery) { void pruneDeleted(recovery); archiveTimers.push(setInterval(() => void pruneDeleted(recovery), 15 * 60_000)); }
   // Linked machines: the device lists both ways shortly after the start, then every 5 minutes, so a revoke made while

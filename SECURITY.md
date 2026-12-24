@@ -28,7 +28,18 @@ handle retains the kernel lock; process exit, including SIGKILL, releases it. Th
 lock file stays in place and must not be deleted to clear ownership. Replacing the
 lock file or deliberately altering the process home remains outside cooperative
 same-user ownership. This uses Linux flock on this host; no cross-machine or
-network-filesystem ownership guarantee is claimed.
+network-filesystem ownership guarantee is claimed. On a Mac the same kind of lock is
+taken as the file is opened (O_EXLOCK).
+
+On a Mac the guard walks a path one folder at a time with macOS's own openat family,
+each step relative to the folder already open and refusing a symbolic link
+(packages/files/darwin.mjs). If those calls cannot be loaded, the daemon does not start;
+P9 never falls back to plain paths.
+
+On a Mac the daemon is a LaunchAgent of the signed-in user, run from inside P9.app with
+the Node it carries. No administrator rights, nothing outside the home folder. Its socket
+and cookie are in the owner-only .p9 folder of the home folder. A Mac has no memory limit
+for chats, and P9 says so.
 
 P9 serializes its own saves per file and checks the content hash before replacement.
 It writes and syncs a temporary file in the target directory, rechecks the path and
@@ -1103,6 +1114,16 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   that chat as the person's own queued message, unmarked, with no agent lock check and no place under Workers; an
   archived chat or a closed sprint's chat does not send it, and a closed sprint takes no new or resumed one. The card
   lists the agent's schedules beside the person's and may pause, resume or remove them, never change their text or time.
+- **Going on after a usage limit.** With the user's switch on (`POST /limit-resume`, off by default), a chat its plan's usage
+  limit stopped gets one message when that usage resets. No tool turns the switch on, and no agent can arm, move or send
+  a resume; `POST /chat/:id/limit` (now, at the reset, don't) takes the desktop's own sign-in or a paired phone's, like Send.
+  The message goes to the same chat, agent, profile, session, mode and folder, so it widens nothing: approvals still ask. It is
+  marked as P9's, not as the user's words; the message the limit came before an answer to is quoted in it with its sender
+  named, and a `[P9:` inside is quoted so it cannot pass as P9's. A `/goal` the limit cut goes as that command again.
+  P9 starts nothing while the agent lock is on, the sprint is paused, an approval or question is open, or no worker place is
+  free. A Stop, a `stop_chat`, an archive, any new message, another agent or a closed sprint ends the wait. The time comes from
+  the agent's own words or the plan's reading, so a wrong one can only send that message early or late: at most 3 repeats
+  after another limit, nothing more than 7 days ahead, and nothing over a day late (P9 was off).
 - **The agent lock.** `open_chat`, `send_chat`, `save_reply`, `set_rules`, `sprint_setup_save`, `archive_chat`, `compact_chat`, `rename_chat`, `answer_chat`, `schedule_prompt`, `pause_schedule` and `remove_schedule` are refused while it
   is on, as are `ready`, `verdict` and `close_sprint`. Reading (`list_chats`, `list_providers`, `plan_usage`, `sprint_scripts`, `sprint_status`, `sprint_setup`, `read_chat`, `wait_chat`) and `stop_chat` still work: a locked
   agent may always stop work it started. A close under the lock stops and archives nothing.

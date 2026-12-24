@@ -10,7 +10,7 @@ The repository is public, so downloading and updating need no GitHub account. Ev
 
 - **Linux** with a graphical session, systemd user services and Chromium sandbox support (user namespaces). P9 is built and tested daily on Arch-based CachyOS, and runs headless on Ubuntu Server. `tmux` and util-linux `flock` are needed; without a system `tmux`, P9 uses a pinned copy of its own (no admin password).
 - **Windows 11**, x64 or Arm. A per-user install, no admin rights.
-- **macOS 13 or later**, as a window onto another machine's P9 only: see [Mac](#mac). P9 can't run agents on the Mac itself yet.
+- **macOS 13.5 or later**, Apple chip or Intel: see [Mac](#mac). P9 runs agents and terminals on the Mac itself, or works on another machine's P9. Dev Focus has no editor on the Mac itself yet.
 - **For chat:** a Claude and/or Codex account. P9 ships both CLIs and puts a launcher for each in its own `bin` folder. The setup wizard's *Claude, Codex or both?* step installs the ones you pick, and its next step signs you in. P9 never stores your provider login.
 - **For Remote Connect, Send to remote and Send files:** an `ssh` client here, and a Linux machine there that takes your key or your password. P9 need not be on the remote; the first connect installs it.
 - **Optional:** `konsole` for buttons marked `"terminal": true`, `xdg-open` for apps and pages that open a link, and VS Code at `/usr/bin/code` for **Open in VS Code**. Everything else works without them.
@@ -34,15 +34,17 @@ On its first start it copies its daemon to `~/.local/share/p9/daemon`, installs 
 
 ### Mac
 
-P9 on a Mac is a window onto the P9 on another machine you reach with ssh. It doesn't run agents, a terminal or the editor on the Mac itself yet. The Mac files aren't on the release page yet; every run of the *Mac app* workflow on GitHub has them.
+P9 on a Mac runs agents and terminals on the Mac itself, and can work on the P9 on another machine you reach with ssh. The editor doesn't run on the Mac itself yet. The Mac files aren't on the release page yet; every run of the *Mac app* workflow on GitHub has them.
 
 1. Pick the file for your Mac. Apple menu > **About This Mac**: if it says **Chip** (M1, M2 and so on), take the `.dmg` that ends in `mac-apple-chip`; if it says **Processor** (Intel), take the one that ends in `mac-intel`.
 2. Open the `.dmg` and drag P9 to **Applications**. Updates only work from there.
 3. Open P9. P9 has no paid Apple signature, so macOS stops it the first time: click **Done**, not Move to Trash.
 4. Open **System Settings > Privacy & Security**, scroll down to the line about P9, click **Open Anyway** and give your password. You do this once.
-5. P9 asks which machine to work on. Pick one from your ssh config, or add one.
+5. The setup wizard opens. To work on another machine instead, choose **Connect to a remote** there, or later in Settings → Remote Connect.
 
-Closing the window leaves P9 running in the Dock, still connected; Command Q quits it. Updates arrive inside P9, are checked against the published checksum, and keep the version before. macOS may ask again about your folders after an update.
+P9 keeps a small background service running, so chats, terminals and schedules go on with the window closed; macOS says so once, and lists it under **System Settings > General > Login Items & Extensions**. It starts when you log in. Your projects go in a new `P9` folder in your home folder until you pick another in Settings. macOS asks before P9 or an agent reads Desktop, Documents or Downloads. A sleeping Mac stops its agents until it wakes: run long work on a machine that stays on.
+
+Closing the window leaves P9 running in the Dock, still connected; Command Q quits the window, not the background service. Updates arrive inside P9, are checked against the published checksum, and keep the version before. macOS may ask again about your folders after an update.
 
 ### Linux from source
 
@@ -117,7 +119,7 @@ What this proves: the file you have is the file that was uploaded, not damaged o
 p9 doctor
 ```
 
-It says what is wrong with P9 on this computer, one line per check in plain words, with the fix for each ✗. It reads the service (the systemd unit or the Scheduled Task), the logs and the update record directly, so it works even when P9 won't start. The fixes it can make itself (restart, repair, go back to the last version that started) it asks about one by one; `p9 doctor --yes` makes them without asking. For the rest it names the log to read and the issue to file. The app's bug reports carry the same text.
+It says what is wrong with P9 on this computer, one line per check in plain words, with the fix for each ✗. It reads the service (the systemd unit, the Scheduled Task or the Mac's LaunchAgent), the logs and the update record directly, so it works even when P9 won't start. The fixes it can make itself (restart, repair, go back to the last version that started) it asks about one by one; `p9 doctor --yes` makes them without asking. For the rest it names the log to read and the issue to file. The app's bug reports carry the same text.
 
 It needs only Node, no window. The installers and `install.sh` put `p9` on your PATH (`~/.local/bin/p9` on Linux, P9's `bin\p9.cmd` on Windows). If `p9` isn't found, `install.sh` printed the PATH line to add, or run `node scripts/p9.mjs doctor` in the clone.
 
@@ -491,7 +493,7 @@ For when P9 misbehaves. Each button is also in the command palette (Ctrl K).
 
 - **Reload window** loads the window again. Chats keep running in the background service; text you have not sent is lost.
 - **Restart daemon** restarts P9's background service (the daemon that runs your chats, scripts and terminals) and waits until the new one answers. Running chats, scripts and terminals stop.
-- **Repair daemon service** sets P9's background service (the daemon that runs your chats, scripts and terminals) up again and starts it. On Windows it runs the installer's own setup step: use it when P9 says its task is missing or out of date. On Linux it enables the `p9-foundation` unit again. Running chats, scripts and terminals stop.
+- **Repair daemon service** sets P9's background service (the daemon that runs your chats, scripts and terminals) up again and starts it. On Windows it runs the installer's own setup step: use it when P9 says its task is missing or out of date. On Linux it enables the `p9-foundation` unit again. On a Mac it writes the LaunchAgent again, with the `PATH` your shell has now: use it after installing an agent P9 can't find. Running chats, scripts and terminals stop.
 - **Rebuild + reload** shows only when P9 runs from a source checkout. It runs `pnpm build`, then reloads the window with the new build.
 
 ## Update, roll back, uninstall
@@ -515,6 +517,7 @@ A source checkout never updates itself.
 
 - **Windows:** turn **Private https address** off if it is on, then uninstall P9 from Settings → Apps. It stops and removes the Scheduled Task, the launcher and the daemon copies. The rest of your state in `%LOCALAPPDATA%\P9` stays; delete it if you want it gone.
 - **AppImage:** `node ~/.local/share/p9/daemon/<version>/scripts/uninstall-service.mjs`, then delete the AppImage.
+- **Mac:** paste `R="/Applications/P9 Event Horizon.app/Contents/Resources/daemon"; "$R/node" "$R/scripts/uninstall-service.mjs"` in Terminal, then move P9 to the Trash. With P9 only moved to the Trash, the service stops starting but its file, `com.judgebreddd.p9.plist`, stays in the Library folder's LaunchAgents.
 - **Source checkout:** `node scripts/uninstall-service.mjs` in the clone.
 
 The uninstall script turns the Private https address off (if Tailscale keeps the entry, it prints the command that takes it out), runs Stop All (agent chats, button runs and P9 tmux terminals), then removes the `p9-foundation` unit and its drop-ins, and the P9 Event Horizon menu entry. If the daemon isn't answering it says so and exits 1; check for leftovers with `systemctl --user list-units 'p9-*'`. To remove everything: uninstall, then delete the clone (`~/p9`) and each folder below that you no longer want.
@@ -535,6 +538,8 @@ On Linux:
 | `~/.config/systemd/user/p9-foundation.service.d/` | drop-ins: phone flags, the optional GitHub token | token: yes |
 | `$XDG_RUNTIME_DIR/p9-foundation/` | the socket and its cookie; gone at logout | yes |
 | the user journal (`journalctl --user -u p9-foundation`) | daemon log lines, including sign-in events | some |
+| the `.p9` folder in your home folder (Mac) | the socket and its cookie, and `daemon.log`, the daemon's log lines | yes |
+| `com.judgebreddd.p9.plist` in your Library folder's LaunchAgents (Mac) | the background service | no |
 | the clone (`~/p9`) | the app itself and its `node_modules` (source installs) | no |
 
 On Windows, the same things live under `%LOCALAPPDATA%\P9` and `%APPDATA%\P9` (Bento's `settings.json`).
