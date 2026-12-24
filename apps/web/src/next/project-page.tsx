@@ -10,7 +10,6 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { PROJECT_COLORS, PROJECT_ICONS, ProjectIcon } from "./project-icon"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
-import { askText, sprintAsk } from "../phone-projects.mjs"
 import { ERR } from "../project-rules.mjs"
 import type { Skill, SkillsApi } from "./project-skills"
 
@@ -37,7 +36,7 @@ type Project = {
   files?: { name: string; size: number }[]
   skills?: Skill[]
   sprints?: { lead: string; title: string; prep: boolean; paused?: boolean; started?: { at: number }; closed?: { at: number } }[]
-  sprint?: { source: string; setup: string } // every sprint's Clone from and Setup command (desktop-only settings)
+  sprint?: { source: string; setup: string } // every sprint's Clone from and Setup command
 }
 type Row = { id: string; title: string; updated: string; state: string; archived: boolean; projectId: string | null; pinned?: boolean }
 type Read = { status?: number; body?: { project?: Project; error?: string; moved?: string[]; files?: Project["files"] } }
@@ -113,20 +112,17 @@ function Field({ label, value, placeholder, max = 400, onSave, className }: {
   )
 }
 
-export function ProjectPage({ id, read, update, remove, addFile, removeFile, skills, onSprint, onAskSprint, onScripts, folderSprints, newSprint, sprintSettings, projectGithub, chats, onOpenChat, onNewChat, onClose, onArchive, locate, onOpenFolder }: {
+export function ProjectPage({ id, read, update, remove, addFile, removeFile, skills, onSprint, onScripts, newSprint, sprintSettings, projectGithub, chats, onOpenChat, onNewChat, onClose, onArchive, locate, onOpenFolder }: {
   id: string
   read: (id: string) => Promise<Read>
   update: (id: string, body: Record<string, string>) => Promise<Read>
   remove: (id: string) => Promise<Read>
   addFile: (id: string, name: string, data: string) => Promise<Read>
   removeFile: (id: string, name: string) => Promise<Read>
-  skills?: SkillsApi // the Skills block beside Instructions and Files; its add is missing on a phone
-  onSprint?: (lead: string, prep: boolean) => void // a sprint's Setup (prep) or page here; missing on a phone, which the daemon refuses
-  onAskSprint?: (text: string, leads: string[]) => void // a phone: types a sprint's Start or Close ask into a chat of the project
-  onScripts?: (lead: string) => void // the Sprint scripts window (sprint-scripts.tsx); missing on a phone, which the daemon refuses
-  folderSprints?: boolean // the Folder sprints list and its review (folder-sprints.tsx); off on a phone, which the daemon refuses
-  // New sprint and the project's sprint settings: desktop only, as the daemon
-  // serves those routes to the desktop alone; missing on a phone.
+  skills?: SkillsApi // the Skills block beside Instructions and Files
+  onSprint: (lead: string, prep: boolean) => void // a sprint's Setup (prep) or page here
+  onScripts: (lead: string) => void // the Sprint scripts window (sprint-scripts.tsx)
+  // New sprint and the project's sprint settings: missing in the demo.
   newSprint?: (id: string, title: string) => Promise<{ status?: number; body?: { sprint?: string; error?: string } }>
   sprintSettings?: (id: string, source: string, setup: string) => Promise<Read>
   projectGithub?: (id: string, unlink: boolean) => Promise<Read | null | undefined>
@@ -242,7 +238,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   const openSprint = async (lead: string, prep?: boolean) => {
     const v = pending.current?.v
     if (v !== undefined && p && !(await saveText(v)) && drafts.get(p.id) === v) return
-    onSprint?.(lead, !!prep)
+    onSprint(lead, !!prep)
   }
   // New sprint: a title, then the new sprint's Setup opens (nothing starts until Start sprint there). Instructions still
   // waiting to be sent go first, as the old page's kept().
@@ -275,7 +271,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     setBusy(false)
     if (r?.status !== 201 || !r.body?.sprint) { setMkErr(refused(r as Read)); return }
     setNaming(null); setMkErr(""); setTries((n) => n + 1)
-    onSprint?.(r.body.sprint, true)
+    onSprint(r.body.sprint, true)
   }
   // Clone from and Setup command, saved together with Save.
   const [spSet, setSpSet] = React.useState<{ id: string; source: string; setup: string } | null>(null)
@@ -529,20 +525,16 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                   <span className="shrink-0 text-xs text-muted-foreground">{sprintState(sp)}</span>
                 </>
                 // Sprint scripts opens here, beside the row; a closed sprint has none to change (as the old page).
-                const scripts = onScripts && !sp.closed && <Button type="button" variant="ghost" size="xs" className="shrink-0" title="This sprint's scripts and your library: make one, remove one, keep one for other sprints, run an approved one." onClick={() => onScripts(sp.lead)}>Sprint scripts</Button>
+                const scripts = !sp.closed && <Button type="button" variant="ghost" size="xs" className="shrink-0" title="This sprint's scripts and your library: make one, remove one, keep one for other sprints, run an approved one." onClick={() => onScripts(sp.lead)}>Sprint scripts</Button>
                 // A sprint opens here: one not started yet its Sprint Setup, a started or closed one its page.
-                return onSprint ? (
+                return (
                   <div key={sp.lead} className="flex items-center gap-1">
                     <Button type="button" variant="ghost" data-slot="project-sprint" className="h-auto min-w-0 flex-1 justify-start gap-3 px-2 py-1.5 text-left font-normal"
                       title={sp.prep ? "Open its Sprint Setup" : sp.closed ? "Open its record" : "Open its Sprint View"} onClick={() => openSprint(sp.lead, sp.prep)}>{inner}</Button>
                     {scripts}
                   </div>
-                ) : <div key={sp.lead} data-slot="project-sprint" className="flex items-center gap-3 px-2 py-1.5">{inner}{scripts}
-                  {onAskSprint && (ask => ask && <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={() => onAskSprint(askText(sp, ask), p.sprints!.map((s) => s.lead))}>Ask to {ask}</Button>)(sprintAsk(sp))}
-                </div>
+                )
               })}
-              {/* Start and Close stay presses on the desktop: here an agent of the project is asked, and it asks the user in that chat. */}
-              {onAskSprint && <p className="px-2 text-xs text-muted-foreground">Start and Close are pressed on the desktop. Here the button types the ask into a chat of this project; send it, and the agent asks you to allow it in that chat.</p>}
               {sprintSettings && set && (
                 <form data-slot="project-sprint-settings" className="mt-2 flex flex-col gap-2 border-t border-border px-2 pt-2" onSubmit={(e) => { e.preventDefault(); void saveSprintSet() }}>
                   <div className="flex items-center gap-2">
@@ -559,12 +551,12 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                     <Input className="font-mono" maxLength={2000} spellCheck={false} autoComplete="off" placeholder="for example: pnpm install"
                       value={set.setup} onChange={(e) => setSpSet({ ...set, setup: e.target.value })} />
                   </label>
-                  <p className="text-xs text-muted-foreground">Runs in each new worker folder before its worker starts. Empty: nothing runs. Only you set these, here on the desktop; no agent can.</p>
+                  <p className="text-xs text-muted-foreground">Runs in each new worker folder before its worker starts. Empty: nothing runs. Only you set these, here; no agent can.</p>
                 </form>
               )}
             </section>
           )}
-          {folderSprints && <React.Suspense fallback={null}><FolderSprints /></React.Suspense>}
+          <React.Suspense fallback={null}><FolderSprints project={p.id} /></React.Suspense>
           <Dialog open={naming !== null} onOpenChange={(o) => { if (!o && !busy) { setNaming(null); setMkErr("") } }}>
             <DialogContent data-slot="new-sprint">
               <DialogTitle>New sprint</DialogTitle>

@@ -201,7 +201,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
   }
 
   // A1, A4: a project's sprint source (a repository address, '' = the folder a worker would start in) and its own setup
-  // command ('' = none; /delegation keeps none). Written only by the desktop-only route (SECURITY.md § Worker folders).
+  // command ('' = none; /delegation keeps none). Written only by the user's own route (SECURITY.md § Worker folders).
   const sprintOf = (value) => ({ source: typeof value.sprint?.source === 'string' && remoteOk(value.sprint.source) ? value.sprint.source : '',
     setup: typeof value.sprint?.setup === 'string' && value.sprint.setup.length <= 2000 ? value.sprint.setup : '' });
 
@@ -227,6 +227,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       const source = body.source.trim();
       if (source && !remoteOk(source)) return refused(400, 'source-refused');
       const next = { ...value, sprint: { source, setup: body.setup } };
+      stillAuthorized();
       await save(next);
       return { status: 200, project: await view(next) };
     }),
@@ -467,6 +468,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       const value = await record(id);
       if (!value) return refused(404, 'unknown-project');
       if (!only(body, ['title']) || !text(body?.title, MAX_NAME) || !body.title.trim() || !sprintFiles) return refused(400, 'request-refused');
+      stillAuthorized();
       const sprint = randomUUID();
       db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('prep:' + sprint, JSON.stringify({ project: id, title: body.title.trim() }));
       const role = (key) => ({ key, provider: '', model: '', effort: '' });
@@ -474,7 +476,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       for (const f of sprintFiles.list(sprint)) saw(sprint, f.name, f.hash); // H2: the owner's New sprint wrote these
       return { status: 201, sprint, folder: sprintFiles.folderOf(sprint), files: listed(sprint) };
     },
-    // H2, desktop only: the owner's Seen press on a marked Setup file. hash: the text the page showed; a file changed
+    // H2: the owner's Seen press on a marked Setup file. hash: the text the page showed; a file changed
     // since is not marked seen (409, with the files as they are now), so a later agent write is never cleared unseen.
     seen(sprint, body) {
       if (!ID.test(sprint ?? '') || !sprintFiles?.exists(sprint) || !(row(sprint) || prepOf(sprint))) return refused(404, 'unknown-sprint');
@@ -487,7 +489,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     prepOf,
     started,
     merge,
-    // The owner's switch (desktop only): on, the lead may merge what passed review; a closed sprint keeps its record.
+    // The owner's switch: on, the lead may merge what passed review; a closed sprint keeps its record.
     setMerge(sprint, on) {
       if (!ID.test(sprint ?? '') || !sprintFiles?.exists(sprint)) return refused(404, 'unknown-sprint');
       if (typeof on !== 'boolean') return refused(400, 'request-refused');

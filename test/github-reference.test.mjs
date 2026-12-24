@@ -653,7 +653,7 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
     if (say === 'phone') await dialog.getByText('Showing the first 100 commits.').waitFor();
     else {
       await dialog.getByText('bbbbbbb').waitFor();
-      await dialog.getByText('Name the 100').waitFor();
+      await dialog.getByText('Name the 100', { exact: true }).waitFor(); // a comment, on its hidden tab, has the words too
       assert.equal(await dialog.getByText('Showing the first 100 commits.').count(), 0);
     }
     // Light theme.
