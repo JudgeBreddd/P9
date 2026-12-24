@@ -12,7 +12,7 @@ import { replace } from './projects.mjs';
 import { tmuxPath } from './terminals.mjs';
 import { hasUserManager } from './process-tree.mjs';
 import { canonKey, previewUrl } from '../../packages/protocol/index.mjs';
-import { prefsOf } from './ledger.mjs';
+import { prefsOf, together } from './ledger.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const LIMITS = { macros: 50, text: 100000, live: 8, lines: 40, tail: 4000 };
@@ -300,16 +300,14 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
     const state = before.why === 'exit' ? (before.code === 0 ? 'exited' : 'failed') : { stop: 'stopped', launch: 'failed', lost: 'lost' }[before.why];
     let run, parked = null;
     link.flush?.(before.chat); // the chat's held text is written first, so a rollback here cannot take it along
-    db.exec('BEGIN');
-    try {
+    together(db, () => {
       db.prepare("UPDATE macro_runs SET state = ?, ended = ? WHERE id = ? AND state = 'ending'").run(state, Date.now(), id);
       run = get(id);
       if (link.row(run.chat)) {
         link.record(run.chat, 'macro', { run: view(run) });
         if (state === 'failed') parked = link.park(run.chat, noteOf(run));
       } else run = { ...run, deleted: true };
-      db.exec('COMMIT');
-    } catch (error) { try { db.exec('ROLLBACK'); } catch {} throw error; }
+    });
     misses.delete(id);
     if (scripts) rm(path.join(scripts, id), { force: true }).catch(() => {});
     if (!run.deleted) { link.publish(run.chat, 'macro'); parked?.(); }

@@ -10,7 +10,7 @@ import { appendFile, chmod, copyFile, mkdir, open, readdir, readFile, realpath, 
 import os from 'node:os';
 import path from 'node:path';
 import { listDirectory } from '../../packages/files/index.mjs';
-import { NOTE_MAX } from './ledger.mjs';
+import { NOTE_MAX, together } from './ledger.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, HASH = /^[0-9a-f]{64}$/;
 const KINDS = ['transcript', 'events'];
@@ -300,14 +300,12 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
       // Synchronous from here: no other request can add this chat in between.
       if (row(id)) return row(id).session === body.session ? { status: 200, already: true } : refused(409, 'id-taken');
       const insert = db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
-      db.exec('BEGIN');
-      try {
+      together(db, () => {
         db.prepare("INSERT INTO conversations (id, provider, title, session, state, created, folder) VALUES (?, ?, ?, ?, 'stopped', ?, ?)")
           .run(id, provider, body.title, body.session, body.created, folder);
         for (const event of events) insert.run(id, event.type, JSON.stringify(event.data), event.at);
         if (body.note) ledger.setQuickNote(id, body.note);
-        db.exec('COMMIT');
-      } catch (error) { db.exec('ROLLBACK'); throw error; }
+      });
       emit(id, 'moved-in', { from: body.from, to: cwd });
       await Promise.all(KINDS.map((kind) => rm(files[kind], { force: true })));
       return { status: 200, conversation: id };

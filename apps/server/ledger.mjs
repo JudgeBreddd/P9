@@ -155,6 +155,12 @@ export function prefsOf(db) {
   return { get, set, json, put, drop };
 }
 
+// Writes that belong together: all of them are kept, or none.
+export function together(db, write) {
+  db.exec('BEGIN');
+  try { write(); db.exec('COMMIT'); } catch (error) { try { db.exec('ROLLBACK'); } catch {} throw error; }
+}
+
 export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   const marker = file + '.migrating';
   if (file !== ':memory:' && existsSync(marker)) { replaceWith(file, readFileSync(marker, 'utf8')); rmSync(marker); }
@@ -466,8 +472,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       // The running fold reads up to now first, so every row of this chat is in it when it gives them back below.
       foldUsage();
       let unused;
-      db.exec('BEGIN');
-      try {
+      together(db, () => {
         // Keep anonymous cursor placeholders so readers can distinguish deletion from lost history.
         db.prepare("UPDATE events SET conversation = '', type = 'deleted-cursor', data = '{}', at = 0 WHERE conversation = ?").run(id);
         db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
@@ -476,8 +481,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
         // Only a chat that named photos asks which are still named, and only rows that name any are parsed.
         const still = new Set(hashes.length ? statements.named.all(JSON.stringify(hashes)).map((row) => row.hash) : []);
         unused = hashes.filter((hash) => !still.has(hash));
-        db.exec('COMMIT');
-      } catch (error) { db.exec('ROLLBACK'); throw error; }
+      });
       const from = profile ? fold.profiles.get(profile.id) ?? fold : fold;
       from.totals.inputTokens -= totals.inputTokens; from.totals.outputTokens -= totals.outputTokens; from.totals.cachedTokens -= totals.cachedTokens;
       from.samples -= samples; fold.discarded -= discarded; from.costs.delete(id); fold.contexts.delete(id);

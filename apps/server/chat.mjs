@@ -35,7 +35,7 @@ import { MARKED, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from
 import { NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { defaultEffort } from '../../packages/protocol/effort.mjs';
 import { readPiece } from './pieces.mjs';
-import { counted, eachImage, openAsk, placed, NOTE_MAX, prefsOf } from './ledger.mjs';
+import { counted, eachImage, openAsk, placed, NOTE_MAX, prefsOf, together } from './ledger.mjs';
 import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
@@ -180,6 +180,8 @@ const mcpRelay = fileURLToPath(new URL('./mcp-relay.mjs', import.meta.url));
 const MCP_OPTIONS = [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }];
 export const adapterEntry = (provider) => ADAPTER[provider] ? fileURLToPath(new URL(`../../node_modules/@agentclientprotocol/${ADAPTER[provider]}/dist/index.js`, import.meta.url)) : null;
 const refused = (status, error) => ({ status, error });
+// The refusals many calls give.
+const BAD = refused(400, 'request-refused'), NO_CHAT = refused(404, 'unknown-conversation'), NOT_FOUND = refused(404, 'not-found'), RUNNING = refused(409, 'turn-running');
 // Refused while another front chat is open (create and unarchive): two would spend one plan unaware of each other.
 const frontOpen = (chat) => ({ ...refused(409, 'front-open'), chat, detail: 'A ' + FRONT_NAME + ' chat is already open. Archive it to start another.' });
 // ACP's authRequired (code -32000) means the agent's own CLI on this computer is not signed in (GitHub issue #4: the
@@ -208,6 +210,7 @@ const ROOT_KEYS = new Set(['type', 'properties', 'required', 'title', 'descripti
 // A limit is absent (null), a whole count >= 0 for lengths and item counts, or any finite number for ranges.
 const limit = (value, count) => value == null ? null : (count ? Number.isSafeInteger(value) && value >= 0 : Number.isFinite(value)) ? value : undefined;
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+const only = (body, key) => isObject(body) && Object.keys(body).join() === key;
 // Choices as [value, label] pairs; null when the schema offers none; undefined (refuse) when they are malformed.
 function choiceList(key, list, blank) {
   if (!Array.isArray(list) || !list.length) return undefined;
@@ -564,9 +567,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const indexPage = () => {
     const to = Math.min(indexed + STEP, Number(lastCursor.get().n ?? 0));
     if (to <= indexed) return false;
-    db.exec('BEGIN');
     try {
-      for (const { cursor, id, type, data, text } of sayingRows.all(indexed, to)) {
+      together(db, () => { for (const { cursor, id, type, data, text } of sayingRows.all(indexed, to)) {
         if (type === 'update') {
           if (typeof text !== 'string') continue;
           const reply = openReplies.get(id);
@@ -585,11 +587,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         try { d = JSON.parse(data); } catch {}
         if (typeof d?.text === 'string') textAdd.run(Number(sayingAdd.run(id, cursor, cursor).lastInsertRowid), d.text);
       }
-      stateSet.run(to);
-      db.exec('COMMIT');
+      stateSet.run(to); });
       indexed = to;
     } catch (error) {
-      try { db.exec('ROLLBACK'); } catch {}
       loadOpen();
       throw error;
     }
@@ -904,11 +904,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // daemon holds one piece at a time. A stage left by a send never finished is swept a day later, at the next upload's start, P9's start or the hourly sweep.
   const uploading = new Set();
   const upload = async (id, body) => {
-    if (!(ID.test(id) && row(id))) return refused(404, 'unknown-conversation');
-    if (!attachDir || !body || typeof body !== 'object' || typeof body.upload !== 'string' || !ID.test(body.upload)) return refused(400, 'request-refused');
+    if (!here(id)) return NO_CHAT;
+    if (!attachDir || !body || typeof body !== 'object' || typeof body.upload !== 'string' || !ID.test(body.upload)) return BAD;
     const stages = filesOf('.uploading'), stage = path.join(stages, id + '-' + body.upload);
     if (body.data !== undefined) {
-      if (!validPiece(body.offset, body.data)) return refused(400, 'request-refused');
+      if (!validPiece(body.offset, body.data)) return BAD;
       if (body.offset === 0) sweepStages();
       try {
         const r = await appendPiece(stage, body.offset, body.data, MAX_BIG, uploading, 'file-too-large');
@@ -916,7 +916,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         return r;
       } catch { rmSync(stage, { force: true }); return { ...refused(507, 'file-not-saved'), message: 'A file could not be saved on the computer P9 runs on; nothing was sent.' }; }
     }
-    if (!fileName(body.name) || !Number.isSafeInteger(body.bytes)) return refused(400, 'request-refused');
+    if (!fileName(body.name) || !Number.isSafeInteger(body.bytes)) return BAD;
     const size = lstatSync(stage, { throwIfNoEntry: false })?.size;
     if (size !== body.bytes || uploading.has(stage)) return { ...refused(409, 'offset'), size: size ?? 0 };
     // A finish that fails (every tagged name taken, a full disk mid-copy, no chat folder) is a refusal with its
@@ -1213,10 +1213,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     return value;
   };
   const row = (id) => db.prepare('SELECT * FROM conversations WHERE id = ?').get(id);
+  const here = (id) => ID.test(id ?? '') && row(id);
+  // What a waiting message keeps of its own words and choices.
+  const keptBody = (body, images) => ({ text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }) });
+  // A chat's newest event that fits, or the picked columns of it.
+  const lastEvent = (id, pick, where, ...more) => db.prepare(`SELECT ${pick} FROM events WHERE conversation = ? AND ${where} ORDER BY cursor DESC LIMIT 1`).get(id, ...more);
   const links = createLinks({ db, chatOf: row, emit });
   // A chat handed to Remote Control (handoff) runs in a terminal from then on. Its newest hand-off mark says which:
   // handed-off, until the user takes it back here on purpose (prompt's takeBack writes taken-back).
-  const handedOff = (id) => db.prepare("SELECT type FROM events WHERE conversation = ? AND type IN ('handed-off', 'taken-back') ORDER BY cursor DESC LIMIT 1").get(id)?.type === 'handed-off';
+  const handedOff = (id) => lastEvent(id, 'type', "type IN ('handed-off', 'taken-back')")?.type === 'handed-off';
   const setState = (id, state) => db.prepare('UPDATE conversations SET state = ? WHERE id = ?').run(state, id);
   // O134: a config event written before O130 from a helper agent's settings lists only the helper's one model and no pickers
   // (ledger 596370, 66468657: Haiku; all 18 such events in 4 chats); it is skipped, never rewritten. Every chat's own config
@@ -1226,7 +1231,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Read on resume (lastOf, below) and by list_chats' model (gauge), so neither shows a helper's model.
   const gauge = (id) => {
     if (!gauges.has(id)) {
-      const newest = (type, has) => { try { return JSON.parse(db.prepare(`SELECT data FROM events WHERE conversation = ? AND type = ? AND instr(data, ?) > 0${type === 'config' ? helperConfig : ''} ORDER BY cursor DESC LIMIT 1`).get(id, type, has)?.data ?? 'null'); } catch { return null; } };
+      const newest = (type, has) => { try { return JSON.parse(lastEvent(id, 'data', `type = ? AND instr(data, ?) > 0${type === 'config' ? helperConfig : ''}`, type, has)?.data ?? 'null'); } catch { return null; } };
       const config = newest('config', '"model"');
       gauges.set(id, { model: config?.model?.current ?? null, effort: config?.pickers?.find?.((o) => o.category === 'thought_level')?.current ?? null,
         context: contextOf(newest('update', '"usage_update"')), fold: undefined });
@@ -1356,7 +1361,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     } finally { delivering.delete(lead); }
   }
   // The cursor of the chat's newest user event, 0 for none: a hook's epoch (macros.mjs), read at the event.
-  const epochOf = (id) => db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor DESC LIMIT 1").get(id)?.cursor ?? 0;
+  const epochOf = (id) => lastEvent(id, 'cursor', "type = 'user'")?.cursor ?? 0;
   let macroHook = null; // createMacros().hooks (server.mjs: chat.macroHooks)
   // U11 hooks: a chat's lifecycle generation, two counters: stop (Stop, archive, delete's stop, a move to another project)
   // and turn (each prompt, as it claims the chat).
@@ -1364,7 +1369,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // ponytail: in memory, never pruned (two numbers per chat stopped or prompted since start); a restart ends every pending hook anyway.
   const gens = new Map(), bump = (id, kind) => { const g = gens.get(id) ?? { stop: 0, turn: 0 }; g[kind] += 1; gens.set(id, g); };
   // The name of the mode last set on a chat's agent (its 'mode' event), so a sender not running still has one.
-  const lastMode = (id) => db.prepare("SELECT data ->> '$.name' AS name FROM events WHERE conversation = ? AND type = 'mode' AND json_valid(data) ORDER BY cursor DESC LIMIT 1").get(id)?.name ?? null;
+  const lastMode = (id) => lastEvent(id, "data ->> '$.name' AS name", "type = 'mode' AND json_valid(data)")?.name ?? null;
   // A7 sprint rules (SECURITY.md § Delegate): one text per parent chat, the sprint folder's rules.md (D3; before it, prefs
   // under rules:<parent>, still read until the first set_rules); never set, it is DEFAULT_RULES, and '' is none. It rides
   // as its own block with every message that chat's agent sends a chat it started (a compaction in the worker cannot lose
@@ -1421,11 +1426,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // be sent. A compaction while the block itself still waits (retell: chat -> its notes line) leaves the line once the block
   // is confirmed; a failure keeps the block, which has the line.
   const sending = new Map(), retell = new Map();
+  const dropStart = (id, block) => db.prepare('DELETE FROM prefs WHERE key = ? AND value = ?').run('start:' + id, block); // a newer one stays
+  const addStart = (id, line) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING').run('start:' + id, line);
   const startSent = (id) => {
     const sent = sending.get(id), line = retell.get(id);
     sending.delete(id); retell.delete(id);
-    if (sent) db.prepare('DELETE FROM prefs WHERE key = ? AND value = ?').run('start:' + id, sent);
-    if (line) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING').run('start:' + id, line);
+    if (sent) dropStart(id, sent);
+    if (line) addStart(id, line);
   };
   const startLost = (id) => {
     const sent = sending.get(id), line = retell.get(id);
@@ -1444,8 +1451,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // as {turn, start, kept}: a failed turn did not arrive, so its own start block goes back unless a newer one was written
   // since. Fix 2: a turn taken while an earlier one's arrival is still kept (that turn cut by a restart) owns the record
   // with kept set; if it fails, its block goes back and the earlier arrival stays.
-  const taken = (id) => Boolean(db.prepare('SELECT 1 FROM prefs WHERE key = ?').get('taken:' + id));
-  const atomic = (fn) => (...args) => { db.exec('BEGIN'); try { fn(...args); db.exec('COMMIT'); } catch (error) { db.exec('ROLLBACK'); throw error; } };
+  const taken = (id) => prefs.get('taken:' + id) !== undefined;
+  const atomic = (fn) => (...args) => together(db, () => fn(...args));
   const record = (id, value) => prefs.put('taken:' + id, value);
   const take = atomic((id, turn) => {
     const start = sending.get(id) ?? '';
@@ -1453,7 +1460,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     record(id, { turn, start, kept: Boolean(was) && JSON.parse(was).turn !== turn });
     // O215: only the text it took; and the turn's end deletes nothing more (null), so a compaction's notes line written
     // after this, the same text when the block was only that line, stays.
-    if (start) { db.prepare('DELETE FROM prefs WHERE key = ? AND value = ?').run('start:' + id, start); sending.set(id, null); }
+    if (start) { dropStart(id, start); sending.set(id, null); }
   });
   const untake = atomic((id, turn) => {
     const was = prefs.get('taken:' + id), v = was && JSON.parse(was);
@@ -1481,7 +1488,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // O215: the block still on its way was read before this compaction: the line follows once it is confirmed.
     const now = prefs.get('start:' + id);
     if (sending.has(id) && now === sending.get(id)) retell.set(id, line);
-    else db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING').run('start:' + id, line);
+    else addStart(id, line);
   };
   // O139 (a compaction is labelled, not hidden): Claude Code compacts just after a prompted turn ends
   // (p50 0.5 s in P9's own history) and then works on with no prompt open. Until that unprompted run ends the chat
@@ -1603,7 +1610,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // these hashes, keeps the framing as the sending chat's. Either way "[P9:" in the text is quoted, so it cannot pass
   // as a block of P9's own. Its writer: the last write through P9 if the file still has that text, else unknown.
   // The project note hash the chat's last unsteered message carried (prompt() sends the note again when it changed).
-  const lastNoteOf = (id) => db.prepare("SELECT data ->> '$.projectNote' AS hash FROM events WHERE conversation = ? AND type = 'user' AND json_valid(data) AND data ->> '$.steered' IS NULL ORDER BY cursor DESC LIMIT 1").get(id)?.hash;
+  const lastNoteOf = (id) => lastEvent(id, "data ->> '$.projectNote' AS hash", "type = 'user' AND json_valid(data) AND data ->> '$.steered' IS NULL")?.hash;
   // O231: what cut a chat's last turn, if not the user (CUT above); taken by its next prompt.
   const cutBy = (id, by) => prefs.put('cut-by:' + id, by);
   const takeCut = (id) => { const by = prefs.json('cut-by:' + id); prefs.drop('cut-by:' + id); return typeof by === 'string' ? by : null; };
@@ -1701,7 +1708,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const lastFolder = (id) => {
     const had = folders.get(id) ?? { seen: 0, last: null }, seen = db.prepare('SELECT max(cursor) AS n FROM events WHERE conversation = ?').get(id).n ?? 0;
     if (seen <= had.seen) return had.last;
-    const r = db.prepare("SELECT cursor, data FROM events WHERE conversation = ? AND type = 'folder' AND cursor > ? ORDER BY cursor DESC LIMIT 1").get(id, had.seen);
+    const r = lastEvent(id, "cursor, data", "type = 'folder' AND cursor > ?", had.seen);
     const last = r ? { ...JSON.parse(r.data), cursor: r.cursor } : had.last;
     folders.set(id, { seen, last });
     return last;
@@ -1902,7 +1909,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // The one place for this: resume calls it, and so must any new session started for an existing chat. A value the agent
   // no longer offers, or one it refuses, is left; the config event after it says what the session is really on.
   const lastOf = (id, type) => {
-    const found = db.prepare(`SELECT data FROM events WHERE conversation = ? AND type = ?${type === 'mode' ? " AND COALESCE(json_extract(data, '$.lock'), 0) = 0" : type === 'config' ? helperConfig : ''} ORDER BY cursor DESC LIMIT 1`).get(id, type);
+    const found = lastEvent(id, 'data', `type = ?${type === 'mode' ? " AND COALESCE(json_extract(data, '$.lock'), 0) = 0" : type === 'config' ? helperConfig : ''}`, type);
     try { return found ? JSON.parse(found.data) : null; } catch { return null; }
   };
   // was: read before anything is set on the new session (resume sets Codex's and the lock's mode first, which is an event too).
@@ -2060,7 +2067,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return [agent, { running: Boolean(login && login.exit === undefined), url: login?.url ?? null, code: login?.code ?? null, unsupported: login?.unsupported ?? false, exit: login?.exit ?? null }];
     })) }),
     async start(body) {
-      if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'agent' || !agentName(body.agent)) return refused(400, 'request-refused');
+      if (!only(body, 'agent') || !agentName(body.agent)) return BAD;
       const { agent } = body;
       if (SIGN_IN_KIND[agent] === 'external') return refused(400, 'external-sign-in');
       if (closing) return refused(503, 'shutting-down');
@@ -2092,14 +2099,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     code(body) {
       if (!body || typeof body !== 'object' || Object.keys(body).sort().join() !== 'agent,code' || !agentName(body.agent)
-          || typeof body.code !== 'string' || !/^[\x20-\x7e]{1,512}$/.test(body.code)) return refused(400, 'request-refused');
+          || typeof body.code !== 'string' || !/^[\x20-\x7e]{1,512}$/.test(body.code)) return BAD;
       const login = logins.get(body.agent);
       if (!login || login.exit !== undefined) return refused(409, 'login-not-running');
       login.tree.child.stdin.write(body.code + '\n');
       return { status: 202, sent: true };
     },
     async stop(body) {
-      if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'agent' || !agentName(body.agent)) return refused(400, 'request-refused');
+      if (!only(body, 'agent') || !agentName(body.agent)) return BAD;
       const result = await endLogin(body.agent);
       return result === 'stopped' ? { status: 200, stopped: body.agent } : refused(500, result);
     },
@@ -2139,7 +2146,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const cut = new Set(prefs.json('cut-by-shutdown', []).filter((id) => ID.test(id)));
   // The chats a shutdown in order stopped while their agent ran (comeBack, below); a killed daemon leaves them 'running'.
   const wasLive = prefs.json('live-at-shutdown', []).filter((id) => ID.test(id));
-  db.prepare("DELETE FROM prefs WHERE key IN ('cut-by-shutdown', 'live-at-shutdown')").run();
+  together(db, () => { prefs.drop('cut-by-shutdown'); prefs.drop('live-at-shutdown'); });
   const starts = [...prefs.json('starts', []).filter((at) => Number.isFinite(at) && Date.now() - at < 600000), Date.now()].slice(-3);
   prefs.put('starts', starts);
   // Chats an update kept running: taken back below (reattach), so not interrupted or marked here.
@@ -2207,7 +2214,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const conversation = row(id);
     if (!conversation || conversation.archived) return 'none';
     if (!conversation.session) return 'idle'; // its agent never started: nothing to go on with, and its message's outcome is unknown
-    if (goal && !wasCut && db.prepare("SELECT CASE WHEN json_valid(data) THEN data ->> '$.stopReason' END AS why FROM events WHERE conversation = ? AND type = 'turn-end' ORDER BY cursor DESC LIMIT 1").get(id)?.why === 'cancelled') goal = null;
+    if (goal && !wasCut && lastEvent(id, "CASE WHEN json_valid(data) THEN data ->> '$.stopReason' END AS why", "type = 'turn-end'")?.why === 'cancelled') goal = null;
     if (!goal && !wasCut) return 'idle';
     // Its last turn waited on an approval or a question nobody answered (the restart's stop cancels it and writes no
     // answer): the user decides, so it stays stopped. ponytail: an update's kept chat it could
@@ -2234,7 +2241,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const goalOfLastRun = (id) => {
     const goal = goalNow(id);
     if (goal?.status !== 'active') return null;
-    const run = db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type IN ('connected', 'resumed') ORDER BY cursor DESC LIMIT 1").get(id)?.cursor ?? 0;
+    const run = lastEvent(id, 'cursor', "type IN ('connected', 'resumed')")?.cursor ?? 0;
     return db.prepare("SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type = 'update' AND CASE WHEN json_valid(data) THEN json_type(data, '$._meta.jetbrains.air.goal') END IS NOT NULL LIMIT 1").get(id, run) ? goal : null;
   };
 
@@ -2737,13 +2744,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // the desktop keeps the message queued for the turn's end.
   async function steer(id, body, images, held) {
     const session = live.get(id);
-    if (!session?.turn || !session.steering || session.stopping || session.solo) return refused(409, 'turn-running'); // nothing joins a turn that answers another chat
+    if (!session?.turn || !session.steering || session.stopping || session.solo) return RUNNING; // nothing joins a turn that answers another chat
     // O252: the turn reads as running from its user event, but its prompt goes only after the start snapshot (up to 3 s); a
     // steer before that met an agent with no turn and was refused. It waits for the prompt (queued right after the snapshot).
     const turn = session.turn;
     await session.starting;
     // a Stop meanwhile sent no prompt; nor did a start handed back (dispatch sets cut too, O275)
-    if (session.turn !== turn || session.stopping || session.cut === turn) return refused(409, 'turn-running');
+    if (session.turn !== turn || session.stopping || session.cut === turn) return RUNNING;
     if (archivedFor(id, body)) return refused(409, 'chat-archived');
     // O275: nor while a setting is unanswered or the lock unconfirmed (admit), read with no await from here to the
     // request: a steer never waits, so a Stop never misses one. 409: the message waits for the turn's end (the caller holds
@@ -2753,7 +2760,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // the message behind it for good.
     // Round 5: a photo this agent cannot take is refused first, so it never cancels the open question on its way out.
     if (photos(images).length && !session.capabilities.promptCapabilities?.image) return refused(400, 'images-unsupported');
-    if (locked || admit(session)) { stillAuthorized(); decline(id, session, body); return refused(409, 'turn-running'); }
+    if (locked || admit(session)) { stillAuthorized(); decline(id, session, body); return RUNNING; }
     stillAuthorized();
     decline(id, session, body);
     // Codex has no promptRequired and answers startedNewTurn when the turn ended meanwhile; the message is delivered,
@@ -2767,7 +2774,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const request = session.agent.request('_session/steering', { sessionId: session.sessionId, prompt: [...told.map((n) => ({ type: 'text', text: n.text + '\n\n' })), ...(fromFor(body, id) ? [{ type: 'text', text: fromFor(body, id) }] : []), { type: 'text', text: STEERED }, ...(rules ? [{ type: 'text', text: rules.text }] : []), ...again(body), ...blocks(id, body.text, images)],
       _meta: { steering: { idleBehavior: 'promptRequired' } } });
     let result;
-    try { result = await Promise.race([request, wait(5000).then(() => 'slow')]); } catch { if (rules?.started) startLost(id); return refused(409, 'turn-running'); }
+    try { result = await Promise.race([request, wait(5000).then(() => 'slow')]); } catch { if (rules?.started) startLost(id); return RUNNING; }
     if (result === 'slow') {
       // No answer in 5 s: the request may still land, so a 409 (queued, sent again at the turn's end) could deliver it
       // twice. Shown as sent but unconfirmed; a later refusal says so with the text, so it never vanishes silently.
@@ -2779,7 +2786,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       emit(id, 'user', { ...user(), unconfirmed: true });
       return { status: 202, steered: true, unconfirmed: true };
     }
-    if (!delivered(result)) { if (rules?.started) startLost(id); return refused(409, 'turn-running'); }
+    if (!delivered(result)) { if (rules?.started) startLost(id); return RUNNING; }
     if (rules?.started) startSent(id);
     tellOnce();
     if (held?.length) crashAt('steer-taken');
@@ -2833,14 +2840,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const kept = !notes.has(body) && !solos.has(body) && !commands.has(body);
     if (kept) {
       const origin = origins.get(body), prior = [...was, ...(old ? [old.id, ...(old.was ?? [])] : [])];
-      db.exec('BEGIN');
-      try {
+      together(db, () => {
         if (origin) setResuming(origin.lead, resumingOf(origin.lead).filter((i) => i.id !== origin.id));
         setResuming(id, [...resumingOf(id).filter((i) => !old || i.queued !== old.id), { id: item.id, chat: id, from: senders.get(body) ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null, queued: item.id, ...(prior.length && { prior }),
-          body: { text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }),
+          body: { ...keptBody(body, images),
             ...(body.macro !== undefined && { macro: body.macro, rev: body.rev, macroProject: body.macroProject }) } }]); // #645 R2-6: still that macro after a restart
-        db.exec('COMMIT');
-      } catch (error) { db.exec('ROLLBACK'); throw error; }
+      });
     }
     if (old) unheld(id, [old], 'replaced');
     emit(id, 'held', { id: item.id, text: body.text, ...shown(images), when: mode, ...sender(body), ...(was.length && { again: true }), ...(commands.has(body) && { command: true }), ...(old && { replaces: old.id }), ...(notes.has(body) && { info: true }), ...(!editable(body) && { fixed: true }) }); // info: a note, which has no send-now; fixed: no pencil (editable)
@@ -2999,10 +3004,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
       links.drop(id)();
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id, 'came-back:' + id); // every pref keyed by the chat, so none outlives it
       const lane = api.backLane(id); // a deleted front chat's back lane goes with it, after this delete
+      // Every pref keyed by the chat, so none outlives it.
+      together(db, () => { for (const kind of ['prime', 'repo', 'profile', 'rules', 'slot', 'askable', 'pinned', 'sprint', 'start', 'parked', 'taken', 'cut-by', 'purging', 'skills', 'handsoff', 'came-back', 'lane', 'backlane', 'ledger']) prefs.drop(kind + ':' + id); });
       if (lane) Promise.resolve().then(() => projects.chats.delete(lane)).catch(() => {});
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id); // the back lane's own rows
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id); listMetaCache.delete(id);
       goals.delete(id); repoCleared.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
@@ -3037,19 +3042,19 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     loose: (id) => loose() && !live.get(id)?.solo,
     // O249: an agent's picture by its place (ledger.mjs parsed): the nth image of that update, which must be this chat's.
     shot(id, cursor, n) {
-      if (!ID.test(id) || !/^\d{1,15}$/.test(cursor) || !/^\d{1,2}$/.test(n)) return refused(404, 'not-found');
+      if (!ID.test(id) || !/^\d{1,15}$/.test(cursor) || !/^\d{1,2}$/.test(n)) return NOT_FOUND;
       const row = db.prepare("SELECT data FROM events WHERE cursor = ? AND conversation = ? AND type = 'update'").get(Number(cursor), id);
       let image; try { if (row) eachImage(JSON.parse(row.data), (b, i) => { if (i === Number(n)) image = b; return b; }); } catch {} // a malformed row: not found, as its read says
-      return image ? { status: 200, mimeType: image.mimeType, data: image.data } : refused(404, 'not-found');
+      return image ? { status: 200, mimeType: image.mimeType, data: image.data } : NOT_FOUND;
     },
     // CP3: a photo sent in this chat, by hash. Only one this chat's own messages name; base64 in JSON, as it was sent.
     async image(id, hash) {
-      if (!ID.test(id) || typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash) || !imageDir) return refused(404, 'not-found');
+      if (!ID.test(id) || typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash) || !imageDir) return NOT_FOUND;
       const event = db.prepare("SELECT data FROM events WHERE conversation = ? AND type IN ('user', 'held') AND data LIKE ? LIMIT 1").get(id, `%"hash":"${hash}"%`);
       const type = event && JSON.parse(event.data).images?.find?.((image) => image.hash === hash)?.type;
-      if (!Object.hasOwn(EXT, type ?? '')) return refused(404, 'not-found');
+      if (!Object.hasOwn(EXT, type ?? '')) return NOT_FOUND;
       try { return { status: 200, mimeType: type, data: (await readFile(path.join(imageDir, hash + EXT[type]))).toString('base64') }; }
-      catch { return refused(404, 'not-found'); }
+      catch { return NOT_FOUND; }
     },
     // O316: the loopback MCP listener's URL (main.mjs), once it is bound; chats started after get it.
     mcpUrl(url, last = null) { httpMcp = url; lastMcp = last; },
@@ -3082,7 +3087,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // O267b: rev, as POST /file-protection's (server.mjs): sent, the change is made only if it is still the last one.
     async setLock(body) {
       const { on, rev, ...rest } = body && typeof body === 'object' ? body : {};
-      if (typeof on !== 'boolean' || Object.keys(rest).length || (rev !== undefined && typeof rev !== 'string')) return refused(400, 'request-refused');
+      if (typeof on !== 'boolean' || Object.keys(rest).length || (rev !== undefined && typeof rev !== 'string')) return BAD;
       if (rev !== undefined && rev !== lockRev) return { status: 200, on: locked, rev: lockRev };
       // O267b: this write's own rev, taken before any await. The reply gives the lock as it is now (locked), and rev only
       // while this write is still the last one; a newer write meanwhile makes it rev: null (changed after, not to put back).
@@ -3180,12 +3185,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // with no project is a general chat, wherever it starts: its project is never taken from its folder.
     // op: the request's operation ID (x-p9-op), echoed in 'created' so the window that asked knows its own chat (O44 review).
     async folder(id) {
-      const conversation = ID.test(id) && row(id);
-      if (!conversation) return refused(404, 'unknown-conversation');
+      const conversation = here(id);
+      if (!conversation) return NO_CHAT;
       // The read is published like a turn end (#617 r2) and answers with the chat's newest 'folder' event and its cursor, so a
       // window keeps whichever is newer, this answer or a later event.
       const last = await folderPublish(id).catch(() => null);
-      if (!last) return refused(404, 'unknown-conversation'); // deleted while it was read
+      if (!last) return NO_CHAT; // deleted while it was read
       if (!last.folder) return { ...refused(404, 'folder-unavailable'), cursor: last.cursor };
       return { status: 200, folder: last.folder, branch: last.branch, workspace, cursor: last.cursor };
     },
@@ -3193,9 +3198,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // again on a click. Bases: the chat's folder, then its project's; a chat whose folder is gone still has its project's.
     upload,
     async paths(id, list) {
-      const conversation = ID.test(id) && row(id);
-      if (!conversation) return refused(404, 'unknown-conversation');
-      if (!Array.isArray(list) || !list.length || list.length > MAX_PATHS || !list.every((p) => typeof p === 'string')) return refused(400, 'request-refused');
+      const conversation = here(id);
+      if (!conversation) return NO_CHAT;
+      if (!Array.isArray(list) || !list.length || list.length > MAX_PATHS || !list.every((p) => typeof p === 'string')) return BAD;
       const start = await startOf(conversation).catch(() => null);
       const project = conversation.project ? await projects.readRoot(conversation.project).catch(() => null) : null;
       const own = project?.privateRoot ? await realpath(project.root).catch(() => null) : null;
@@ -3206,11 +3211,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // A file in the chat's own temp or attachments folder, by its real path (a link into them, see paths): the root it sits in
     // and its path there, for GET /files and /files/image, read-only (no save takes a chat). Asked again on each read.
     async mine(id, file) {
-      if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
-      if (typeof file !== 'string' || file.length > 4096 || file.includes('\0') || !path.isAbsolute(file)) return refused(400, 'request-refused');
+      if (!here(id)) return NO_CHAT;
+      if (typeof file !== 'string' || file.length > 4096 || file.includes('\0') || !path.isAbsolute(file)) return BAD;
       const real = await realpath(file).catch(() => null);
       const root = real && (await mineOf(id)).find((r) => { const rel = path.relative(r, real); return rel && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel); });
-      return root ? { root, file: path.relative(root, real).split(path.sep).join('/'), privateRoot: true } : refused(404, 'not-found');
+      return root ? { root, file: path.relative(root, real).split(path.sep).join('/'), privateRoot: true } : NOT_FOUND;
     },
     // A pdf or a listed document a reply links, in pieces, for desktop main on another machine: it copies the file there and
     // opens the copy (main.mjs p9:open-found). Found again on each piece as on a click, and its last part opened without
@@ -3219,7 +3224,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // device: a phone's ask, which gets workspace files only, as its links and Files panel do (no project file, nothing outside).
     async foundPiece(id, body, device = false) {
       const { text, offset } = body ?? {};
-      if (typeof text !== 'string' || !text || text.length > 1024 || !Number.isSafeInteger(offset) || offset < 0) return refused(400, 'request-refused');
+      if (typeof text !== 'string' || !text || text.length > 1024 || !Number.isSafeInteger(offset) || offset < 0) return BAD;
       const r = await api.paths(id, [text]), f = r.found?.[0];
       if (r.status !== 200) return r;
       if (!f || typeof f.real !== 'string' || !['pdf', 'other'].includes(f.type) || device && (typeof f.rel !== 'string' || f.project)) return refused(404, 'gone');
@@ -3239,13 +3244,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const project = body?.project === undefined ? null : await projects.record(body.project);
       if (!PROVIDERS.has(body?.provider) || (body.title !== undefined && (typeof body.title !== 'string' || body.title.length > 120))
           || (body.project !== undefined && !project) || (body.front !== undefined && (body.front !== true || lineage)))
-        return refused(400, 'request-refused');
+        return BAD;
       // An archived project takes no new chats from any client, Delegate and sprint starts included: their
       // callers in delegate.mjs check first, so nothing is half-made; the project's existing chats keep working.
       if (project?.archived === true) return refused(409, 'project-archived');
       // O48: profile + model, Claude chats only; the model is one the profile lists and is fixed for the chat.
       const chosen = body.profile === undefined ? null : profiles.get(body.profile);
-      if (body.profile !== undefined && (body.provider !== 'claude' || !chosen || !chosen.models.includes(body.model))) return refused(400, 'request-refused');
+      if (body.profile !== undefined && (body.provider !== 'claude' || !chosen || !chosen.models.includes(body.model))) return BAD;
       const profile = chosen && { id: chosen.id, name: chosen.name, model: body.model };
       const folder = body.folder ?? (project ? projects.startFolder(project) : '');
       const there = () => (body.folder === undefined || body.folder === WORKER ? startOf({ folder, project: project?.id, parent: lineage?.parent, key: lineage?.key }).then(() => true, () => false) : folderThere(folder));
@@ -3260,12 +3265,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const id = lineage?.id ?? randomUUID(), title = body.title?.trim() || (profile ? profile.model.slice(0, 120) : SHORT[body.provider]);
       try { db.prepare("INSERT INTO conversations (id, provider, title, state, created, folder, project, parent, key) VALUES (?, ?, ?, 'idle', ?, ?, ?, ?, ?)").run(id, body.provider, title, Date.now(), folder, project?.id ?? null, lineage?.parent ?? null, lineage?.key ?? null); }
       catch (error) { if ((lineage?.key || lineage?.id) && /UNIQUE/.test(String(error.message))) return refused(409, 'key-taken'); throw error; }
-      if (profile) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('profile:' + id, JSON.stringify(profile));
+      if (profile) prefs.put('profile:' + id, profile);
       // The front chat (CAPCOM-PLAN phase 3): set at create only and never changed, so a chat cannot become one mid-way.
       // Its key stays prime:<chat>, the name v0.1.9 shipped it under, so a chat marked then is still one.
-      if (body.front) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('prime:' + id, 'on');
+      if (body.front) prefs.set('prime:' + id, 'on');
       // The back lane: marked before anything is told of it, and no window is (it is in no list).
-      if (lineage?.lane) { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?), (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('lane:' + id, lineage.lane, 'backlane:' + lineage.lane, id); return { status: 201, conversation: id }; }
+      if (lineage?.lane) { together(db, () => { prefs.set('lane:' + id, lineage.lane); prefs.set('backlane:' + lineage.lane, id); }); return { status: 201, conversation: id }; }
       emit(id, 'created', { provider: body.provider, title, folder, ...(body.front && { front: true }), ...(project && { project: project.id }), ...(profile && { profile }), ...(lineage?.parent && { parent: lineage.parent }), ...(ID.test(op ?? '') && { op }) });
       return { status: 201, conversation: id };
     },
@@ -3294,34 +3299,35 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (idleFailed.delete(id) && row(id)?.state === 'cleanup-failed') await stopConversation(id, { quiet: true }).catch(() => {});
       const release = lifecycle.begin();
       if (!release) return refused(503, lifecycle.refusal());
-      const conversation = ID.test(id) && row(id);
-      if (!conversation) { release(); return refused(404, 'unknown-conversation'); }
-      if (archivedFor(id, body)) { release(); return refused(409, 'chat-archived'); }
+      const no = (answer) => { release(); return answer; };
+      const conversation = here(id);
+      if (!conversation) return no(NO_CHAT);
+      if (archivedFor(id, body)) return no(refused(409, 'chat-archived'));
       let images = body?.images ?? [];
       const files = body?.files ?? [];
-      if (typeof body?.text !== 'string' || !imagesOk(images) || !filesOk(files) || images.length - photos(images).length + files.length > MAX_FILES || (files.length && !attachDir) || (!body.text.trim() && !images.length && !files.length) || body.text.length > MAX_TEXT) { release(); return refused(400, 'request-refused'); }
+      if (typeof body?.text !== 'string' || !imagesOk(images) || !filesOk(files) || images.length - photos(images).length + files.length > MAX_FILES || (files.length && !attachDir) || (!body.text.trim() && !images.length && !files.length) || body.text.length > MAX_TEXT) return no(BAD);
       if (files.some((file) => file.data.length > MAX_FILE)) { release(); return { status: 413, error: 'file-too-large', message: 'A file is over 6 MiB (8 MiB as sent); nothing was sent.' }; }
       // A prompt to a handed-off chat would resume the same Claude session the terminal runs, two processes writing
       // one session. Refused, for agents, schedules and the user alike, until the user sends with takeBack: true (the
       // page's Take it back), which marks the chat back here. Only the user's own message may carry it.
-      if (body.takeBack !== undefined && (body.takeBack !== true || from || solo)) { release(); return refused(400, 'request-refused'); }
+      if (body.takeBack !== undefined && (body.takeBack !== true || from || solo)) return no(BAD);
       const takingBack = handedOff(id);
       if (takingBack && !body.takeBack) { release(); return { status: 409, error: 'handed-off', message: 'This chat was handed off to Remote Control and runs in a terminal. Sending here would run the same session twice. Close it there, then take it back here.' }; }
       delete body.takeBack;
-      if (body.mode !== undefined && !Object.hasOwn(MODES[conversation.provider], body.mode)) { release(); return refused(400, 'request-refused'); }
+      if (body.mode !== undefined && !Object.hasOwn(MODES[conversation.provider], body.mode)) return no(BAD);
       // O255: next (the window): its mode and Codex's plan switch are a mode picked mid-turn, what it runs in if it waits. A steer
       // of it still goes into the running turn (repicks), which keeps its mode; the phone's and agents' mode picks wait for the turn's end.
-      if (body.next !== undefined && typeof body.next !== 'boolean') { release(); return refused(400, 'request-refused'); }
-      if (body.when !== undefined && body.when !== 'steer' && body.when !== 'queue' && body.when !== 'now' && body.when !== 'idle') { release(); return refused(400, 'request-refused'); }
-      if (body.replaces !== undefined && (typeof body.replaces !== 'string' || body.replaces.length > 64)) { release(); return refused(400, 'request-refused'); }
-      if (body.macro !== undefined && (typeof body.macro !== 'string' || !ID.test(body.macro))) { release(); return refused(400, 'request-refused'); } // U11: a prompt macro's id (a string: test() would coerce, and a throw keeps the slot)
+      if (body.next !== undefined && typeof body.next !== 'boolean') return no(BAD);
+      if (body.when !== undefined && body.when !== 'steer' && body.when !== 'queue' && body.when !== 'now' && body.when !== 'idle') return no(BAD);
+      if (body.replaces !== undefined && (typeof body.replaces !== 'string' || body.replaces.length > 64)) return no(BAD);
+      if (body.macro !== undefined && (typeof body.macro !== 'string' || !ID.test(body.macro))) return no(BAD); // U11: a prompt macro's id (a string: test() would coerce, and a throw keeps the slot)
       // The chats the user named with @ in this message. Only the user's own message links: refused on any other.
       const own = !from && !solo && !held && !origins.has(body) && !notes.has(body) && !mixed.has(body) && !commands.has(body);
-      if (body.links !== undefined && (!own || !Array.isArray(body.links) || body.links.length > 20 || !body.links.every((x) => typeof x === 'string' && ID.test(x)))) { release(); return refused(400, 'request-refused'); }
-      if (body.placed !== undefined && body.placed !== true) { release(); return refused(400, 'request-refused'); }
-      if (body.model !== undefined && (typeof body.model !== 'string' || !body.model || body.model.length > 200)) { release(); return refused(400, 'request-refused'); }
-      const picks = body.config === undefined ? [] : body.config && typeof body.config === 'object' && !Array.isArray(body.config) ? Object.entries(body.config) : null;
-      if (!picks || picks.length > 6 || picks.some(([k, v]) => k.length > 60 || typeof v !== 'string' || !v || v.length > 200)) { release(); return refused(400, 'request-refused'); }
+      if (body.links !== undefined && (!own || !Array.isArray(body.links) || body.links.length > 20 || !body.links.every((x) => typeof x === 'string' && ID.test(x)))) return no(BAD);
+      if (body.placed !== undefined && body.placed !== true) return no(BAD);
+      if (body.model !== undefined && (typeof body.model !== 'string' || !body.model || body.model.length > 200)) return no(BAD);
+      const picks = body.config === undefined ? [] : isObject(body.config) ? Object.entries(body.config) : null;
+      if (!picks || picks.length > 6 || picks.some(([k, v]) => k.length > 60 || typeof v !== 'string' || !v || v.length > 200)) return no(BAD);
       // A2 step 1: saved once, here; from now on the message carries { file, size } in its images, never the bytes again.
       if (files.length) {
         try { images = body.images = [...images, ...save(id, files)]; } catch { release(); return refused(500, 'file-not-saved'); }
@@ -3335,7 +3341,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // place. The page draws no button for a stopped chat, but it draws from its last poll: stopped (and its place refilled)
       // since, the press would start it past the place limit, which only send_chat checks. Read here, in the step that starts
       // the turn, so no stop lands between this check and setState below.
-      if (body.placed && ['stopped', 'stopping', 'moving', 'moved'].includes(conversation.state)) { release(); return refused(409, 'chat-stopped'); }
+      if (body.placed && ['stopped', 'stopping', 'moving', 'moved'].includes(conversation.state)) return no(refused(409, 'chat-stopped'));
       // S13: a paused sprint's worker starts no turn and takes nothing into a running one for what an agent or P9 sends
       // (a lead's send_chat, a reviewer wake, the messages that waited for a turn's end): each is kept, in order, for
       // Resume. The owner's own message goes through (holding it would look like a dead chat),
@@ -3363,25 +3369,23 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (pausing.length >= 100) return refused(409, 'sprint-paused-full'); // SECURITY.md § Pause sprint
         // O267b: seq, the order it was kept in (keptSeq), so Close's merge of two kept lists (release) keeps it.
         const item = { id: randomUUID(), seq: keptSeq(), chat: id, held: held ?? null, from: from ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null,
-          body: { text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }) } };
+          body: keptBody(body, images) };
         // O109 FIX2 (Reviewer): a message that may be a repeat keeps saying so through the pause (repeat: true, as hold() does).
         // Kept in the same write that takes it off Resume's list (deliver's entry, or what a turn's end drained): a crash after
         // it finds the message in one list, never both (sent twice) or neither.
         const origin = origins.get(body);
-        db.exec('BEGIN');
-        try {
+        together(db, () => {
           if (origin) setResuming(origin.lead, resumingOf(origin.lead).filter((i) => i.id !== origin.id));
           if (held?.length) settleResumed(held);
           setPaused(pausedAt, [...pausing, item]);
-          db.exec('COMMIT');
-        } catch (error) { db.exec('ROLLBACK'); throw error; }
+        });
         crashAt('pause-write');
         heldAuthority.set(item.id, captureAuthority()); // a phone's line in it, from a phone revoked by Resume, sends nothing
         // Messages that waited for a turn's end are on the window already, under their own IDs.
         if (!held?.length) emit(id, 'held', { id: item.id, text: body.text, ...shown(images), when: 'pause', ...sender(body) });
         return { status: 202, held: item.id, when: 'pause' };
       }
-      if (idle && conversation.state === 'turn') { release(); return refused(409, 'turn-running'); }
+      if (idle && conversation.state === 'turn') return no(RUNNING);
       // The user's word: what linked chats sent each other counts from 0 again. Not a macro's (a hook may run it) nor the front chat's answer.
       // Past the refusals above; a turn being stopped takes nothing (turn-stopping, below), so that message links nothing.
       const halting = conversation.state === 'turn' && live.get(id)?.turn && live.get(id).halt === live.get(id).turn;
@@ -3416,7 +3420,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // effort or mode, or one with messages already waiting (behind), waits for the turn's end, behind them; it still
           // declines, or the turn would wait on the ask with the messages behind it. A /goal line or a macro just waits. Not in
           // a turn answering another chat (solo).
-          if (steerOnly.has(body) && session?.solo) return refused(409, 'turn-running');
+          if (steerOnly.has(body) && session?.solo) return RUNNING;
           const declines = session?.pending.size && !session.solo && body.when !== 'queue' && !notes.has(body) && !commands.has(body) && !senders.has(body)
             && !goalLine && body.macro === undefined;
           const behind = declines && session.held.length + session.queued.length > 0;
@@ -3427,7 +3431,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
             if (r.status === 202 && declines && (repicks || behind)) { for (const item of [...session.held, ...session.queued]) nows.add(item.body); decline(id, session, body); }
             return r;
           }
-          if (solo) return refused(409, 'turn-running');
+          if (solo) return RUNNING;
           // A steer a Stop cut (session.cut) is refused still: holding it would send it as work after the Stop. A note
           // (its 409 parks it, note()) and a command (refused during a turn) keep their 409 too. So does one with no prompted
           // turn (an unprompted run): no turn end would send it, and the drain below would steer it again, round and round.
@@ -3442,10 +3446,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // No turn running: a note starts none. A chat that moved to another machine reads nothing here again, so its note is refused.
       if (notes.has(body)) { release(); return ['moving', 'moved'].includes(conversation.state) ? refused(409, conversation.state) : park(id, body); }
       // A prompt during Stop, or after a cleanup P9 could not confirm, would launch a second adapter beside old work.
-      if (!['idle', 'running', 'stopped'].includes(conversation.state)) { release(); return refused(409, conversation.state); }
-      if (closing) { release(); return refused(503, 'shutting-down'); }
+      if (!['idle', 'running', 'stopped'].includes(conversation.state)) return no(refused(409, conversation.state));
+      if (closing) return no(refused(503, 'shutting-down'));
       // The moved note goes in with the next message's user event; a command cannot carry it, so it waits for that one.
-      if (bare && movedNote(db, id)) { release(); return refused(409, 'moved-note-waiting'); }
+      if (bare && movedNote(db, id)) return no(refused(409, 'moved-note-waiting'));
       // The adapter reads a goal only from a prompt's first text block, so a typed /goal goes first in its prompt.
       // What P9 has due in front of it (parked notes, a move note, a cut line, the project's instructions) goes first as a
       // P9 turn of its own; the /goal then waits for that turn's end (repicks) and goes alone. contexted: once per message.
@@ -3460,12 +3464,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         return api.prompt(id, body, held, from, solo, parts);
       }
       // #638: the agent's own unprompted work takes a prompt in at its next step, so an idle-only one is refused there too.
-      if (body.when === 'idle' && unpromptedOn(id)) { release(); return refused(409, 'turn-running'); }
+      if (body.when === 'idle' && unpromptedOn(id)) return no(RUNNING);
       // O255: Interrupt during a run nobody prompted stops that run first, as it stops a prompted turn.
       if (body.when === 'now' && unpromptedOn(id)) {
         const stopped = await api.cancel(id, undefined, undefined, 'interrupt').catch(() => refused(502, 'cancel-failed'));
-        if (stopped.status !== 200) { release(); return stopped; }
-        if (!['idle', 'running', 'stopped'].includes(row(id).state)) { release(); return refused(409, row(id).state); }
+        if (stopped.status !== 200) return no(stopped);
+        if (!['idle', 'running', 'stopped'].includes(row(id).state)) return no(refused(409, row(id).state));
       }
       setState(id, 'turn');
       bump(id, 'turn'); // U11 hooks: a settle asked before this prompt claimed the chat never starts (#648 r1b 2)
@@ -3483,7 +3487,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // a newer prompt that claimed the chat after a Stop meanwhile has its own token.
       const now = row(id)?.state, mine = claims.get(id) === claim;
       if (mine) claims.delete(id); // checked once; a newer start's token is its own
-      if (stops.has(id) || now !== 'turn' || !mine) { release(); return refused(409, now === 'cleanup-failed' || now === 'moving' || now === 'moved' ? now : 'stopping'); }
+      if (stops.has(id) || now !== 'turn' || !mine) return no(refused(409, now === 'cleanup-failed' || now === 'moving' || now === 'moved' ? now : 'stopping'));
       // A shutdown that began during the note read has already stopped every session: starting one now would outlive it.
       if (closing) { setState(id, conversation.state); release(); return refused(503, 'shutting-down'); }
       // Archived during the note read: refused before its user event, so the history never shows it as sent (archivedFor).
@@ -3521,6 +3525,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
             if (waiting()) drain(id, session);
           });
       };
+      const unsent = (message, status, error) => { emit(id, 'error', { message: message + '; nothing was sent.', ends: true }); return refused(status, error); };
       let begun = false, want; // want: the mode this prompt goes in (admit, here and in dispatch)
       try {
         if (session.stopping) return refused(409, 'stopping');
@@ -3534,19 +3539,19 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (want && (want !== session.mode || session.setWaits)) {
           // A solo's set is quiet: the window's pill and a later resume keep the chat's own mode.
           try { await setMode(session, conversation.provider, want, !solo, 5000); }
-          catch { emit(id, 'error', { message: 'Mode ' + want + ' could not be set; nothing was sent.', ends: true }); return refused(500, 'mode-failed'); }
+          catch { return unsent('Mode ' + want + ' could not be set', 500, 'mode-failed'); }
         }
         if (!solo) session.back = undefined;
         // MC-3: a prompt with no mode, or with the one the session is already in, set none; the pill learns it here once.
         if (!solo && !session.told && session.mode) tellMode(session, conversation.provider);
         if (body.model && (body.model !== session.models?.current || session.setWaits)) {
           if (!session.models?.options.some((o) => o.value === body.model)) {
-            emit(id, 'error', { message: 'This agent does not offer that model; nothing was sent.', ends: true }); return refused(400, 'model-unknown');
+            return unsent('This agent does not offer that model', 400, 'model-unknown');
           }
           try {
             const model = body.model;
             await setOption(session, 'model', model, (result) => { if (!models(session, id, result?.configOptions)) { session.models.current = model; emit(id, 'config', configOf(session)); } }, 5000);
-          } catch { emit(id, 'error', { message: 'The model could not be set; nothing was sent.', ends: true }); return refused(500, 'model-failed'); }
+          } catch { return unsent('The model could not be set', 500, 'model-failed'); }
         }
         const setPicker = (picker, value) => setOption(session, picker.id, value, (result) => {
           if (!models(session, id, result?.configOptions)) { picker.current = value; emit(id, 'config', configOf(session)); }
@@ -3565,14 +3570,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const o = session.pickers?.find((x) => x.id === configId);
           if (value === o?.current && !session.setWaits) continue;
           if (!o?.options.some((x) => x.value === value)) {
-            emit(id, 'error', { message: 'This agent does not offer that setting; nothing was sent.', ends: true }); return refused(400, 'config-unknown');
+            return unsent('This agent does not offer that setting', 400, 'config-unknown');
           }
           try {
             await setPicker(o, value);
-          } catch { emit(id, 'error', { message: o.name + ' could not be set; nothing was sent.', ends: true }); return refused(500, 'config-failed'); }
+          } catch { return unsent(o.name + ' could not be set', 500, 'config-failed'); }
         }
         if (photos(images).length && !session.capabilities.promptCapabilities?.image) {
-          emit(id, 'error', { message: 'This agent does not take images; nothing was sent.', ends: true }); return refused(400, 'images-unsupported');
+          return unsent('This agent does not take images', 400, 'images-unsupported');
         }
         // #540 review 13: a prompt that set nothing (or whose sets went in behind someone else's) still waits for every set
         // on the chain, so a set that timed out earlier and answers late lands before this turn, never during it. A set
@@ -3582,8 +3587,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // does a chat closed, stopped or exited meanwhile (#540 review 14: it answered 202 for a turn on a removed session).
         if (gone()) return refused(409, 'stopping');
         const why = admit(session, want);
-        if (why === 'unsettled') { emit(id, 'error', { message: 'An earlier setting has not answered; nothing was sent.', ends: true }); return refused(500, 'config-failed'); }
-        if (why) { emit(id, 'error', { message: 'The agent did not confirm mode ' + (locked ? NARROW[conversation.provider] : want) + '; nothing was sent.', ends: true }); return refused(500, 'mode-failed'); }
+        if (why === 'unsettled') return unsent('An earlier setting has not answered', 500, 'config-failed');
+        if (why) return unsent('The agent did not confirm mode ' + (locked ? NARROW[conversation.provider] : want), 500, 'mode-failed');
         stillAuthorized();
         begun = true;
       } finally { if (!begun) startFailed(); }
@@ -3722,7 +3727,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (!pending) return refused(404, 'no-such-request');
       if (from && pending.request.userOnly) return refused(409, 'user-only');
       const answer = validAnswer(pending, body.answer);
-      if (!answer) return refused(400, 'request-refused');
+      if (!answer) return BAD;
       // The route's own check ran before later awaits; a device revoked since then must not approve the agent's action.
       stillAuthorized();
       pending.resolve(answer);
@@ -3770,7 +3775,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // drop: /next's bin: unheld says 'dropped', so no window puts it back in its box (toBox).
     unhold(id, body) {
       const session = ID.test(id) && live.get(id);
-      if (typeof body?.held !== 'string' || (body.now !== undefined && body.now !== true) || (body.drop !== undefined && body.drop !== true)) return refused(400, 'request-refused');
+      if (typeof body?.held !== 'string' || (body.now !== undefined && body.now !== true) || (body.drop !== undefined && body.drop !== true)) return BAD;
       if (body.now) return session ? sendNow(id, session, body.held) : refused(409, 'not-held'); // a promise: the route awaits it
       for (const list of session ? [session.held, session.queued] : []) {
         const at = list.findIndex((item) => item.id === body.held);
@@ -3785,13 +3790,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     editHeld(id, body, op) {
       const session = ID.test(id) && live.get(id);
       // was: the words the editor opened with; another window's save meanwhile is a 409 changed with the words now, never overwritten.
-      if (typeof body?.held !== 'string' || typeof body.text !== 'string' || typeof body.was !== 'string' || body.text.length > MAX_TEXT) return refused(400, 'request-refused');
+      if (typeof body?.held !== 'string' || typeof body.text !== 'string' || typeof body.was !== 'string' || body.text.length > MAX_TEXT) return BAD;
       const item = session && [...session.held, ...session.queued].find((x) => x.id === body.held);
       if (!item) return refused(409, 'not-held');
       if (!editable(item.body)) return refused(409, 'not-editable');
       if (!item.allowed()) return refused(409, 'sender-signed-out'); // it will not go (below), so no words are taken for it
       if (item.body.text !== body.was) return { status: 409, error: 'changed', text: item.body.text };
-      if (!body.text.trim() && !item.images.length) return refused(400, 'request-refused');
+      if (!body.text.trim() && !item.images.length) return BAD;
       // Edited into a /goal line, it is read as prompt() reads a typed one: "/goal status" asks as a bare /goal, and a held
       // steer waits for the turn's end instead (the adapter takes a goal only from a prompt's first text block).
       const goal = GOAL_LINE.test(body.text), text = goal && GOAL_ASK.test(body.text) ? '/goal' : body.text;
@@ -3799,9 +3804,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // transaction, so a failure or a crash between them changes nothing; only then the live body (deliver() reads it at send time; the object stays, so what is keyed on it stays).
       stillAuthorized();
       flushChunks(id); // before BEGIN: a rollback of this edit must not take the chat's held text along
-      db.exec('BEGIN');
-      try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text, macro: undefined } } : i))); appendEvent(id, 'held-text', { id: item.id, text, ...(goal && session.held.includes(item) && { when: 'queue' }), ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
-      catch (error) { db.exec('ROLLBACK'); console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation: id, type: 'held-text', error: String(error.code ?? error.message).slice(0, 200) })); ledgerFailed(error); return refused(500, 'not-saved'); }
+      try { together(db, () => { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text, macro: undefined } } : i))); appendEvent(id, 'held-text', { id: item.id, text, ...(goal && session.held.includes(item) && { when: 'queue' }), ...(ID.test(op ?? '') && { op }) }); }); }
+      catch (error) { console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation: id, type: 'held-text', error: String(error.code ?? error.message).slice(0, 200) })); ledgerFailed(error); return refused(500, 'not-saved'); }
       // The words are now the editor's, the place in the queue still its sender's: either one signed out or revoked, it is not sent.
       const sender = item.allowed, editor = captureAuthority(); item.allowed = () => sender() && editor();
       item.body.text = text; delete item.body.macro; // U11: edited, it is no longer its macro's text
@@ -3818,8 +3822,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     async stop(id, body = {}, spare = null, busy = null) {
       // Startup recovery settles every row first, so it never overwrites a Stop that began meanwhile.
       await recovered;
-      if (!ID.test(id) || !row(id)) return refused(404, 'unknown-conversation');
-      if (body?.close !== undefined && body.close !== true) return refused(400, 'request-refused');
+      if (!here(id)) return NO_CHAT;
+      if (body?.close !== undefined && body.close !== true) return BAD;
       // Send to server (move.mjs): a frozen or moved chat is already stopped, and a Stop would make it runnable here again.
       if (['moving', 'moved'].includes(row(id).state)) { if (body?.close) emit(id, 'closed'); return { status: 200, result: 'stopped' }; }
       // A7: the chats it started go first, deepest first, so none works on with nobody to report to.
@@ -3842,8 +3846,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // own. Claude only: Codex has no Remote Control. The session must be a UUID, as it is typed into a shell.
     async handoff(id) {
       await recovered;
-      const conversation = ID.test(id) && row(id);
-      if (!conversation) return refused(404, 'unknown-conversation');
+      const conversation = here(id);
+      if (!conversation) return NO_CHAT;
       if (conversation.provider !== 'claude' || !ID.test(conversation.session ?? '') || ['moving', 'moved'].includes(conversation.state)) return refused(409, 'handoff-unavailable');
       // PD-1 (a): the terminal's claude runs on this computer's own sign-in, not the profile's service and key, so a
       // profile chat stays in P9. The page shows the message as a notice. No ledger error: the turn may still be running,
@@ -3864,7 +3868,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // A2 step 5: the chat's goal as its agent last said it, or null (none, or cleared).
     goal: (id) => (ID.test(id ?? '') ? goalNow(id) : null),
     info(id) {
-      const c = ID.test(id ?? '') && row(id);
+      const c = here(id);
       if (!c) return null;
       const session = live.get(id), effort = session?.pickers?.find((o) => o.category === 'thought_level');
       // asks: the approvals and questions the agent waits on now (session.pending), not the Asks of asks.mjs (ask_user).
@@ -3894,7 +3898,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // U11 Macros (macros.mjs): what a run needs of its chat. record and park write inside the run's transaction and throw;
     // publish (and the function park returns) run after its COMMIT.
     macroLink: {
-      row: (id) => (ID.test(id ?? '') ? row(id) : null), cwd: (conversation) => startOf(conversation),
+      row: (id) => (here(id) || null), cwd: (conversation) => startOf(conversation),
       // Git actions run in the chat's git repository folder when one is set (a gone or refused one is unavailable, never
       // the chat folder's repository in its place), else where the chat starts.
       githubOf: (conversation) => projects.githubOf(conversation.project), projectGithub: (id) => projects.githubOf(id) ?? undefined,
@@ -3918,7 +3922,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // The chat's last run was ended on purpose (a Stop, its tab closed) and nothing ran since: P9's own timers leave it
     // stopped. Not when P9 stopped it itself (idle, memory: by) or was closing (quit).
     halted: (id) => { if (live.get(id)?.turn) return false;
-      const end = db.prepare("SELECT type, data ->> '$.stopReason' AS reason FROM events WHERE conversation = ? AND type IN ('turn-end', 'interrupted', 'exited', 'stopped') AND json_valid(data) AND data ->> '$.by' IS NULL AND data ->> '$.quit' IS NULL ORDER BY cursor DESC LIMIT 1").get(id);
+      const end = lastEvent(id, "type, data ->> '$.stopReason' AS reason", "type IN ('turn-end', 'interrupted', 'exited', 'stopped') AND json_valid(data) AND data ->> '$.by' IS NULL AND data ->> '$.quit' IS NULL");
       return end?.type === 'stopped' || end?.reason === 'cancelled'; },
     lastPicks, // O207 FIX1 (delegate.mjs startSprint): what carry sets a stopped chat back to
     pause(lead) { if (pausedOf(lead)) return false; setPaused(lead, []); wakeAll('paused'); return true; },
@@ -3932,8 +3936,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     release(worker, lead) {
       const list = pausedOf(worker), into = pausedOf(lead);
       if (!list) return [];
-      db.exec('BEGIN');
-      try { if (into) setPaused(lead, [...list, ...into].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))); setPaused(worker, null); db.exec('COMMIT'); } catch (error) { db.exec('ROLLBACK'); throw error; }
+      together(db, () => { if (into) setPaused(lead, [...list, ...into].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))); setPaused(worker, null); });
       if (!into) for (const item of list) for (const shown of item.held ?? [item.id]) emit(item.chat, 'unheld', { id: shown, text: item.body.text, why: 'stopped', ...(item.from && { from: item.from }) });
       wakeAll('resumed');
       return into ? [] : list;
@@ -3945,8 +3948,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const list = pausedOf(lead);
       if (!list) return null;
       for (const item of list) for (const shown of item.held ?? [item.id]) emit(item.chat, 'unheld', { id: shown, text: item.body.text, why: 'resumed' });
-      db.exec('BEGIN'); // moved in one step: a restart finds each message in one list, never both or neither
-      try { setResuming(lead, [...resumingOf(lead), ...list]); setPaused(lead, null); db.exec('COMMIT'); } catch (error) { db.exec('ROLLBACK'); throw error; }
+      // moved in one step: a restart finds each message in one list, never both or neither
+      together(db, () => { setResuming(lead, [...resumingOf(lead), ...list]); setPaused(lead, null); });
       wakeAll('resumed');
       resumed?.(list.length);
       await deliver(lead, narrow);
@@ -4013,8 +4016,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // the agent lock and a paused sprint as any prompt is. The line follows the agent's own report; P9 stores a clear itself
     // only when the agent does not hold the goal (none since its start), so a stuck one is still one click from gone.
     async setGoal(id, body) { // not goal: that name is the read above (read_chat, list_chats)
-      if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
-      if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'action' || !['set', 'clear'].includes(body.action)) return refused(400, 'request-refused');
+      if (!here(id)) return NO_CHAT;
+      if (!only(body, 'action') || !['set', 'clear'].includes(body.action)) return BAD;
       const g = goalNow(id), set = body.action === 'set';
       if (set && g?.status !== 'active') return refused(409, 'no-goal');
       if (set && live.get(id)?.goalHeld) return refused(409, 'goal-held');
@@ -4037,8 +4040,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     waits: (id, held, from) => { const s = live.get(id); return Boolean(s && [...s.held, ...s.queued].some((x) => x.id === held && senders.get(x.body) === from)); },
     links: { peer: links.peer, state: links.state, count: links.count, set: links.set, woke: links.woke, gone: links.gone, onWord: links.onWord, aside },
     unlink(id, body) {
-      if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
-      if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'chat' || typeof body.chat !== 'string' || !ID.test(body.chat)) return refused(400, 'request-refused');
+      if (!here(id)) return NO_CHAT;
+      if (!only(body, 'chat') || typeof body.chat !== 'string' || !ID.test(body.chat)) return BAD;
       return links.remove(id, body.chat) ? { status: 200, unlinked: body.chat } : refused(404, 'not-linked');
     },
     // An Ask's answer the front chat gave (asks.mjs), sent as the user's is.
@@ -4051,20 +4054,20 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     front: (id) => prefs.get('prime:' + id) === 'on',
     // Its switch (Chat settings, prefs front: 'on' or unset; off until the user turns it on) and the one open front chat.
     frontOn: () => prefs.get('front') === 'on',
-    setFrontOn(on) { if (typeof on !== 'boolean') return refused(400, 'request-refused'); prefs.set('front', on ? 'on' : 'off'); return api.frontSetting(); },
+    setFrontOn(on) { if (typeof on !== 'boolean') return BAD; prefs.set('front', on ? 'on' : 'off'); return api.frontSetting(); },
     // Settings: the front chat's message or question may start a stopped chat (delegate.mjs, wakeFirst). On until the user turns it off.
     frontWakes: () => prefs.get('front-wake') !== 'off',
-    setFrontWakes(on) { if (typeof on !== 'boolean') return refused(400, 'request-refused'); prefs.set('front-wake', on ? 'on' : 'off'); return api.frontSetting(); },
+    setFrontWakes(on) { if (typeof on !== 'boolean') return BAD; prefs.set('front-wake', on ? 'on' : 'off'); return api.frontSetting(); },
     // Settings: the agent's guess at the user's next message, in the empty message box. On until the user turns it off; an
     // agent already running goes on making them, unshown, until its next start.
     nextMessage: () => ({ on: prefs.get('next-message') !== 'off' }),
-    setNextMessage(on) { if (typeof on !== 'boolean') return refused(400, 'request-refused'); prefs.set('next-message', on ? 'on' : 'off'); return api.nextMessage(); },
+    setNextMessage(on) { if (typeof on !== 'boolean') return BAD; prefs.set('next-message', on ? 'on' : 'off'); return api.nextMessage(); },
     openFront: () => db.prepare("SELECT c.id FROM conversations c JOIN prefs p ON p.key = 'prime:' || c.id AND p.value = 'on' WHERE c.archived = 0 ORDER BY c.created LIMIT 1").get()?.id ?? null,
     // Its two prompts (the front chat's settings): the user's edit (prefs prompt:front, prompt:lane), else the shipped one. A front edit
     // reaches the next front chat (its system prompt); a lane edit reaches the lane at its next event (delegate.mjs toLane).
     capcomPrompt: (kind, shipped) => (shipped ? null : prefs.get('prompt:' + kind)) ?? PROMPTS[kind],
     setPrompt(kind, text) {
-      if (!Object.hasOwn(PROMPTS, kind) || !(text === null || (typeof text === 'string' && text.trim() && text.length <= PROMPT_MAX))) return refused(400, 'request-refused');
+      if (!Object.hasOwn(PROMPTS, kind) || !(text === null || (typeof text === 'string' && text.trim() && text.length <= PROMPT_MAX))) return BAD;
       if (text === null || text === PROMPTS[kind]) prefs.drop('prompt:' + kind); // Reset, or the shipped text again
       else prefs.set('prompt:' + kind, text);
       return api.frontSetting();
@@ -4092,8 +4095,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // A back-lane turn, as a row on its front chat: display only (the agent is never sent an event), collapsed in the window.
     laneRow: (id, data) => emit(id, 'lane', data),
     setAskable(id, body) {
-      if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
-      if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'on' || typeof body.on !== 'boolean') return refused(400, 'request-refused');
+      if (!here(id)) return NO_CHAT;
+      if (!only(body, 'on') || typeof body.on !== 'boolean') return BAD;
       prefs.set('askable:' + id, body.on ? 'on' : 'off');
       emit(id, 'askable', { on: body.on });
       return { status: 200, on: body.on };
@@ -4103,11 +4106,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     pinned: (id) => prefs.get('pinned:' + id) === 'on',
     // The chat's quick note (ledger.mjs). A save names the revision it was typed on; on any other one it is refused
     // with the saved text, so two devices never overwrite each other silently. The same text again is a lost answer's retry.
-    quickNote: (id) => (ID.test(id) && row(id) ? { status: 200, ...ledger.quickNote(id) } : refused(404, 'unknown-conversation')),
+    quickNote: (id) => (here(id) ? { status: 200, ...ledger.quickNote(id) } : NO_CHAT),
     saveQuickNote(id, body) {
-      const conversation = ID.test(id) && row(id);
-      if (!conversation) return refused(404, 'unknown-conversation');
-      if (typeof body?.text !== 'string' || body.text.length > NOTE_MAX || !Number.isSafeInteger(body.rev) || body.rev < 0) return refused(400, 'request-refused');
+      const conversation = here(id);
+      if (!conversation) return NO_CHAT;
+      if (typeof body?.text !== 'string' || body.text.length > NOTE_MAX || !Number.isSafeInteger(body.rev) || body.rev < 0) return BAD;
       const kept = ledger.quickNote(id);
       if (body.text === kept.text) return { status: 200, rev: kept.rev };
       // The note goes with a chat sent to a remote (move.mjs): what is written here after that would be lost.
@@ -4118,8 +4121,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return { status: 200, rev };
     },
     setPinned(id, body) {
-      if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
-      if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'on' || typeof body.on !== 'boolean') return refused(400, 'request-refused');
+      if (!here(id)) return NO_CHAT;
+      if (!only(body, 'on') || typeof body.on !== 'boolean') return BAD;
       if (body.on) prefs.set('pinned:' + id, 'on');
       else prefs.drop('pinned:' + id);
       emit(id, 'pinned', { on: body.on });
@@ -4129,10 +4132,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // (workspace-relative, or absolute in Unrestricted mode), or { folder: null } for the chat's own folder again. A running
     // agent is told with its next message; a new start is given the folder (startAgent).
     async setRepo(id, body) {
-      if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
-      if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'folder') return refused(400, 'request-refused');
+      if (!here(id)) return NO_CHAT;
+      if (!only(body, 'folder')) return BAD;
       const folder = typeof body.folder === 'string' ? body.folder.trim() : body.folder;
-      if (folder !== null && (typeof folder !== 'string' || folder.length > 4096)) return refused(400, 'request-refused'); // '' is the workspace itself
+      if (folder !== null && (typeof folder !== 'string' || folder.length > 4096)) return BAD; // '' is the workspace itself
       if (folder !== null && !(await folderThere(folder))) return refused(409, 'folder-unavailable');
       stillAuthorized();
       if (folder === null) prefs.drop('repo:' + id);
@@ -4182,8 +4185,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     setGitWriter(body) {
       const keys = ['provider', 'model', 'effort', 'style'], s = (x, n) => x === null || (typeof x === 'string' && x.length <= n);
-      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => !keys.includes(k))
-        || !s(body.provider ?? null, 120) || !s(body.model ?? null, 200) || !s(body.effort ?? null, 200) || !s(body.style ?? '', 2000)) return refused(400, 'request-refused');
+      if (!isObject(body) || Object.keys(body).some((k) => !keys.includes(k))
+        || !s(body.provider ?? null, 120) || !s(body.model ?? null, 200) || !s(body.effort ?? null, 200) || !s(body.style ?? '', 2000)) return BAD;
       const was = api.gitWriter(), p = body.provider === undefined ? was.provider : body.provider, kept = body.provider === undefined ? was : {};
       if (p !== null && !Object.hasOwn(MODES, p) && !(p.startsWith('profile:') && profiles.get(p.slice(8)))) return refused(400, 'unknown-provider');
       const v = { provider: p, model: p === null ? null : body.model !== undefined ? body.model : kept.model ?? null, effort: p === null ? null : body.effort !== undefined ? body.effort : kept.effort ?? null, style: body.style ?? was.style };
@@ -4259,13 +4262,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     overLimit: (id) => (limited().get(live.get(id)?.account ?? '') ?? 0) > Date.now(),
     contextUsed: (id) => gauge(id).context?.used ?? 0,
     // When the chat last asked its model: a turn's or a run's end, or a count of its tokens.
-    lastRequest: (id) => db.prepare(`SELECT at FROM events WHERE conversation = ? AND (type IN ('turn-end', 'usage') OR (type = 'update' AND instr(data, '"usage_update"') > 0)) ORDER BY cursor DESC LIMIT 1`).get(id)?.at ?? 0,
+    lastRequest: (id) => lastEvent(id, 'at', `(type IN ('turn-end', 'usage') OR (type = 'update' AND instr(data, '"usage_update"') > 0))`)?.at ?? 0,
     // The chat's one line, "Kept warm 3 times while waiting": counted since the chat's last message.
     warmed(id) {
       const { n } = db.prepare(`SELECT COUNT(*) AS n FROM events WHERE conversation = ?1 AND type = 'warm' AND cursor > COALESCE((SELECT MAX(cursor) FROM events WHERE conversation = ?1 AND type = 'user'), 0)`).get(id);
       emit(id, 'warm', { n: n + 1 });
     },
-    warmedAt: (id) => db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'warm' ORDER BY cursor DESC LIMIT 1").get(id)?.at,
+    warmedAt: (id) => lastEvent(id, 'at', "type = 'warm'")?.at,
     // Only a running chat still idle by row state too (a prompt sets 'turn' before its first await).
     idleStuck: (id) => idleFailed.has(id) && row(id)?.state === 'cleanup-failed', // an idle stop that did not end: its next message ends it and starts the chat
     stopIdle: (id, by) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); const p = stopConversation(id, { quiet: true, by }).finally(() => { idling.delete(id); const r = row(id); if (r?.state === 'cleanup-failed') idleFailed.add(id); else if (r?.archived) dropTmp(id); }); p.catch(() => {}); return p; },
@@ -4342,10 +4345,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     profiles: { list: () => ({ status: 200, profiles: profiles.list() }),
       // O48p: what a phone may read. Built field by field, never the shown row (it has the base URL and the key's kind).
       names: () => ({ status: 200, profiles: profiles.list().map((p) => ({ id: p.id, name: p.name, models: p.models })) }),
-      save: (body) => { const saved = body && typeof body === 'object' ? profiles.save(body) : null; return saved ? { status: 200, profile: saved } : refused(400, 'request-refused'); },
+      save: (body) => { const saved = body && typeof body === 'object' ? profiles.save(body) : null; return saved ? { status: 200, profile: saved } : BAD; },
       // A chat running on the removed profile is stopped: its agent still holds the key and would go on answering.
       async remove(id) {
-        if (!profiles.remove(id)) return refused(404, 'not-found');
+        if (!profiles.remove(id)) return NOT_FOUND;
         await Promise.all([...live].filter(([, session]) => session.profile?.id === id).map(([conversation]) => stopConversation(conversation)));
         return { status: 200 };
       } },
@@ -4356,10 +4359,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // shots (O249): each image as its place, not its data (ledger.mjs placed), for a window that fetches pictures when seen.
     async events(after, waitMs, only, until, tail, shots) {
       const out = (read) => (shots ? { ...read, events: read.events.map(placed) } : read);
-      if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(waitMs) || waitMs < 0) return refused(400, 'request-refused');
+      if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(waitMs) || waitMs < 0) return BAD;
       if (only !== undefined || until !== undefined || tail !== undefined) {
         if (!Array.isArray(only) || only.length > 100 || !only.every((id) => ID.test(id)) || (until !== undefined && (!Number.isSafeInteger(until) || until < after))
-          || (tail !== undefined && (!Number.isSafeInteger(tail) || tail < 1 || tail > TAIL_MAX))) return refused(400, 'request-refused');
+          || (tail !== undefined && (!Number.isSafeInteger(tail) || tail < 1 || tail > TAIL_MAX))) return BAD;
         return { status: 200, ...out(tail === undefined ? ledger.of(only, after, until) : ledger.tail(only, until, tail)) };
       }
       let events = ledger.after(after);
