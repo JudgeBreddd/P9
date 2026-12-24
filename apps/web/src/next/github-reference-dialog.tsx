@@ -4,6 +4,8 @@ import { Artifacts, usePictures, type Artifact } from "./github-artifacts"
 import { GithubReview, type ReviewAnswer } from "./github-review"
 import { shownChat } from "./phone-chat.mjs"
 import { CHECKS, span } from "./github-rows.mjs"
+import { refStateWord, refTone } from "./github-ref-state.mjs"
+import { RefSymbol } from "./github-refs-store"
 import { CircleCheck, CircleMinus, CircleX, ExternalLink, LoaderCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -62,7 +64,7 @@ export const messages: Record<string, string> = {
 // fn at each change P9 heard of on GitHub (live-store.mjs); the answer ends it.
 export const onGithub = (fn: () => void) => { window.addEventListener("p9-github-seen", fn); return () => window.removeEventListener("p9-github-seen", fn) }
 
-export type Pull = { number: number; title: string; draft: boolean; branch: string; author: string; checks: string | null }
+export type Pull = { number: number; title: string; state?: string; draft: boolean; branch: string; author: string; checks: string | null; mergeable?: string | null }
 // #N in P9's blue (the kit's, apps/web/src/k9/kit.mjs: the light theme's --ring is grey). The head's checks as a word and its colour: green passed, red failing, plain while running or with none.
 export { CHECKS }
 
@@ -95,10 +97,11 @@ function PullList({ read, pick, close }: { read: () => Promise<GithubAnswer>; pi
         {list && !list.pulls.length && <p className="text-sm text-muted-foreground">No open pull requests.</p>}
         {list && <ul className="flex flex-col">{list.pulls.map((p) => {
           const [word, tone] = CHECKS[p.checks ?? ""] ?? ["no checks", ""]
+          const item = { kind: "pull", state: p.state ?? "OPEN", draft: p.draft, checks: p.checks, mergeable: p.mergeable ?? null }
           return <li key={p.number}>
             <Button type="button" variant="ghost" data-pull={p.number} onClick={() => pick(p.number)}
               className="h-auto w-full min-w-0 flex-col items-stretch gap-0.5 px-2 py-1.5 text-left font-normal">
-              <span className="flex min-w-0 gap-2 text-sm"><b className="shrink-0 font-medium text-link">#{p.number}</b><span className="truncate">{p.title}</span></span>
+              <span className="flex min-w-0 items-center gap-1.5 text-sm"><RefSymbol item={item} inList /><b data-pr-tone={refTone(item, true)} aria-label={`#${p.number} (${refStateWord(item)})`} className="shrink-0 font-medium tabular-nums">#{p.number}</b><span className="truncate">{p.title}</span></span>
               <span className="flex min-w-0 font-mono text-xs text-muted-foreground">
                 <span className={tone}>{word}</span><span className="truncate">{[p.draft && "draft", p.branch, p.author].filter(Boolean).map((x) => "\u00a0· " + x).join("")}</span>
               </span>
