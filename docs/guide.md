@@ -345,9 +345,9 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 - **P9 there is too old?** Choose **Update and link**. It waits for running turns there to finish. **Stop waiting** ends the wait; the update goes on, and you link again after it. If P9 there is on Temporary, this installs the one that runs all the time (Always on). On Windows, update it there.
 - **Says it is linked already?** That machine gives the id of one in your list, at another address. If it is the same machine, choose **Unlink** there first, then **Try again**. If it is a copy of that machine's disk, it can't be linked beside it.
 - **Windows** needs its OpenSSH Server turned on (Settings → System → Optional features; then in Services set **OpenSSH SSH Server** to Automatic and start it), and you log in as the user P9 runs as. P9 runs there only while that user is signed in to Windows. Without the SSH server, use a code.
-- **Not in the list?** Enter its name or full https address below the list. For a name (`my-server`), P9 shows the address it will link to first, for example `https://my-server.tail1234.ts.net`.
+- **Not in the list?** Enter its name or full https address below the list. For a name (`my-server`), P9 shows the address it will link to first, for example `https://my-server.tail1234.ts.net`. When P9 there is not on the usual port, P9 looks for it on 8443 to 8450, 9443 and 10443; for any other, add the port: `my-server:9000`. (443 is the usual port, so `my-server:443` looks on the others too.) If this computer's DNS doesn't know the name, P9 asks Tailscale where that machine is.
 
-**With a code instead.** When P9 can't log in over SSH, it asks with a 6-digit code. The other machine needs its **Private https address** on first. Keep this page open; on the other machine, in the same place under **Waiting to link**, check the code matches and choose **Approve**. The request lasts 10 minutes. To link both ways, this machine needs its Private https address on too; without it the other machine cannot reach back.
+**With a code instead.** When P9 can't log in over SSH, it asks with a 6-digit code. The other machine needs its **Private https address** on first. On the other machine, in the same place under **Waiting to link**, check the code matches and choose **Approve**. You can close this page first: P9 here finishes the link by itself, and shows the code again if you come back. **Cancel** beside the code ends it. The request lasts 10 minutes, or until P9 here restarts. To link both ways, this machine needs its Private https address on too; without it the other machine cannot reach back.
 
 **From a phone.** The same page on a phone links the machine it is signed in to, always with a code: the list and linking over SSH are in the desktop app. A phone can approve a waiting request too.
 
@@ -360,6 +360,7 @@ An optional phone view on your Tailscale network, signed in with a passkey after
 - **Tabs.** The phone uses the new Chat screen, with bottom tabs for Chat, Usage, Files, Terminal and Bento. The chat list opens a chat at its last message.
 - **Chat** matches the desktop: the composer, Mode, Model, photos, the plan and pinned cards, queued messages, and artifacts (tap a chip to open one full screen).
 - **Terminal** has a Paste key.
+- **Sprints** are made, started, watched and closed from the project's page, as on the desktop.
 - **Sign-in.** If the phone has to sign in again, the text in your message box comes back after it. It is never sent for you.
 - **Settings** (at the foot of the chat list's drawer) has the same pages as the desktop's, except Dev Focus, which holds only that computer's own switches. Turning the **Private https address** on or off and picking folders with the computer's own file window stay on the desktop.
 
