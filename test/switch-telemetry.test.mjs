@@ -20,7 +20,7 @@ const LIFE = [
   ['switched', { from: 'claude', to: 'claude', profile: FAR, mode: 'Manual', by: 'user', handover: 'x'.repeat(2000) }],
   ['user', { text: 'two' }], cost(3), end(500),
   ['switched', { from: 'claude', fromProfile: FAR, to: 'codex', mode: 'Read-only', by: 'user', handover: 'y' }],
-  ['config', { model: { current: 'gpt-9', options: [] } }],
+  ['config', { model: { current: 'cdx-9', options: [] } }],
   ['user', { text: 'three' }], cost(5, 70), end(200),
   ['switched', { from: 'codex', to: 'claude', mode: 'Manual', by: 'user', resumes: true }],
 ];
@@ -49,7 +49,7 @@ test('Switch telemetry: each turn is recorded with the agent it ran on, replayed
   const state = freshState(), now = [];
   ledger.tap = (event) => now.push(...derive(state, project(event)));
   for (const event of [...LIFE, ...BACK]) live(ledger, X, event);
-  const want = [['claude', 0, null], ['claude', 1, null], ['codex', 0, 'gpt-9'], ['claude', 0, null]];
+  const want = [['claude', 0, null], ['claude', 1, null], ['codex', 0, 'cdx-9'], ['claude', 0, null]];
   assert.deepEqual(now.map((row) => [row.provider, row.profile, row.model]), want, 'as it happened');
   const telemetry = startTelemetry({ ledgerFile, file });
   await telemetry.idle();
@@ -62,5 +62,5 @@ test('Switch telemetry: each turn is recorded with the agent it ran on, replayed
   assert.deepEqual(rows.map((row) => row.turn_number), [1, 2, 3, 4]);
   // Nothing of the handover reaches the watcher.
   assert.ok(!JSON.stringify(project({ cursor: 1, conversation: X, type: 'switched', at: 1, data: LIFE[4][1] })).includes('xxxx'));
-  console.log('PASS Switch telemetry: 4 turns as claude, claude on a profile, codex (gpt-9), claude, live and by replay');
+  console.log('PASS Switch telemetry: 4 turns as claude, claude on a profile, codex (cdx-9), claude, live and by replay');
 });

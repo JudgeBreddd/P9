@@ -11,6 +11,7 @@ import { daemon, ledgerPath, root } from './helpers.mjs';
 import { call, connect, events, fake, pause, rows, until } from './delegate-helpers.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { handover } from '../apps/server/handover.mjs';
+import { CATALOG } from '../apps/server/agents.mjs';
 
 const usage = ['--usage-sdk', path.join(root, 'test/fake-claude-sdk.mjs'), '--codex-usage', path.join(root, 'test/fake-codex-app-server.mjs')];
 // A daemon on the stand-in agent with Codex and Antigravity signed in (signedIn: false leaves Codex out), and the
@@ -40,6 +41,7 @@ const switches = async (instance, id) => (await events(instance, id)).filter((e)
 // The handover blocks in the newest prompt an agent got.
 const handed = (instance) => JSON.parse(lines(instance, 'prompts.log').at(-1)).filter((text) => text.startsWith('[P9: this chat was switched'));
 const END = '\n\n[P9: the handover ends here. The message to act on follows.]\n\n';
+const BIG = CATALOG.find((a) => a.id === 'claude').ladder[2]; // a model the stand-in agent lists that is not its default
 
 test('Switch: Claude to Codex and back keeps the thread; the new agent gets the handover once, the old one its own session and only what came since', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
@@ -246,7 +248,7 @@ test('Handover: only the user\'s own messages read as the user\'s, whatever a re
 test('Switch: an agent left again with nothing said keeps its session and its model; a chat owed a handover does not move, an archived one does not switch, and the mode holds on the switch alone', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   const id = await create(instance);
-  assert.equal(await turn(instance, id, 'model', { model: 'opus' }), 'model:opus');
+  assert.equal(await turn(instance, id, 'model', { model: BIG }), 'model:' + BIG);
   assert.equal((await switchTo(instance, id, { provider: 'codex' })).body.resumes, false);
   assert.match(await turn(instance, id, 'while away'), /^echo:while away/);
   assert.equal((await switchTo(instance, id, { provider: 'claude' })).body.resumes, true);
@@ -258,10 +260,10 @@ test('Switch: an agent left again with nothing said keeps its session and its mo
   assert.equal((await switchTo(instance, id, { provider: 'codex' })).body.resumes, true);
   assert.equal((await switchTo(instance, id, { provider: 'claude' })).body.resumes, true, 'Claude lost its session');
   const starts = lines(instance, 'profile.log').length;
-  assert.equal(await turn(instance, id, 'model'), 'model:opus', 'a message that names no model runs on the model the agent had');
+  assert.equal(await turn(instance, id, 'model'), 'model:' + BIG, 'a message that names no model runs on the model the agent had');
   assert.deepEqual(lines(instance, 'profile.log').slice(starts).map((l) => JSON.parse(l)).map((l) => [l.agent, l.what]), [['claude', 'resume']]);
   const [delta] = handed(instance);
-  assert.ok(delta.includes('[Historical user] while away') && delta.includes('[Historical Codex] echo:while away') && !delta.includes('model:opus'), delta);
+  assert.ok(delta.includes('[Historical user] while away') && delta.includes('[Historical Codex] echo:while away') && !delta.includes('model:' + BIG), delta);
 
   await call(instance, `/chat/${id}/archive`, 'POST', { archived: true });
   const before = (await switches(instance, id)).length;
@@ -277,6 +279,30 @@ test('Switch: an agent left again with nothing said keeps its session and its mo
   db.close();
   assert.equal(gone, 1);
   assert.equal(await turn(instance, other, 'mode'), 'mode:read-only');
-  console.log('PASS Switch: claude -> codex -> claude -> codex -> claude with nothing said kept both sessions (resume, model opus, delta ' + delta.length + ' chars); move refused while a handover is owed; archived chat-archived; mode read-only with no mode event');
+  console.log('PASS Switch: claude -> codex -> claude -> codex -> claude with nothing said kept both sessions (resume, model ' + BIG + ', delta ' + delta.length + ' chars); move refused while a handover is owed; archived chat-archived; mode read-only with no mode event');
 });
 
+test('Switch: a handover too long to hold the whole chat names a read_chat cursor, and reading on from it reaches every message it left out', { timeout: 240000 }, async (t) => {
+  const instance = await start(t);
+  const id = await create(instance);
+  const marks = Array.from({ length: 25 }, (_, i) => 'left-' + String(i).padStart(2, '0'));
+  for (const mark of marks) await turn(instance, id, mark + ' ' + 'x'.repeat(3000));
+  assert.equal((await switchTo(instance, id, { provider: 'codex' })).status, 200);
+  const text = (await switches(instance, id)).at(-1).handover;
+  const missing = marks.filter((mark) => !text.includes(mark));
+  assert.ok(missing.length > 0 && missing.length < marks.length, `${missing.length} of ${marks.length} left out of ${text.length} chars`);
+  const after = Number(text.match(new RegExp(`read_chat \\{ chat: "${id}", after: (\\d+), view: "activity" \\}`))?.[1] ?? NaN);
+  assert.ok(Number.isSafeInteger(after), 'the handover names where to read on from: ' + text.slice(0, 600));
+  await turn(instance, id, 'mcp');
+  const self = await connect(t, instance, id);
+  let read = '', pages = 0;
+  for (let at = after; ;) {
+    const page = await self.tool('read_chat', { chat: id, after: at, view: 'activity' });
+    assert.equal(page.error, undefined, JSON.stringify(page).slice(0, 300));
+    if (!page.messages.length) break;
+    read += page.messages.map((m) => m.text).join('\n'); pages++;
+    assert.ok(page.next > at, 'the cursor moves on'); at = page.next;
+  }
+  assert.deepEqual(missing.filter((mark) => !read.includes(mark)), [], 'left out of the handover and not reached from its cursor');
+  console.log('PASS Switch: a ' + text.length + '-char handover left out ' + missing.length + ' of ' + marks.length + ' messages; read_chat after ' + after + ' reached all of them in ' + pages + ' pages');
+});

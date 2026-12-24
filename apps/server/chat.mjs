@@ -3997,7 +3997,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // Switched to another agent while this waited: the session read above is no longer the chat's.
       const now = row(id);
       if (!now) return refused(404, 'unknown-conversation'); // or deleted
-      if (now.provider !== 'claude' || now.session !== conversation.session || profileOf(id)) return refused(409, 'handoff-unavailable');
+      if (now.provider !== conversation.provider || now.session !== conversation.session || profileOf(id)) return refused(409, 'handoff-unavailable');
       emit(id, 'handed-off', { session: conversation.session });
       return { status: 200, session: conversation.session, cwd,
         command: 'claude --resume ' + conversation.session + ' --remote-control' };

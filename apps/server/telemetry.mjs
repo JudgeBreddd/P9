@@ -553,8 +553,10 @@ function runWorker({ ledgerFile, file, samplesFile, delayMs, cgroup, sampleMs, c
       const maxCur = ledger.prepare('SELECT COALESCE(MAX(cursor), 0) AS n FROM events');
       // A chat's switches to another agent come from their own small index and join each page in order, so the page's
       // index keeps its list of types. Only what project() reads: the handover text stays in the ledger.
-      const switches = ledger.prepare(`SELECT cursor, conversation, type, at, CASE WHEN json_valid(data) THEN json_object('to', data ->> '$.to', 'profile', data ->> '$.profile.id') ELSE '{}' END AS data
-        FROM events INDEXED BY events_switched WHERE type = 'switched' AND cursor > ? AND cursor <= ?`);
+      // A ledger file that never got that index (one not opened by openLedger) is read without it, not left unread.
+      const switchesBy = (index) => ledger.prepare(`SELECT cursor, conversation, type, at, CASE WHEN json_valid(data) THEN json_object('to', data ->> '$.to', 'profile', data ->> '$.profile.id') ELSE '{}' END AS data
+        FROM events ${index} WHERE type = 'switched' AND cursor > ? AND cursor <= ?`);
+      let switches; try { switches = switchesBy('INDEXED BY events_switched'); } catch { switches = switchesBy(''); }
       for (;;) {
         const found = page.all(state.cursor), upTo = found.length < 5000 ? Number(maxCur.get().n) : Number(found.at(-1).cursor);
         const between = switches.all(state.cursor, upTo), events = between.length ? [...found, ...between].sort((a, b) => Number(a.cursor) - Number(b.cursor)) : found;
