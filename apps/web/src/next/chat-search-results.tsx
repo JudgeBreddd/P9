@@ -1,5 +1,6 @@
 // The top search's results: the chats named by the words, then each place they were said, the words marked.
 import * as React from "react"
+import { Badge } from "@/components/ui/badge"
 import { CommandItem, CommandList } from "@/components/ui/command"
 import { senderName } from "../chat-events.mjs"
 import type { Chat, SearchHit } from "./chat-search"
@@ -36,7 +37,7 @@ export default function SearchResults({ entries, byId, each, note, choose }: {
                 <span className="shrink-0">·</span>
                 <span className="truncate">{h.text === undefined ? marked(project, each) : project}</span>
                 <span className="shrink-0">· {c.agent}</span>
-                {c.archived && <span className="ml-auto shrink-0 rounded border border-border px-1">Archived</span>}
+                {c.archived && <Badge variant="outline" className="ml-auto h-auto rounded px-1 py-0 font-normal text-muted-foreground">Archived</Badge>}
               </div>
               {h.text !== undefined && (
                 <div className="mt-0.5 break-words whitespace-pre-wrap text-xs text-foreground/90">
