@@ -26,14 +26,18 @@ const mapWindows = (limits, fn) => (limits && typeof limits === 'object' ? Objec
     : isWindow(v) ? fn(provider, k, v, asOf) : v]))];
 })) : limits);
 
+// A window of a day or longer: its rate is read over about a day, so one quiet or busy hour cannot swing the forecast.
+const isLong = (w) => w.windowMins >= 1440;
+
 // The % a window will be at its reset, at the rate since base ({ at, used }, an earlier reading of the same window), or
-// with none (or a base above today's %: a source revised it down) at the window's average so far. Null once the window has reset, and in its first 35 min (the average of a
-// few minutes says 600% after one busy one). Rounded to 0.1; it can pass 100.
+// with none (or a base above today's %: a source revised it down) at the window's average so far. Null once the window has
+// reset, and in its first 35 min, 6 h for a long one (the average of a few minutes says 600% after one busy one).
+// Rounded to 0.1; it can pass 100.
 // ponytail: one earlier reading sets the rate (the usage pace script's rule); a fit over many is the upgrade if it jumps.
 export function projectAt(w, now, base) {
   if (base && base.used > w.usedPercent) base = null;
   const left = (w.resetsAt ?? NaN) - now, gone = base ? now - base.at : w.windowMins * MIN - left;
-  if (!(left > 0) || !(gone >= 35 * MIN)) return null;
+  if (!(left > 0) || !(gone >= (isLong(w) ? 360 : 35) * MIN)) return null;
   return Math.round((w.usedPercent + (w.usedPercent - (base?.used ?? 0)) / gone * left) * 10) / 10;
 }
 
@@ -51,9 +55,9 @@ export function startUsageHistory({ file, read, everyMs = 10 * MIN, now = Date.n
         provider TEXT NOT NULL, win TEXT NOT NULL, used_pct REAL NOT NULL,
         resets_at INTEGER, window_mins INTEGER NOT NULL, projected_pct REAL, pace TEXT CHECK (pace IN (${PACE_STATES.map((p) => `'${p}'`).join(', ')})),
         as_of INTEGER NOT NULL, age_ms INTEGER NOT NULL, PRIMARY KEY (provider, win, as_of)) STRICT`);
-      // The base reading: the newest of the same window (the same reset, as the usage pace script matches it) that is
-      // 35-90 min older and was fresh (at most 10 min old) when written.
-      base = opened.prepare(`SELECT as_of AS at, used_pct AS used FROM limits WHERE provider = ? AND win = ? AND resets_at = ?
+      // The base reading: the newest of the same window (its reset within a minute: a source's reset time wobbles by
+      // seconds) that is in the asked age range and was fresh (at most 10 min old) when written.
+      base = opened.prepare(`SELECT as_of AS at, used_pct AS used FROM limits WHERE provider = ? AND win = ? AND resets_at BETWEEN ? AND ?
         AND as_of BETWEEN ? AND ? AND age_ms <= 600000 ORDER BY as_of DESC LIMIT 1`);
       add = opened.prepare('INSERT INTO limits VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING');
       // An account key's spend per UTC day, from its newest reading that day: start_usd is what the key had spent when the
@@ -71,7 +75,9 @@ export function startUsageHistory({ file, read, everyMs = 10 * MIN, now = Date.n
   const logOnce = (error) => { if (said !== error.message) log('usage history: ' + (said = error.message)); };
   const baseOf = (provider, win, w, at) => {
     if (closed || !Number.isFinite(w.resetsAt)) return null;
-    try { open(); return base.get(provider, win, Math.round(w.resetsAt), at - 90 * MIN, at - 35 * MIN) ?? null; } catch (error) { logOnce(error); return null; }
+    // The base's age in minutes, oldest and newest.
+    const [oldest, newest] = isLong(w) ? [36 * 60, 24 * 60] : [90, 35], resets = Math.round(w.resetsAt);
+    try { open(); return base.get(provider, win, resets - MIN, resets + MIN, at - oldest * MIN, at - newest * MIN) ?? null; } catch (error) { logOnce(error); return null; }
   };
   // The limits with each window's projected % (none once its reset has passed, however old the reading, and none from a
   // stale reading: use since then, on another machine say, is not in it).

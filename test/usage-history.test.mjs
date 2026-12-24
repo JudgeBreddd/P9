@@ -79,15 +79,39 @@ test('O244: through the daemon, /usage and plan_usage carry the projection and a
   assert.ok(count() >= 1, 'a tick after the look wrote codex rows');
 });
 
+test('a week window takes its rate over a day: a quiet hour and a busy hour both project the steady figure', async () => {
+  const { startUsageHistory, projectAt } = await load();
+  const start = T0 - 3 * 24 * HOUR, resets = start + 7 * 24 * HOUR, at = { now: start };
+  // Steady use, 10% a day, read 3 days in. The last hour is quiet (no change) or busy (3%).
+  const run = async (hourAgo) => {
+    let reading;
+    const history = startUsageHistory({ file: await file(), read: async () => reading, everyMs: 0, now: () => at.now, log: () => {} });
+    // The stored reset wobbles by a second or so between readings of one window.
+    const week = (used, asOf, wobble = 0) => ({ third: { sevenDay: { usedPercent: used, resetsAt: resets + wobble, windowMins: 10080 }, asOf } });
+    for (const [t, used, wobble] of [[T0 - 25 * HOUR, 20, 1400], [T0 - HOUR, hourAgo, 0]]) { at.now = t; reading = week(used, t, wobble); await history.tick(); }
+    at.now = T0;
+    const shown = history.annotate(week(30, T0)).third.sevenDay.projected;
+    history.close();
+    return shown;
+  };
+  // 10% in the 25 h since the base, 96 h left.
+  assert.equal(await run(30), 68.4, 'a quiet hour');
+  assert.equal(await run(27), 68.4, 'a busy hour');
+  // No reading a day old: the average since the window began, and nothing in the window's first 6 hours.
+  const fresh = (gone) => ({ usedPercent: 4, resetsAt: T0 + 168 * HOUR - gone, windowMins: 10080 });
+  assert.equal(projectAt(fresh(5 * HOUR), T0, null), null, '5 h into a week says nothing yet');
+  assert.equal(projectAt(fresh(6 * HOUR), T0, null), 112);
+});
+
 test('O244: the base is the same window and was fresh; a reading is written once; null resets and per-model windows are kept; a failed read recovers; peek starts no read', async () => {
   const { startUsageHistory } = await load();
   assert.equal(typeof startUsageHistory, 'function', 'usage-history.mjs records plan use');
   const f = await file(), at = { now: T0 - 60 * MIN };
   let reading, fail = false;
   const history = startUsageHistory({ file: f, read: async () => { if (fail) throw new Error('down'); return reading; }, everyMs: 0, now: () => at.now, log: () => {} });
-  // 61 min before T0: the window before this one (it resets 30 min before T0, at 90%), and a week reading already 15 min old.
+  // 61 min before T0: the window before this one (it resets 30 min before T0, at 90%), and a 5 h reading already 15 min old.
   reading = { third: { fiveHour: { usedPercent: 90, resetsAt: T0 - 30 * MIN, windowMins: 300 }, asOf: T0 - 61 * MIN },
-    late: { sevenDay: { usedPercent: 0, resetsAt: T0 + 100 * HOUR, windowMins: 10080 }, asOf: T0 - 75 * MIN } };
+    late: { fiveHour: { usedPercent: 0, resetsAt: T0 + 3 * HOUR, windowMins: 300 }, asOf: T0 - 75 * MIN } };
   assert.equal(await history.tick(), 2);
   assert.equal(await history.tick(), 0, 'the same readings again write nothing');
   fail = true;
@@ -96,14 +120,14 @@ test('O244: the base is the same window and was fresh; a reading is written once
   at.now = T0;
   reading = { third: { fiveHour: { usedPercent: 40, resetsAt: T0 + 3 * HOUR, windowMins: 300 }, sevenDay: { usedPercent: 7, resetsAt: null, windowMins: 10080 },
     models: [{ name: 'big', usedPercent: 5, resetsAt: T0 + 100 * HOUR, windowMins: 10080 }, { name: 'big', usedPercent: 20, resetsAt: T0 + 3 * HOUR, windowMins: 300 }], asOf: T0 },
-    late: { sevenDay: { usedPercent: 10, resetsAt: T0 + 100 * HOUR, windowMins: 10080 }, asOf: T0 } };
+    late: { fiveHour: { usedPercent: 10, resetsAt: T0 + 3 * HOUR, windowMins: 300 }, asOf: T0 } };
   const shown = history.annotate(reading), atT0 = reading;
   assert.equal(shown.third.fiveHour.projected, 100, 'the last window\'s 90% is not this window\'s base: the window average');
-  assert.equal(shown.late.sevenDay.projected, 24.7, 'a base that was 15 min old when written is not used: the window average');
+  assert.equal(shown.late.fiveHour.projected, 25, 'a base that was 15 min old when written is not used: the window average');
   assert.equal(shown.third.sevenDay.projected, null, 'no reset, no projection');
   assert.equal(shown.third.models[0].projected, 12.4, 'a per-model window is projected too');
   assert.equal(await history.tick(), 5, 'after the failure the next tick writes again: the null-reset and per-model windows too (big has a 5 h and a weekly one)');
-  // The same window by its exact reset: a reading of a window resetting 5 min later is not its base.
+  // The same window by its reset, within a minute: a reading of a window resetting 5 min later is not its base.
   at.now = T0 + 40 * MIN;
   const near = { third: { fiveHour: { usedPercent: 41, resetsAt: T0 + 3 * HOUR + 5 * MIN, windowMins: 300 }, asOf: at.now } };
   assert.equal(history.annotate(near).third.fiveHour.projected, Math.round((41 + 41 / (2 * HOUR - 5 * MIN + 40 * MIN) * (3 * HOUR - 35 * MIN)) * 10) / 10);
@@ -135,7 +159,7 @@ test('O244: the base is the same window and was fresh; a reading is written once
   // r3 13: one name with a 5 h and a weekly window (an AGY group) is two rows, the weekly one under its old key.
   assert.deepEqual(rows.filter((r) => r.win.startsWith('models.')).map((r) => r.win), ['models.big', 'models.big.300m']);
   assert.deepEqual(rows.filter((r) => r.win !== 'models.big.300m').map((r) => [r.provider, r.win, r.resets_at === null, r.projected_pct, r.pace]), [
-    ['late', 'sevenDay', false, 24.7, 'headroom'], ['third', 'fiveHour', false, 100, 'on'], ['third', 'models.big', false, 12.4, 'headroom'], ['third', 'sevenDay', true, null, null]]);
+    ['late', 'fiveHour', false, 25, 'headroom'], ['third', 'fiveHour', false, 100, 'on'], ['third', 'models.big', false, 12.4, 'headroom'], ['third', 'sevenDay', true, null, null]]);
   // The tick reads polls with peek(): the last answer, and no read started.
   const { createPoll } = await import('../apps/server/claude-usage.mjs');
   let reads = 0;
