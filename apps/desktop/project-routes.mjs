@@ -84,6 +84,9 @@ export const projectRoutes = (uuid) => {
     // merge: { repo, prHead, confirm? } posts the merge instead, checked by the server (git-actions.mjs mergeReference).
     githubReference: ({ id, number: n, diff, merge, ...rest }) => uuid(id) && number(n) && maybe(yes)(diff) && (merge === undefined || !diff && object(merge)) && !Object.keys(rest).length
       && [merge ? 'POST' : 'GET', `/chat/${id}/github/${n}${merge ? '/merge' : diff ? '?diff=1' : ''}`, merge],
+    // act: { act: 'pick' | 'send' | 'auto-off', ... } posts it, checked by the server (pr-review.mjs); without one, the read.
+    githubReview: ({ id, number: n, act, ...rest }) => uuid(id) && number(n) && maybe(object)(act) && !Object.keys(rest).length
+      && [act ? 'POST' : 'GET', `/chat/${id}/github/${n}/review`, act],
     // artifact and picture (its place in the artifact's text): that one picture instead of the list.
     githubArtifacts: (body) => route('GET /chat/:id/github/:number/artifacts' + ('artifact' in body || 'picture' in body ? '/:artifact/:picture' : ''),
       { number, ...(('artifact' in body || 'picture' in body) && { artifact: number, picture: count }) })(body),

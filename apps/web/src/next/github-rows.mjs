@@ -1,6 +1,8 @@
 // The GitHub page's rules (github-page.tsx), with no React so node tests them: which repositories it reads, which rows
 // are under Needs me, their order, filters and words.
 export const NEEDS_LABEL = 'critical path'; // a project sets its own on its page (needsLabel)
+// Who merges a pull request the user approved, as a project's page and the review box name it (projects.mjs mergeOf).
+export const MERGE_NAMES = [['me', 'I merge'], ['agent', 'The agent merges'], ['auto', 'Auto-merge']];
 export const OLD_MS = 3 * 3_600_000; // open longer than this: the age is amber
 export const failing = (checks) => checks === 'FAILURE' || checks === 'ERROR';
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();

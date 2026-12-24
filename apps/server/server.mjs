@@ -35,6 +35,7 @@ import { createTerminals } from './terminals.mjs';
 import { createMacros, attachLine } from './macros.mjs';
 import { createProcessRunner } from './macro-process.mjs';
 import { createGit, githubCheckout } from './git-actions.mjs';
+import { createPrReview } from './pr-review.mjs';
 import { previewSock } from './preview-sock.mjs';
 import { createAuth, SESSION_MS } from './auth.mjs';
 import { createAddress } from './address.mjs';
@@ -256,6 +257,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     link: chat.macroLink, lifecycle, tmux: terminals.tmux, proc: process.platform !== 'linux' ? createProcessRunner() : null, ensureServer: terminals.ensureServer, serverState: terminals.serverState });
   chat.macroHooks(macros.hooks);
   const git = createGit({ link: chat.macroLink, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // SECURITY.md § Git actions
+  const prReview = createPrReview({ db: ledger.db, chat, link: chat.macroLink, linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request review
   const machine = createMachine({ db: ledger.db, version: VERSION });
   let links = null;
   const makeAuth = () => {
@@ -868,12 +870,19 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/git/diff', call(git.fileDiff, id, query('file')));
   api.get('/chat/:id/git/worktrees', askFor(git.worktrees));
   api.post('/chat/:id/github/:number/merge', call(git.mergeReference, id, number, soft));
+  // Which chat pushed the PR, and the user's Approve, Request changes and Ask (SECURITY.md § Pull request review).
+  api.get('/chat/:id/github/:number/review', call(prReview.read, id, number));
+  api.post('/chat/:id/github/:number/review', call(prReview.act, id, number, soft));
   api.get('/chat/:id/github', call(git.pulls, id, yesIn('wide')));
   api.get('/chat/:id/github/:number', call(git.reference, id, number, yesIn('diff')));
   api.get('/chat/:id/github/:number/artifacts', call(git.artifacts, id, number));
   api.get('/chat/:id/github/:number/artifacts/:artifact/:picture', call(git.artifactPicture, id, number, param('artifact'), param('picture')));
   api.get('/chat/:id/git/pr', askFor(git.pr));
-  api.post('/chat/:id/git', call(git.act, id, soft));
+  api.post('/chat/:id/git', call(async (chatId, body) => {
+    const r = await git.act(chatId, body);
+    if (body?.action === 'open-pr' && r.status === 200 && r.pr && !r.reused) prReview.opened(chatId, r.pr.repo, r.pr.number);
+    return r;
+  }, id, soft));
   // A terminal attached to the running macro's own session. exec: it ends when that session does or the person detaches, so
   // one per press does not pile up.
   api.post('/chat/:id/macros/:mid/output', async (c) => { const r = macros.output(id(c), c.req.param('mid'), await runOf(c));

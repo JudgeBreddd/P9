@@ -68,8 +68,8 @@ async function step(name, cwd, args, { done = [], timeout = LIMITS.actionMs, ...
   return r;
 }
 
-const ghApi = (args, options) => run('gh', ['api', '--hostname', 'github.com', ...args], options);
-const ghWhy = (r) => r.code === 'missing' ? 'missing' : /gh auth login|not logged in|authenticat/i.test(r.out) ? 'signed-out' : 'error';
+export const ghApi = (args, options) => run('gh', ['api', '--hostname', 'github.com', ...args], options);
+export const ghWhy = (r) => r.code === 'missing' ? 'missing' : /gh auth login|not logged in|authenticat/i.test(r.out) ? 'signed-out' : 'error';
 const ghOk = (r) => { if (r.code !== 0) refuse(502, 'gh-' + ghWhy(r)); return r; };
 const ghFound = (r) => { if (r.code !== 0 && /HTTP 404\b/.test(r.out)) refuse(404, 'github-reference-unavailable'); return ghOk(r); };
 // Reads GitHub's answer; one of another shape than expected is refused.
@@ -1181,5 +1181,5 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
 
   // Every call answers { status, ...body }, as server.mjs's reply() takes it.
   const calls = { mergeReference, reference, fileDiff, pulls, artifacts: (id, number) => artifacts(id, number), artifactPicture, status, worktrees, pr, act };
-  return answering(calls, (body) => ({ status: 200, ...body }));
+  return { linkedRepo, ...answering(calls, (body) => ({ status: 200, ...body })) };
 }
