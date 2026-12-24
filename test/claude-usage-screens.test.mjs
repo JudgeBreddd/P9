@@ -1,7 +1,7 @@
 // Live Claude usage (threat model row 42) on /next, the one Usage page of desktop and phone: the daemon's poll (a stand-in
 // SDK at 37% / 63%) reaches the desktop's page through the bridge and the phone's through /usage, with no chat turn
 // reporting limits. Elsewhere: a hidden window reads no usage (next-live's live card test); the provider profile line, the
-// Tokens counted line and an answer replacing the last (next-live-2's Usage page test).
+// Tokens counted line and an answer replacing the last (next-live-3's Usage page test).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp } from 'node:fs/promises';

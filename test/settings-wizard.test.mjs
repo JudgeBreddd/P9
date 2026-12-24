@@ -1,6 +1,6 @@
 // settings-wizard: the /next setup wizard in real Electron on a real daemon, where a stand-in bridge cannot show it: the
 // 10 s refresh while a check fails, Claude's own sign-in through the fake CLI, and the agents read again after a failed read.
-// The old screen's wizard tests are gone. Their covers: next-live-2.test.mjs "the setup wizard opens itself on the first
+// The old screen's wizard tests are gone. Their covers: next-live-3.test.mjs "the setup wizard opens itself on the first
 // start ..." (every step, each failure and fix, Skip into the bell, the usage ping, Settings → Setup, the chunk that does
 // not load and Try again) and agent-setup.test.mjs (the pick on a real daemon, Codex's code, the admin screen). The old
 // wizard's Mission files step, its tour and its petdex link have no /next counterpart (Mission's screen goes at the flip).
