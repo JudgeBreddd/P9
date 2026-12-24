@@ -5,7 +5,6 @@ import path from 'node:path';
 import { syncBuiltinESMExports } from 'node:module';
 
 const [workspace, recovery, fault] = process.argv.slice(2);
-const originalOpen = fs.open, originalRename = fs.rename, originalUnlink = fs.unlink;
 function edit(kind = 'write') {
   execFileSync(process.execPath, ['--input-type=module', '-e', `
     import { writeFileSync, unlinkSync, symlinkSync, renameSync, linkSync } from 'node:fs';
@@ -17,45 +16,51 @@ function edit(kind = 'write') {
     else writeFileSync(file, 'competing');
   `, path.join(workspace, 'note.txt'), kind]);
 }
-fs.open = async (...args) => {
-  if (fault.startsWith('initial-') && args[0] === workspace) {
-    throw Object.assign(new Error('initial target open failed'), { code: fault.slice(8) });
-  }
-  const handle = await originalOpen(...args);
-  if (fault === 'directory-sync' && args[0] === workspace) {
-    handle.sync = async () => { throw Object.assign(new Error('I/O'), { code: 'EIO' }); };
-  }
-  if (String(args[0]).includes('/.p9-save-')) {
-    if (fault === 'death-open') process.kill(process.pid, 'SIGKILL');
-    const sync = handle.sync.bind(handle);
-    handle.sync = async () => {
-      if (fault === 'full-sync') throw Object.assign(new Error('full'), { code: 'ENOSPC' });
-      await sync();
-      if (fault === 'death-synced') process.kill(process.pid, 'SIGKILL');
-      if (fault === 'move-parent') await fs.rename(workspace, workspace + '-moved');
-      if (fault.startsWith('edit-')) edit(fault.slice(5));
-    };
-    if (fault === 'full-write') handle.writeFile = async () => {
-      await handle.write('partial');
-      throw Object.assign(new Error('full'), { code: 'ENOSPC' });
-    };
-  }
-  return handle;
-};
-fs.rename = async (...args) => {
-  if (!String(args[0]).includes('/.p9-save-')) return originalRename(...args);
-  if (fault === 'death-before-rename') process.kill(process.pid, 'SIGKILL');
-  if (fault === 'late-edit') edit();
-  if (fault === 'full-rename') throw Object.assign(new Error('full'), { code: 'ENOSPC' });
-  await originalRename(...args);
-  if (fault === 'death-after-rename') process.kill(process.pid, 'SIGKILL');
-};
-fs.unlink = async (...args) => {
-  if (fault === 'cleanup-unlink' && String(args[0]).includes('/.p9-conflict-')) {
-    throw Object.assign(new Error('cleanup denied'), { code: 'EACCES' });
-  }
-  return originalUnlink(...args);
-};
+// Linux saves through fs/promises itself; a Mac through darwin.mjs's calls, with the root still opened by fs.
+function breakCalls(calls) {
+  const originalOpen = calls.open, originalRename = calls.rename, originalUnlink = calls.unlink;
+  calls.open = async (...args) => {
+    if (fault.startsWith('initial-') && args[0] === workspace) {
+      throw Object.assign(new Error('initial target open failed'), { code: fault.slice(8) });
+    }
+    const handle = await originalOpen(...args);
+    if (fault === 'directory-sync' && args[0] === workspace) {
+      handle.sync = async () => { throw Object.assign(new Error('I/O'), { code: 'EIO' }); };
+    }
+    if (String(args[0]).includes('/.p9-save-')) {
+      if (fault === 'death-open') process.kill(process.pid, 'SIGKILL');
+      const sync = handle.sync.bind(handle);
+      handle.sync = async () => {
+        if (fault === 'full-sync') throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+        await sync();
+        if (fault === 'death-synced') process.kill(process.pid, 'SIGKILL');
+        if (fault === 'move-parent') await fs.rename(workspace, workspace + '-moved');
+        if (fault.startsWith('edit-')) edit(fault.slice(5));
+      };
+      if (fault === 'full-write') handle.writeFile = async () => {
+        await handle.write('partial');
+        throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+      };
+    }
+    return handle;
+  };
+  calls.rename = async (...args) => {
+    if (!String(args[0]).includes('/.p9-save-')) return originalRename(...args);
+    if (fault === 'death-before-rename') process.kill(process.pid, 'SIGKILL');
+    if (fault === 'late-edit') edit();
+    if (fault === 'full-rename') throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+    await originalRename(...args);
+    if (fault === 'death-after-rename') process.kill(process.pid, 'SIGKILL');
+  };
+  calls.unlink = async (...args) => {
+    if (fault === 'cleanup-unlink' && String(args[0]).includes('/.p9-conflict-')) {
+      throw Object.assign(new Error('cleanup denied'), { code: 'EACCES' });
+    }
+    return originalUnlink(...args);
+  };
+}
+breakCalls(fs);
+if (process.platform === 'darwin') breakCalls((await import('../packages/files/darwin.mjs')).calls);
 if (fault === 'real-full-shared') {
   execFileSync('mount', ['-t', 'tmpfs', '-o', 'size=1m', 'p9-shared-save-test', path.dirname(workspace)]);
   await fs.mkdir(workspace);
