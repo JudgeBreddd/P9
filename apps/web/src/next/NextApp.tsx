@@ -1436,10 +1436,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
   const addText = (t: string, id?: string) => patchDraft((d) => ({ ...d, text: d.text ? d.text + "\n" + t : t }), id)
   // A closing dialog holds the cursor until it has faded, then gives it back to what opened it: the box takes it after that,
-  // behind its text (one drawn just now starts in front).
+  // behind its text (one drawn just now starts in front). A toast is a dialog too, but not a modal one: it holds no cursor.
   const typeIn = (box: () => HTMLTextAreaElement | null, frames = 60) => {
     requestAnimationFrame(() => {
-      if (frames && document.querySelector('[role="dialog"]')) return typeIn(box, frames - 1)
+      if (frames && document.querySelector('[role="dialog"]:not([aria-modal="false"])')) return typeIn(box, frames - 1)
       const b = box()
       b?.focus()
       b?.setSelectionRange(b.value.length, b.value.length)

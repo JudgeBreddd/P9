@@ -134,7 +134,19 @@ test('/next: the PR row readies, fixes into the box, merges after its ask, views
   await said.filter({ hasText: 'Pull request #7 is ready for review.' }).waitFor();
   assert.deepEqual((await sent())[0], { action: 'ready', root: '/w', branch: 'feat/x', number: 7, prHead: 'abc1234' });
   // Fix: the task goes into the chat's box, nothing is sent.
-  await prGo.filter({ hasText: 'Fix' }).click();
+  const fix = prGo.filter({ hasText: 'Fix' });
+  await fix.evaluate(button => {
+    // The Ready toast is still up. Check where focus goes in the frame after Fix.
+    window.fixFocus = new Promise(resolve => {
+      window.addEventListener('click', function onFix(event) {
+        if (!button.contains(event.target)) return;
+        window.removeEventListener('click', onFix);
+        requestAnimationFrame(() => resolve(document.activeElement?.getAttribute('aria-label')));
+      });
+    });
+  });
+  await fix.click();
+  assert.equal(await page.evaluate(() => window.fixFocus), 'Message composer');
   const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
   await page.waitForFunction(() => /failing checks/.test(document.querySelector('[data-slot="chat-dock"] textarea[aria-label="Message composer"]')?.value));
   assert.equal(await box.inputValue(), 'Pull request #7 (Add the thing) has failing checks:\n- lint https://ci.example/1\nFind why each fails, fix it, and push.');

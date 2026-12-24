@@ -1419,9 +1419,14 @@ test('/next live: a sent picture opens full size, and Esc, a click on it or a cl
   await thumb.click();
   await big.click();
   await view.waitFor({ state: 'detached' });
+  // Hold the opening frame while the press starts, then let the viewer finish opening before release.
+  await page.addStyleTag({ content: '[data-slot="picture-view"][data-open] { animation-play-state: paused !important; }' });
   await thumb.click();
   await big.waitFor();
-  await page.mouse.click(10, 450);
+  await page.mouse.move(10, 450);
+  await page.mouse.down();
+  await view.evaluate(el => el.getAnimations().forEach(animation => animation.finish()));
+  await page.mouse.up();
   await view.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 });
