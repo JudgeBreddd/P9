@@ -181,10 +181,12 @@ export const chatRoutes = (AGENT_IDS) => {
     machinePeer: b => !Object.keys(b).length ? ['GET', '/machines/peers'] : Object.keys(b).join() === 'machineId' && uuid(b.machineId) && ['POST', '/machines/pass-for', { machineId: b.machineId }],
     // only/until (E2): one chat's history, or the chats still running at launch; the daemon checks them again.
     // tail (P20, with only): the newest tail blocks of each of those chats. shots: images as places.
-    events: ({ after = 0, wait = 0, only, until, tail }) => Number.isSafeInteger(after) && after >= 0 && Number.isSafeInteger(wait) && wait >= 0 && wait <= 8000
+    // github: sent while the page is on screen, the count of GitHub changes it last heard (-1: none yet).
+    events: ({ after = 0, wait = 0, only, until, tail, github }) => Number.isSafeInteger(after) && after >= 0 && Number.isSafeInteger(wait) && wait >= 0 && wait <= 8000
       && (only === undefined || Array.isArray(only) && only.length <= 100 && only.every(uuid)) && (until === undefined || Number.isSafeInteger(until) && until >= 0)
       && (tail === undefined || only !== undefined && Number.isSafeInteger(tail) && tail >= 1 && tail <= TAIL_MAX)
-      && ['GET', `/chat/events?shots=1&after=${after}&wait=${wait}${only ? '&only=' + only.join(',') : ''}${until === undefined ? '' : '&until=' + until}${tail === undefined ? '' : '&tail=' + tail}`],
+      && (github === undefined || Number.isSafeInteger(github) && github >= -1)
+      && ['GET', `/chat/events?shots=1&after=${after}&wait=${wait}${only ? '&only=' + only.join(',') : ''}${until === undefined ? '' : '&until=' + until}${tail === undefined ? '' : '&tail=' + tail}${github === undefined ? '' : '&github=' + github}`],
     create: body => ['POST', '/chat', body],
     chatFolder: ({ id: item }) => uuid(item) && ['GET', `/chat/${item}/folder`],
     linkPreview: ({ url }) => webLink(url) && ['POST', LINK_PREVIEW_ROUTE, { url }],

@@ -21,5 +21,6 @@ export const WHATS_NEW = {
     "On the phone, Files shows what the open chat changed: read each file's changes, then Commit and Push from there.",
     "Move to… in a file's menu puts it in another folder. Open scratch folder, in the Scratch menu, shows your scratch files.",
     "A #number in an Ask now opens that pull request or issue in P9, on the phone too.",
+    "Pull requests, their list and their view open at once from what P9 last read, and update by themselves while P9 is on screen.",
   ],
 };

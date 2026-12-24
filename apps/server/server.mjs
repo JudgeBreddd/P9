@@ -34,7 +34,8 @@ import { createLifecycle } from './lifecycle.mjs';
 import { createTerminals } from './terminals.mjs';
 import { createMacros, attachLine } from './macros.mjs';
 import { createProcessRunner } from './macro-process.mjs';
-import { createGit, githubCheckout } from './git-actions.mjs';
+import { createGit, ghApi, ghWhy, githubCheckout } from './git-actions.mjs';
+import { createGithubCache } from './github-cache.mjs';
 import { previewSock } from './preview-sock.mjs';
 import { createAuth, SESSION_MS } from './auth.mjs';
 import { createAddress } from './address.mjs';
@@ -250,7 +251,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const macros = createMacros({ db: ledger.db, home: (ownership || state) && path.join(ownership || state, 'projects'), record: chat.projects.record,
     link: chat.macroLink, lifecycle, tmux: terminals.tmux, proc: process.platform !== 'linux' ? createProcessRunner() : null, ensureServer: terminals.ensureServer, serverState: terminals.serverState });
   chat.macroHooks(macros.hooks); // U11 hooks: settle
-  const git = createGit({ link: chat.macroLink, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
+  // The one GitHub reader: a change in what it keeps wakes the live poll, and a changed link drops or reads a repository.
+  const github = createGithubCache({ db: ledger.db, gh: ghApi, why: ghWhy, changed: chat.wakeAll });
+  chat.projectsChanged(github.relinked);
+  const git = createGit({ link: chat.macroLink, cache: github, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
   const machine = createMachine({ db: ledger.db, version: VERSION });
   let links = null;
   const makeAuth = () => {
@@ -737,12 +741,15 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return reply(c, { status: 200, ...(b && Object.hasOwn(b, 'prompt') ? chat.setPrompt(b.prompt, b.text) : b && Object.hasOwn(b, 'wake') ? chat.setFrontWakes(b.wake) : chat.setFrontOn(b?.on)) }); });
   api.post('/chat', async (c) => reply(c, await chat.create(await json(c), c.req.header('x-p9-op'))));
   api.get('/chat/events', async (c) => { const only = c.req.query('only'), until = c.req.query('until'), tail = c.req.query('tail');
-    const read = await chat.events(Number(c.req.query('after') ?? 0), Number(c.req.query('wait') ?? 0), only === undefined ? undefined : only.split(',').filter(Boolean), until === undefined ? undefined : Number(until), tail === undefined ? undefined : Number(tail), c.req.query('shots') === '1');
+    // github (sent only while the page is on screen): the count of GitHub changes it last heard. The reply carries the count
+    // now, at once when it is another; the page then reads again what it shows of them.
+    const heard = c.req.query('github'); if (heard !== undefined) github.seen();
+    const read = await chat.events(Number(c.req.query('after') ?? 0), heard !== undefined && Number(heard) !== github.changes() ? 0 : Number(c.req.query('wait') ?? 0), only === undefined ? undefined : only.split(',').filter(Boolean), until === undefined ? undefined : Number(until), tail === undefined ? undefined : Number(tail), c.req.query('shots') === '1');
     // Near its memory cap, every screen's feed carries what P9 says about it (memory-guard.mjs). boot: this daemon's start,
     // so a screen whose feed now names another knows P9 restarted. health: every reading that went wrong or came back,
     // by name, for /next to say each once (memory-guard.mjs health()).
     const health = memory.health();
-    return reply(c, read.status === 200 ? { ...read, boot: boot.started, ...(memory.state() && { memory: memory.state() }), ...(health && { health }) } : read); });
+    return reply(c, read.status === 200 ? { ...read, boot: boot.started, github: github.changes(), ...(memory.state() && { memory: memory.state() }), ...(health && { health }) } : read); });
   // The slice's memory now and its last 24 h, a reading a minute (memory-guard.mjs), for p9 doctor and a report.
   api.get('/memory', (c) => c.json({ state: memory.state(), history: memory.history() }));
   // P8: a signed-out Codex has no plan figure (its old sessions would show one months old) and is named signed out. Claude
@@ -929,9 +936,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/git/worktrees', async (c) => reply(c, await git.worktrees(c.req.param('id'))));
   api.post('/chat/:id/github/:number/merge', async (c) => reply(c,
     await git.mergeReference(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
-  api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'), c.req.query('wide') === '1')));
+  api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'), c.req.query('wide') === '1', c.req.query('fresh') === '1')));
   api.get('/chat/:id/github/:number', async (c) => reply(c,
-    await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1')));
+    await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1', c.req.query('kept') === '1')));
   api.get('/chat/:id/github/:number/artifacts', async (c) => reply(c, await git.artifacts(c.req.param('id'), c.req.param('number'))));
   api.get('/chat/:id/github/:number/artifacts/:artifact/:picture', async (c) => reply(c,
     await git.artifactPicture(c.req.param('id'), c.req.param('number'), c.req.param('artifact'), c.req.param('picture'))));
@@ -1291,6 +1298,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   if (history) server.on('close', () => history.close());
   server.closeAccountUsage = () => accountUsage.close();
   server.on('close', () => { void accountUsage.close(); });
+  server.on('close', github.stop);
   // O302: the unused-chats check, each hour and a minute after the daemon starts; saving its setting runs it too (/auto-archive).
   const archiveTimers = [setTimeout(() => { try { autoArchive(); } catch { /* the hourly check tries again */ } }, 60_000),
     setInterval(() => { try { autoArchive(); } catch { /* the next hour tries again */ } }, 3600_000)];

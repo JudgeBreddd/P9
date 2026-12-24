@@ -275,7 +275,7 @@ test('/next rows: Go to the Ask scrolls to it, the PR number opens the PR view, 
   await pr.click();
   const view = page.locator('[data-slot="github-reference"]');
   await view.waitFor({ timeout: 5000 });
-  assert.deepEqual((await calls('githubReference')).map(b => [b.id, b.number]), [[B, 7]]);
+  assert.deepEqual((await calls('githubReference')).filter(b => !b.kept).map(b => [b.id, b.number]), [[B, 7]]);
   await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-thread-card"][data-active="true"]')?.textContent.includes('Release notes'));
   await shot('row-pr-view');
   await page.keyboard.press('Escape');
@@ -479,7 +479,7 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
       } };
     }, { LIST, HISTORY, OPEN });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-    const reads = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'githubReference').map(c => ({ id: c[1].id, number: c[1].number })));
+    const reads = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'githubReference' && !c[1].kept).map(c => ({ id: c[1].id, number: c[1].number })));
     const view = n => page.getByRole('dialog', { name: `#${n} Phone settings` });
     // Escape goes to whatever has focus, and the view takes it a moment after it shows (over a phone's drawer too).
     const shut = async n => {

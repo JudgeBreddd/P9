@@ -303,7 +303,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const stops = new Map(), ours = new Map(), later = new Map(), STOP_WAIT = 20000, halts = new Set();
   const behind = (id, force) => { const l = later.get(id); if (!l || !force && (ours.get(id)?.size || [...parked.values()].some(p => p.chat === id))) return; later.delete(id); clearTimeout(l.t); if (!stopped) for (const b of l.backs) b(); };
   const flush = (id, all) => { for (const [h, p] of parked) if (p.chat === id) { if (!all && !p.files) break; parked.delete(h); if (!stopped) back(id, p.text, p.files ?? [], p.keep); } behind(id); };
-  let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null, projectsAgain = false, projectsSeen, notesSeen, noteStamp = 0, heard = {};
+  let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null, projectsAgain = false, projectsSeen, githubSeen = -1, notesSeen, noteStamp = 0, heard = {};
   // Split view's right pane (view): its calls and its state run as if its chat were the open one, and the open chat stays.
   // lent: the open chat while a pane's call runs, so what it emits still draws the open chat in the main pane.
   let lent = null;
@@ -1033,7 +1033,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // The daemon holds it up to 8 s: one with no answer after 20 (a link a phone's sleep cut) is dropped and asked again, and
       // the page shown again or back online asks again at once. One that answers after a catch-up (era) is from the old cursor.
       const was0 = era;
-      let late; const r = await Promise.race([call('events', { after: cursor, wait: 8000 }), new Promise(res => { wake = res; late = setTimeout(res, 20000, {}); })]);
+      let late; const r = await Promise.race([call('events', { after: cursor, wait: 8000, ...(!globalThis.document?.hidden && { github: githubSeen }) }), new Promise(res => { wake = res; late = setTimeout(res, 20000, {}); })]);
       wake = null; clearTimeout(late);
       if (stopped) return;
       if (r === WOKE || was0 !== era || catching) { await catching; continue; }
@@ -1059,6 +1059,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // first reply reads once too: a change between the first read and it has no other sign.
       if (r.body.projects !== projectsSeen) loadProjects();
       projectsSeen = r.body.projects;
+      // Something P9 keeps of GitHub changed (server github-cache.mjs): the card asks for its PR again, and an open list or the
+      // GitHub page reads again on the event. The poll says this page is on screen by asking (github), which is what keeps
+      // P9 reading GitHub; a hidden page asks nothing and hears of it when it is shown.
+      if (r.body.github !== undefined && r.body.github !== githubSeen && !globalThis.document?.hidden) {
+        githubSeen = r.body.github;
+        if (githubSeen) { card.githubMoved(); globalThis.dispatchEvent?.(new Event('p9-github-seen')); }
+      }
       // Some note was saved, here or on another device (or the daemon restarted): an open note box reads again.
       if (r.body.quickNotes !== notesSeen || again) { notesSeen = r.body.quickNotes; noteStamp++; emit(); }
       // P9's health readings (server memory-guard.mjs health(): memory, total memory, a slow P9): each notice is said once,

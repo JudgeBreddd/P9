@@ -296,6 +296,8 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       gitStale.add(s.id); emit();
       return r;
     },
+    // Something changed on GitHub: the open chat's PR is asked for again, another's when it is opened.
+    githubMoved() { for (const [id, p] of prs) if (p.at) { if (id === viewed) readPr(id); else p.due = true; } },
     // The menu opened: the status and the PR are read again.
     gitPr(s) { prOne(s.id).wanted = true; gitStale.add(s.id); emit(); },
     // View PR asks GitHub again and gives only that answer's link, so a remote repointed since the menu drew never opens

@@ -5,6 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createGit } from '../apps/server/git-actions.mjs';
+import { cacheOf } from './github-cache-shared.mjs';
 
 test('GitHub references read only the linked repository and expose PR checks, comments and diff', async (t) => {
   const bin = await mkdtemp(path.join(tmpdir(), 'p9-github-'));
@@ -84,9 +85,9 @@ test('the PR list reads the linked repository\'s open PRs and issues from GitHub
   const before = process.env.PATH;
   process.env.PATH = bin + path.delimiter + before;
   t.after(async () => { process.env.PATH = before; await rm(bin, { recursive: true, force: true }); });
-  const answer = { data: { repository: { pullRequests: { nodes: [
-    { number: 21, title: 'Card prices', isDraft: false, headRefName: 'prices', author: { login: 'ann' }, commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE' } } }] } },
-    { number: 20, title: 'Draft idea', isDraft: true, headRefName: 'idea', author: null, commits: { nodes: [{ commit: { statusCheckRollup: null } }] } },
+  const answer = { data: { r0: { pullRequests: { nodes: [
+    { number: 21, title: 'Card prices', isDraft: false, headRefName: 'prices', author: { login: 'ann' }, updatedAt: '2026-12-02T10:00:00Z', statusCheckRollup: { state: 'FAILURE' } },
+    { number: 20, title: 'Draft idea', isDraft: true, headRefName: 'idea', author: null, statusCheckRollup: null },
   ] }, issues: { nodes: [{ number: 7, title: 'Broken total' }, { number: 'x', title: 'not a number' }] } } } };
   // Answers only a query naming the linked repository by variables (never in the query text); anything else fails.
   const gh = `#!/usr/bin/env node
@@ -94,20 +95,23 @@ const [command, flag, host, ...args] = process.argv.slice(2);
 if (command !== 'api' || flag !== '--hostname' || host !== 'github.com' || args[0] !== 'graphql') process.exit(1);
 if (require('node:fs').existsSync(__dirname + '/signed-out')) { console.error('To get started with GitHub CLI, please run:  gh auth login'); process.exit(4); }
 const q = args.find(a => a.startsWith('query=')) ?? '';
-if (!args.includes('o=example') || !args.includes('n=shop') || /example|shop/.test(q) || !/pullRequests\\(states:OPEN/.test(q) || !/issues\\(states:OPEN/.test(q)) process.exit(1);
+if (!args.includes('o0=example') || !args.includes('n0=shop') || /example|shop/.test(q) || !/pullRequests\\(states:OPEN/.test(q) || !/issues\\(states:OPEN/.test(q)) process.exit(1);
 console.log(JSON.stringify(${JSON.stringify(answer)}));`;
   await writeFile(path.join(bin, 'gh'), gh, { mode: 0o755 });
   const id = randomUUID();
   let github = { repo: 'example/shop', folder: 'checkout' };
-  const git = createGit({ link: { row: (chat) => chat === id ? { id } : null, githubOf: () => github } });
-  const list = await git.pulls(id);
+  const git = createGit({ cache: cacheOf(['example/shop']), link: { row: (chat) => chat === id ? { id } : null, githubOf: () => github } });
+  const { age, ...list } = await git.pulls(id);
   assert.equal(list.status, 200, JSON.stringify(list));
   assert.deepEqual(list, { status: 200, repo: 'example/shop', pulls: [
     { number: 21, title: 'Card prices', draft: false, branch: 'prices', author: 'ann', checks: 'FAILURE' },
     { number: 20, title: 'Draft idea', draft: true, branch: 'idea', author: '', checks: null },
   ], issues: [{ number: 7, title: 'Broken total' }] });
   await writeFile(path.join(bin, 'signed-out'), '');
-  assert.deepEqual([(await git.pulls(id)).status, (await git.pulls(id)).error], [502, 'gh-signed-out']);
+  const kept = await git.pulls(id, false, true); // what was read stays, with why it is not newer
+  assert.deepEqual([kept.status, kept.pulls.length, kept.problem], [200, 2, 'gh-signed-out']);
+  const none = createGit({ cache: cacheOf(['example/shop']), link: { row: () => ({ id }), githubOf: () => github } });
+  assert.deepEqual([(await none.pulls(id)).status, (await none.pulls(id)).error], [502, 'gh-signed-out']);
   await rm(path.join(bin, 'signed-out'));
   assert.equal((await git.pulls(randomUUID())).status, 404);
   github = null;
@@ -492,7 +496,6 @@ test('# in the message box lists the linked repo\'s open PRs and issues; picking
     assert.deepEqual(await shown(), ['#21 Card prices keep their cents PR', '#20 Checkout totals PR', '#2 Second total issue'], 'title match: ' + say);
     await shot(`hash-picker-${say}-light`);
     const acts = await page.evaluate(() => window.acts);
-    assert.equal(acts.filter(a => a === 'pulls').length, 1, 'read once for the chat: ' + acts);
     assert.deepEqual(acts.filter(a => /prompt|send/i.test(a)), [], 'picking sends nothing');
     if (!phone) {
       // Enter on a draft ending in a complete #N sends it, as with no list showing.
@@ -669,4 +672,114 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
     await shot('checks-light');
     await page.close();
   }
+});
+
+test('the PR view draws what P9 kept, then GitHub\'s answer: no merge from the kept one, and a failed read says so with Retry', { timeout: 90000 }, async (t) => {
+  const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
+  const { server, browser } = await openDist(t);
+  const history = HISTORY.map(e => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: 'Review #13.' } } } : e);
+  const pr = { repo: 'example/shop', number: 13, kind: 'pull', url: 'https://github.com/example/shop/pull/13', title: 'Update prices', state: 'OPEN', draft: false, canMerge: true,
+    head: 'a'.repeat(40), base: 'main', body: 'Prices.', checks: [{ name: 'Build', state: 'IN_PROGRESS' }], comments: [] };
+  for (const width of [1440, 390]) {
+    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(({ LIST, history, pr }) => {
+      window.waits = []; window.diffs = 0; // each fresh read waits for answer()
+      window.answer = (r) => window.waits.splice(0).forEach(done => done(r));
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }] } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        if (action === 'githubReference' && body.kept) return { status: 200, body: { ...pr, canMerge: false, kept: true, age: 7_200_000 } };
+        if (action === 'githubReference' && body.diff) { window.diffs++; return { status: 200, body: { diff: `diff --git a/${window.diffs}.js b/${window.diffs}.js\n--- a/${window.diffs}.js\n+++ b/${window.diffs}.js\n@@ -1 +1 @@\n-a\n+b` } }; }
+        if (action === 'githubReference') return new Promise(done => window.waits.push(done));
+        return new Promise(() => {});
+      } };
+    }, { LIST, history, pr });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${width} ` + (await page.screenshot()).toString('base64')); };
+    const asked = () => page.waitForFunction(() => window.waits.length === 1);
+    const dialog = page.getByRole('dialog', { name: '#13 Update prices' }), merge = dialog.getByRole('button', { name: 'Merge pull request…' }), kept = dialog.locator('[data-slot="pr-kept"]');
+    await page.getByRole('button', { name: '#13', exact: true }).click({ timeout: 15000 });
+    await dialog.getByText('Prices.').waitFor();
+    assert.equal(await kept.innerText(), 'As read 2 h ago. Reading GitHub…');
+    assert.equal(await merge.isDisabled(), true, 'no merge from what was kept');
+    await page.waitForTimeout(300); // the window's zoom
+    await shot('pr-view-kept');
+    // GitHub does not answer: the kept view stays, says why, and still offers no merge.
+    await asked();
+    await page.evaluate(() => window.answer({ status: 502, body: { error: 'gh-signed-out' } }));
+    await kept.getByText(/^As read 2 h ago\. Not read again: Sign in to GitHub/).waitFor();
+    assert.equal(await merge.isDisabled(), true);
+    await shot('pr-view-not-read');
+    await dialog.getByRole('tab', { name: /^Diff/ }).click();
+    await dialog.getByRole('region', { name: '1.js' }).waitFor();
+    // Retry, and it answers with a newer head: the note goes, Merge is on, and the diff on screen is read for that head.
+    await kept.getByRole('button', { name: 'Retry' }).click();
+    await kept.getByText('Reading GitHub…').waitFor();
+    await asked();
+    await page.evaluate((pr) => window.answer({ status: 200, body: { ...pr, head: 'b'.repeat(40) } }), pr);
+    await kept.waitFor({ state: 'detached' });
+    assert.equal(await merge.isDisabled(), false);
+    await dialog.getByRole('region', { name: '2.js' }).waitFor();
+    assert.equal(await page.evaluate(() => window.diffs), 2);
+    // A reference GitHub no longer has: its kept copy goes.
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: '#13', exact: true }).click();
+    await dialog.getByText('Prices.').waitFor();
+    await asked();
+    await page.evaluate(() => window.answer({ status: 404, body: { error: 'github-reference-unavailable' } }));
+    await page.getByRole('dialog').getByText('GitHub could not find this reference').waitFor();
+    assert.equal(await page.getByText('Prices.').count(), 0);
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+});
+
+test('the # list and the PR list draw their last answer at once, and again when P9 hears of a change; a failed read keeps them', { timeout: 60000 }, async (t) => {
+  const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.refs = { status: 200, body: { repo: 'example/shop', age: 0, pulls: [{ number: 21, title: 'Card prices', draft: false, branch: 'prices', author: 'ann', checks: 'PENDING' }], issues: [] } };
+    window.hold = null;
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }] } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'githubPulls') { await window.hold; return window.refs; }
+      if (action === 'gitStatus') return { status: 200, body: { root: '/w', branch: 'main', isDefault: true, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: null, ahead: 0, behind: 0, stamp: 's1', files: [] } };
+      if (action === 'gitPr') return { status: 200, body: { root: '/w', remote: 'origin', branch: 'main', local: 'main', gh: 'ok', pr: null } };
+      return new Promise(() => {});
+    } };
+    window.moved = (pull, more = {}) => { const { body } = window.refs; window.refs = { status: 200, body: { ...body, ...more, pulls: [{ ...body.pulls[0], ...pull }] } }; dispatchEvent(new Event('p9-github-seen')); };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]'), list = page.locator('[data-slot="hash-list"]');
+  await box.waitFor({ timeout: 15000 });
+  await box.fill('#');
+  await list.getByText('Card prices', { exact: true }).waitFor();
+  await page.evaluate(() => window.moved({ title: 'Card prices keep their cents' }));
+  await list.getByText('Card prices keep their cents', { exact: true }).waitFor();
+  // Opened again while P9 has not answered: the last answer is there.
+  await box.fill('');
+  await list.waitFor({ state: 'hidden' });
+  await page.evaluate(() => { window.hold = new Promise(done => { window.release = done; }); });
+  await box.fill('#');
+  await list.getByText('Card prices keep their cents', { exact: true }).waitFor();
+  await page.evaluate(() => { window.refs = { status: 502, body: { error: 'gh-error' } }; window.release(); });
+  await page.waitForTimeout(200);
+  assert.equal(await list.getByText('Card prices keep their cents', { exact: true }).count(), 1, 'a failed read keeps the rows');
+  await box.fill('');
+  await page.evaluate(() => { window.refs = { status: 200, body: { repo: 'example/shop', age: 0, pulls: [{ number: 21, title: 'Card prices', draft: false, branch: 'prices', author: 'ann', checks: 'PENDING' }] } }; });
+  await page.locator('[data-slot="git-menu"]').click();
+  await page.locator('[data-git-item="pulls"]').click();
+  const prs = page.getByRole('dialog', { name: 'Pull requests' });
+  await prs.getByText('running · prices · ann').waitFor();
+  await page.evaluate(() => window.moved({ checks: 'SUCCESS' }, { age: 180_000, problem: 'gh-limit' }));
+  await prs.getByText('passed · prices · ann').waitFor();
+  await prs.getByText(/^Read 3 min ago\. GitHub’s limit for this login/).waitFor();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT github-pulls-kept-1440 ' + (await page.screenshot()).toString('base64'));
+  await page.close();
 });

@@ -5,6 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createGit } from '../apps/server/git-actions.mjs';
+import { cacheOf } from './github-cache-shared.mjs';
 import { chatOf, mainWords, NOBODY, OLD_MS, pick, reposOf, rowsOf, sorted, span } from '../apps/web/src/next/github-rows.mjs';
 
 const oid = (c) => c.repeat(40);
@@ -20,13 +21,13 @@ async function fakeGh(t) {
 const args = process.argv.slice(2), answer = JSON.parse(require('node:fs').readFileSync(__dirname + '/answer.json', 'utf8'));
 const v = Object.fromEntries(args.filter((a, i) => args[i - 1] === '-f').map(a => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]));
 if (args.slice(0, 4).join(' ') !== 'api --hostname github.com graphql' || /example|shop|mutation/.test(v.query)) process.exit(1);
-const repo = answer[v.o + '/' + v.n];
-if (!repo) { console.error('HTTP 502'); process.exit(1); }
+const repo = answer[v.o0 + '/' + v.n0];
+if (!repo) { console.log(JSON.stringify({ data: { viewer: { login: 'me' }, r0: null }, errors: [{ type: 'NOT_FOUND' }] })); process.exit(1); }
 const commits = Object.keys(v).filter(k => /^c\\d+$/.test(k));
 if (commits.length && !repo.contexts) process.exit(1);
 console.log(JSON.stringify({ data: commits.length
   ? { repository: Object.fromEntries(commits.map(k => [k, { statusCheckRollup: { contexts: { pageInfo: { hasNextPage: !!repo.cut }, nodes: repo.contexts[v[k][0]] ?? [] } } }])) }
-  : { viewer: { login: 'me' }, repository: repo.page } }));`, { mode: 0o755 });
+  : { viewer: { login: 'me' }, r0: repo.page } }));`, { mode: 0o755 });
   return (answer) => writeFile(path.join(bin, 'answer.json'), JSON.stringify(answer));
 }
 const page = (history, pulls = [], issues = []) => ({
@@ -38,32 +39,33 @@ test('the GitHub page reads a linked repository by its project or a chat: PRs, i
   const pull = { number: 21, title: 'Card prices', isDraft: false, headRefName: 'prices', isCrossRepository: false, mergeable: 'CONFLICTING',
     createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-02T10:00:00Z', additions: 42, deletions: 7, author: { __typename: 'User', login: 'ann' },
     labels: { nodes: [{ name: 'critical path', color: 'd93f0b' }, { name: 'odd', color: 'red;}' }] }, assignees: { nodes: [{ login: 'bo' }] },
-    commits: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] } };
-  const shop = page([commit('a', null, 'SUCCESS')], [pull, { ...pull, number: 22, isCrossRepository: true, author: { __typename: 'Bot', login: 'renovate' } }],
+    statusCheckRollup: { state: 'SUCCESS' } };
+  const shop = page([commit('a', null, 'SUCCESS')], [pull, { ...pull, number: 22, updatedAt: '2026-12-02T09:00:00Z', isCrossRepository: true, author: { __typename: 'Bot', login: 'renovate' } }],
     [{ number: 7, title: 'Broken total', createdAt: '2026-12-01T10:00:00Z', updatedAt: 'soon', author: null, labels: { nodes: [] }, assignees: { nodes: [] }, comments: { totalCount: 3 } }]);
   shop.pullRequests.totalCount = 140;
   await answer({ 'example/shop': { page: shop } });
   const projects = { [project]: 'example/shop', [other]: 'example/gone', [twin]: 'Example/Shop' }, rows = { [chat]: project, [far]: other, [near]: twin }; // twin links the same one, typed another way
-  const git = createGit({ link: { row: (id) => rows[id] ? { id, project: rows[id] } : null, githubOf: (row) => ({ repo: projects[row.project] }),
+  const git = createGit({ cache: cacheOf(Object.values(projects)), link: { row: (id) => rows[id] ? { id, project: rows[id] } : null, githubOf: (row) => ({ repo: projects[row.project] }),
     projectGithub: (id) => projects[id] && { repo: projects[id] },
     chatsAt: (of) => [{ id: chat, folder: '/x', branch: 'prices' }, { id: far, folder: '/y', branch: 'prices' }, { id: near, folder: '/w', branch: 'prices' }, { id: randomUUID(), folder: '/z', branch: null }].filter((c) => of(c.id)) } });
-  const got = await git.pulls(project, true);
+  const { age, ...got } = await git.pulls(project, true), again = async (id) => { const { age, ...rest } = await git.pulls(id, true); return rest; };
+  assert.ok(age >= 0 && age < 5000);
   assert.deepEqual(got, { status: 200, repo: 'example/shop', me: 'me', totals: { pulls: 140, issues: 1 },
     main: { branch: 'main', state: 'green', running: false, failed: [], since: null, least: false },
     pulls: [{ number: 21, title: 'Card prices', draft: false, branch: 'prices', author: 'ann', checks: 'SUCCESS', opened: '2026-12-01T10:00:00Z',
       updated: '2026-12-02T10:00:00Z', bot: false, labels: [{ name: 'critical path', color: 'd93f0b' }, { name: 'odd', color: null }],
       assignees: ['bo'], mergeable: 'CONFLICTING', additions: 42, deletions: 7, chats: [chat, near] },
-    { ...got.pulls?.[0], number: 22, author: 'renovate', bot: true, chats: [] }], // a fork's branch of the same name is not this chat's
+    { ...got.pulls?.[0], number: 22, updated: '2026-12-02T09:00:00Z', author: 'renovate', bot: true, chats: [] }], // a fork's branch of the same name is not this chat's
     issues: [{ number: 7, title: 'Broken total', opened: '2026-12-01T10:00:00Z', updated: null, bot: false, labels: [], assignees: [], author: '', comments: 3 }] });
-  assert.deepEqual(await git.pulls(chat, true), got); // a chat of that project reads the same
+  assert.deepEqual(await again(chat), got); // a chat of that project reads the same
   assert.deepEqual([(await git.pulls(other, true)).status, (await git.pulls(other, true)).error], [502, 'gh-error']); // its own failure only
   assert.equal((await git.pulls(randomUUID(), true)).status, 404);
 });
 
 test('the GitHub page\'s main line: a red stays named and dated while a newer run goes, along the branch\'s own commits', async (t) => {
   const answer = await fakeGh(t), project = randomUUID();
-  const git = createGit({ link: { row: () => null, projectGithub: () => ({ repo: 'example/shop' }) } });
-  const main = async (history, contexts, cut) => { await answer({ 'example/shop': { page: page(history), contexts, cut } }); return (await git.pulls(project, true)).main; };
+  const git = createGit({ cache: cacheOf(['example/shop']), link: { row: () => null, projectGithub: () => ({ repo: 'example/shop' }) } });
+  const main = async (history, contexts, cut) => { await answer({ 'example/shop': { page: page(history), contexts, cut } }); return (await git.pulls(project, true, true)).main; };
   const at = (n) => `2026-12-01T10:${n}:00Z`;
   // d is still running, c and b failed, a passed; e is a merged PR's own commit, listed between them by date.
   const history = [commit('d', 'c', 'PENDING'), commit('c', 'b', 'FAILURE'), commit('e', null, 'SUCCESS'), commit('b', 'a', 'FAILURE'), commit('a', null, 'SUCCESS')];
@@ -151,12 +153,14 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
         await route.fulfill({ response, body: (await response.text()).replace('</head>', '<meta name="p9-remote"></head>') });
       });
       await page.addInitScript(({ list, HISTORY, projects, wide, view }) => {
-        window.reads = []; window.wide = wide;
+        window.reads = []; window.fresh = 0; window.wide = wide;
         const real = window.fetch.bind(window);
         window.fetch = (url, init) => {
           const { pathname, searchParams } = new URL(url, location.href), at = /^\/chat\/([^/]+)\/github(\/\d+)?$/.exec(pathname);
           if (pathname.startsWith('/_astro/')) return real(url, init);
+          if (at && searchParams.get('kept') === '1') return Promise.resolve(Response.json({ error: 'not-kept' }, { status: 404 }));
           if (at) window.reads.push([at[1], at[2] ? 'view' : searchParams.get('wide') === '1' ? 'wide' : 'list']);
+          if (at && searchParams.get('fresh') === '1') window.fresh++;
           if (at) { const a = at[2] ? { status: 200, body: view } : window.wide[at[1]]; return Promise.resolve(Response.json(a.body, { status: a.status })); }
           if (pathname === '/chat') return Promise.resolve(Response.json({ conversations: list, lists: {} }));
           if (pathname === '/projects') return Promise.resolve(Response.json({ projects }));
@@ -168,12 +172,13 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
         };
       }, given);
     } else await page.addInitScript(({ list, HISTORY, projects, wide, view }) => {
-      window.reads = []; window.wide = wide;
+      window.reads = []; window.fresh = 0; window.wide = wide;
       window.p9 = { chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects } };
         if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter((e) => body.only.includes(e.conversation)), cursor: 8 } };
-        if (action === 'githubPulls') { window.reads.push([body.id, body.wide ? 'wide' : 'list']); return window.wide[body.id]; }
+        if (action === 'githubPulls') { window.reads.push([body.id, body.wide ? 'wide' : 'list']); if (body.fresh) window.fresh++; return window.wide[body.id]; }
+        if (action === 'githubReference' && body.kept) return { status: 404, body: { error: 'not-kept' } };
         if (action === 'githubReference') { window.reads.push([body.id, 'view']); return { status: 200, body: view }; }
         return new Promise(() => {});
       } };
@@ -195,6 +200,18 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     await hub.getByText('Only the 1 last changed of 140 in example/tools are listed.').waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing hangs past the edge: ' + say);
     await shot('github-page-needs-me');
+    // P9 hears of a change on GitHub: the page reads what P9 keeps again, without asking for a fresh read of GitHub.
+    const changed = (title) => page.evaluate(([id, title]) => {
+      const { body } = window.wide[id];
+      window.wide[id] = { status: 200, body: { ...body, age: 120_000, pulls: body.pulls.map((p) => p.number === 4 ? { ...p, title } : p) } };
+      dispatchEvent(new Event('p9-github-seen'));
+    }, [P2, title]);
+    await changed('A tool for every label');
+    await hub.getByRole('button', { name: /^A tool for every label/ }).waitFor();
+    await hub.getByText('Read 2 min ago').waitFor();
+    assert.equal(await page.evaluate(() => window.fresh), 0, say);
+    await changed('A tool for labels');
+    await hub.getByRole('button', { name: /^A tool for labels/ }).waitFor();
     // Its first project has no chat: the view is read by the chat of the other project that links the repository.
     await hub.getByRole('button', { name: /^A tool for labels/ }).click();
     await page.getByRole('dialog').waitFor();
@@ -230,6 +247,7 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     await page.evaluate((id) => { window.wide[id] = { status: 502, body: { error: 'gh-signed-out' } }; }, P1);
     await hub.getByRole('button', { name: 'Refresh' }).click();
     await hub.getByText('Not read again. Sign in to GitHub on the machine running P9').waitFor();
+    assert.equal(await page.evaluate(() => window.fresh), 2, 'Refresh asks GitHub itself, once a repository: ' + say);
     assert.equal((await ids()).length, 5, say);
     await hub.getByRole('button', { name: /^Issues/ }).click();
     assert.deepEqual(await ids(), ['example/shop#2', 'example/shop#7'], say);
