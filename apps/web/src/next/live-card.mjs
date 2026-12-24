@@ -2,6 +2,7 @@
 // plan windows and the context meter, the chat's folder and git status, and the artifacts its replies carry. The reads are
 // the old card's through the same bridge actions; the rows are the fake
 // store's shapes, so NextApp draws either. Reads start when the card is drawn (view), as the old card's do.
+import { keepKey, readList } from '../browser.mjs';
 import { mergeRun } from '../chat-events.mjs';
 import { folderTakes, paceOf, windowState, ageOf, cacheFrom } from '../helpers.mjs';
 import { RUN_LABEL, NEED_TMUX } from '../macro-words.mjs';
@@ -61,7 +62,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     reading.add(key);
     go().catch(() => false).then(ok => { if (ok) reading.delete(key); else wait(() => { reading.delete(key); emit(); }, RETRY); emit(); });
   };
-  const readList = pid => once('macros:' + pid, async () => {
+  const readMacros = pid => once('macros:' + pid, async () => {
     listStale.delete(pid);
     const r = await call('macros', { id: pid });
     if (r?.status === 200 && Array.isArray(r.body?.macros)) { lists.set(pid, { macros: r.body.macros, damaged: !!r.body.damaged }); return true; }
@@ -167,8 +168,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   // An artifact whose reply a compact and a reload left out of the loaded events stays listed: each chat's newest 30 are
   // kept in this window's storage (the old screen's key, so its kept ones carry over) and listed before the loaded ones.
   // ponytail: this window's storage only; one this window never loaded shows once Show earlier reaches it.
-  const keptOf = s => kept.get(s.id) ?? kept.set(s.id, (() => { try { const a = JSON.parse(globalThis.localStorage?.getItem('p9-artifacts:' + s.id));
-    return Array.isArray(a) ? a.filter(x => typeof x?.src === 'string' && KIND_NAMES[x.kind]) : []; } catch { return []; } })()).get(s.id);
+  const keptOf = s => kept.get(s.id) ?? kept.set(s.id, readList('p9-artifacts:' + s.id).filter(x => typeof x?.src === 'string' && KIND_NAMES[x.kind])).get(s.id);
   const artifactsOf = s => {
     const rows = new Map(), loaded = s.events.filter(e => e.t === 'agent').flatMap(e => {
       const c = arts.get(e); if (c?.n === e.text?.length) return c.list;
@@ -183,7 +183,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       for (const a of loaded.slice(-30)) { recent.delete(artSig(a)); recent.set(artSig(a), a); }
       keep.splice(0, keep.length, ...keep.filter(k => !recent.has(artSig(k))), ...[...recent.values()].map(({ kind, lang, mode, title, src }) => ({ kind, lang, mode, title, src })));
       keep.splice(0, Math.max(0, keep.length - 30));
-      try { globalThis.localStorage?.setItem('p9-artifacts:' + s.id, JSON.stringify(keep)); } catch {} // full storage: listed while loaded
+      keepKey('p9-artifacts:' + s.id, keep); // full storage: listed while loaded
     }
     for (const a of [...keep.filter(a => !sigs.has(artSig(a))), ...loaded]) {
       // One row per title, at its newest send; its versions oldest first, and a version sent again moves to newest.
@@ -219,7 +219,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     view(s) {
       if (!s?.loaded) return null;
       viewed = s.id;
-      if (s.project && (!lists.has(s.project) || listStale.has(s.project))) readList(s.project);
+      if (s.project && (!lists.has(s.project) || listStale.has(s.project))) readMacros(s.project);
       if (!runsRead.has(s.id)) readRuns(s.id);
       if (!s.folderAsked) readFolder(s); // again when its project changes (applyEvent clears it)
       const g = git.get(s.id), st = g?.st;
@@ -258,7 +258,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     },
     // A run started or a macro's message recorded (applyEvent's macroList): the list's Last run changed, read it again.
     // The shown list stays until the new one lands, so the rows never blank.
-    macroList(s) { if (s.project) readList(s.project); },
+    macroList(s) { if (s.project) readMacros(s.project); },
     usage() { planAt = 0; readPlan(); },
     // A chat's turn ended (its turn-end event, open or not): the agent may have changed files or added a macro. Other chats
     // may share its checkout, so every chat's git is read again when next shown (only the open one is drawn).
@@ -280,7 +280,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       for (const pid of lists.keys()) listStale.add(pid); planAt = 0; readPlan(); emit();
     },
     // A deleted chat's kept artifacts go from memory and this window's storage (else storage fills and other saves fail).
-    forget(id) { kept.delete(id); try { globalThis.localStorage?.removeItem('p9-artifacts:' + id); } catch {} },
+    forget(id) { kept.delete(id); keepKey('p9-artifacts:' + id, null); },
     stop() { off = true; for (const t of timers) clearTimeout(t); timers.clear(); },
     // A git action on a chat's folder: one at a time; the answer's status replaces the shown one and the
     // folder is read again. Resolves with the daemon's answer, or null when one is already out.

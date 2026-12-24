@@ -5,6 +5,7 @@
 import * as React from "react"
 import { Command, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { cn } from "@/lib/utils"
+import { listen } from "../browser.mjs"
 import { senderName } from "../chat-events.mjs"
 
 type Chat = { id: string; title: string; agent: string; projectName: string; archived: boolean }
@@ -56,8 +57,7 @@ export function ChatSearch({ chats, search, pick, className, autoFocus, onClose 
   React.useEffect(() => {
     if (!open) return
     const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
-    document.addEventListener("pointerdown", away)
-    return () => document.removeEventListener("pointerdown", away)
+    return listen(document, "pointerdown", away)
   }, [open])
 
   const byId = new Map(chats.map((c) => [c.id, c]))

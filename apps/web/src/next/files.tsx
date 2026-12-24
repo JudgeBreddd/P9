@@ -3,6 +3,7 @@
 // choice) or as an image. FileTree and FileEditor read only through a Files object, so the phone's Files view (PhoneFiles,
 // over this origin's /files routes) uses them too. Loaded on first open.
 import * as React from "react"
+import { readJson } from "../browser.mjs"
 import { oldFileDraft } from "./kept-drafts.mjs"
 import { ChevronDownIcon, ChevronRightIcon, CornerLeftUpIcon, FileDiffIcon, FilePlusIcon, FileTextIcon, FolderIcon, FolderInputIcon, FolderOpenIcon, FolderPlusIcon, MoreHorizontalIcon, NotebookPenIcon, PencilIcon, PlayIcon, Trash2Icon, XIcon } from "lucide-react"
 
@@ -403,8 +404,7 @@ beforeLogin.add(() => {
   if (drafts.length) localStorage.setItem(KEPT, JSON.stringify({ drafts, shown }))
 })
 function takeKept(): string | null {
-  let kept: { drafts?: unknown; shown?: unknown } | null = null
-  try { kept = JSON.parse(localStorage.getItem(KEPT) ?? "null") } catch {}
+  let kept: { drafts?: unknown; shown?: unknown } | null = readJson(KEPT)
   localStorage.removeItem(KEPT)
   // The 0.1.8 phone page kept its one open file as p9-file-draft ({path, root, place, hash, content, text}): a workspace
   // file comes in once, as this list's one draft, over the version it was read as, so Save still refuses a file changed

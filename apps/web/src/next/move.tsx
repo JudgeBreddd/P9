@@ -6,6 +6,7 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
+import { keepKey, readJson, readKey } from "../browser.mjs"
 import { createSky } from "../landing-sky.mjs"
 import mark from "../move-mark.html?raw"
 import RemoteFolders, { type FolderPick } from "./remote-folders"
@@ -44,8 +45,6 @@ const bytes = (n: number) => n >= 1024 ** 3 ? (n / 1024 ** 3).toFixed(1) + " GiB
 const n = (x: number) => x.toLocaleString()
 const failed = () => ({ error: "no-answer", message: "P9 did not answer." }) as Plan
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches // reduced motion: the bar without its sky
-// Storage off: the answer is not kept, and the move still ends on screen.
-const keep = (k: string, v: string | null) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v) } catch { /* storage off */ } }
 const pane = () => document.querySelector<HTMLElement>('[data-slot="chat-main"]')
 // main's send progress (p9:xfer) goes to the mounted Move; heard once, as preload adds a listener per call.
 let xferHeard = false, onProgress: ((p: Progress) => void) | null = null
@@ -164,14 +163,14 @@ export default function Move({ store, press, files, last, active, ids, bus, open
 
   // "Don't show again" keeps the answer it was ticked with: always open on the remote, or always stay.
   const afterMove = async (m: MoveEvent) => {
-    let kept = null; try { kept = localStorage.getItem("p9-after-move-ask") } catch { /* storage off: ask */ }
+    const kept = readKey("p9-after-move-ask")
     const pick = kept === "open" || kept === "stay" ? { yes: kept === "open", never: false } : await moveAsk({ title: "Open it on " + m.host + "?", yes: "Open it", no: "Stay here", never: true,
       text: "The chat is on " + m.host + " now. Opening it switches this window to the remote; your chats on this computer stay here for when you switch back." })
-    if (pick.never) keep("p9-after-move-ask", pick.yes ? "open" : "stay")
+    if (pick.never) keepKey("p9-after-move-ask", pick.yes ? "open" : "stay")
     if (!pick.yes) return end()
-    keep("p9-after-move", JSON.stringify({ id: m.id }))
+    keepKey("p9-after-move", JSON.stringify({ id: m.id }))
     const r = await p9.server(m.host).catch(() => null) // main reloads the window onto the remote's P9
-    if (!r?.ok) { keep("p9-after-move", null); end(); store.moveNote(m.id, "Could not switch to " + m.host + ". Settings > Remote Connect switches by hand.") }
+    if (!r?.ok) { keepKey("p9-after-move", null); end(); store.moveNote(m.id, "Could not switch to " + m.host + ". Settings > Remote Connect switches by hand.") }
   }
   const onMove = (m: MoveEvent) => {
     const L = live.current
@@ -204,13 +203,13 @@ export default function Move({ store, press, files, last, active, ids, bus, open
     // After a reload: the chat a move took here opens; a chat left moving with no move event in 6 s is not being moved by
     // main, so ask to finish it.
     // The remote's chat list can come after this file loads, so the mark is kept and looked for each second, for 30 s.
-    let after: string | null = null, tries = 0; try { after = JSON.parse(localStorage.getItem("p9-after-move") ?? "null")?.id ?? null } catch { /* none */ }
+    let after: string | null = readJson("p9-after-move")?.id ?? null, tries = 0
     const openAfter = () => {
       if (!after) return
       const m = store.moveOf(after)
       if (!m && ++tries < 30) return
       if (m && m.state !== "moved") store.selectChat(after)
-      after = null; keep("p9-after-move", null)
+      after = null; keepKey("p9-after-move", null)
     }
     openAfter()
     const wait = setTimeout(async () => {

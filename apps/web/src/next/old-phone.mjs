@@ -1,5 +1,6 @@
 // What the 0.1.8 phone page left in this browser, read after the update. Loaded only when it left something, so
 // /next's startup carries none of it.
+import { keepKey, readJson } from '../browser.mjs';
 import { STORE, last, sigOf, store } from './kept-drafts.mjs';
 
 // The 0.1.8 phone page kept one chat's unsent words as p9-draft ({id, text}). It comes in once, as this chat's box. A
@@ -8,14 +9,13 @@ import { STORE, last, sigOf, store } from './kept-drafts.mjs';
 // bring them back after a send. An unreadable key goes too.
 // ponytail: 0.1.8's p9-mission-draft and its IndexedDB p9-attached photos are not brought in (Mission and attaching moved).
 export async function oldDraft(out, all) {
-  let o = null;
-  try { o = JSON.parse(localStorage.getItem('p9-draft')); } catch { /* unreadable: removed below */ }
+  const o = readJson('p9-draft');
   if (typeof o?.id === 'string' && typeof o.text === 'string' && o.text.trim() && !(o.id in out) && !(o.id in all)) {
     await store(STORE, 'readwrite', (s) => s.put({ text: o.text, chips: [] }, o.id));
     out[o.id] = { text: o.text };
     last.set(o.id, { words: sigOf(out[o.id]).words, files: null });
   }
-  try { localStorage.removeItem('p9-draft'); } catch { /* storage refused: read again next load, where the box wins */ }
+  keepKey('p9-draft', null); // storage refused: read again next load, where the box wins
 }
 
 // A UUID-shaped FNV-1a hash (the daemon takes only UUID operation IDs). ponytail: not random, so only for 0.1.8's entries.
@@ -28,9 +28,8 @@ const hashId = (t) => { let h = ''; for (let k = 0; k < 4; k++) { let x = 0x811c
 // words gets its own. Otherwise (a 0.1.8 desktop string, or a phone entry it never sent) one made from its qid.
 export function oldOp(id, { qid, ...body }) {
   const key = '/chat/' + encodeURIComponent(id) + '/prompt\n' + JSON.stringify({ ...body, when: 'queue' });
-  let all, p;
-  try { all = JSON.parse(localStorage.getItem('p9-pending')); p = all?.[key]; } catch { /* unreadable: made from its qid */ }
+  const all = readJson('p9-pending'), p = all?.[key];
   if (typeof p?.id !== 'string' || p.used || p.for && p.for !== qid) return hashId(qid);
-  if (!p.for) try { all[key] = { ...p, for: qid }; localStorage.setItem('p9-pending', JSON.stringify(all)); } catch { /* not kept: a same-words entry could take it too */ }
+  if (!p.for) keepKey('p9-pending', { ...all, [key]: { ...p, for: qid } }); // not kept: a same-words entry could take it too
   return p.id;
 }

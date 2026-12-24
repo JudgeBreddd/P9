@@ -1,5 +1,6 @@
 // A desktop view laid over part of /next (the Preview panel's page, Dev Focus's editor) draws above the page, so it steps
 // aside for what this page opens over it: a dialog anywhere, or a menu, popover, tooltip or toast reaching over its place.
+import { listen } from "../browser.mjs"
 export const MODAL = '[data-slot="dialog-content"], [role="dialog"], [role="alertdialog"]'
 // A menu is matched by its role too: one that names its own slot (a chat row's menu) is still a menu. A popover and a
 // notice carry the dialog role too, but they are not modal: a popup placed beside its trigger has a side (data-side), and
@@ -22,3 +23,17 @@ export const over = (a: DOMRect, b: DOMRect) => a.right > b.left && a.left < b.r
 // A modal dialog open outside el (one el is drawn in does not cover it), and a menu, popover or toast reaching over r.
 export const underDialog = (el: HTMLElement) => [...document.querySelectorAll(MODAL)].some((d) => !d.contains(el) && !d.matches(REACHING))
 export const reachedOver = (el: HTMLElement, r: DOMRect) => [...document.querySelectorAll(REACHING)].some((p) => !el.contains(p) && over(p.getBoundingClientRect(), r))
+// Where a view goes, in whole pixels.
+export const box = (r: DOMRect) => ({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) })
+// Calls place now, and on the next frame after anything that can move or cover el. soon asks for one more; stop ends it.
+export function follow(el: HTMLElement, place: () => void) {
+  let frame = 0
+  const soon = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(place) }
+  const size = new ResizeObserver(soon), page = new MutationObserver(soon)
+  size.observe(el)
+  page.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "hidden", "data-state"] })
+  // A popup or notice reaches its place as its entry animation ends, after the last change to the page.
+  const off = listen(window, "resize scroll transitionend animationend", soon, true)
+  place()
+  return { soon, stop: () => { cancelAnimationFrame(frame); size.disconnect(); page.disconnect(); off() } }
+}

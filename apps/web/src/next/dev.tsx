@@ -12,9 +12,10 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
+import { keepKey, readKey } from "../browser.mjs"
 import { copy, dragBar as drag } from "../helpers.mjs"
 import { SIDE_GAP, SIDE_MIN } from "../side.mjs"
-import { reachedOver, shown, underDialog } from "./over-view"
+import { box, follow, reachedOver, shown, underDialog } from "./over-view"
 import { openTab, phoneRequest } from "./phone-chat.mjs"
 
 // What the editor page shows: open tabs, its file list's width (0 hidden) and the rest beside it (the icon strip).
@@ -27,7 +28,7 @@ const PHONE_KEYS = [["esc", "Esc", "Esc"], ["tab", "Tab", "Tab"], ["ctrlc", "Ctr
 const LIST_MIN = 170, LIST_START = 300 // the editor's narrowest file list, and its first width
 // The split beside the chat, kept as the editor's share of the stage so a closed sidebar or a wider window widens both sides.
 const SPLIT_KEY = "eh-dev-split"
-const keptSplit = () => { try { const v = Number(localStorage.getItem(SPLIT_KEY)); return v > 0 && v < 1 ? v : null } catch { return null } }
+const keptSplit = () => { const v = Number(readKey(SPLIT_KEY)); return v > 0 && v < 1 ? v : null }
 
 // The preload's listeners have no off: each is added once, and hands on to the pane while it is open.
 let shows: Shows = null, onShows: (s: Shows) => void = () => {}, wired = false
@@ -109,7 +110,7 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
     // Swapped, the grip is on the editor's left: dragging left widens it.
     dragBar(el, { axis: "x", dir: () => (leftRef.current ? -1 : 1), get: () => root.current?.offsetWidth ?? 0, min: () => spanRef.current?.least ?? 0, max: () => spanRef.current?.most ?? 0,
       set: (px: number) => { const k = spanRef.current?.key, all = root.current?.parentElement?.clientWidth; if (k === "split" && all) width.current.split = px / all; else if (k === "only") width.current.only = px; redraw() },
-      done: () => { const v = width.current.split; if (spanRef.current?.key === "split" && v !== null) try { localStorage.setItem(SPLIT_KEY, String(v)) } catch {} },
+      done: () => { const v = width.current.split; if (spanRef.current?.key === "split" && v !== null) keepKey(SPLIT_KEY, v) },
       signal: stop.signal })
     return () => stop.abort()
     // The grip comes with the stage's first width, a render after the pane: it is wired when it is there.
@@ -125,7 +126,7 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
     if (!ask || !el) return
     // turn counts each change of reached, so a still that answers after its menu closed is dropped. showed: the view was
     // up once here; shown again (after a menu, popover or dialog), it leaves the keys where the page has them.
-    let sent = "", frame = 0, live = true, frozen = false, aim = false, turn = 0, waiting = -1, showed = false
+    let sent = "", live = true, frozen = false, aim = false, turn = 0, waiting = -1, showed = false
     const place = async () => {
       const r = shown(el)
       const visible = r.width > 0 && r.height > 0 && !underDialog(el)
@@ -150,7 +151,6 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
       if (up) showed = true
       if (!visible) setStill(null)
     }
-    const box = (r: DOMRect) => ({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) })
     const send = async (a: Ask) => {
       const key = JSON.stringify(a)
       if (key === sent) return
@@ -159,23 +159,9 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
       // What the editor page last said, for a pane opened after it spoke.
       if (live && answer && "files" in answer) said(answer.files ?? null)
     }
-    const soon = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => void place()) }
+    const { soon, stop } = follow(el, () => void place())
     kick.current = soon
-    const size = new ResizeObserver(soon), page = new MutationObserver(soon)
-    size.observe(el)
-    page.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "hidden", "data-state"] })
-    window.addEventListener("resize", soon)
-    window.addEventListener("scroll", soon, true)
-    // A popup or notice reaches its place as its entry animation ends, after the last change to the page.
-    window.addEventListener("transitionend", soon, true)
-    window.addEventListener("animationend", soon, true)
-    void place()
-    return () => {
-      live = false; cancelAnimationFrame(frame); size.disconnect(); page.disconnect()
-      window.removeEventListener("resize", soon); window.removeEventListener("scroll", soon, true)
-      window.removeEventListener("transitionend", soon, true); window.removeEventListener("animationend", soon, true)
-      void ask({ visible: false }).catch(() => {})
-    }
+    return () => { live = false; stop(); void ask({ visible: false }).catch(() => {}) }
   }, [ask, said])
 
   return (

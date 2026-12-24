@@ -7,6 +7,7 @@
 import * as React from "react"
 
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { listen } from "../browser.mjs"
 
 // keys: every picture of the chat, in order; each is drawn by srcOf when shown, so one that finishes reading while the
 // viewer is open is drawn when reached.
@@ -50,8 +51,7 @@ export function PictureView({ at, srcOf, onAt, onClose, label = "Sent picture", 
       if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); goRef.current(e.key === "ArrowRight" ? 1 : -1) }
     }
     // Caught on the way down: the dialog's own key handling stops arrows before they reach the window.
-    window.addEventListener("keydown", key, true)
-    return () => window.removeEventListener("keydown", key, true)
+    return listen(window, "keydown", key, true)
   }, [at?.open])
   // A zoomed picture pans no further than its own edge reaching the middle of where it sits unzoomed.
   const fit = (v: View): View => {

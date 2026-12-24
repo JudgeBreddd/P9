@@ -7,6 +7,7 @@ import { Button, buttonVariants } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { listen } from "../browser.mjs"
 import { Row } from "./settings"
 import { MachineIcon } from "./machine-icon"
 import { subscribeCatalog, normalizeAddress, expandAddress, bareName, type MachineEntry, type MachineCatalog } from "./machines.mjs"
@@ -94,8 +95,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
 
   React.useEffect(() => {
     const blocked = (e: SecurityPolicyViolationEvent) => { try { const { origin } = new URL(e.blockedURI); setLost((l) => l.includes(origin) ? l : [...l, origin]) } catch {} }
-    document.addEventListener("securitypolicyviolation", blocked)
-    return () => document.removeEventListener("securitypolicyviolation", blocked)
+    return listen(document, "securitypolicyviolation", blocked)
   }, [])
 
   React.useEffect(() => {

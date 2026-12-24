@@ -2,6 +2,7 @@
 // window's bridge (window.p9.chat, via liveCall) and rebuilt by the same applyEvent the old Chat screen uses. Everything
 // not wired yet (the Files and Tasks panels, a project's scripts) still comes from base, the fake
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
+import { keepKey, readJson, readList } from '../browser.mjs';
 import { applyEvent, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, mergeRun, answerContent } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
 import { defaultEffort } from '../../../../packages/protocol/effort.mjs';
@@ -248,12 +249,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const edits = new Map();
   // On a phone, an open edit's changed words are also in its storage (EK + chat ID: held ID -> { text, was, lost }), so a reload,
   // an app the phone killed or a sign-in opens the edit again (editsBack, once its chat is read). Called after every change to e.
-  const EK = 'p9-next-held-edits:', keptEdits = chat => { try { return JSON.parse(localStorage.getItem(EK + chat)) || {}; } catch { return {}; } };
+  const EK = 'p9-next-held-edits:', keptEdits = chat => readJson(EK + chat) || {};
   const keepEdit = e => {
     if (!isRemotePhone()) return;
     const all = keptEdits(e.chat);
     if (edits.get(e.held) === e && e.text !== e.was) all[e.held] = { text: e.text, was: e.was, lost: e.saving ?? e.lost }; else delete all[e.held];
-    try { if (Object.keys(all).length) localStorage.setItem(EK + e.chat, JSON.stringify(all)); else localStorage.removeItem(EK + e.chat); } catch {}
+    keepKey(EK + e.chat, Object.keys(all).length ? all : null);
   };
   const closeEdit = e => { edits.delete(e.held); keepEdit(e); };
   // waiting: the chat's held messages as just read. Words the daemon already has (the page went before the save's answer) need no editor.
@@ -389,8 +390,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   globalThis.addEventListener?.('hashchange', onHash);
   // The unseen marks, under the old screen's key so either screen keeps what the other set: done, a turn ended with the chat
   // off screen (the bell's "<agent> finished"); failed, it errored. A chat on screen in a focused window is seen (emit).
-  const unseen = (() => { try { return JSON.parse(localStorage.getItem('p9-unseen') || '{}') || {}; } catch { return {}; } })();
-  const keepUnseen = () => { try { localStorage.setItem('p9-unseen', JSON.stringify(unseen)); } catch {} };
+  const unseen = readJson('p9-unseen') || {};
+  const keepUnseen = () => keepKey('p9-unseen', unseen);
   const onScreen = id => (id === active || panes.has(id)) && base.getState().focus === 'chat' && (globalThis.document?.hasFocus?.() ?? true);
   const seen = id => { if (id && unseen[id] && onScreen(id)) { delete unseen[id]; keepUnseen(); } };
   // A turn that ends with no held message that starts the next one, off screen, leaves its mark; with the window in the
@@ -409,7 +410,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const seenModes = {};
   // macroList: a run started (the card's Last run); usage: a turn reported new plan limits.
   const lastCommands = {};
-  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); try { localStorage.removeItem(EK + s.id); } catch {} try { localStorage.removeItem('p9-note:' + s.id); } catch {} if (unseen[s.id]) { delete unseen[s.id]; keepUnseen(); } if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
+  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); keepKey(EK + s.id, null); keepKey('p9-note:' + s.id, null); if (unseen[s.id]) { delete unseen[s.id]; keepUnseen(); } if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
     macroList: s => card.macroList(s), usage: () => card.usage(),
     modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); },
     commands: (agent, list) => { lastCommands[agent] = list; } };
@@ -632,10 +633,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // 0.1.8's desktop kept its queue as plain strings under the same key. Each reads as an entry whose qid is its chat,
   // position and words, the same on every read and in every window with nothing saved first: a failed save cannot drop
   // it. The first send's keepQ writes the rest back as entries.
-  const localQ = id => { try { let a = JSON.parse(localStorage.getItem(QK + id) ?? '[]'); if (!Array.isArray(a)) return [];
-    a = a.map((x, i) => typeof x === 'string' ? { qid: id + '\0' + i + '\0' + x, text: x } : x);
-    return a.filter(x => typeof x?.text === 'string' && typeof x.qid === 'string' && !qDone.has(x.qid)); } catch { return []; } };
-  const keepQ = (id, items) => { try { if (items.length) localStorage.setItem(QK + id, JSON.stringify(items)); else localStorage.removeItem(QK + id); return true; } catch { return false; } };
+  const localQ = id => readList(QK + id).map((x, i) => typeof x === 'string' ? { qid: id + '\0' + i + '\0' + x, text: x } : x)
+    .filter(x => typeof x?.text === 'string' && typeof x.qid === 'string' && !qDone.has(x.qid));
+  const keepQ = (id, items) => keepKey(QK + id, items.length ? items : null);
   const phoneQueue = id => localQ(id).map(q => ({ id: `${id}:local:${q.qid}`, role: 'user', text: q.text,
     author: qGoing.has(q.qid) ? 'Sending…' : offline() ? 'Queued on this phone until it is online' : chats.get(id)?.pending ? 'Queued until you answer' : 'Queued on this phone',
     held: { id: 'local:' + q.qid, back: !qGoing.has(q.qid), at: q.at, now: false } }));
@@ -871,7 +871,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // made before it answers starts in the start mode.
   const seed = agents => { for (const a of agents) if (/^[a-z0-9-]+$/.test(a?.id)) agentModes[a.id] = Array.isArray(a.modes) ? a.modes : []; };
   if (Array.isArray(preload?.agents)) { fillAgents(preload.agents, preload.local === true); seed(preload.agents); }
-  const favs = new Set((() => { try { return JSON.parse(localStorage.getItem('p9-next-favorite-models')) || []; } catch { return []; } })());
+  const favs = new Set(readList('p9-next-favorite-models'));
   // Every agent the daemon sent a list for (a key that is not an agent id is skipped).
   const ids = lists => Object.keys(lists ?? {}).filter(a => /^[a-z0-9-]+$/.test(a));
   // Every call reads (the old screen's loadAgents), and only the newest call's answer is kept: a mode list reported while
@@ -1690,7 +1690,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     reload: () => ready ? catchUp() : Promise.resolve(),
     toggleFavoriteModel(id) {
       const at = id.indexOf('\n'), k = at < 0 ? chats.get(active)?.agent + ':' + id : id.slice(0, at) + ':' + id.slice(at + 1); if (!favs.delete(k)) favs.add(k);
-      try { localStorage.setItem('p9-next-favorite-models', JSON.stringify([...favs])); } catch {}
+      keepKey('p9-next-favorite-models', [...favs]);
       emit();
     },
     // The saved New chats defaults, read once so the menus can mark what a new chat starts on ("(Default)").

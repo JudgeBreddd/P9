@@ -4,6 +4,7 @@
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { readJson } from "../browser.mjs"
 import { Box, Pick, Row, save, settings, type Runners } from "./settings"
 import { say } from "./say"
 import { petLook, drawFrame, PET_W, PET_H, PET_WHY, PETS } from "../pets.mjs"
@@ -27,7 +28,7 @@ function useLook(name: string | null) {
 
 // The old screen's spot store: a chat's pet spot in px from its message box's top-left, kept for the last 200 dragged.
 const SPOTS = "p9-pet-spots"
-const spots = (): Record<string, { box: [number, number] }> => { try { return JSON.parse(localStorage.getItem(SPOTS) || "{}") } catch { return {} } }
+const spots = (): Record<string, { box: [number, number] }> => readJson(SPOTS) ?? {}
 type Chat = { id: string; agentId?: string; state: string; lastEvent?: string | null }
 
 // A chat's pet acts out its state: waiting on you, thinking, working, failed after an error, a jump for 4 s when a turn

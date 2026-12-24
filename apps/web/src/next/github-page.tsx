@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { cn } from "@/lib/utils"
+import { keepKey, listen, readJson } from "../browser.mjs"
 import GithubReferences, { call, messages } from "./github-reference-dialog"
 import { chatOf, checksWord, mainWords, NOBODY, OLD_MS, pick, reposOf, rowsOf, sorted, span } from "./github-rows.mjs"
 
@@ -25,8 +26,7 @@ const SORTS: [string, string][] = [["ready", "Ready to merge"], ["age", "Oldest"
 const READ_MS = 60_000
 const KEPT = "p9-next-github" // the list, the view and the order last used
 const kept = (): { kind: Kind; all: boolean; sort: string } => {
-  let k: any = {}
-  try { k = JSON.parse(localStorage.getItem(KEPT) ?? "{}") ?? {} } catch { /* as if none */ }
+  const k = readJson(KEPT) ?? {}
   return { kind: k.kind === "issues" ? "issues" : "pulls", all: k.all === true, sort: SORTS.some(([id]) => id === k.sort) ? k.sort : "ready" }
 }
 const NONE = { author: "", label: "", assignee: "", checks: "", draft: "" }
@@ -111,7 +111,7 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
   const [open, setOpen] = React.useState<{ n: number; chat: string; project: string | null; at: number } | null>(null)
   const change = (part: Partial<ReturnType<typeof kept>>) => setView((v) => {
     const next = { ...v, ...part }
-    try { localStorage.setItem(KEPT, JSON.stringify(next)) } catch { /* used until the page closes */ }
+    keepKey(KEPT, next)
     return next
   })
 
@@ -139,8 +139,8 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
       if (!last.current.busy && Date.now() - last.current.at >= READ_MS) void read()
     }
     const t = setInterval(tick, 10_000)
-    document.addEventListener("visibilitychange", tick)
-    return () => { seq.current++; clearInterval(t); document.removeEventListener("visibilitychange", tick) }
+    const off = listen(document, "visibilitychange", tick)
+    return () => { seq.current++; clearInterval(t); off() }
   }, [read])
 
   // The view reads and works from a chat: the row's own, else the newest of the project that answered, else of

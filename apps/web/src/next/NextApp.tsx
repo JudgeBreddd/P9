@@ -1,5 +1,6 @@
 import * as React from "react"
 import { flushSync } from "react-dom"
+import { keepKey, listen, readKey, readList } from "../browser.mjs"
 import { lazy, part } from "./lazy"
 import {
   ArchiveIcon,
@@ -639,13 +640,8 @@ type ChatThread = {
 }
 
 function readSavedSidebarWidth(): number {
-  if (typeof window === "undefined") return SIDEBAR_DEFAULT
-  try {
-    const raw = window.localStorage.getItem(SIDEBAR_STORAGE_KEY)
-    const num = Number(raw)
-    if (Number.isFinite(num) && num >= SIDEBAR_MIN && num <= SIDEBAR_MAX) return Math.round(num)
-  } catch {}
-  return SIDEBAR_DEFAULT
+  const num = Number(readKey(SIDEBAR_STORAGE_KEY))
+  return num >= SIDEBAR_MIN && num <= SIDEBAR_MAX ? Math.round(num) : SIDEBAR_DEFAULT
 }
 
 // The Workspace card's sections, in the card's order. Right-clicking the card switches each on or off; the choice is kept.
@@ -684,29 +680,13 @@ const PHONE_TABS: { id: "chat" | "usage" | "files" | "terminal" | "bento"; label
 ]
 
 function readCardHidden(): CardSection[] {
-  if (typeof window === "undefined") return []
-  try {
-    const ids = JSON.parse(window.localStorage.getItem(CARD_STORAGE_KEY) ?? "[]")
-    return Array.isArray(ids) ? CARD_SECTIONS.map((c) => c.id).filter((id) => ids.includes(id)) : []
-  } catch {
-    return []
-  }
+  const ids = readList(CARD_STORAGE_KEY)
+  return CARD_SECTIONS.map((c) => c.id).filter((id) => ids.includes(id))
 }
 
-function writeCardHidden(ids: CardSection[]) {
-  try {
-    if (ids.length) window.localStorage.setItem(CARD_STORAGE_KEY, JSON.stringify(ids))
-    else window.localStorage.removeItem(CARD_STORAGE_KEY)
-  } catch {}
-}
+const writeCardHidden = (ids: CardSection[]) => keepKey(CARD_STORAGE_KEY, ids.length ? ids : null)
 
-function writeSavedSidebarWidth(px: number) {
-  if (typeof window === "undefined") return
-  try {
-    const clamped = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, Math.round(px)))
-    window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(clamped))
-  } catch {}
-}
+const writeSavedSidebarWidth = (px: number) => keepKey(SIDEBAR_STORAGE_KEY, Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, Math.round(px))))
 
 function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = React.useState(true)
@@ -714,8 +694,7 @@ function useMediaQuery(query: string): boolean {
     const mql = window.matchMedia(query)
     const update = () => setMatches(mql.matches)
     update()
-    mql.addEventListener("change", update)
-    return () => mql.removeEventListener("change", update)
+    return listen(mql, "change", update)
   }, [query])
   return matches
 }
@@ -844,8 +823,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       if (settingsOpenRef.current) { setSettingsOpen(false); setSettingsAt(null); history.pushState({ ...(history.state ?? {}), p9chat: true }, "") }
       else setMobileDrawer((d) => d ? null : "nav")
     }
-    window.addEventListener("popstate", pop)
-    return () => window.removeEventListener("popstate", pop)
+    return listen(window, "popstate", pop)
   }, [phoneBack])
   // The entry is added once the page has had a tap: Safari and Chrome skip, on Back, an entry a page added before any, so
   // Back left /next and loaded it again (seen on an iPhone).
@@ -855,9 +833,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     // Not every touchend, click or key is a gesture (a scroll's end, Escape): wait for one that is.
     const active = () => (navigator as { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive ?? true
     if (active()) { add(); return }
-    const on = ["touchend", "click", "keydown"], once = () => { if (!active()) return; on.forEach((n) => window.removeEventListener(n, once, true)); add() }
-    on.forEach((n) => window.addEventListener(n, once, true))
-    return () => on.forEach((n) => window.removeEventListener(n, once, true))
+    const off = listen(window, "touchend click keydown", () => { if (active()) { off(); add() } }, true)
+    return off
   }, [phoneBack, navOpen])
   // On a phone in Chat Focus, a swipe right from the left half of the screen opens the Chats list (edge-swipe.mjs). Not while a window is over the page (a
   // picture, a menu, an ask: its backdrop reaches the edge too), nor on something scrolled sideways (a code block, a table:
@@ -878,11 +855,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       if (start && t && isEdgeSwipe(start, { x: t.clientX, y: t.clientY }, window.innerWidth) && document.getSelection()?.isCollapsed !== false) { start = null; setMobileDrawer("nav") }
     }
     const up = () => { start = null }
-    window.addEventListener("touchstart", down, { passive: true })
-    window.addEventListener("touchmove", move, { passive: true })
-    window.addEventListener("touchend", up, { passive: true })
-    window.addEventListener("touchcancel", up, { passive: true })
-    return () => { window.removeEventListener("touchstart", down); window.removeEventListener("touchmove", move); window.removeEventListener("touchend", up); window.removeEventListener("touchcancel", up) }
+    const passive = { passive: true }
+    const off = [listen(window, "touchstart", down, passive), listen(window, "touchmove", move, passive), listen(window, "touchend touchcancel", up, passive)]
+    return () => off.forEach((f) => f())
   }, [isDesktop, chatFocus, navOpen])
 
   const [phoneSearch, setPhoneSearch] = React.useState(false) // the search box under the header, below 64rem
@@ -914,18 +889,18 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [settingsOpen, setSettingsOpen] = React.useState(false)
   const [updatesOpen, setUpdatesOpen] = React.useState(false)
   // The chat beside the editor in Dev Focus: off by default, kept where the old screen kept it.
-  const [devChat, setDevChatNow] = React.useState(() => { try { return localStorage.getItem("eh-dan-chat:dev") === "on" } catch { return false } })
-  const setDevChat = (on: boolean) => { setDevChatNow(on); try { localStorage.setItem("eh-dan-chat:dev", on ? "on" : "off") } catch {} }
+  const [devChat, setDevChatNow] = React.useState(() => readKey("eh-dan-chat:dev") === "on")
+  const setDevChat = (on: boolean) => { setDevChatNow(on); keepKey("eh-dan-chat:dev", on ? "on" : "off") }
   // Which side that chat sits on, under the old screen's key for the Dev side panel's edge: right unless moved.
-  const [devLeft, setDevLeftNow] = React.useState(() => { try { return localStorage.getItem("eh-side-edge:dev") === "left" } catch { return false } })
-  const setDevLeft = (left: boolean) => { setDevLeftNow(left); try { localStorage.setItem("eh-side-edge:dev", left ? "left" : "right") } catch {} }
+  const [devLeft, setDevLeftNow] = React.useState(() => readKey("eh-side-edge:dev") === "left")
+  const setDevLeft = (left: boolean) => { setDevLeftNow(left); keepKey("eh-side-edge:dev", left ? "left" : "right") }
   // In Dev, what the user sends to the chat column (a footer page, a chat picked or made, Send to chat) turns Chat beside
   // on, so it is seen. Only their actions: a chat the store opens in place of a deleted one leaves it as it was.
   const showChat = () => { const f = store.getState().focus; if (f === "dev") setDevChat(true); else if (f === "bento" || f === "mission") store.setFocus("chat") }
   // The chats sidebar in Chat and Dev: one state for both, open by default, closed and opened by its header button or
   // Ctrl B, kept over reloads. A choice saved under Dev's own key before both shared it still counts.
-  const [sidebarOn, setSidebarOn] = React.useState(() => { try { return (localStorage.getItem("p9-next-sidebar") ?? localStorage.getItem("p9-next-sidebar:dev")) !== "off" } catch { return true } })
-  const flipSidebar = () => setSidebarOn((on) => { try { localStorage.setItem("p9-next-sidebar", on ? "off" : "on") } catch {} return !on })
+  const [sidebarOn, setSidebarOn] = React.useState(() => (readKey("p9-next-sidebar") ?? readKey("p9-next-sidebar:dev")) !== "off")
+  const flipSidebar = () => setSidebarOn((on) => { keepKey("p9-next-sidebar", on ? "off" : "on"); return !on })
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
   const settingsOpenRef = React.useRef(settingsOpen)
   settingsOpenRef.current = settingsOpen
@@ -964,8 +939,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const readMachine = React.useCallback(() => { window.p9?.server?.().then((m?: Machine) => { if (m) setMachine(m) }, () => {}) }, [])
   React.useEffect(() => {
     readMachine()
-    for (const e of ["p9:machine-names", "p9:remote-up"]) addEventListener(e, readMachine)
-    return () => { for (const e of ["p9:machine-names", "p9:remote-up"]) removeEventListener(e, readMachine) }
+    return listen(window, "p9:machine-names p9:remote-up", readMachine)
   }, [readMachine])
   const [amOpen, setAmOpen] = React.useState(false)
   // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.
@@ -1024,9 +998,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, [])
   React.useEffect(() => {
     if (pane) return
-    const onKey = (e: KeyboardEvent) => { cmds.key(e) }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
+    return listen(window, "keydown", (e: KeyboardEvent) => { cmds.key(e) })
   }, [cmds])
 
   // A macro's own key runs it on the open chat, as the old card's macroKeys: in the 'macros' group, after the built-in keys
@@ -1154,8 +1126,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         if (isPhone) setPage("files"); else { setShowFiles(true); setCardsPref(true) }
       })
     }
-    document.addEventListener("click", go); document.addEventListener("keydown", go)
-    return () => { pathAsk.ask = null; document.removeEventListener("click", go); document.removeEventListener("keydown", go) }
+    const off = listen(document, "click keydown", go)
+    return () => { pathAsk.ask = null; off() }
   }, [store, isPhone])
   const readProject = React.useCallback((id: string) => store.readProject(id), [store])
   const updateProject = React.useCallback((id: string, body: Record<string, string>) => store.updateProject(id, body), [store])
@@ -1252,8 +1224,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, [isLive])
   const leftMoving = isLive && !!moveBridge?.sendToServer && chats.some((c) => moves.moveOf?.(c.id)?.state === "moving")
   React.useEffect(() => {
-    let after = null; try { after = localStorage.getItem("p9-after-move") } catch { /* storage off */ }
-    if (leftMoving || after && isLive) void loadMove()
+    if (leftMoving || readKey("p9-after-move") && isLive) void loadMove()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leftMoving, isLive])
   const sendAway = (id: string) => {
@@ -1343,13 +1314,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     })
     const now = () => { if (document.visibilityState === "hidden") void writeKept(draftsRef.current) }
     const left = () => void writeKept(draftsRef.current)
-    document.addEventListener("visibilitychange", now)
-    window.addEventListener("pagehide", left)
+    const offNow = listen(document, "visibilitychange", now), offLeft = listen(window, "pagehide", left)
     // A 401 leaves for the login page: the boxes are written, a send it refused back in its box first (the next task), and
     // the write is waited for, as a page being left may not finish it.
     const signIn = () => new Promise((r) => setTimeout(r)).then(() => writeKept(draftsRef.current))
     beforeLogin.add(signIn)
-    return () => { on = false; beforeLogin.delete(signIn); document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
+    return () => { on = false; beforeLogin.delete(signIn); offNow(); offLeft() }
   }, [keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => {
     if (!keptIds || !liveReady || liveError) return
@@ -1443,8 +1413,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       if (localStorage.getItem("p9-link-ok")) openLink(a.href)
       else setLinkAsk(a.href)
     }
-    document.addEventListener("click", click)
-    return () => document.removeEventListener("click", click)
+    return listen(document, "click", click)
   }, [])
   // Continue on phone, as the old screen: the daemon's own remote address (missionFiles remoteOrigin; none with remote logins
   // off) and phone-link.mjs's body, loaded the first time Phone is clicked, since it carries the QR code library. A failed load offers Try again.
@@ -1654,13 +1623,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const draftLinks = React.useRef(new Map<string, Quote[]>())
   React.useEffect(() => {
     const on = (e: StorageEvent) => { if (e.key === DRAFTS) setDraftsN(readDrafts(DRAFTS).length) } // another window
-    window.addEventListener("storage", on)
-    return () => window.removeEventListener("storage", on)
+    return listen(window, "storage", on)
   }, [])
   // The whole list in one write, so a full store changes nothing. false: not written.
   const putDrafts = (list: Saved[], add?: [string, Quote[] | undefined]) => {
     const keep = list.slice(0, 20)
-    try { localStorage.setItem(DRAFTS, JSON.stringify(keep)) } catch { return false }
+    if (!keepKey(DRAFTS, keep)) return false
     if (add?.[1]?.length) draftLinks.current.set(add[0], add[1])
     const ids = new Set(keep.map((x) => x.id))
     for (const id of draftLinks.current.keys()) if (!ids.has(id)) draftLinks.current.delete(id)
@@ -1801,8 +1769,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       if (touchRef.current) { clearTimeout(settle); settle = window.setTimeout(() => readSelRef.current(), 250); return }
       if (!boxOpenRef.current && window.getSelection()?.isCollapsed) setSel(null)
     }
-    document.addEventListener("selectionchange", off)
-    return () => { document.removeEventListener("selectionchange", off); clearTimeout(settle) }
+    const stop = listen(document, "selectionchange", off)
+    return () => { stop(); clearTimeout(settle) }
   }, [])
   React.useEffect(() => setSel(null), [activeId])
   // Paperclip, paste and drop on a live chat: each file read and checked as the old screen does (attach.mjs), against the
@@ -2042,11 +2010,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const ro = new ResizeObserver(() => computeSteadyColumn())
     ro.observe(el)
     if (el.parentElement) ro.observe(el.parentElement)
-    window.addEventListener("resize", computeSteadyColumn)
-    return () => {
-      ro.disconnect()
-      window.removeEventListener("resize", computeSteadyColumn)
-    }
+    const off = listen(window, "resize", computeSteadyColumn)
+    return () => { ro.disconnect(); off() }
   }, [computeSteadyColumn, isDesktop, floatStack, snap.focus, page, devChat])
 
   // Panel open/close: the only time the column width animates.
@@ -2111,7 +2076,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // A picture shown full size, with the chat's others to step through; it stays while the dialog fades out.
   const [picture, setPicture] = React.useState<PictureAt | null>(null)
   // Hide steps, kept on this computer under the old screen's key (both screens share it).
-  const [hideSteps, setHideSteps] = React.useState(() => { try { return localStorage.getItem("p9-hide-steps") === "1" } catch { return false } })
+  const [hideSteps, setHideSteps] = React.useState(() => readKey("p9-hide-steps") === "1")
   // Its comments (the old screen's one comment state): the same chat and text keep them, as a Plan and its Markdown copy do.
   const [notes, setNotes] = React.useState<ArtNotes | null>(null)
   const openArtifact = (a: Artifact, list?: boolean) => {
@@ -2187,10 +2152,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const asked = activeChat?.messages?.findLast((m) => m.role === "user")?.text ?? ""
   const reportVisual = (chat: string, a: Artifact) => (error: string) => {
     const key = `${chat}:${artSig(a)}`
-    let sent: string[] = []
-    try { sent = JSON.parse(localStorage.getItem("p9.visualFailed") ?? "[]") } catch {}
+    const sent = readList("p9.visualFailed")
     if (sent.includes(key)) return
-    try { localStorage.setItem("p9.visualFailed", JSON.stringify([...sent, key].slice(-200))) } catch {} // full storage: sent anyway
+    keepKey("p9.visualFailed", [...sent, key].slice(-200)) // full storage: sent anyway
     store.sendMessage(chat, `${VISUAL_FAILED} "${a.title}": ${error}`)
   }
   const visual = (a: Artifact, key: React.Key, msgId?: string, pics?: Record<string, string>) => (
@@ -2483,8 +2447,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const acted = React.useRef(0)
   React.useEffect(() => {
     const on = (e: Event) => { if ((e as KeyboardEvent).key !== "Escape") acted.current = Date.now() }
-    window.addEventListener("keydown", on, true); window.addEventListener("pointerdown", on, true)
-    return () => { window.removeEventListener("keydown", on, true); window.removeEventListener("pointerdown", on, true) }
+    return listen(window, "keydown pointerdown", on, true)
   }, [])
   const escKey = (e: React.KeyboardEvent) => {
     if (e.key !== "Escape" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || !activeChat || e.target !== composerBox()) return
@@ -3283,7 +3246,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               )}
               {activeChat && (
                 <Button variant="ghost" size="xs" data-slot="steps-button" aria-pressed={hideSteps} title="Shows or hides the agent's tool calls and thinking in this chat"
-                  onClick={() => setHideSteps((h) => { try { localStorage.setItem("p9-hide-steps", h ? "0" : "1") } catch { /* private window */ } return !h })}
+                  onClick={() => setHideSteps((h) => { keepKey("p9-hide-steps", h ? "0" : "1"); return !h })}
                   className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground">
                   {hideSteps ? "Show steps" : "Hide steps"}
                 </Button>
