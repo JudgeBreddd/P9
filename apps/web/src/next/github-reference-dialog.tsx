@@ -29,6 +29,8 @@ export type ReferenceResult = {
   canMerge?: boolean
   head?: string
   checks: Check[] | null
+  checksState?: string | null
+  mergeable?: string | null
   comments: { id: number; body: string; author: string; path?: string; at?: string | null; association?: string | null }[]
   commentsIncomplete: boolean
   author?: string
@@ -333,8 +335,8 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
       else if (why) toast.add({ title: `Pull request #${number}: the message was not sent`, description: why, type: "error" })
     })
   }
-  // The pull request's artifacts, read once it is on screen, and again for a new head commit. No tab until there are some
-  // or the read failed, and none on a P9 too old to read them.
+  // The pull request's artifacts, read once it is on screen, and again for a new head commit. Shown as "Artifacts 0"
+  // when there are none; hidden only on a P9 too old to read them.
   const [art, setArt] = React.useState<GithubAnswer | null>(null)
   const [artAttempt, setArtAttempt] = React.useState(0)
   const [readingArt, setReadingArt] = React.useState(false)
@@ -394,14 +396,20 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
     }
   }
   const pull = item?.kind === "pull"
-  // The state chip: blue open, green merged, plain draft or closed.
-  const [stateWord, stateTone] = !item ? ["", ""] : item.state === "MERGED" ? ["Merged", "border-success/40 text-success"]
-    : item.draft ? ["Draft", "border-border text-muted-foreground"] : item.state === "OPEN" ? ["Open", "border-link/40 text-link"] : ["Closed", "border-border text-muted-foreground"]
+  // Rollup state for refTone: server's checksState when present, else derived from the check list.
+  const rollup = item?.checksState !== undefined ? item.checksState
+    : !item?.checks?.length ? null
+    : item.checks.some((c) => ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"].includes(c.state)) ? "FAILURE"
+    : item.checks.some((c) => ["PENDING", "EXPECTED", "IN_PROGRESS", "QUEUED", "WAITING", "REQUESTED"].includes(c.state)) ? "PENDING"
+    : "SUCCESS"
+  const prTone = item ? refTone({ kind: item.kind, state: item.state, draft: item.draft, checks: rollup, mergeable: item.mergeable ?? null }, true) : "blue"
+  const stateBorder: Record<string, string> = { purple: "border-(--status-purple)/40", red: "border-(--status-red)/40", green: "border-(--status-green)/40", blue: "border-link/40", grey: "border-border" }
+  const stateWord = !item ? "" : item.state === "MERGED" ? "Merged" : item.draft ? "Draft" : item.state === "OPEN" ? "Open" : "Closed"
   // A P9 too old for this read has no such route: a linked machine's, or a phone's, answers a 404 with no word for it.
   const tooOld = art?.body?.error === "daemon-outdated" || (art?.status === 404 && !art.body?.error)
   const tabs: [Tab, string, number?][] = pull
     ? [["overview", "Overview"], ["diff", "Diff"], ["checks", "Checks", item.checks?.length], ["comments", "Comments", said ?? item.comments.length], ["commits", "Commits", item.commits?.length],
-      ...(art && !tooOld && (!artList || artList.length || tab === "artifacts") ? [["artifacts", "Artifacts", artList?.length] as [Tab, string, number?]] : [])]
+      ...(art && !tooOld ? [["artifacts", "Artifacts", artList?.length] as [Tab, string, number?]] : [])]
     : [["overview", "Overview"], ["comments", "Comments", said ?? item?.comments.length]]
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
@@ -410,7 +418,7 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
           <DialogTitle className="pr-8 break-words">{item ? <><span className="text-link">#{number}</span> {item.title}</> : `GitHub reference #${number}`}</DialogTitle>
           <DialogDescription render={<div />} data-slot="pr-header" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             {item && <>
-              <span data-slot="pr-state" className={cn("rounded-full border px-2 py-0.5 font-medium", stateTone)}>{stateWord}</span>
+              <span data-slot="pr-state" data-pr-tone={prTone} className={cn("rounded-full border px-2 py-0.5 font-medium", stateBorder[prTone] ?? "border-border")}>{stateWord}</span>
               {item.author && <span className="font-medium text-foreground">{item.author}</span>}
               {pull && item.branch && <span className="font-mono text-link">{`${item.branch} → ${item.base ?? "?"}`}</span>}
               {item.opened && <span>opened {day(item.opened)}</span>}

@@ -1030,7 +1030,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
         repo, number: Number(number), kind, url: `https://github.com/${repo}/${kind === 'pull' ? 'pull' : 'issues'}/${number}`,
         title: value.title.slice(0, 500), state: det?.state ?? (value.state === 'open' ? 'OPEN' : 'CLOSED'),
         body: String(value.body ?? '').slice(0, 60_000), draft: det?.isDraft ?? value.draft === true,
-        canMerge: byChat && !!det?.methods.length && det.state === 'OPEN' && !det.isDraft, checks: det?.checkList ?? null, head: det?.headOid ?? null, base: det?.base ?? null,
+        canMerge: byChat && !!det?.methods.length && det.state === 'OPEN' && !det.isDraft, checks: det?.checkList ?? null, checksState: det?.checks ?? null, mergeable: det?.mergeable ?? null, head: det?.headOid ?? null, base: det?.base ?? null,
         // By time, both kinds together: what a later comment says of a finding counts, an earlier one's does not.
         comments: [...(comments ?? []), ...(inline ?? [])].sort((a, b) => (a.at ?? '~') < (b.at ?? '~') ? -1 : (a.at ?? '~') > (b.at ?? '~') ? 1 : 0), commentsIncomplete: comments === null || inline === null || pages > 1 || inline.length === 30,
         author: String(value.user?.login ?? '').slice(0, 100), opened: when(value.created_at), updated: when(value.updated_at), closed: when(value.closed_at),

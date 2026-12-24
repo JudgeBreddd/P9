@@ -967,3 +967,66 @@ test('#N row under the box, hover card, state colours in list and messages, live
     await page.close();
   }
 });
+
+test('PR view: state badge follows refTone colours and shows Artifacts 0 when empty', { timeout: 120000 }, async (t) => {
+  const { openDist, LIST, HISTORY, chunk } = await import('./next-live-shared.mjs');
+  const { server, browser } = await openDist(t);
+  const history = [
+    ...HISTORY,
+    chunk(9, LIST[0].id, 'Open them: #31 #32 #33 #34 #35 #36.'),
+  ];
+  const HEAD = 'a'.repeat(40);
+  const PRS = {
+    31: { title: 'Passing PR', state: 'OPEN', draft: false, checksState: 'SUCCESS', mergeable: 'MERGEABLE', checks: [{ name: 'ci', state: 'SUCCESS', url: null, seconds: 12 }] },
+    32: { title: 'Failing PR', state: 'OPEN', draft: false, checksState: 'FAILURE', mergeable: 'MERGEABLE', checks: [{ name: 'ci', state: 'FAILURE', url: null, seconds: 12 }] },
+    33: { title: 'Conflict PR', state: 'OPEN', draft: false, checksState: 'SUCCESS', mergeable: 'CONFLICTING', checks: [{ name: 'ci', state: 'SUCCESS', url: null, seconds: 12 }] },
+    34: { title: 'Draft PR', state: 'OPEN', draft: true, checksState: 'FAILURE', mergeable: 'MERGEABLE', checks: [] },
+    35: { title: 'Merged PR', state: 'MERGED', draft: false, checksState: 'SUCCESS', mergeable: null, checks: [] },
+    36: { title: 'Fallback failing PR', state: 'OPEN', draft: false, checks: [{ name: 'ci', state: 'FAILURE', url: null, seconds: 5 }] },
+  };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript(({ LIST, history, HEAD, PRS }) => {
+    window.p9 = { version: '0.1.10', chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST } };
+      if (action === 'profiles') return { status: 200, body: { profiles: [{ id: 'claude', name: 'Claude', models: [{ id: 'sonnet', name: 'Sonnet' }] }] } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }] } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: history.filter((e) => body.only.includes(e.conversation)), cursor: 10 } };
+      if (action === 'githubArtifacts') return { status: 200, body: { repo: 'example/shop', artifacts: [] } };
+      if (action === 'githubReview') return { status: 200, body: { repo: 'example/shop', number: body.number, account: 'sam', author: 'ann', mine: false, state: 'OPEN', draft: false, head: HEAD, chat: null, how: null, choices: [], reviewed: null, merge: 'agent', auto: { on: false, stale: false, offered: false, why: 'repo', ended: false } } };
+      if (action === 'githubReference' && !body.kept && PRS[body.number]) {
+        const p = PRS[body.number];
+        return { status: 200, body: { repo: 'example/shop', number: body.number, kind: 'pull', url: `https://github.com/example/shop/pull/${body.number}`, branch: 'feat', base: 'main', body: 'Details.', head: HEAD, author: 'ann', comments: [], commentsIncomplete: false, ...p } };
+      }
+      if (action === 'githubReference' && body.kept) return { status: 404, body: { error: 'not-kept' } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, history, HEAD, PRS });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const want = [[31, 'Open', 'green'], [32, 'Open', 'red'], [33, 'Open', 'red'], [34, 'Draft', 'grey'], [35, 'Merged', 'purple'], [36, 'Open', 'red']];
+  for (const [n, word, tone] of want) {
+    await page.getByRole('button', { name: `#${n}`, exact: true }).first().click({ timeout: 15000 });
+    const dialog = page.getByRole('dialog', { name: `#${n} ${PRS[n].title}` });
+    await dialog.getByText('Details.').waitFor();
+    const chip = dialog.locator('[data-slot="pr-state"]');
+    assert.equal(await chip.textContent(), word, `#${n} label`);
+    assert.equal(await chip.getAttribute('data-pr-tone'), tone, `#${n} tone`);
+    const artTab = dialog.getByRole('tab', { name: /^Artifacts/ });
+    await artTab.waitFor();
+    assert.equal(await artTab.textContent(), 'Artifacts0', `#${n} shows Artifacts 0`);
+    if (n === 31) {
+      await artTab.click();
+      await dialog.getByText('No artifacts.').waitFor();
+      await dialog.getByRole('tab', { name: 'Overview' }).click();
+    }
+    if (!process.env.GITHUB_ACTIONS && (n === 31 || n === 32 || n === 34)) {
+      await page.waitForTimeout(300);
+      console.log(`P9_SHOT pr-view-colour-${tone}-dark ` + (await page.screenshot()).toString('base64'));
+    }
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+  }
+  assert.deepEqual(errors, []);
+});
