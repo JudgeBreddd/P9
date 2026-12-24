@@ -46,12 +46,12 @@ function answered(db, id, cursor) {
 }
 
 // Written with the 'limited' event. account: the key its plan's usage is read under, null when there is none.
-export function recordWait(db, id, { provider, window, resetsAt }, account, now = Date.now()) {
+export function recordWait(db, id, { provider, window, resetsAt, busy }, account, now = Date.now()) {
   const before = kept(db, id), last = db.prepare(`SELECT cursor FROM events WHERE conversation = ? AND ${WORD} ORDER BY cursor DESC LIMIT 1`).get(id)?.cursor;
   // P9's own resume ran into the limit again: the same wait goes on, counted.
   const again = Boolean(before?.sentAt) && now - before.sentAt < AGAIN && words(db, id, before.after) === 1;
   const tries = again ? before.tries + 1 : 0, timed = resetsAt !== null;
-  const wait = { after: newest(db), at: now, provider, profile: profileOf(db, id), account, window, resetsAt, tries,
+  const wait = { after: newest(db), at: now, provider, profile: profileOf(db, id), account, window, resetsAt, busy, tries,
     armed: again && before.armed === 'user' ? 'user' : resumeOn(db) ? 'setting' : null,
     // With no time, the plan's reading is what tells (tick): the first look gives it time to be newer than the limit.
     // A reset that is only just past may be the one the resume before this waited for, so a repeat waits longer each time.
@@ -87,8 +87,9 @@ export function createLimitResume({ chat, now = Date.now, gate, usage }) {
   // model counts in is not known, and its messages name the time.
   const readingOf = (limits, wait) => { const r = limits?.[wait.account]; return !r || r.notReported || r.group ? null : r; };
 
-  function prompt(id, wait) {
-    const text = `[p9] Your ${SHORT[wait.provider]} usage limit has reset.`;
+  // asked: the user's Resume now, which may come before any reset.
+  function prompt(id, wait, asked) {
+    const text = asked ? '[p9] The user asked for this chat to be resumed after a limit stopped it.' : `[p9] Your ${SHORT[wait.provider]} usage limit has reset.`;
     const row = wait.unanswered === null ? null : db.prepare('SELECT data FROM events WHERE cursor = ?').get(wait.unanswered);
     const said = parsed(row?.data);
     if (typeof said?.text !== 'string') {
@@ -105,14 +106,14 @@ export function createLimitResume({ chat, now = Date.now, gate, usage }) {
 
   // Sends the resume. sentAt goes first, so a limit that comes back at once is known for this resume's. The message's own
   // event ends the wait; P9 killed between the two sends it once more.
-  async function send(id, wait) {
+  async function send(id, wait, asked = false) {
     if (sending.has(id)) return { error: 'turn-running' };
     const place = asking.get(id) ? { hold: 'waiting-for-user' } : gate(id);
     if (place?.drop) { write(db, id, { ...wait, armed: null, off: place.drop }); return { error: place.drop }; }
     if (place?.hold) { if (wait.armed && !wait.off && !(now() - wait.held < HOUR)) write(db, id, { ...wait, held: now() }); return { error: place.hold }; }
     sending.add(id);
     try {
-      const { command, text } = prompt(id, wait);
+      const { command, text } = prompt(id, wait, asked);
       write(db, id, { ...wait, sentAt: now() });
       const sent = await (command ? chat.command(id, command, 'p9') : chat.prompt(id, { text, when: 'idle' }, undefined, 'p9')).catch(() => ({ status: 500, error: 'failed' }));
       if (sent.status < 300) return {};
@@ -140,6 +141,8 @@ export function createLimitResume({ chat, now = Date.now, gate, usage }) {
     // No time was ever told, so only a reading newer than the limit can say there is room.
     if (!reading) return at - wait.at < NO_READING ? false : save({ armed: null, off: 'no-time' });
     if (!(reading.asOf > wait.at)) return save({ due: at + MARGIN });
+    // The agent was only busy and the plan has room: no usage ran out, so there is no reset to go on at.
+    if (wait.busy) return save({ armed: null, off: 'busy' });
     return wait.armed ? true : save({ due: at + CHECK });
   }
 
@@ -160,14 +163,14 @@ export function createLimitResume({ chat, now = Date.now, gate, usage }) {
     // What a chat's row under its limit line shows, or null. at: when it goes on; null when P9 has no time yet.
     view(id) {
       const wait = waitOf(db, id);
-      return wait && { provider: wait.provider, window: wait.window, resetsAt: wait.resetsAt, waiting: Boolean(wait.armed && !wait.off), at: wait.armed && !wait.off && wait.resetsAt !== null ? wait.due : null, off: wait.off ?? null };
+      return wait && { provider: wait.provider, window: wait.window, resetsAt: wait.resetsAt, busy: Boolean(wait.busy), waiting: Boolean(wait.armed && !wait.off), at: wait.armed && !wait.off && wait.resetsAt !== null ? wait.due : null, off: wait.off ?? null };
     },
     // The row's buttons.
     async act(id, action) {
       const wait = waitOf(db, id);
       if (!wait) return { error: 'no-limit' };
       if (action === 'cancel') return dropWait(db, id) ? {} : { error: 'not-waiting' };
-      if (action === 'now') return send(id, wait);
+      if (action === 'now') return send(id, wait, true);
       if (wait.resetsAt === null || wait.off === 'too-far') return { error: 'no-reset-time' };
       const { off, ...rest } = wait;
       write(db, id, { ...rest, armed: 'user', ...(off && { tries: 0, due: Math.max(wait.due, now()) }) });

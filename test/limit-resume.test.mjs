@@ -20,12 +20,12 @@ function fake(t, on = true) {
   s.resume = createLimitResume({ chat, now: () => s.now, gate: () => s.place, usage: async () => { s.reads += 1; return { limits: s.limits }; } });
   if (on) s.resume.setOn(true);
   // A chat whose turn did some work and then met the limit. more.work false: the limit came before any answer.
-  s.limit = (id, { resetsAt = s.now + HOUR, work = true, text = 'build it', user = {}, account = 'claude', provider = 'claude' } = {}) => {
+  s.limit = (id, { resetsAt = s.now + HOUR, work = true, text = 'build it', user = {}, account = 'claude', provider = 'claude', busy = false } = {}) => {
     if (!db.prepare('SELECT 1 FROM conversations WHERE id = ?').get(id)) db.prepare('INSERT INTO conversations (id, provider) VALUES (?, ?)').run(id, provider);
     if (text) s.event(id, 'user', { text, ...user });
     if (work) s.event(id, 'update', { sessionUpdate: 'tool_call', title: 'Edit' });
     s.event(id, 'error', { ends: true });
-    recordWait(db, id, { provider, window: 'five_hour', resetsAt }, account, s.now);
+    recordWait(db, id, { provider, window: 'five_hour', resetsAt, busy }, account, s.now);
     s.event(id, 'limited');
   };
   s.hitAgain = (id, resetsAt = null) => s.limit(id, { resetsAt, text: null, work: false });
@@ -36,7 +36,7 @@ function fake(t, on = true) {
 test('a chat goes on once, two minutes after its usage resets', async (t) => {
   const s = fake(t);
   s.limit('a');
-  assert.deepEqual(s.resume.view('a'), { provider: 'claude', window: 'five_hour', resetsAt: s.now + HOUR, waiting: true, at: s.now + HOUR + MARGIN, off: null });
+  assert.deepEqual(s.resume.view('a'), { provider: 'claude', window: 'five_hour', resetsAt: s.now + HOUR, busy: false, waiting: true, at: s.now + HOUR + MARGIN, off: null });
   assert.equal(await s.after(HOUR), 0);
   assert.equal(await s.after(MARGIN), 1);
   assert.deepEqual(s.sent, [['a', GO_ON]]);
@@ -167,6 +167,14 @@ test('with no reset time, only a reading newer than the limit sends it', async (
   await read.after(MARGIN);
   assert.equal(read.resume.view('a').at, read.limits.claude.fiveHour.resetsAt + MARGIN, 'the reading gives the time');
   assert.equal(await read.after(HOUR), 1);
+
+  const busy = fake(t);
+  busy.limit('a', { resetsAt: null, busy: true });
+  busy.limits = { claude: { fiveHour: { usedPercent: 40, resetsAt: busy.now + HOUR }, asOf: busy.now + MIN } };
+  assert.equal(await busy.after(HOUR), 0, 'no usage ran out');
+  assert.equal(busy.resume.view('a').off, 'busy');
+  assert.deepEqual(await busy.resume.act('a', 'now'), {});
+  assert.equal(busy.sent[0][1], '[p9] The user asked for this chat to be resumed after a limit stopped it. Go on where you left off.');
 
   const grouped = fake(t);
   grouped.limits = { agy: { fiveHour: { usedPercent: 1 }, group: 'Gemini', asOf: grouped.now + HOUR } };
