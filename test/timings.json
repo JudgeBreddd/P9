@@ -125,6 +125,7 @@
   "local-service.test.mjs": 1,
   "log-part.test.mjs": 1,
   "login-enroll.test.mjs": 2,
+  "mac-swap.test.mjs": 1,
   "machine-links.test.mjs": 20,
   "machine.test.mjs": 8,
   "macro-card-state.test.mjs": 1,

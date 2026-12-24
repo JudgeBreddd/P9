@@ -13,12 +13,12 @@ ditto "$volume/P9 Mac Test.app" "$app"; hdiutil detach -quiet "$volume"
   ditto "$app" "$RUNNER_TEMP/marked.app"; xattr -w com.apple.quarantine "0081;00000000;Safari;" "$RUNNER_TEMP/marked.app"
   spctl --assess --verbose=2 "$RUNNER_TEMP/marked.app" 2>&1 || true
 } | tee "$out/machine.txt"
-open "$app"
+open --stdout "$out/app.log" --stderr "$out/app.log" "$app"
 for _ in $(seq 150); do [ -e "$data/finished" ] && break; sleep 2; done
 cp "$data"/{report.jsonl,swap.log,window.png} "$out/" 2>/dev/null || true
 screencapture -x "$out/screen.png" || true
-cat "$out/report.jsonl"
-[ -e "$data/finished" ] || { echo "::error::the app did not finish its steps"; exit 1; }
+cat "$out/report.jsonl" || true
+[ -e "$data/finished" ] || { cat "$out/app.log" || true; echo "::error::the app did not finish its steps"; exit 1; }
 node -e '
 const rows = require("fs").readFileSync(process.argv[1], "utf8").trim().split("\n").map((line) => JSON.parse(line));
 const find = (build, step) => rows.find((row) => row.build === build && row.step === step) ?? {};
