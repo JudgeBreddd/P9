@@ -1937,7 +1937,7 @@ test('/next: the blank Show earlier keeps under a short chat fills with new mess
   await near('ask two', start, 'a new message goes into the blank');
   await reload();
   await oldest();
-  const read = await y('ask two'), tall = () => scroller.evaluate(e => [...e.querySelector('[data-slot="thread-column"]').children].reduce((n, c) => n + c.offsetHeight, 0)), whole = await tall();
+  const read = await y('ask two'), tall = () => scroller.evaluate(e => [...e.querySelector('[data-slot="thread-messages"]').children].reduce((n, c) => n + c.offsetHeight, 0)), whole = await tall();
   await page.locator('[data-slot="steps-button"]').click(); await drawn();
   assert.ok(await tall() < whole, 'the steps are hidden');
   await near('ask two', read, 'steps hidden above leave the text read where it was');

@@ -111,7 +111,7 @@ import type { UserAsk } from "./ask-block"
 const AskBlock = lazy(() => import("./ask-block").then((m) => ({ default: m.AskBlock })))
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
-import { atEnd, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, refit, restTop, trim } from "./stick.mjs"
+import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { askingChat } from "../phone-projects.mjs"
@@ -1939,8 +1939,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   })
   // The back lane's line with its gap: an older page's events join it below the button that asked for them.
   const laneHeight = (el: HTMLElement) => {
-    const line = el.querySelector<HTMLElement>('[data-slot="lane-line"]'), column = el.querySelector('[data-slot="thread-column"]')
-    return line && column ? line.offsetHeight + (parseFloat(getComputedStyle(column).rowGap) || 0) : 0
+    const line = el.querySelector<HTMLElement>('[data-slot="lane-line"]')
+    return line ? line.offsetHeight + (parseFloat(getComputedStyle(threadColRef.current!).rowGap) || 0) : 0
   }
   // The chat's text: the column without the back lane's line (an older page can add to it) and without a kept blank.
   const textHeight = (el: HTMLElement) => (threadColRef.current ? columnHeight(el, threadColRef.current) : 0) - laneHeight(el)
@@ -1954,7 +1954,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (!column || !pressed || activeChat?.pages === pressed.pages) return false
     earlierRef.current = null
     textRef.current = textHeight(el)
-    readTopRef.current = readAt(el, column, Math.max(0, textRef.current - pressed.below))
+    readTopRef.current = readAt(el, column, textRef.current - pressed.below)
     return true
   }
   // Where the scroller was last seen at rest: set by the reader's scroll (onScroll) and by each scroll made here, so a scroll
@@ -1970,7 +1970,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     setFarUp(false)
     readTopRef.current = 0 // the chat left behind's place stops nothing here
     earlierRef.current = null // a page still loading for the chat left behind does not move this one
-    if (threadColRef.current) threadColRef.current.style.minHeight = "" // nor does the blank kept under it
+    blank(threadColRef.current) // nor does the blank kept under it
   }, [activeChat?.id])
   React.useLayoutEffect(() => {
     const el = threadScrollRef.current, column = threadColRef.current
@@ -1978,7 +1978,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (followRef.current) {
       if (movedUp(el)) followRef.current = false
       else {
-        if (column?.style.minHeight) { const text = textHeight(el); refit(el, column, Math.max(0, textRef.current - text)); textRef.current = Math.min(textRef.current, text) }
+        // The blank never outlasts the place it keeps: shorter text (a reload, steps hidden) brings the view up with its last line.
+        if (column?.style.minHeight) { const less = Math.max(0, textRef.current - textHeight(el)); textRef.current -= less; readAt(el, column, restTop(el) - less) }
         readTopRef.current = follow(el)
       }
     }
@@ -1988,7 +1989,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // again puts the reader back where they were, or at the bottom when they were following.
   React.useLayoutEffect(() => {
     const el = threadScrollRef.current
-    if ((page || projectPage || !chatShown) && threadColRef.current) threadColRef.current.style.minHeight = "" // a page drawn here has no blank under it
+    if (page || projectPage || !chatShown) blank(threadColRef.current) // a page drawn here has no blank under it
     if (el && !page && !projectPage && chatShown && !landEarlier(el)) { if (followRef.current) readTopRef.current = follow(el); else { el.scrollTop = readTopRef.current; readTopRef.current = restTop(el) } }
   }, [page, projectPage, chatShown])
   // The scroller itself got shorter (a phone's pinned cards opened above the box, the box grew): no redraw runs the follow
