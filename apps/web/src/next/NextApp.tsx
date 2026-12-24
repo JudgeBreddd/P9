@@ -3914,7 +3914,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               )}
               <Composer
                 value={draft}
-                ghost={guess && !tapGuess ? <><span className="truncate">{guess}</span><Kbd>Tab</Kbd></> : undefined}
+                ghost={guess && !tapGuess ? <><span className="truncate">{guess}</span><Kbd className="shrink-0">Tab</Kbd></> : undefined}
                 // Typing clears what the box said (a refused add or send), as the old screen's box did.
                 onValueChange={(t) => { setAttachSay(null); setDraft(t) }}
                 onSubmit={(text) => handleSend(text, midTurn ? "steer" : undefined)}
