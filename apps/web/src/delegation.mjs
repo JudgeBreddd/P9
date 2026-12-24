@@ -49,5 +49,10 @@ export const CHATS = {
   idleFailed: 'Stop idle chats: P9 did not answer. Open Settings again to retry.',
   archived: (n, h) => `Archived ${n} chat${n === 1 ? '' : 's'} unused for ${hoursText(h)}. They are on the Archived page.`,
   stopped: n => `Stopped ${n} idle chat${n === 1 ? '' : 's'}. A message starts one again.`,
+  memory: 'The most RAM P9 and its chats may use together. P9 gives memory back when other programs need it: idle chats go to swap first, then stop. A working chat is never stopped.',
+  memoryKinds: { env: 'Set by P9_MEMORY_MAX when P9 was installed, so it is not changed here.', other: 'Set by hand in p9.slice, so P9 leaves it alone.', none: 'Only on Linux, with P9 installed as a service.' },
+  memoryNone: 'Memory P9 may use: the P9 this window is on does not have it yet.',
+  memoryFailed: 'Memory P9 may use: P9 did not answer. Open Settings again to retry.',
+  memoryErrors: { 'limit-in-use': 'Not changed: P9 uses more than that now. Stop some chats, then pick it again.', 'limit-not-ours': 'Not changed: this limit was set outside P9.', 'limit-not-applied': 'Not changed: systemd did not take the new limit.' },
   notSaved: NOT_SAVED,
 };
