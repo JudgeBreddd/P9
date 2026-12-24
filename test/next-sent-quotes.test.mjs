@@ -7,7 +7,7 @@ import { A, HISTORY, LIST, ev, openDist } from './next-live-shared.mjs';
 const Q1 = { text: 'files and then delete it.', before: 'You can compare anything in the backup folder against the real ', after: " I haven't touched anything yet, because the last step overwrites the local copy.", comment: 'Do that now, please.\n\nKeep the backup for a week.' };
 const Q2 = { text: 'The terminal commands', before: 'There may be no button for this, so I won\'t guess at one.\n\n', after: ' above are the "reliable" route.', comment: 'Run them for me.' };
 // What is read back: the context comes back on one line, as it was sent.
-const line = s => s.replace(/\s*\n\s*/g, ' ');
+const line = s => s.replace(/\s+/g, ' ');
 const part = ({ text, before = '', after = '' }) => ({ text, before: line(before), after: line(after) });
 // The form sent before the context was put on one line: in quote marks, with the reply's own line breaks.
 const old = (quotes, text) => [...quotes.map(q => q.text.replace(/^/gm, '> ') + (q.before || q.after ? `\n\nContext: "${q.before ?? ''}[quoted part]${q.after ?? ''}"` : '') + (q.comment ? '\n\n' + q.comment : '')), text].filter(Boolean).join('\n\n');
@@ -53,9 +53,12 @@ test('a sent message is cut back into its quotes and the words between them; any
     '> the pick\n\nContext: "before [quoted] after"\n\nwhy?', // no [quoted part]
     '> the pick\n\nContext: "before [quoted part] after" and more',
     `> the pick\n\nContext: "${'x'.repeat(301)}[quoted part]"`, // longer than P9 writes
-    '> the pick\n\nIn context: before [quoted] after\n\nwhy?', '> the pick\n\nIn context: before [quoted part] after\nand more',
+    '> the pick\n\nIn context: before [quoted part] after\nand more',
     `> the pick\n\nIn context: ${'x'.repeat(301)}[quoted part]`, `> the pick\n\nIn context: [quoted part]${'x'.repeat(301)}`,
   ]) assert.deepEqual(sentParts(near), [near]);
+  // A comment that only begins like a context line is a comment, and any break in the context is sent as a space.
+  assert.deepEqual(cut([{ text: 'a', comment: 'In context: what does this mean?' }], ''), [part({ text: 'a' }), 'In context: what does this mean?']);
+  assert.deepEqual(cut([{ text: 'a', before: 'x\u2028y\rz  ' }], 'go'), [part({ text: 'a', before: 'x y z ' }), 'go']);
   // After a good quote, a broken one is left as it was typed.
   assert.deepEqual(sentParts('> a\n\nwhy?\n\n> b\nrun on\n\n> c\n\nend'), [part({ text: 'a' }), 'why?\n\n> b\nrun on', part({ text: 'c' }), 'end']);
 });
@@ -105,7 +108,6 @@ test('/next draws each quote of a sent message in its own box, the pick marked a
     if (!dark) await page.evaluate(() => document.documentElement.classList.remove('dark'));
     await msg.scrollIntoViewIfNeeded();
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT sent-quotes-${name}-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
-    // A waiting message is drawn the same way, and its pencil still opens the words as they will be sent.
     // A comment that ends in a quote mark, and an inch mark on both sides: the quote in its box, the comment under it.
     await page.locator('[data-cur="7"]').scrollIntoViewIfNeeded();
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT sent-quotes-marks-${name}-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
@@ -116,6 +118,7 @@ test('/next draws each quote of a sent message in its own box, the pick marked a
       assert.doesNotMatch(words, />|ontext:|\[quoted part\]/, 'none of the marks');
       assert.ok(words.trimEnd().endsWith(comment) && !(await one.locator('[data-slot="sent-quote"]').innerText()).includes(comment), 'the comment is under the box, not in it');
     }
+    // A waiting message is drawn the same way, and its pencil still opens the words as they will be sent.
     assert.equal(await page.locator('[data-slot="sent-quote"]').count(), 7);
     await page.getByRole('button', { name: 'Edit it where it waits' }).click();
     assert.equal(await page.getByRole('textbox', { name: /^Edit this queued message/ }).inputValue(), sent);
