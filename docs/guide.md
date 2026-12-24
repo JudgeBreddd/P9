@@ -362,6 +362,7 @@ An optional phone view on your Tailscale network, signed in with a passkey after
 - **Tabs.** The phone uses the new Chat screen, with bottom tabs for Chat, Usage, Files, Terminal and Bento. The chat list opens a chat at its last message.
 - **Chat** matches the desktop: the composer, Mode, Model, photos, the plan and pinned cards, queued messages, and artifacts (tap a chip to open one full screen).
 - **Terminal** has a Paste key.
+- **Sprints** are made, started, watched and closed from the project's page, as on the desktop.
 - **Sign-in.** If the phone has to sign in again, the text in your message box comes back after it. It is never sent for you.
 - **Settings** (at the foot of the chat list's drawer) has the same pages as the desktop's, except Dev Focus, which holds only that computer's own switches. Turning the **Private https address** on or off and picking folders with the computer's own file window stay on the desktop.
 

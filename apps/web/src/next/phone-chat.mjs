@@ -19,7 +19,7 @@ export const openTab = (/** @type {string} */ url) => { if (!/^https?:\/\//i.tes
 // answers a promise (a storage write) is waited for, so the write is not cut off by the page going.
 export const beforeLogin = new Set();
 // The chat on screen (NextApp sets it): the login page hands it back (#chat=<uuid>), so the sign-in returns to it.
-// call: one daemon call about a chat, answered by the machine that chat is on (the store's chatCall).
+// call: one daemon call about a chat or a project, answered by the machine it is on (the store's chatCall).
 export const shownChat = /** @type {{ id: string | null, call: ((id: string, action: string, body: object) => Promise<any>) | null }} */ ({ id: null, call: null });
 export function toLogin() {
   const chat = shownChat.id;
@@ -59,6 +59,13 @@ export const ownChat = () => { const p9 = /** @type {any} */ (globalThis).p9; re
 
 // One call to that daemon; a page neither has answers as a daemon that is not there.
 export const ownCall = (/** @type {string} */ action, body = {}) => ownChat()?.(action, body) ?? Promise.resolve({ status: 503, body: { error: 'daemon-unavailable' } });
+
+// The sprint screens' calls, each answered by the machine the project is on, which may be a linked one (the store's
+// chatCall, with its operation ID and retries). No answer at all is {}, which each screen says in its own words.
+// The project's id, not the lead's: a sprint not started may have no chat.
+export const projectCall = (/** @type {string} */ project) => async (/** @type {string} */ action, /** @type {object} */ body = {}) => {
+  return await shownChat.call?.(project, action, body) ?? {};
+};
 
 // No agent ids: the routes that check them (agentTerminal, the agents fetch) are not /next's.
 export function phoneChat(net = {}) {

@@ -30,9 +30,10 @@ function ProgramRow({ p, reload }: { p: Program; reload: (p: Program) => void })
     if (r.body?.error === "update-running") return setSaid({ text: `${p.name} is already updating. Reopen this in a minute to see its version.`, bad: false })
     if (r.status !== 200) return setSaid({ text: `${p.name} did not update (${r.body?.detail ?? r.body?.error ?? "HTTP " + r.status}). In a terminal: ${p.update}`, bad: true })
     reload(r.body.program)
-    // The version read again decides: an update command can exit 0 and change nothing.
-    setSaid(r.body.after && r.body.after !== r.body.before ? { text: `Updated from ${r.body.before} to ${r.body.after}.`, bad: false }
-      : { text: `${p.name} is still ${r.body.after ?? r.body.before}.${r.body.output ? " It said: " + r.body.output.split("\n").slice(-2).join(" ") : ""} In a terminal: ${p.update}`, bad: true })
+    // The version read again decides: an update command can exit 0 and change nothing, or stop short of what P9 needs.
+    const moved = r.body.after && r.body.after !== r.body.before, old = r.body.program.error === "too-old"
+    setSaid(moved && !old ? { text: `Updated from ${r.body.before} to ${r.body.after}.`, bad: false }
+      : { text: `${p.name} ${moved ? `is now ${r.body.after}, still too old for P9` : `is still ${r.body.after ?? r.body.before}`}.${r.body.output ? " It said: " + r.body.output.split("\n").slice(-2).join(" ") : ""} In a terminal: ${p.update}`, bad: true })
   }
   if (p.error === "not-installed" || p.error === "no-version")
     return <Row title={p.name} note={p.message ?? undefined} bad><code className="max-w-full break-all rounded bg-muted px-1.5 py-0.5 text-xs">{p.install}</code><Copy text={p.install} /></Row>

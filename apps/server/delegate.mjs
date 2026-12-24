@@ -9,6 +9,7 @@ import path from 'node:path';
 import { createFile } from '../../packages/files/index.mjs';
 import { stillAuthorized } from './authority.mjs';
 import { childEnv } from './child-env.mjs';
+import { authority, captureAuthority } from './authority.mjs';
 import { card } from './artifacts.mjs';
 const git = promisify(execFile);
 import { WORKER } from './worker-folders.mjs';
@@ -702,7 +703,10 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   const notice = (sprint, point, subject) => hooks.fire(sprint, point, subject).catch(() => null);
   const STAGGER_MS = 1500; // ponytail: a guess at "so we don't crash or conflict", not measured
   const pause = (ms, signal) => new Promise((resolve) => { const t = setTimeout(resolve, ms); signal?.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true }); });
-  // by: 'owner' (the desktop's press) or the chat whose agent calls start_sprint (asked first, in every mode).
+  // A press runs outside its request: a phone that locks or signs out after the press stops none of the chats it made or
+  // messaged. signedIn is how the work asks for the press's sign-in before it starts what cannot be taken back.
+  const press = (work) => { const signedIn = captureAuthority(); return authority.exit(() => work(signedIn)); };
+  // by: 'owner' (the page's press) or the chat whose agent calls start_sprint (asked first, in every mode).
   // S13 (SECURITY.md § Pause sprint). A sprint's lead is a chat with a sprint folder; the owner's press (setup-routes.mjs)
   // and the lead's own tool pause or resume its workers. Only the press sends the lead a notice (a note by default, O197): the lead knows what it did.
   const PAUSED = { error: 'sprint-paused', detail: 'Your sprint is paused: resume_sprint first, or wait for the user to resume it.' };
@@ -753,7 +757,8 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     return { paused: false, sent };
   }
   // hooksHash: the owner's press names the hooks.json its page showed (SECURITY.md § Sprint scripts).
-  async function startSprint(sprint, caller, signal, hooksHash) {
+  // signedIn: the press's own sign-in, asked before anything is run or recorded; a start once recorded is finished.
+  async function startSprint(sprint, caller, signal, hooksHash, signedIn = () => true) {
     if (!ID.test(sprint ?? '')) return { error: 'request-refused' };
     const prep = chat.projects.prepOf(sprint), lead = chat.info(sprint);
     if (!chat.sprintFiles.exists(sprint) || (!prep && !lead)) return { error: 'unknown-sprint' };
@@ -823,6 +828,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       // What a wait may have changed (the user's answer, a before-start script's minute): the lock, Workers
       // per chat and the modes, read again. leadMode is the one read last, so no chat is made wider than its caller is now.
       const again = () => {
+        if (!signedIn()) throw new Error('session-ended');
         if (caller && chat.lock(caller).on) return { error: 'agent-lock-on' };
         if (chat.paused(sprint) || (caller && chat.paused(caller))) return PAUSED;
         // The place held is this start's own, so it does not count against it.
@@ -846,6 +852,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       // FIX1: a before-start script that rewrites one makes it differ from this record, so it keeps the chat's framing.
       const files = Object.fromEntries(chat.sprintFiles.list(sprint).filter((f) => SENT.test(f.name)).map((f) => [f.name, f.hash]));
       // before-start: the scripts being approved by this very start. A refusal records nothing and makes nothing.
+      if (!signedIn()) throw new Error('session-ended');
       const refused = await hooks.fire(sprint, 'before-start', null, file.scripts);
       if (refused) return refused;
       if (signal?.aborted) return { error: 'cancelled' };
@@ -906,7 +913,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   }
   // O164 part (3) (Role: owner on a v line): the owner's click closes it — P9's own record, on the lead's sprint state
   // like a review record, never the plan's tick (a say-so). No merge is involved, so nothing here looks for one.
-  // Desktop only (the Sprint View's press, setup-routes.mjs); no agent tool does this — it is the owner's own call.
+  // The Sprint View's press (setup-routes.mjs); no agent tool does this — it is the owner's own call.
   function ownerDone(sprint, item) {
     if (!ID.test(sprint ?? '') || typeof item !== 'string' || !item.trim() || item.length > 200) return { error: 'request-refused' };
     const lead = chat.info(sprint), prep = chat.projects.prepOf(sprint);
@@ -927,7 +934,8 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // refuse), the record (the Sprint View's answer, read before anything is stopped), every chat stopped (deepest first,
   // the lead last, the calling chat left alone), the close recorded, after-close. A chat that does not stop refuses the
   // close with nothing recorded, so the press can be made again. Then the finished worker folders go (Clean up's rules).
-  async function closeSprint(sprint, caller, signal) {
+  // signedIn: the press's own sign-in, asked before the first chat is stopped; a close is finished from there.
+  async function closeSprint(sprint, caller, signal, signedIn = () => true) {
     if (caller && sprint === undefined) sprint = chat.sprintFiles.exists(caller) ? caller : chat.info(caller)?.parent;
     if (!ID.test(sprint ?? '')) return { error: caller ? 'unknown-sprint' : 'request-refused' };
     const lead = chat.info(sprint), prep = chat.projects.prepOf(sprint);
@@ -962,7 +970,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       const refused = await hooks.fire(sprint, 'before-close', null, scripts);
       if (refused) return refused;
       // Checked again after each wait (a blocking before-close script, the record): a lock turned on meanwhile stops nothing.
-      const late = () => (signal?.aborted ? { error: 'cancelled' } : caller && chat.lock(caller).on ? { error: 'agent-lock-on' } : null);
+      const late = () => { if (!signedIn()) throw new Error('session-ended'); return (signal?.aborted ? { error: 'cancelled' } : caller && chat.lock(caller).on ? { error: 'agent-lock-on' } : null); };
       if (late()) return late();
       const record = await hooks.view(sprint), stopped = [];
       if (late()) return late();
@@ -989,7 +997,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       for (const [from, lines] of dropped) notify(from, 'sprint', '[p9] The sprint closed while it held a worker, so ' + (lines.length === 1 ? 'this message you sent was' : 'these ' + lines.length + ' messages you sent were') + ' not delivered:\n' + lines.slice(0, 10).join('\n') + (lines.length > 10 ? '\n- and ' + (lines.length - 10) + ' more' : ''));
       hooks.fire(sprint, 'after-close', null, scripts).catch(() => null);
       const own = caller && record.workers.some((w) => w.chat === caller);
-      const swept = inside ? null : await chat.workers.clean(sprint, { bundle: true }).catch((error) => ({ error: 'worker-folder-failed', detail: error.message }));
+      const swept = inside ? null : await authority.exit(() => chat.workers.clean(sprint, { bundle: true })).catch((error) => ({ error: 'worker-folder-failed', detail: error.message }));
       return { sprint, closed: { at: new Date(end.at).toISOString(), by: end.by }, stopped,
         cleaned: swept && !swept.error ? { removed: swept.removed, kept: swept.kept.map(({ item, branch, why, bytes }) => ({ item, branch, why, bytes })), bundled: swept.bundled ?? [] }
           : { skipped: inside ? 'A chat of this sprint closed it, so its worker folders were not cleaned up: press Clean up worker folders on its page.' : 'Clean up failed: ' + (swept.detail ?? swept.error) + '. Nothing more was removed; press Clean up worker folders on its page.' },
@@ -2199,24 +2207,24 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     sprint_script_add: (args, caller) => hooks.add(caller, args),
     run_sprint_script: (args, caller, signal) => hooks.run(caller, args, signal),
     request_sprint_scripts: (args, caller, signal) => hooks.request(caller, args, signal),
-    // Not tools: the owner's own library and run (setup-routes.mjs, desktop only).
+    // Not tools: the owner's own library and run (setup-routes.mjs).
     ownerScripts: hooks.owner,
     pause_sprint: (args, caller) => pauseSprint(caller, false, args.chat),
     resume_sprint: (args, caller) => resumeSprint(caller, false, args.chat),
     sprint_event: (args, caller) => hooks.event(caller, args),
     // Not tools: the project page's Pause and Resume, the owner's press.
-    ownerPause: (sprint) => pauseSprint(sprint, true),
+    ownerPause: (sprint) => press(() => pauseSprint(sprint, true)),
     // Not tools: the Macro card's scheduled prompts, the person's own.
     ownerSchedules,
     jobs,
     // Not tools: the Asks list's answer, dismiss and Settings switch (server.mjs /asks).
     ownerAsks: userAsks,
     prWatch,
-    ownerResume: (sprint) => resumeSprint(sprint, true),
-    // Not a tool: the desktop's Start button (setup-routes.mjs), the owner's press.
-    ownerStart: (sprint, signal, hooksHash) => startSprint(sprint, null, signal, hooksHash),
+    ownerResume: (sprint) => press(() => resumeSprint(sprint, true)),
+    // Not a tool: the page's Start button (setup-routes.mjs), the owner's press.
+    ownerStart: (sprint, signal, hooksHash) => press((signedIn) => startSprint(sprint, null, signal, hooksHash, signedIn)),
     // Not a tool: the Sprint View's Close sprint button (setup-routes.mjs), the owner's press.
-    ownerClose: (sprint) => closeSprint(sprint, null),
+    ownerClose: (sprint) => press((signedIn) => closeSprint(sprint, null, undefined, signedIn)),
     // Not a tool (O164 part (3)): the Sprint View's click on a v line (Role: owner), closing the owner's own item.
     ownerDone: (sprint, item) => ownerDone(sprint, item),
     // Not a tool (O189): a running sprint script's POST /script (server.mjs), by its run's token.

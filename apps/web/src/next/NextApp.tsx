@@ -56,7 +56,6 @@ import {
   Composer,
 } from "@/components/ui/composer"
 import { FocusSwitcher, type FocusItem, type FocusMode } from "@/components/ui/focus-switcher"
-import { GoalBar } from "@/components/ui/goal-bar"
 import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
 import { MacroCard } from "@/components/ui/macro-card"
@@ -115,7 +114,6 @@ import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phon
 import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
-import { askingChat } from "../phone-projects.mjs"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
@@ -129,6 +127,7 @@ const CodeView = lazy(() => import("@/components/ui/code-view"), "CodeView")
 import { KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
 import { commands } from "../commands.mjs"
+const GoalBar = lazy(() => import("@/components/ui/goal-bar"), "GoalBar")
 const AgentGoal = lazy(() => import("./goal-line"), "AgentGoal")
 const GoalLine = lazy(() => import("./goal-line"), "GoalLine")
 const QuickNote = lazy(() => import("./quick-note"), "QuickNote")
@@ -1174,17 +1173,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, [store])
   const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
   const runners = React.useCallback(() => (store as { runners?: () => Runners }).runners?.() ?? { agents: [], profiles: [] }, [store])
-  // A phone has no Sprint View: a sprint's Start or Close ask goes in the box of the project's newest chat that is no
-  // sprint's (a new one when it has none), as the old phone sheet did; sending it is the ask.
-  const askSprint = isPhone && projectPage ? async (text: string, leads: string[]) => {
-    const pid = projectPage
-    // The rows carry no time, so askingChat keeps their order: the store's list, newest first.
-    const id = askingChat(chats.map((c) => ({ id: c.id, project: c.projectId, archived: c.archived, parent: c.parentId })), pid, leads.map((lead) => ({ lead })))
-      ?? await (store.addChat({ projectId: pid }) as unknown as Promise<string | null>)
-    if (!id) return setProjectPage(null) // not made: the live store says why above the box, which the page hides
-    setDrafts((all) => { const d = all[id] ?? { text: "", chips: [] }; return { ...all, [id]: { ...d, text: d.text.includes(text) ? d.text : (d.text ? d.text + "\n" : "") + text } } })
-    handleSelectThread(id)
-  } : undefined
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
   // A send would wait on this phone (the store's sendMessage test): offline, or behind a message already waiting.
   const queuedHere = liveAway || !!activeChat?.messages?.some((m) => m.held?.id.startsWith("local:"))
@@ -2995,7 +2983,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   // With Workers hidden the list is empty, not done: no Clear this chat then.
                   closed={(on("workers") || workers.length > 0) && live && !!activeChat?.sprintClosed && !activeChat.archived}
                   onClearAll={live && activeChat ? (ids, self) => void clearWorkers(ids.map((id) => workers.find((w: ChatThread) => w.id === id)).filter(Boolean) as ChatThread[], self ? activeChat : null) : undefined}
-                  onSprintView={isPhone ? null : live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} /></React.Suspense>}
+                  onSprintView={live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} /></React.Suspense>}
                 {live && shows("goal", !!snap.goal) && typeof snap.goal === "string" && snap.activeChatId && (chatId => <React.Suspense fallback={null}><GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
                   // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
                   onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} /></React.Suspense>)(snap.activeChatId as string)}
@@ -3023,11 +3011,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     onOpenAsks={() => setShowAsks((v) => !v)}
                   />
                 )}
-                {live && on("macros") && activeChat && (((snap as { macroNotes?: string[] }).macroNotes ?? []).length > 0 || !isPhone) && (
+                {live && on("macros") && activeChat && (((snap as { macroNotes?: string[] }).macroNotes ?? []).length > 0 || !activeChat.archived) && (
                   // The old card's notes under its macros, and its menu's Sprint Setup (a sprint's scripts and the script library).
                   <div data-slot="macro-extras" className="-mt-2 flex flex-col gap-1.5">
                     {((snap as { macroNotes?: string[] }).macroNotes ?? []).map((n) => <p key={n} data-slot="macro-note" className="text-xs text-muted-foreground">{n}</p>)}
-                    {!isPhone && !activeChat.archived && (
+                    {!activeChat.archived && (
                       <Button type="button" variant="ghost" size="xs" data-slot="macro-sprint-setup" aria-disabled={!activeChat.projectId || undefined}
                         title={activeChat.projectId ? "Sprint scripts and your script library" : "This chat has no project"}
                         onClick={() => void openSprintSetup(activeChat)} className="self-start gap-1 text-xs text-muted-foreground hover:text-foreground aria-disabled:opacity-50 aria-disabled:hover:text-muted-foreground">
@@ -3399,6 +3387,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 ) : (
                   <SprintPage
                     lead={sprintLead}
+                    projectId={projectPage}
                     project={snap.projects.find((x: { id: string }) => x.id === projectPage)?.name ?? "Project"}
                     onBack={() => setSprintOpen(null)}
                     onOpenChat={handleSelectThread}
@@ -3418,12 +3407,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 addFile={addProjectFile}
                 removeFile={removeProjectFile}
                 skills={skillsApi}
-                onSprint={isPhone ? undefined : (lead, prep) => setSprintOpen({ lead, prep })}
-                onAskSprint={askSprint}
-                onScripts={isPhone ? undefined : (lead) => setSprintScripts({ project: projectPage, lead })}
-                folderSprints={!isPhone}
-                newSprint={"live" in snap && !isPhone ? (id, title) => (store as unknown as { newSprint: (id: string, t: string) => Promise<{ status?: number; body?: { sprint?: string; error?: string } }> }).newSprint(id, title) : undefined}
-                sprintSettings={"live" in snap && !isPhone ? (id, source, setup) => (store as unknown as { sprintSettings: (id: string, s: string, u: string) => Promise<any> }).sprintSettings(id, source, setup) : undefined}
+                onSprint={(lead, prep) => setSprintOpen({ lead, prep })}
+                onScripts={(lead) => setSprintScripts({ project: projectPage, lead })}
+                newSprint={"live" in snap ? (id, title) => (store as unknown as { newSprint: (id: string, t: string) => Promise<{ status?: number; body?: { sprint?: string; error?: string } }> }).newSprint(id, title) : undefined}
+                sprintSettings={"live" in snap ? (id, source, setup) => (store as unknown as { sprintSettings: (id: string, s: string, u: string) => Promise<any> }).sprintSettings(id, source, setup) : undefined}
                 projectGithub={isLive ? (id, unlink) => (store as unknown as {
                   projectGithub: (id: string, unlink: boolean) => Promise<{ status?: number; body?: { project?: never; error?: string } } | null | undefined>
                 }).projectGithub(id, unlink) : undefined}
@@ -3846,8 +3833,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 <div className="group/goal flex flex-wrap items-start justify-end gap-1">
                   {/* Open, the bar takes the whole line on a phone, and the agent's goal buttons move into its Open plan row, small. */}
                   <div className="min-w-0 flex-1 basis-60 max-md:has-[[data-slot=goal-bar-open]]:basis-full">
-                    <GoalBar title={activeChat.goal.title} label={activeChat.goal.label} steps={activeChat.goal.steps} onOpenPlan={activeChat.goal.plan ? () => openArtifact(planView(activeChat.goal!.plan!)) : undefined}
-                      actions={activeChat.goal.agent && <React.Suspense fallback={null}><AgentGoal key={activeChat.id} small className="md:hidden" chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} /></React.Suspense>} />
+                    <React.Suspense fallback={null}><GoalBar title={activeChat.goal.title} label={activeChat.goal.label} steps={activeChat.goal.steps} onOpenPlan={activeChat.goal.plan ? () => openArtifact(planView(activeChat.goal!.plan!)) : undefined}
+                      actions={activeChat.goal.agent && <React.Suspense fallback={null}><AgentGoal key={activeChat.id} small className="md:hidden" chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} /></React.Suspense>} /></React.Suspense>
                   </div>
                   {activeChat.goal.agent && <React.Suspense fallback={null}><AgentGoal key={activeChat.id} className="max-md:group-has-[[data-slot=goal-bar-open]]/goal:hidden" chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} /></React.Suspense>}
                 </div>
