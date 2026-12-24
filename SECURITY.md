@@ -2062,8 +2062,8 @@ A skill is a folder holding `SKILL.md` (a name, a one-line description, then ins
 P9 keeps copies of them in its own folders: a project's in `projects/<id>/skills/`, the all-chats ones in `skills/`
 beside `projects/` (0700). It never runs anything in a skill and fetches nothing from the network.
 
-- **Adding.** The user adds one on the project page (or Settings, for all chats) by naming a folder, or one `.md` file
-  taken as `SKILL.md`, on the computer P9 runs on,
+- **Adding.** The user adds one on the project page or in Settings > Skills (for all projects or one), by browsing to a folder
+  or typing the path of one, or of one `.md` file taken as `SKILL.md`, on the computer P9 runs on,
   from the desktop or a signed-in phone. P9 copies it into a
   `.p9-new-*` folder in its own skills folder and checks the copy, not the source: no links or special files, no
   locked name (File protection's list, `.p9-*`) anywhere in it, at most 500 entries and 20 MB, a `SKILL.md` of at most

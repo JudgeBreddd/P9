@@ -381,7 +381,27 @@ function Maintenance() {
   )
 }
 
-export function SettingsWindow({ open, close, follow, runners, at, reloadProfiles, stop, skills }: { open: boolean; close: () => void; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi }) {
+// Skills for every chat, or for one project: the same list a project's page shows for its own.
+type SkillProject = { id: string; name: string; machineId?: string }
+export type SkillMachine = { id: string; name: string; local?: boolean; status?: string }
+function SkillsPage({ api, projects, machines = [] }: { api?: SkillsApi; projects: SkillProject[]; machines?: SkillMachine[] }) {
+  const [picked, setScope] = React.useState("") // a project's id, a linked machine's id for all of its projects, "" for all of this P9's
+  if (!api) return null
+  const far = machines.filter((m) => !m.local && m.status === "connected")
+  const on = (p: SkillProject) => { const m = far.find((x) => x.id === p.machineId); return m ? `${p.name} on ${m.name}` : p.name }
+  const choices: [string, string][] = [["", "All projects"], ...far.map((m): [string, string] => [m.id, `${m.name}: all projects`]), ...projects.map((p): [string, string] => [p.id, on(p)])]
+  const scope = choices.some(([id]) => id === picked) ? picked : "" // a project deleted elsewhere is no longer a choice
+  return (
+    <>
+      <Row title="Skills for" note="A project's agents get its own skills and the ones for all projects.">
+        <Pick label="Skills for" value={scope} choices={choices} off={false} change={setScope} />
+      </Row>
+      <div className="mt-2"><React.Suspense fallback={null}><Skills key={scope} id={scope || null} api={api} scope={projects.some((p) => p.id === scope) ? "this project" : "every chat"} /></React.Suspense></div>
+    </>
+  )
+}
+
+export function SettingsWindow({ open, close, follow, runners, at, reloadProfiles, stop, skills, projects, machines }: { open: boolean; close: () => void; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi; projects: SkillProject[]; machines?: SkillMachine[] }) {
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
   React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
   // A phone has every page but Dev Focus, which holds only this computer's own switches; a page with no daemon has General alone.
@@ -401,7 +421,8 @@ export function SettingsWindow({ open, close, follow, runners, at, reloadProfile
             </nav>}
             <section aria-label={page} className="next-scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
               {page === "General" ? <General follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} />
-                : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles reload={reloadProfiles} />{skills && <div className="mt-6"><Skills id={null} api={skills} scope="every chat" /></div>}</React.Suspense>
+                : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles reload={reloadProfiles} /></React.Suspense>
+                : page === "Skills" ? <SkillsPage api={skills} projects={projects} machines={machines} />
                 : page === "Dev Focus" ? <FocusBox f="dev" />
                 : page === "Git" ? <React.Suspense fallback={null}><GitPage /></React.Suspense>
                 : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>

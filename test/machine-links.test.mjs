@@ -723,7 +723,8 @@ test("a name this system's DNS does not know: P9 asks tailscale for the address,
   const site = createServer({ key: readFileSync(pem('key.pem')), cert }, (req, res) => {
     let body = '';
     req.on('data', (chunk) => { body += chunk; }).on('end', () => {
-      seen.push([req.method, req.url, req.headers.host, body.length > 0]);
+      // The first link waits for its approval, and P9 checks on it every 2 s by itself: not a call this test makes.
+      if (!req.url.endsWith('/complete')) seen.push([req.method, req.url, req.headers.host, body.length > 0]);
       const answer = (status, value, headers = {}) => res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(JSON.stringify(value));
       if (req.url === '/machines/link') return answer(201, { requestId: randomUUID(), code: '123456', name: 'Server', machineId: peer });
       if (req.url === '/auth/pass') return answer(200, { csrf: 'c' }, { 'set-cookie': ['other=1', 'p9s=token; HttpOnly'] });
