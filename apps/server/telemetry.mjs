@@ -39,7 +39,7 @@ const USAGE = [['inputTokens', 'input_tokens'], ['outputTokens', 'output_tokens'
   ['cachedWriteTokens', 'cached_write_tokens'], ['thoughtTokens', 'thought_tokens'], ['totalTokens', 'total_tokens']];
 const COUNTED = ['inputTokens', 'outputTokens', 'cachedReadTokens', 'cachedWriteTokens'];
 const ENDS = new Set(['turn-end', 'error', 'exited', 'interrupted']);
-const RELEVANT = new Set([...ENDS, 'user', 'update', 'config', 'created', 'approval', 'question', 'answered', 'deleted']);
+const RELEVANT = new Set([...ENDS, 'user', 'update', 'config', 'created', 'switched', 'approval', 'question', 'answered', 'deleted']);
 const UUID = /^[0-9a-f-]{36}$/;
 const ALIAS = /^[A-Za-z0-9._:[\]-]{1,64}$/;
 // A model id is a name or vendor/name (OpenRouter's form), never a path.
@@ -105,6 +105,8 @@ export function project(event) {
       // '' is the chat's default workspace: it gets an id of its own, so NULL means only "unknown".
       folder: typeof data.folder === 'string' ? createHash('sha256').update(data.folder).digest('hex').slice(0, 16) : null,
       profile: Boolean(data.profile) }; // a provider profile's chat: another service, so its tokens get no Claude price
+    // The chat went to another agent: its later turns are that agent's. Nothing else of the event is kept.
+    case 'switched': return { ...base, provider: AGENT_IDS.includes(data.to) ? data.to : null, profile: Boolean(data.profile) };
     case 'config': {
       const current = data.model?.current;
       return { ...base, model: typeof current !== 'string' ? null : ALIAS.test(current) ? current : 'other' };
@@ -169,6 +171,8 @@ export function derive(state, event) {
   if (turn && !ENDS.has(event.type) && !(event.type === 'user' && !event.steered)) turn.last = event.at;
   switch (event.type) {
     case 'created': chat.provider = event.provider; chat.folder = event.folder; chat.profile = event.profile; break;
+    // The model was the old agent's: the new one names its own when it starts.
+    case 'switched': chat.provider = event.provider; chat.profile = event.profile; chat.model = null; break;
     case 'config':
       chat.model = event.model;
       if (turn) { turn.model = event.model; turn.set = true; }
@@ -547,9 +551,14 @@ function runWorker({ ledgerFile, file, samplesFile, delayMs, cgroup, sampleMs, c
         AND (instr(data, '"agent_message_chunk"') > 0 OR instr(data, '"agent_thought_chunk"') > 0)
         AND json_valid(data) AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'agent_thought_chunk') ORDER BY cursor DESC LIMIT 1`);
       const maxCur = ledger.prepare('SELECT COALESCE(MAX(cursor), 0) AS n FROM events');
+      // A chat's switches to another agent come from their own small index and join each page in order, so the page's
+      // index keeps its list of types. Only what project() reads: the handover text stays in the ledger.
+      const switches = ledger.prepare(`SELECT cursor, conversation, type, at, CASE WHEN json_valid(data) THEN json_object('to', data ->> '$.to', 'profile', data ->> '$.profile.id') ELSE '{}' END AS data
+        FROM events INDEXED BY events_switched WHERE type = 'switched' AND cursor > ? AND cursor <= ?`);
       for (;;) {
-        const events = page.all(state.cursor);
-        if (!events.length) { state.cursor = Math.max(state.cursor, Number(maxCur.get().n)); break; }
+        const found = page.all(state.cursor), upTo = found.length < 5000 ? Number(maxCur.get().n) : Number(found.at(-1).cursor);
+        const between = switches.all(state.cursor, upTo), events = between.length ? [...found, ...between].sort((a, b) => Number(a.cursor) - Number(b.cursor)) : found;
+        if (!events.length) { state.cursor = Math.max(state.cursor, upTo); break; }
         const rows = [];
         for (const event of events) {
           const derived = derive(state, project(event));

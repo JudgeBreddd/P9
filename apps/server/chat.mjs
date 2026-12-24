@@ -1928,9 +1928,23 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // A chat's newest switch to another agent (api.switch): its event's cursor, 0 for none. The model, effort and mode a
   // session is given back are those picked since: the ones before it were another agent's.
   const switchedAt = (id) => db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'switched' ORDER BY cursor DESC LIMIT 1").get(id)?.cursor ?? 0;
+  // With none since the switch, the switch's own event answers. The mode is the one it found for the new agent (its
+  // mode event is a second write, which P9 may not have reached). The model and effort of an agent that got its session
+  // back are those it had when the chat last left it: it has said nothing since, and a message from another chat or a
+  // schedule names none.
   const lastOf = (id, type) => {
-    const found = db.prepare(`SELECT data FROM events WHERE conversation = ? AND type = ? AND cursor > ?${type === 'mode' ? " AND COALESCE(json_extract(data, '$.lock'), 0) = 0" : type === 'config' ? helperConfig : ''} ORDER BY cursor DESC LIMIT 1`).get(id, type, switchedAt(id));
-    try { return found ? JSON.parse(found.data) : null; } catch { return null; }
+    const at = switchedAt(id);
+    const read = (after, before) => db.prepare(`SELECT data FROM events WHERE conversation = ? AND type = ? AND cursor > ?${before ? ' AND cursor < ?' : ''}${type === 'mode' ? " AND COALESCE(json_extract(data, '$.lock'), 0) = 0" : type === 'config' ? helperConfig : ''} ORDER BY cursor DESC LIMIT 1`).get(id, type, after, ...(before ? [before] : []));
+    let found = read(at);
+    try {
+      if (!found && at && (type === 'mode' || type === 'config')) {
+        const all = db.prepare("SELECT cursor, json_remove(data, '$.handover') AS data FROM events WHERE conversation = ? AND type = 'switched' AND json_valid(data) ORDER BY cursor DESC").all(id).map((e) => ({ cursor: e.cursor, ...JSON.parse(e.data) }));
+        const now = all[0], key = now && agentKey(now.to, now.profile);
+        if (type === 'mode') return typeof MODES[now?.to]?.[now.mode] === 'string' ? { mode: MODES[now.to][now.mode], name: now.mode, lock: false } : null;
+        for (let i = 1; now?.resumes && !found && i < all.length; i += 1) if (agentKey(all[i].from, all[i].fromProfile) === key) found = read(all[i + 1]?.cursor ?? 0, all[i].cursor);
+      }
+      return found ? JSON.parse(found.data) : null;
+    } catch { return null; }
   };
   // was: read before anything is set on the new session (resume sets Codex's and the lock's mode first, which is an event too).
   const lastPicks = (id) => ({ config: lastOf(id, 'config'), mode: lastOf(id, 'mode')?.mode });
@@ -3895,7 +3909,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // Every check, with no await between it and the write: run again after the stop, so a message sent meanwhile wins.
       const check = () => {
         const c = row(id), session = live.get(id), was = profileOf(id);
+        if (!c) return refused(404, 'unknown-conversation'); // deleted while this waited on its stop
         if (agentKey(c.provider, was) === toKey) return refused(400, 'request-refused');
+        if (c.archived === 1) return refused(409, 'chat-archived');
         if (locked) return refused(409, 'agent-lock-on');
         if (handedOff(id)) return refused(409, 'handed-off');
         if (session?.pending.size) return refused(409, 'waiting-on-user');
@@ -3920,16 +3936,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         }
         const { c, was, mode, narrowed } = plan;
         flushChunks(id);
-        // The agent it leaves keeps its session for a switch back, unless it never took its own handover in: then it has
-        // not seen the chat, and starts anew with all of it.
-        const sessions = { ...keptPref('sessions:' + id) };
-        if (c.session && !handoverDue(id)) sessions[agentKey(c.provider, was)] = c.session;
-        const session = typeof sessions[toKey] === 'string' ? sessions[toKey] : null;
-        delete sessions[toKey];
+        // Each agent the chat ran on keeps its session for a switch back, with how far into the chat it has seen. The
+        // agent it leaves has seen up to here once it took its handover in. One that did not has seen no more than
+        // before: its entry stays as it was, and an agent that never started has none and starts anew with all of it.
+        const sessions = { ...keptPref('sessions:' + id) }, fromKey = agentKey(c.provider, was);
+        if (c.session && !handoverDue(id)) sessions[fromKey] = { session: c.session, seen: db.prepare('SELECT cursor FROM events WHERE conversation = ? ORDER BY cursor DESC LIMIT 1').get(id)?.cursor ?? 0 };
+        else if (sessions[fromKey]?.session !== c.session) delete sessions[fromKey];
+        const kept = sessions[toKey], session = typeof kept?.session === 'string' && Number.isSafeInteger(kept.seen) ? kept.session : null;
+        if (!session) delete sessions[toKey];
         const parsed = (e) => { try { return { cursor: e.cursor, type: e.type, data: JSON.parse(e.data) }; } catch { return null; } };
-        // Since it left: after the newest switch away from it.
-        const since = !session ? 0 : db.prepare("SELECT cursor, type, data FROM events WHERE conversation = ? AND type = 'switched' ORDER BY cursor DESC").all(id).map(parsed)
-          .find((e) => e && agentKey(e.data.from, e.data.fromProfile) === toKey)?.cursor ?? 0;
+        const since = session ? kept.seen : 0;
         const read = db.prepare(`SELECT cursor, type, data FROM events WHERE conversation = ? AND cursor > ? AND (type IN ('user', 'switched') OR (type = 'update'
           AND CASE WHEN json_valid(data) THEN data ->> '$.sessionUpdate' END IN ('agent_message_chunk', 'tool_call', 'tool_call_update', 'plan'))) ORDER BY cursor DESC LIMIT ?`).all(id, since, HANDOVER_ROWS + 1);
         const earlier = read.length > HANDOVER_ROWS, rows = read.slice(0, HANDOVER_ROWS).reverse().map(parsed).filter(Boolean);
@@ -3979,7 +3995,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const result = await stopConversation(id, { quiet: true }); // its work goes on in the terminal: no settle
       if (result !== 'stopped') return { status: 500, error: 'stop-failed', result };
       // Switched to another agent while this waited: the session read above is no longer the chat's.
-      if (row(id).provider !== 'claude' || row(id).session !== conversation.session || profileOf(id)) return refused(409, 'handoff-unavailable');
+      const now = row(id);
+      if (!now) return refused(404, 'unknown-conversation'); // or deleted
+      if (now.provider !== 'claude' || now.session !== conversation.session || profileOf(id)) return refused(409, 'handoff-unavailable');
       emit(id, 'handed-off', { session: conversation.session });
       return { status: 200, session: conversation.session, cwd,
         command: 'claude --resume ' + conversation.session + ' --remote-control' };
@@ -4465,7 +4483,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     stopAll,
     projects,
     ...(() => {
-      const move = createMove({ db, ledger, workspace, ownership, row, emit, stopConversation: (id) => stopConversation(id, { quiet: true }), recovered, loose,
+      const move = createMove({ db, ledger, workspace, ownership, row, emit, stopConversation: (id) => stopConversation(id, { quiet: true }), recovered, loose, owed: handoverDue,
         idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined) });
       // O48: the key does not travel, so a profile chat stays on this computer.
       return { ...move, sendAway: (id) => (ID.test(id) && profileOf(id) ? { status: 409, error: 'move-unavailable', message: 'A chat on a provider profile cannot be sent to a remote: its key stays on this computer.' } : move.sendAway(id)) };

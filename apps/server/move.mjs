@@ -68,7 +68,7 @@ const AGENT = { claude: 'Claude Code', codex: 'Codex' };
 const relative = (value) => typeof value === 'string' && value.length > 0 && value.length <= 1024 && !value.includes('\0') && !path.isAbsolute(value)
   && value.split(/[\\/]/).every((part) => part && part !== '.' && part !== '..');
 
-export function createMove({ db, ledger, workspace, ownership, row, emit, stopConversation, recovered, loose = () => false, idleDone = () => undefined }) {
+export function createMove({ db, ledger, workspace, ownership, row, emit, stopConversation, recovered, loose = () => false, idleDone = () => undefined, owed = () => false }) {
   const moves = ownership && path.join(ownership, 'moves');
   const staged = (name) => path.join(moves, name);
   // An Unrestricted-mode chat's folder is absolute (v0.1.6 U4); resolve keeps it as is.
@@ -141,6 +141,8 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
       const conversation = ID.test(id) && row(id);
       if (!conversation) return refused(404, 'unknown-conversation');
       if (!AGENT[conversation.provider]) return refused(409, 'move-unavailable');
+      // Switched to another agent and not messaged since: what that agent is owed of the chat is kept on this computer.
+      if (owed(id)) return refused(409, 'move-unavailable', { message: 'This chat was switched to another agent and has had no message since. Send it a message first.' });
       if (!ID.test(conversation.session ?? '')) return refused(409, 'move-unavailable', { message: 'This chat has no ' + AGENT[conversation.provider] + ' session yet. Send it a message first.' });
       if (!moves) return refused(503, 'move-unavailable', { message: 'This P9 cannot stage a move.' });
       if (conversation.state === 'turn') return refused(409, 'turn-running', { message: BUSY });
