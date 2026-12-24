@@ -46,7 +46,11 @@ test('chatsAt names each open chat with its newest folder; an archived chat and 
   folder(a, '/w/repo'); folder(a, '/w/repo-side'); folder(b, '/w/repo'); folder(c, '/w/repo');
   ledger.db.prepare("INSERT INTO events (conversation, type, data, at) VALUES (?, 'user', ?, ?)").run(d, JSON.stringify({ text: 'hi' }), Date.now());
   const got = chat.macroLink.chatsAt().sort((x, y) => x.id.localeCompare(y.id));
-  assert.deepEqual(got, [{ id: a, folder: '/w/repo-side' }, { id: b, folder: '/w/repo' }]);
+  assert.deepEqual(got.map(({ id, folder }) => ({ id, folder })), [{ id: a, folder: '/w/repo-side' }, { id: b, folder: '/w/repo' }]);
+  // What was read is kept: a move since is seen, other events leave it, and only the chats asked for are read.
+  folder(a, '/w/third'); ledger.db.prepare("INSERT INTO events (conversation, type, data, at) VALUES (?, 'user', '{}', ?)").run(b, Date.now());
+  assert.deepEqual(chat.macroLink.chatsAt().map((x) => x.folder).sort(), ['/w/repo', '/w/third']);
+  assert.deepEqual(chat.macroLink.chatsAt((id) => id === b).map((x) => x.id), [b]);
 });
 
 // Work on PR's folder as a new chat would take it (macroLink.chatFolder): workspace-relative inside the workspace, and a

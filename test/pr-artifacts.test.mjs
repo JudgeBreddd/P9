@@ -36,16 +36,16 @@ const a = JSON.parse(require('node:fs').readFileSync(__dirname + '/answer.json',
 if (process.argv.slice(2).join(' ') !== 'api --hostname github.com repos/example/shop/pulls/13/artifacts?commit_oid=all&per_page=30') { console.error('unexpected call'); process.exit(1); }
 if (a.fails) { console.error(a.fails); process.exit(1); }
 console.log(JSON.stringify(a.list));`, { mode: 0o755 });
-  const seen = [], id = randomUUID();
+  const seen = [], id = randomUUID(), project = randomUUID();
   let github = { repo: 'example/shop', folder: 'checkout' };
-  const git = createGit({ link: { row: (chat) => chat === id ? { id } : null, githubOf: () => github },
+  const git = createGit({ link: { row: (chat) => chat === id ? { id } : null, githubOf: () => github, projectGithub: (p) => p === project ? github : undefined },
     fetch: async (url, options) => {
       seen.push(url);
       assert.deepEqual([options.redirect, options.credentials, options.headers], ['manual', 'omit', undefined], 'no sign-in is sent, no redirect is followed unseen');
       const f = typeof files[url] === 'function' ? await files[url](options.signal) : files[url]; if (!f) throw new Error('no such file');
       return typeof f === 'string' ? new Response(null, { status: 302, headers: { location: f } }) : new Response(f, { status: 200 });
     } });
-  return { git, id, seen, say, link: (g) => { github = g; } };
+  return { git, id, project, seen, say, link: (g) => { github = g; } };
 }
 const artifact = (number, name, body, more) => ({ id: number, number, type: 'generic', name, body, commit_oid: HEAD, ...more });
 
@@ -96,6 +96,17 @@ test('the daemon fetches a picture only by its place in an artifact, only from G
   assert.equal(d.seen.length, asked, 'a picture that is not in the artifact is not fetched');
   d.link({ repo: 'example/other', folder: 'checkout' });
   assert.equal((await read(0)).status, 502, 'another repository: its own artifacts are asked for, never the kept ones');
+});
+
+test('a linked project with no chat reads its artifacts and pictures by its own id, as the GitHub page asks', async (t) => {
+  const d = await daemon(t, { list: [artifact(1, 'shots', `![One](${at(1)})`)] }, { [at(1)]: STORE + 'one', [STORE + 'one']: png(2, 2, [200, 30, 30]) });
+  const r = await d.git.artifacts(d.project, '13');
+  assert.deepEqual([r.status, r.repo, r.artifacts.length], [200, 'example/shop', 1]);
+  const p = await d.git.artifactPicture(d.project, '13', '1', '0');
+  assert.deepEqual([p.status, p.mimeType], [200, 'image/png']);
+  assert.deepEqual([(await d.git.artifacts(randomUUID(), '13')).status, (await d.git.artifactPicture(randomUUID(), '13', '1', '0')).status], [404, 404]);
+  d.link(null);
+  assert.equal((await d.git.artifacts(d.project, '13')).status, 404);
 });
 
 test('a picture that never arrives is given up on, and only so many are fetched at once', { timeout: 10000 }, async (t) => {

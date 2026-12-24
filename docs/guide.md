@@ -341,9 +341,10 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 2. Choose **Link** beside one. P9 logs in to it over SSH, turns on **Private https address** on both machines ([what it needs](#turn-on-phone-access)) and links them. If no ssh key works there, it asks for your password once and does not keep it.
 3. If something is missing, P9 says what and on which machine. Do that, then choose **Check again**.
 
-- **No P9 there yet?** On Linux, Link installs it, running all the time (Always on). The first time takes a few minutes.
-- **P9 there is too old?** Choose **Update and link**. It waits for running turns there to finish. **Stop waiting** ends the wait; the update goes on, and you link again after it. If P9 there is on Temporary, this installs the one that runs all the time (Always on).
+- **No P9 there yet?** On Linux, Link installs it, running all the time (Always on). The first time takes a few minutes. On Windows, install it there first.
+- **P9 there is too old?** Choose **Update and link**. It waits for running turns there to finish. **Stop waiting** ends the wait; the update goes on, and you link again after it. If P9 there is on Temporary, this installs the one that runs all the time (Always on). On Windows, update it there.
 - **Says it is linked already?** That machine gives the id of one in your list, at another address. If it is the same machine, choose **Unlink** there first, then **Try again**. If it is a copy of that machine's disk, it can't be linked beside it.
+- **Windows** needs its OpenSSH Server turned on (Settings → System → Optional features), and you log in as the user P9 runs as. Without it, use a code.
 - **Not in the list?** Enter its name or full https address below the list. For a name (`my-server`), P9 shows the address it will link to first, for example `https://my-server.tail1234.ts.net`.
 
 **With a code instead.** When P9 can't log in over SSH, it asks with a 6-digit code. The other machine needs its **Private https address** on first. Keep this page open; on the other machine, in the same place under **Waiting to link**, check the code matches and choose **Approve**. The request lasts 10 minutes. To link both ways, this machine needs its Private https address on too; without it the other machine cannot reach back.

@@ -846,7 +846,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
             const before = bindings.get(p.id), after = p.github;
             return before?.folder !== after?.folder || before?.repo !== after?.repo;
           }).map(p => p.id));
-          projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder, work: p.work, ...(p.github && { github: p.github }), ...(p.icon && { icon: p.icon }), ...(p.color && { color: p.color }) }));
+          projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder, work: p.work, ...(p.github && { github: p.github }), ...(p.needsLabel && { needsLabel: p.needsLabel }), ...(p.icon && { icon: p.icon }), ...(p.color && { color: p.color }) }));
           shelved = r.body.projects.filter(p => p.archived).map(p => ({ id: p.id, name: p.name, ...(p.icon && { icon: p.icon }), ...(p.color && { color: p.color }) }));
           for (const chat of chats.values()) if (changed.has(chat.project)) card.gitMoved(chat);
           emit(); break;

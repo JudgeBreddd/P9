@@ -505,6 +505,25 @@ test('/next UI: a linked machine\'s sprint is set up, watched and closed on that
   }
 });
 
+test('a new chat for a named project starts on the machine that project is on and opens; one refused there says why', async () => {
+  const made = [], store = (name, project) => { const chats = []; let active = null, error = null; return { start() { return this; }, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [],
+    getState: () => ({ chats, activeChatId: active, projects: [{ id: project }], archivedProjects: [], openAsks: [], live: { error } }), selectChat: (id) => { active = id; return true; },
+    addChat: async (o) => { if (o.agent === 'none') { error = 'No such agent.'; return null; } made.push([name, o]); const id = name + made.length; chats.push({ id }); if (!o.quiet) active = id; return id; } }; };
+  const machines = [{ id: 'here', local: true, status: 'connected' }, { id: 'far', status: 'connected' }];
+  const multi = createMultiStore(store('here', 'p-here'), { primary: () => machines[0], list: () => machines, get: (id) => machines.find((m) => m.id === id), transportOf: () => () => {}, subscribe: () => () => {} },
+    { createStore: () => store('far', 'p-far') });
+  const now = () => { const s = multi.getState(); return [s.activeChatId, s.live.error]; };
+  assert.equal(await multi.addChat({ projectId: 'p-here' }), 'here1');
+  assert.equal(await multi.addChat({ projectId: 'p-far', quiet: true }), 'far2');
+  assert.deepEqual(now(), ['here1', null]); // quiet: the chat showing stays
+  assert.equal(await multi.addChat({ projectId: 'p-far', agent: 'none' }), null);
+  assert.deepEqual(now(), ['here1', 'No such agent.']);
+  assert.equal(await multi.addChat({ projectId: 'p-far', title: 'Work' }), 'far3');
+  assert.equal(now()[0], 'far3');
+  assert.deepEqual(made.map(([name]) => name), ['here', 'far', 'far']);
+  assert.equal(await multi.addChat({}), 'far4'); // no project: the machine showing
+});
+
 test('expandAddress: a bare MagicDNS name or a scheme-less ts.net name becomes an https address; nothing else gets looser', () => {
   const at = (raw) => expandAddress(raw, 'tail1234.ts.net');
   assert.equal(at('my-server'), 'https://my-server.tail1234.ts.net');

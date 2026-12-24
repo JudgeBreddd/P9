@@ -118,7 +118,8 @@ test('/next: @ lists chats, a pick is coloured and links on send, the row under 
     await box.fill((title === 'Seed order' ? '/goal ' : '') + 'And @' + title.slice(0, 5).trim()); await list.waitFor(); await box.press('Enter'); await box.press('Enter');
     await until(async () => (await linksOf()).includes(ids[title]), title + ' linked');
   }
-  await page.waitForFunction(() => document.querySelectorAll('[data-slot="link-row"] > [data-slot="link"]').length === 4);
+  // Four names already show before the last link reaches the page, so the wait is for the newest name, not for the count.
+  await row.locator('> [data-slot="link"]').first().filter({ hasText: '@Capcom' }).waitFor();
   assert.deepEqual(await row.locator('> [data-slot="link"]').allInnerTexts(), ['@Capcom', '@Compost notes', '@Plant labels', '@Watering plan']);
   assert.equal(await row.locator('[data-slot="link-more"]').innerText(), '+2');
   assert.notEqual(await colour(row.getByRole('button', { name: '@Capcom' })), codex);
