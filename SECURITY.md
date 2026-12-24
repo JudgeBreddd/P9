@@ -1289,8 +1289,11 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     that turn, in no chat list and reachable by no agent, and the copy answers in the same
     no-write turn: its approvals are rejected whatever mode the helper is in, and it has seen
     nothing of the turn still running, which the question tells it. One copy serves every
-    question of that turn. It is removed with its agent process when the helper's turn ends (once
-    it has answered what it holds), when the helper is deleted, and at P9's next start. Where no
+    question of that turn. For as long as it lives the copy stays in the no-write mode, P9's
+    changing tools refuse it, and a question its agent asks the user is cancelled. What the
+    helper's agent reads of it later is P9's line with the asker's words quoted. It is removed
+    with its agent process when the helper's turn ends or its agent stops (once it has answered
+    what it holds), at once when the helper is deleted, and at P9's next start. Where no
     copy can be made, or the copy fails, the question waits for the turn's end as above: an
     answer only ever comes from the helper or its copy. What the copy used is counted on the
     helper. A sprint worker's chat is never copied.
