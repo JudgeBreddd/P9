@@ -264,9 +264,9 @@ export const MAX_IMAGES = 4, MAX_FILES = 4, MAX_SENT = 12 * 1024 * 1024 - 64 * 1
 export const overLimit = list => list.filter(a => !a.file).length > MAX_IMAGES || list.filter(a => a.file).length > MAX_FILES || list.reduce((n, a) => n + a.data.length, 0) > MAX_SENT;
 export const overCap = (quotes, text) => quoted(quotes, text).length > MAX_TEXT;
 // A quote picked out of a reply on /next carries about one sentence on each side as context: sent as one line under the
-// quote, the pick written as [quoted part]. A line break in it is sent as a space, so the line's end is the context's
+// quote, the pick written as [quoted part]. Any break in it is sent as a space, so the line's end is the context's
 // end and nothing after it can be read as part of it. A quote from the old screen has no context.
-const oneLine = s => (s ?? '').replace(/\s*\n\s*/g, ' ');
+const oneLine = s => (s ?? '').replace(/\s+/g, ' ');
 export const quoted = (quotes, text) => [...(quotes || []).map(q => q.text.replace(/^/gm, '> ')
   + (q.before || q.after ? `\n\nIn context: ${oneLine(q.before)}[quoted part]${oneLine(q.after)}` : '')
   + (q.comment ? '\n\n' + q.comment : '')), text].filter(Boolean).join('\n\n');
@@ -278,7 +278,7 @@ const ONE_LINE = /(> .*(?:\n> .*)*)\n\nIn context: (.{0,300}?)\[quoted part\](.{
 // Messages sent earlier carry the context in quote marks as `Context: "..."`, with the reply's own line breaks: after the
 // pick one sentence, with a line break only behind the marks that close the pick's own.
 const CLOSERS = `[.!?"')\\] ]{0,20}`;
-const sentQuote = after => new RegExp(`(> .*(?:\\n> .*)*)(?:\\n\\nContext: "((?:(?!\\n\\n> )[^]){0,300}?)\\[quoted part\\](${after})"|(?!\\n\\n(?:Context: "|In context: )))(?=\\n\\n|$)`, 'y');
+const sentQuote = after => new RegExp(`(> .*(?:\\n> .*)*)(?:\\n\\nContext: "((?:(?!\\n\\n> )[^]){0,300}?)\\[quoted part\\](${after})"|(?!\\n\\n(?:Context: "|In context: .*\\[quoted part\\])))(?=\\n\\n|$)`, 'y');
 const SENT_QUOTE = sentQuote(`(?:${CLOSERS}\\n\\s{0,20})??.{0,300}?`), PAST_CLOSER = sentQuote(`${CLOSERS}"${CLOSERS}\\n\\s{0,20}(?!> ).{1,300}?`);
 // The quote at `at`. The earlier form can read two ways (a quote mark that ends a paragraph may close the Context line,
 // or be the reply's own or the comment's): it is read on past the first only if that pairs up the quote marks; else it
