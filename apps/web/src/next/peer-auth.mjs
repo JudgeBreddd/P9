@@ -1,6 +1,7 @@
 // Silent cross-machine pass redemption for phone clients and linked-peer discovery for both desktop and phone.
 // Lazy-loaded via multi-store.mjs after first paint so startup JS carries none of it.
 import { phoneChat } from './phone-chat.mjs';
+import { peerPassFailure } from '../../../../packages/protocol/machine.mjs';
 
 /** @param {{ primaryChat: any, machineId: string, baseUrl: string, fetch?: typeof globalThis.fetch }} opts */
 export function createPhonePeerTransport({ primaryChat, machineId, baseUrl, fetch = globalThis.fetch }) {
@@ -12,9 +13,9 @@ export function createPhonePeerTransport({ primaryChat, machineId, baseUrl, fetc
     inflight = (async () => {
       let asked;
       try { asked = await primaryChat('machinePeer', { machineId }); } catch { asked = null; }
-      if (asked?.status !== 200 || typeof asked.body?.pass !== 'string') return false;
+      if (asked?.status !== 200 || typeof asked.body?.pass !== 'string') return peerPassFailure(asked);
       // The pass goes only to the address the daemon has for this machine, never a stale saved one or a redirect.
-      if (typeof asked.body.origin === 'string' && asked.body.origin !== baseUrl) return false;
+      if (typeof asked.body.origin === 'string' && asked.body.origin !== baseUrl) return peerPassFailure(asked);
       try {
         const res = await fetch(baseUrl + '/auth/pass', {
           method: 'POST',
@@ -25,11 +26,11 @@ export function createPhonePeerTransport({ primaryChat, machineId, baseUrl, fetc
           body: JSON.stringify({ pass: asked.body.pass }),
         });
         const body = await res.json().catch(() => ({}));
-        if (res.status !== 200 || typeof body?.csrf !== 'string' || !body.csrf) return false;
+        if (res.status !== 200 || typeof body?.csrf !== 'string' || !body.csrf) return peerPassFailure({ status: res.status, body });
         csrf = body.csrf;
-        return true;
+        return null;
       } catch {
-        return false;
+        return peerPassFailure();
       }
     })().finally(() => { inflight = null; });
     return inflight;
@@ -38,13 +39,14 @@ export function createPhonePeerTransport({ primaryChat, machineId, baseUrl, fetc
   const inner = phoneChat({ baseUrl, fetch, csrf: () => csrf });
 
   return async (action, payload = {}) => {
-    if (!csrf) await ensurePass();
-    let res = await inner(action, payload);
-    if (res?.status === 401) {
-      csrf = '';
-      if (await ensurePass()) res = await inner(action, payload);
-    }
-    return res;
+    // A reachability probe can use the existing cookie. Only a reachable peer that requests sign-in needs a pass.
+    const probe = action === 'machine' && payload && !Object.keys(payload).length;
+    const failure = !csrf && !probe ? await ensurePass() : null;
+    const res = await inner(action, payload);
+    if (res?.status !== 401) return res;
+    csrf = '';
+    const authFailure = failure ?? await ensurePass();
+    return authFailure ?? inner(action, payload);
   };
 }
 

@@ -356,7 +356,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
           <div className="space-y-1">
             <p className="text-sm">Approve code <strong className="font-mono">{outbound.code}</strong> on {outbound.peerName} to finish.</p>
             {outbound.why && <p className="text-muted-foreground">{outbound.why.replace(/[.]?$/, ".")}</p>}
-            <p className="text-muted-foreground">{where && "On the receiving computer, switch its P9 window to This computer first. "}Open Settings → Remote Connect → Your machines and approve the matching code.</p>
+            <p className="text-muted-foreground">If that P9 window is showing another machine, switch it to This computer first. Open Settings → Remote Connect → Your machines and approve the matching code.</p>
           </div>
           <Button variant="ghost" size="sm" onClick={() => void cancelCode(outbound)}>Cancel</Button>
         </div>
@@ -367,7 +367,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
           {isDesktop && <p className="py-1.5 text-xs text-muted-foreground">Linking turns on the private HTTPS address. If a Linux machine has no P9, linking over SSH installs the full app there to run all the time.</p>}
           {isDesktop && tailnet && <MachineList tailnet={tailnet} linked={linkedHosts} busy={busyLinking} where={where} again={lookAgain} pick={(m: Machine) => void linkTo(m.host, "https://" + m.address)} />}
           {ssh.job && <LinkProgress key={ssh.job.phase + ssh.job.error} job={ssh.job} where={where} start={(body) => void startSsh(body)} cancel={ssh.cancel} dismiss={ssh.clear}
-            code={originOf(ssh.job) ? () => { const job = ssh.job!; const origin = originOf(job)!; ssh.clear(); void askCode(origin, job.phase === "failed" ? linkWhy(job) : undefined) } : undefined} />}
+            code={originOf(ssh.job) ? () => { const job = ssh.job!; const origin = originOf(job)!; ssh.clear(); void askCode(origin, job.phase === "failed" ? linkWhy(job, true) : undefined) } : undefined} />}
           <form className="flex items-center gap-2 py-2" onSubmit={(e) => void startLink(e)}>
             <Input value={peerUrl} onChange={(e) => setPeerUrl(e.currentTarget.value)} onFocus={() => void readTailnet()} placeholder="Machine name or https address" aria-label="Machine address to link" maxLength={256} autoComplete="off" spellCheck={false} className="flex-1" />
             <Button type="submit" disabled={busyLinking}>{busyLinking ? "Linking…" : "Link machine"}</Button>

@@ -643,7 +643,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     assert.deepEqual((await code.locator('p').allTextContents()).slice(0, 2), [
       'Approve code 123456 on studio to finish.', 'studio does not answer over SSH.',
     ]);
-    await code.getByText('switch its P9 window to This computer first').waitFor();
+    await code.getByText('switch it to This computer first').waitFor();
     assert.deepEqual(codes, ['https://studio' + TAIL]);
     await shots('o553-code');
     await code.getByRole('button', { name: 'Cancel' }).click();
@@ -728,7 +728,8 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await shots('machine-link-ssh-fallback');
     await button('Use a code instead').click();
     await code.getByText('Approve code 123456 on studio to finish.').waitFor();
-    await code.getByText('connecting to studio over SSH').waitFor();
+    await code.getByText('P9 stopped while connecting to studio over SSH.', { exact: true }).waitFor();
+    assert.doesNotMatch(await code.innerText(), /try again/i);
     assert.equal(codes.length, sent + 1);
     await code.getByRole('button', { name: 'Cancel' }).click();
 

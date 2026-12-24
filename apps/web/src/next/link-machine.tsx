@@ -29,14 +29,15 @@ export const nameOf = (job: Job) => job.name ?? hostOf(job).split(".")[0]
 // ssh itself could not do it, so the 6-digit code still can. A changed host key is not one: that stops the link.
 const NO_SSH = /^(ssh-(refused|jump-password|key-needed|failed|missing)|server-.+|no-p9-there)$/
 export const codeCan = (job: Job) => job.phase === "failed" && NO_SSH.test(job.error ?? "")
-export const requestFailed = (name: string) =>
-  `P9 could not request a link from ${name}. Check that P9 is running there and that the address and port match Private HTTPS address in Settings, then try again.`
+export const requestFailed = (name: string, reasonOnly = false) =>
+  `P9 could not request a link from ${name}.` + (reasonOnly ? "" : " Check that P9 is running there and that the address and port match Private HTTPS address in Settings, then try again.")
 
-// Why it failed, in words with no full stop where the code's own line follows (codeCan).
-export const linkWhy = (job: Job) => {
+// A code can carry the reason while its approval instructions tell the user what to do next.
+export const linkWhy = (job: Job, reasonOnly = false) => {
   const name = nameOf(job)
   const closing = job.failedAt === "approving" ? "approving the request" : job.failedAt === "completing" ? "finishing the link" : ""
   const prefix = closing ? `P9 stopped while ${closing} with ${name}. ` : ""
+  const advice = (reason: string, action: string) => reasonOnly ? reason : reason + " " + action
   const said: Record<string, string> = {
     "link-request-failed": requestFailed(name),
     "invalid-peer-response": closing ? `P9 could not verify the reply from ${name}. Update P9 there, then try again.` : requestFailed(name),
@@ -48,11 +49,11 @@ export const linkWhy = (job: Job) => {
     "ssh-key-needed": `${name} takes only an ssh key, and this machine has none for it`,
     "server-unreachable": `${name} does not answer over SSH`,
     "no-p9-there": `P9 found no P9 on ${name}, and can install it over SSH only on Linux`,
-    "windows-not-running": `P9 on ${name} did not answer. On Windows it runs only while its user is signed in there, and SSH must log in as that user. Check both, then press Try again.`,
-    "address-failed": `P9 could not turn on private HTTPS on ${job.where === "here" ? "this machine" : name} while linking ${name}. Check Tailscale there, then try again.`,
+    "windows-not-running": advice(`P9 on ${name} did not answer. On Windows it runs only while its user is signed in there, and SSH must log in as that user.`, "Check both, then press Try again."),
+    "address-failed": advice(`P9 could not turn on private HTTPS on ${job.where === "here" ? "this machine" : name} while linking ${name}.`, "Check Tailscale there, then try again."),
     "install-failed": installWhy(name, { phase: "failed", error: job.why, tail: job.tail, need: job.need, server: job.server }),
     "already-there": installWhy(name, { phase: "already-there" }),
-    "update-failed": `Updating P9 on ${name} stopped. ${job.why === "timed-out" ? "The update may still be running there. " : job.why === "rolled-back" ? "P9 could not keep the new version. " : ""}Check the update there, then try again.`,
+    "update-failed": advice(`Updating P9 on ${name} stopped.${job.why === "timed-out" ? " The update may still be running there." : job.why === "rolled-back" ? " P9 could not keep the new version." : ""}`, "Check the update there, then try again."),
     "self-link": `${name} is this machine.`,
     "other-machine": `Another machine answered at ${name}'s address, so P9 did not link it.`,
     "linked-elsewhere": `${name} says it is a machine you have linked already${job.address ? `, at ${job.address}` : ""}. If it is, unlink that one under Your machines, then press Try again.`,
@@ -62,13 +63,13 @@ export const linkWhy = (job: Job) => {
     "rate-limited": `${name} has had too many link requests. Try again in 5 minutes.`,
   }
   if (Object.hasOwn(said, job.error ?? "")) return prefix + said[job.error ?? ""]
-  if (closing) return prefix + "Check that P9 and Tailscale are running on both machines, then try again."
+  if (closing) return advice(prefix.trim(), "Check that P9 and Tailscale are running on both machines, then try again.")
   if (NO_SSH.test(job.error ?? "")) return `P9 on ${name} did not answer over SSH`
-  if (job.failedAt === "linking") return requestFailed(name)
+  if (job.failedAt === "linking") return requestFailed(name, reasonOnly)
   if (job.failedAt === "address") return said["address-failed"]
   if (job.failedAt === "updating") return said["update-failed"]
-  if (job.failedAt === "installing") return `P9 stopped while installing on ${name}. Check that the machine is online and has room to install P9, then try again.`
-  return `P9 stopped while connecting to ${name} over SSH. Check that SSH can reach it, then try again.`
+  if (job.failedAt === "installing") return advice(`P9 stopped while installing on ${name}.`, "Check that the machine is online and has room to install P9, then try again.")
+  return advice(`P9 stopped while connecting to ${name} over SSH.`, "Check that SSH can reach it, then try again.")
 }
 
 // The one job P9 runs. ended: it stopped or finished while this page was open; mine: it was started from here.
