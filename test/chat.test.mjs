@@ -1270,7 +1270,7 @@ test('agents see only allowlisted environment names, in a new session and a resu
   // A unit without a PATH line still finds tmux in ~/.local/bin, once, after the system directories.
   assert.equal(childEnv({ HOME: '/h', PATH: '/usr/bin' }, 'linux').PATH, '/usr/bin:/h/.local/bin:/h/.local/share/p9/bin');
   assert.equal(childEnv({ HOME: '/h', PATH: '/h/.local/bin:/usr/bin' }, 'linux').PATH, '/h/.local/bin:/usr/bin:/h/.local/share/p9/bin');
-  assert.equal(childEnv({ HOME: '/h', PATH: '/usr/bin' }, 'darwin').PATH, '/usr/bin');
+  assert.equal(childEnv({ HOME: '/h', PATH: '/usr/bin' }, 'darwin').PATH, '/usr/bin:/h/.local/bin:/h/.local/share/p9/bin');
   console.log(`PASS child env: agent saw ${fresh.length} names (no sentinel, no API key), same after resume`);
 });
 

@@ -6,7 +6,7 @@ on:
   push:
     branches: [o600-mac-window, o600-mac-agents] # TEMPORARY: out before the PR
   pull_request:
-    paths: ['packages/files/**', 'apps/desktop/mac*.mjs', 'apps/desktop/updater.mjs', 'apps/desktop/start.cjs', 'apps/web/src/next/mac-welcome.tsx',
+    paths: ['packages/files/**', 'apps/server/main.mjs', 'apps/server/process-tree.mjs', 'apps/server/terminals.mjs', 'apps/desktop/mac*.mjs', 'apps/desktop/updater.mjs', 'apps/desktop/start.cjs', 'apps/web/src/next/mac-welcome.tsx',
       'scripts/package-mac.mjs', 'scripts/mac-check.mjs', '.github/workflows/mac-app.yaml']
 
 permissions:
@@ -72,3 +72,7 @@ jobs:
       - name: Every file safety test
         if: ${{ !cancelled() }}
         run: node --test test/files.test.mjs test/save-faults.test.mjs test/file-protection.test.mjs test/file-edit.test.mjs test/folder-copy.test.mjs test/xfer.test.mjs test/path-links.test.mjs
+      - run: brew install tmux
+      - name: The daemon - its lock, terminals, macros, and the processes a Stop ends
+        if: ${{ !cancelled() }}
+        run: node --test --test-timeout=180000 test/startup.test.mjs test/events-escape.test.mjs test/o653-uncapped.test.mjs test/terminals-recovery.test.mjs test/terminal-unavailable.test.mjs test/macros.test.mjs

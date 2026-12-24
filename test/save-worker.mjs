@@ -60,7 +60,13 @@ function breakCalls(calls) {
   };
 }
 breakCalls(fs);
-if (process.platform === 'darwin') breakCalls((await import('../packages/files/darwin.mjs')).calls);
+if (process.platform === 'darwin') {
+  // Node's warning that node:ffi is experimental would join the lines the tests read (index.mjs's quietFfi, not loaded yet).
+  const emitWarning = process.emitWarning;
+  process.emitWarning = () => {};
+  breakCalls((await import('../packages/files/darwin.mjs')).calls);
+  process.emitWarning = emitWarning;
+}
 if (fault === 'real-full-shared') {
   execFileSync('mount', ['-t', 'tmpfs', '-o', 'size=1m', 'p9-shared-save-test', path.dirname(workspace)]);
   await fs.mkdir(workspace);

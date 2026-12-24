@@ -1,4 +1,4 @@
-import { spawn, execFile } from 'node:child_process';
+import { spawn, execFile, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -172,26 +172,45 @@ export function jobStatus(file) {
   try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; }
 }
 
-// The processes under root, each with its start time and program name (/proc/<pid>/stat), so stillAlive can tell a
-// leftover from a new process that reused its pid. Linux only; elsewhere an empty list.
-export function descendants(root) {
-  if (process.platform !== 'linux') return [];
-  const all = new Map();
-  for (const name of (() => { try { return readdirSync('/proc'); } catch { return []; } })()) {
-    if (!/^\d+$/.test(name)) continue;
-    const entry = procStat(Number(name));
-    if (entry) all.set(entry.pid, entry);
-  }
+// The processes under root, each with its start time and program name, so stillAlive can tell a leftover from a new
+// process that reused its pid: /proc/<pid>/stat on Linux, ps on a Mac, an empty list on Windows. null when ps could not
+// say, which endTree never reads as "none".
+export function descendants(root, platform = process.platform) {
+  if (platform === 'win32') return [];
+  const all = running(null, platform);
+  if (!all) return null;
   const found = [], queue = [root];
   while (queue.length) {
     const parent = queue.shift();
     for (const entry of all.values()) if (entry.ppid === parent && entry.state !== 'Z') { found.push(entry); queue.push(entry.pid); }
   }
+  if (platform === 'darwin') return found.map(({ pid, start, name }) => ({ pid, start, name }));
   // The program's file name, not comm: a process can set comm to any text (process.title), and a script's is its file name.
   const program = (pid) => { try { return path.basename(readlinkSync(`/proc/${pid}/exe`)).replace(/ \(deleted\)$/, ''); } catch { return 'unknown'; } };
   return found.map(({ pid, start }) => ({ pid, start, name: program(pid) }));
 }
-export const stillAlive = (list) => list.filter(({ pid, start }) => { const now = procStat(pid); return now && now.start === start && now.state !== 'Z'; });
+// Those of the list that still run, or null when ps could not say.
+export function stillAlive(list, platform = process.platform) {
+  if (!list.length) return [];
+  const now = running(list.map(({ pid }) => pid), platform);
+  return now && list.filter(({ pid, start }) => now.get(pid)?.start === start && now.get(pid).state !== 'Z');
+}
+// Processes by pid: those asked for, or all of them.
+function running(pids, platform) {
+  if (platform === 'darwin') return psList(pids);
+  pids ??= (() => { try { return readdirSync('/proc'); } catch { return []; } })().filter((name) => /^\d+$/.test(name)).map(Number);
+  return new Map(pids.map((pid) => [pid, procStat(pid)]).filter(([, entry]) => entry));
+}
+// A Mac has no /proc. lstart is the start time to the second, in a fixed zone and language so two reads compare; comm is
+// the program's path there. ps ends with 1 when none of the asked pids runs; any other failure is null, never "none".
+// ponytail: one blocking ps (about 10 ms) per look, at a Stop only.
+function psList(pids) {
+  const { status, stdout, stderr } = spawnSync('/bin/ps', ['-ww', ...(pids ? ['-p', pids.join()] : ['-ax']), '-o', 'pid=,ppid=,pgid=,state=,lstart=,comm='],
+    { encoding: 'utf8', timeout: 5000, maxBuffer: 32 * 1024 * 1024, env: { LC_ALL: 'C', TZ: 'UTC' } });
+  if (status !== 0 && !(pids && status === 1 && !stdout.trim() && !stderr.trim())) return null;
+  return new Map(stdout.split('\n').map((line) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S)\S*\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s+(.*\S)/.exec(line)).filter(Boolean)
+    .map(([, pid, ppid, pgrp, state, start, comm]) => [Number(pid), { pid: Number(pid), ppid: Number(ppid), pgrp: Number(pgrp), state, start, name: path.basename(comm) }]));
+}
 function procStat(pid, proc = '/proc') {
   try {
     const text = readFileSync(`${proc}/${pid}/stat`, 'utf8'), close = text.lastIndexOf(')');
@@ -238,13 +257,13 @@ export function sweepJobFiles(dir = os.tmpdir(), now = Date.now()) {
 
 // A watched tree gets tree.cap = { peak, max, oom } (bytes; oom when the kernel killed it for memory), or null when
 // nothing could be read; the result is the same 'stopped' or 'cleanup-failed' as for any tree.
-// before: descendants() read before the Stop, for a tree with no scope or job. Each signal goes to the group and to every
+// before: descendants() read before the Stop, for a tree with no scope or job (null: it could not be read). Each signal goes to the group and to every
 // listed process still alive, so one that left the group (setsid) gets the same SIGTERM, then SIGKILL; those that were
 // outside the group are kept as tree.escaped, and one still alive after the SIGKILL makes the result cleanup-failed.
 // ponytail: only what descendants() saw is listed: a double-forked daemon whose parent already exited was handed to init
 // before the Stop, so it is neither listed nor signalled (that needs a subreaper). stillAlive checks the start time just
 // before each kill; a pid reused in that gap could still be signalled.
-export async function endTree(tree, before = []) {
+export async function endTree(tree, before = [], platform = process.platform) {
   const { child, unit, job } = tree;
   if (unit) {
     if (tree.watch) tree.cap = await scopeCap(unit);
@@ -275,11 +294,13 @@ export async function endTree(tree, before = []) {
   }
   const group = () => { try { process.kill(-child.pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
   // Read before any signal: the listed processes outside the agent's group left it.
-  tree.escaped = stillAlive(before).filter((p) => procStat(p.pid)?.pgrp !== child.pid);
-  const alive = () => group() || stillAlive(before).length > 0;
+  const left = () => before && stillAlive(before, platform), groups = before?.length ? running(before.map((p) => p.pid), platform) : null;
+  tree.escaped = (left() ?? []).filter((p) => groups?.get(p.pid)?.pgrp !== child.pid);
+  // What could not be listed counts as alive, so Stop never reports success it could not confirm; it gets no signal.
+  const alive = () => group() || left()?.length !== 0;
   for (const signal of ['SIGTERM', 'SIGKILL']) {
     try { process.kill(-child.pid, signal); } catch { /* already gone */ }
-    for (const left of stillAlive(before)) try { process.kill(left.pid, signal); } catch { /* already gone */ }
+    for (const { pid } of left() ?? []) try { process.kill(pid, signal); } catch { /* already gone */ }
     for (let i = 0; i < 20 && alive(); i++) await wait(25);
   }
   return alive() ? 'cleanup-failed' : 'stopped';

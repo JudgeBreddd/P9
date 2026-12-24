@@ -31,6 +31,7 @@ const libc = ffi.dlopen('/usr/lib/libSystem.B.dylib', {
   [wide('readdir')]: { return: 'pointer', arguments: ['pointer'] },
   closedir: { return: 'int32', arguments: ['pointer'] },
   __error: { return: 'pointer', arguments: [] },
+  clock_gettime_nsec_np: { return: 'uint64', arguments: ['int32'] },
 }).functions;
 
 const O_CLOEXEC = 0x1000000, AT_SYMLINK_NOFOLLOW = 0x20, RENAME_EXCL = 0x4, F_GETPATH = 50, PATH_MAX = 1024;
@@ -50,6 +51,9 @@ const openAt = (folder, name, flags, mode = 0) =>
 
 // A name inside an open folder. As text it reads /<name>, for a message or a test's fault.
 export const at = (folder, name) => ({ folder, name, toString: () => '/' + name });
+
+// Milliseconds on a clock that never jumps and counts through sleep (CLOCK_MONOTONIC_RAW), for the terminal's leases.
+export const boot = () => Number(libc.clock_gettime_nsec_np(4)) / 1e6;
 
 // The path an open file or folder has now, spelled as the disk spells it.
 export async function where(handle) {

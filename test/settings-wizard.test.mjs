@@ -18,12 +18,12 @@ async function wizardDaemon(t) {
   const bin = await mkdtemp(path.join(os.tmpdir(), 'p9-bin-'));
   t.after(() => rm(bin, { recursive: true, force: true }));
   await writeFile(path.join(bin, 'claude'), '#!/bin/sh\n[ "$1" = --version ] && { echo 99.0.0; exit 0; }\nexit 9\n', { mode: 0o755 });
-  return daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake, '--terminal-platform', 'darwin'], path: bin + path.delimiter + process.env.PATH }));
+  return daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake, '--terminal-platform', 'none'], path: bin + path.delimiter + process.env.PATH }));
 }
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const call = (instance, route) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method: 'GET', headers: authenticated(instance.credentials) })
   .then((result) => JSON.parse(result.text));
-// darwin: no terminal check, so the agent is the only check left.
+// No terminal backend: no terminal check, so the agent is the only check left.
 const signedIn = (instance) => mkdir(path.join(instance.directory, '.claude'), { recursive: true })
   .then(() => writeFile(path.join(instance.directory, '.claude', '.credentials.json'), '{}'));
 // A /next window with a fresh profile. first: the runner's P9_FIRST_RUN=off dropped, so the wizard opens itself.

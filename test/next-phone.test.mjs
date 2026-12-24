@@ -2881,11 +2881,11 @@ test('a phone\'s /next opens the Chats list on a swipe right from the left half,
 // runs: the phone cannot carry the admin password, so its Terminal says in words that this step is finished in the P9
 // desktop app on a computer: no command, no terminal button, no Copy. The daemon's /terminals answers tmux-not-found (routed).
 test('no terminal backend: a phone\'s /next Terminal says so with the daemon\'s reason, never Not connected, and New does not change it', { timeout: 120000 }, async (t) => {
-  const server = await remoteDaemon(t, { setup, args: ['--terminal-platform', 'darwin'] });
+  const server = await remoteDaemon(t, { setup, args: ['--terminal-platform', 'none'] });
   const { page, errors } = await phonePage(t, server, 'next-no-backend');
   await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Terminal', exact: true }).click();
   const note = page.locator('[data-slot="dev-terminal-note"]'), state = page.locator('[data-slot="dev-terminal-state"]');
-  const want = "Terminal isn't available on this computer yet: P9 has no terminal for macOS yet.";
+  const want = "Terminal isn't available on this computer yet: P9 has no terminal for this system yet.";
   await note.filter({ hasText: want }).waitFor({ timeout: 20000 });
   const before = await state.innerText();
   assert.doesNotMatch(before, /Not connected/);
