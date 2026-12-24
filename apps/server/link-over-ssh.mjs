@@ -93,8 +93,13 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
       const started = await startWindows(host, ssh, job.signal);
       live();
       if (started === 'none') throw stop('failed', 'no-p9-there');
-      if (started !== 'ok') throw new Error('server-not-answering');
-      return connectSoon(host, connectPipe, WINDOWS_START_MS); // PowerShell's own start there can take 20 s
+      // Its task runs only while its user is signed in there. Nothing there tells P9 that nobody is, so the message names that rule.
+      const silent = stop('failed', 'windows-not-running');
+      if (started !== 'ok') throw silent;
+      return connectSoon(host, connectPipe, WINDOWS_START_MS).catch((late) => { // PowerShell's own start there can take 20 s
+        live();
+        throw /^server-(no-p9|not-answering)$/.test(late.message) ? silent : late;
+      });
     }
   };
   // The full P9, running all the time: a machine is linked so that it can be reached later.

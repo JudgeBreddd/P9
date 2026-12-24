@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, readdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { connectWindows } from '../apps/desktop/remote-windows.mjs';
 import { asksPassword } from '../apps/server/link-over-ssh.mjs';
@@ -386,6 +386,27 @@ test('A connection to a Windows machine leaves no ssh and no credentials once it
     assert.ok(!existsSync(other));
   }
 });
+
+test('Link over ssh to a Windows machine: a lost connection is not a machine without P9, and one nobody is signed in to says so', { timeout: 60000, skip }, async (t) => {
+  const b = await remoteDaemon(t), ssh = await sshTo(), a = await remoteDaemon(t, { setup: () => ({ env: ssh.env }) });
+  for (const [host, error] of [['windows-git-lost', 'server-not-answering'], ['windows-signed-out', 'windows-not-running']]) {
+    const end = await link(a.desk, { ssh: host });
+    assert.deepEqual([end.phase, end.error], ['failed', error], host + ' ' + JSON.stringify(end));
+  }
+  // The read before the start and the first one after it are lost: the wait goes on.
+  await ssh.start(`ln -s '${b.state}' '${path.join(ssh.runtime, 'p9-foundation')}'\n`);
+  const done = await link(a.desk, { ssh: 'windows-dropped' });
+  assert.equal(done.phase, 'done', JSON.stringify(done));
+});
+
+test('An ssh that cannot start ends the request to a Windows machine, not P9', { timeout: 30000, skip }, async (t) => {
+  const b = await remoteDaemon(t), ssh = await sshTo(b.state), program = path.join(ssh.bin, 'ssh'), folder = path.join(ssh.top, 'link', 'gone');
+  const tunnel = await connectWindows({ host: 'windows-b', ssh: program, folder });
+  t.after(() => tunnel.close());
+  await rename(program, program + '-gone');
+  await assert.rejects(tunnel.check(5000), (error) => !/timeout/i.test(error.message)); // an uncaught error would fail this test
+});
+
 test('Link over ssh to a Windows P9 from before private addresses says to update it there', { timeout: 60000, skip }, async (t) => {
   const state = await mkdtemp(path.join(os.tmpdir(), 'p9-old-')), socketPath = path.join(state, 'daemon.sock'), asked = [];
   const old = createServer((req, res) => {
@@ -616,6 +637,14 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Try again').click();
     await progress.waitFor();
     assert.deepEqual(asked.at(-1), { ssh: 'studio' + TAIL });
+
+    // Nobody is signed in there: a code can't reach that P9 either.
+    job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'windows-not-running' };
+    await failed.getByText('only while its user is signed in').waitFor();
+    assert.equal(await button('Use a code instead').count(), 0);
+    await shots('o553-windows-signed-out');
+    await button('Try again').click();
+    await progress.waitFor();
 
     job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'linked-elsewhere', address: 'https://attic' + TAIL };
     await failed.getByText('linked already, at https://attic' + TAIL).waitFor();

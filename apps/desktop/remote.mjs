@@ -176,6 +176,7 @@ export async function sshCall(run, ssh, host, argv, options = {}, callback) {
   const ask = password ? await askpass(() => given ? null : (given = true, password)).catch(() => null) : null;
   options = { windowsHide: true, env: ENV(), ...options };
   const child = run(ssh, ask ? [...ASKING, ...argv] : argv, ask ? { ...options, env: { ...options.env, ...ask.env } } : options, ...(callback ? [callback] : []));
+  child.on('error', () => {}); // an ssh that can't start says so before a caller that awaits this can listen
   if (ask) child.once('close', () => ask.close().catch(() => {}));
   return child;
 }

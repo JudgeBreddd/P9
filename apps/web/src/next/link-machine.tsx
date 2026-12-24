@@ -40,6 +40,7 @@ export const linkWhy = (job: Job) => {
     "ssh-key-needed": `${name} takes only an ssh key, and this machine has none for it`,
     "server-unreachable": `${name} does not answer over SSH`,
     "no-p9-there": `P9 found no P9 on ${name}, and can install it over SSH only on Linux`,
+    "windows-not-running": `P9 on ${name} did not answer. On Windows it runs only while its user is signed in: sign in there, then press Try again.`,
     "address-failed": `P9 could not turn on the private https address of ${job.where === "here" ? "this machine" : name}. Press Try again in a moment.`,
     "install-failed": installWhy(name, { phase: "failed", error: job.why, tail: job.tail, need: job.need, server: job.server }),
     "already-there": installWhy(name, { phase: "already-there" }),
