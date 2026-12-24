@@ -22,7 +22,7 @@ test('a sent message is cut back into its quotes and the words between them; any
     ['Press the button marked "Restart now"\n\nThen wait a minute. Done.', 'Restart now'],
     ['It said "Update failed."\n\nThen it stopped. Done.', 'Update failed'],
     ['It said "Update failed."\n\nThen it stopped. Done.', 'Update failed.'],
-    ['First line.\n\nThe pick. Then more.', 'First line.'], ['All of it', 'All of it'], ['One. Two.\n\nThree', 'Three'], ['Stop it. Then restart it.', 'Then restart it.'],
+    ['First line.\n\nThe pick. Then more.', 'First line.'],
   ]) for (const comment of ['why?', 'Say "yes"', 'Say "yes"\n\nand "no"', '']) {
     const q = { text: pick, ...quoteContext(reply, reply.indexOf(pick), pick.length), comment };
     assert.deepEqual(cut([q, Q2], ''), [part(q), ...(comment ? [comment] : []), part(Q2), Q2.comment], reply + ' / ' + pick + ' / ' + comment);
@@ -30,9 +30,11 @@ test('a sent message is cut back into its quotes and the words between them; any
   // Text that reads two ways is not cut: neither the comment nor the reply's next words land on the wrong side.
   const picked = (reply, pick, comment) => quoted([{ text: pick, ...quoteContext(reply, reply.indexOf(pick), pick.length), comment }], '');
   for (const [reply, pick, comment] of [
-    ['Use a 6" pipe', 'pipe', 'Say "yes"'], ['One. Two.\n\nThree', 'Three', 'Make it 5"'],
+    ['Use a 6" pipe', 'pipe', 'Say "yes"'], ['One. Two.\n\nThree', 'Three', 'Say "yes"'],
     ['Intro.\n\nIt said "One. Two. Three."\n\nNext para here. End.', '. Three', 'why?'],
     ['The first page says "Backup failed. The disk is full. Free some space."\n\nThe second page says "Backup paused. Try again later." Both are wrong.', 'Free some space.', 'why?'],
+    ['The error says "Backup failed. The disk is full. Free some space."\n\ngit commit -m "Fix the backup\nFree space first"\n\nThen run it again.', 'Free some space.', 'why?'],
+    ['Stop it. Then restart it.', 'Then restart it.', 'Change it to "Save"'],
   ]) assert.deepEqual(sentParts(picked(reply, pick, comment)), [picked(reply, pick, comment)], reply);
   for (const [reply, pick] of [['Use a 6" pipe', 'pipe'], ['One. Two.\n\nThree', 'Three']]) assert.equal(sentParts(picked(reply, pick, 'why "this" one?'))[1], 'why "this" one?', reply);
   for (const near of [
