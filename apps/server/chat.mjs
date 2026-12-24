@@ -1084,14 +1084,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // (rate_limit_info). Its cache is then said to last 5 minutes, so nothing is kept warm.
   // Kept in prefs: a chat an update keeps running is at its limit for the next daemon too.
   let limitedMap;
-  const limited = () => limitedMap ??= new Map(Object.entries(pref('plan-limit')));
+  const limited = () => limitedMap ??= new Map(Object.entries(prefs.json('plan-limit', {})));
   const noteLimit = (session, info) => {
     if (!info || session.profile) return;
     const account = session.account ?? '', map = limited();
     const until = info.status === 'rejected' || info.isUsingOverage || info.overageInUse ? (Number.isFinite(info.resetsAt) ? info.resetsAt * 1000 : Number.MAX_SAFE_INTEGER) : undefined;
     if (map.get(account) === until) return;
     if (until === undefined) map.delete(account); else map.set(account, until);
-    setPref('plan-limit', Object.fromEntries(map));
+    prefs.put('plan-limit', Object.fromEntries(map));
   };
   // also (#645 R2-7): a write that lands with this event, in the same transaction. If that joint write fails, the event is
   // still written alone (#645 N7): the message is what matters, also's write (a macro's Last run) is only a label.
