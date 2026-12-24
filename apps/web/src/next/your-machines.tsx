@@ -14,7 +14,7 @@ import { addLinkedPeers } from "./peer-auth.mjs"
 import { ownChat } from "./phone-chat.mjs"
 import { PrivateAddress } from "./private-address"
 import { noLocal } from "./keys.mjs"
-import { MachineList, LinkProgress, useSshLink, running, codeCan, linkWhy, hostOf, nameOf, type Job, type Machine, type Tailnet } from "./link-machine"
+import { MachineList, LinkProgress, useSshLink, running, codeCan, linkWhy, hostOf, nameOf, requestFailed, type Job, type Machine, type Tailnet } from "./link-machine"
 
 type LinkRecord = { machineId: string; name: string; origin: string | null; state: string; created: number }
 type LinkRequest = { id: string; machineId: string; name: string; origin: string | null; code: string; state: string; expires: number }
@@ -131,20 +131,22 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
     let dead = false
     const check = async () => {
       const r = await chat("machineLink", { complete: outbound.requestId }).catch(() => null)
-      if (dead || !r) return
-      if (r.status === 200 && r.body?.link) {
+      if (dead) return
+      if (r?.status === 200 && r.body?.link) {
         const link = r.body.link as LinkRecord
         endCode(outbound.requestId)
         setPeerUrl("")
         setNote("")
         if (cat && link.origin) cat.addMachine({ id: link.machineId, address: link.origin, name: link.name })
         loadLinks()
-      } else if (r.status === 404) {
+      } else if (r?.status === 404) {
         endCode(outbound.requestId)
-        setNote("Link request expired or was refused. Start a new request to try again.")
-      } else if (r.status === 409) {
+        setNote(`The request to link ${outbound.peerName} expired or was refused. Start a new request to try again.`)
+      } else if (r?.status === 409) {
         endCode(outbound.requestId)
         setNote(`${outbound.peerName} is already linked to this machine.`)
+      } else if (!r || r.status >= 400 && r.body?.error !== "approval-required") {
+        setNote(`P9 could not check or finish the link with ${outbound.peerName}. Check that P9 and Tailscale are running on both machines. P9 will keep checking until the request expires.`)
       }
     }
     // A phone may send 600 changes an hour, and each check is one: slower there.
@@ -230,7 +232,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
     replaceCode()
     target.current = { host, origin }
     const started = await ssh.start({ ssh: host })
-    if (started === "no-answer") setNote("P9 did not answer. Try again in a moment.")
+    if (started === "no-answer") setNote(`This P9 did not answer when starting the link to ${host}. Try again in a moment.`)
     else if (started !== "started") await askCode(origin)
   }
 
@@ -243,7 +245,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       const refused: Record<string, string> = {
         "already-linked": `${clean} is already linked to this machine.`,
         "self-link": `${clean} is this machine.`,
-        "too-many-pending": "Too many link requests are waiting. Approve or refuse them, or try again in 10 minutes.",
+        "too-many-pending": `Too many requests are waiting to start the link to ${clean}. Approve or refuse pending requests, or try again in 10 minutes.`,
         "rate-limited": `${clean} has had too many link requests. Try again in 5 minutes.`,
         // What a P9 from before linking answers to every call it does not know.
         "login-required": `${clean} runs a P9 that is too old to link. Update P9 there, then try again.`,
@@ -251,7 +253,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
         "name-not-found": `P9 could not look up the name ${new URL(clean).hostname}. Check the spelling, and that Tailscale is on here and lists that machine.`,
         "peer-unreachable": `${clean} did not answer. Make sure that machine is on and Private https address is on there${new URL(clean).port ? "" : ", or add its port, for example my-server:8445"}.`,
       }
-      setNote((why ? why + ", so P9 asked for a code instead. " : "") + (refused[r?.body?.error] ?? `Could not reach ${clean} (${r?.body?.error || "no answer"}). Make sure Private https address is on there${new URL(clean).port ? "" : ", or add its port, for example my-server:8445"}.`))
+      setNote((why ? why + ", so P9 asked for a code instead. " : "") + (Object.hasOwn(refused, r?.body?.error) ? refused[r.body.error] : requestFailed(clean)))
     }
   }
 
@@ -266,7 +268,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   const startSsh = async (body: Parameters<typeof ssh.start>[0]) => {
     setNote("")
     const started = await ssh.start(body)
-    if (started !== "started") setNote(started === "refused" ? "Check the user name and password: P9 can't use what you typed." : "P9 did not answer. Try again in a moment.")
+    if (started !== "started") setNote(started === "refused" ? `P9 could not start the SSH link to ${body.ssh}. Check the user name and password, then try again.` : `This P9 did not answer when starting the link to ${body.ssh}. Try again in a moment.`)
   }
 
   const answerRequest = async (req: LinkRequest, approve: boolean) => {
@@ -275,7 +277,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
     const r = await (approve
       ? chat("machineLink", { approve: req.id })
       : chat("machineLink", { refuse: req.id })).catch(() => null)
-    if (r?.status !== 200) setNote(`Could not ${approve ? "approve" : "refuse"} ${req.name}; it may have expired.`)
+    if (r?.status !== 200) setNote(`Could not ${approve ? "approve" : "refuse"} the link request from ${req.name}. If it expired, start a new request on ${req.name}.`)
     loadLinks()
   }
 

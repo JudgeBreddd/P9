@@ -691,7 +691,7 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
     await preview.waitFor({ state: 'detached' });
     await input.fill('my-server');
     await input.press('Enter');
-    await section.getByRole('alert').filter({ hasText: 'Could not reach https://my-server.tail1234.ts.net' }).waitFor();
+    await section.getByRole('alert').filter({ hasText: 'could not request a link from https://my-server.tail1234.ts.net' }).waitFor();
     assert.deepEqual(linked, ['https://my-server.tail1234.ts.net']);
 
     // No tailscale to ask: the name is not guessed, and nothing is sent.
@@ -711,7 +711,7 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
     await preview.getByText('https://my-server.tail1234.ts.net').waitFor();
     assert.equal(linked.length, 1, 'an address not yet shown is not sent');
     await input.press('Enter');
-    await section.getByRole('alert').filter({ hasText: 'Could not reach https://my-server.tail1234.ts.net' }).waitFor();
+    await section.getByRole('alert').filter({ hasText: 'could not request a link from https://my-server.tail1234.ts.net' }).waitFor();
     assert.equal(linked.length, 2);
 
     // A name that could not be looked up, and one that did not answer, are said apart.
@@ -722,6 +722,13 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
     answers = () => ({ status: 503, body: { error: 'peer-unreachable' } });
     await input.press('Enter');
     await section.getByRole('alert').filter({ hasText: 'https://my-server.tail1234.ts.net did not answer' }).waitFor();
+
+    answers = () => ({ status: 502, body: { error: 'link-request-failed' } });
+    await input.press('Enter');
+    const failed = section.getByRole('alert').filter({ hasText: 'could not request a link from https://my-server.tail1234.ts.net' });
+    await failed.getByText(/address and port match Private HTTPS address/).waitFor();
+    assert.doesNotMatch(await failed.innerText(), /link-request-failed/);
+    await shots('machine-link-request-failed');
 
     // Linking another machine while a code waits cancels that request, not only its row here.
     const ids = [randomUUID(), randomUUID()];

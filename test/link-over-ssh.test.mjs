@@ -641,7 +641,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Link studio').click();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, error: 'ssh-missing' };
-    await code.getByText('has no ssh program, so link with a code instead.').waitFor();
+    await code.getByText('needs an SSH client on this machine to connect to studio, so link with a code instead.').waitFor();
     await code.getByRole('button', { name: 'Cancel' }).click();
     let sent = codes.length;
     await button('Link studio').click();
@@ -692,6 +692,18 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     assert.equal(await button('Use a code instead').count(), 0);
     await shots('o553-linked-elsewhere');
     await failed.getByRole('button', { name: 'Dismiss' }).click();
+    await button('Link studio').click();
+    await progress.waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'link-request-failed', failedAt: 'linking' };
+    await failed.getByText('P9 could not request a link from studio.').waitFor();
+    assert.doesNotMatch(await failed.innerText(), /link-request-failed/);
+    await shots('machine-link-ssh-request-failed');
+    await failed.getByRole('button', { name: 'Try again' }).click();
+    await progress.waitFor();
+    job = { ...job, phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'peer-unreachable', failedAt: 'completing' };
+    await failed.getByText('P9 stopped while finishing the link with studio.').waitFor();
+    await failed.getByRole('button', { name: 'Dismiss' }).click();
+
     // A jump host that wants a password: P9 can't use ssh there, so the code comes.
     await button('Link studio').click();
     await progress.waitFor();

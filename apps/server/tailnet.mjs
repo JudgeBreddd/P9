@@ -84,14 +84,18 @@ const fetchAt = (address, url, { method, headers, body, signal }) => new Promise
   req.end(body);
 });
 
-// fetch for calls to another P9 (redirect: 'error', headers as an object, a text body or none). A system whose DNS does not
-// know the tailnet's names (one locked to its own DNS server) still gets there: tailscale is asked where the machine is.
+// A known peer can also have a public Funnel address in DNS. Use its tailnet address for P9's private HTTPS calls.
 export const tailnetFetch = async (address, init) => {
+  const url = new URL(address);
+  const host = lower(url.hostname);
+  if (url.protocol === 'https:' && DNS_NAME.test(host) && !isIP(host)) {
+    const ip = await addressOf(host);
+    if (ip) return fetchAt(ip, url, init).catch((error) => { known.delete(host); throw error; });
+  }
   try { return await fetch(address, init); } catch (error) {
-    const url = new URL(address);
-    if (url.protocol !== 'https:' || !['ENOTFOUND', 'EAI_AGAIN'].includes(error?.cause?.code)) throw error;
-    const ip = await addressOf(url.hostname);
-    if (!ip) throw new Error('name-not-found', { cause: error });
-    return fetchAt(ip, url, init).catch((error) => { known.delete(url.hostname); throw error; });
+    if (url.protocol === 'https:' && ['ENOTFOUND', 'EAI_AGAIN'].includes(error?.cause?.code)) {
+      throw new Error('name-not-found', { cause: error });
+    }
+    throw error;
   }
 };

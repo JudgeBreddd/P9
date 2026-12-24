@@ -220,9 +220,9 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
       if (here()) { unlinked = true; await links.removeLink(peer.id); }
       const request = '/machines/links/requests/' + asked.requestId;
       try {
-        if ((await there('POST', request + '/approve')).status !== 200) throw stop('failed', 'approve-failed');
+        if ((await there('POST', request + '/approve')).status !== 200) throw stop('failed', 'approve-failed', { failedAt: 'approving' });
         const finished = await links.finishRequest(asked.requestId);
-        if (finished.status !== 200) throw stop('failed', finished.error ?? 'link-failed');
+        if (finished.status !== 200) throw stop('failed', finished.error ?? 'link-failed', { failedAt: 'completing' });
       } catch (error) {
         // Both sides hold a link or neither does. A request that was used is not there to refuse, and nothing to unlink is fine.
         await there('POST', request + '/refuse').catch(() => {});
@@ -255,11 +255,11 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
       // The end is said once everything is closed, in the same step that lets the next job start.
       running = run(host, password, update === true).catch((error) => {
         const unlinked = error.unlinked || undefined;
-        if (error.stop) return { ...error.stop, unlinked };
+        if (error.stop) return { failedAt: state.phase, ...error.stop, unlinked };
         if (job.signal.aborted) return { phase: 'cancelled' };
         const known = /^(ssh|server)-[a-z0-9-]+$/.test(error.message);
         if (!known) console.error(JSON.stringify({ event: 'P9_LINK_FAILED', phase: state.phase, code: String(error.code ?? error.message).slice(0, 80) }));
-        return { phase: 'failed', error: known ? error.message : 'link-failed', knownHosts: error.knownHosts ?? undefined, unlinked };
+        return { phase: 'failed', failedAt: state.phase, error: known ? error.message : 'link-failed', knownHosts: error.knownHosts ?? undefined, unlinked };
       }).then((end) => { set(end); ended = Date.now(); running = null; forgetPassword(host); });
       return { status: 202, ...state };
     },
