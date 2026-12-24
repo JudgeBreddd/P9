@@ -65,3 +65,5 @@
 /apps/web/src/styles/typeset.css text eol=lf
 /apps/web/src/components/ui/code-block.tsx text eol=lf
 /apps/web/src/components/ui/code-view.tsx text eol=lf
+/apps/web/src/components/ui/badge.tsx text eol=lf
+/apps/web/src/components/ui/spinner.tsx text eol=lf
