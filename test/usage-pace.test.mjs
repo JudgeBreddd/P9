@@ -1,5 +1,5 @@
 // A3 (0.1.9): the pace mark. Each plan window is a row: how much is left, a bar with a tick where even use would be now,
-// a word for ahead / on pace / room to spare, and the time to the reset. /next's Usage page draws them (next-live-2:8141).
+// a word for ahead / on pace / room to spare, and the time to the reset. /next's Usage page draws them (next-live-3's Usage page test).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';

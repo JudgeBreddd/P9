@@ -1,5 +1,5 @@
 // The Files editor (next/code-editor.tsx) as a reader and a typist meet it: at a line of a long file, coloured while typing, at a
-// phone's speed, read-only, with Find open, and with the file's own line ends. The panels it opens from are next-live-2's.
+// phone's speed, read-only, with Find open, and with the file's own line ends. The panels it opens from are next-live-3's.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { A, LIST, chunk, ev, openDist } from './next-live-shared.mjs';
