@@ -1037,8 +1037,11 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   refused by field, never swapped. Outside a sprint any model and effort may be named. A provider profile chat refuses any model.
 - **Who reaches into a running turn.** Only you, a chat's lead and its own workers. A `send_chat`
   from any other chat (one beside it in the project, or one you linked) waits for the turn's end
-  whatever `when` says, behind what you have waiting there, and gets a turn of its own. So an
-  agent you did not put above or below a chat cannot change what that chat is doing mid-turn.
+  whatever `when` says, behind what you have waiting there, and gets a turn of its own. The same
+  holds while the agent works on with no prompt (a background task of its own ended): the message
+  waits for that run's end, and a Stop of the run hands it back to its sender. P9 decides this
+  where the message is delivered, not where it is sent. So an agent you did not put above or
+  below a chat cannot change what that chat is doing while it works.
 - **Notes (`send_chat` with `when: note`).** A note passes information on and asks for nothing: a
   result, a branch that is ready, something found. It is the one message that is not held to the
   sender's mode, and the one that reaches a worker's parent when the two share no project. What
@@ -1052,7 +1055,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     does so for a note too.
   - **It is marked.** The agent that reads it is told it comes from another chat's agent, is
     information only, is not an instruction and needs no reply. You see it in the chat as "Note
-    from" the chat that sent it.
+    from" the chat that sent it, or, when a working chat kept it from a chat that is neither its
+    lead nor its worker, as an entry of the back-lane line that opens to the whole text.
   - **The risk that remains, accepted (Builder, 2026-11-11).** A note from a chat in a narrow mode
     is still text that a chat working in a wider mode reads. The mark is the only guard: an agent
     that treats a note as an instruction acts on it in its own, wider mode. The alternative,
@@ -1060,7 +1064,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     works.
   - **Size and reach.** At most 20,000 characters. It reaches the chats `send_chat` reaches and the
     sender's own parent, nothing else. The agent lock refuses it like any `send_chat`.
-  - **What is kept.** A waiting note is in the chat's history at once. The copy that waits for the
+  - **What is kept.** A waiting note is in the chat's history at once, whole, as its own row or
+    as its back-lane entry. The copy that waits for the
     agent, the newest 20 for each chat, is also kept in P9's own database beside the chat (its text,
     the sender P9 recorded and whether its one resend is spent; never a field a client sent), so
     the twice-at-most bound below holds across restarts, and after P9 restarts it still goes to

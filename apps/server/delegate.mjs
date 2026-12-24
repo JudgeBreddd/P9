@@ -1443,17 +1443,16 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     if (args.when === 'note') {
       if (args.text.length > NOTE_MAX) return { error: 'request-refused', detail: 'A note is at most ' + NOTE_MAX + ' characters.' };
       if (!near(caller, args.chat) && !(ID.test(args.chat ?? '') && chat.info(caller)?.parent === args.chat)) return { error: 'chat-not-found' };
-      // To a working chat it is neither lead nor worker of, news waits for the next turn (chat.mjs news).
-      const noted = chat.beside?.(args.chat, caller) && stateOf(chat.info(args.chat)) === 'working' ? chat.news(args.chat, args.text, caller) : await chat.note(args.chat, args.text, caller);
+      const noted = await chat.note(args.chat, args.text, caller);
       if (noted.status !== 202) return { error: 'chat-not-sendable', reason: noted.error, state: stateOf(chat.info(args.chat)) };
       return { chat: args.chat, sent: 'as a note: ' + (noted.noted ? 'it reads it with its next message' : noted.held ? 'it reads it at its next step' : 'into its running turn') };
     }
     if (!near(caller, args.chat)) return { error: 'chat-not-found' };
     if (args.when === 'now' && chat.info(args.chat).parent !== caller) return { error: 'request-refused', detail: 'when: now stops the turn, so it is only for a chat you started yourself. Use steer or queue.' };
     if (shelved(args.chat)) return SHELVED;
-    // Only a chat's lead and its workers steer it. Any other chat's message waits for the turn's end, behind what the user
-    // has waiting there (chat.mjs's drain), and gets a turn of its own.
-    const peer = chat.links?.peer(caller, args.chat) === true, when = peer || chat.beside?.(args.chat, caller) ? 'queue' : args.when;
+    // Only a chat's lead and its workers steer it: chat.mjs makes any other chat's message wait for the turn's end, behind
+    // what the user has waiting there, whatever when says.
+    const peer = chat.links?.peer(caller, args.chat) === true, when = peer ? 'queue' : args.when;
     const target = chat.info(args.chat), picked = modeFor(caller, target);
     if (picked.error) return picked;
     // A message to a working chat joins the turn it is in, or the next one with whatever else waits, in that turn's mode

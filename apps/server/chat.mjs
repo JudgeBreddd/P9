@@ -1065,6 +1065,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!quiet) emit(id, 'note', { text: body.text, ...sender(body) });
     return { status: 202, noted: true };
   };
+  // News from a chat beside this one while it works: kept for its next message, never read in the running work, and shown
+  // whole as one entry of its back-lane line in place of a row of its own.
+  const news = (id, body) => {
+    const kept = park(id, body, true);
+    emit(id, 'lane', { events: [`[p9] ${row(senders.get(body))?.title ?? 'A chat'} says: ${body.text}`], reply: '' });
+    return kept;
+  };
   // U11 Macros: a note from P9 parked inside the caller's transaction. Its prefs row and its event are written with
   // throwing writes and nothing in memory changes; the returned function, called after COMMIT, adds it to the waiting
   // list and wakes the listeners. A rollback leaves no trace.
@@ -1540,6 +1547,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (ended) { clearTimeout(session.quiet); clearTimeout(session.ghost); session.quiet = session.ghost = session.marked = null; }
     if (ended && live.get(id) === session && !session.turn && !session.stopping && !session.unstop && !session.compacting && !session.pending.size) { emit(id, 'turn-end', { stopReason: 'end_turn', unprompted: true }); replyLimited(id, session); }
     if (live.get(id) === session && !session.turn && !session.stopping && !session.compacting && session.held.length + session.queued.length === 0) for (const hook of settledHooks) { try { hook(id, true, 'unprompted'); } catch {} }
+    // What a chat beside this one sent during the run goes now; a Stop of the run hands it back, as a turn's Stop does.
+    const waits = session.queued.filter((x) => beside(id, senders.get(x.body)));
+    if (!waits.length || live.get(id) !== session || session.turn || session.stopping || session.compacting) return;
+    if (ended) return void drain(id, session);
+    for (const x of waits) session.queued.splice(session.queued.indexOf(x), 1);
+    unheld(id, waits, 'cancelled');
   };
   // O194 FIX1: a marked run whose end mark never comes (the adapter crashed mid-run, a lost update) falls back to the
   // quiet-time end after UNPROMPTED_MARK_MS with no update and no tool call open. 5 min is 5 times the quiet time: inside
@@ -3473,6 +3486,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (conversation.state === 'turn') {
         const session = live.get(id);
         try {
+          // Only a chat's lead and its own workers reach into its turn, decided here where the turn is known to run: any
+          // other chat's news is kept for the next message, and its message waits for the turn's end.
+          if (!solo && beside(id, from)) { if (notes.has(body)) return news(id, body); body.when = 'queue'; }
           // O255: after the user's Stop nothing new joins this turn or waits behind it (its end hands back what waits); a note
           // goes on to steer(), whose 409 parks it.
           if (session?.turn && session.halt === session.turn && !notes.has(body)) return refused(409, 'turn-stopping'); // not turn-running: the phone would queue it
@@ -3521,7 +3537,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         } finally { release(); }
       }
       // No turn running: a note starts none. A chat that moved to another machine reads nothing here again, so its note is refused.
-      if (notes.has(body)) { release(); return ['moving', 'moved'].includes(conversation.state) ? refused(409, conversation.state) : park(id, body); }
+      if (notes.has(body)) { release(); return ['moving', 'moved'].includes(conversation.state) ? refused(409, conversation.state) : unpromptedOn(id) && beside(id, from) ? news(id, body) : park(id, body); }
       // A prompt during Stop, or after a cleanup P9 could not confirm, would launch a second adapter beside old work.
       if (!['idle', 'running', 'stopped'].includes(conversation.state)) { release(); return refused(409, conversation.state); }
       if (closing) { release(); return refused(503, 'shutting-down'); }
@@ -3540,6 +3556,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (first.status >= 300 && first.error !== 'turn-running' && first.error !== 'sprint-paused') return first;
         return api.prompt(id, body, held, from, solo, parts);
       }
+      // The agent's own unprompted work is no more open to a chat beside this one than a turn is: its message waits for
+      // that run's end (unpromptedEnd sends it).
+      if (!solo && unpromptedOn(id) && beside(id, from)) { try { return hold(id, live.get(id), body, images, 'queue', false, held ?? []); } finally { release(); } }
       // #638: the agent's own unprompted work takes a prompt in at its next step, so an idle-only one is refused there too.
       if (body.when === 'idle' && unpromptedOn(id)) { release(); return refused(409, 'turn-running'); }
       // O255: Interrupt during a run nobody prompted stops that run first, as it stops a prompted turn.
@@ -4076,17 +4095,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const result = await api.prompt(id, body, undefined, from);
       return result.status === 409 && !['moving', 'moved', 'chat-archived'].includes(result.error) ? park(id, body) : result;
     },
-    // News from a chat beside this one while it works: read with its next message, never in the running turn, and shown as
-    // one entry of its back-lane line in place of a row of its own.
-    news(id, text, from) {
-      const body = { text };
-      waitingFor(id);
-      notes.set(body, noteCount += 1); senders.set(body, from);
-      const kept = park(id, body, true);
-      emit(id, 'lane', { events: [`[p9] ${row(from)?.title ?? 'A chat'} says: ${text}`.slice(0, 1000)], reply: '' });
-      return kept;
-    },
-    beside,
     // A line from P9 about this chat itself: a running turn takes it now, an idle chat gets it with its next message. It never
     // starts a turn, which would spend the user's plan.
     async remark(id, text) {
