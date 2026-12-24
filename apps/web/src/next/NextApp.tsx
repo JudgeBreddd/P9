@@ -4107,7 +4107,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The PR view and its list. What its buttons send goes to this chat, queued behind a turn or an open ask; Ask a question
   // adds #N to what the box holds and sends nothing.
   const githubView = githubRepo && activeId && <React.Suspense fallback={null}>
-    <GithubReferences key={activeId + githubRepo} first={rowPr} took={() => setRowGo(null)} chat={activeId} project={activeChat?.projectId} store={store} openLink={openLink} Markdown={Markdown} pane={!!pane}
+    <GithubReferences key={activeId + githubRepo} first={rowPr} took={() => setRowGo(null)} chat={activeId} project={activeChat?.projectId} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} pane={!!pane}
       say={async (text) => {
         const sent = store.sendMessage(activeId, text, "user", { when: "queue", ...(isPhone && { phone: true }) }) as Promise<string | null> | null
         if (!sent) return "Not sent: this chat takes no messages now."
