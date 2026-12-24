@@ -202,6 +202,9 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     await shot('github-page-needs-me');
     await page.evaluate(() => document.documentElement.classList.remove('dark'));
     await page.waitForTimeout(500); // the colours fade
+    const clear = 'rgba(0, 0, 0, 0)', dot = (repo) => hub.locator(`[data-repo="${repo}"] [class*="bg-(--status-"]`).evaluate((el) => getComputedStyle(el).backgroundColor);
+    const dots = [await dot('example/shop'), await dot('example/tools')];
+    assert.ok(!dots.includes(clear) && dots[0] !== dots[1], 'red and green are told apart in light too: ' + dots);
     await shot('github-page-needs-me-light');
     await page.evaluate(() => document.documentElement.classList.add('dark'));
     await page.waitForTimeout(500);

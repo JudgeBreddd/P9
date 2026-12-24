@@ -21,6 +21,14 @@
 }
 /* Darker on a light page, so a name can be read there. */
 :root:not(.dark) { --agent-claude: #a04526; --agent-codex: #17639a; --agent-agy: #0d6a5f; }
+/* The status colours by the names /next uses, in light: the kit's own light ones. */
+:root:not(.dark) {
+  --status-green: var(--success);
+  --status-red: var(--destructive);
+  --status-amber: var(--status-interrupted);
+  --status-amber-bg: color-mix(in oklch, var(--status-interrupted) 14%, transparent);
+  --status-amber-line: color-mix(in oklch, var(--status-interrupted) 45%, transparent);
+}
 
 /* P9 Full-Black Monochrome + Starlight tokens mapped onto Solid Glass CSS variables. */
 .dark {
