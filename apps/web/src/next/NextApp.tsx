@@ -1061,6 +1061,19 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const devOn = !!(window as { p9?: { openInDev?: unknown } }).p9?.openInDev && focusOn(savedSettings, "dev")
   const inWs = (p: string) => !!ws && /^(\/|[A-Za-z]:[\\/])/.test(p) && wsPath({ ws }, p, "") !== null
   const [showAsks, setShowAsks] = React.useState(false)
+  // The Asks list opens under the card, which many workers make taller than the window: once its first Ask is drawn
+  // (AskBlock may still be loading), the list scrolls into view, once for each time it is opened.
+  const asksDue = React.useRef(false)
+  const asksIn = React.useCallback((el: HTMLElement | null) => {
+    if (!el || !asksDue.current) return
+    asksDue.current = false
+    el.closest('[data-slot="asks-panel"]')?.scrollIntoView({ block: "nearest" })
+  }, [])
+  const openAsksList = () => {
+    asksDue.current = true
+    setShowAsks(true)
+    asksIn(document.querySelector<HTMLElement>("[data-asks-first]"))
+  }
   // This chat's open Asks, oldest first (a live store only), and an answer to one: from its block ('chat') or the list ('list').
   const openAsks = ((snap as { openAsks?: UserAsk[] }).openAsks ?? [])
   const answerAsk = (id: string, text: string, via: "chat" | "list") => (store as { answerAsk?: (id: string, text: string, via: string) => boolean }).answerAsk?.(id, text, via)
@@ -1380,7 +1393,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const m = activeChat?.messages.findLast((x: ChatMessage) => x.ask && !x.ask.chosen && !x.ask.sending)
     const el = ask ? document.querySelector(`[data-ask-block="${CSS.escape(ask)}"]`) : m && document.querySelector(`[data-msg="${CSS.escape(m.id)}"]`)
     if (el) requestAnimationFrame(() => el.scrollIntoView({ block: "center" }))
-    else if (!ask && !m && activeChat?.front && activeChat.asks && !activeChat.loading) { openCards(); setShowAsks(true) }
+    else if (!ask && !m && activeChat?.front && activeChat.asks && !activeChat.loading) { openCards(); openAsksList() }
     else return
     setRowGo(null)
   })
@@ -3028,7 +3041,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     artifactCount={on("artifacts") ? snap.artifacts.length : undefined}
                     onOpenArtifacts={() => setShowArtifacts((v) => !v)}
                     askCount={asksShown ? askOpen : undefined}
-                    onOpenAsks={() => setShowAsks((v) => !v)}
+                    onOpenAsks={() => showAsks ? setShowAsks(false) : openAsksList()}
                   />
                 )}
                 {live && on("macros") && activeChat && (((snap as { macroNotes?: string[] }).macroNotes ?? []).length > 0 || !activeChat.archived) && (
@@ -3105,7 +3118,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           <div className={wrapClass}>
             <Panel data-slot="asks-panel" title="Asks" onClose={() => setShowAsks(false)} className={panelClass}>
               <div className="flex flex-col gap-2 px-3 pt-1 pb-3">
-                {openAsks.length ? openAsks.map((ask) => {
+                {openAsks.length ? openAsks.map((ask, i) => {
                   // Its block in the chat, when the chat's loaded page holds it (Show earlier may not have reached it).
                   const inChat = activeChat?.messages.some((m) => m.userAsk?.id === ask.id)
                   const otherChat = !inChat && ask.chat && ask.chat !== activeChat?.id ? ask.chat : null
@@ -3113,6 +3126,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     <div key={ask.id} className="flex flex-col gap-1">
                     {ask.from && <p data-slot="ask-from" className="truncate text-xs text-muted-foreground">From {ask.from}</p>}
                     <React.Suspense fallback={null}>
+                    <div ref={i ? undefined : asksIn} data-asks-first={i ? undefined : ""}>
                     <AskBlock ask={ask} prose={askProse(ask)} onAnswer={(text) => answerAsk(ask.id, text, "list")}
                       onJump={inChat ? () => {
                         if (!floatStack) closeCards()
@@ -3121,6 +3135,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         if (!floatStack) closeCards()
                         store.selectChat(otherChat)
                       } : undefined} />
+                    </div>
                     </React.Suspense>
                     </div>
                   )

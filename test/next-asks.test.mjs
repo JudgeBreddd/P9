@@ -722,8 +722,15 @@ test('/next chats list: Capcom\'s row counts every open Ask of its workers, fold
   assert.equal(await badge.innerText(), '3 Asks', 'the same with another chat open');
   await row('Capcom').hover();
   await row('Capcom').locator('[data-slot="thread-go-ask"]').click();
-  await page.locator('[data-slot="asks-panel"]').getByText('Use the new port?').first().waitFor({ timeout: 5000 });
+  const seen = () => page.waitForFunction(() => { const r = [...document.querySelectorAll('[data-slot="asks-panel"] [data-ask-open]')].map(e => e.getBoundingClientRect()); return r.length === 3 && r.every(b => b.top >= 0 && b.bottom <= innerHeight); }, undefined, { timeout: 5000 });
+  await seen(); // on screen, though 24 workers make the card above it taller than the window
   await shot('capcom-asks-list');
+  // The card's own Asks button brings the list into view too, and closes it.
+  const button = page.getByRole('button', { name: 'Asks (3)' });
+  await button.click();
+  await page.locator('[data-slot="asks-panel"]').waitFor({ state: 'hidden', timeout: 5000 });
+  await button.click();
+  await seen();
   // One answered elsewhere leaves the count.
   await page.evaluate(e => window.__push(e), { cursor: 99999, conversation: ASKS[0].chat, type: 'ask', at: Date.now(), data: { ...ASKS[0], state: 'answered', answer: 'Yes' } });
   await page.waitForFunction(() => document.querySelector('[data-slot="thread-asks"]')?.textContent === '2 Asks', undefined, { timeout: 5000 });
