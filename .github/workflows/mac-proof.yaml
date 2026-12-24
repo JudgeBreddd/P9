@@ -4,8 +4,6 @@ name: Mac test app
 
 on:
   workflow_dispatch:
-  push:
-    branches: [o600-mac-proof]
   pull_request:
     paths: ['scripts/mac-proof/**', 'apps/desktop/mac-swap.mjs', '.github/workflows/mac-proof.yaml']
 
