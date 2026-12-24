@@ -203,7 +203,7 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
       } };
     }, given);
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-    const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${say} ` + (await page.screenshot()).toString('base64')); };
+    const shot = async (name) => { await page.evaluate(() => Promise.allSettled(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished))); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${say} ` + (await page.screenshot()).toString('base64')); };
     await page.locator('textarea[aria-label="Message composer"]').first().waitFor({ timeout: 15000 });
     const go = async () => {
       if (phone) await page.getByRole('button', { name: 'Open threads sidebar' }).click();
@@ -264,6 +264,8 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     await hub.locator('[data-row="example/shop#18"]').getByRole('button', { name: 'Start a chat…' }).waitFor();
     await hub.locator('[data-row="example/shop#19"]').getByText('Nothing for 3 h: its chat is stopped, checks passed').waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing hangs past the edge: ' + say);
+    assert.equal(await hub.getByRole('button', { name: /^Stalled 2$/ }).getAttribute('aria-pressed'), 'true');
+    assert.equal(await hub.getByRole('button', { name: /^Needs me/ }).getAttribute('aria-pressed'), 'false');
     await shot('github-page-stalled');
     await page.evaluate(() => document.documentElement.classList.remove('dark'));
     await page.waitForTimeout(500);
