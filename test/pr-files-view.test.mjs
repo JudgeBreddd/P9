@@ -29,7 +29,7 @@ async function openPull(t, { server, browser }, { phone = false, head = HEAD, tr
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }] } };
       if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
       if (action === 'githubReference') return { status: 200, body: body.diff ? { diff: window.diff, truncated: window.truncated } : structuredClone(window.pull) };
-      if (action === 'githubComments' && !body.act) return structuredClone(window.talk);
+      if (action === 'githubComments' && !body.act) return { status: 200, body: structuredClone(window.talk) };
       if (action === 'prWords') return { status: 200, body: { words: '' } };
       if (action === 'githubChecks' && !body.act) return body.job ? { status: 200, body: { job: body.job, step: 'Lint', text: 'one\ntwo', errors: [], left: 0 } }
         : { status: 200, body: { repo: 'example/shop', number: 13, head: window.pull.head, missing: 0, checks: [{ ...window.pull.checks[0], job: 91, run: 9 }] } };
@@ -112,16 +112,20 @@ test('a tick\'s error goes once a read shows it was taken, and on Refresh; one l
   await p.page.waitForFunction(() => window.freeRead); await p.set(() => { window.files.body.files[0].state = 'VIEWED'; });
   await p.set(() => { window.holdRead = false; window.freeRead(); }); await p.page.waitForTimeout(300); assert.equal(await said.count(), 1, 'that read still had it unticked');
   await p.tab('Checks'); await p.tab('Diff'); await said.waitFor({ state: 'detached' }); assert.equal(await p.box('cart.mjs').getAttribute('aria-checked'), 'true');
+  // An untick, and then no answer to the read after it: nothing shows that it was taken, so it is still said.
+  await p.replies({ status: 502, body: { error: 'viewed-unknown' } }); await p.set(() => { window.kept = window.files; window.files = { status: 502, body: { error: 'gh-error' } }; }); await p.box('price.mjs').click();
+  await p.line.getByText('The Viewed boxes could not be read.').waitFor(); await p.line.getByText('price.mjs: GitHub did not say whether it took the tick.').waitFor();
+  await p.set(() => { window.files = window.kept; }); await button(p.line, 'Retry').click(); await p.box('café.mjs').waitFor();
   await p.replies({ status: 409, body: { error: 'pr-moved', left: true } }); await p.set(() => { window.files.body.head = 'b'.repeat(40); window.files.body.files[1].state = 'VIEWED'; });
   await p.box('café.mjs').click(); const left = p.line.getByText('café.mjs is now ticked Viewed at the newer commit, which you have not seen, and P9 could not take that back. Refresh, then untick it.');
-  await left.waitFor(); await p.page.waitForFunction(() => window.reads.files === 4); await p.page.waitForTimeout(300); assert.equal(await left.count(), 1); await p.shot('viewed-left-desktop');
+  await left.waitFor(); await p.page.waitForFunction(() => window.reads.files === 6); await p.page.waitForTimeout(300); assert.equal(await left.count(), 1); await p.shot('viewed-left-desktop');
   await p.set(() => { window.pull.head = 'b'.repeat(40); }); await button(p.line, 'Refresh').click(); await p.box('café.mjs').waitFor(); assert.equal(await left.count(), 0); assert.deepEqual(p.errors, []);
 });
 
 test('with no newest commit to compare, both tabs say so and offer to read again', { timeout: 90000 }, async (t) => {
   const p = await openPull(t, await openDist(t), { head: null, files: { status: 502, body: { error: 'gh-error' } }, notes: { status: 502, body: { error: 'gh-error' } } });
   await p.tab('Checks'); await p.notes.getByText('GitHub did not answer.').waitFor(); assert.equal(await button(p.notes, 'Read again').count(), 1);
-  await p.set((body) => { window.notes = { status: 200, body }; }, NOTES); await button(p.notes, 'Read again').click(); await p.notes.locator('[data-note="4"]').waitFor(); assert.equal(await p.notes.getByText('has not finished').count(), 0);
+  await p.set((body) => { window.notes = { status: 200, body }; }, NOTES); await button(p.notes, 'Read again').click(); await p.notes.locator('[data-note="4"]').waitFor(); assert.equal(await p.notes.getByText('has not read the newest commit').count(), 0);
   await p.tab('Diff'); await p.line.getByText('GitHub did not give this pull request’s newest commit, so there are no Viewed boxes here.').waitFor();
   assert.equal(await p.dialog.getByRole('checkbox').count(), 0); await p.shot('viewed-no-commit-desktop');
   await p.set(([files, head]) => { window.files = { status: 200, body: files }; window.pull.head = head; }, [FILES, HEAD]); await button(p.line, 'Refresh').click(); await p.box('cart.mjs').waitFor(); assert.deepEqual(p.errors, []);
@@ -150,7 +154,7 @@ test('a CodeQL note is plain text and opens its line, in a folded file too; so d
 test('no notes is said only when CodeQL read the newest commit; anything else says what is missing', { timeout: 90000 }, async (t) => {
   const p = await openPull(t, await openDist(t), { notes: { status: 200, body: { ...NOTES, notes: [], checked: 'older' } } }); await p.tab('Checks');
   const then = async (body, words, status = 200) => { await p.set(([status, body]) => { window.notes = { status, body }; }, [status, body]); await button(p.notes, 'Read again').click(); await p.notes.getByText(words).waitFor(); assert.equal(await p.notes.getByText('No CodeQL notes.').count(), 0); };
-  await p.notes.getByText('CodeQL has not finished on the newest commit.', { exact: true }).waitFor(); assert.equal(await p.notes.getByText('No CodeQL notes.').count(), 0);
+  await p.notes.getByText('CodeQL has not read the newest commit in every language.', { exact: true }).waitFor(); assert.equal(await p.notes.getByText('No CodeQL notes.').count(), 0);
   await then({ ...NOTES, checked: 'older' }, 'These are from an earlier one, so a line may have moved.'); assert.equal(await p.notes.locator('[data-note]').count(), 2);
   await then({ ...NOTES, notes: [], checked: 'never' }, 'CodeQL has not read this pull request, so there may be notes later.');
   await then({ error: 'no-code-scanning' }, 'CodeQL is not set up for this repository, or the current login cannot read its notes.', 409); await p.shot('codeql-none-desktop');

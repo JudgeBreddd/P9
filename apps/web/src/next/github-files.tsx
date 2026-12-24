@@ -65,6 +65,7 @@ export function useViewed({ call, repo, head, showing, stamp }: { call: Call; re
     }
     release(r.status !== 200) // GitHub's own state, whatever became of the tick
   }
+  const taken = !!error && !moved && !!v?.files?.some((f) => f.path === error.path && (f.state === "VIEWED") === error.on) // a read shows what was asked for
   const box = (path: string): ViewedBox | undefined => {
     const f = moved || !head ? undefined : v?.files?.find((x) => x.path === path)
     return f && { on: f.state === "VIEWED", changed: f.state === "DISMISSED", busy: busy.includes(path), set: (on) => void set(path, f.state, on) }
@@ -79,7 +80,7 @@ export function useViewed({ call, repo, head, showing, stamp }: { call: Call; re
         : !v ? <><span role="alert">The Viewed boxes could not be read. {reason(answer)}</span>{button("Retry", () => void again())}</>
         : <><span role="status"><b className="font-medium text-foreground tabular-nums">{v.files!.filter((f) => f.state === "VIEWED").length} / {v.total} viewed</b></span>
           {missing > 0 && <span>{missing === 1 ? "1 file is" : `${missing} files are`} not in the diff shown here. Open on GitHub shows {missing === 1 ? "it" : "them"}.</span>}</>}
-      {error && (moved || (v?.files?.find((f) => f.path === error.path)?.state === "VIEWED") !== error.on) && <span role="alert" className="text-destructive wrap-anywhere">{error.text}</span>}
+      {error && !taken && <span role="alert" className="text-destructive wrap-anywhere">{error.text}</span>}
     </div>
   }
   return { box, line }
@@ -92,7 +93,7 @@ export function CodeqlNotes({ call, head, stamp, showing, jump, openLink }: { ca
   if (tooOld(answer)) return null
   const v = answer?.status === 200 ? answer.body! : null, notes = v?.notes ?? []
   const late = v && (v.checked === "never" ? "CodeQL has not read this pull request, so there may be notes later."
-    : v.checked === "older" || (head && v.head !== head) ? `CodeQL has not finished on the newest commit.${notes.length ? " These are from an earlier one, so a line may have moved." : ""}` : "")
+    : v.checked === "older" || (head && v.head !== head) ? `CodeQL has not read the newest commit in every language.${notes.length ? " These are from an earlier one, so a line may have moved." : ""}` : "")
   return <section aria-label="CodeQL notes" data-slot="codeql" className="mb-3 flex flex-col gap-1 group-has-data-[slot=github-check]/checks:hidden">
     <h3 className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><b className="font-medium text-foreground">CodeQL notes</b>{notes.length > 0 && <span className="tabular-nums">{notes.length}{v?.more && "+"}</span>}</h3>
     {!answer ? <p role="status" className="text-muted-foreground">Reading CodeQL’s notes…</p>
