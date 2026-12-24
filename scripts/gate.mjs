@@ -188,6 +188,8 @@ export async function mutationInventory(directory, files) {
       // Release images (README, icons) are binary and live only in docs/brand/, plus the phone's icon and the top bar's mark
       // in apps/web/public/ and the bundled default pet's sheet.
       if ((relative.startsWith('docs/brand/') || relative === 'apps/web/public/p9-icon.png' || relative === 'apps/web/public/p9-touch-icon.png' || relative === 'apps/web/public/p9-mark.png' || relative === 'apps/desktop/pets/skipper/spritesheet.png') && ['.png', '.jpg', '.ico', '.gif'].includes(extension)) continue;
+      // The space art behind the left bar: two pictures the web build bundles.
+      if (['apps/web/src/next/gold-threads.webp', 'apps/web/src/next/gold-threads-glow.webp'].includes(relative)) continue;
       // The PR code size report reads committed blobs with Git and writes the report to stdout.
       if (relative === 'scripts/count-code.py') continue;
       // The stands-alone check's baseline, plain rows of counts (data).
