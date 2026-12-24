@@ -68,7 +68,7 @@ export const copyAsk = source => `Not applied: this sprint's change is only in P
 // text, each screen escapes it. A copy is named by its folder's last part; a record that does not read, by its id.
 export const copyFolder = c => (c.source || '').split(/[\\/]/).filter(Boolean).pop() || c.id;
 export const copyState = c => c.applied ? 'Applied' : 'Review change';
-export const copiesFailed = (where, r) => `P9 could not list the folder sprints on ${where} (${r.body?.error || r.status}).`;
+export const copiesFailed = (where, r) => `P9 could not list the folder sprints on ${where} (${r.body?.error || r.status || 'no answer'}).`;
 export const copiesNone = where => `No folder sprints on ${where}.`;
 export const COPY_SHOWN = 'These are the files that were edited during the sprint, only in P9. Do you want to save them to your linked project folder?';
 export const COPY_STALE = 'A file changed since this was shown is refused.';
@@ -105,7 +105,7 @@ export const notesOf = w => `notes/${w.key ?? w.chat}.md`;
 export const answerSaid = (act, r) => r.status === 202 || r.status === 200 ? (act === 'stop' ? 'Stopped its turn.' : act === 'note' ? (r.body?.steered ? 'Noted, into its running turn.' : 'Noted: it reads it with its next message.')
   : r.body?.held ? 'Sent: it gets it when its running turn ends.' : r.body?.steered ? 'Sent into its running turn.' : 'Sent: it started a turn.')
   : act === 'stop' && r.body?.error === 'no-turn' ? 'It has no turn running.'
-  : r.body?.error === 'chat-stopped' ? STALE : `Not sent: ${r.body?.error || r.status}.`;
+  : r.body?.error === 'chat-stopped' ? STALE : `Not sent: ${r.body?.error || r.status || 'no answer'}.`;
 // One press. notes: its notes file (notesOf). ok: it went, so a sent text can leave the box.
 export async function actPress(act, text, notes, go) {
   if (texted(act) && !text) return { ok: false, said: 'Write a message first.' };
@@ -132,7 +132,7 @@ export async function repickPress({ model, effort, effortId, to }, go) {
   if (!model && !effort) return { ok: false, said: 'Pick another model or effort first.' };
   const r = await go('prompt', { placed: true, when: 'queue', text: `You now run on ${to} (changed by the owner in the Sprint View), from this turn on. Carry on with your work.`,
     ...(model && { model }), ...(effort && { config: { [effortId]: effort } }) });
-  return { ok: r.status === 202, said: r.status === 202 ? `Sent: ${to} from its next turn.` : r.body?.error === 'chat-stopped' ? STALE : `Not sent: ${r.body?.error || r.status}.` };
+  return { ok: r.status === 202, said: r.status === 202 ? `Sent: ${to} from its next turn.` : r.body?.error === 'chat-stopped' ? STALE : `Not sent: ${r.body?.error || r.status || 'no answer'}.` };
 }
 // Details: [label, text] rows, then its own items of the plan with each one's review.
 export function lookFacts(w) {

@@ -2,7 +2,7 @@
 // over { body: { error } } when the call throws). The box itself is drawn by next-live's Sprint page test.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applySaid, copyRefusal } from '../apps/web/src/sprint-view-rules.mjs';
+import { answerSaid, applySaid, copiesFailed, copyRefusal } from '../apps/web/src/sprint-view-rules.mjs';
 
 test('Sprint View copy: the yes says why it was not saved, also when the call itself throws', () => {
   assert.equal(applySaid({ status: 200, body: {} }), '');
@@ -11,7 +11,9 @@ test('Sprint View copy: the yes says why it was not saved, also when the call it
   assert.match(applySaid({ body: { error: undefined } }), /^Not saved: \S/, 'no bridge at all (the phone) is said, not thrown');
 });
 
-test('Folder sprints: no answer is not called a refusal', () => {
+test('No answer at all is said, never undefined or a refusal', () => {
+  assert.equal(answerSaid('note', {}), 'Not sent: no answer.');
+  assert.match(copiesFailed('this machine', {}), /\(no answer\)/);
   assert.equal(copyRefusal(undefined), 'P9 did not answer');
   assert.equal(copyRefusal({ error: 'sprint-running' }), 'sprint-running');
   assert.equal(copyRefusal({}), 'refused');
