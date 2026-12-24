@@ -474,6 +474,13 @@ test('/next desktop: Settings > Chats: Archive unused chats after is read from P
   assert.equal((await call(instance, '/idle-stop')).minutes, 120, 'P9 did not keep the stop setting');
   await win.locator('[data-slot="settings-chats"]').scrollIntoViewIfNeeded();
   await shot('next-archive-setting');
+  const guesses = win.getByRole('checkbox', { name: 'Suggest my next message in Codex chats' });
+  await guesses.click();
+  for (let i = 0; i < 50 && !(await call(instance, '/next-message')).codex; i += 1) await sleep(100);
+  assert.equal((await call(instance, '/next-message')).codex, true);
+  assert.equal((await call(instance, '/next-message')).on, true, 'Claude\'s own switch stays as it was');
+  await guesses.scrollIntoViewIfNeeded();
+  await shot('next-guess-setting');
   await page.keyboard.press('Escape'); await win.waitFor({ state: 'detached', timeout: 5000 });
   await until('Archived 1 chat unused for 48 hours');
   assert.equal(await look(() => lines('Archived 1 chat unused for').count()), 3, 'one line per check');
