@@ -285,7 +285,7 @@ test('Windows askpass helper: a percent sign in the app path or TEMP is doubled 
 // Windows 10's own ssh (7.7) predates SSH_ASKPASS_REQUIRE=force (8.4): there a refused key says a key is needed, as before H2.
 test('Windows ssh older than OpenSSH 8.4 says a key is needed; 8.4 and later asks for the password', { skip, timeout: 60000 }, async (t) => {
   const { asksForce, connectServer, holdsPassword } = await import('../apps/desktop/remote.mjs');
-  const { keyNeeded, REMOTE_WHY } = await import('../apps/web/src/daemon-label.mjs');
+  const { REMOTE_WHY } = await import('../apps/web/src/daemon-label.mjs'), { keyNeeded } = await import('../apps/web/src/remote-words.mjs');
   for (const [v, asks] of [['OpenSSH_for_Windows_7.7p1, LibreSSL 2.6.5', false], ['OpenSSH_for_Windows_8.1p1, LibreSSL 3.0.2', false],
     ['OpenSSH_for_Windows_8.6p1, LibreSSL 3.4.3', true], ['OpenSSH_8.4p1 Debian-5', true], ['OpenSSH_9.6p1, OpenSSL 3.0.13', true], ['OpenSSH_10.0p2', true], ['', false]]) assert.equal(asksForce(v), asks, v);
   const was = { P9_SSH_NO_MASTER: process.env.P9_SSH_NO_MASTER, FAKE_SSH_VERSION: process.env.FAKE_SSH_VERSION };

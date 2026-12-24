@@ -35,6 +35,7 @@ import { tileMenu, openMenu, stepSize, bottomSpot } from './menu.mjs';
 import { minLine } from './widgets/data.mjs';
 import { WAIT_LIMIT, WAIT_SORT, LIMIT_MIN, LIMIT_MAX, loadLimit, saveLimit, loadSort, saveSort, limitProblem } from './waiting-items.mjs';
 import { loadWset, saveWset, valuesOf, keptProblem, readSetting, withSettings, TEXT_MAX } from './settings.mjs';
+import { keyText } from '../next/keys.mjs';
 import {
   VIEWS, VIEW_NAMES, loadViews, saveViews, boardViews, hasBoardViews, withViews, viewOf, secView, minOf, setMinSize, dropTile, setTileView, setSectionView, copyViews, renameViews, dropViews, dropSection,
   viewSize, pack,
@@ -1447,7 +1448,7 @@ export async function mountK9(outer, opts = {}) {
       }
       case 'share-copy': {
         const ta = addEl.querySelector('#k9-share-text');
-        const pick = () => { ta?.focus(); ta?.select(); say('Copying was blocked. The draft is selected: press Ctrl+C.'); };
+        const pick = () => { ta?.focus(); ta?.select(); say(keyText('Copying was blocked. The draft is selected: press Ctrl+C.')); };
         return Promise.resolve().then(() => globalThis.navigator.clipboard.writeText(shared?.text ?? '')).then(() => say('Draft copied.'), pick);
       }
       case 'run': {
@@ -1481,7 +1482,7 @@ export async function mountK9(outer, opts = {}) {
       }
       case 'omakase-copy': {
         const ta = omkEl.querySelector('#k9-omk-prompt');
-        const pick = () => { ta?.focus(); ta?.select(); say('Copying was blocked. The prompt is selected: press Ctrl+C.'); };
+        const pick = () => { ta?.focus(); ta?.select(); say(keyText('Copying was blocked. The prompt is selected: press Ctrl+C.')); };
         return Promise.resolve().then(() => globalThis.navigator.clipboard.writeText(omk?.prompt ?? '')).then(() => say('Prompt copied. Paste it into a new P9 chat.'), pick);
       }
       case 'wdel':

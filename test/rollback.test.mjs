@@ -190,6 +190,9 @@ test('the launcher gets only checked versions, and on Linux none of the AppImage
     env: { APPDIR: '/tmp/.mount_P9x', APPIMAGE: `${u}/P9.AppImage`, ARGV0: 'P9', OWD: u, PATH: '/tmp/.mount_P9x/usr/bin:/usr/bin', HOME: u } });
   assert.deepEqual([linux.file, linux.args], ['/bin/sh', [`${u}/.local/share/p9/launcher/p9-launch.sh`, '--rollback', '1.0.0', '1.1.0', `${u}/P9.AppImage`, '42']]);
   assert.deepEqual(linux.env, { PATH: '/usr/bin', HOME: u });
+  // A Mac has no launcher: the app the update replaced goes back in the place of the running one, which is kept as failed.app.
+  const mac = launcherCommand({ to: '1.0.0', from: '1.1.0', platform: 'darwin', share: '/data/p9', pid: 42, env: {}, exe: '/Applications/P9.app/Contents/MacOS/P9' });
+  assert.deepEqual([mac.file, mac.args[0], ...mac.args.slice(2)], ['/bin/sh', '-c', 'p9-swap', '42', '/Applications/P9.app', '/data/p9/previous.app', '/data/p9/failed.app']);
   for (const [to, from] of [['1.0.0;calc', '1.1.0'], ['1.0.0', '../1.1.0'], ['', '1.1.0'], [undefined, '1.1.0']])
     assert.throws(() => launcherCommand({ to, from, platform: 'linux', env: {} }), /version-refused/);
 });
@@ -237,7 +240,7 @@ test('a start that is not healthy says why, and the rollback report carries it f
 test('the start check asks this computer\'s daemon, never the Server mode remote', async () => {
   const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
   const watch = main.slice(main.indexOf('startHealthy({'), main.indexOf('await failedStart('));
-  assert.match(watch, /health: \(\) => health\(localState\)/);
+  assert.match(watch, /health: async \(\) => noLocal \? \{ version \} : health\(localState\)/); // a Mac without a P9 of its own has no daemon to ask
   assert.match(watch, /path\.join\(localState, '\.\.', 'daemon\.log'\)/);
   assert.match(watch, /unitFor\(localState\)/);
   assert.doesNotMatch(watch, /\b(health|unitFor)\(state\)|path\.join\(state,/);

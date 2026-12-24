@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 
 import { phoneRequest } from "./phone-chat.mjs"
+import { keyText } from "./keys.mjs"
 
 export function PhoneBento() {
   const pane = React.useRef<HTMLDivElement>(null)
@@ -63,7 +64,7 @@ export function DeskBento({ openChat, openFolder, startChat }: { openChat: (id: 
   }
   return (
     <div data-slot="desk-bento" className="min-h-0">
-      {failed && <p className="text-sm text-muted-foreground">The widget board did not load. Reload P9 (Ctrl R) to try again.</p>}
+      {failed && <p className="text-sm text-muted-foreground">The widget board did not load. {keyText("Reload P9 (Ctrl R) to try again.")}</p>}
       <div ref={pane} />
       <Dialog open={!!file} onOpenChange={(o) => { if (!o) setFile(null) }}>
         <DialogContent data-slot="bento-file" className="sm:max-w-2xl">
