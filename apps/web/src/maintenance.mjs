@@ -1,4 +1,5 @@
 import { esc, info } from './helpers.mjs';
+import { keyText, noLocal, onMac } from './next/keys.mjs';
 
 // MT1: Settings → Maintenance, for when P9 misbehaves. Each button also has a Ctrl K entry; `when`
 // says whether this window offers it (the desktop's window.p9; Rebuild only in a source checkout); focus: its Ctrl K row only while that focus is on
@@ -10,7 +11,7 @@ export const MAINTENANCE = [
   { id: 'mtReload', label: 'Reload window', tip: 'Loads this window again. Chats keep running; text you have not sent is lost.', when: () => true },
   { id: 'mtMission', label: 'Refresh Mission', focus: 'mission', tip: "Reads your Mission Control files again now, instead of at the next check (for every Mission Control card and button).", when: () => !!window.p9?.mission },
   { id: 'mtRestart', label: 'Restart daemon', tip: "Restarts P9's background service (the daemon that runs your chats, scripts and terminals) and waits until the new one answers. Running chats, scripts and terminals stop.", when: () => !!window.p9?.restartService },
-  { id: 'mtRepair', label: 'Repair daemon service', tip: "Sets P9's background service (the daemon that runs your chats, scripts and terminals) up again and starts it, for one that is missing or out of date. Running chats, scripts and terminals stop.", when: () => !!window.p9?.repairService },
+  { id: 'mtRepair', label: 'Repair daemon service', tip: "Sets P9's background service (the daemon that runs your chats, scripts and terminals) up again and starts it, for one that is missing or out of date. Running chats, scripts and terminals stop.", when: () => !!window.p9?.repairService && !noLocal() },
   { id: 'mtRebuild', label: 'Rebuild + reload', tip: "Source checkouts only: rebuilds P9's window from its code (pnpm build), then reloads this window with the new build.", when: () => !!window.p9?.source },
 ];
 
@@ -26,7 +27,7 @@ const UPDATE_TEXT = {
 // Updates off (a source checkout, or a build with no updater): Check now opens GitHub's newest release instead (threat
 // model row 28), and the row says how to update from there.
 export const opens = u => u.state === 'off' && !!window.p9.openUpdates;
-const openText = () => " Check now opens GitHub's newest release in your browser; if its number is higher, " + (/Windows/.test(navigator.userAgent)
+const openText = () => " Check now opens GitHub's newest release in your browser; if its number is higher, " + (onMac() ? 'download its .dmg for your chip there, open it and drag P9 to Applications, then open P9 again. Your settings stay.' : /Windows/.test(navigator.userAgent)
   ? 'download its .exe there and run it. Your workspace and settings stay.' : "update as P9's guide says under 'A source checkout' (git pull, build, restart).");
 // The Updates row's line, shared with /next's Settings.
 export const updateLine = u => 'You have P9 ' + (u.current || window.p9.version || '?') + '. ' + (UPDATE_TEXT[u.state] || UPDATE_TEXT.error)(u) + (opens(u) ? openText() : '');
@@ -44,7 +45,7 @@ const nightlyRow = u => u.state === 'off' ? '' : `<label class="set-row"><input 
 
 // updates: the last answer from window.p9.updates(), or null when this build has no updater (then the off row, if this
 // window can open the releases page).
-export const maintenanceGroup = (updates, bento) => `<fieldset class="set-group"><legend>Maintenance ${info('Fixes for when P9 misbehaves. Each is also in Ctrl K.', 'maintenance')}</legend>`
+export const maintenanceGroup = (updates, bento) => `<fieldset class="set-group"><legend>Maintenance ${info('Fixes for when P9 misbehaves. Each is also in ' + keyText('Ctrl K') + '.', 'maintenance')}</legend>`
   + (updates || window.p9?.openUpdates ? updatesRow(updates || { state: 'off' }) : '')
   + MAINTENANCE.filter(m => m.when()).map(m => `<div class="set-row"><button data-slot="button" data-variant="outline" id="${m.id}">${named(m.label, bento)}</button><span class="spacer"></span>${info(named(m.tip, bento), 'maintenance')}</div>`).join('')
   + '</fieldset>';

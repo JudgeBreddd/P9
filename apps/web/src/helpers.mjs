@@ -268,6 +268,39 @@ export const overCap = (quotes, text) => quoted(quotes, text).length > MAX_TEXT;
 export const quoted = (quotes, text) => [...(quotes || []).map(q => q.text.replace(/^/gm, '> ')
   + (q.before || q.after ? `\n\nContext: "${q.before ?? ''}[quoted part]${q.after ?? ''}"` : '')
   + (q.comment ? '\n\n' + q.comment : '')), text].filter(Boolean).join('\n\n');
+// A sent message cut back into quoted's quotes and the words between them, so a quote is drawn as one and not as its
+// marks. Only the exact format is cut: a message that does not start with a quote, or a Context line that is not whole,
+// stays text. A quote with no context is only its "> " lines, so lines typed that way are drawn as a quote too.
+// The context is what live-store.mjs quoteContext takes: at most 300 characters a side, and after the pick one sentence,
+// with a line break only behind the marks that close the pick's own.
+const CLOSERS = `[.!?"')\\] ]{0,20}`;
+const sentQuote = after => new RegExp(`(> .*(?:\\n> .*)*)(?:\\n\\nContext: "((?:(?!\\n\\n> )[^]){0,300}?)\\[quoted part\\](${after})"|(?!\\n\\nContext: "))(?=\\n\\n|$)`, 'y');
+const SENT_QUOTE = sentQuote(`(?:${CLOSERS}\\n\\s{0,20})??.{0,300}?`), PAST_CLOSER = sentQuote(`${CLOSERS}"${CLOSERS}\\n\\s{0,20}(?!> ).{1,300}?`);
+// The quote at `at`. When the text can be read two ways (a quote mark that ends a paragraph may close the Context line, or
+// be the reply's own or the comment's), it is read on past the first only if that pairs up the quote marks; else it is
+// not cut, so no one's words are drawn as another's. ponytail: an unpaired mark on both sides (6") can still fool it.
+const quoteAt = (text, at) => {
+  const read = re => { re.lastIndex = at; return re.exec(text); }, open = m => (m[1] + m[2] + m[3]).split('"').length % 2 === 0;
+  const m = read(SENT_QUOTE), past = m?.[2] !== undefined && read(PAST_CLOSER);
+  return !past ? m : open(m) && !open(past) ? past : null;
+};
+/** @param {string} text @returns {(string | { text: string, before: string, after: string })[]} */
+export function sentParts(text) {
+  const out = [];
+  for (let at = 0, said = 0; at >= 0;) {
+    const m = quoteAt(text, at);
+    if (!m && !out.length) return [text];
+    if (m) {
+      if (at > said) out.push(text.slice(said, at - 2));
+      out.push({ text: m[1].replace(/^> /gm, ''), before: m[2] ?? '', after: m[3] ?? '' });
+      said = at + m[0].length + 2;
+    }
+    const next = text.indexOf('\n\n> ', m ? said - 2 : at);
+    if (next < 0 && said < text.length) out.push(text.slice(said));
+    at = next < 0 ? -1 : next + 2;
+  }
+  return out;
+}
 export const pastedFiles = (data, plain) => { const files = [...data.files], text = data.getData('text/plain'); return files.length || plain || text.length <= BIG_PASTE ? files : [new File([text], 'pasted.txt', { type: 'text/plain' })]; };
 // The unused-chats check's line: how many it archived, after how long unused, and that nothing was deleted.
 export const archivedWords = (n, hours) => `Archived ${n} chat${n === 1 ? '' : 's'} unused for ${hours < 168 ? hours + ' hours' : hours / 24 + ' days'}. Nothing was deleted: the Archived page brings them back.`;

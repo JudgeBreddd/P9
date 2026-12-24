@@ -1998,6 +1998,30 @@ under the same send, the server no longer has the earlier pieces: the commit ref
 upload-mismatch`, with their names), the same answer as for a wrong piece, and they have to be sent again. A daemon restart already dropped all staging; this
 adds the same clean-up for a client that died without aborting.
 
+## Send to server
+
+A Claude or Codex chat moves between turns to another P9 (threat model row 51). Two things can carry it: the desktop, over
+ssh, to the remote it is connected to; or a page you are signed in to, between two linked machines. `apps/server/move.mjs`
+checks every field again, whoever carries.
+
+- **Who can.** The desktop window, a signed-in phone, and a linked machine's signed-in window: whoever can already read
+  and message the chat. The seven routes (`/chat/:id/move`, `/send-away`, `/move-part`, `/moved`, and `/chat-import/:id`
+  with `/part` and `/cancel`) take the session, CSRF token and operation ID as every phone write does. Agents, a link token
+  and a revoked or locked device are refused, and a revoke in the middle of a write stops it. A page needs its own sign-in
+  on both machines: neither daemon asks the other for anything.
+- **What passes through the page.** The agent's own history of the chat and P9's record of it, in pieces of at most 1 MiB
+  held in the page's memory only. No file of the folder is sent: the other machine must already have the files the chat
+  changed, by SHA-256, before the first piece goes out. A chat on a provider profile never moves; its key stays here.
+- **Never two live copies.** The chat is paused before the first piece is read. It counts as moved once the other machine
+  has it. It comes back only when the page passes on the other machine's word that it does not have the chat and will
+  refuse this move's id from then on, so a page that wakes up later cannot land a second one. With no such word the chat
+  stays paused, over restarts too, until a signed-in page continues it or keeps it here with both machines on. A move the
+  desktop started over ssh is settled by the desktop only.
+- **What that word is worth.** It comes through the page, so someone holding a signed-in device could lie and leave a live
+  copy on both. They could already message the chat on both machines; it opens nothing further.
+- **Where it may land.** The same folder inside the other workspace; outside it only while the agent lock and File
+  protection there are both off. A loosened mode does not go with it, and an id that exists there is never overwritten.
+
 ## The folder list before a send
 
 Before Send to remote, each side's daemon lists the folder with every file's size, time and sha256 (`/xfer/manifest`,
@@ -2688,7 +2712,7 @@ in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28,
   that would leave the machine is cancelled. All extension pages share that one origin.
 - **Check for updates.** Where automatic updates are off, the sidebar's Updates popover > Check now opens P9's newest GitHub release
   (`https://github.com/JudgeBreddd/p9/releases/latest`) in your browser (threat model row 28).
-- **Auto-update.** The installed app (Windows installer, Linux AppImage) asks GitHub for P9's
+- **Auto-update.** The installed app (Windows installer, Linux AppImage, Mac app) asks GitHub for P9's
   newest release, downloads it and asks to install it (Update now installs; Later, or no answer, installs
   nothing and P9 asks again the next time it opens); see Auto-update
   below (threat model row 39). A source checkout never does. On Windows, a rollback (threat model row 40) can download the
@@ -2723,9 +2747,9 @@ except by the rollback below. Turning the switch off keeps the installed nightly
 The switch is kept in `update-channel.json` in the profile folder; anything but `{ "nightly": true }` there is Stable.
 
 - **What is downloaded.** The repository's release feed (`releases.atom`), which names the newest release and
-  holds its notes; `latest.yml` (Windows) or `latest-linux.yml` (Linux), which names the newest
+  holds its notes; `latest.yml` (Windows), `latest-linux.yml` (Linux) or `latest-mac.yml` (Mac), which names the newest
   version, its file and that file's sha512; then the Windows installer `.exe` (with its `.blockmap`, so
-  only the changed parts download) or the `.AppImage`. Nothing else.
+  only the changed parts download), the `.AppImage` or the Mac `.zip` for this chip. Nothing else.
 - **From where.** `https://github.com` and GitHub's download host, over HTTPS, for the one repository
   P9 is published from. No sign-in, no token, no account: the release is public. GitHub learns your IP
   address, that P9 checked, and when.
@@ -2744,9 +2768,13 @@ The switch is kept in `update-channel.json` in the profile folder; anything but 
   or HTML, and nothing in it runs. Whoever controls a release controls this text, as they control the release itself.
 - **How it is checked.** The downloaded file's sha512 must equal the one in `latest*.yml`, or it is
   thrown away. P9's builds are not code-signed, so there is no publisher signature to check: the
-  sha512 proves the file is the one the release names, not who made the release.
+  sha512 proves the file is the one the release names, not who made the release. On a Mac P9 also runs
+  `codesign --verify` on the unpacked app; its signature is a free one that names nobody, so that shows only that the
+  app is whole. P9 never removes the quarantine mark macOS puts on a file.
+- **On a Mac** P9 replaces its own `.app` once it has quit (`mac-swap.mjs`) and keeps the version before in its data
+  folder. If the new one cannot be placed, the old one goes back. No administrator password is asked for.
 - **When it is off.** Running from a source checkout (`!app.isPackaged`), any system other than
-  Windows and Linux, a build without `resources/app-update.yml`, and on Linux any run that is not the AppImage. Settings shows the
+  Windows, Linux and macOS, a Mac app that is not in a folder P9 may change (or runs from its disk image), a build without `resources/app-update.yml`, and on Linux any run that is not the AppImage. Settings shows the
   Updates row as off and says why.
 - **Rollback (threat model row 40).** An update that fails its first 2 starts (window not ready, or the
   service not answering as that version, within 180 s; quitting P9 or closing its window first does not
@@ -2764,6 +2792,7 @@ The switch is kept in `update-channel.json` in the profile folder; anything but 
     running version and the one before it; a copy that failed, for example on a full disk, is not there).
     With no kept copy, P9 quits, the launcher writes "no kept AppImage" to `rollback.log`, and the failed
     version starts again next time; there is no download fallback on Linux as there is on Windows.
+  - On a Mac the old version comes back only from the one kept app, and there is no download fallback either.
   - Only the first 180 s of a start are watched. A version that started healthy once is never rolled back,
     however it breaks later, and a start that takes longer than 180 s counts as a failed one.
 - **What a person who controls a release can do.** Anyone who can publish a release in P9's repository

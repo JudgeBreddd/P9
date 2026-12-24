@@ -29,6 +29,7 @@ import { WebSocket } from 'ws';
 import { windowMenu, windowsFullName } from './native.mjs';
 import { startEditorHost, stablePort, stopEditorHost, openInCode, hostWritable, installEditorHost, editorDownload, editorProblem, EDITOR_DIR, EDITOR_COMMIT, EDITOR_DOWNLOADS } from './editor-host.mjs';
 import { offReason, startUpdater, updateAction } from './updater.mjs';
+import { dropFailed, isMac, keepRunning, menuTemplate, previousVersion } from './mac.mjs';
 import { readState, writeState, begin, timedOut, healthy, quit, rolledBack, startHealthy, failedStart, launcherCommand, promoteLauncher, readRollback, markShown,
   rollbackLog, sanitize, reportLink, shareRoot, START_MS } from './rollback.mjs';
 import { REPO, NEW_ISSUE } from '../server/anymouse.mjs';
@@ -46,6 +47,7 @@ import { changeWorkspace } from './workspace-change.mjs';
 import { localService } from './local-service.mjs';
 import { pingStore, pingUrl, quiet, sendPing } from './ping.mjs';
 import { chatRoutes as makeChatRoutes, uuid, NEXT_ACTIONS, NEXT_MISSION } from './chat-routes.mjs';
+import { moveRoutes } from './move-routes.mjs';
 
 // The window's one page; every IPC handler that serves the page checks the asking frame is this address.
 export const PAGE_URL = 'p9://app/next/index.html';
@@ -144,11 +146,12 @@ export function upgradeSettings(file, name = '') {
 }
 // Windows keeps the full name in the output of "net user <login>"; the label is localized, so another language falls back to the login name.
 // ponytail: local accounts only (a work-domain full name needs "net user /domain"); a Microsoft account with no full name set also falls back.
-// The greeting's first name: the first word of the account's full name (the passwd comment on Linux, net user on Windows), else the login name.
+// The greeting's first name: the first word of the account's full name (the passwd comment on Linux, id -F on a Mac, net user on Windows), else the login name.
 export async function accountName() {
   const { username, uid } = os.userInfo();
   const full = process.platform === 'linux' ? (await readFile('/etc/passwd', 'utf8').catch(() => '')).split('\n').map(l => l.split(':')).find(f => f[2] === String(uid))?.[4]
-    : process.platform === 'win32' ? windowsFullName(await new Promise(resolve => execFile('net', ['user', username], { windowsHide: true, timeout: 5000 }, (_error, out) => resolve(out ?? '')))) : '';
+    : process.platform === 'win32' ? windowsFullName(await new Promise(resolve => execFile('net', ['user', username], { windowsHide: true, timeout: 5000 }, (_error, out) => resolve(out ?? ''))))
+    : process.platform === 'darwin' ? await new Promise(resolve => execFile('/usr/bin/id', ['-F'], { timeout: 5000 }, (_error, out) => resolve((out ?? '').trim()))) : '';
   const word = (full?.split(',')[0].trim().split(/\s+/)[0] || username || '').slice(0, 40);
   return NAME.test(word) ? word.charAt(0).toUpperCase() + word.slice(1) : '';
 }
@@ -245,6 +248,8 @@ export async function createDesktop({ state, open } = {}) {
   // Server mode (remote.mjs, threat model row 50): while a host is chosen, state is that server's forward, else this machine's
   // daemon. Both daemons keep running; switching reloads the window onto the other. The choice is kept in p9-server.json.
   const localState = state;
+  // noLocal: a Mac has no P9 of its own, so its window only works on a remote and never offers this computer.
+  const mac = isMac({ packaged: app.isPackaged }), noLocal = mac && !localState;
   const sshCommand = (!app.isPackaged && process.env.P9_SSH) || 'ssh'; // P9_SSH: the tests' stand-in, source checkouts only
   if (app.isPackaged) delete process.env.P9_SSH_NO_MASTER; // the same for remote.mjs noMaster's test switch
   // last: the host used before, so Local can show a one-click way back.
@@ -438,6 +443,8 @@ export async function createDesktop({ state, open } = {}) {
     const started = (text) => { rolledBack(start, version); save(); line(text); };
     const notStarted = (text) => { if (retry) { rolledBack(start, version); save(); } line(text); };
     line(`rollback: ${version} failed 2 starts, going back to ${to}`);
+    // The launchers write this record; a Mac has none, so it is written here. A swap that fails opens this version again, whose own number is not record.to.
+    if (process.platform === 'darwin') try { writeState(path.join(share, 'rollback.json'), { from: version, to, at: new Date().toISOString(), installer: 'the app the update replaced' }); } catch (error) { line('rollback.json not written: ' + error.message); }
     const { file, args, env, launcher } = launcherCommand({ to, from: version });
     // The exact command, and the names (not values) of what it inherits: the CI step replays it.
     line('rollback launcher command: ' + JSON.stringify(launcher ?? [file, ...args]));
@@ -473,6 +480,8 @@ export async function createDesktop({ state, open } = {}) {
       child.on('error', error => { notStarted('rollback launcher did not start: ' + error.message); app.exit(0); });
     } catch (error) { notStarted('rollback launcher did not start: ' + error.message); app.exit(0); }
   };
+  // A Mac can only go back to the app the last update replaced; with that one gone, this version opens as it is.
+  const canGoBack = async to => process.platform !== 'darwin' || !!to && await previousVersion(share) === to;
   // A deliberate quit (the user quits or closes the last window) before the start is healthy clears it; a crash emits no
   // event, so it still counts at the next start. Sync: Electron does not wait for promises on quit. session-end is a Windows
   // logoff or shutdown, which skips before-quit. app.exit (goBack) emits neither.
@@ -483,7 +492,8 @@ export async function createDesktop({ state, open } = {}) {
     updateLog(`quit before a healthy start of ${version}: not counted`);
   };
   if (watched) {
-    const start = readState(startFile), to = begin(start, version);
+    const start = readState(startFile), found = begin(start, version);
+    const to = await canGoBack(found) ? found : null;
     // A profile folder that cannot be written loses the watch, not the app.
     try { writeState(startFile, start); } catch (error) { updateLog('update-state.json not written: ' + error.message); }
     if (to) { goBack(start, to); return null; }
@@ -493,14 +503,15 @@ export async function createDesktop({ state, open } = {}) {
   const source = !app.isPackaged && process.env.P9_PACKAGED !== '1';
   // No OS title bar on Windows and Linux; P9's top row is the title bar (drag region in next.css) and the window
   // buttons are drawn over its right end, in the theme's foreground (p9:look). macOS keeps its own title bar.
-  const overlay = process.platform !== 'darwin' && { color: '#00000000', symbolColor: '#ffffff', height: 44 };
+  const overlay = !mac && { color: '#00000000', symbolColor: '#ffffff', height: 44 };
   const window = new BrowserWindow({ width: 1440, height: 900, minWidth: 720, minHeight: 600, backgroundColor: '#000000',
     ...(overlay && { titleBarStyle: 'hidden', titleBarOverlay: overlay }),
     webPreferences: { preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)), sandbox: true, contextIsolation: true,
       nodeIntegration: false, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false,
       additionalArguments: ['--p9-version=' + version, '--p9-defaults=' + JSON.stringify(DEFAULT_SETTINGS), ...(process.env.P9_FIRST_RUN === 'off' ? ['--p9-first-run=off'] : []), // the test runs click the shell straight away
-        ...(source ? ['--p9-source'] : []), ...(source && /^\d+$/.test(process.env.P9_SEND_CAP_MS ?? '') ? ['--p9-send-cap=' + process.env.P9_SEND_CAP_MS] : [])] } });
-  window.removeMenu();
+        ...(mac ? ['--p9-mac'] : []), ...(noLocal ? ['--p9-no-local'] : []), ...(source ? ['--p9-source'] : []), ...(source && /^\d+$/.test(process.env.P9_SEND_CAP_MS ?? '') ? ['--p9-send-cap=' + process.env.P9_SEND_CAP_MS] : [])] } });
+  if (mac) { Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate())); keepRunning(app, window); }
+  if (process.platform !== 'darwin') window.removeMenu();
   // D13.5: opens maximised every time. ponytail: a later un-maximise is not remembered; a saved flag if people ask.
   window.maximize();
   // O135 part B: the offer to move a service that runs another copy onto the installed daemon (installed-offer.mjs).
@@ -513,22 +524,23 @@ export async function createDesktop({ state, open } = {}) {
     const seen = {};
     // This computer's daemon, the one the update replaced. In Server mode state is the remote's forward, and a remote on an
     // older P9 never answers the new version, so asking it would fail every start.
-    startHealthy({ version, ready, health: () => health(localState), seen }).then(async ok => {
+    startHealthy({ version, ready, health: async () => noLocal ? { version } : health(localState), seen }).then(async ok => {
       const start = readState(startFile);
       if (ok) {
         healthy(start, version);
         writeState(startFile, start);
         updateLog('healthy start ' + version);
+        if (process.platform === 'darwin') dropFailed(share);
         return promoteLauncher(share).then(promoted => promoted && updateLog('launcher promoted'));
       }
       if (start.pending !== version) return; // quit first: not counted (timedOut checks the same)
       // The daemon's own log: daemon.log beside the state folder on Windows (install-windows.ps1), the journal on Linux.
       const daemonLog = process.platform === 'win32' ? await readFile(path.join(localState, '..', 'daemon.log'), 'utf8').catch(() => '')
-        : await new Promise(resolve => execFile('journalctl', ['--user', '-u', unitFor(localState), '-n', '40', '-o', 'cat', '--no-pager'], { timeout: 10000 }, (error, out) => resolve(error ? '' : out)));
+        : noLocal ? '' : await new Promise(resolve => execFile('journalctl', ['--user', '-u', unitFor(localState), '-n', '40', '-o', 'cat', '--no-pager'], { timeout: 10000 }, (error, out) => resolve(error ? '' : out)));
       const installLog = process.platform === 'win32' ? await readFile(path.join(process.resourcesPath, '..', 'service-install.log'), 'utf8').catch(() => '') : '';
       await failedStart({ share, version, seen, daemonLog, installLog });
       const to = timedOut(start, version);
-      if (to) return goBack(start, to);
+      if (to && await canGoBack(to)) return goBack(start, to);
       writeState(startFile, start);
       updateLog(`start of ${version} not healthy in ${START_MS / 1000} s (${start.failed[version] ?? 0} of 2${start.healthy.length ? '' : ', no healthy version to go back to'}): window ${seen.ready ? 'ready' : 'never ready'}, daemon ${seen.daemon ?? 'never asked'}`);
     }).catch(error => updateLog('start check failed: ' + error.message));
@@ -763,7 +775,7 @@ export async function createDesktop({ state, open } = {}) {
     catch { return { status: 503, body: { error: 'daemon-unavailable' } }; }
   });
   // Chat: the same pattern. The renderer may name its own operation ID so a retry after a lost reply is not run twice.
-  const chatRoutes = makeChatRoutes(AGENT_IDS), startsId = randomUUID();
+  const chatRoutes = { ...makeChatRoutes(AGENT_IDS), ...moveRoutes }, startsId = randomUUID();
   const peerChat = createPeerChat({ daemonRequest });
   let startsN = 0;
   // ponytail: room for the lead's minute and about 20 workers' starts, not measured; also an agent program's own update.
@@ -784,7 +796,7 @@ export async function createDesktop({ state, open } = {}) {
     // host: which P9 did not answer, so the page can say so in words (chatFailed in helpers.mjs).
     const where = serverHost ? { host: serverHost } : {};
     if (!state) return { status: 503, body: { error: 'daemon-unavailable', ...where } };
-    const timeoutMs = action === 'prompt' ? AGENT_START_MS : ['startSprint', 'runSprintScript', 'gitAct', 'githubReview', 'githubComments', 'githubChecks', 'updateProgram'].includes(action) ? SPRINT_START_MS : ['gitStatus', 'gitPr', 'githubArtifacts'].includes(action) || action === 'machineLink' && (rest.address !== undefined || rest.origin !== undefined) ? 60_000 : undefined;
+    const timeoutMs = action === 'prompt' ? AGENT_START_MS : ['moveAway', 'movePart', 'movePut', 'moveLand'].includes(action) ? 120_000 : ['startSprint', 'runSprintScript', 'gitAct', 'githubReview', 'githubComments', 'githubChecks', 'updateProgram'].includes(action) ? SPRINT_START_MS : ['gitStatus', 'gitPr', 'githubArtifacts'].includes(action) || action === 'machineLink' && (rest.address !== undefined || rest.origin !== undefined) ? 60_000 : undefined;
     // window-10: Start sprint waits for the lead's agent (up to a minute) and then each chat under it, staggered. The daemon
     // goes on if this gives up first (its route takes no signal); a press meanwhile is refused as sprint-starting.
     // A git status read is several git calls, each up to 10 s: it waits as long as the page's own deadline (60 s), so a
@@ -1166,7 +1178,7 @@ export async function createDesktop({ state, open } = {}) {
     // Ctrl/Alt+1/2/3/4 switch focus from inside the editor too: hand the key to the shell. A focus that is off (Bento is
     // off unless its setting says true) leaves the key to the editor.
     devView.webContents.on('before-input-event', (event, input) => {
-      const focus = input.type === 'keyDown' && input.control !== input.alt && !input.shift && { 1: 'chat', 2: 'dev', 3: 'mission', 4: 'bento' }[input.key];
+      const focus = input.type === 'keyDown' && (mac ? input.meta && !input.control && !input.alt : input.control !== input.alt) && !input.shift && { 1: 'chat', 2: 'dev', 3: 'mission', 4: 'bento' }[input.key];
       if (focus && settings.focus[focus] === true) {
         event.preventDefault();
         window.webContents.focus();
@@ -1475,12 +1487,16 @@ export async function createDesktop({ state, open } = {}) {
     // O24: the update-ready popup (the release's own list of changes), a native dialog, as the rollback notice above.
     // O24b: only Update now installs; Later, or closing the box without an answer, installs nothing, and the next open
     // asks again.
-    ready: async ({ version: next, notes }) => (await dialog.showMessageBox(window, { type: 'info', title: 'P9 is ready to update',
+    ready: async ({ version: next, notes }) => {
+      // A Mac's window may be closed while P9 runs: the question waits until it is opened again.
+      if (mac && !window.isVisible()) await new Promise(resolve => window.once('show', resolve));
+      return (await dialog.showMessageBox(window, { type: 'info', title: 'P9 is ready to update',
       message: `P9 ${next} is ready to install.`,
       detail: (notes.length ? 'What changes:\n' + notes.map(line => '• ' + line).join('\n') + '\n\n' : '')
         + 'Update now closes P9, installs the update and opens P9 again by itself. Later asks again the next time you open P9.'
         + ' Your workspace, chats and settings stay.',
-      buttons: ['Update now', 'Later'], defaultId: 0, cancelId: 1, noLink: true })).response === 0 ? 'now' : 'later' });
+      buttons: ['Update now', 'Later'], defaultId: 0, cancelId: 1, noLink: true })).response === 0 ? 'now' : 'later';
+    } });
   ipcMain.handle('p9:updates', async (event, ...args) => {
     const action = updateAction(args);
     if (!fromPage(event) || !action) throw new Error('ipc-sender-refused');
@@ -1569,7 +1585,7 @@ export async function createDesktop({ state, open } = {}) {
       const view = new BrowserWindow({ width: 1000, height: 1200, title: path.basename(f.real), backgroundColor: '#000000',
         webPreferences: { plugins: true, sandbox: true, contextIsolation: true, nodeIntegration: false, partition: 'p9-pdf', webviewTag: false } });
       session.fromPartition('p9-pdf').setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-      view.removeMenu();
+      if (process.platform !== 'darwin') view.removeMenu();
       view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       view.webContents.on('will-navigate', (e) => e.preventDefault());
       await view.loadURL(pathToFileURL(f.real).href);

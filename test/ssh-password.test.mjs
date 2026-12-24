@@ -1,6 +1,6 @@
 // Attempt 2 items 1-3 (threat model row 78): a remote with no ssh key asks for the password in P9's own window, once, and
 // connects, on /next (P9_NEXT=1) as the window opens after flip day: main and the real ssh path. The setup wizard is
-// checked on /next against a stand-in bridge (next-live-2's setup wizard test).
+// checked on /next against a stand-in bridge (next-live-3's setup wizard test).
 // The stand-in ssh (fake-ssh.mjs) refuses key-only login to a host named password*, as OpenSSH does. Row 79: after a
 // password login P9 offers its own key; a stand-in ssh-keygen beside the stand-in ssh makes it, and home/ plays the remote's home.
 import test from 'node:test';
@@ -181,7 +181,7 @@ test('No ssh key, wrong password: the window says it did not work, Cancel stops,
 });
 
 // Left unticked (Done) or closed with Esc, the key checkbox is a no: nothing made or added, remembered, not offered at the
-// next password login. Settings' Offer again is next-live-2's Settings → Remote Connect test.
+// next password login. Settings' Offer again is next-live-3's Settings → Remote Connect test.
 for (const how of ['Done', 'Escape']) test('Key checkbox ' + (how === 'Done' ? 'unticked' : 'and Esc') + ': nothing is made or added, and the next password login offers nothing', { skip, timeout: 120000 }, async (t) => {
   const local = await daemon(t), remote = await daemon(t), s = await stage(remote);
   await writeFile(path.join(s.profile, 'p9-server.json'), JSON.stringify({ host: 'password-host', remotes: ['password-host'] }));
@@ -285,7 +285,7 @@ test('Windows askpass helper: a percent sign in the app path or TEMP is doubled 
 // Windows 10's own ssh (7.7) predates SSH_ASKPASS_REQUIRE=force (8.4): there a refused key says a key is needed, as before H2.
 test('Windows ssh older than OpenSSH 8.4 says a key is needed; 8.4 and later asks for the password', { skip, timeout: 60000 }, async (t) => {
   const { asksForce, connectServer, holdsPassword } = await import('../apps/desktop/remote.mjs');
-  const { keyNeeded, REMOTE_WHY } = await import('../apps/web/src/daemon-label.mjs');
+  const { REMOTE_WHY } = await import('../apps/web/src/daemon-label.mjs'), { keyNeeded } = await import('../apps/web/src/remote-words.mjs');
   for (const [v, asks] of [['OpenSSH_for_Windows_7.7p1, LibreSSL 2.6.5', false], ['OpenSSH_for_Windows_8.1p1, LibreSSL 3.0.2', false],
     ['OpenSSH_for_Windows_8.6p1, LibreSSL 3.4.3', true], ['OpenSSH_8.4p1 Debian-5', true], ['OpenSSH_9.6p1, OpenSSL 3.0.13', true], ['OpenSSH_10.0p2', true], ['', false]]) assert.equal(asksForce(v), asks, v);
   const was = { P9_SSH_NO_MASTER: process.env.P9_SSH_NO_MASTER, FAKE_SSH_VERSION: process.env.FAKE_SSH_VERSION };

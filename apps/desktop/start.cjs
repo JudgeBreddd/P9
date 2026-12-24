@@ -5,6 +5,14 @@ crashReporter.start({ uploadToServer: false });
 // image preview stays blank (share-ready item 2, A/B). stream: media served from p9:// plays and seeks.
 protocol.registerSchemesAsPrivileged([{ scheme: 'p9', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, allowServiceWorkers: true, stream: true } }]);
 const path = require('node:path');
+// A Mac has no XDG_RUNTIME_DIR, and its temp folder's path is too long for ssh's sockets (104 characters). Set before
+// main.mjs loads: remote.mjs reads it then.
+if (process.platform === 'darwin' && !process.env.XDG_RUNTIME_DIR) {
+  const own = path.join(require('node:os').homedir(), '.p9'), fs = require('node:fs');
+  fs.mkdirSync(own, { recursive: true, mode: 0o700 });
+  fs.chmodSync(own, 0o700);
+  process.env.XDG_RUNTIME_DIR = own;
+}
 const index = process.argv.indexOf('--state');
 // The Linux AppImage's daemon is the p9-foundation unit (teh.mjs appImageService), whose state install-service.mjs puts here.
 const linuxApp = process.platform === 'linux' && app.isPackaged && process.env.XDG_RUNTIME_DIR ? path.join(process.env.XDG_RUNTIME_DIR, 'p9-foundation') : undefined;
