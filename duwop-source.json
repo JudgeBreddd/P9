@@ -84,9 +84,9 @@
       "source": "_engine/registry/ui/ask-card.tsx",
       "target": "src/components/ui/ask-card.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "b0b48fcbf01d9a4c05acecc43b770ecff1ec9390b71c6d1b25955d6fa87a4bd0",
+      "sha256": "a04ff349e04c2fd220b80552af41ff9f3f4d562eda704bb077635b27431c40d3",
       "origin": "deeplethe/solid-glass/ask-card",
-      "customizations": "No longer matches source at commit: the answers are Button parts. Not in DUWOP yet; carry over."
+      "customizations": "No longer matches source at commit: the answers are Button parts, with an outline on keyboard focus. Not in DUWOP yet; carry over."
     },
     {
       "registry": "composer",

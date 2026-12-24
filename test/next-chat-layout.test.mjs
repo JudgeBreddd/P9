@@ -220,6 +220,9 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   await page.click('button[aria-label="Toggle side cards"]');
   await page.waitForTimeout(260);
 
+  // The theme's pill shadow hides a ring drawn as a shadow, so a keyboard-focused answer draws an outline.
+  { const answer = page.locator('[data-slot="ask-card"] button').first(); await page.keyboard.press('Shift'); await answer.focus(); assert.equal(await answer.evaluate((e) => getComputedStyle(e).outlineStyle), 'solid', 'a focused Ask answer shows it has the keyboard'); await answer.evaluate((e) => e.blur()); }
+
   // 7b. One Workspace card: macros and usage are sections inside it, not a card of their own; git, Initialize Git, Open in Dev
   const wsBox = await page.locator('[data-slot="workspace-panel"]').boundingBox();
   assert.ok(wsBox, 'Workspace panel must open');

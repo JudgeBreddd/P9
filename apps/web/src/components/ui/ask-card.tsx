@@ -38,7 +38,7 @@ function AskCard({
               variant="ghost"
               disabled={!onAnswer}
               onClick={() => onAnswer?.(option)}
-              className="glass-chosen h-7 shrink rounded-sm border-0 px-2.5 text-[12.5px] font-normal whitespace-normal text-foreground/90 transition-colors hover:bg-foreground/[0.12] focus-visible:ring-2 focus-visible:ring-ring/60 dark:hover:bg-foreground/[0.12]"
+              className="glass-chosen h-7 shrink rounded-sm border-0 px-2.5 text-[12.5px] font-normal whitespace-normal text-foreground/90 transition-colors hover:bg-foreground/[0.12] focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring dark:hover:bg-foreground/[0.12]"
             >
               {option}
             </Button>
