@@ -19,7 +19,6 @@ export function artifactInfo(info) {
 }
 // The chip that stands in for the block: everything in it is escaped text, src included (a click reads it back from the dataset).
 export const artifactChip = (a, src) => `<button type="button" class="artifact-chip" data-artifact data-kind="${esc(a.kind)}" data-lang="${esc(a.lang)}" data-mode="${esc(a.mode)}" data-title="${esc(a.title)}" data-src="${esc(src)}" title="Open the artifact"><span class="art-kind">${esc(KIND_NAMES[a.kind])}</span><span class="art-title">${esc(a.title)}</span></button>`;
-export const chipArtifact = b => ({ kind: b.dataset.kind, lang: b.dataset.lang, mode: b.dataset.mode, title: b.dataset.title, src: b.dataset.src });
 // Every artifact of a reply's text, in order (the newest opens by itself when the turn ends).
 export const artifactsIn = text => {
   const out = [];
