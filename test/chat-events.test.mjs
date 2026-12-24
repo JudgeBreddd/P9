@@ -481,4 +481,8 @@ test('chat-events: Fork is marked on a reply the agent gave a point for and on t
   const f = chat();
   applyEvent(f, { conversation: 'c1', type: 'forked', data: { from: 'c0', title: 'Plans', working: true }, at: 1 });
   assert.deepEqual(toMessages(f).map((m) => [m.divider, m.origin]), [['Forked from "Plans".', { id: 'c0', working: true }]]);
+  // A copied message is history: it starts no turn, so a new fork is at rest even when its copy ends inside a turn.
+  const was = f.state;
+  applyEvent(f, { conversation: 'c1', type: 'user', data: { text: 'one', _meta: { 'p9/fork': true } }, at: 1, cursor: 9 });
+  assert.deepEqual([f.working, f.state, toMessages(f).filter((m) => m.role === 'user').length], [false, was, 1]);
 });
