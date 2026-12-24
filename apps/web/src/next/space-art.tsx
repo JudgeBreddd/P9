@@ -1,6 +1,6 @@
 // The picture behind the left bar's chats, with a second, brighter one fading in and out over it. next.css holds the bar's own
 // changes, which apply only while this is on the page: with it off, the bar is as it was.
-// The fade is one small step a second, 24 s up and 24 s down: a smooth animation redraws the window on every frame, which took
+// The fade is one small step every 2 s, 40 s up and 40 s down: a smooth animation redraws the window on every frame, which took
 // over a quarter of a CPU core without a GPU. The two pictures are so close (22 of 255 levels at most) that a step does not show.
 import * as React from "react"
 import { spaceArt } from "./look"
@@ -18,9 +18,9 @@ export function SpaceArt() {
     const timer = setInterval(() => {
       const img = top.current
       if (!img || document.hidden) return
-      n = calm.matches ? 0 : (n + 1) % 48
-      img.style.opacity = String((1 - Math.cos(n / 24 * Math.PI)) / 2)
-    }, 1000)
+      n = calm.matches ? 0 : (n + 1) % 40
+      img.style.opacity = String((1 - Math.cos(n / 20 * Math.PI)) / 2)
+    }, 2000)
     return () => clearInterval(timer)
   }, [shown])
   if (!shown || missing) return null

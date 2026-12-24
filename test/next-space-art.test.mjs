@@ -120,7 +120,7 @@ test('/next space art: the glow moves, reduced motion keeps the still picture al
   const hide = v => moving.page.evaluate(h => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => h }); }, v);
   await hide(true);
   const held = (await glow(moving.page)).opacity;
-  await moving.page.waitForTimeout(2500);
+  await moving.page.waitForTimeout(4500);
   assert.equal((await glow(moving.page)).opacity, held, 'hidden: stopped');
   await hide(false);
   await moving.page.waitForFunction(o => +getComputedStyle(document.querySelector('[data-slot="space-art-glow"]')).opacity > o, held, { timeout: 15000 });
@@ -129,7 +129,7 @@ test('/next space art: the glow moves, reduced motion keeps the still picture al
   await moving.page.waitForFunction(() => getComputedStyle(document.querySelector('[data-slot="space-art-glow"]')).opacity === '0', null, { timeout: 15000 });
   const calm = await open(t, { reducedMotion: 'reduce' });
   await calm.art.waitFor();
-  await calm.page.waitForTimeout(2500);
+  await calm.page.waitForTimeout(4500);
   assert.deepEqual(await glow(calm.page), { running: 0, opacity: 0 });
   const none = await open(t, { missing: true });
   await none.art.waitFor({ state: 'detached' });
