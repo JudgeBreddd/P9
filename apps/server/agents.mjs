@@ -125,6 +125,15 @@ export const offersMode = (agent, value, offered = {}) => {
   const a = CATALOG.find((x) => x.id === agent);
   return a?.modesFrom !== 'session' ? true : offered[agent] ? offered[agent].includes(value) : null;
 };
+// The tier of a mode an agent may be put in on this computer, undefined for one it may not. While the list it offers is
+// unknown, only modes up to its own worker mode (auto), which it offers.
+export const modeTier = (agent, mode, offered) => {
+  const tier = TIER[agent]?.[mode], has = offersMode(agent, MODES[agent]?.[mode], offered);
+  return has === false || has === null && !(tier <= TIER[agent]?.[AUTO[agent]]) ? undefined : tier;
+};
+export const modesIn = (agent, offered) => Object.keys(TIER[agent]).filter((m) => modeTier(agent, m, offered) !== undefined);
+// The widest mode of an agent at or under a tier.
+export const modeUnder = (agent, tier, offered) => modesIn(agent, offered).filter((m) => TIER[agent][m] <= tier).sort((a, b) => TIER[agent][b] - TIER[agent][a])[0];
 // GET /agents: what a window may know about each agent. No paths, no commands, no adapter package. CAT-1e: short, pick and
 // account are the setup wizard's name and lines for it; signIn is its sign-in kind (SIGN_IN_KIND).
 // While that list is unknown the window offers only the start mode.
