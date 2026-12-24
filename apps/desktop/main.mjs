@@ -717,12 +717,6 @@ export async function createDesktop({ state, open } = {}) {
     dataAllow: ({ id: tile }) => id(tile) && ['POST', '/mission/data/allow', { id: tile }],
     fix: ({ id: item, path: file, mode }) => id(item) && typeof file === 'string' && ['POST', '/mission/fix', { id: item, path: file, ...(typeof mode === 'string' ? { mode } : {}) }], // MC-1: the pill's mode; the daemon checks it
     board: ({ space, board, base, confirm, file }) => (space === null || typeof space === 'string') && board !== undefined && ['POST', '/mission/board', { space, board, ...(base !== undefined ? { base } : {}), ...(file === null || typeof file === 'string' ? { file } : {}), ...(confirm === true ? { confirm } : {}) }], // #661: Bento's layout into the space
-    // Folder sprints (SECURITY.md "Applying to your folder is a yes"): the copies, one copy's change to show, its close view,
-    // and the owner's yes for exactly the change shown (the daemon checks yes and the digest again).
-    sprintCopies: () => ['GET', '/sprints'],
-    sprintPreview: ({ id }) => uuid(id) && ['GET', '/sprints/' + id + '/apply'],
-    sprintClose: ({ id }) => uuid(id) && ['GET', '/sprints/' + id + '/close'],
-    sprintApply: ({ id, shown, ...rest }) => uuid(id) && typeof shown === 'string' && !Object.keys(rest).length && ['POST', '/sprints/' + id + '/apply', { yes: true, shown }],
     // Chat Focus file browser (threat model row 23): read-only; the daemon applies the file routes' path and File protection rules.
     list: ({ path: dir = '' }) => typeof dir === 'string' && ['GET', '/files/list?' + new URLSearchParams({ path: dir })],
     projectList: ({ project, path: dir = '' }) => uuid(project) && typeof dir === 'string' && ['GET', '/files/list?' + new URLSearchParams({ project, path: dir })],

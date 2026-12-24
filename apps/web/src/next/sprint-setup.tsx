@@ -4,7 +4,7 @@
 // marked seen, the scripts Start approves, the user's standing-merge switch, Start, and every sprint file opened in the
 // Files panel's editor (files.tsx FileEditor). SprintControls is the switch with Pause or Resume, also on a started
 // sprint's page (sprint-page.tsx). The words are sprint-scripts-rules.mjs's and sprint-view-rules.mjs's, shared with the
-// old screen. NextApp loads it lazily; the desktop only, as the daemon serves these routes to the desktop alone.
+// old screen. NextApp loads it lazily, on the desktop and a phone.
 import * as React from "react"
 import { ChevronLeftIcon, FileTextIcon, PlusIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input"
 import { Pick, type Runners } from "./settings"
 import { FileEditor, drafted, type Files } from "./files"
 import { say } from "./say"
-import { liveCall } from "../live-call.mjs"
+import { projectCall } from "./phone-chat.mjs"
 import { modes, LOOSE, profileModel, runnerChoices } from "../helpers.mjs"
 import { lastModels, lastPickers, pickerKind } from "../model-lists.mjs"
 import { APPROVED, HOOKS_MOVED, KEY_SAID, ROLES_CHANGED, SETUP_ABOUT, UNREAD, fileNote, pauseWords, readOnlyFile, rolesOf, scriptLine, scriptsAsk, setupFiles, startLabel, startText, startTitle, startedLine, workerKey } from "../sprint-scripts-rules.mjs"
@@ -25,19 +25,15 @@ type Script = { name: string; command: string; point: string; blocking?: boolean
 type Role = { key: string; provider?: string; model?: string; effort?: string; mode?: string; owns?: string }
 type Answer = { status?: number; body?: any }
 
-const p9 = () => (window as any).p9
-// Writes carry an operation ID and are asked again under it when unsure (live-call.mjs), as the old screen's calls.
-const call = (action: string, body: object): Promise<Answer> =>
-  liveCall((a: string, b: object) => p9().chat(a, b), action, body).then((x: { r: Answer }) => x.r, () => ({}))
 const why = (r: Answer) => r.body?.detail || r.body?.error || r.status || "no answer"
 const heading = (text: string) => <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{text}</h3>
 const READ_MS = 5000
 // A roles.json read between an outside writer's truncate and its write: read again this often, this many times (the old page's).
 const TORN_MS = 500, TORN_TRIES = 10
 
-// The standing-merge switch (SECURITY.md § Standing merge: only the user's desktop page sets it) and Pause or Resume.
+// The standing-merge switch (SECURITY.md § Standing merge: only the user sets it, on the desktop or a signed-in phone) and Pause or Resume.
 // after: reads the sprint again, so what shows is what P9 kept.
-export function SprintControls({ sp, after }: { sp: Sprint; after: () => Promise<unknown> }) {
+export function SprintControls({ call, sp, after }: { call: ReturnType<typeof projectCall>; sp: Sprint; after: () => Promise<unknown> }) {
   const [busy, setBusy] = React.useState(false)
   const [said, setSaid] = React.useState("")
   if (sp.closed) return null
@@ -73,6 +69,7 @@ export default function SprintSetup({ project, name, lead, read, runners, titleO
   onStarted?: () => void // opened before Start: once started (here or elsewhere) its Sprint page takes this place. Missing when opened on a started sprint, for Start again
   onScripts?: () => void
 }) {
+  const call = React.useMemo(() => projectCall(project), [project])
   const [sp, setSp] = React.useState<Sprint | null>(null)
   const [err, setErr] = React.useState("")
   const [said, setSaid] = React.useState({ text: "", bad: false })
@@ -141,7 +138,7 @@ export default function SprintSetup({ project, name, lead, read, runners, titleO
       },
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- reads the page through its refs
-  }, [project, lead])
+  }, [call, project, lead])
   // The user's Seen on a file an agent wrote: P9 refuses it when the file changed since the text this page has.
   const seen = async (f: File) => {
     const r = await call("sprintSeen", { sprint: lead, name: f.name, hash: f.hash })
@@ -240,7 +237,7 @@ export default function SprintSetup({ project, name, lead, read, runners, titleO
         {!sp.closed && <section aria-label="Start" className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-3">
             <Button type="button" size="sm" data-slot="sprint-start" disabled={starting} title={startTitle(sp)} onClick={start}>{startLabel(sp, starting)}</Button>
-            <SprintControls sp={sp} after={reread} />
+            <SprintControls call={call} sp={sp} after={reread} />
           </div>
           {sp.started?.plan && <p data-slot="sprint-started" title={sp.started.plan} className="text-xs text-muted-foreground">{startedLine(sp, titleOf)}</p>}
           {said.text && <p role={said.bad ? "alert" : "status"} data-slot="setup-said" className={"text-xs " + (said.bad ? "text-destructive" : "text-muted-foreground")}>{said.text}</p>}
