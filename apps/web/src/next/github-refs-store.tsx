@@ -20,6 +20,7 @@ export type GithubRef = {
 }
 
 export type ChatRefs = {
+  repo?: string
   byNumber: Map<number, GithubRef>
   list: GithubRef[]
   error?: string
@@ -65,6 +66,7 @@ export function readChatRefs(chat: string): Promise<ChatRefs> {
   if (existing) return existing
   const job = call("githubPulls", { id: chat, refs: true }).then((r: GithubAnswer) => {
     const b = r.body as unknown as {
+      repo?: string
       pulls?: Partial<GithubRef>[]
       issues?: Partial<GithubRef>[]
       merged?: Partial<GithubRef>[]
@@ -73,7 +75,7 @@ export function readChatRefs(chat: string): Promise<ChatRefs> {
     } | undefined
     const s = ensure(chat)
     if (r.status === 409) {
-      s.byNumber.clear(); s.list = []; s.missing.clear(); s.error = messages[b?.error ?? ""] ?? b?.error ?? "GitHub did not answer."
+      s.repo = undefined; s.byNumber.clear(); s.list = []; s.missing.clear(); s.error = messages[b?.error ?? ""] ?? b?.error ?? "GitHub did not answer."
       notify(chat)
       return s
     }
@@ -82,6 +84,11 @@ export function readChatRefs(chat: string): Promise<ChatRefs> {
       notify(chat)
       return s
     }
+    if (b.repo && s.repo && b.repo.toLowerCase() !== s.repo.toLowerCase()) {
+      s.byNumber.clear()
+      s.missing.clear()
+    }
+    if (b.repo) s.repo = b.repo
     const norm = (x: Partial<GithubRef>, kind: "pull" | "issue", fallbackState: string): GithubRef => ({
       number: Number(x.number),
       title: String(x.title ?? ""),
@@ -100,6 +107,11 @@ export function readChatRefs(chat: string): Promise<ChatRefs> {
     const openIssues = (b.issues ?? []).map((i) => norm(i, "issue", "OPEN"))
     const mergedPulls = (b.merged ?? []).map((p) => norm(p, "pull", "MERGED"))
     const closedPulls = (b.closed ?? []).map((p) => norm(p, "pull", "CLOSED"))
+    const fresh = new Set([...openPulls, ...openIssues, ...mergedPulls, ...closedPulls].map((item) => item.number))
+    // Drop previously OPEN items that disappeared from every fresh list (e.g. a closed issue).
+    for (const [n, prev] of s.byNumber) {
+      if (prev.state === "OPEN" && !fresh.has(n)) s.byNumber.delete(n)
+    }
     // Keep any single-ref lookups already resolved, overlaid by the fresh list.
     for (const item of [...closedPulls, ...mergedPulls, ...openIssues, ...openPulls]) {
       s.byNumber.set(item.number, item)

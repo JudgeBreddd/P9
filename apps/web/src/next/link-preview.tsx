@@ -32,7 +32,7 @@ export default function LinkPreview({ container, chat, store, github }: {
       const els = container.querySelectorAll<HTMLElement>("[data-github-reference]")
       if (!els.length) return
       const storeRefs = getChatRefs(chat)
-      if (!asked && !storeRefs) { asked = true; void readChatRefs(chat) }
+      if (!asked) { asked = true; void readChatRefs(chat) }
       const by = storeRefs?.byNumber
       for (const el of els) {
         if (el.dataset.slot === "pr-chip") continue // PrRow sets its own tone and label
@@ -99,7 +99,7 @@ export default function LinkPreview({ container, chat, store, github }: {
 
   if (!result) return null
   if (result.kind === "ref") {
-    const r = result.ref
+    const r = getChatRef(result.anchor.dataset.githubChat || chat, result.ref.number) ?? result.ref
     const tone = refTone(r, false)
     const state = refStateWord(r)
     const checkWord = r.kind === "pull" ? (CHECKS[r.checks ?? ""]?.[0] ?? "none") : null

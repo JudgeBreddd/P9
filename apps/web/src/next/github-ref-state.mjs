@@ -45,7 +45,8 @@ export function removeRef(text, number) {
     if (before.endsWith(' ') && after.startsWith(' ')) end += 1;
     else if (!before && after.startsWith(' ')) end += 1;
     else if (before.endsWith(' ') && !after) start -= 1;
-    out += text.slice(from, start);
+    if (start < from) out = out.replace(/ $/, '');
+    else out += text.slice(from, start);
     from = end;
   }
   return out + text.slice(from);

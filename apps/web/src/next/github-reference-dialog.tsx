@@ -545,7 +545,7 @@ export default function GithubReferences({ chat, project, store, say, ask, onCha
     if (!pane) window.addEventListener("p9-github", asked)
     return () => { document.removeEventListener("click", click); window.removeEventListener("p9-github", asked) }
   }, [])
-  if (number === 0) return <PullList read={() => call("githubPulls", { id: chat })} pick={(n) => show(n, true)} close={() => show(null)} />
+  if (number === 0) return <PullList read={() => call("githubPulls", { id: chat, refs: true })} pick={(n) => show(n, true)} close={() => show(null)} />
   return number ? <GithubReferenceDialog key={number} number={number} chat={chat} openChat={onChat && ((id) => { show(null); if (id !== chat || pane === "page") onChat(id) })}
     review={(act) => call("githubReview", { id: chat, number, ...(act && { act }) }) as Promise<ReviewAnswer>}
     comments={(act) => call("githubComments", { id: chat, number, ...(act && { act }) }) as Promise<CommentsAnswer>}

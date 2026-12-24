@@ -351,6 +351,7 @@ test('PR state colours cover every row in lists and elsewhere, and removeRef rem
   assert.equal(removeRef('#12 #34', 12), '#34');
   assert.equal(removeRef('see `#12` and #12', 12), 'see `#12` and');
   assert.equal(removeRef('https://example.com/#12 and #12', 12), 'https://example.com/#12 and');
+  assert.equal(removeRef('check #12 #12', 12), 'check');
   assert.equal(removeRef('#12', 12), '');
 });
 
@@ -375,6 +376,18 @@ test('cache.lookup reads a missing PR once, caches it, remembers misses, and ign
   assert.equal(hub.calls.length, 4);
   assert.equal(await cache.lookup(SHOP, 999), null);
   assert.equal(hub.calls.length, 4, 'confirmed miss is not asked again');
+  // Transient repository: null in GraphQL response is not cached as a confirmed miss.
+  const transientHub = { calls: 0, gh: async () => {
+    transientHub.calls += 1;
+    const body = transientHub.calls === 1
+      ? { data: { rateLimit: { remaining: 5000, resetAt: '2027-01-01T00:00:00Z' }, repository: null } }
+      : { data: { rateLimit: { remaining: 5000, resetAt: '2027-01-01T00:00:00Z' }, repository: { issueOrPullRequest: { __typename: 'PullRequest', ...pull(77, { state: 'MERGED', title: 'Recovered PR' }) } } } };
+    const stdout = 'HTTP/2.0 200 OK\r\n\r\n' + JSON.stringify(body);
+    return { code: 0, stdout, out: stdout };
+  } };
+  const c2 = cacheOf([SHOP], { gh: transientHub.gh });
+  assert.equal(await c2.lookup(SHOP, 77), null);
+  assert.equal((await c2.lookup(SHOP, 77))?.title, 'Recovered PR', 'transient null repository is not cached as missing');
   assert.equal(await cache.lookup('other/repo', 1), null);
 });
 

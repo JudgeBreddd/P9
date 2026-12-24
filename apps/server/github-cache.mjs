@@ -266,15 +266,21 @@ export function createGithubCache({ db, gh, why, changed = () => {}, now = () =>
         if (!linked().has(lc(repo)) || !data) return null;
         const item = data.repository?.issueOrPullRequest;
         if (!item?.number) {
-          missing.set(key, now());
-          if (missing.size > MISS_MAX) missing.delete(missing.keys().next().value);
+          if (data.repository) {
+            missing.set(key, now());
+            if (missing.size > MISS_MAX) missing.delete(missing.keys().next().value);
+          }
           return null;
         }
         const kind = item.__typename === 'PullRequest' ? 'pull' : 'issue';
         const row = { ...rowOf(item, kind, false), labels: [], assignees: [] };
-        sql.put.run(lc(repo), n, JSON.stringify(row), now());
+        const old = parse(sql.one.get(lc(repo), n)?.data);
+        // Only the bulk reader lists an item as OPEN; an open item past OPEN=100 is returned without writing OPEN.
+        if (row.state !== 'OPEN' || old?.state === 'OPEN') {
+          sql.put.run(lc(repo), n, JSON.stringify(row), now());
+          tell();
+        }
         missing.delete(key);
-        tell();
         return row;
       })().catch(() => null).finally(() => lookups.delete(key));
       lookups.set(key, job);

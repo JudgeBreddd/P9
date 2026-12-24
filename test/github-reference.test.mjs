@@ -852,12 +852,13 @@ test('#N row under the box, hover card, state colours in list and messages, live
     } else await page.addInitScript(({ LIST, msgHistory, projects, initialRefs, pull21 }) => {
       window.refs = structuredClone(initialRefs);
       window.prompts = [];
+      window.summaryCalls = [];
       window.p9 = { chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects } };
         if (action === 'events' && body.only) return { status: 200, body: { events: msgHistory.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
         if (action === 'githubPulls') return { status: 200, body: window.refs };
-        if (action === 'githubReference' && body.summary) return { status: 404, body: { error: 'github-reference-unavailable' } };
+        if (action === 'githubReference' && body.summary) { window.summaryCalls.push(body.number); return { status: 404, body: { error: 'github-reference-unavailable' } }; }
         if (action === 'githubReference' && body.number === 21) return { status: 200, body: pull21 };
         if (action === 'prompt') { window.prompts.push(body); return { status: 202, body: {} }; }
         return new Promise(() => {});
@@ -948,6 +949,13 @@ test('#N row under the box, hover card, state colours in list and messages, live
       // Hover card on the composer row chip too.
       await row.locator('[data-slot="pr-chip"][data-github-reference="15"]').hover();
       await page.locator('[data-slot="link-preview"][data-pr-preview="15"]').waitFor({ timeout: 5000 });
+      // Typing a multi-digit trailing number does not fire summary lookups for intermediate prefixes.
+      await page.evaluate(() => { window.summaryCalls = []; });
+      await box.fill('Check #1527');
+      await page.waitForTimeout(400);
+      assert.deepEqual(await page.evaluate(() => window.summaryCalls), [], 'trailing digits wait before lookup');
+      await box.fill('Check #21 #2 #15 #999');
+      await row.waitFor({ timeout: 5000 });
       // x removes the shorter number without touching the longer one.
       await row.locator('[data-slot="pr-remove"][aria-label="Remove #2"]').click();
       assert.equal(await box.inputValue(), 'Check #21 #15 #999', 'desktop x removes #2 without touching #21');

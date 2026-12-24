@@ -10,8 +10,7 @@ const ACROSS = 4
 
 // The PRs and issues named with #N in the draft, under the message box (like link-row.tsx): each existing one shows as
 // symbol, number and short title. Click opens the PR view, resting on it shows the hover card (link-preview.tsx), x takes
-// that #N out of the draft. Phone (compact): the first and +N. Also writes the resolved numbers to refsOut so handleSend
-// carries them on the prompt.
+// that #N out of the draft. Phone (compact): the first and +N.
 export default function PrRow({ chat, draft, compact, onRemove }: {
   chat: string
   draft: string
@@ -34,10 +33,12 @@ export default function PrRow({ chat, draft, compact, onRemove }: {
 
   React.useEffect(() => {
     if (!store) return
-    for (const n of numbers) {
-      if (!store.byNumber.has(n) && !store.missing.has(n)) void lookupChatRef(chat, n)
-    }
-  }, [chat, numbers, store?.version]) // eslint-disable-line react-hooks/exhaustive-deps
+    const trailing = /(?:^|\s)#(\d+)$/.exec(draft)?.[1]
+    const need = numbers.filter((n) => !store.byNumber.has(n) && !store.missing.has(n) && String(n) !== trailing)
+    if (!need.length) return
+    const timer = window.setTimeout(() => { for (const n of need) void lookupChatRef(chat, n) }, 300)
+    return () => clearTimeout(timer)
+  }, [chat, draft, numbers, store?.version]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const items: GithubRef[] = []
   if (store) {
