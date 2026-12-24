@@ -101,8 +101,7 @@ export function createPrWake({ db, chat, link, find, gate, askOpen, github = git
   });
   const may = (id) => chat.wakeable(id) !== 'never';
   // Nobody to wake there: what waited is dropped, and what happens meanwhile is not news when the chat comes back.
-  // rebase is the last look that found nobody: not chat.lastRequest, which is from before the stop while the first turn back runs.
-  const drop = (key, s) => put(key, { ...s, pending: null, rebase: now() });
+  const drop = (key, s) => { if (s.pending || !s.rebase) put(key, { ...s, pending: null, rebase: true }); };
 
   // Each repository worth reading, with the pull request numbers known to matter there: one a chat that could be woken
   // is remembered for or recorded on, or where such a chat is on a branch of its own.
@@ -122,10 +121,11 @@ export function createPrWake({ db, chat, link, find, gate, askOpen, github = git
     return repos;
   }
 
-  // What this read adds to the pull request's state. `since`: a first sight counts only what came after the chat last ran.
+  // What this read adds to the pull request's state. `since`: a first sight counts only what came after the chat last ran
+  // or heard from the user (a stopped chat's first turn back has not ended); one found again, only what comes from now.
   async function update(repo, viewer, p, id, prior) {
     const first = !prior || prior.done || prior.rebase || prior.chat !== id;
-    const since = first ? (prior?.chat === id && prior.rebase) || chat.lastRequest(id) || now() : 0;
+    const since = !first ? 0 : prior?.chat === id && prior.rebase ? now() : Math.max(chat.lastRequest(id), chat.lastWord(id)) || now();
     const s = first ? { chat: id, head: p.head, seen: null, sent: null, pending: null, heard: since, said: since, conflict: p.mergeable === 'CONFLICTING', wakes: prior?.wakes ?? [] } : prior;
     const news = s.pending ?? { head: p.head, checks: null, conflict: false, reviews: [], at: now() };
     let added = false;
