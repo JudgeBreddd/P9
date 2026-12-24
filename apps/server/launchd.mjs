@@ -1,12 +1,13 @@
 // P9's background service on a Mac: a LaunchAgent of this user, what the p9-foundation unit is on Linux. It runs the daemon
 // from inside the app with the app's own Node, so an update is a new plist and a reload. Used by the window (teh.mjs, Setup's
-// Change the folder), p9 doctor and uninstall-service.mjs. Only Node's standard library: it ships unbundled (bundle-daemon.mjs).
+// Change the folder), p9 doctor and uninstall-service.mjs. No npm package: it ships unbundled (bundle-daemon.mjs).
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { appendFile, chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
+import { childEnv } from './child-env.mjs';
 
 export const LABEL = 'com.judgebreddd.p9'; // the app's own id, so macOS files the service under P9
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -63,12 +64,12 @@ export const searchPath = (shell, daemon) => [...new Set([...(shell ?? '').split
   '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin']), path.join(daemon, '..', 'tmux')].join(':');
 export const shellPath = (shell = process.env.SHELL || '/bin/zsh') => new Promise((resolve) => {
   // The marks keep a greeting the shell's own files print out of the answer.
-  const child = execFile(shell, ['-ilc', 'printf "\\n<p9>%s</p9>\\n" "$(/usr/bin/printenv PATH)"'], { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL' },
+  const child = execFile(shell, ['-ilc', 'printf "\\n<p9>%s</p9>\\n" "$(/usr/bin/printenv PATH)"'], { env: childEnv(), encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL' },
     (_error, stdout) => resolve(/<p9>([^\n]+)<\/p9>/.exec(stdout ?? '')?.[1] ?? null));
   child.stdin?.end(); // a shell file that asks a question gets no answer instead of waiting
 });
 
-const launchctl = (...args) => new Promise((resolve) => execFile('/bin/launchctl', args, { encoding: 'utf8', timeout: 30_000 },
+const launchctl = (...args) => new Promise((resolve) => execFile('/bin/launchctl', args, { env: childEnv(), encoding: 'utf8', timeout: 30_000 },
   (error, stdout, stderr) => resolve({ ok: !error, out: stdout, why: (stderr || error?.message || '').trim() })));
 const domain = () => 'gui/' + process.getuid(), target = () => domain() + '/' + LABEL;
 
