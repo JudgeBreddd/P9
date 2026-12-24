@@ -22,11 +22,16 @@ const MAX_NAME = 120, MAX_ABOUT = 4000, MAX_INSTRUCTIONS = 32000, MAX_FILE = 4 *
 export const MERGES = ['agent', 'auto', 'me'];
 const AGENT_FILES = ['AGENTS.md', 'CLAUDE.md'];
 const refused = (status, error) => ({ status, error });
+const bad = () => refused(400, 'request-refused'), gone = () => refused(404, 'unknown-project');
 const text = (value, max) => typeof value === 'string' && value.length <= max && value.isWellFormed();
 // One path part, as packages/files' partsFor checks each part: no separators, control characters or colons, not . or ..,
 // at most 255 bytes, not a locked name (File protection's list, .p9-*) while File protection is on.
 const partOk = (name) => typeof name === 'string' && name.length > 0 && name.isWellFormed() && Buffer.byteLength(name) <= 255
   && !/[\\/\x00-\x1f:]/.test(name) && name !== '.' && name !== '..' && !/^\.p9-/i.test(name) && !lockedName(name);
+const titled = (value) => text(value, MAX_NAME) && value.trim() !== '';
+const isFolder = async (at) => Boolean((await lstat(at).catch(() => null))?.isDirectory());
+// target is root or inside it.
+const inside = (root, target) => { const at = path.relative(root, target); return at !== '..' && !at.startsWith('..' + path.sep) && !path.isAbsolute(at); };
 // A body with only these keys (an unknown key is refused, not ignored).
 const only = (body, keys) => !!body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).every((key) => keys.includes(key));
 
@@ -87,6 +92,9 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       return value?.id === id && typeof value.name === 'string' && value.work && typeof value.work.kind === 'string' ? value : null;
     } catch { return null; }
   }
+  // A request on a project that exists: fn gets its record first. alone: under the project's lock.
+  const own = (fn) => async (id, ...rest) => { const value = await record(id); return value ? fn(value, id, ...rest) : gone(); };
+  const alone = (fn) => (id, ...rest) => locked(id, () => own(fn)(id, ...rest));
   const instructions = (id) => readFile(path.join(folderOf(id), 'instructions.md'), 'utf8').catch(() => '');
   // changed: a window reading the projects reads them again (a rename shows without a reload).
   const save = async (value) => { await replace(path.join(folderOf(value.id), 'project.json'), JSON.stringify(value, null, 2) + '\n'); changed(); };
@@ -128,18 +136,18 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     return filesOf(id);
   }
   const { json: pref, put, drop: forget } = prefsOf(db);
-  const githubOf = (id) => ID.test(id ?? '') ? pref('project-github:' + id) : null;
-  const mergeOf = (id) => { const v = ID.test(id ?? '') ? pref('project-merge:' + id) : null; return MERGES.includes(v) ? v : 'me'; };
-  const prepOf = (sprint) => (ID.test(sprint ?? '') ? pref('prep:' + sprint) : null);
-  const started = (sprint) => (ID.test(sprint ?? '') ? pref('sprint-start:' + sprint) : null);
+  // What P9 keeps for a project, sprint or chat, by its id.
+  const kept = (kind) => (id) => ID.test(id ?? '') ? pref(kind + ':' + id) : null;
+  const githubOf = kept('project-github'), prMerge = kept('project-merge'), prepOf = kept('prep'), started = kept('sprint-start');
+  const mergeOf = (id) => { const v = prMerge(id); return MERGES.includes(v) ? v : 'me'; };
   // Close sprint's record: { at, by, record } (delegate.mjs, closeSprint). Kept here, not in the sprint's folder, which an agent can write.
-  const closed = (sprint) => (ID.test(sprint ?? '') ? pref('sprint-close:' + sprint) : null);
+  const closed = kept('sprint-close');
   // H2, standing merge (SECURITY.md § Standing merge): may the sprint's lead merge (sprint_event before-merge answers
   // merge allowed), or is merge the owner's. Kept here, never in the sprint's folder an agent writes; only the owner's
   // desktop route sets it. A sprint made from this version on starts with it off. The sprints there already the first
   // time this version runs keep merge allowed, as they had it: each is recorded on once, then never looked for again.
   if (db && sprintFiles && pref('merge-kept') === null) { for (const id of sprintFiles.all()) if (pref('merge:' + id) === null) put('merge:' + id, true); put('merge-kept', true); }
-  const merge = (sprint) => ID.test(sprint ?? '') && pref('merge:' + sprint) === true;
+  const allowed = kept('merge'), merge = (sprint) => allowed(sprint) === true;
   // H2: who wrote a Setup file the owner has not seen in this text: the writer P9 recorded (an agent through P9's tools),
   // or, for text P9 did not record, someone outside its Setup tools. Seen: the owner's own save, a Seen press, Start's
   // approval of that text, or New sprint's own files. An empty file and P9's empty plan are not marked.
@@ -174,7 +182,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     const github = githubOf(value.id);
     return { ...(github && { github }), id: value.id, name: value.name, about: value.about, archived: value.archived === true, created: value.created,
       ...(value.icon && { icon: value.icon }), ...(value.color && { color: value.color }), ...(typeof value.needsLabel === 'string' && { needsLabel: value.needsLabel }),
-      ...(pref('project-merge:' + value.id) && { prMerge: mergeOf(value.id) }), work: { kind: value.work.kind, folder: value.work.kind === 'p9' ? null : value.work.folder }, found: entries !== null,
+      ...(prMerge(value.id) && { prMerge: mergeOf(value.id) }), work: { kind: value.work.kind, folder: value.work.kind === 'p9' ? null : value.work.folder }, found: entries !== null,
       agentFiles: (entries ?? []).filter((entry) => !entry.dir && AGENT_FILES.includes(entry.name)).map((entry) => entry.name), chats,
       ...(full && { instructions: await instructions(value.id), files: await files(value.id), skills: await listIn(skillsOf(value.id), onOf(value.skills)), sharedWith, sprints, sprint: sprintOf(value) }) };
   }
@@ -184,10 +192,19 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
   const skillsOf = (id) => (id === null ? path.join(path.dirname(home), 'skills') : path.join(folderOf(id), 'skills'));
   // One switch of the on record, with no await between its read and its write. Locked per project; all chats' is one pref.
   const switchOn = (id, change) => (id === null ? (async () => { put('skills-on', change(onOf(pref('skills-on')))); changed(); return { status: 200 }; })()
-    : locked(id, async () => { const value = await record(id); if (!value) return refused(404, 'unknown-project'); await save({ ...value, skills: change(onOf(value.skills)) }); return { status: 200 }; }));
-  const scopeOk = async (id) => (id === null ? Boolean(home && db) : Boolean(await record(id)));
-  const skillList = async (id) => (id === null ? { status: 200, skills: await listIn(skillsOf(null), onOf(pref('skills-on'))) }
-    : (await record(id)) ? { status: 200, skills: await listIn(skillsOf(id), onOf((await record(id)).skills)) } : refused(404, 'unknown-project'));
+    : alone(async (value) => { await save({ ...value, skills: change(onOf(value.skills)) }); return { status: 200 }; })(id));
+  // What holds a scope's on record: the project, or for null P9's own setting. null when there is none.
+  const scopeOf = async (id) => (id !== null ? record(id) : home && db ? { skills: pref('skills-on') } : null);
+  const skillList = async (id) => { const scope = await scopeOf(id); return scope ? { status: 200, skills: await listIn(skillsOf(id), onOf(scope.skills)) } : gone(); };
+  // A request on one skill P9 has a real folder of. ok: what else its body must be.
+  const onSkill = (fn, ok = () => true) => async (id, name, body) => {
+    if (!(await scopeOf(id))) return gone();
+    if (!NAME.test(name ?? '') || !ok(body)) return bad();
+    const folder = path.join(skillsOf(id), name);
+    return (await isFolder(folder)) ? fn(id, name, folder, body) : refused(404, 'unknown-skill');
+  };
+  // Switches one skill on (what is kept of it) or off (nothing), leaving the rest.
+  const turn = (id, name, kept) => switchOn(id, ({ [name]: _, ...on }) => (kept ? { ...on, [name]: kept } : on));
   // The skills a chat's agent is told about, in the order the note lists them: its project's, then the all-chats ones a
   // project's skill of the same name does not hide. A Delegate worker opened with skills keeps only those (skills:<chat>).
   async function skillsFor(conversation) {
@@ -196,7 +213,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       if (!on) continue;
       for (const [name, s] of Object.entries(on)) if (!seen.has(name)) { seen.add(name); out.push({ name, description: s.description, digest: s.digest, scope }); }
     }
-    const only = ID.test(conversation.id ?? '') ? pref('skills:' + conversation.id) : null;
+    const only = kept('skills')(conversation.id);
     return (Array.isArray(only) ? out.filter((s) => only.includes(s.name)) : out).slice(0, MAX_LISTED);
   }
 
@@ -207,10 +224,8 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
 
   const store = {
     githubOf, mergeOf,
-    setGithub: (id, body, inspect) => locked(id, async () => {
-      const value = await record(id);
-      if (!value) return refused(404, 'unknown-project');
-      if (!only(body, ['folder']) || !(body.folder === null || text(body.folder, 4096))) return refused(400, 'request-refused');
+    setGithub: alone(async (value, id, body, inspect) => {
+      if (!only(body, ['folder']) || !(body.folder === null || text(body.folder, 4096))) return bad();
       const folder = body.folder;
       const choice = folder === null ? null : await inspect(folder);
       if (choice?.error) return refused(409, choice.error);
@@ -220,10 +235,8 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       return { status: 200, project: await view(value) };
     }),
     async sprintSet(id) { const value = await record(id); return value ? sprintOf(value) : null; },
-    setSprintSet: (id, body) => locked(id, async () => {
-      const value = await record(id);
-      if (!value) return refused(404, 'unknown-project');
-      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).sort().join() !== 'setup,source' || !text(body.setup, 2000) || typeof body.source !== 'string') return refused(400, 'request-refused');
+    setSprintSet: alone(async (value, id, body) => {
+      if (!only(body, ['setup', 'source']) || !text(body.setup, 2000) || typeof body.source !== 'string') return bad();
       const source = body.source.trim();
       if (source && !remoteOk(source)) return refused(400, 'source-refused');
       const next = { ...value, sprint: { source, setup: body.setup } };
@@ -236,16 +249,13 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       for (const name of names) { const value = await record(name); if (value) out.push(await view(value, false)); }
       return { status: 200, projects: out.sort((a, b) => a.created - b.created) };
     },
-    async get(id) {
-      const value = await record(id);
-      return value ? { status: 200, project: await view(value) } : refused(404, 'unknown-project');
-    },
+    get: own(async (value) => ({ status: 200, project: await view(value) })),
     // work: { kind: 'p9' } | { kind: 'linked', folder } | { kind: 'new', parent, name }.
     async create(body) {
       if (!home) return refused(503, 'projects-unavailable');
-      if (!only(body, ['name', 'about', 'instructions', 'work']) || !text(body.name, MAX_NAME) || !body.name.trim()
+      if (!only(body, ['name', 'about', 'instructions', 'work']) || !titled(body.name)
           || (body.about !== undefined && !text(body.about, MAX_ABOUT)) || (body.instructions !== undefined && !text(body.instructions, MAX_INSTRUCTIONS))
-          || !body.work || typeof body.work !== 'object') return refused(400, 'request-refused');
+          || !body.work || typeof body.work !== 'object') return bad();
       const work = body.work;
       let folder = null;
       if (work.kind === 'linked' && only(work, ['kind', 'folder']) && typeof work.folder === 'string') {
@@ -254,7 +264,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       } else if (work.kind === 'new' && only(work, ['kind', 'parent', 'name']) && typeof work.parent === 'string' && partOk(work.name)) {
         try { await folderCheck(work.parent); } catch { return refused(400, 'folder-refused'); }
         folder = path.isAbsolute(work.parent) ? path.join(path.resolve(work.parent), work.name) : (work.parent ? work.parent + '/' + work.name : work.name);
-      } else if (!(work.kind === 'p9' && only(work, ['kind']))) return refused(400, 'request-refused');
+      } else if (!(work.kind === 'p9' && only(work, ['kind']))) return bad();
       const id = randomUUID();
       const value = { id, name: body.name.trim(), about: body.about ?? '', work: { kind: work.kind, folder }, created: Date.now(), archived: false };
       await mkdir(home, { recursive: true, mode: 0o700 });
@@ -280,32 +290,27 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     // from its own list, project-icon.tsx; an unknown one draws the folder in the theme's colour; '' clears it),
     // needsLabel (the label that puts a PR under Needs me on the GitHub page; '' is the page's own default),
     // prMerge (mergeOf; kept in prefs, never in the project's folder).
-    update: (id, body) => locked(id, async () => {
-      const value = await record(id);
-      if (!value) return refused(404, 'unknown-project');
+    update: alone(async (value, id, body) => {
       if (!only(body, ['name', 'about', 'instructions', 'archived', 'icon', 'color', 'needsLabel', 'prMerge']) || !Object.keys(body).length
           || ['icon', 'color'].some((k) => body[k] !== undefined && (typeof body[k] !== 'string' || !/^[a-z0-9-]{0,32}$/.test(body[k])))
           || (body.needsLabel !== undefined && !text(body.needsLabel, 50)) || (body.prMerge !== undefined && !MERGES.includes(body.prMerge))
-          || (body.name !== undefined && (!text(body.name, MAX_NAME) || !body.name.trim())) || (body.about !== undefined && !text(body.about, MAX_ABOUT))
+          || (body.name !== undefined && !titled(body.name)) || (body.about !== undefined && !text(body.about, MAX_ABOUT))
           || (body.instructions !== undefined && !text(body.instructions, MAX_INSTRUCTIONS)) || (body.archived !== undefined && typeof body.archived !== 'boolean'))
-        return refused(400, 'request-refused');
-      if (body.instructions !== undefined) await replace(path.join(folderOf(id), 'instructions.md'), body.instructions);
-      const next = { ...value, ...(body.name !== undefined && { name: body.name.trim() }), ...(body.about !== undefined && { about: body.about }),
-        ...(body.archived !== undefined && { archived: body.archived }), ...(body.icon !== undefined && { icon: body.icon || undefined }),
-        ...(body.color !== undefined && { color: body.color || undefined }),
-        ...(body.needsLabel !== undefined && { needsLabel: body.needsLabel.trim() || undefined }) };
-      if (body.prMerge !== undefined) { stillAuthorized(); put('project-merge:' + id, body.prMerge); }
+        return bad();
+      const { instructions: words, prMerge: mergeBy, ...set } = body;
+      if (words !== undefined) await replace(path.join(folderOf(id), 'instructions.md'), words);
+      for (const key of ['name', 'icon', 'color', 'needsLabel']) if (set[key] !== undefined) set[key] = set[key].trim() || undefined;
+      const next = { ...value, ...set };
+      if (mergeBy !== undefined) { stillAuthorized(); put('project-merge:' + id, mergeBy); }
       await save(next);
       return { status: 200, project: await view(next) };
     }),
     // Locate: a linked or new project's work folder is somewhere else now. Only the record changes, and the project's
     // chats that started in the old folder start in the new one; neither folder is touched.
     // U11 (O282): the whole Locate holds the project's lock (the save, then the chats' move).
-    relocate: (id, body) => locked(id, async () => {
-      const value = await record(id);
-      if (!value) return refused(404, 'unknown-project');
+    relocate: alone(async (value, id, body) => {
       if (value.work.kind === 'p9') return refused(409, 'nothing-to-locate');
-      if (!only(body, ['folder']) || typeof body.folder !== 'string') return refused(400, 'request-refused');
+      if (!only(body, ['folder']) || typeof body.folder !== 'string') return bad();
       try { await folderCheck(body.folder); } catch { return refused(400, 'folder-refused'); }
       const next = { ...value, work: { ...value.work, folder: body.folder } };
       await save(next);
@@ -314,10 +319,8 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     }),
     // Its chats always move to Chats, never deleted with it (N1 spec, 2026-11-08). Only P9's own folder for the
     // project is removed; the work folder, whatever its kind, is left as it is. The body is empty.
-    async remove(id, body) {
-      const value = await record(id);
-      if (!value) return refused(404, 'unknown-project');
-      if (!only(body, [])) return refused(400, 'request-refused');
+    remove: own(async (value, id, body) => {
+      if (!only(body, [])) return bad();
       const moved = [];
       for (const { id: chat } of db.prepare('SELECT id FROM conversations WHERE project = ?').all(id)) {
         await chats.move(chat, { project: null });
@@ -328,36 +331,32 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       forget('project-merge:' + id);
       changed();
       return { status: 200, deleted: id, moved };
-    },
+    }),
     // Added files: saved in files/ only, never over a name already there.
-    async addFile(id, body) {
-      const value = await record(id);
-      if (!value) return refused(404, 'unknown-project');
+    addFile: own(async (value, id, body) => {
       if (!only(body, ['name', 'data']) || !partOk(body.name) || typeof body.data !== 'string' || body.data.length > Math.ceil(MAX_FILE / 3) * 4 + 4
-          || !/^[A-Za-z0-9+/]*={0,2}$/.test(body.data)) return refused(400, 'request-refused');
+          || !/^[A-Za-z0-9+/]*={0,2}$/.test(body.data)) return bad();
       if ((await files(id)).length >= MAX_FILES) return refused(409, 'too-many-files');
       const folder = filesOf(id);
-      if (!(await lstat(folder).catch(() => null))?.isDirectory()) return refused(409, 'files-unavailable');
+      if (!(await isFolder(folder))) return refused(409, 'files-unavailable');
       try { await addNew(folder, body.name, Buffer.from(body.data, 'base64')); }
       catch (error) { if (error.code === 'EEXIST') return refused(409, 'file-exists'); throw error; }
       return { status: 201, files: await files(id) };
-    },
-    async removeFile(id, name) {
-      const value = await record(id);
-      if (!value) return refused(404, 'unknown-project');
-      if (!partOk(name)) return refused(400, 'request-refused');
+    }),
+    removeFile: own(async (value, id, name) => {
+      if (!partOk(name)) return bad();
       const target = path.join(filesOf(id), name);
       if (!(await lstat(target).catch(() => null))?.isFile()) return refused(404, 'unknown-file');
       await unlink(target);
       return { status: 200, files: await files(id) };
-    },
+    }),
     // The skills on a project's page (id) or in Settings (null). Adding (a path on this computer) copies
     // the folder, or one .md file as SKILL.md, into P9's folder and leaves it off: the user reads SKILL.md, then switches
     // it on, which records its digest then. Removing deletes P9's copy only.
     skills: skillList,
     async addSkill(id, body) {
-      if (!(await scopeOk(id))) return refused(404, 'unknown-project');
-      if (!only(body, ['folder']) || !text(body.folder, 4096) || body.folder.includes('\0') || !path.isAbsolute(body.folder)) return refused(400, 'request-refused');
+      if (!(await scopeOf(id))) return gone();
+      if (!only(body, ['folder']) || !text(body.folder, 4096) || body.folder.includes('\0') || !path.isAbsolute(body.folder)) return bad();
       const staged = await stage(body.folder, skillsOf(id));
       if (staged.error) return { status: staged.error === 'skill-not-found' ? 404 : 400, ...staged };
       const done = await publish(staged, skillsOf(id));
@@ -365,28 +364,19 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       changed();
       return { ...(await skillList(id)), added: done.name };
     },
-    async skillText(id, name) {
-      if (!(await scopeOk(id))) return refused(404, 'unknown-project');
-      if (!NAME.test(name ?? '')) return refused(400, 'request-refused');
-      const folder = path.join(skillsOf(id), name);
-      if (!(await lstat(folder).catch(() => null))?.isDirectory()) return refused(404, 'unknown-skill');
+    skillText: onSkill(async (id, name, folder) => {
       const [walked, read] = [await walk(folder), await card(folder, name)];
       if (read.error || walked.error) return { status: 409, ...(read.error ? read : walked) };
       // changedFiles: for a skill switched on whose files changed since, the ones added, removed or edited, so the page
       // can say what to look at; digest: what switching it on must send back (setSkill).
-      const kept = onOf(id === null ? pref('skills-on') : (await record(id))?.skills)[name], was = kept?.sums;
+      const kept = onOf((await scopeOf(id))?.skills)[name], was = kept?.sums;
       const changedFiles = kept && kept.digest !== walked.digest && was && typeof was === 'object'
         ? [...new Set([...Object.keys(was), ...Object.keys(walked.sums)])].filter((f) => was[f] !== walked.sums[f]).sort() : undefined;
       return { status: 200, name, text: read.text, files: walked.files, digest: walked.digest, ...(changedFiles && { changedFiles }) };
-    },
+    }),
     // on: true records the digest the page showed (skillText's), refused when the folder no longer has it; false takes
     // it out of the record.
-    async setSkill(id, name, body) {
-      if (!(await scopeOk(id))) return refused(404, 'unknown-project');
-      if (!NAME.test(name ?? '') || !only(body, ['on', 'digest']) || typeof body.on !== 'boolean'
-        || (body.on ? !/^[0-9a-f]{64}$/.test(body.digest ?? '') : body.digest !== undefined)) return refused(400, 'request-refused');
-      const folder = path.join(skillsOf(id), name);
-      if (!(await lstat(folder).catch(() => null))?.isDirectory()) return refused(404, 'unknown-skill');
+    setSkill: onSkill(async (id, name, folder, body) => {
       let kept = null;
       if (body.on) {
         const [walked, read] = [await walk(folder), await card(folder, name)];
@@ -394,19 +384,15 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
         if (walked.digest !== body.digest) return { status: 409, error: 'skill-changed', reason: 'its files changed since it was shown; read it again' };
         kept = { digest: walked.digest, description: read.description, sums: walked.sums };
       }
-      const done = await switchOn(id, (on) => { const next = { ...on }; if (kept) next[name] = kept; else delete next[name]; return next; });
+      const done = await turn(id, name, kept);
       return done.status === 200 ? skillList(id) : done;
-    },
-    async removeSkill(id, name) {
-      if (!(await scopeOk(id))) return refused(404, 'unknown-project');
-      if (!NAME.test(name ?? '')) return refused(400, 'request-refused');
-      const folder = path.join(skillsOf(id), name);
-      if (!(await lstat(folder).catch(() => null))?.isDirectory()) return refused(404, 'unknown-skill');
-      const done = await switchOn(id, (on) => { const next = { ...on }; delete next[name]; return next; });
+    }, (body) => only(body, ['on', 'digest']) && typeof body.on === 'boolean' && (body.on ? /^[0-9a-f]{64}$/.test(body.digest ?? '') : body.digest === undefined)),
+    removeSkill: onSkill(async (id, name, folder) => {
+      const done = await turn(id, name);
       if (done.status !== 200) return done;
       await drop(folder);
       return skillList(id);
-    },
+    }),
     skillsFor,
     // read_skill: a skill in this chat's list, its SKILL.md or one file of it (a path from its own file list, so never
     // outside it), and its folder for its scripts. A skill whose files changed since it was switched on is not handed out.
@@ -434,7 +420,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       // The user's yes switches it on: a moment's hold on the project's lock (a macro's preflight) is waited out.
       let set;
       for (let tries = 0; tries < 10; tries++) {
-        set = await switchOn(id, (on) => ({ ...on, [staged.name]: { digest: staged.digest, description: staged.description, sums: staged.sums } }));
+        set = await turn(id, staged.name, { digest: staged.digest, description: staged.description, sums: staged.sums });
         if (set.error !== 'locating') break;
         await new Promise((res) => setTimeout(res, 200));
       }
@@ -447,39 +433,35 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     // hash: the file as the page opened it (list's hash), '' to make one again that was deleted since. The lead and the
     // workers edit these files too: one changed since is not replaced (sprintFiles.write checks it and puts the new
     // text in place as one guarded step, O97), and 409 sends the files as they are now; the page keeps the user's text.
-    async sprintFile(id, body) {
-      const value = await record(id);
-      if (!value) return refused(404, 'unknown-project');
-      if (!only(body, ['lead', 'name', 'text', 'hash']) || typeof body.lead !== 'string' || !ID.test(body.lead) || typeof body.text !== 'string' || typeof body.hash !== 'string') return refused(400, 'request-refused');
+    sprintFile: own(async (value, id, body) => {
+      if (!only(body, ['lead', 'name', 'text', 'hash']) || typeof body.lead !== 'string' || !ID.test(body.lead) || typeof body.text !== 'string' || typeof body.hash !== 'string') return bad();
       if ((row(body.lead)?.project ?? prepOf(body.lead)?.project) !== id || !sprintFiles?.exists(body.lead)) return refused(404, 'unknown-sprint');
       const saved = sprintFiles.write(body.lead, body.name, body.text, body.hash);
       if (saved === 'changed') return { status: 409, error: 'sprint-file-changed', files: listed(body.lead) };
       if (saved === 'no-links') return refused(507, 'sprint-file-no-links');
-      if (!saved) return refused(400, 'request-refused');
+      if (!saved) return bad();
       // O171 (framing), H2: this text's writer is the user (kept for the files whose text reaches chats, and Setup's marks).
       if (MARKED.test(body.name)) put(writerKey(body.lead, body.name), { by: 'the user', hash: hashOf(body.text) });
       // The saved file as written, not as read back: a writer landing between the rename and the list would otherwise
       // become the page's base, and its next save would replace that writer's text unasked (O93).
       return { status: 200, files: listed(body.lead).map((f) => (f.name === body.name ? { name: f.name, text: body.text, hash: hashOf(body.text) } : f)) };
-    },
+    }),
     // Start sprint's prep: a sprint folder before its chats exist. Its id is the one the lead's chat gets at Start; the
     // project it belongs to is kept by P9 (prefs), never read from a file an agent can edit.
-    async newSprint(id, body) {
-      const value = await record(id);
-      if (!value) return refused(404, 'unknown-project');
-      if (!only(body, ['title']) || !text(body?.title, MAX_NAME) || !body.title.trim() || !sprintFiles) return refused(400, 'request-refused');
+    newSprint: own(async (value, id, body) => {
+      if (!only(body, ['title']) || !titled(body.title) || !sprintFiles) return bad();
       const sprint = randomUUID();
-      db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('prep:' + sprint, JSON.stringify({ project: id, title: body.title.trim() }));
+      put('prep:' + sprint, { project: id, title: body.title.trim() });
       const role = (key) => ({ key, provider: '', model: '', effort: '' });
       sprintFiles.prep(sprint, { roles: [role('lead'), role('review')] });
       for (const f of sprintFiles.list(sprint)) saw(sprint, f.name, f.hash); // H2: the owner's New sprint wrote these
       return { status: 201, sprint, folder: sprintFiles.folderOf(sprint), files: listed(sprint) };
-    },
+    }),
     // H2, desktop only: the owner's Seen press on a marked Setup file. hash: the text the page showed; a file changed
     // since is not marked seen (409, with the files as they are now), so a later agent write is never cleared unseen.
     seen(sprint, body) {
       if (!ID.test(sprint ?? '') || !sprintFiles?.exists(sprint) || !(row(sprint) || prepOf(sprint))) return refused(404, 'unknown-sprint');
-      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).sort().join() !== 'hash,name' || typeof body.name !== 'string' || !MARKED.test(body.name) || typeof body.hash !== 'string') return refused(400, 'request-refused');
+      if (!only(body, ['hash', 'name']) || typeof body.name !== 'string' || !MARKED.test(body.name) || typeof body.hash !== 'string') return bad();
       const text = sprintFiles.read(sprint, body.name);
       if (text === null || hashOf(text) !== body.hash) return { status: 409, error: 'sprint-file-changed', files: listed(sprint) };
       saw(sprint, body.name, body.hash);
@@ -491,7 +473,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     // The owner's switch (desktop only): on, the lead may merge what passed review; a closed sprint keeps its record.
     setMerge(sprint, on) {
       if (!ID.test(sprint ?? '') || !sprintFiles?.exists(sprint)) return refused(404, 'unknown-sprint');
-      if (typeof on !== 'boolean') return refused(400, 'request-refused');
+      if (typeof on !== 'boolean') return bad();
       if (closed(sprint)) return refused(409, 'sprint-closed');
       put('merge:' + sprint, on); return { status: 200, merge: on };
     },
@@ -530,8 +512,8 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     // carries the new project's instructions (note).
     async move(id, body) {
       if (!chat(id)) return refused(404, 'unknown-conversation');
-      if (!only(body, ['project']) || (body.project !== null && (typeof body.project !== 'string' || !ID.test(body.project)))) return refused(400, 'request-refused');
-      if (body.project !== null && !await record(body.project)) return refused(404, 'unknown-project');
+      if (!only(body, ['project']) || (body.project !== null && (typeof body.project !== 'string' || !ID.test(body.project)))) return bad();
+      if (body.project !== null && !await record(body.project)) return gone();
       db.prepare('UPDATE conversations SET project = ? WHERE id = ?').run(body.project, id);
       moved?.(id);
       emit(id, 'project', { project: body.project });
@@ -539,7 +521,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     },
     rename(id, body) {
       if (!chat(id)) return refused(404, 'unknown-conversation');
-      if (!only(body, ['title']) || !text(body.title, 120) || !body.title.trim()) return refused(400, 'request-refused');
+      if (!only(body, ['title']) || !titled(body.title)) return bad();
       const title = body.title.replace(/\s+/g, ' ').trim();
       db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run(title, id);
       emit(id, 'renamed', { title });
@@ -548,7 +530,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     // auto (O302): set only by the unused-chats check (auto-archive.mjs), never from a request: { hours, at } of that check.
     archive(id, body, auto) {
       if (!chat(id)) return refused(404, 'unknown-conversation');
-      if (!only(body, ['archived']) || typeof body.archived !== 'boolean') return refused(400, 'request-refused');
+      if (!only(body, ['archived']) || typeof body.archived !== 'boolean') return bad();
       // The old-chat cleanup has started blanking this chat's events (retention.mjs): it can only finish going.
       if (!body.archived && db.prepare('SELECT 1 FROM prefs WHERE key = ?').get('purging:' + id)) return refused(409, 'being-deleted');
       // A refusal from the chat layer (one open front chat at a time): the same answer a create gets.
@@ -581,7 +563,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     // with nothing awaited before its rows go, so a message that lands meanwhile keeps the chat. Without it, as before.
     async delete(id, body = {}) {
       await recovered;
-      if (!only(body, ['empty']) || (body.empty !== undefined && body.empty !== true)) return refused(400, 'request-refused');
+      if (!only(body, ['empty']) || (body.empty !== undefined && body.empty !== true)) return bad();
       const conversation = chat(id);
       if (!conversation) return refused(404, 'unknown-conversation');
       if (['moving', 'moved'].includes(conversation.state)) return refused(409, conversation.state);
@@ -602,17 +584,16 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       for (const name of await readdir(home).catch(() => [])) {
         const value = await record(name);
         if (!value || value.archived === true || typeof value.work.folder !== 'string') continue;
-        const root = path.resolve(workspace, value.work.folder), relative = path.relative(root, target);
-        if ((relative === '' || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative))) && root.length > depth) { best = value.id; depth = root.length; }
+        const root = path.resolve(workspace, value.work.folder);
+        if (inside(root, target) && root.length > depth) { best = value.id; depth = root.length; }
       }
       return best;
     },
     // The offer to add chats already started in a linked folder: the chats whose folder is it or inside it, any project.
     startedIn(folder) {
-      if (typeof folder !== 'string' || folder.length > 4096) return refused(400, 'request-refused');
+      if (typeof folder !== 'string' || folder.length > 4096) return bad();
       const target = path.resolve(workspace, folder);
-      const inside = (value) => { const relative = path.relative(target, path.resolve(workspace, value ?? '')); return !relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)); };
-      return { status: 200, conversations: db.prepare('SELECT id, provider, title, folder, project, created FROM conversations ORDER BY created DESC').all().filter((c) => c.folder !== IN_P9 && inside(c.folder)) };
+      return { status: 200, conversations: db.prepare('SELECT id, provider, title, folder, project, created FROM conversations ORDER BY created DESC').all().filter((c) => c.folder !== IN_P9 && inside(target, path.resolve(workspace, c.folder ?? ''))) };
     },
   };
   return { ...store, chats };
