@@ -85,6 +85,9 @@ export const projectRoutes = (uuid) => {
     githubReference: ({ id, number, diff, merge, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (diff === undefined || diff === true)
       && (merge === undefined || !diff && body(merge)) && !Object.keys(rest).length
       && [merge ? 'POST' : 'GET', `/chat/${id}/github/${number}${merge ? '/merge' : diff ? '?diff=1' : ''}`, merge],
+    // act: { act: 'pick' | 'send' | 'auto-off', ... } posts it, checked by the server (pr-review.mjs); without one, the read.
+    githubReview: ({ id, number, act, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (act === undefined || body(act)) && !Object.keys(rest).length
+      && [act ? 'POST' : 'GET', `/chat/${id}/github/${number}/review`, act],
     // artifact and picture (its place in the artifact's text): that one picture instead of the list.
     githubArtifacts: ({ id, number, artifact, picture, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && !Object.keys(rest).length
       && (artifact === undefined ? picture === undefined : Number.isSafeInteger(artifact) && artifact > 0 && Number.isSafeInteger(picture) && picture >= 0)

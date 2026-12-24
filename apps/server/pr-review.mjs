@@ -1,0 +1,255 @@
+// The PR view's review (SECURITY.md § Pull request review): which chat pushed a pull request, and the user's Approve,
+// Request changes or Ask, sent to that chat, to GitHub as a review under their name, or both. The signed-in user's own
+// routes only: no agent tool reaches this file (test/pr-review.test.mjs). Nothing a PR says is read as a choice, and
+// none of its text goes into a message.
+import { createHash } from 'node:crypto';
+import { stillAuthorized } from './authority.mjs';
+import { ghApi, ghWhy, LIMITS } from './git-actions.mjs';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, OID = /^[0-9a-f]{40,64}$/;
+const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/;
+const MAX_NOTE = 20_000, MAX_CHOICES = 100, STEPS = ['github', 'auto', 'chat'];
+const EVENT = { approve: 'APPROVE', changes: 'REQUEST_CHANGES', ask: 'COMMENT' };
+const STATE = { approve: 'APPROVED', changes: 'CHANGES_REQUESTED', ask: 'COMMENTED' };
+const QUERY = `query($o:String!,$n:String!,$k:Int!){viewer{login} repository(owner:$o,name:$n){autoMergeAllowed squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed
+  pullRequest(number:$k){id title state isDraft headRefOid headRefName isCrossRepository mergeStateStatus viewerCanEnableAutoMerge autoMergeRequest{mergeMethod} author{login}
+  reviews(last:20){nodes{id state viewerDidAuthor commit{oid}}} latestOpinionatedReviews(first:50){nodes{state submittedAt viewerDidAuthor commit{oid}}}}}}`;
+const ENABLE = 'mutation($i:ID!,$m:PullRequestMergeMethod!,$h:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$i,mergeMethod:$m,expectedHeadOid:$h}){pullRequest{id}}}';
+const DISABLE = 'mutation($i:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$i}){pullRequest{id}}}';
+
+const refuse = (status, error, more = {}) => ({ status, error, ...more });
+const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
+
+// What the chat is told, as the user's own message. Only the number, repository and commit come from GitHub.
+export function messageFor({ verdict, repo, number, head, note, merge }) {
+  const pr = `pull request #${number} in ${repo} at commit ${head}`, words = note.trim();
+  if (verdict === 'ask') return `A question about ${pr}:\n\n${words}`;
+  if (verdict === 'changes') return `Changes requested on ${pr}. This is not an approval.\n\n${words}`;
+  return [`I approve ${pr}.`, words, {
+    agent: "Merge it by this repository's own process once its checks pass.",
+    me: 'Do not merge it: I will merge it myself.',
+    auto: 'GitHub auto-merge is on for that commit: GitHub merges it once its checks pass. Do not merge it yourself; nothing is needed from you now.',
+  }[merge], "This approval covers that commit only, not later changes beyond what this repository's own rules allow."].filter(Boolean).join('\n\n');
+}
+
+// linkedRepo: git-actions' (a chat's or a project's ID). link: chat.macroLink.
+export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
+  const get = (key) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? 'null'); } catch { return null; } };
+  const put = (key, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
+  const drop = (key) => db.prepare('DELETE FROM prefs WHERE key = ?').run(key);
+  const at = (repo, number) => `${repo.toLowerCase()}#${number}`;
+  const busy = new Set(); // one send or turn-off per PR at a time
+  const api = (args, input) => ghApi(args, { input, timeout: LIMITS.prMs });
+
+  // The pull request now, or { status, error }.
+  async function pull(repo, number) {
+    const [o, n] = repo.split('/');
+    const x = await api(['graphql', '-f', 'query=' + QUERY, '-f', `o=${o}`, '-f', `n=${n}`, '-F', `k=${number}`]);
+    if (x.code !== 0) return /Could not resolve to a (PullRequest|Repository)/i.test(x.out) ? refuse(404, 'github-reference-unavailable') : refuse(502, 'gh-' + ghWhy(x));
+    try {
+      const { viewer, repository: r } = JSON.parse(x.stdout).data, p = r.pullRequest;
+      if (!viewer.login || !p.id || !OID.test(p.headRefOid)) return refuse(502, 'gh-error');
+      return { account: viewer.login, author: p.author?.login ?? null, mine: p.author?.login === viewer.login, id: p.id, title: String(p.title ?? '').slice(0, 500),
+        state: p.state, draft: !!p.isDraft, head: p.headRefOid, branch: p.isCrossRepository ? null : p.headRefName, on: !!p.autoMergeRequest,
+        method: p.autoMergeRequest?.mergeMethod ?? (r.squashMergeAllowed ? 'SQUASH' : r.mergeCommitAllowed ? 'MERGE' : r.rebaseMergeAllowed ? 'REBASE' : null),
+        // Why auto-merge cannot be turned on. GitHub refuses it on a PR that could merge at once.
+        why: !r.autoMergeAllowed ? 'repo' : p.isDraft ? 'draft' : ['CLEAN', 'HAS_HOOKS', 'UNSTABLE'].includes(p.mergeStateStatus) ? 'ready'
+          : p.mergeStateStatus === 'DIRTY' ? 'conflicts' : !p.viewerCanEnableAutoMerge ? 'refused' : null,
+        reviews: (p.reviews?.nodes ?? []).filter(Boolean), latest: (p.latestOpinionatedReviews?.nodes ?? []).find((v) => v?.viewerDidAuthor) ?? null };
+    } catch { return refuse(502, 'gh-error'); }
+  }
+
+  // Chats in a project linked to the repository.
+  const chatsOf = (repo, archived) => {
+    const linked = new Map(), yes = (project) => { if (!linked.has(project)) linked.set(project, same(link.projectGithub(project)?.repo, repo)); return linked.get(project); };
+    return db.prepare('SELECT id, project FROM conversations WHERE project IS NOT NULL AND archived = ?').all(archived ? 1 : 0).filter((c) => yes(c.project)).map((c) => c.id);
+  };
+  // Workers whose ledger row holds this PR's link.
+  const workersOn = (repo, number) => db.prepare("SELECT value FROM prefs WHERE key LIKE 'ledger:%'").all().flatMap(({ value }) => {
+    try { return Object.entries(JSON.parse(value)?.workers ?? {}).filter(([, w]) => { const m = PR_URL.exec(w?.pr ?? ''); return m && Number(m[2]) === number && same(m[1], repo); }).map(([id]) => id); } catch { return []; }
+  });
+  const rows = (ids) => { const known = ids.filter((id) => UUID.test(id) && link.row(id)); return known.length ? chat.list(new Map(), known) : []; }; // last used first
+
+  // The chat a PR belongs to: the user's own pick, a worker's PR link, the chat that opened it through P9 or was found
+  // before, then a chat last seen on its branch. A fork's branch names nothing here. What is found is kept, so it
+  // outlives the branch and the folder.
+  function find(repo, number, branch) {
+    const key = 'pr-chat:' + at(repo, number), kept = get(key), had = kept?.chat && rows([kept.chat])[0];
+    if (kept?.by === 'you' && (kept.chat === null || had)) return { chat: had || null, how: 'you' };
+    const on = (archived) => { const ids = branch ? new Set(chatsOf(repo, archived)) : null; return ids?.size ? rows(link.chatsAt((id) => ids.has(id), archived).filter((c) => c.branch === branch).map((c) => c.id))[0] : null; };
+    const worker = rows(workersOn(repo, number)).sort((a, b) => a.archived - b.archived)[0];
+    const [found, how] = worker ? [worker, 'worker'] : had && (kept.by === 'opened' || !had.archived) ? [had, kept.by] : [on(false) ?? had ?? on(true) ?? null, 'branch'];
+    if (found && found.id !== kept?.chat) put(key, { chat: found.id, by: how });
+    return { chat: found, how: found ? how : null };
+  }
+  const brief = (c) => ({ id: c.id, title: c.title, archived: c.archived });
+  const projectOf = (id) => link.row(id)?.project ?? id;
+
+  // Everything the view and a send need, read together.
+  async function look(id, number) {
+    if (!/^[1-9][0-9]{0,9}$/.test(number) || Number(number) > 2147483647) return refuse(400, 'bad-pr');
+    const repo = linkedRepo(id), n = Number(number);
+    if (repo === undefined) return refuse(404, 'not-found');
+    if (!repo) return refuse(409, 'github-not-linked');
+    const p = await pull(repo, n);
+    if (linkedRepo(id) !== repo) return refuse(409, 'github-link-changed');
+    if (p.error) return p;
+    const { chat: owner, how } = find(repo, n, p.branch), choices = rows(chatsOf(repo, false)).slice(0, MAX_CHOICES);
+    const setting = owner?.project && same(link.projectGithub(owner.project)?.repo, repo) ? owner.project : projectOf(id);
+    const pin = get('pr-auto:' + at(repo, n)), told = get('pr-verdict:' + at(repo, n));
+    const github = p.latest && { APPROVED: 'approve', CHANGES_REQUESTED: 'changes' }[p.latest.state] ? { verdict: p.latest.state === 'APPROVED' ? 'approve' : 'changes', head: p.latest.commit?.oid, at: Date.parse(p.latest.submittedAt) || 0 } : null;
+    const last = [github, told].filter(Boolean).sort((a, b) => b.at - a.at)[0];
+    return { repo, n, p, owner, choices, pin, view: { status: 200, repo, number: n, account: p.account, author: p.author, mine: p.mine, state: p.state, draft: p.draft, head: p.head,
+      chat: owner ? brief(owner) : null, how, choices: choices.map(brief), reviewed: last ? { verdict: last.verdict, current: last.head === p.head } : null,
+      merge: chat.projects.mergeOf(setting), auto: { on: p.on, stale: p.on && !!pin && !pin.off && pin.head !== p.head, offered: !p.on && !p.why && !!p.method, why: p.why ?? (p.method ? null : 'no-method'), ended: !p.on && !!pin?.off } } };
+  }
+
+  // A GraphQL refusal says so in its answer; anything else (cut off, a gateway's error) may still have landed.
+  const refusedOutright = (x) => { if (x.code === 'killed') return false; try { return JSON.parse(x.stdout).errors.length > 0; } catch { return /HTTP 4\d\d/.test(x.out); } };
+
+  // One body: { act: 'pick', chat } | { act: 'auto-off', repo } | { act: 'send', repo, prHead (the commit the view showed),
+  // verdict, note, merge (approve only), steps (what is still to do, of STEPS), chat, confirm }.
+  async function act(id, number, body) {
+    const b = Object(body);
+    if (b.act === 'pick') return pick(id, number, b);
+    if (!['send', 'auto-off'].includes(b.act) || typeof b.repo !== 'string') return refuse(400, 'request-refused');
+    const repo = linkedRepo(id);
+    if (repo !== b.repo) return refuse(409, 'github-link-changed');
+    const slot = at(repo, number);
+    if (busy.has(slot)) return refuse(409, 'busy');
+    busy.add(slot);
+    try { return await (b.act === 'send' ? send(id, number, b) : autoOff(id, number, b)); } finally { busy.delete(slot); }
+  }
+
+  async function pick(id, number, b) {
+    const s = await look(id, number); if (s.error) return s;
+    if (b.chat !== null && !(s.owner?.id === b.chat || s.choices.some((c) => c.id === b.chat))) return refuse(409, 'chat-not-offered');
+    stillAuthorized();
+    put('pr-chat:' + at(s.repo, s.n), { chat: b.chat, by: 'you' });
+    const c = b.chat && rows([b.chat])[0];
+    return { ...s.view, chat: c ? brief(c) : null, how: 'you' };
+  }
+
+  async function send(id, number, b) {
+    const { verdict, prHead, merge = null, steps, note = '' } = b;
+    if (!Object.hasOwn(EVENT, verdict) || !(typeof prHead === 'string' && OID.test(prHead)) || typeof note !== 'string' || note.length > MAX_NOTE
+        || !Array.isArray(steps) || !steps.length || steps.some((x, i) => !STEPS.includes(x) || steps.indexOf(x) !== i)
+        || (verdict === 'approve' ? !['agent', 'auto', 'me'].includes(merge) : merge !== null) || (b.confirm !== undefined && typeof b.confirm !== 'string')) return refuse(400, 'request-refused');
+    if (verdict !== 'approve' && !note.trim()) return refuse(400, 'note-needed');
+    const wants = (x) => steps.includes(x);
+    if (wants('auto') && merge !== 'auto') return refuse(400, 'request-refused');
+    if (merge === 'agent' && !wants('chat')) return refuse(409, 'agent-needs-chat');
+    const s = await look(id, number); if (s.error) return s;
+    const { p, repo, n, pin } = s, slot = at(repo, n);
+    if (p.state !== 'OPEN') return refuse(409, 'pr-closed', { state: p.state });
+    if (p.head !== prHead) return refuse(409, 'pr-moved');
+    if (wants('github') && p.mine) return refuse(409, 'own-pr');
+    // An approval must say what will happen: with auto-merge on, GitHub merges whatever the words were.
+    if (merge === 'auto') {
+      if (s.view.auto.stale) return refuse(409, 'auto-stale');
+      if (wants('auto') ? !p.on && !s.view.auto.offered : !(p.on && pin?.head === prHead)) return refuse(409, 'auto-not-offered', { why: s.view.auto.why });
+    } else if (merge && p.on) return refuse(409, 'auto-on');
+    let to = null;
+    if (wants('chat')) {
+      to = s.owner?.id === b.chat ? s.owner : s.choices.find((c) => c.id === b.chat);
+      if (!to) return refuse(409, 'chat-not-offered');
+      if (to.archived) return refuse(409, 'chat-archived');
+    }
+    if (wants('github') || wants('auto')) {
+      const shown = { account: p.account, repo, number: n, prHead, verdict, note, merge, method: merge === 'auto' ? p.method : null, steps: STEPS.filter(wants), chat: to?.id ?? null };
+      const token = createHash('sha256').update(JSON.stringify(shown)).digest('hex').slice(0, 32);
+      if (b.confirm !== token) return refuse(409, 'confirm-review', { ...shown, title: p.title, chatTitle: to?.title ?? null, token });
+    }
+    const done = [], stop = (status, error, step, more) => refuse(status, error, { step, done, ...more });
+    const linked = () => { stillAuthorized(); return linkedRepo(id) === repo; };
+    if (wants('github')) {
+      if (!linked()) return stop(409, 'github-link-changed', 'github');
+      const x = await api(['--method', 'POST', `repos/${repo}/pulls/${n}/reviews`, '--input', '-'], JSON.stringify({ commit_id: prHead, event: EVENT[verdict], ...(note.trim() && { body: note }) }));
+      if (x.code !== 0) {
+        if (x.code !== 'killed' && /HTTP 4\d\d/.test(x.out)) return stop(409, 'step-failed', 'github', { output: x.out });
+        if (['missing', 'signed-out'].includes(ghWhy(x))) return stop(502, 'gh-' + ghWhy(x), 'github');
+        const old = new Set(p.reviews.map((r) => r.id)), again = await pull(repo, n);
+        if (!again.reviews?.some((r) => !old.has(r.id) && r.viewerDidAuthor && r.state === STATE[verdict] && r.commit?.oid === prHead)) return stop(502, 'review-unknown', 'github', { output: x.out });
+      }
+      done.push('github');
+    }
+    if (wants('auto')) {
+      if (!linked()) return stop(409, 'github-link-changed', 'auto');
+      put('pr-auto:' + slot, { head: prHead, at: Date.now() }); // before GitHub is asked: the watch below must know the commit whatever comes back
+      if (!p.on) {
+        const x = await api(['graphql', '-f', 'query=' + ENABLE, '-f', `i=${p.id}`, '-f', `m=${p.method}`, '-f', `h=${prHead}`]);
+        if (x.code !== 0) {
+          const again = await pull(repo, n);
+          if (!again.on && again.state !== 'MERGED') {
+            if (again.error || !refusedOutright(x)) return stop(502, 'auto-unknown', 'auto', { output: x.out });
+            drop('pr-auto:' + slot);
+            return stop(409, again.head !== prHead ? 'pr-moved' : 'step-failed', 'auto', { output: x.out });
+          }
+        }
+      }
+      done.push('auto');
+    }
+    let held = false;
+    if (to) {
+      if (!linked()) return stop(409, 'github-link-changed', 'chat');
+      const text = messageFor({ verdict, repo, number: n, head: prHead, note, merge });
+      // Auto-merge leaves the chat nothing to do, so its message starts no turn.
+      const r = merge === 'auto' ? await chat.note(to.id, text, 'user', 'You, from the pull request') : await chat.prompt(to.id, { text, when: 'queue' });
+      if (!(r.status < 300)) return stop(r.status, r.error ?? 'chat-refused', 'chat');
+      chat.projects.chats.used(to.id);
+      if (verdict !== 'ask') put('pr-verdict:' + slot, { verdict, head: prHead, at: Date.now() });
+      held = !!r.held;
+      done.push('chat');
+    }
+    return { status: 200, sent: true, done, held, chat: to && brief(to) };
+  }
+
+  // True once GitHub says auto-merge is off.
+  async function off(repo, n, p) {
+    const x = await api(['graphql', '-f', 'query=' + DISABLE, '-f', `i=${p.id}`]);
+    if (x.code === 0) return { ok: true };
+    const again = await pull(repo, n);
+    return { ok: !again.error && !again.on, out: x.out };
+  }
+  async function autoOff(id, number) {
+    const s = await look(id, number); if (s.error) return s;
+    if (s.p.on) {
+      stillAuthorized();
+      const r = await off(s.repo, s.n, s.p);
+      if (!r.ok) return refuse(502, 'step-failed', { step: 'auto-off', output: r.out });
+    }
+    drop('pr-auto:' + at(s.repo, s.n));
+    return { status: 200, off: true };
+  }
+
+  // GitHub keeps auto-merge on when someone with write access pushes, so what the user approved for one commit would
+  // merge the next. Each pinned PR is looked at every minute; a head that moved turns it off. ponytail: a push whose
+  // checks pass inside that minute still merges; closing that gap needs GitHub's own "dismiss stale approvals" rule.
+  let watching = false;
+  async function watch() {
+    if (watching) return;
+    watching = true;
+    try {
+      for (const { key, value } of db.prepare("SELECT key, value FROM prefs WHERE key LIKE 'pr-auto:%'").all()) {
+        const m = /^pr-auto:([\w.-]+\/[\w.-]+)#(\d+)$/.exec(key), pin = get(key);
+        if (!m || !pin || pin.off || busy.has(key.slice(8))) continue;
+        const n = Number(m[2]), p = await pull(m[1], n);
+        // Not read: next time. Sent or turned off meanwhile: that is the newer word.
+        if (p.error || busy.has(key.slice(8)) || db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value !== value) continue;
+        if (p.state !== 'OPEN' || !p.on) drop(key);
+        else if (p.head !== pin.head) {
+          busy.add(key.slice(8));
+          try { if ((await off(m[1], n, p)).ok) put(key, { ...pin, off: true }); } finally { busy.delete(key.slice(8)); }
+        }
+      }
+    } finally { watching = false; }
+  }
+  if (every) setInterval(() => void watch().catch(() => {}), every).unref?.();
+
+  return {
+    read: async (id, number) => { const s = await look(id, number); return s.view ?? s; },
+    act, watch,
+    // A pull request P9 opened from this chat (Open PR). The user's own pick stands.
+    opened(id, repo, number) { const key = 'pr-chat:' + at(repo, number); if (get(key)?.by !== 'you') put(key, { chat: id, by: 'opened' }); },
+  };
+}
