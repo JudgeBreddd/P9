@@ -83,7 +83,7 @@ test('Switch usage: a chat deleted while it is on a profile, its other events al
   const { ledgerFile } = await scratch(t);
   let ledger = openLedger(ledgerFile);
   t.after(() => { try { ledger.db.close(); } catch {} });
-  for (const event of LIFE.slice(0, 7)) { live(ledger, X, event); ledger.usage(); }
+  for (const event of LIFE.slice(0, 8)) { live(ledger, X, event); ledger.usage(); }
   const want = { totals: { inputTokens: 1000, outputTokens: 1, cachedTokens: 0, costUsd: 2 }, samples: 1, profiles: WANT.profiles };
   assert.deepEqual(seen(ledger), want, 'before the delete');
   // The cleanup blanks first: the chat's switches must still be there for the delete to split its spend by agent.
