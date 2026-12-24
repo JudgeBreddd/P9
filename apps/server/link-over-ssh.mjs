@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { connectServer, startServer, sshCall, sshOptions, sshTarget, noMaster, forgetPassword, sweepAsks, useEnv, useKey, CONTROL_DIR, HOST, PASSWORD } from '../desktop/remote.mjs';
+import { connectServer, startServer, sshCall, sshFailed, sshOptions, sshTarget, noMaster, forgetPassword, sweepAsks, useEnv, useKey, CONTROL_DIR, HOST, PASSWORD } from '../desktop/remote.mjs';
 import { connectWindows, startWindows } from '../desktop/remote-windows.mjs';
 import { sshLogin } from '../desktop/ssh-login.mjs';
 import { installRemote, sourceArchive } from '../desktop/remote-install.mjs';
@@ -36,7 +36,8 @@ export const asksPassword = (prompt, at) => {
 const text = (value, most = 300) => typeof value === 'string' ? value.slice(0, most) : undefined;
 
 // links, machine, address: this machine's own. root and version: this P9's files and release, for an install or update there.
-export function createLinkOverSsh({ links, machine, address, root, version, ssh = 'ssh' }) {
+// windowsMs: how long a P9 started on Windows gets to answer.
+export function createLinkOverSsh({ links, machine, address, root, version, ssh = 'ssh', windowsMs = WINDOWS_START_MS }) {
   // The person's own ssh, with the environment P9's other programs get, plus their ssh agent.
   useEnv(() => ({ ...childEnv(), ...(process.env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } : {}) }));
   // A packaged P9 (bundle-daemon.mjs writes NOTICES.md) has no source to send: the other machine downloads the same release.
@@ -90,16 +91,23 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     try { return await connectPipe(host); } catch (error) {
       if (!/^server-(no-p9|not-answering)$/.test(error.message)) throw error;
       live();
-      const started = await startWindows(host, ssh, job.signal);
+      const start = () => startWindows(host, ssh, job.signal);
+      const started = await start().catch(() => { live(); return start(); }); // one lost connection does not end the link
       live();
       if (started === 'none') throw stop('failed', 'no-p9-there');
-      if (started !== 'ok') throw new Error('server-not-answering');
-      return connectSoon(host, connectPipe, WINDOWS_START_MS); // PowerShell's own start there can take 20 s
+      // Its task runs only while its user is signed in there. Nothing there tells P9 that nobody is, so the message names that rule.
+      // One that ran already has its user signed in: no answer then has another reason, such as a login as someone else.
+      const silent = stop('failed', 'windows-not-running');
+      if (started === 'failed') throw silent;
+      return connectSoon(host, connectPipe, windowsMs).catch((late) => { // PowerShell's own start there can take 20 s
+        live();
+        throw started === 'ok' && /^server-(no-p9|not-answering)$/.test(late.message) ? silent : late;
+      });
     }
   };
   // The full P9, running all the time: a machine is linked so that it can be reached later.
   const install = async (host) => {
-    const system = await new Promise((resolve) => sshCall(execFile, ssh, host, [...sshOptions(), host, 'uname -s'], { timeout: 20_000, signal: job.signal }, (error, out) => resolve(!error ? String(out).trim() : error.killed || error.code === 255 ? null : '')));
+    const system = await new Promise((resolve) => sshCall(execFile, ssh, host, [...sshOptions(), host, 'uname -s'], { timeout: 20_000, signal: job.signal }, (error, out) => resolve(!error ? String(out).trim() : sshFailed(error) ? null : '')));
     live();
     // ssh's own exit code is 255: the connection failed. Any other is the machine's answer, which has no uname.
     if (system === null) throw new Error('ssh-failed');

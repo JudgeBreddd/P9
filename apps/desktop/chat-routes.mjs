@@ -32,6 +32,7 @@ export const NEXT_ACTIONS = [
   'asksSetting',
   'front',
   'frontSetting',
+  'nextMessage',
   'events',
   'search',
   'notes',
@@ -258,7 +259,7 @@ export const chatRoutes = (AGENT_IDS) => {
     asks: ({ chat: item, all }) => (item === undefined || uuid(item)) && ['GET', '/asks' + (item || all ? '?' + [item && 'chat=' + item, all && 'state=all'].filter(Boolean).join('&') : '')],
     answerAsk: ({ id: item, text, via }) => uuid(item) && ['POST', `/asks/${item}/answer`, { text, via }],
     withdrawAsk: ({ id: item }) => uuid(item) && ['POST', `/asks/${item}/withdraw`, {}],
-    asksSetting: ({ on }) => typeof on === 'boolean' && ['POST', '/asks/setting', { on }],
+    asksSetting: ({ on, warm }) => (typeof warm === 'boolean' ? on === undefined && ['POST', '/asks/setting', { warm }] : typeof on === 'boolean' && ['POST', '/asks/setting', { on }]),
     // The front chat (chat.mjs): its switch, name and the open one; and the switch saved.
     front: () => ['GET', '/front'],
     // Or one of its two prompts (the front chat's settings): text, or null for the shipped one.
@@ -266,6 +267,8 @@ export const chatRoutes = (AGENT_IDS) => {
     frontSetting: ({ on, wake, prompt, text }) => (typeof on === 'boolean' ? ['POST', '/front/setting', { on }]
       : typeof wake === 'boolean' ? ['POST', '/front/setting', { wake }]
       : ['front', 'lane'].includes(prompt) && (text === null || typeof text === 'string') && ['POST', '/front/setting', { prompt, text }]),
+    // Suggest my next message: {} reads it, anything else saves it (the daemon checks the shape).
+    nextMessage: body => !Object.keys(body).length ? ['GET', '/next-message'] : ['POST', '/next-message', body],
     idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],
   };
 };

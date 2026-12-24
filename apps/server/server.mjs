@@ -24,10 +24,11 @@ import { createCommunity } from './community.mjs';
 import { createChat } from './chat.mjs';
 import { autoArchive as archiveUnused } from './auto-archive.mjs';
 import { deleteOld } from './retention.mjs';
-import { idleStop as stopUnused } from './idle-stop.mjs';
+import { idleStop as stopUnused, subagentAtWork } from './idle-stop.mjs';
 import { startMemoryGuard } from './memory-guard.mjs';
 import { findCgroup } from './telemetry.mjs';
 const P9_IDLE_CHECK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_IDLE_CHECK_MS) > 0 ? Number(process.env.P9_IDLE_CHECK_MS) : 300_000; // tests: check sooner
+const P9_KEEP_WARM_MS = process.env.P9_TEST_HOME && Number(process.env.P9_KEEP_WARM_MS) > 0 ? Number(process.env.P9_KEEP_WARM_MS) : 60_000;
 const P9_LINK_SYNC_MS = process.env.P9_TEST_HOME && Number(process.env.P9_LINK_SYNC_MS) > 0 ? Number(process.env.P9_LINK_SYNC_MS) : 300_000; // tests: sync sooner
 import { createMcp } from './mcp.mjs';
 import { createLifecycle } from './lifecycle.mjs';
@@ -200,7 +201,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const chat = createChat({ ledger, workspace, adapterOverride, share, instance, lifecycle, socketPath: credentials?.socketPath, state, ownership });
   const autoArchive = () => archiveUnused({ chat, db: ledger.db }); // O302
   const deleteArchived = () => deleteOld({ chat, ledger }).catch(() => []); // the next daily run tries again
-  const idleStop = (only) => stopUnused({ chat, db: ledger.db, only }); // #646
+  const idleStop = (only) => stopUnused({ chat, db: ledger.db, only, kept: (id) => mcp.ownerAsks?.warm.kept(id) }); // the idle-chats stop
   // Near p9.slice's cap, the oldest quiet chat stops (memory-guard.mjs). Tests name a fake slice folder.
   const testing = process.env.P9_TEST_HOME;
   const memory = startMemoryGuard({ dir: testing ? process.env.P9_TEST_SLICE : findCgroup().slice,
@@ -735,6 +736,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Or whether it may wake stopped chats: { wake }.
   api.post('/front/setting', async (c) => { const b = await json(c).catch(() => null);
     return reply(c, { status: 200, ...(b && Object.hasOwn(b, 'prompt') ? chat.setPrompt(b.prompt, b.text) : b && Object.hasOwn(b, 'wake') ? chat.setFrontWakes(b.wake) : chat.setFrontOn(b?.on)) }); });
+  // Suggest my next message (chat.mjs nextMessage): { on }.
+  api.get('/next-message', (c) => c.json(chat.nextMessage()));
+  api.post('/next-message', async (c) => reply(c, { status: 200, ...chat.setNextMessage((await json(c).catch(() => null))?.on) }));
   api.post('/chat', async (c) => reply(c, await chat.create(await json(c), c.req.header('x-p9-op'))));
   api.get('/chat/events', async (c) => { const only = c.req.query('only'), until = c.req.query('until'), tail = c.req.query('tail');
     const read = await chat.events(Number(c.req.query('after') ?? 0), Number(c.req.query('wait') ?? 0), only === undefined ? undefined : only.split(',').filter(Boolean), until === undefined ? undefined : Number(until), tail === undefined ? undefined : Number(tail), c.req.query('shots') === '1');
@@ -919,7 +923,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // asked. The phone answers and turns Asks on or off as the desktop does.
   const asked = (c, r) => (mcp.ownerAsks ? planned(c, r) : c.json({ error: 'asks-unavailable' }, 503));
   api.get('/asks', (c) => asked(c, mcp.ownerAsks?.list({ chat: c.req.query('chat'), all: c.req.query('state') === 'all' })));
-  api.post('/asks/setting', async (c) => asked(c, mcp.ownerAsks?.setOn((await json(c).catch(() => null))?.on)));
+  api.post('/asks/setting', async (c) => { const body = await json(c).catch(() => null); return asked(c, mcp.ownerAsks?.setOn(body?.on, body?.warm)); });
   api.post('/asks/:id/answer', async (c) => asked(c, await mcp.ownerAsks?.answer(c.req.param('id'), await json(c).catch(() => null))));
   api.post('/asks/:id/withdraw', (c) => asked(c, mcp.ownerAsks?.withdraw(c.req.param('id'), 'user')));
   // Git actions (SECURITY.md § Git actions): the chat folder's status, the card's commit, push and the
@@ -1298,6 +1302,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   archiveTimers.push(setTimeout(deleteArchived, 300_000), setInterval(deleteArchived, 24 * 3600_000));
   // #646: the idle-chats stop, every 5 minutes; saving its setting runs it too (/idle-stop).
   archiveTimers.push(setInterval(() => { try { idleStop(); } catch { /* the next check tries again */ } }, P9_IDLE_CHECK_MS));
+  // the keep-warm message to a long chat waiting on an Ask, when its cache hour is nearly up.
+  archiveTimers.push(setInterval(() => { mcp.ownerAsks?.warm.tick(subagentAtWork).catch(() => { /* the next check tries again */ }); }, P9_KEEP_WARM_MS));
   // Deleted items past their keep time: at start, then every 15 minutes.
   if (recovery) { void pruneDeleted(recovery); archiveTimers.push(setInterval(() => void pruneDeleted(recovery), 15 * 60_000)); }
   // Linked machines: the device lists both ways shortly after the start, then every 5 minutes, so a revoke made while
