@@ -42,6 +42,15 @@ test('the live store gives the open chat\'s guess only with the setting on, and 
     assert.equal(shown(other.getState()), null, 'setting ' + on);
     other.stop();
   }
+  // A Codex chat goes by its own switch, and Claude's by its own.
+  const codexList = LIST.map((c) => c.id === A ? { ...c, provider: 'codex' } : c);
+  for (const [body, list, want] of [[{ on: false, codex: true }, codexList, 'run the tests'], [{ on: true, codex: false }, codexList, null], [{ on: false, codex: true }, LIST, null], [{ on: true, codex: false }, LIST, 'run the tests']]) {
+    const each = bridge({ act: (a) => a === 'nextMessage' ? { status: 200, body } : act(a), list, history: [...HISTORY, guess(9, 'run the tests')] }), one = await opened(each);
+    await until(one, () => each.calls.some(([a]) => a === 'nextMessage'));
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(shown(one.getState()), want, JSON.stringify([body, list === LIST ? 'Claude' : 'Codex']));
+    one.stop();
+  }
   // A reload with a newer message in the chat: none.
   on = true;
   const late = bridge({ act, history: [...HISTORY, guess(9, 'run the tests'), ev(10, A, 'user', { text: 'No, wait' })] }), last = await opened(late);

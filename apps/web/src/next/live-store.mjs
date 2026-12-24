@@ -331,8 +331,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let front = null;
   const readFront = () => call('front', {}).then(r => { if (!stopped && r?.status === 200 && r.body) { front = r.body; emit(); } }, () => {});
   // Suggest my next message (GET /next-message), read as the front chat's is; off until read, or on a P9 without it.
-  let guesses = false;
-  const readGuesses = () => call('nextMessage', {}).then(r => { if (!stopped && r?.status === 200) { guesses = r.body?.on === true; emit(); } }, () => {});
+  // { on, codex }: an agent with a switch of its own goes by it, any other by on.
+  let guesses = {};
+  const readGuesses = () => call('nextMessage', {}).then(r => { if (!stopped && r?.status === 200) { guesses = r.body ?? {}; emit(); } }, () => {});
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
   const sure = p => p.then(r => r?.status ? r : { status: 503, body: { error: 'daemon-unavailable' } });
   // A retry's wait ends early when a remote first answers (p9:remote-up), so the chats load as the connecting layer closes.
@@ -464,7 +465,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The user's own prompts, oldest first, for Up and Down in the box: not another chat's, a note, an answer or one joined from several senders.
     prompts: s.id === active ? ownPrompts(s.events) : [],
     // The agent's guess at the next message, for the empty box; not one the user dismissed (dropGuess), nor behind a send on its way, nor where nothing can be sent.
-    guess: s.id === active && guesses && s.guess && s.guess.cur !== s.noGuess && !sending.get(s.id) && !s.profile?.gone ? s.guess.text : null,
+    guess: s.id === active && (guesses[s.agent] ?? guesses.on) === true && s.guess && s.guess.cur !== s.noGuess && !sending.get(s.id) && !s.profile?.gone ? s.guess.text : null,
     loadError: s.id === active ? s.loadError ?? null : null, more: s.id === active && !!s.loaded && s.more !== undefined,
     earlierError: s.id === active ? s.earlierError ?? null : null, pages: s.pages ?? 0, // pages: Show earlier pages put in front
     sending: !!sending.get(s.id), sendShare: shares.get(s.id) ?? null, sendError: refused.get(s.id) ?? null, handedOff: handed.has(s.id) && !taking.has(s.id), takingBack: taking.has(s.id),
