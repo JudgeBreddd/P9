@@ -96,6 +96,7 @@ export const NEXT_ACTIONS = [
   'githubReference',
   'githubReview',
   'githubComments',
+  'githubChecks',
   'githubPulls',
   'githubArtifacts',
   'lock',
