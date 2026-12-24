@@ -5,7 +5,7 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { readJson } from "../browser.mjs"
-import { Box, Pick, Row, save, settings, type Runners } from "./settings"
+import { Box, Pick, Row, Section, save, settings, type Runners } from "./settings"
 import { say } from "./say"
 import { petLook, drawFrame, PET_W, PET_H, PET_WHY, PETS } from "../pets.mjs"
 
@@ -142,8 +142,7 @@ export function PetsGroup({ runners }: { runners: () => Runners }) {
   const same = f && Object.values(all).every((x) => roles.every(([r]) => (x[r] ?? null) === (f[r] ?? null)))
   const docs = (e: React.MouseEvent) => { if (window.p9?.openPetdex) { e.preventDefault(); window.p9.openPetdex() } }
   return (
-    <div data-slot="settings-pets" className="flex flex-col divide-y divide-border">
-      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground" title={PETS.info}>Pets</span>
+    <Section slot="settings-pets" title="Pets" info={PETS.info}>
       <p className="py-2 text-xs text-muted-foreground">{PETS.info} Find a pet at <a className="underline" href="https://petdex.dev" target="_blank" rel="noreferrer" onClick={docs}>petdex.dev</a>, copy its install command and paste it below.</p>
       {window.p9.installPets && (
         <form className="flex gap-2 py-2" onSubmit={(e) => { e.preventDefault(); void install(new FormData(e.currentTarget).get("cmd")) }}>
@@ -196,6 +195,6 @@ export function PetsGroup({ runners }: { runners: () => Runners }) {
           <Button variant="ghost" size="sm" onClick={() => { localStorage.removeItem(SPOTS); setPet({ top: null, pane: null }) }}>Reset positions</Button>
         </Row>
       </>}
-    </div>
+    </Section>
   )
 }

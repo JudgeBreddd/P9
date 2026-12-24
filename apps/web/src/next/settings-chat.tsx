@@ -5,7 +5,7 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Textarea } from "@/components/ui/textarea"
-import { Box, Pick, Row } from "./settings"
+import { Box, Pick, Row, Section } from "./settings"
 import { NOTICES, CHATS, DELEGATION, hoursText, minutesText } from "../delegation.mjs"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { modes, LOOSE } from "../helpers.mjs"
@@ -13,7 +13,6 @@ import { defaultMode } from "../security.mjs"
 import { ownCall, ownChat } from "./phone-chat.mjs"
 import { lastModels, lastPickers, listDef, pickerKind } from "../model-lists.mjs"
 
-const Heading = ({ title, info }: { title: string; info: string }) => <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground" title={info}>{title}</span>
 const Note = ({ children, alert }: { children: React.ReactNode; alert?: boolean }) =>
   <p role={alert ? "alert" : undefined} className={"py-2 text-xs " + (alert ? "text-destructive" : "text-muted-foreground")}>{children}</p>
 
@@ -49,8 +48,7 @@ function Notices() {
   }
   const shown: Kinds = { ...notices, ...Object.fromEntries(Object.entries(want).map(([k, [v]]) => [k, v])) }
   return (
-    <div data-slot="settings-notices" className="flex flex-col divide-y divide-border">
-      <Heading title="Notices" info={NOTICES.info} />
+    <Section slot="settings-notices" title="Notices" info={NOTICES.info}>
       <Note>{NOTICES.what}</Note>
       {(NOTICES.rows as [string, string, string][]).map(([k, label, what]) => (
         <Row key={k} title={label} note={what}>
@@ -61,7 +59,7 @@ function Notices() {
         ? <p className="flex items-center gap-2 py-2 text-xs text-muted-foreground">{NOTICES.failed}<Button variant="outline" size="sm" onClick={ask}>Try again</Button></p>
         : <Note>Reading from P9…</Note>)}
       {note && <Note alert>{note}</Note>}
-    </div>
+    </Section>
   )
 }
 
@@ -220,8 +218,7 @@ function Chats() {
     if (r?.status === 200) { setIdle(r.body); setIdleNote(r.body.stopped ? CHATS.stopped(r.body.stopped) : "") } else setIdleNote(CHATS.notSaved)
   }
   return (
-    <div data-slot="settings-chats" className="flex flex-col divide-y divide-border">
-      <Heading title="Chats" info={CHATS.info} />
+    <Section slot="settings-chats" title="Chats" info={CHATS.info}>
       <Row title="Archive unused chats after" note={CHATS.archive}>
         <Pick label="Archive unused chats after" value={String(archive?.hours ?? 0)} off={!archive}
           choices={(archive?.choices ?? [0]).map((h) => [String(h), hoursText(h)] as [string, string])} change={(v) => hours(Number(v))} />
@@ -241,7 +238,7 @@ function Chats() {
       {!archive && <Note>{none === "none" ? CHATS.none : none ? CHATS.failed : "Reading from P9…"}</Note>}
       {archiveNote && <Note alert={archiveNote === CHATS.notSaved}>{archiveNote}</Note>}
       {idleNote && <Note alert={idleNote === CHATS.notSaved}>{idleNote}</Note>}
-    </div>
+    </Section>
   )
 }
 
@@ -287,8 +284,7 @@ function StartsIn() {
   const answer = (v: string) => { const q = ask; setAsk(null); if (!q || v === "no") return; if (v === "never") localStorage.setItem("p9-mode-ok:" + q.m, "1"); setStart(q.a, q.m) }
   const agents = Object.keys(modes)
   return (
-    <div data-slot="settings-starts" className="flex flex-col divide-y divide-border">
-      <Heading title="New chats start in" info={STARTS_INFO} />
+    <Section slot="settings-starts" title="New chats start in" info={STARTS_INFO}>
       {!agents.length && <Note>Waiting for the agents' modes from P9; open Settings again in a moment.</Note>}
       {agents.map((a) => {
         const name = agentsById[a]?.name ?? a, effort = (lastPickers as Record<string, any[]>)[a]?.find((p) => pickerKind(p) === "effort")
@@ -337,7 +333,7 @@ function StartsIn() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </Section>
   )
 }
 const STARTS_INFO = "The mode a new chat started on this device starts in, per agent; the model and effort are the same on all of them. Last mode picked: the mode you picked last in a chat. Full access and Bypass permissions ask first, in red, unless you ticked Don't show again for them; a loosened last pick does not start a new chat on its own. The agent lock still wins."

@@ -31,6 +31,13 @@ const BentoPage = lazy(() => import("./settings-bento"))
 const Sessions = part(() => import("./session-controls"))
 const Sprints = part(() => import("./settings-delegation"))
 
+// One group of settings under its small heading. info shows on hover; flat draws no lines between the rows.
+export const Section = ({ slot, title, info, flat, children }: { slot: string; title: string; info?: string; flat?: boolean; children: React.ReactNode }) => (
+  <div data-slot={slot} className={"flex flex-col" + (flat ? "" : " divide-y divide-border")}>
+    <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground" title={info}>{title}</span>
+    {children}
+  </div>
+)
 export function Row({ title, note, bad, children }: { title: string; note?: string; bad?: boolean; children: React.ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-3 py-2">
@@ -204,8 +211,7 @@ function Security({ follow }: { follow: (on: boolean) => void }) {
     redraw()
   }
   return (
-    <div data-slot="settings-security" className="flex flex-col divide-y divide-border">
-      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Security settings</span>
+    <Section slot="settings-security" title="Security settings">
       {hasLock && (
         <Box title={SECURITY.lock[0]} on={lock === true} busy={busy || lock == null} change={(v) => one("lock", v)}
           note={lock === null ? SECURITY.unknown : SECURITY.lock[1]} />
@@ -224,7 +230,7 @@ function Security({ follow }: { follow: (on: boolean) => void }) {
         <Box title={SECURITY.unrestricted[0]} on={unrestricted(lock ?? null, protect ?? null, START)} busy={busy || freeLocked(lock ?? null, protect ?? null)}
           change={free} note={(known ? SECURITY.unrestricted[1] : modesNote()) + (phone ? OPEN_TOO_PHONE : OPEN_TOO)} />
       )}
-    </div>
+    </Section>
   )
 }
 
@@ -234,10 +240,9 @@ function Privacy() {
   React.useEffect(() => { window.p9?.ping?.().then(setPing, () => {}) }, [])
   if (!ping?.address) return null
   return (
-    <div data-slot="settings-privacy" className="flex flex-col divide-y divide-border">
-      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Privacy</span>
+    <Section slot="settings-privacy" title="Privacy">
       <Box title="Send a usage ping" on={ping.on} busy={false} note={PING_NOTE} change={(on) => window.p9.ping(on).then(setPing, () => {})} />
-    </div>
+    </Section>
   )
 }
 
@@ -364,8 +369,7 @@ function Maintenance() {
   const shown = u ?? (window.p9?.openUpdates ? { state: "off" } : null)
   const run = Object.fromEntries(Object.entries(MAINTAIN).map(([id, go]) => [id, () => go(setBusy)]))
   return (
-    <div data-slot="settings-maintenance" className="flex flex-col divide-y divide-border">
-      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Maintenance</span>
+    <Section slot="settings-maintenance" title="Maintenance">
       {shown && shown.state !== "off" && (
         <Box title="Nightly builds" on={!!shown.nightly} busy={false} change={(nightly) => ask({ nightly })}
           note={NIGHTLY_NOTE} />
@@ -376,7 +380,7 @@ function Maintenance() {
         </Row>
       ))}
       {phone && build?.available === false && <Row title={MAINTENANCE.find((m) => m.id === "mtRebuild")!.label} note={"Rebuild + reload is for a P9 that runs from its source code. This machine runs an installed build."}>{null}</Row>}
-    </div>
+    </Section>
   )
 }
 

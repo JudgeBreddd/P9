@@ -5,7 +5,7 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { Row } from "./settings"
+import { Row, Section } from "./settings"
 import { ownCall } from "./phone-chat.mjs"
 import { say } from "./say"
 import { missionKeys, missionShown, missionValue } from "../mission-files.mjs"
@@ -45,8 +45,7 @@ export default function BentoPage() {
   if (files === undefined) return null
   if (files === null) return <p className="py-2 text-xs text-muted-foreground">P9 did not answer, so Bento's files are not shown. Open Settings again in a moment.</p>
   return (
-    <div data-slot="bento-files" className="flex flex-col divide-y divide-border">
-      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Bento files</span>
+    <Section slot="bento-files" title="Bento files">
       {(missionKeys() as [string, string, string][]).map(([k, name, kind]) => {
         const shown = missionShown(k, files[k]), leave = (text: string) => { if (text !== shown) put(k, missionValue(k, text)); else if (errs[k]) setErrs((e) => ({ ...e, [k]: "" })) }
         return (
@@ -62,6 +61,6 @@ export default function BentoPage() {
         )
       })}
       <p className="py-2 text-xs text-muted-foreground">The old file is kept as settings.json.bak.</p>
-    </div>
+    </Section>
   )
 }

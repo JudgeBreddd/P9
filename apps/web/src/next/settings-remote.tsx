@@ -5,7 +5,7 @@
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Row, Pick, settings, save, type SettingsAt } from "./settings"
+import { Row, Section, Pick, settings, save, type SettingsAt } from "./settings"
 import { chosenName, machineName } from "./machine"
 import { ownChat, toLogin } from "./phone-chat.mjs"
 import { LINKED_WINDOW, YourMachines } from "./your-machines"
@@ -78,9 +78,7 @@ export function Remote() {
   }
   const nameSaved = (names: Record<string, string> | null) => { if (names) { setS(x => x && { ...x, names }); setErr("") } else setErr("Not saved: P9 did not take the name. Try again in a moment.") }
   return (
-    <div data-slot="settings-remote" className="flex flex-col">
-      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground"
-        title="Remote mode: chat, Bento, the terminal and Dev Focus use the P9 on another machine, through one ssh tunnel that forwards its socket. This computer's P9 keeps running, and Use this computer goes back. If ssh needs a password, P9 asks for it in its own window and can add its own key so it stops asking. Folder pickers, Open in VS Code and Repair stay on this computer.">Remote</span>
+    <Section slot="settings-remote" title="Remote" info="Remote mode: chat, Bento, the terminal and Dev Focus use the P9 on another machine, through one ssh tunnel that forwards its socket. This computer's P9 keeps running, and Use this computer goes back. If ssh needs a password, P9 asks for it in its own window and can add its own key so it stops asking. Folder pickers, Open in VS Code and Repair stay on this computer." flat>
       <p className="pb-1 text-xs text-muted-foreground">{note}</p>
       <Row title={"This computer" + (chosenName(s, "") ? " (" + named("") + ")" : "")} note={s.self ? "Hostname " + s.self : undefined}>
         <NameBox host="" s={s} saved={nameSaved} />
@@ -104,7 +102,7 @@ export function Remote() {
       </form>
       {err && <p role="alert" className="text-xs text-destructive">{err}</p>}
       {host && <div className="flex justify-end py-2"><Button variant="outline" onClick={() => window.p9.server(null)}>Use this computer</Button></div>}
-    </div>
+    </Section>
   )
 }
 
@@ -145,9 +143,7 @@ export function Devices({ turned }: { turned?: number }) {
     await act(d, async () => { const done = await chat("deviceRemove", { id: d.id }); if (done.status === 200) void toLogin(); return done })
   }
   return (
-    <div data-slot="settings-devices" className="flex flex-col">
-      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground"
-        title="Phones that asked to use this P9 over the network, and the ones signed in. Approve or remove one here or on a phone already signed in.">Devices</span>
+    <Section slot="settings-devices" title="Devices" info="Phones that asked to use this P9 over the network, and the ones signed in. Approve or remove one here or on a phone already signed in." flat>
       {r === undefined ? <p className="text-xs text-muted-foreground">Loading…</p>
         : r?.status === 404 ? <p className="text-xs text-muted-foreground">Phone access is off on {where}, so no phone can ask. Private https address, above, turns it on.</p>
         : r?.status !== 200 ? <p role="alert" className="text-xs text-destructive">{where} did not answer, so the devices are not shown. Try again in a moment.</p>
@@ -174,7 +170,7 @@ export function Devices({ turned }: { turned?: number }) {
         {note && <p role="alert" className="flex-1 text-xs text-destructive">{note}</p>}
         <Button variant="outline" size="sm" className="ml-auto" onClick={load}>{r && r.status !== 200 && r.status !== 404 || r === null ? "Try again" : "Refresh"}</Button>
       </div>
-    </div>
+    </Section>
   )
 }
 
@@ -194,16 +190,14 @@ function SendFiles({ at }: { at?: SettingsAt | null }) {
     if (v !== xfer[k]) save({ xfer: { ...xfer, [k]: v } })
   }
   return (
-    <div data-slot="settings-send-files" className="flex flex-col">
-      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground"
-        title="Limits on one Send files to remote (the files panel's button): a send past one is refused before anything is copied, and the refusal names the limit.">Send files</span>
+    <Section slot="settings-send-files" title="Send files" info="Limits on one Send files to remote (the files panel's button): a send past one is refused before anything is copied, and the refusal names the limit." flat>
       {Object.entries(LIMITS).map(([k, [label, unit, max]]) => (
         <Row key={k} title={label} note={`${unit}, 1 to ${max.toLocaleString()}`}>
           <Input id={"xfer-" + k} aria-label={label} type="number" min={1} max={max} step={1} className="w-36" key={xfer[k]} defaultValue={xfer[k]}
             onBlur={(e) => commit(k, e.currentTarget)} onKeyDown={(e) => { if (e.key === "Enter") commit(k, e.currentTarget) }} />
         </Row>
       ))}
-    </div>
+    </Section>
   )
 }
 
