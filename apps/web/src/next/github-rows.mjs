@@ -69,8 +69,9 @@ export function mainWords(main, now) {
   return { text: `${main.branch} ${[last, main.running && 'running'].filter(Boolean).join(', ')}`, tone: main.state ?? '' };
 }
 
-// The PR's chat: of those last shown on its branch, the one used last, with its state as a word.
+// The PR's chat: of those last shown on its branch, the one used last, with its state as a word. A front chat waits on the
+// user here for its own Asks only (ownAsks): its workers' may have nothing to do with this pull request.
 export function chatOf(ids, chats) {
   const c = chats.filter((x) => ids.includes(x.id)).sort((a, b) => (b.usedAt ?? 0) - (a.usedAt ?? 0))[0];
-  return c ? { id: c.id, title: c.title, state: c.state === 'needs-review' || c.asks ? 'waiting on you' : c.state === 'running' ? 'working' : c.state === 'stopped' ? 'stopped' : 'idle' } : null;
+  return c ? { id: c.id, title: c.title, state: c.state === 'needs-review' || (c.ownAsks ?? c.asks) ? 'waiting on you' : c.state === 'running' ? 'working' : c.state === 'stopped' ? 'stopped' : 'idle' } : null;
 }

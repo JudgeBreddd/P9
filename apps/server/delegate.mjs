@@ -1946,9 +1946,10 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // stopped then (after a restart, say) and started within END_HOLD_MS gets no end line steered into its new turn.
   // A front chat's worker archived (by its front chat or the user): its line on the front chat's bar is ticked, its status kept. The hook fires
   // again at each turn end of an archived chat, so only an open line is written.
-  // Its open and held Asks close with it: nobody is left to need the answer.
+  // Its open and held Asks close with it, and so do a worker's own worker's, however deep: nobody is left to need the answer.
   chat.archived?.((id) => { const front = chat.info(id)?.parent;
-    if (front && chat.front?.(front) && chat.info(id)?.archived) userAsks?.closeAll(id);
+    let above = front; for (let n = 0; above && !chat.front?.(above); n += 1) above = n < 50 ? chat.info(above)?.parent : null;
+    if (above && chat.info(id)?.archived) userAsks?.closeAll(id);
     if (front && chat.front?.(front) && chat.info(id)?.archived && chat.ledger(front).workers[id]?.open === true) chat.ledger(front, (l) => Object.assign(l.workers[id], { open: false, at: Date.now() })); });
   chat.settled((id, ok, how) => { const lead = chat.laneOf(id); if (lead) return void laneEnded(lead, id);
     if (chat.front?.(id)) chat.planBar(id);
