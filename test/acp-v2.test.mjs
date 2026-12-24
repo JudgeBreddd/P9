@@ -384,7 +384,7 @@ test('O578: Codex is asked for guesses only with its switch on; no other agent\'
   assert.equal(helloCapabilities('codex', true, 1)._meta, undefined, 'on ACP 1 nothing puts back what guesses change, so none are asked for');
   for (const id of ['claude', 'agy']) {
     assert.deepEqual(helloCapabilities(id, true, 2), helloCapabilities(id, false, 2));
-    assert.deepEqual(await declared(helloCapabilities(id, true, 2)), { elicitation }, id + ' on ACP 2 is told nothing more');
+    assert.deepEqual(await declared(helloCapabilities(id, true, 2)), { elicitation, session }, id + ' on ACP 2 is told nothing more');
   }
 });
 
