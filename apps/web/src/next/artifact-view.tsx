@@ -30,7 +30,7 @@ function ArtifactFrame({ artifact, onSelection }: { artifact: Artifact; onSelect
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       <div ref={box} className="min-h-0 flex-1" />
-      {error && <p role="alert" className="text-[12px] text-destructive">{error}</p>}
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     </div>
   )
 }
@@ -49,7 +49,7 @@ function ArtifactNotes({ notes, set, onSend }: { notes: ArtNotes; set: (f: (n: A
   const count = notes.comments.length
   return (
     <form data-slot="artifact-notes" className="flex shrink-0 flex-col gap-2" onSubmit={(e) => { e.preventDefault(); add() }}>
-      {notes.sel && <blockquote data-slot="artifact-pick" className="max-h-16 overflow-auto border-l-2 border-ring pl-2 text-[12px] whitespace-pre-wrap text-muted-foreground">{notes.sel}</blockquote>}
+      {notes.sel && <blockquote data-slot="artifact-pick" className="max-h-16 overflow-auto border-l-2 border-ring pl-2 text-xs whitespace-pre-wrap text-muted-foreground">{notes.sel}</blockquote>}
       <Textarea
         ref={field}
         rows={2}
@@ -58,11 +58,11 @@ function ArtifactNotes({ notes, set, onSend }: { notes: ArtNotes; set: (f: (n: A
         placeholder="Select text above, then comment on it"
         onChange={(e) => { const draft = e.target.value; set((n) => ({ ...n, draft })) }}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); add() } }}
-        className="min-h-0 resize-none text-[13px]"
+        className="min-h-0 resize-none text-sm"
       />
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" variant="secondary" size="sm">Add comment</Button>
-        {notes.say && <p role={notes.sent ? "status" : "alert"} className={cn("min-w-0 truncate text-[12px]", notes.sent ? "text-muted-foreground" : "text-destructive")}>{notes.say}</p>}
+        {notes.say && <p role={notes.sent ? "status" : "alert"} className={cn("min-w-0 truncate text-xs", notes.sent ? "text-muted-foreground" : "text-destructive")}>{notes.say}</p>}
         <span className="flex-1" />
         <Button type="button" variant="ghost" size="sm" disabled={!count} onClick={() => set((n) => ({ ...n, comments: [], sel: "", draft: "", say: "" }))}>Cancel</Button>
         <Button type="button" size="sm" disabled={!count} onClick={onSend}>{count > 1 ? `Send ${count} comments` : "Send comments"}</Button>
@@ -70,7 +70,7 @@ function ArtifactNotes({ notes, set, onSend }: { notes: ArtNotes; set: (f: (n: A
       {count > 0 && (
         <ol className="flex max-h-32 flex-col gap-1 overflow-auto">
           {notes.comments.map((c, i) => (
-            <li key={i} className="flex items-start gap-2 rounded-md border border-border px-2 py-1 text-[12.5px]">
+            <li key={i} className="flex items-start gap-2 rounded-md border border-border px-2 py-1 text-xs">
               <div className="min-w-0 flex-1">
                 {c.quote && <blockquote className="truncate border-l-2 border-ring pl-2 text-muted-foreground">{c.quote}</blockquote>}
                 <p className="whitespace-pre-wrap">{c.text}</p>
