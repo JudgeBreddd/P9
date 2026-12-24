@@ -12,7 +12,7 @@ export type Tailnet = { suffix: string | null; machines?: Machine[]; error?: str
 export type Job = {
   phase: string; host: string; name?: string; error?: string; ago?: number; line?: string; turns?: number; where?: "here" | "there"; link?: string; command?: string
   need?: string[]; why?: string; tail?: string; server?: string; version?: string; by?: string; temporary?: boolean; knownHosts?: { file: string; line: number }
-  failedAt?: string; unlinked?: boolean; updating?: boolean; slim?: boolean; address?: string
+  failedAt?: string; code?: string; unlinked?: boolean; updating?: boolean; slim?: boolean; address?: string
 }
 type Start = { ssh: string; password?: string; update?: true }
 
@@ -205,6 +205,7 @@ export function LinkProgress({ job, where, start, code, cancel, dismiss }: { job
     <div data-slot="machine-link-failed" data-error={job.error} role="alert" className={card}>
       <p className="text-destructive">{job.error === "stopped" ? `P9 restarted while linking ${name}. Start a new link request.` : linkWhy(job).replace(/[.]?$/, ".")}{job.unlinked && ` The link ${name} had with this machine was ended first, so they are not linked now.`}</p>
       {job.tail && <pre className="max-h-32 overflow-auto font-mono whitespace-pre-wrap text-muted-foreground">{job.tail}</pre>}
+      {job.code && <p data-slot="machine-link-failed-code" className="text-muted-foreground">Error code: {job.code}{job.failedAt ? ` (step: ${job.failedAt})` : ""}</p>}
       <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={again}>Try again</Button>{(codeCan(job) || job.error === "windows-not-running" || job.error === "link-failed") && byCode}{close}</div>
     </div>
   )

@@ -294,6 +294,32 @@ test('Link over ssh says what stopped it: a changed host key, no answer, a refus
   assert.equal(route({ ssh: 'b', cancel: true }), false);
 });
 
+test('Link over ssh that stops for a reason P9 has no words for gives a short code, never the error\'s own text', { timeout: 60000, skip }, async (t) => {
+  const b = await remoteDaemon(t), ssh = await sshTo(b.state), program = path.join(ssh.bin, 'ssh');
+  const end = async (over) => {
+    t.after(() => over.close());
+    assert.equal(over.start({ ssh: 'machine-b' }).status, 202);
+    for (const until = Date.now() + 40_000; !['failed', 'done'].includes(over.state().phase) && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 50));
+    const { phase, error, failedAt, code } = over.state();
+    assert.doesNotMatch(JSON.stringify(over.state()), /someone|secret|example\.net|100\.64/, 'no path, name or address');
+    return { phase, error, failedAt, code };
+  };
+  const stops = (error) => createLinkOverSsh({ root, ssh: program, machine: { read: () => { throw error; } } });
+  // A system error: its code. The path in its message stays out.
+  assert.deepEqual(await end(stops(Object.assign(new Error("ENOENT: no such file or directory, open '/srv/someone/secret'"), { code: 'ENOENT' }))),
+    { phase: 'failed', error: 'link-failed', failedAt: 'connecting', code: 'ENOENT' });
+  assert.deepEqual(await end(stops(new Error('timeout'))), { phase: 'failed', error: 'link-failed', failedAt: 'connecting', code: 'timeout' });
+  // Anything longer than one word is not shown at all.
+  assert.deepEqual(await end(stops(new Error('could not read /srv/someone/file from box.example.net at 100.64.0.9'))),
+    { phase: 'failed', error: 'link-failed', failedAt: 'connecting', code: 'unknown' });
+  // A link request refused with no reason: the status it came with.
+  const refused = createLinkOverSsh({ root, ssh: program, machine: { read: () => ({ id: randomUUID() }) }, address: { state: async () => ({ on: true, origin: 'https://a.example.net' }) },
+    links: { list: () => ({ links: [] }), startRequest: async () => ({ status: 500 }), forgetRequest: () => {} } });
+  assert.deepEqual(await end(refused), { phase: 'failed', error: 'link-failed', failedAt: 'linking', code: 'status-500' });
+  // A failure P9 has words for carries no code.
+  assert.equal((await end(createLinkOverSsh({ root, ssh: program + '-none' }))).code, undefined);
+});
+
 test('Link over ssh installs P9 where there is none, and says what an admin has to do first', { timeout: 120000, skip }, async (t) => {
   const b = await remoteDaemon(t), ssh = await sshTo(), a = await remoteDaemon(t, { setup: () => ({ env: ssh.env }) });
   await ssh.install('cat > /dev/null; echo "P9_ADMIN need tmux (keeps the terminals)"; echo "P9_ADMIN command apt install -y tmux"; exit 5\n');
@@ -717,15 +743,20 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'invalid-peer-response', failedAt: 'completing' };
     await failed.getByText('P9 could not verify the reply from studio.').waitFor();
+    assert.equal(await failed.locator('[data-slot="machine-link-failed-code"]').count(), 0, 'a failure P9 has words for shows no code');
     assert.doesNotMatch(await failed.innerText(), /could not request/);
     await failed.getByRole('button', { name: 'Dismiss' }).click();
 
     await button('Link studio').click();
     await progress.waitFor();
-    job = { phase: 'failed', host: 'studio' + TAIL, error: 'link-failed', failedAt: 'connecting' };
+    job = { phase: 'failed', host: 'studio' + TAIL, error: 'link-failed', failedAt: 'connecting', code: 'ENOENT' };
     await failed.getByText('connecting to studio over SSH. Check that SSH can reach it').waitFor();
+    assert.equal(await failed.locator('[data-slot="machine-link-failed-code"]').innerText(), 'Error code: ENOENT (step: connecting)');
     assert.equal(codes.length, sent, 'a catch-all failure waits for the user to choose the code');
     await shots('machine-link-ssh-fallback');
+    await tab.setViewportSize({ width: 390, height: 844 });
+    await shots('machine-link-ssh-fallback-phone');
+    await tab.setViewportSize({ width: 1440, height: 900 });
     await button('Use a code instead').click();
     await code.getByText('Approve code 123456 on studio to finish.').waitFor();
     await code.getByText('P9 stopped while connecting to studio over SSH.', { exact: true }).waitFor();
