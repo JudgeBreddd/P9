@@ -5,7 +5,7 @@
 // swaps the folders, restarts the service and puts the old checkout back if the new one does not answer with its version.
 // The phone and p9 doctor start the same update with no laptop: this daemon picks the newest GitHub release itself
 // (latest below) and downloads it as for a packaged app. Never an older or equal version: the check is here, not only on the laptop.
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream, existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';

@@ -364,7 +364,6 @@
 
 .bg-card,
 .bg-popover,
-.bg-sidebar,
 .glass-panel {
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
@@ -411,16 +410,6 @@
     inset 0 1px 0 var(--glass-inner);
 }
 
-/* Small things made of clear glass: a message bubble, a glass button. */
-.glass-control {
-  -webkit-backdrop-filter: var(--glass-blur-control);
-  backdrop-filter: var(--glass-blur-control);
-  box-shadow:
-    inset 0 1px 0 var(--glass-rim),
-    0 0 0 1px var(--glass-edge),
-    0 1px 2px var(--glass-contact);
-}
-
 /* The button that asks to be pressed is glass too, and the most solid there
    is: a pane the colour of the ink, with nothing showing through. What makes
    it glass is the same as everywhere else, at its edges — the line of light
@@ -435,8 +424,7 @@
 
    Anything pressed that is painted in the primary colour gets it, so a stock
    button needs no change; a badge that happens to be a link does not. */
-:is(button, a, [role="button"]).bg-primary:not([data-slot="badge"]),
-.glass-primary {
+:is(button, a, [role="button"]).bg-primary:not([data-slot="badge"]) {
   background-color: color-mix(in oklch, var(--primary) var(--primary-solid), transparent);
   -webkit-backdrop-filter: var(--glass-blur-control);
   backdrop-filter: var(--glass-blur-control);
@@ -450,12 +438,10 @@
     var(--tw-ring-shadow, 0 0 #0000);
 }
 /* Under the pointer the pane thins a little; it does not change colour. */
-:is(button, a, [role="button"]).bg-primary:not([data-slot="badge"]):hover,
-.glass-primary:hover {
+:is(button, a, [role="button"]).bg-primary:not([data-slot="badge"]):hover {
   background-color: color-mix(in oklch, var(--primary) calc(var(--primary-solid) - 10%), transparent);
 }
-:is(button, a, [role="button"]).bg-primary:not([data-slot="badge"]):not(:focus-visible),
-.glass-primary:not(:focus-visible) {
+:is(button, a, [role="button"]).bg-primary:not([data-slot="badge"]):not(:focus-visible) {
   /* The hairline is the ink's own colour, toned toward the edge's: a grey
      one round ink of a colour would read as an outline drawn round it. Mixed
      in oklab, which has no hue to turn: in oklch the grey's hue of 0 is
@@ -463,8 +449,7 @@
   border-color: color-mix(in oklab, var(--primary) 55%, var(--primary-edge));
 }
 /* Pressed, it sits down on the page: the shadow under it goes. */
-:is(button, a, [role="button"]).bg-primary:not([data-slot="badge"]):active,
-.glass-primary:active {
+:is(button, a, [role="button"]).bg-primary:not([data-slot="badge"]):active {
   box-shadow:
     inset 0 1px 0 var(--primary-rim),
     inset 0 -1px 0 var(--primary-under),
@@ -589,7 +574,6 @@
    above a form — is the primary button's pane at the size of an icon: lit
    along the top, shaded along the bottom. Its corners are a share of its
    size, so a tile of 24 pixels is not rounded off into a dot. */
-.bg-sidebar-primary,
 :is(div, span):not([data-slot]).bg-primary[class*="size-"] {
   border-radius: 28%;
   box-shadow:
@@ -1024,11 +1008,6 @@
    them, a meter, anything filled with one of the chart's colours. It is the
    same pane on its edge, so it gets the same three things, and here an inset
    shadow can draw the line of light where it belongs. */
-.bg-chart-1 { --mark: var(--chart-1); }
-.bg-chart-2 { --mark: var(--chart-2); }
-.bg-chart-3 { --mark: var(--chart-3); }
-.bg-chart-4 { --mark: var(--chart-4); }
-.bg-chart-5 { --mark: var(--chart-5); }
 :is(.bg-chart-1, .bg-chart-2, .bg-chart-3, .bg-chart-4, .bg-chart-5) {
   background-color: color-mix(in oklch, var(--mark) var(--mark-solid), transparent);
   box-shadow:
@@ -1049,43 +1028,6 @@
     inset 0 1px 0 oklch(1 0 0 / 55%),
     inset 0 -1px 0 oklch(0 0 0 / 10%),
     inset 0 0 0 1px oklch(0 0 0 / 8%);
-}
-
-/* A tick in a disc of ink — the mark beside each line of a list of what is
-   included — is a checked box made round: the pane is the icon's own box,
-   rounded off, with the box's line of light, its shade along the bottom and a
-   hairline of the ink's own colour. The disc and the ring the icon draws are
-   put out, so the tick sits on the pane. */
-svg.fill-primary:has(> circle) {
-  border-radius: 9999px;
-  background-color: color-mix(in oklch, var(--primary) var(--primary-solid), transparent);
-  box-shadow:
-    inset 0 1px 0 var(--primary-rim),
-    inset 0 -1px 0 color-mix(in oklch, var(--primary-under) 45%, transparent),
-    inset 0 0 0 1px color-mix(in oklab, var(--primary) 55%, var(--primary-edge)),
-    0 1px 2px var(--glass-contact);
-}
-svg.fill-primary:has(> circle) > circle {
-  fill: none;
-  stroke: none;
-}
-
-/* What a chart says under the pointer floats over it: the thickest glass, like
-   any other popover, and with a control's corners rather than a pill's. */
-.recharts-tooltip-wrapper > .bg-background {
-  /* No border: the hairline is outside the edge and the shade inside it, and
-     a see-through border between them doubled the line along the foot. */
-  border-width: 0;
-  border-radius: var(--radius-md);
-  background-color: var(--popover);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  box-shadow:
-    inset 0 1px 0 var(--glass-rim),
-    inset 0 -1px 0 var(--popover-under),
-    0 0 0 1px var(--popover-edge),
-    0 24px 60px -18px var(--glass-shade),
-    0 6px 16px -6px var(--glass-lift);
 }
 
 /* The one state. What is chosen, held open, or under the pointer in a menu
@@ -1176,9 +1118,7 @@ svg.fill-primary:has(> circle) > circle {
   }
   .bg-card,
   .bg-popover,
-  .bg-sidebar,
-  .glass-panel,
-  .glass-control {
+  .glass-panel {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -1200,129 +1140,13 @@ svg.fill-primary:has(> circle) > circle {
 
    Motion means something is running. Nothing moves to decorate. */
 
-@keyframes sg-dot-flash {
-  0%,
-  80%,
-  100% {
-    opacity: 0.25;
-  }
-  40% {
-    opacity: 1;
-  }
-}
-
-@keyframes sg-status-shimmer {
-  from {
-    background-position: 100% 0;
-  }
-  to {
-    background-position: -100% 0;
-  }
-}
-
 /* Sweeps across a bar to say the number under it is still moving. Distance is
    in multiples of the highlight's own width, which is a fraction of the bar. */
-@keyframes sg-sweep {
-  from {
-    transform: translateX(0);
-  }
-  to {
-    transform: translateX(386%);
-  }
-}
 
 /* Rises into place where it sits, rather than sliding in from an edge: a
    slab floating over the page, not a drawer pulled out of the frame. */
-@keyframes sg-float-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes sg-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
 
 @layer utilities {
-  /* Three dots flashing in turn; see DotLoader. */
-  .animate-dot-flash {
-    animation: sg-dot-flash 1.2s ease-in-out infinite;
-  }
-
-  /* A slow glint across the words that say what is being done. */
-  .status-shimmer {
-    background-image: linear-gradient(
-      100deg,
-      var(--muted-foreground) 35%,
-      var(--foreground) 50%,
-      var(--muted-foreground) 65%
-    );
-    background-size: 200% 100%;
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-    animation: sg-status-shimmer 2.4s linear infinite;
-  }
-
-  /* A standing glow so a bar reads as live even between sweeps, plus the
-     sweep itself. The highlight is a third of the bar wide — across the whole
-     width it washes out into a gradient nobody can see moving. */
-  .progress-glow {
-    position: relative;
-    overflow: hidden;
-    box-shadow: 0 0 10px 0 oklch(1 0 0 / 22%);
-  }
-
-  .progress-glow::after {
-    content: "";
-    position: absolute;
-    inset-block: 0;
-    inset-inline-start: -35%;
-    width: 35%;
-    background: linear-gradient(90deg, transparent, oklch(1 0 0 / 90%), transparent);
-    animation: sg-sweep 1.6s ease-in-out infinite;
-  }
-
-  .animate-float-in {
-    animation: sg-float-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  .animate-fade-in {
-    animation: sg-fade-in 240ms ease-out;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .animate-dot-flash {
-      animation: none;
-      opacity: 1;
-    }
-
-    .status-shimmer {
-      animation: none;
-      color: inherit;
-      background-image: none;
-    }
-
-    .progress-glow::after {
-      animation: none;
-      opacity: 0;
-    }
-
-    .animate-float-in,
-    .animate-fade-in {
-      animation: none;
-    }
-  }
 
   .scrollbar-thin {
     scrollbar-width: thin;
@@ -1342,55 +1166,6 @@ svg.fill-primary:has(> circle) > circle {
   .scrollbar-thin::-webkit-scrollbar-track {
     background: transparent;
   }
-}
-
-/* ---- Code -----------------------------------------------------------------
-
-   Code marked up by highlight.js, inside anything classed md-code. A few
-   colours, chosen to sit with the page's own in each theme; what is not
-   named stays the text's colour. */
-
-.md-code .hljs-comment,
-.md-code .hljs-quote,
-.md-code .hljs-meta {
-  color: var(--muted-foreground);
-  font-style: italic;
-}
-.md-code .hljs-keyword,
-.md-code .hljs-selector-tag,
-.md-code .hljs-literal,
-.md-code .hljs-type,
-.md-code .hljs-built_in,
-.md-code .hljs-tag,
-.md-code .hljs-name {
-  color: var(--syn-keyword);
-}
-.md-code .hljs-string,
-.md-code .hljs-regexp,
-.md-code .hljs-addition,
-.md-code .hljs-symbol,
-.md-code .hljs-bullet {
-  color: var(--syn-string);
-}
-.md-code .hljs-number,
-.md-code .hljs-deletion,
-.md-code .hljs-variable,
-.md-code .hljs-template-variable {
-  color: var(--syn-number);
-}
-.md-code .hljs-attr,
-.md-code .hljs-attribute,
-.md-code .hljs-property,
-.md-code .hljs-title,
-.md-code .hljs-section,
-.md-code .hljs-params {
-  color: var(--syn-name);
-}
-.md-code .hljs-emphasis {
-  font-style: italic;
-}
-.md-code .hljs-strong {
-  font-weight: 600;
 }
 
 /* A field the browser has filled in keeps the page's colours. Left alone,

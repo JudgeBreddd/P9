@@ -198,21 +198,6 @@ const FIGURES: Record<Activity, Figure> = {
   compacting: gather,
 }
 
-/**
- * Every figure on its own, with the activity it belongs to: an activity that
- * takes several in turn gives one entry each. For a page that shows them all.
- */
-export const STATUS_FIGURES: { activity: Activity; name: string; figure: Figure }[] = (
-  [
-    ["thinking", ["spin", "ring", "atom", "tumble"]],
-    ["writing", ["wave", "sweep"]],
-    ["searching", ["reach"]],
-    ["running", ["lap", "circuit"]],
-    ["compacting", ["gather"]],
-  ] as const
-).flatMap(([activity, names]) =>
-  (FIGURES[activity].parts ?? [FIGURES[activity]]).map((figure, i) => ({ activity, name: names[i], figure }))
-)
 
 /** How long one figure takes to become another. */
 const MORPH_MS = 450
@@ -345,32 +330,3 @@ export function StatusGlyph({
   )
 }
 
-/**
- * A count that climbs to its new value instead of jumping to it: the figure
- * simply counts up over a moment, in place. Nothing moves but the digits.
- */
-export function RollingNumber({ value, className }: { value: number; className?: string }) {
-  const [shown, setShown] = React.useState(value)
-  const from = React.useRef(value)
-
-  React.useEffect(() => {
-    const start = from.current
-    if (start === value) return
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      from.current = value
-      setShown(value)
-      return
-    }
-    const began = performance.now()
-    let frame = requestAnimationFrame(function step(now) {
-      const t = Math.min(1, (now - began) / 350)
-      const next = Math.round(start + (value - start) * t)
-      from.current = next
-      setShown(next)
-      if (t < 1) frame = requestAnimationFrame(step)
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [value])
-
-  return <span className={cn("tabular-nums", className)}>{shown.toLocaleString()}</span>
-}

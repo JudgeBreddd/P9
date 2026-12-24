@@ -1,7 +1,7 @@
 // DUWOP theme (@duwop/theme). Each theme is a set of colour tokens in duwop.css, selected by data-theme on
 // <html>; effects are words in data-fx; AMOLED is data-amoled; the font is --app-font. applyLook puts a
 // look on the page and saves it to localStorage, so the boot script can apply it before the app loads
-// (no flash). Apps that also save it elsewhere (a server, an account) subscribe with onLookChange.
+// (no flash).
 
 import { duwopConfig } from "./duwop-config";
 
@@ -68,19 +68,6 @@ export const fonts = [
   { id: "chakra", name: "Chakra Petch", family: "Chakra Petch", adjust: 0.529, note: "Squared-off, sci-fi HUD." },
 ] as const;
 
-/**
- * The look after picking a theme: its own font and effects, or the defaults when it has none. A font another
- * theme brought along goes back to the default; one the person picked themselves stays. (So
- * themes should look the part without a separate "Use them" step.)
- */
-export function lookForTheme(id: string, look: Look): Look {
-  const theme = allThemes.find((t) => t.id === id) ?? themes[0];
-  const themeFonts = new Set(themes.map((t) => t.font).filter(Boolean));
-  const font = theme.font ?? (themeFonts.has(look.font) ? duwopConfig.defaultLook.font : look.font);
-  // Add-on effects (popcorn and the like) aren't part of any theme's look, so switching themes keeps them.
-  const addOns = look.effects.filter((e) => duwopConfig.extraEffects?.some((x) => x.id === e));
-  return { ...look, theme: theme.id, font, effects: [...(theme.effects ?? duwopConfig.defaultLook.effects), ...addOns] };
-}
 
 const googleFont = (family: string) =>
   `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family)}:wght@400;500;600;700&display=swap`;
@@ -120,22 +107,7 @@ if (typeof matchMedia === "function")
     if (shown?.mode === "system") applyLook(shown);
   });
 
-/** Runs fn every time applyLook runs. Returns a function that unsubscribes. */
-export function onLookChange(fn: (look: Look) => void) {
-  listeners.add(fn);
-  return () => listeners.delete(fn);
-}
 
-/** The saved look, or the app's default. */
-export function loadLook(): Look {
-  try {
-    const saved = JSON.parse(localStorage.getItem(duwopConfig.storageKey) || "null");
-    if (saved?.theme && Array.isArray(saved.effects)) return current(saved);
-  } catch {
-    // Storage blocked or bad JSON: fall through to the default.
-  }
-  return duwopConfig.defaultLook;
-}
 
 /** Puts a look on the page now, remembers it for the next load, and tells onLookChange subscribers.
  *  Returns the look as applied (a removed theme or effect comes back as the default look). */

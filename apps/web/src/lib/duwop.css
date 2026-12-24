@@ -187,12 +187,6 @@ body {
   filter: drop-shadow(0 1px 0 oklch(0.3 0.06 60));
 }
 
-@keyframes fx-blink {
-  50% {
-    opacity: 0;
-  }
-}
-
 /* Linen: a soft serif title, like a printed catalogue. */
 [data-theme="linen"]:not(.dark) .fx-title {
   color: var(--primary);
@@ -235,57 +229,9 @@ body {
     0 20px 38px -14px color-mix(in oklch, var(--glow) 75%, transparent),
     0 0 0 1px color-mix(in oklch, var(--glow) 50%, transparent);
 }
-
-/* The backdrop. ::before is the Ambient wash. */
-.fx-ambient {
-  display: none;
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  overflow: hidden;
-}
-[data-fx~="ambient"] .fx-ambient {
-  display: block;
-}
-
-/* Ambient glow: a soft wash of the theme's two colours. */
-[data-fx~="ambient"] .fx-ambient::before {
-  content: "";
-  position: absolute;
-  /* Screen-sized, not oversized: about half the area to blend on every scroll frame (2026-10-10). The glows
-     fade to nothing well inside the edges, so the drift never shows a border. */
-  inset: 0;
-  background:
-    radial-gradient(53% 45% at 5% -3%, color-mix(in oklch, var(--glow) 16%, transparent), transparent 70%),
-    radial-gradient(48% 42% at 95% 103%, color-mix(in oklch, var(--glow2) 13%, transparent), transparent 70%);
-}
 /* Drifting glow: the ambient wash slowly moves (only for people who haven't asked for less motion). */
-@media (prefers-reduced-motion: no-preference) {
-  [data-fx~="motion"] .fx-ambient::before {
-    animation: fx-drift 45s ease-in-out infinite alternate;
-  }
-}
-@keyframes fx-drift {
-  to {
-    transform: translate(7%, -5%) rotate(10deg) scale(1.12);
-  }
-}
 
 /* Shine: a sweep of light across a card on hover. */
-[data-fx~="shine"] .fx-lift {
-  position: relative;
-  overflow: hidden;
-}
-[data-fx~="shine"] .fx-lift::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(115deg, transparent 35%, rgb(255 255 255 / 0.2) 50%, transparent 65%);
-  translate: -130% 0;
-}
 [data-fx~="shine"] :is(.fx-lift:hover, .group:hover .fx-lift)::after {
   translate: 130% 0;
   transition: translate 0.8s ease;
@@ -298,8 +244,5 @@ body {
     transition: none;
     /* biome-ignore lint/complexity/noImportantStyles: must also stop an app's own hover lift (e.g. a Tailwind group-hover translate) for reduced motion */
     translate: none !important;
-  }
-  [data-fx] .fx-lift::after {
-    display: none;
   }
 }

@@ -1,5 +1,4 @@
 // Settings > General's Sprints group, a lazy chunk so /next's startup carries none of it. Text only.
-import * as React from "react"
 import { Row } from "./settings"
 import { ownChat } from "./phone-chat.mjs"
 import { SPRINTS } from "../delegation.mjs"

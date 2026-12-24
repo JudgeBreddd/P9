@@ -6,8 +6,8 @@
 // ponytail: MCP by hand (JSON-RPC, tools and resources only, no SDK in the daemon); the SDK if P9 needs more of the protocol.
 import { FRONT_NAME } from './agents.mjs';
 import { DELEGATE_TOOLS, createDelegate } from './delegate.mjs';
-import { MACRO_TOOLS, TOO_LONG, createMacroTools, quote } from './macro-tools.mjs';
-import { readFile as readText, writeFile as writeText, open, mkdir, lstat, chmod, realpath, rename } from 'node:fs/promises';
+import { MACRO_TOOLS, createMacroTools, quote } from './macro-tools.mjs';
+import { readFile as readText, open, mkdir, lstat, chmod, realpath } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
