@@ -1223,6 +1223,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     return value;
   };
   const row = (id) => db.prepare('SELECT * FROM conversations WHERE id = ?').get(id);
+  // Another chat that neither started this one nor was started by it, at any depth. Its message never enters a turn running here.
+  const startedBy = (id, lead) => { for (let c = row(id), n = 0; c?.parent && n < 50; c = row(c.parent), n += 1) if (c.parent === lead) return true; return false; };
+  const beside = (id, from) => ID.test(from ?? '') && from !== id && !startedBy(id, from) && !startedBy(from, id);
   const links = createLinks({ db, chatOf: row, emit });
   // A chat handed to Remote Control (handoff) runs in a terminal from then on. Its newest hand-off mark says which:
   // handed-off, until the user takes it back here on purpose (prompt's takeBack writes taken-back).
@@ -2970,8 +2973,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // At a turn's end: one prompt of as many waiting messages as fit its limits, sent-now first, then held; the rest wait for its end.
   // A cancelled turn hands the rest back (unheld 'cancelled'), unless one was sent now: then they wait behind it.
   async function drain(id, session, cancelled) {
-    // A linked chat's message goes behind all else that waits, the user's above all.
-    const last = new Map([...session.held, ...session.queued].map((x) => [x, ID.test(senders.get(x.body) ?? '') && links.peer(id, senders.get(x.body))]));
+    // The message of a chat beside this one goes behind all else that waits, the user's above all.
+    const last = new Map([...session.held, ...session.queued].map((x) => [x, beside(id, senders.get(x.body))]));
     const all = [...session.held.splice(0), ...session.queued.splice(0)].sort((x, y) => nows.has(y.body) - nows.has(x.body) || last.get(x) - last.get(y));
     // A note that did not get into the turn waits for the chat's next prompt: it starts none, and a cancel does not lose it.
     const items = all.filter((item) => !notes.has(item.body));
@@ -4039,7 +4042,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // it) leaves the list; otherwise the queue it was in is gone, and it is sent again in its place.
         // O109: a steer's user event means the agent took it; a prompt's user event is written before the agent has it
         // (drain settles it once taken), and a steer marked trying may have landed: those go again, saying they may be a repeat.
-        const linkedLast = (i) => ID.test(i.from ?? '') && links.peer(i.chat, i.from);
+        const besideLast = (i) => beside(i.chat, i.from);
         const lead = key.slice(9), seen = db.prepare("SELECT type, data ->> '$.steered' AS steered FROM events WHERE conversation = ? AND json_valid(data) AND ((type = 'user' AND EXISTS (SELECT 1 FROM json_each(data, '$.held') WHERE value = ?)) OR (type = 'unheld' AND data ->> '$.id' = ?)) ORDER BY type = 'unheld' DESC LIMIT 1");
         setResuming(lead, resumingOf(lead).flatMap((i) => {
           if (!i.queued) return [i];
@@ -4047,7 +4050,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           if (event && (event.type === 'unheld' || event.steered)) return [];
           const unsure = event || i.trying;
           return [{ ...i, queued: undefined, prior: undefined, trying: undefined, was: [i.queued, ...(i.prior ?? [])], ...(unsure && { body: { ...i.body, repeat: true } }) }];
-        }).sort((x, y) => !!y.now - !!x.now || linkedLast(x) - linkedLast(y))); // one sent now goes first; a linked chat's last, as in drain
+        }).sort((x, y) => !!y.now - !!x.now || besideLast(x) - besideLast(y))); // one sent now goes first; a chat beside it last, as in drain
         deliver(lead, narrow).catch(() => {});
       }
     },
@@ -4073,6 +4076,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const result = await api.prompt(id, body, undefined, from);
       return result.status === 409 && !['moving', 'moved', 'chat-archived'].includes(result.error) ? park(id, body) : result;
     },
+    // News from a chat beside this one while it works: read with its next message, never in the running turn, and shown as
+    // one entry of its back-lane line in place of a row of its own.
+    news(id, text, from) {
+      const body = { text };
+      waitingFor(id);
+      notes.set(body, noteCount += 1); senders.set(body, from);
+      const kept = park(id, body, true);
+      emit(id, 'lane', { events: [`[p9] ${row(from)?.title ?? 'A chat'} says: ${text}`.slice(0, 1000)], reply: '' });
+      return kept;
+    },
+    beside,
     // A line from P9 about this chat itself: a running turn takes it now, an idle chat gets it with its next message. It never
     // starts a turn, which would spend the user's plan.
     async remark(id, text) {

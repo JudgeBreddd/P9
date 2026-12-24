@@ -122,7 +122,7 @@ export const DELEGATE_TOOLS = (input) => {
       + 'An empty text sends none. Without rules, it returns the text in force and changes nothing.',
     input({ rules: { type: 'string', maxLength: MAX_RULES } })],
     ['send_chat', 'Send a message to a chat in your project or one you started. when: auto (the default: starts a turn, or goes into the running one), steer (into the running turn), '
-      + 'queue (after the running turn) or now (only to a chat you started: its running turn stops and this goes first; for what cannot wait, as "stop that test"). An agent without steering cannot take a message into its running turn: while it works, auto and steer wait for that turn\'s end, as queue does. It runs no wider than your own mode: a chat working in a wider mode refuses it until its turn ends. '
+      + 'queue (after the running turn) or now (only to a chat you started: its running turn stops and this goes first; for what cannot wait, as "stop that test"). An agent without steering cannot take a message into its running turn: while it works, auto and steer wait for that turn\'s end, as queue does. Only a chat\'s lead and its own workers reach into its running turn: from any other chat, auto and steer wait for the turn\'s end, behind what the user has waiting there, and a note is read with its next message. It runs no wider than your own mode: a chat working in a wider mode refuses it until its turn ends. '
       + 'when: note passes information on and asks for nothing (a result, a branch that is ready, something you found): it never starts a turn, the chat reads it in its running turn '
       + 'or with its next message, and it also reaches your parent, whatever mode either of you is in. At most ' + NOTE_MAX + ' characters. Use a note to share context; use the others to ask for work. A handoff asks for work, so it is never a note: a note can sit unread. '
       + 'A chat the user linked to yours (list_chats: linked) takes your message as a turn of its own, after its turn and what the user has waiting there, whatever when says; write only what helps the user\'s request, and after ' + LINK_ROUNDS + ' with no word from the user P9 asks the user first. A stopped chat that is neither above nor below you takes your message only once the user says yes: P9 asks, and sends it then. Your worker\'s turn end reaches you from P9 as such a note by default, or as a message that starts your turn when Settings > Notices says so (see wait_chat). '
@@ -1443,16 +1443,17 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     if (args.when === 'note') {
       if (args.text.length > NOTE_MAX) return { error: 'request-refused', detail: 'A note is at most ' + NOTE_MAX + ' characters.' };
       if (!near(caller, args.chat) && !(ID.test(args.chat ?? '') && chat.info(caller)?.parent === args.chat)) return { error: 'chat-not-found' };
-      const noted = await chat.note(args.chat, args.text, caller);
+      // To a working chat it is neither lead nor worker of, news waits for the next turn (chat.mjs news).
+      const noted = chat.beside?.(args.chat, caller) && stateOf(chat.info(args.chat)) === 'working' ? chat.news(args.chat, args.text, caller) : await chat.note(args.chat, args.text, caller);
       if (noted.status !== 202) return { error: 'chat-not-sendable', reason: noted.error, state: stateOf(chat.info(args.chat)) };
       return { chat: args.chat, sent: 'as a note: ' + (noted.noted ? 'it reads it with its next message' : noted.held ? 'it reads it at its next step' : 'into its running turn') };
     }
     if (!near(caller, args.chat)) return { error: 'chat-not-found' };
     if (args.when === 'now' && chat.info(args.chat).parent !== caller) return { error: 'request-refused', detail: 'when: now stops the turn, so it is only for a chat you started yourself. Use steer or queue.' };
     if (shelved(args.chat)) return SHELVED;
-    // A linked chat never steers or interrupts: its message waits for the turn's end, behind what the user has waiting there
-    // (chat.mjs's drain), and gets a turn of its own.
-    const peer = chat.links?.peer(caller, args.chat) === true, when = peer ? 'queue' : args.when;
+    // Only a chat's lead and its workers steer it. Any other chat's message waits for the turn's end, behind what the user
+    // has waiting there (chat.mjs's drain), and gets a turn of its own.
+    const peer = chat.links?.peer(caller, args.chat) === true, when = peer || chat.beside?.(args.chat, caller) ? 'queue' : args.when;
     const target = chat.info(args.chat), picked = modeFor(caller, target);
     if (picked.error) return picked;
     // A message to a working chat joins the turn it is in, or the next one with whatever else waits, in that turn's mode
