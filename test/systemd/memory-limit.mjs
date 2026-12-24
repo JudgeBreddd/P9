@@ -29,7 +29,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (what, fn, ms = 20_000) => { for (const end = Date.now() + ms; Date.now() < end; await wait(50)) { const hit = await fn(); if (hit) return hit; } throw new Error('never: ' + what); };
 const measure = (name, value) => console.log(`P9_MEASURE ${name}: ${value}`);
 const cap = () => Number(readFileSync(path.join(slice, 'memory.max'), 'utf8'));
-const total = (await readMachine()).total;
+const { total, swapFree } = await readMachine();
+// Whether programs here can be swapped: a container shows the machine's swap even when it may use none.
+const swaps = swapFree > GB && !(contained && readFileSync(path.join(CGROUP, 'memory.swap.max'), 'utf8').trim() === '0');
 
 // This machine's own figures, by the names the daemon's test hook reads.
 const machine = mkdtempSync(path.join(os.tmpdir(), 'machine-'));
@@ -121,8 +123,11 @@ test('a runaway command is named and left alone: no idle chat stops, and the age
   const p9 = await start(t);
   const idle = [await p9.hold(0.03 * total), await p9.hold(0.03 * total)];
   for (const id of idle) p9.age(id, 1);
-  const busy = await p9.chat(), reserve = Math.max(0.15 * total, Math.min(2 * GB, 0.25 * total)), grow = 0.22 * total;
-  await other(t, (await readMachine()).available - grow - 0.6 * reserve);
+  const busy = await p9.chat(), reserve = Math.max(0.15 * total, Math.min(2 * GB, 0.25 * total));
+  // Under the size at which the chat's own scope is held (3 GB on a big machine). With swap the two idle chats' memory goes
+  // there first, so more has to be missing than they hold.
+  const grow = Math.min(0.22 * total, 2.7 * GB);
+  await other(t, (await readMachine()).available - grow - (swaps ? 0.2 : 0.6) * reserve);
   await wait(65_000); // past the minute in which what others took counts too
   p9.fresh();
   await p9.prompt(busy, `mem-command ${Math.round(grow)} ${300 * MB}`);
@@ -143,9 +148,17 @@ test('a runaway command is named and left alone: no idle chat stops, and the age
 });
 
 test('at the hard cap the kernel ends a chat\'s command, never the daemon', async (t) => {
+  // With swap the kernel moves memory there instead, so this check turns it off for P9's slice; the smaller limit keeps a
+  // chat's own cap a share of it on a big machine too.
+  if (swaps) {
+    t.after(async () => { user('set-property', '--runtime', SLICE, 'MemorySwapMax=infinity'); await setLimit(0, { file, total }); });
+    assert.deepEqual(await setLimit(25, { file, total }), {});
+    user('set-property', '--runtime', SLICE, 'MemorySwapMax=0');
+    await until('the smaller limit', () => Math.abs(cap() / total - 0.25) < 0.01, 5000);
+  }
   const p9 = await start(t), chats = [await p9.chat(), await p9.chat()];
   // Each stays under its own cap; the two together pass P9's.
-  for (const id of chats) await p9.prompt(id, `mem-command ${Math.round(0.275 * total)} ${600 * MB}`);
+  for (const id of chats) await p9.prompt(id, `mem-command ${Math.round(0.55 * cap())} ${600 * MB}`);
   const pids = []; for (const id of chats) pids.push(Number((await p9.said(id, 'mem-command:')).split(':')[1]));
   await until('one command killed', () => pids.some((pid) => !alive(pid)), 60_000);
   await wait(1000);
@@ -179,7 +192,7 @@ test('ten working chats all keep working while the machine is short', async (t) 
 });
 
 test('an idle chat pushed to swap answers its next message', async (t) => {
-  if (!((await readMachine()).swapFree > GB) || readFileSync(path.join(CGROUP, contained ? 'memory.swap.max' : 'cgroup.controllers'), 'utf8').trim() === '0') return t.skip('no swap here');
+  if (!swaps) return t.skip('no swap here');
   const p9 = await start(t), bytes = 1 * GB, id = await p9.hold(bytes);
   const scope = () => (existsSync(slice) ? execFileSync('ls', [slice], { encoding: 'utf8' }).split('\n').find((n) => /^p9-chat-.*\.scope$/.test(n)) : null);
   const answer = async () => { const from = p9.seen.length, at = performance.now(); await p9.prompt(id, 'plain words'); await p9.ended(id, from); return performance.now() - at; };
