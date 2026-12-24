@@ -388,8 +388,8 @@ const named = (text: string, names: { title: string; agent?: string }[], box?: b
     : github ? <GitHubText key={k} text={p} /> : p)
 // The words beside a quote's pick, on one line and cut at a word, so a quote stays a line or two long.
 const NEAR = 40
-const nearBefore = (t: string) => { const s = t.replace(/\s+/g, " "); return s.length > NEAR ? "…" + s.slice(-NEAR).replace(/^\S*\s/, "") : s }
-const nearAfter = (t: string) => { const s = t.replace(/\s+/g, " "); return s.length > NEAR ? s.slice(0, NEAR).replace(/\s\S*$/, "") + "…" : s }
+const nearBefore = (t: string) => { const s = t.replace(/\s+/g, " "); return s.length > NEAR ? "…" + s.slice(-NEAR).replace(/^\S*\s(?=\S)/, "") : s }
+const nearAfter = (t: string) => { const s = t.replace(/\s+/g, " "); return s.length > NEAR ? s.slice(0, NEAR).replace(/(\S)\s\S*$/, "$1") + "…" : s }
 // A sent message: each quote in its own box, the pick marked among the dim words around it, and what was typed as text.
 const sentBody = (text: string, words: (text: string) => React.ReactNode) => sentParts(text).map((p, k) => typeof p === "string" ? <div key={k}>{words(p)}</div> : (
   <blockquote key={k} data-slot="sent-quote" title={p.before || p.after ? p.before + p.text + p.after : undefined} className="my-1.5 max-h-60 overflow-y-auto rounded-lg bg-foreground/5 px-2.5 py-1.5 wrap-anywhere text-muted-foreground dark:bg-black/35">

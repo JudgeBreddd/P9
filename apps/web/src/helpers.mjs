@@ -270,14 +270,22 @@ export const quoted = (quotes, text) => [...(quotes || []).map(q => q.text.repla
   + (q.comment ? '\n\n' + q.comment : '')), text].filter(Boolean).join('\n\n');
 // A sent message cut back into quoted's quotes and the words between them, so a quote is drawn as one and not as its
 // marks. Only the exact format is cut: a message that does not start with a quote, or a Context line that is not whole,
-// stays text. Each side of the context is at most 300 characters (live-store.mjs quoteContext).
-const SENT_QUOTE = /(> .*(?:\n> .*)*)(?:\n\nContext: "((?:(?!\n\n> )[^]){0,300}?)\[quoted part\]((?:(?!\n\n> )[^]){0,300}?)"|(?!\n\nContext: "))(?=\n\n|$)/y;
+// stays text. A quote with no context is only its "> " lines, so lines typed that way are drawn as a quote too.
+// The context is what live-store.mjs quoteContext takes: at most 300 characters a side, and after the pick one sentence,
+// with a line break only behind the marks that close the pick's own.
+const CLOSERS = `[.!?"')\\] ]{0,20}`;
+const sentQuote = after => new RegExp(`(> .*(?:\\n> .*)*)(?:\\n\\nContext: "((?:(?!\\n\\n> )[^]){0,300}?)\\[quoted part\\](${after})"|(?!\\n\\nContext: "))(?=\\n\\n|$)`, 'y');
+const SENT_QUOTE = sentQuote(`(?:${CLOSERS}\\n\\s{0,20})??.{0,300}?`), PAST_CLOSER = sentQuote(`${CLOSERS}"${CLOSERS}\\n\\s{0,20}(?!> ).{1,300}?`);
+// The quote at `at`. A context left with an open quote mark ended on the reply's own closing one: read on past it.
+const quoteAt = (text, at) => {
+  const read = re => { re.lastIndex = at; return re.exec(text); }, m = read(SENT_QUOTE);
+  return m?.[2] !== undefined && (m[1] + m[2] + m[3]).split('"').length % 2 === 0 && read(PAST_CLOSER) || m;
+};
 /** @param {string} text @returns {(string | { text: string, before: string, after: string })[]} */
 export function sentParts(text) {
   const out = [];
   for (let at = 0, said = 0; at >= 0;) {
-    SENT_QUOTE.lastIndex = at;
-    const m = SENT_QUOTE.exec(text);
+    const m = quoteAt(text, at);
     if (!m && !out.length) return [text];
     if (m) {
       if (at > said) out.push(text.slice(said, at - 2));
