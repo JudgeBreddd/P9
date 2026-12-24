@@ -114,8 +114,9 @@ const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
+import { keyText, noLocal } from "./keys.mjs"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
+import { pastedFiles, quoted, sentParts, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes, msSince, stamp } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
@@ -152,6 +153,7 @@ const ThreadPeek = lazy(() => import("./thread-peek"), "ThreadPeek")
 const CarryDialog = lazy(() => import("./carry-ui"), "CarryDialog")
 const CarryStrip = lazy(() => import("./carry-ui"), "CarryStrip")
 const RemoteConnect = lazy(() => import("./remote-connect"))
+const MacWelcome = lazy(() => import("./mac-welcome"))
 const RemoteFolders = lazy(() => import("./remote-folders"))
 const ServerMenu = lazy(() => import("./server-menu"))
 const NewProject = lazy(() => import("./new-project"))
@@ -177,6 +179,7 @@ const MacroForm = lazy(() => import("./macro-form"))
 const ScheduleDialog = lazy(() => import("./schedule"))
 const Jobs = lazy(() => import("./jobs"))
 const Updates = lazy(() => import("./updates-popover"))
+const MsgCopy = lazy(() => import("./msg-copy"))
 const WhatsNew = lazy(() => import("./updates-popover"), "WhatsNew")
 // The picture viewer: loaded the first time a picture is opened.
 const PictureView = lazy(() => import("./picture-view"), "PictureView")
@@ -204,14 +207,14 @@ const UsagePage = lazy(() => import("./usage-page"), "UsagePage")
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
 const moveBus: MoveBus = { q: [], take: null }
 let moveHeard = false
-const NO_LOAD = "Reload P9 (Ctrl R) to finish loading it."
+const NO_LOAD = keyText("Reload P9 (Ctrl R) to finish loading it.")
 // The ways to send while a turn runs: label, how handleSend sends it, its key in the box, what it does. The old screen's
 // keys: Enter steers, as the send mark does; Tab queues; Ctrl or Cmd Enter interrupts. Steer reaches the agent between
 // its tool calls without stopping it (the daemon's steering, which Claude and Codex both take).
 const MID_TURN = [
   ["Steer", "steer", "Enter", "Send into this turn when its current step ends"],
   ["Queue", undefined, "Tab", "Send when this turn ends"],
-  ["Interrupt", "now", "Ctrl Enter", "Stop this turn and send this now"],
+  ["Interrupt", "now", keyText("Ctrl Enter"), "Stop this turn and send this now"],
 ] as const
 
 const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
@@ -325,6 +328,7 @@ type ChatMessage = {
   level?: "notice" | "warn" | "error" // the divider's kind: an error is red, a warning amber
   restart?: boolean // an agent asked for a restart of P9: the divider has Restart P9
   text?: string
+  writing?: boolean // live: the agent may still be adding to this reply (live-store toMessages)
   cur?: number // live: the ledger cursor of its first event, where a search hit scrolls to (live-store toMessages)
   attached?: string[]
   parts?: ({ text: string } | { artifact: Artifact })[] // a live reply cut at its artifact blocks (live-store partsOf)
@@ -391,6 +395,16 @@ const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
 const named = (text: string, names: { title: string; agent?: string }[], box?: boolean, github?: boolean) => nameParts(text, names).map((p, k) =>
   typeof p !== "string" ? <span key={k} data-slot="at-name" className={box ? undefined : "font-semibold"} style={{ color: agentColour(p.agent), WebkitTextStroke: box ? "0.5px" : undefined }}>@{p.title}</span>
     : github ? <GitHubText key={k} text={p} /> : p)
+// The words beside a quote's pick, on one line and cut at a word, so a quote stays a line or two long.
+const NEAR = 40
+const nearBefore = (t: string) => { const s = t.replace(/\s+/g, " "); return s.length > NEAR ? "…" + s.slice(-NEAR).replace(/^\S*\s(?=\S)/, "") : s }
+const nearAfter = (t: string) => { const s = t.replace(/\s+/g, " "); return s.length > NEAR ? s.slice(0, NEAR).replace(/(\S)\s\S*$/, "$1") + "…" : s }
+// A sent message: each quote in its own box, the pick marked among the dim words around it, and what was typed as text.
+const sentBody = (text: string, words: (text: string) => React.ReactNode) => sentParts(text).map((p, k) => typeof p === "string" ? <div key={k}>{words(p)}</div> : (
+  <blockquote key={k} data-slot="sent-quote" title={p.before || p.after ? p.before + p.text + p.after : undefined} className="my-1.5 max-h-60 overflow-y-auto rounded-lg bg-foreground/5 px-2.5 py-1.5 wrap-anywhere text-muted-foreground dark:bg-black/35">
+    {nearBefore(p.before)}<mark className="rounded-sm bg-foreground/15 box-decoration-clone px-0.5 text-foreground">{p.text}</mark>{nearAfter(p.after)}
+  </blockquote>
+))
 function GitHubText({ text }: { text: string }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
   return React.useMemo(() => <span dangerouslySetInnerHTML={{ __html: pathAsk.links(esc(text), undefined, true) }} />, [text, v])
@@ -524,6 +538,9 @@ function QueuedLine({ held }: { held: { at?: number }[] }) {
 const keepBoxFocus = (e: React.SyntheticEvent) => { if ((e.target as Element).closest?.('button[aria-label="Send"], button[aria-label="Stop"]')) e.preventDefault() }
 const composerIn = (root: ParentNode | null = document) => (root ?? document).querySelector<HTMLTextAreaElement>('[data-slot="chat-dock"] textarea[aria-label="Message composer"]')
 
+// Copy under a message (the row's look: next.css msg-controls). It is not needed to draw the screen, so its code loads
+// with the first message; until then its room is held.
+const copyOf = (text: string) => <React.Suspense fallback={<span className="size-6" />}><MsgCopy text={text} /></React.Suspense>
 // The comment box for a quote, opened from its trigger (a reply's Quote, the Comment button over a selection, or a quote
 // chip's pencil): Enter adds it, Shift+Enter is a new line, Esc or Cancel closes it adding nothing. Clicking away keeps
 // what was typed (a new quote with no comment typed is not added). onAdd returns false to keep it open.
@@ -675,7 +692,7 @@ const CARD_STORAGE_KEY = "p9-next-workspace-card"
 // The kept list holds the sections changed from how they start: shown, except these.
 const offAtFirst = (id: CardSection) => id === "note"
 // The switcher's own list (focus-switcher.tsx is pinned), for dropping the modes switched off in Settings.
-const FOCUS_ITEMS: FocusItem[] = [{ id: "chat", label: "Chat", shortcut: "Ctrl 1" }, { id: "dev", label: "Dev", shortcut: "Ctrl 2" }, { id: "bento", label: "Bento", shortcut: "Ctrl 3" }]
+const FOCUS_ITEMS: FocusItem[] = [{ id: "chat", label: "Chat", shortcut: keyText("Ctrl 1") }, { id: "dev", label: "Dev", shortcut: keyText("Ctrl 2") }, { id: "bento", label: "Bento", shortcut: keyText("Ctrl 3") }]
 // A phone's /next (the daemon marks the page it serves one; no desktop bridge): the daemon refuses a phone the
 // plan windows, so that section leaves its card and its checklist; Dev is the desktop's screen.
 const onPhone = () => !(window as { p9?: { chat?: unknown } }).p9?.chat && !!document.querySelector('meta[name="p9-remote"]')
@@ -971,6 +988,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     for (const e of ["p9:machine-names", "p9:remote-up"]) addEventListener(e, readMachine)
     return () => { for (const e of ["p9:machine-names", "p9:remote-up"]) removeEventListener(e, readMachine) }
   }, [readMachine])
+  // A Mac with no P9 of its own and no machine picked: the welcome covers the window, and no shortcut works behind it.
+  const noMachine = !pane && !!machine && !machine.host && noLocal()
+  const noMachineRef = React.useRef(false)
+  noMachineRef.current = noMachine
   const [amOpen, setAmOpen] = React.useState(false)
   // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.
   const [cmdsOpen, setCmdsOpen] = React.useState(false)
@@ -1028,7 +1049,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, [])
   React.useEffect(() => {
     if (pane) return
-    const onKey = (e: KeyboardEvent) => { cmds.key(e) }
+    const onKey = (e: KeyboardEvent) => { if (!noMachineRef.current) cmds.key(e) }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [cmds])
@@ -2648,7 +2669,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       {daemon && <span data-slot="daemon-status" title={daemon.title} className="truncate">{daemon.text}</span>}
       {daemon?.remote && (
         <Button type="button" variant="ghost" size="xs" disabled={leaving} onClick={disconnect}
-          title={"Back to this computer, and turns P9 off on " + daemon.remote + (daemon.background ? "." : " until you connect again or it restarts.")}>Disconnect</Button>
+          title={(noLocal() ? "Turns P9 off on " : "Back to this computer, and turns P9 off on ") + daemon.remote + (daemon.background ? "." : " until you connect again or it restarts.")}>Disconnect</Button>
       )}
     </>
   )
@@ -3589,7 +3610,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
 
                 if (msg.role === "user") {
                   return (
-                    <div key={msg.id} className="flex justify-end">
+                    <div key={msg.id} className="flex flex-col items-end gap-1">
                       <div className="max-w-[85%] rounded-2xl border border-glass-rim/60 bg-popover px-4 py-3 text-[13.5px] leading-relaxed text-foreground">
                         <div className="mb-1 text-[11px] text-muted-foreground">
                           <div className="flex items-center gap-1">
@@ -3629,7 +3650,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                           const edit = msg.held && activeChat && (store as HeldEdits).heldEdit?.(msg.held.id)
                           return edit && msg.held && activeChat
                             ? <HeldEdit key={edit.was} store={store as HeldEdits} chat={activeChat.id} held={msg.held.id} edit={edit} />
-                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}>{named(msg.text ?? "", activeChat?.names ?? NO_NAMES, false, !!githubRepo)}</div>
+                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}>{sentBody(msg.text ?? "", (t) => named(t, activeChat?.names ?? NO_NAMES, false, !!githubRepo))}</div>
                         })()}
                         {pictures(msg.images, "Sent picture")}
                         {msg.attached && msg.attached.length > 0 && (
@@ -3642,6 +3663,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                           </div>
                         )}
                       </div>
+                      {msg.text && !msg.held && <div data-slot="msg-controls">{copyOf(msg.text)}</div>}
                     </div>
                   )
                 }
@@ -3653,16 +3675,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         {msg.author ?? "Primary Agent · Model Large"}
                       </span>
                       {msg.time && <span className="text-muted-foreground" title={msg.timeFull}>· {msg.time}</span>}
-                      {msg.text && !msg.ask && (
-                        <QuoteBox box={composerBox}
-                          onAdd={(c) => quoteNow.current(msg.id, msg.text ?? "", c)}
-                          trigger={
-                            <Button type="button" variant="ghost" size="xs" aria-label="Quote this reply" className="ml-auto h-6 gap-1 px-1.5 text-[11.5px] text-muted-foreground hover:text-foreground">
-                              <QuoteIcon className="size-3" /> Quote
-                            </Button>
-                          }
-                        />
-                      )}
                     </div>
                     <div data-reply={msg.ask ? undefined : msg.id} data-cur={msg.cur} className={cn("text-sm leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
                       {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? p.artifact.mode === "inline" ? visual(p.artifact, k, msg.id, msg.pics) : chip(p.artifact, k)
@@ -3670,6 +3682,19 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         : <Markdown text={msg.text ?? ""} chat={activeChat?.id} github={!!githubRepo} />}
                     </div>
                     {pictures(msg.images, `Picture from ${msg.author ?? "the agent"}`)}
+                    {msg.text && !msg.ask && (
+                      <div data-slot="msg-controls" className={cn("-mt-1", msg.writing && "invisible")}>
+                        {copyOf(msg.text)}
+                        <QuoteBox box={composerBox}
+                          onAdd={(c) => quoteNow.current(msg.id, msg.text ?? "", c)}
+                          trigger={
+                            <Button type="button" variant="ghost" size="icon-xs" aria-label="Quote this reply" title="Quote">
+                              <QuoteIcon />
+                            </Button>
+                          }
+                        />
+                      </div>
+                    )}
                     {msg.ask && (
                       <div className="mt-1">
                         {msg.ask.chosen ? (
@@ -4062,7 +4087,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     </Button>
                   )}
                   {draftsN > 0 && (
-                    <Button type="button" variant="ghost" size="xs" data-slot="drafts-button" title="Saved drafts (Ctrl+S in the box saves one)" disabled={!activeChat || !!activeChat.loading} onClick={openDrafts} className="h-7 px-2 text-[12px] text-muted-foreground hover:text-foreground">
+                    <Button type="button" variant="ghost" size="xs" data-slot="drafts-button" title={keyText("Saved drafts (Ctrl+S in the box saves one)")} disabled={!activeChat || !!activeChat.loading} onClick={openDrafts} className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground">
                       Drafts {draftsN}
                     </Button>
                   )}
@@ -4162,7 +4187,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             onValueChange={(next) => store.setFocus(next)}
           />}
           {sidebarShut !== null && (
-            <Button type="button" variant="ghost" size="icon-sm" aria-label="Chats sidebar" aria-pressed={sidebarOn} title="Chats sidebar (Ctrl B)"
+            <Button type="button" variant="ghost" size="icon-sm" aria-label="Chats sidebar" aria-pressed={sidebarOn} title={keyText("Chats sidebar (Ctrl B)")}
               onClick={flipSidebar} className="size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground">
               <PanelLeftIcon className="size-4" />
             </Button>
@@ -4425,6 +4450,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           foot of its Chats drawer instead, so the chat screen keeps the room; the footer still holds the dialogs below. */}
       {!pane && <footer data-slot={isPhone ? undefined : "status-bar"} className={isPhone ? "contents" : "next-status"}>
         {!isPhone && statusLine}
+        {noMachine && <React.Suspense fallback={null}><MacWelcome /></React.Suspense>}
         {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} ask={() => askNow.current()} /></React.Suspense>}
         {serverFolders && <React.Suspense fallback={null}><RemoteFolders pick={serverFolders} /></React.Suspense>}
         {newProject && (
