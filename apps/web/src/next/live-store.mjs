@@ -330,6 +330,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // ('p9:front'); null until read or on a P9 without it, so its button stays hidden.
   let front = null;
   const readFront = () => call('front', {}).then(r => { if (!stopped && r?.status === 200 && r.body) { front = r.body; emit(); } }, () => {});
+  // Suggest my next message (GET /next-message), read as the front chat's is; off until read, or on a P9 without it.
+  let guesses = false;
+  const readGuesses = () => call('nextMessage', {}).then(r => { if (!stopped && r?.status === 200) { guesses = r.body?.on === true; emit(); } }, () => {});
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
   const sure = p => p.then(r => r?.status ? r : { status: 503, body: { error: 'daemon-unavailable' } });
   // A retry's wait ends early when a remote first answers (p9:remote-up), so the chats load as the connecting layer closes.
@@ -350,9 +353,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Settings' New chats save says what it kept, so the menus' "(Default)" marks follow at once, as on the old screen.
   const onStarts = e => { if (e?.detail && typeof e.detail === 'object') { starts = e.detail; emit(); } };
   if (!peer) globalThis.addEventListener?.('p9-new-chat-defaults', onStarts); // Settings saves to this page's own P9, not a linked machine's
-  const onFocus = () => { for (const c of chats.values()) c.folderAsked = false; card.refresh(); emit(); };
+  const onFocus = () => { for (const c of chats.values()) c.folderAsked = false; card.refresh(); readGuesses(); emit(); }; // the setting may have changed on another screen
   globalThis.addEventListener?.('focus', onFocus);
   globalThis.addEventListener?.('p9:front', readFront);
+  globalThis.addEventListener?.('p9:next-message', readGuesses);
   // Pinned first, then the last message the user sent (or when the chat was made): a send moves a row; output, a turn
   // starting or ending, and the agent asking do not, so the list holds still while chats run.
   const order = () => [...chats.values()].filter(c => !hidden.has(c.id) && (!c.quiet || c.id === active)).sort((a, b) => !!b.pinned - !!a.pinned || saidAt(b) - saidAt(a));
@@ -459,6 +463,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     messages: s.id === active && s.loaded ? keep([...toMessages(s, id => chats.get(id)?.title, reportLine(s, reportOf(s))), ...phoneQueue(s.id), ...workerAsks(s)].map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m.userAsk ? { ...m, userAsk: askOf(m.userAsk) } : m)) : [], loading: s.id === active && !s.loaded,
     // The user's own prompts, oldest first, for Up and Down in the box: not another chat's, a note, an answer or one joined from several senders.
     prompts: s.id === active ? ownPrompts(s.events) : [],
+    // The agent's guess at the next message, for the empty box; not one the user dismissed (dropGuess), nor behind a send on its way, nor where nothing can be sent.
+    guess: s.id === active && guesses && s.guess && s.guess.cur !== s.noGuess && !sending.get(s.id) && !s.profile?.gone ? s.guess.text : null,
     loadError: s.id === active ? s.loadError ?? null : null, more: s.id === active && !!s.loaded && s.more !== undefined,
     earlierError: s.id === active ? s.earlierError ?? null : null, pages: s.pages ?? 0, // pages: Show earlier pages put in front
     sending: !!sending.get(s.id), sendShare: shares.get(s.id) ?? null, sendError: refused.get(s.id) ?? null, handedOff: handed.has(s.id) && !taking.has(s.id), takingBack: taking.has(s.id),
@@ -783,7 +789,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const mv = s.buf.findLast(e => e.type === 'moved-in');
     if (mv) { s.reading = false; return load(s, mv.cursor, s.buf.slice(s.buf.indexOf(mv) + 1), bg); }
     const was = picks(s), opts = s.events.filter(e => e.opt != null);
-    const f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true, stale: false, endSeen: false };
+    const f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true, stale: false, endSeen: false, guess: null };
     tailed(f, r?.body ?? { events: [] });
     for (const ev of r?.body.events ?? []) try { apply(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
     if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
@@ -879,7 +885,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         const ok = r.body.agents.filter(a => /^[a-z0-9-]+$/.test(a.id));
         agentList = ok.map(a => ({ id: a.id, name: NAMES[a.id] = a.short || a.name, handOff: !!a.handOff, effortDefaultFrom: a.effortDefaultFrom })); fillAgents(ok);
         seed(ok);
-        emit(); flushNew(); readFront(); return;
+        emit(); flushNew(); readFront(); readGuesses(); return;
       }
       await pause(10000);
       if (me !== agentsAsk) return;
@@ -1119,7 +1125,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const no = sendNo.set(id, (sendNo.get(id) ?? 0) + 1).get(id); s.taken = null;
     const optimistic = !files.length && !macro && !when && !s.pending && !s.held?.length && text.trim();
     if (optimistic) s.events.push({ t: 'user', text, at: Date.now(), opt: no });
-    s.earlierError = null; s.swapNote = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
+    s.guess = null; s.earlierError = null; s.swapNote = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
     // cargo: files or a keep, which go back with the message's text if the daemon hands it back.
     const cargo = files.length || keep !== undefined;
     if (cargo) filing.set(id, (filing.get(id) ?? 0) + 1);
@@ -1474,6 +1480,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     viewPr() { const s = chats.get(active); return s?.loaded ? card.viewPr(s) : Promise.resolve({ why: 'Open a chat first.' }); },
     // want: 'run' (the row) or 'stop' (its Stop button); a row clicked as its run starts does not stop it. A run whose
     // macro was removed can still be stopped.
+    // Esc on the guess in the box: gone until the agent's next one. In memory: a reload brings it back.
+    dropGuess(id) { const s = chats.get(id); if (s?.guess) { s.noGuess = s.guess.cur; emit(); } },
     // The report's x: closed in this browser until a newer report comes; it stays in the chat as its line.
     closeReport(id) {
       const s = chats.get(id), c = s && reportOf(s);
@@ -1694,7 +1702,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // The saved New chats defaults, read once so the menus can mark what a new chat starts on ("(Default)").
     start() { run(); call('newChatDefaults', {}).then(d => { if (!stopped && !starts && d?.status === 200 && d.body && typeof d.body === 'object') { starts = d.body; emit(); } }, () => {}); return this; },
-    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('hashchange', onHash); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('p9:front', readFront); globalThis.removeEventListener?.('online', onWake); globalThis.removeEventListener?.('p9-new-chat-defaults', onStarts); globalThis.removeEventListener?.('online', drainAll); globalThis.removeEventListener?.('offline', onOffline); globalThis.document?.removeEventListener?.('visibilitychange', onWake); wake?.(WOKE); },
+    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('hashchange', onHash); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('p9:front', readFront); globalThis.removeEventListener?.('p9:next-message', readGuesses); globalThis.removeEventListener?.('online', onWake); globalThis.removeEventListener?.('p9-new-chat-defaults', onStarts); globalThis.removeEventListener?.('online', drainAll); globalThis.removeEventListener?.('offline', onOffline); globalThis.document?.removeEventListener?.('visibilitychange', onWake); wake?.(WOKE); },
   };
 }
 // The sentence around a pick at [at, at + n) of a reply's text: what is before it back to the last sentence end (or the

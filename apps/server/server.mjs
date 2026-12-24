@@ -739,6 +739,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Or whether it may wake stopped chats: { wake }.
   api.post('/front/setting', async (c) => { const b = await json(c).catch(() => null);
     return reply(c, { status: 200, ...(b && Object.hasOwn(b, 'prompt') ? chat.setPrompt(b.prompt, b.text) : b && Object.hasOwn(b, 'wake') ? chat.setFrontWakes(b.wake) : chat.setFrontOn(b?.on)) }); });
+  // Suggest my next message (chat.mjs nextMessage): { on }.
+  api.get('/next-message', (c) => c.json(chat.nextMessage()));
+  api.post('/next-message', async (c) => reply(c, { status: 200, ...chat.setNextMessage((await json(c).catch(() => null))?.on) }));
   api.post('/chat', async (c) => reply(c, await chat.create(await json(c), c.req.header('x-p9-op'))));
   api.get('/chat/events', async (c) => { const only = c.req.query('only'), until = c.req.query('until'), tail = c.req.query('tail');
     // github (sent only while the page is on screen): the count of GitHub changes it last heard. The reply carries the count
