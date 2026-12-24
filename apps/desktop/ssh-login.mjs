@@ -72,7 +72,7 @@ export async function installKey({ host, ssh = 'ssh', file }) {
   if (typeof host !== 'string' || !HOST.test(host)) return 'failed';
   const pub = (await readFile(file + '.pub', 'utf8').catch(() => '')).trim();
   if (!/^ssh-ed25519 [A-Za-z0-9+/=]+ p9-event-horizon$/.test(pub)) return 'failed';
-  const added = await new Promise((resolve) => sshCall(execFile, ssh, host, [...sshOptions(), host, ADD], { timeout: 60000 }, (error) => resolve(!error)).then((child) => child.stdin.end(pub + '\n')));
+  const added = await new Promise((resolve) => sshCall(execFile, ssh, host, [...sshOptions(), host, ADD], { timeout: 60000 }, (error) => resolve(!error)).then((child) => child.stdin?.end(pub + '\n')));
   if (!added) return 'failed';
   return new Promise((resolve) => execFile(ssh, ['-o', 'BatchMode=yes', ...TOFU, '-o', 'ConnectTimeout=10', '-o', 'ControlPath=none', '-o', 'IdentitiesOnly=yes', '-o', 'IdentityFile=' + file, host, 'exit 0'],
     { timeout: 30000, windowsHide: true }, (error) => resolve(error ? 'not-accepted' : 'ok')));
