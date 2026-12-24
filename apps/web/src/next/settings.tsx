@@ -17,7 +17,7 @@ import { PING_NOTE } from "../helpers.mjs"
 import { FILE_PROTECTION_RISK, serverUpdateNotice } from "../../../../packages/protocol/index.mjs"
 import { phoneRequest } from "./phone-chat.mjs"
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
-import { applyTheme } from "./look"
+import { applyTheme, spaceArt } from "./look"
 import { Box, PAGES, cleanName, focusOn, onPhone, save, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
 export { Box, PAGES, cleanName, focusOn, onPhone, save, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt }
 
@@ -68,6 +68,7 @@ function General({ follow, runners, close, stop, show }: { follow: (on: boolean)
   const [want, setWant] = React.useState<boolean>() // the value being saved, shown until the daemon answers
   const [tab, setTab] = React.useState<{ on: boolean; busy: boolean; failed: boolean }>({ on: true, busy: true, failed: false })
   const [theme, setTheme] = React.useState(() => document.documentElement.dataset.theme ?? "")
+  const art = React.useSyncExternalStore(spaceArt.subscribe, spaceArt.on)
   const [themes, setThemes] = React.useState<[string, string][]>()
   React.useEffect(() => { import("./theme-choices").then((m) => setThemes(m.themeChoices)) }, [])
   React.useEffect(() => {
@@ -108,9 +109,11 @@ function General({ follow, runners, close, stop, show }: { follow: (on: boolean)
           <Button variant="ghost" size="sm" onClick={() => zoomTo(1)}>Reset</Button>
         </Row>
       )}
-      {themes && <Row title="Theme" note="The colours of P9 on this device. The Dev Focus editor takes them too.">
+      {themes && <><Row title="Theme" note="The colours of P9 on this device. The Dev Focus editor takes them too.">
         <Pick label="Theme" value={theme} choices={themes} off={false} change={(id) => { applyTheme(id); setTheme(id) }} />
-      </Row>}
+      </Row>
+      <Box title="Space art in the left bar" on={art} busy={!!theme} change={spaceArt.set}
+        note={theme ? "Works with the P9 theme." : "A dim picture of space behind your chats, on this device."} /></>}
       {s && (
         <Row title="Your name" note={'Items waiting on you put this name after "needs". Empty: no name.'}>
           <Input key={s.name} data-slot="settings-name" aria-label="Your name" className="w-44" maxLength={40} autoComplete="off" spellCheck={false}

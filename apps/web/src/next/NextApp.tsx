@@ -39,6 +39,7 @@ import {
   XIcon,
   SettingsIcon,
   RadioTowerIcon,
+  ServerIcon,
   ArrowDownIcon,
   HeadsetIcon,
 } from "lucide-react"
@@ -46,7 +47,7 @@ import {
 import { cn } from "@/lib/utils"
 import { AskCard } from "@/components/ui/ask-card"
 import type { QuestionField } from "./question-form"
-const QuestionForm = lazy(() => import("./question-form").then((m) => ({ default: m.QuestionForm })))
+const QuestionForm = lazy(() => import("./question-form"), "QuestionForm")
 const QUEUED_HINT = "A message sent now waits on this phone and goes once you answer this."
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
@@ -83,7 +84,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { UsagePace } from "@/components/ui/usage-pace"
 import { WorkspacePanel, type WorkspaceInfo, type WorkspaceSection } from "@/components/ui/workspace-panel"
 import type { WorkerSprint } from "./workers"
-const WorkersSection = lazy(() => import("./workers").then((m) => ({ default: m.WorkersSection })))
+const WorkersSection = lazy(() => import("./workers"), "WorkersSection")
 import {
   ContextMenu,
   ContextMenuCheckboxItem,
@@ -107,13 +108,14 @@ import {
 import { createFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import type { UserAsk } from "./ask-block"
-const AskBlock = lazy(() => import("./ask-block").then((m) => ({ default: m.AskBlock })))
+import { SpaceArt } from "./space-art"
+const AskBlock = lazy(() => import("./ask-block"), "AskBlock")
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
@@ -122,15 +124,15 @@ import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
-const CodeView = lazy(() => import("@/components/ui/code-view").then((m) => ({ default: m.CodeView })))
+const CodeView = lazy(() => import("@/components/ui/code-view"), "CodeView")
 import { KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
 import { commands } from "../commands.mjs"
-const GoalBar = lazy(() => import("@/components/ui/goal-bar").then((m) => ({ default: m.GoalBar })))
-const AgentGoal = lazy(() => import("./goal-line").then((m) => ({ default: m.AgentGoal })))
-const GoalLine = lazy(() => import("./goal-line").then((m) => ({ default: m.GoalLine })))
-const QuickNote = lazy(() => import("./quick-note").then((m) => ({ default: m.QuickNote })))
-const NoteDot = lazy(() => import("./quick-note").then((m) => ({ default: m.NoteDot })))
+const GoalBar = lazy(() => import("@/components/ui/goal-bar"), "GoalBar")
+const AgentGoal = lazy(() => import("./goal-line"), "AgentGoal")
+const GoalLine = lazy(() => import("./goal-line"), "GoalLine")
+const QuickNote = lazy(() => import("./quick-note"), "QuickNote")
+const NoteDot = lazy(() => import("./quick-note"), "NoteDot")
 import { canonKey } from "../../../../packages/protocol/index.mjs"
 import type { RemoteStatus } from "./remote-connect"
 import type { MoveBus, MoveEvent, MoveStore } from "./move"
@@ -141,12 +143,14 @@ type ToChat = { path: string; lines?: string; text?: string }
 let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false, focusWired = false
 // The sidebar rows' hover card loads the first time one opens (it is never on screen at startup).
 // A project's page loads the first time one opens (never on screen at startup; pays for the hover card's bytes).
-const ProjectPage = lazy(() => import("./project-page").then((m) => ({ default: m.ProjectPage })))
-const MachineIcon = lazy(() => import("./machine-icon").then((m) => ({ default: m.MachineIcon })))
+const ProjectPage = lazy(() => import("./project-page"), "ProjectPage")
+const MachineIcon = lazy(() => import("./machine-icon"), "MachineIcon")
 import { agentColour, nameParts, namesIn } from "./at-names.mjs"
 import type { PreviewStore } from "./link-preview"
 const LinkPreview = lazy(() => import("./link-preview"))
-const ThreadPeek = lazy(() => import("./thread-peek").then((m) => ({ default: m.ThreadPeek })))
+const ThreadPeek = lazy(() => import("./thread-peek"), "ThreadPeek")
+const CarryDialog = lazy(() => import("./carry-ui"), "CarryDialog")
+const CarryStrip = lazy(() => import("./carry-ui"), "CarryStrip")
 const RemoteConnect = lazy(() => import("./remote-connect"))
 const RemoteFolders = lazy(() => import("./remote-folders"))
 const ServerMenu = lazy(() => import("./server-menu"))
@@ -162,8 +166,8 @@ import { MODAL } from "./over-view"
 import { Bell, restart as restartP9 } from "./bell"
 import { wireRemoteNotices } from "./remote-notices"
 import { ChatSearch, type SearchHit } from "./chat-search"
-import { Box, focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
-const SettingsWindow = lazy(() => import("./settings").then((m) => ({ default: m.SettingsWindow })))
+import { focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
+const SettingsWindow = lazy(() => import("./settings"), "SettingsWindow")
 import { tellMode } from "./session-mode"
 import { oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
 const ChatPet = lazy(() => import("./pets"))
@@ -174,28 +178,29 @@ const ScheduleDialog = lazy(() => import("./schedule"))
 const Jobs = lazy(() => import("./jobs"))
 const Updates = lazy(() => import("./updates-popover"))
 const MsgCopy = lazy(() => import("./msg-copy"))
+const WhatsNew = lazy(() => import("./updates-popover"), "WhatsNew")
 // The picture viewer: loaded the first time a picture is opened.
-const PictureView = lazy(() => import("./picture-view").then((m) => ({ default: m.PictureView })))
-const ScheduledSection = lazy(() => import("./schedule").then((m) => ({ default: m.ScheduledSection })))
+const PictureView = lazy(() => import("./picture-view"), "PictureView")
+const ScheduledSection = lazy(() => import("./schedule"), "ScheduledSection")
 const SprintScripts = lazy(() => import("./sprint-scripts"))
 const SprintPage = lazy(() => import("./sprint-page"))
 const SprintSetup = lazy(() => import("./sprint-setup"))
-const MacroInputs = lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
-const MacroOutput = lazy(() => import("./macro-form").then((m) => ({ default: m.MacroOutput })))
-const PreviewPanel = lazy(() => import("./preview").then((m) => ({ default: m.PreviewPanel })))
+const MacroInputs = lazy(() => import("./macro-form"), "MacroInputs")
+const MacroOutput = lazy(() => import("./macro-form"), "MacroOutput")
+const PreviewPanel = lazy(() => import("./preview"), "PreviewPanel")
 // Dev Focus (the editor view, its files-only width and the terminal drawer): loaded on the first switch to Dev.
-const DevFocus = lazy(() => import("./dev").then((m) => ({ default: m.DevFocus })))
+const DevFocus = lazy(() => import("./dev"), "DevFocus")
 const loadFiles = () => import("./files")
-const LiveFiles = lazy(() => loadFiles().then((m) => ({ default: m.LiveFiles })))
-const PhoneFiles = lazy(() => loadFiles().then((m) => ({ default: m.PhoneFiles })))
-const Terminal = lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
-const PhoneBento = lazy(() => import("./phone-board").then((m) => ({ default: m.PhoneBento })))
-const DeskBento = lazy(() => import("./phone-board").then((m) => ({ default: m.DeskBento })))
-const ReplyFile = lazy(() => loadFiles().then((m) => ({ default: m.ReplyFile })))
+const LiveFiles = lazy(() => loadFiles(), "LiveFiles")
+const PhoneFiles = lazy(() => loadFiles(), "PhoneFiles")
+const Terminal = lazy(() => import("./dev"), "TerminalDrawer")
+const PhoneBento = lazy(() => import("./phone-board"), "PhoneBento")
+const DeskBento = lazy(() => import("./phone-board"), "DeskBento")
+const ReplyFile = lazy(() => loadFiles(), "ReplyFile")
 const Anymouse = lazy(() => import("./anymouse"))
 const CommandListDialog = lazy(() => import("./command-list"))
 const GithubPage = lazy(() => import("./github-page"))
-const UsagePage = lazy(() => import("./usage-page").then((m) => ({ default: m.UsagePage })))
+const UsagePage = lazy(() => import("./usage-page"), "UsagePage")
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
 const moveBus: MoveBus = { q: [], take: null }
@@ -1263,7 +1268,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // A chat moving to the remote, or moved there, is frozen here with the old screen's words: it carries on
   // on the remote. Read without the move bridge's gate, so a moved chat stays frozen however this window was opened.
   const away = isLive && activeChat ? moves.moveOf?.(activeChat.id) : undefined
-  const awayLine = away?.state === "moved" ? "Moved to " + (away.movedTo || "the remote") : away?.state === "moving" || away?.leaving ? "Moving to the remote…" : ""
+  const awayLine = away?.state === "moved" ? "Moved to " + (away.movedTo || "the remote") : away?.state === "moving" || away?.leaving ? "Moving to " + (away.movedTo || "the remote") + "…" : ""
   const disconnect = () => {
     setLeaving(true)
     const p9 = (window as { p9?: { serverOff?: () => Promise<unknown>; server?: (h: null) => Promise<unknown> } }).p9
@@ -1421,8 +1426,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
   // After an update, the old screen's What's new: main answers once per start, so a reload does not show it again. The list
   // ships with the app (only when it is this version's); Full list of changes opens the release's page.
-  const [news, setNews] = React.useState<{ version: string; from: string | null; link: string; ping?: boolean; changes: string[] } | null>(null)
-  const [newsPing, setNewsPing] = React.useState(true) // the usage ping, asked once in What's new, ticked: closing keeps it on
+  const [news, setNews] = React.useState<import("./updates-popover").News | null>(null)
   // The list is loaded only when there is news: a kilobyte or more of sentences, out of what every start parses.
   React.useEffect(() => { if (!pane) (window as any).p9?.whatsNew?.().then(async (w: any) => { if (!w) return; const { WHATS_NEW } = await import("../whats-new.mjs"); setNews({ ...w, changes: WHATS_NEW.version === w.version ? WHATS_NEW.changes : [] }) }).catch(() => {}) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => pane ? undefined : wireRemoteNotices(), []) // eslint-disable-line react-hooks/exhaustive-deps -- a remote's update steps, its dropped connection and missing setup, in the bell
@@ -2247,6 +2251,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     </div>
   )
   const [deleting, setDeleting] = React.useState<ChatThread | null>(null)
+  const [carried, setCarried] = React.useState<ChatThread | null>(null)
   React.useEffect(() => { if (!rowNote) return; const t = window.setTimeout(() => setRowNote(null), 6000); return () => window.clearTimeout(t) }, [rowNote])
   const chatAct = async (t: { id: string; title: string }, what: string, v?: unknown, done?: { text: string; undo?: () => void }) => {
     const e = await (store as unknown as { chatAction: (id: string, what: string, v?: unknown) => Promise<string | null> }).chatAction(t.id, what, v)
@@ -2358,7 +2363,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       </>
     )
   }
-  const rowMenu = (t: ChatThread) => (
+  const rowMenu = (t: ChatThread, move = moves.moveOf?.(t.id), going = move?.state?.startsWith("mov")) => (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
@@ -2417,7 +2422,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => setRenaming({ id: t.id, title: t.title })}><PencilIcon />Rename…</DropdownMenuItem>
         <DropdownMenuItem onClick={() => chatAct(t, "pin", !t.pinned)}><PinIcon />{t.pinned ? "Unpin" : "Pin"}</DropdownMenuItem>
-        {(store as { canHandOff?: (id?: string) => boolean }).canHandOff?.(t.agentId) && !t.archived && !["moving", "moved"].includes((store as { moveOf?: (id: string) => { state?: string } | undefined }).moveOf?.(t.id)?.state ?? "") && <DropdownMenuItem onClick={() => void handOff(t)}><RadioTowerIcon />Hand off to Remote Control</DropdownMenuItem>}
+        {(store as { canHandOff?: (id?: string) => boolean }).canHandOff?.(t.agentId) && !t.archived && !going && <DropdownMenuItem onClick={() => void handOff(t)}><RadioTowerIcon />Hand off to Remote Control</DropdownMenuItem>}
+        {showMachineIcons && !t.archived && !going && move?.moves !== false && <DropdownMenuItem data-slot="chat-carry" onClick={() => setCarried(t)}><ServerIcon />Send to another machine…</DropdownMenuItem>}
         <DropdownMenuItem onClick={() => archiveChat(t, !t.archived)}><ArchiveIcon />{t.archived ? "Unarchive" : "Archive"}</DropdownMenuItem>
         <DropdownMenuItem onClick={() => chatAct(t, "askable", !t.askable, { text: !t.askable ? `${t.title} is open to questions from other chats in its project. It answers them read-only.` : `${t.title} no longer takes questions from other chats.` })}>
           <MessageCircleQuestionIcon />{t.askable ? "Close to questions" : "Open to questions"}
@@ -2657,6 +2663,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       data-slot="next-sidebar-surface"
       className="flex h-full min-h-0 flex-col gap-3 rounded-[20px] border border-border bg-panel p-3 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     >
+      {liveReady && <SpaceArt />}
       <div className="flex items-center gap-1.5">
       <div className="min-w-0 flex-1">
       <Button
@@ -3323,7 +3330,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   Phone
                 </Button>
               )}
-              {moveView?.session && moveView.state !== "moved" && moveView.moves && (
+              {moveView?.session && moveView.state !== "moved" && moveView.moves && !(moveView.carried && moveView.state === "moving") && (
                 <Button type="button" variant="ghost" size="xs" data-slot="send-remote" onClick={() => sendAway(activeChat!.id)}
                   disabled={moveView.profile || moveView.leaving || moveView.state !== "moving" && moveView.busy}
                   title={moveView.profile ? "A chat on a provider profile stays on this computer: its key is not sent to a remote" : moveView.leaving ? "Moving this chat to the remote"
@@ -3906,6 +3913,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 )
               })()}
 
+              {away?.state === "moving" && <React.Suspense fallback={null}><CarryStrip key={activeChat!.id} store={store as never} chat={activeChat!} /></React.Suspense>}
               {hashFor !== undefined && activeId && <React.Suspense fallback={null}>
                 <HashPicker key={activeId} chat={activeId} draft={draft} word={hashFor} setDraft={setDraft} keys={hashKey} />
               </React.Suspense>}
@@ -3956,8 +3964,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 }}
                 disabled={!!awayLine}
                 placeholder={
-                  away?.state === "moved" ? "This chat carries on at " + (away.movedTo || "the remote") + ": open it there (the title-bar badge switches to it)"
-                  : awayLine ? "Moving to the remote…"
+                  away?.state === "moved" && !away.carried ? "This chat carries on at " + (away.movedTo || "the remote") + ": open it there (the title-bar badge switches to it)"
+                  : awayLine ? awayLine
                   : guess && !tapGuess ? guess + " (Tab to use)"
                   : isDesktop
                     ? isLive ? "Message agent… (/ for commands, @ for chats)" : "Message agent… (/ for commands)"
@@ -4303,23 +4311,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               </DialogContent>
             </Dialog>
           ) })()}
-        <Dialog open={!!news} onOpenChange={(open) => { if (!open) setNews(null) }}>
-          <DialogContent data-slot="whats-new" showCloseButton={false} className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-md">
-            <DialogTitle>Updated to {news?.version}</DialogTitle>
-            {news && ((changes) => <DialogDescription render={<div />} className="min-h-0 overflow-y-auto text-sm text-foreground">
-              <p>P9 went from {news.from || "an earlier version"} to {news.version}.{changes.length ? " What changed:" : ""}</p>
-              {changes.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5">{changes.map((c, i) => <li key={i}>{c}</li>)}</ul>}
-            </DialogDescription>)(news.changes)}
-            {news?.ping && <p data-slot="ping-ask" className="text-sm">The usage ping is on. Untick it to turn it off; Settings → Privacy changes it later.{" "}
-              <Button variant="link" className="h-auto p-0" onClick={() => openLink("https://github.com/JudgeBreddd/P9/blob/main/SECURITY.md#usage-ping")}>What is sent</Button></p>}
-            {news?.ping && <Box title="Send a usage ping" on={newsPing} busy={false} note={PING_NOTE}
-              change={(on) => (window as any).p9.ping(on).then((p: { on: boolean }) => setNewsPing(p.on), () => {})} />}
-            <DialogFooter>
-              <Button variant="outline" onClick={() => news && openLink(news.link)}>Full list of changes</Button>
-              <Button variant="outline" autoFocus onClick={() => setNews(null)}>Close</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        {news && <React.Suspense fallback={null}><WhatsNew news={news} openLink={openLink} close={() => setNews(null)} /></React.Suspense>}
         <Dialog open={!!linkAsk} onOpenChange={(open) => { if (!open) answerLink("no") }}>
           <DialogContent data-slot="link-ask" showCloseButton={false} className="sm:max-w-md">
             <DialogTitle>Open this link in your browser?</DialogTitle>
@@ -4393,6 +4385,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </form>
           </DialogContent>
         </Dialog>
+        {carried && <React.Suspense fallback={null}><CarryDialog store={store as never} chat={carried} onClose={(sent) => { setCarried(null); if (sent) handleSelectThread(carried.id) }} /></React.Suspense>}
         <Dialog open={!!deleting} onOpenChange={(open) => { if (!open) setDeleting(null) }}>
           <DialogContent data-slot="delete-chat" showCloseButton={false} className="sm:max-w-md">
             <DialogTitle>Delete “{deleting?.title}”?</DialogTitle>

@@ -1372,7 +1372,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // leaving: a send from this window is between the press and main's answer (one notice, the button off).
     moveOf(chatId) {
       const s = chats.get(chatId);
-      return s && { session: s.session ?? null, state: s.state, moves: !NO_MOVE.has(s.agent), movedTo: s.movedTo ?? '', profile: !!s.profile, title: s.title, folder: s.folder ?? '',
+      return s && { session: s.session ?? null, state: s.state, moves: !NO_MOVE.has(s.agent), movedTo: s.movedTo ?? '', carried: !!s.carried, profile: !!s.profile, title: s.title, folder: s.folder ?? '',
         busy: s.state === 'running' && !s.pending && !!s.working, leaving: !!s.leaving };
     },
     moveNote(chatId, text, on = true) {
