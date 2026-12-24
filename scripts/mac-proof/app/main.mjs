@@ -82,22 +82,26 @@ ipcMain.handle('step', async (_, name) => {
   return { ...await view(), error };
 });
 app.on('window-all-closed', () => app.quit());
-await app.whenReady();
-await mkdir(data, { recursive: true });
-const signature = (await exec('/usr/bin/codesign', ['-dv', bundle ?? process.execPath])).err;
-await note('open', { macOS: process.getSystemVersion(), chip: process.arch, translated: app.runningUnderARM64Translation, place: await swapBlock(bundle) ?? 'ok',
-  mark: bundle && await mark(bundle), signature: /^Signature=.*$/m.exec(signature)?.[0], previousKept: existsSync(path.join(data, 'previous.app')),
-  swap: await readFile(path.join(data, 'swap.log'), 'utf8').then((text) => text.trim(), () => undefined) });
-const window = new BrowserWindow({ width: 760, height: 720, webPreferences: { preload: path.join(here, 'preload.cjs'), sandbox: true } });
-await window.loadFile(path.join(here, 'index.html'));
-if (existsSync(path.join(data, 'auto'))) {
-  const step = async (name) => { await steps[name]().catch((e) => note(name, { error: e.message })); };
-  await step('folders'); await step('background');
-  if (existsSync(payload)) await step('update');
-  else {
-    await window.webContents.executeJavaScript("window.proof.run('read').then(show)");
-    await writeFile(path.join(data, 'window.png'), (await window.webContents.capturePage()).toPNG());
-    await writeFile(path.join(data, 'finished'), '');
-    app.quit();
+// In a function: Electron is ready only once this file has loaded, so waiting for it at the top level waits forever.
+async function start() {
+  await app.whenReady();
+  await mkdir(data, { recursive: true });
+  const signature = (await exec('/usr/bin/codesign', ['-dv', bundle ?? process.execPath])).err;
+  await note('open', { macOS: process.getSystemVersion(), chip: process.arch, translated: app.runningUnderARM64Translation, place: await swapBlock(bundle) ?? 'ok',
+    mark: bundle && await mark(bundle), signature: /^Signature=.*$/m.exec(signature)?.[0], previousKept: existsSync(path.join(data, 'previous.app')),
+    swap: await readFile(path.join(data, 'swap.log'), 'utf8').then((text) => text.trim(), () => undefined) });
+  const window = new BrowserWindow({ width: 760, height: 720, webPreferences: { preload: path.join(here, 'preload.cjs'), sandbox: true } });
+  await window.loadFile(path.join(here, 'index.html'));
+  if (existsSync(path.join(data, 'auto'))) {
+    const step = async (name) => { await steps[name]().catch((e) => note(name, { error: e.message })); };
+    await step('folders'); await step('background');
+    if (existsSync(payload)) await step('update');
+    else {
+      await window.webContents.executeJavaScript("window.proof.run('read').then(show)");
+      await writeFile(path.join(data, 'window.png'), (await window.webContents.capturePage()).toPNG());
+      await writeFile(path.join(data, 'finished'), '');
+      app.quit();
+    }
   }
 }
+start().catch((error) => { console.error(error); app.exit(1); });
