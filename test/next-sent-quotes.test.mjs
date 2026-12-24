@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { quoted, sentParts } from '../apps/web/src/helpers.mjs';
+import { A, HISTORY, LIST, ev, openDist } from './next-live-shared.mjs';
+
+const Q1 = { text: 'files and then delete it.', before: 'You can compare anything in the backup folder against the real ', after: " I haven't touched anything yet, because the last step overwrites the local copy.", comment: 'Do that now, please.\n\nKeep the backup for a week.' };
+const Q2 = { text: 'The terminal commands', before: 'There may be no button for this, so I won\'t guess at one.\n\n', after: ' above are the "reliable" route.', comment: 'Run them for me.' };
+const part = ({ text, before = '', after = '' }) => ({ text, before, after });
+
+test('a sent message is cut back into its quotes and the words between them; anything not exactly in the format stays text', () => {
+  const cut = (quotes, text) => sentParts(quoted(quotes, text));
+  assert.deepEqual(cut([Q1, Q2], 'Works.'), [part(Q1), Q1.comment, part(Q2), Q2.comment + '\n\nWorks.']);
+  assert.deepEqual(cut([Q1], ''), [part(Q1), Q1.comment]);
+  assert.deepEqual(cut([{ ...Q1, comment: '' }, { ...Q2, comment: '' }], ''), [part(Q1), part(Q2)], 'no comments');
+  assert.deepEqual(cut([{ text: 'one\n\n  two', comment: 'why?' }], 'go'), [part({ text: 'one\n\n  two' }), 'why?\n\ngo'], 'no context, several lines');
+  assert.deepEqual(cut([{ text: 'a', after: ' b' }], ''), [part({ text: 'a', after: ' b' })], 'context on one side');
+  assert.deepEqual(cut([{ text: 'a', before: 'He said "yes."\n\n', after: ' "b"' }], 'c'), [part({ text: 'a', before: 'He said "yes."\n\n', after: ' "b"' }), 'c'], 'quote marks in the context');
+  for (const near of [
+    'Read the deploy log', '', 'a > b', '>no space', 'Look:\n\n> the pick\n\nwhy?', // not a quote first
+    '> the pick\nand the next line', // the quote runs into other words
+    '> the pick\n\nContext: "before [quoted part] after\n\nwhy?', // the context never ends
+    '> the pick\n\nContext: "before [quoted] after"\n\nwhy?', // no [quoted part]
+    '> the pick\n\nContext: "before [quoted part] after" and more',
+    `> the pick\n\nContext: "${'x'.repeat(301)}[quoted part]"`, // longer than P9 writes
+  ]) assert.deepEqual(sentParts(near), [near]);
+  // After a good quote, a broken one is left as it was typed.
+  assert.deepEqual(sentParts('> a\n\nwhy?\n\n> b\nrun on\n\n> c\n\nend'), [part({ text: 'a' }), 'why?\n\n> b\nrun on', part({ text: 'c' }), 'end']);
+});
+
+test('/next draws each quote of a sent message in its own box, the pick marked and the comment under it, on desktop and phone', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const near = '> the pick\n\nContext: "before [quoted] after"\n\nwhy?', sent = quoted([Q1, Q2], 'Works.');
+  const history = [HISTORY[0], ...HISTORY.slice(1, 3), ev(4, A, 'turn-end', { stopReason: 'end_turn' }), ev(5, A, 'user', { text: near }), ev(6, A, 'turn-end', { stopReason: 'end_turn' }), ev(7, A, 'user', { text: sent }), ev(8, A, 'held', { id: 'h1', text: sent, when: 'queue' })];
+  for (const [name, phone, dark] of [['desktop', false, true], ['desktop', false, false], ['phone', true, true], ['phone', true, false]]) {
+    const ctx = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1440, height: 900 } });
+    const page = await ctx.newPage();
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(({ list, history }) => {
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        return new Promise(() => {});
+      } };
+    }, { list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], history });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    const msg = page.locator('[data-cur="7"]'), boxes = msg.locator('[data-slot="sent-quote"]');
+    await boxes.nth(1).waitFor({ timeout: 15000 });
+    assert.equal(await boxes.count(), 2);
+    assert.deepEqual(await boxes.locator('mark').allTextContents(), [Q1.text, Q2.text]);
+    assert.deepEqual(await boxes.allTextContents(), ["…in the backup folder against the real files and then delete it. I haven't touched anything yet,…", '…for this, so I won\'t guess at one. The terminal commands above are the "reliable" route.']);
+    const said = await msg.innerText();
+    assert.doesNotMatch(said, />|Context:|\[quoted part\]/, 'none of the marks');
+    assert.ok(said.indexOf('Keep the backup') > said.indexOf('delete it') && said.indexOf('Keep the backup') < said.indexOf('The terminal'), 'each comment is under its own quote');
+    assert.equal(await page.locator('[data-cur="5"]').innerText(), near, 'a near miss reads as it was sent');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'nothing sticks out sideways');
+    if (!dark) await page.evaluate(() => document.documentElement.classList.remove('dark'));
+    await msg.scrollIntoViewIfNeeded();
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT sent-quotes-${name}-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
+    // A waiting message is drawn the same way, and its pencil still opens the words as they will be sent.
+    assert.equal(await page.locator('[data-slot="sent-quote"]').count(), 4);
+    await page.getByRole('button', { name: 'Edit it where it waits' }).click();
+    assert.equal(await page.getByRole('textbox', { name: /^Edit this queued message/ }).inputValue(), sent);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+});

@@ -113,7 +113,7 @@ import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phon
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
+import { pastedFiles, quoted, sentParts, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
@@ -386,6 +386,16 @@ const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
 const named = (text: string, names: { title: string; agent?: string }[], box?: boolean, github?: boolean) => nameParts(text, names).map((p, k) =>
   typeof p !== "string" ? <span key={k} data-slot="at-name" className={box ? undefined : "font-semibold"} style={{ color: agentColour(p.agent), WebkitTextStroke: box ? "0.5px" : undefined }}>@{p.title}</span>
     : github ? <GitHubText key={k} text={p} /> : p)
+// The words beside a quote's pick, on one line and cut at a word, so a quote stays a line or two long.
+const NEAR = 40
+const nearBefore = (t: string) => { const s = t.replace(/\s+/g, " "); return s.length > NEAR ? "…" + s.slice(-NEAR).replace(/^\S*\s/, "") : s }
+const nearAfter = (t: string) => { const s = t.replace(/\s+/g, " "); return s.length > NEAR ? s.slice(0, NEAR).replace(/\s\S*$/, "") + "…" : s }
+// A sent message: each quote in its own box, the pick marked among the dim words around it, and what was typed as text.
+const sentBody = (text: string, words: (text: string) => React.ReactNode) => sentParts(text).map((p, k) => typeof p === "string" ? <div key={k}>{words(p)}</div> : (
+  <blockquote key={k} data-slot="sent-quote" title={p.before || p.after ? p.before + p.text + p.after : undefined} className="my-1.5 max-h-60 overflow-y-auto rounded-lg bg-foreground/5 px-2.5 py-1.5 wrap-anywhere text-muted-foreground dark:bg-black/35">
+    {nearBefore(p.before)}<mark className="rounded-sm bg-foreground/15 box-decoration-clone px-0.5 text-foreground">{p.text}</mark>{nearAfter(p.after)}
+  </blockquote>
+))
 function GitHubText({ text }: { text: string }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
   return React.useMemo(() => <span dangerouslySetInnerHTML={{ __html: pathAsk.links(esc(text), undefined, true) }} />, [text, v])
@@ -3621,7 +3631,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                           const edit = msg.held && activeChat && (store as HeldEdits).heldEdit?.(msg.held.id)
                           return edit && msg.held && activeChat
                             ? <HeldEdit key={edit.was} store={store as HeldEdits} chat={activeChat.id} held={msg.held.id} edit={edit} />
-                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}>{named(msg.text ?? "", activeChat?.names ?? NO_NAMES, false, !!githubRepo)}</div>
+                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}>{sentBody(msg.text ?? "", (t) => named(t, activeChat?.names ?? NO_NAMES, false, !!githubRepo))}</div>
                         })()}
                         {pictures(msg.images, "Sent picture")}
                         {msg.attached && msg.attached.length > 0 && (

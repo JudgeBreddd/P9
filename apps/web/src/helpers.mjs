@@ -268,6 +268,28 @@ export const overCap = (quotes, text) => quoted(quotes, text).length > MAX_TEXT;
 export const quoted = (quotes, text) => [...(quotes || []).map(q => q.text.replace(/^/gm, '> ')
   + (q.before || q.after ? `\n\nContext: "${q.before ?? ''}[quoted part]${q.after ?? ''}"` : '')
   + (q.comment ? '\n\n' + q.comment : '')), text].filter(Boolean).join('\n\n');
+// A sent message cut back into quoted's quotes and the words between them, so a quote is drawn as one and not as its
+// marks. Only the exact format is cut: a message that does not start with a quote, or a Context line that is not whole,
+// stays text. Each side of the context is at most 300 characters (live-store.mjs quoteContext).
+const SENT_QUOTE = /(> .*(?:\n> .*)*)(?:\n\nContext: "((?:(?!\n\n> )[^]){0,300}?)\[quoted part\]((?:(?!\n\n> )[^]){0,300}?)"|(?!\n\nContext: "))(?=\n\n|$)/y;
+/** @param {string} text @returns {(string | { text: string, before: string, after: string })[]} */
+export function sentParts(text) {
+  const out = [];
+  for (let at = 0, said = 0; at >= 0;) {
+    SENT_QUOTE.lastIndex = at;
+    const m = SENT_QUOTE.exec(text);
+    if (!m && !out.length) return [text];
+    if (m) {
+      if (at > said) out.push(text.slice(said, at - 2));
+      out.push({ text: m[1].replace(/^> /gm, ''), before: m[2] ?? '', after: m[3] ?? '' });
+      said = at + m[0].length + 2;
+    }
+    const next = text.indexOf('\n\n> ', m ? said - 2 : at);
+    if (next < 0 && said < text.length) out.push(text.slice(said));
+    at = next < 0 ? -1 : next + 2;
+  }
+  return out;
+}
 export const pastedFiles = (data, plain) => { const files = [...data.files], text = data.getData('text/plain'); return files.length || plain || text.length <= BIG_PASTE ? files : [new File([text], 'pasted.txt', { type: 'text/plain' })]; };
 // The unused-chats check's line: how many it archived, after how long unused, and that nothing was deleted.
 export const archivedWords = (n, hours) => `Archived ${n} chat${n === 1 ? '' : 's'} unused for ${hours < 168 ? hours + ' hours' : hours / 24 + ' days'}. Nothing was deleted: the Archived page brings them back.`;
