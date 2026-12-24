@@ -723,9 +723,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const cursor = Number(headCursor.get().n);
     return c.json({ cursor, conversations: chat.list().filter((row) => !chat.laneOf(row.id)), lists: chat.lists(c.req.query('lists') === 'fresh') });
   });
-  // O48p (threat model row O48p): the phone's New chat names each provider profile. Id, name and model names only; the
-  // rest of a profile is the desktop's (/profiles below).
+  // Each provider profile's id, name and model names, for New chat in a window whose own P9 is
+  // older than /profiles below on this listener.
   api.get('/profiles/names', (c) => reply(c, chat.profiles.names()));
+  // Provider profiles, on the desktop and a signed-in phone. A key goes in and never comes out: no answer holds one.
+  api.get('/profiles', (c) => reply(c, chat.profiles.list()));
+  api.post('/profiles', async (c) => reply(c, chat.profiles.save(await json(c))));
+  api.delete('/profiles/:id', (c) => reply(c, chat.profiles.remove(c.req.param('id'))));
   // The front chat's switch and name, and the one open now (chat.mjs frontSetting). The phone reads and sets it as the desktop does.
   api.get('/front', (c) => c.json(chat.frontSetting()));
   // Or one of its two prompts: { prompt: 'front' | 'lane', text } (text null: back to the shipped one).
@@ -1017,10 +1021,6 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // The person's machines on the tailnet, for the list Link starts from: the desktop's, before the shared route that gives a phone the name alone.
   app.get('/machines/tailnet', async (c) => c.json(await tailnet({ hosts: await sshHosts() })));
   // Send to server (D14, threat model row 51, move.mjs): the desktop moves a chat; the phone never sees these routes.
-  // O48 provider profiles: desktop only; the phone has /profiles/names above and nothing here. The reply never holds a key.
-  app.get('/profiles', (c) => reply(c, chat.profiles.list()));
-  app.post('/profiles', async (c) => reply(c, chat.profiles.save(await json(c))));
-  app.delete('/profiles/:id', (c) => reply(c, chat.profiles.remove(c.req.param('id'))));
   app.post('/chat/:id/send-away', async (c) => reply(c, await chat.sendAway(c.req.param('id'))));
   app.get('/chat/:id/move-part', async (c) => reply(c, await chat.part(c.req.param('id'), c.req.query('kind'), Number(c.req.query('offset')))));
   app.post('/chat/:id/moved', async (c) => reply(c, await chat.moved(c.req.param('id'), await json(c))));

@@ -342,6 +342,15 @@ enrollment mutation; a missing or different Origin is 403.
   shared list or ask for a pass in a listed device's name, neither of which an unlink undoes. After unlinking a machine
   you no longer trust, reset. Another machine's 401 or 423 while linking is answered here as 502, so it never reads as
   this machine ending the phone's session.
+- **Settings.** A signed-in phone reads and changes what the desktop's Settings pages do: who may start workers, Asks and
+  the front chat, the New chat defaults, notices, the archive, delete and stop times, the Git writer, the terminal
+  greeting, the Usage tabs, Bento's files and provider profiles. Each goes through the session, Origin check, CSRF
+  check and operation ledger, and through the same value checks as the desktop's. So anyone holding your unlocked,
+  signed-in phone can set the mode workers start in under Unrestricted, shorten the time after which archived chats are deleted,
+  or save a profile whose key command P9 runs as you at the next chat start. None of that is more than the terminal the
+  same phone can already open, but it stays after the phone is revoked: after losing a phone, look through Settings
+  too. A window signed in through a linked machine can change these as well (one trust zone, below). Dev Focus shows no
+  page on a phone: it holds that computer's own switches.
 - **Desktop only.** `/setup` (it names the workspace and settings file), `/machines/address` (the Private https
   address switch: turned off from a phone it would cut that phone off with no way back) and `/machines/links/ssh` (linking
   over ssh, below) exist only on the Unix socket; on TCP they are 404 (a linked machine's window, which may change no
@@ -383,7 +392,7 @@ enrollment mutation; a missing or different Origin is 403.
   clears it, so an attacker who can also restart the daemon gets a fresh 10 tries (restarting it already
   needs your account).
 - **"The desktop" here means the owner-only Unix socket.** The window's Settings > Remote Connect > Devices, and the
-  phone's Settings > Devices, list the waiting requests (name, code, when each lapses) with Approve and Refuse, and the
+  phone's same page, list the waiting requests (name, code, when each lapses) with Approve and Refuse, and the
   signed-in devices with Remove (revoke). The window reaches `/devices` through main's IPC over that socket. Lock, reset
   and the audit list have no button: they are `pnpm teh devices` on the computer (README).
 - **The 6-digit code** is shown on the phone and by `teh devices` for you to compare by eye;
@@ -841,7 +850,7 @@ protocol ever carries them, that becomes the source and these reads go.
 
 A provider profile lets a Claude chat talk to another service that speaks the same API: a
 name, a base URL, a key, and the model names that service uses. You type all of it in
-Settings on the desktop. P9 ships no preset and no key. Codex chats have no profiles.
+Settings, on the desktop or a signed-in phone. P9 ships no preset and no key. Codex chats have no profiles.
 
 - **Where the key lives.** In `profiles.json` beside the chat ledger, in the daemon's own
   owner-only folder (never the workspace), as plain text: it is not encrypted. On Linux the
@@ -851,18 +860,18 @@ Settings on the desktop. P9 ships no preset and no key. Codex chats have no prof
   start with no shell, the short allow-list environment and a 10 s limit, reads the first
   line, and keeps the key in memory only for that start. The command is split on spaces
   into a program and its arguments; nothing in it is read by a shell.
-- **Who can set one.** The desktop window only. The phone, the P9 MCP server and agents have
-  no route to add, change or remove a profile, or to read its base URL, its key or its
-  command. The command is run as you, by the
-  daemon; the desktop window can already open a real terminal, so it gains nothing by it.
-- **On the phone (threat model row O48p).** A signed-in phone reads each profile's id, name
-  and model names (`GET /profiles/names`), so its New chat can offer them, and starts a chat
-  on one with the same request the desktop sends. That read never holds the base URL, the
-  key, the key command or whether one is set, and the desktop's `/profiles` routes answer a
-  phone 404. A chat started from the phone runs on the computer P9 runs on, with that
-  profile's key, exactly as one started at the desktop: everything under "Where the key
-  goes" and "What the service sees" holds for it. The phone has no notice beside the row;
-  the choice of service was made when the profile was typed on the desktop.
+- **Who can set one.** The desktop window and a signed-in phone. The P9 MCP server and agents
+  have no route to add, change or remove a profile, or to read its base URL, its key or its
+  command. The command is run as you, by the daemon; both can already open a real terminal,
+  so they gain nothing by it.
+- **On the phone (threat model row O48p).** A signed-in phone reads and writes profiles as the
+  desktop does (`/profiles`): each one's id, name, base URL, model names and whether a key or
+  a command is set. No answer ever holds the key or the command, on either screen: a key
+  typed on the phone goes to the daemon over the phone's own https address and does not come
+  back. `GET /profiles/names` stays for a window whose linked machine runs an older P9. A chat
+  started from the phone runs on the computer P9 runs on, with that profile's key, exactly as
+  one started at the desktop: everything under "Where the key goes" and "What the service
+  sees" holds for it.
 - **What an agent can read.** `list_providers` (§ Delegate) gives a chat's agent each
   profile's id, name and model names, and nothing else of it: what it needs to name a profile
   in `open_chat` or in a sprint's roles.json, the same choice the desktop's pickers give you.
@@ -980,7 +989,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   unarchived within the hours, and a sprint's chats while it is paused (a worker's ready report with
   no verdict counts as use when it was made). A message or Sprint View note from you to a chat the
   check archived brings it back, with its lead and workers (your own archive stays). Nothing is deleted, and no agent can set it or start the check.
-- **Notices to a parent (O197).** P9's notices (a worker's ready report, approval, question, compacting or turn end, and a sprint's pause or resume) go as a note, which starts no turn, unless Settings > Notices sets that kind to message (by default approvals and questions); a notice set to message may start a turn only in an open parent, never a stopped or archived one. Only the desktop sets it.
+- **Notices to a parent (O197).** P9's notices (a worker's ready report, approval, question, compacting or turn end, and a sprint's pause or resume) go as a note, which starts no turn, unless Settings > Notices sets that kind to message (by default approvals and questions); a notice set to message may start a turn only in an open parent, never a stopped or archived one. The desktop and a signed-in phone set it.
 - **A worker starts on what its parent names.** Settings has no worker rows. `open_chat` may name
   any provider P9 runs (a profile as `profile:<id>`), model and effort; left out, the worker starts on
   Settings > New chats start in for its agent, else its parent's, else the agent's default. A provider
@@ -1035,7 +1044,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     that carried the note and failed. After a second such failure the note is dropped from the
     waiting list; it stays in the chat's history.
 - **Asks.** `ask_user` keeps an agent's question (at most 10 open per chat, with short limits on each field) in P9's
-  database and returns at once; nothing is stored while Settings > Chats (a phone's Settings > General) > "Agents can ask without stopping" is off
+  database and returns at once; nothing is stored while Settings > Chat Focus > "Agents can ask without stopping" is off
   (the default), and no tool turns it on. `withdraw_ask` and `chose_ask` touch only the caller's own. With `ifNoAnswer` a
   choice, P9 tells the agent to go on with that choice when its time (10 minutes unless it says) is up. That message is P9's,
   says it is not the user's answer or approval, and widens nothing: the chat keeps its mode and its approvals still ask. The
@@ -2540,7 +2549,7 @@ answers whichever screen the window loaded (https or http only).
   locked file that git lists as changed shows its changed lines here.
 - **Written text.** Write it, in the Commit and Open PR dialogs, has an agent write the message, or the PR's title and
   body (`action: 'write'`, `kind` `commit` or `pr`). Who writes it is one P9-wide choice in Settings > Git (prefs
-  `git-writer`, `GET`/`POST /git-writer`, desktop only): an agent or provider profile P9 offers, with a model and effort
+  `git-writer`, `GET`/`POST /git-writer`, on the desktop and a signed-in phone): an agent or provider profile P9 offers, with a model and effort
   from its own lists, or none, the chat's own agent, model and effort; and the person's own words on how to write it, at
   most 2,000 characters. The daemon reads, on the frozen config as the status does (no filter, textconv or external diff
   runs): for a commit, the picked files' `git diff` against `HEAD` (a new file against the null device, a rename with its

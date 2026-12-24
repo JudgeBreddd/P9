@@ -148,6 +148,67 @@ test('a signed-in phone gets the desktop\'s answer on every opened route, and no
   assert.deepEqual(await nothing(), after, 'a revoked phone changed nothing');
 });
 
+test('a signed-in phone reads and changes every setting the desktop does, and no answer holds a profile\'s key or command', { timeout: 180000 }, async (t) => {
+  const { server, chat, session } = await start(t);
+  const mcp = await mcpToken(server, chat), link = (await linkPeer(t, server)).token;
+  // [path, the desktop's change, the phone's change]: each is refused to everyone else first.
+  const routes = [
+    ['/terminal-greeting', { show: true }, { show: false }],
+    ['/start-defaults', { set: { claude: { effort: 'low' } } }, { set: { claude: { effort: 'high' } } }],
+    ['/git-writer', { style: 'One line.' }, { style: 'Two lines.' }],
+    ['/notices', { set: { ready: 'note' } }, { set: { ready: 'message' } }],
+    ['/auto-archive', { hours: 720 }, { hours: 2160 }],
+    ['/idle-stop', { minutes: 240 }, { minutes: 1440 }],
+  ];
+  const profile = (name) => ({ name, baseUrl: 'https://models.example.test/api', models: ['m-1'], key: 'sk-' + name + '-0001' });
+  const read = async () => { const all = {}; for (const route of [...routes.map(([r]) => r), '/profiles', '/usage']) all[route] = (await server.desk(route)).body; return { ...all, '/usage': all['/usage'].telemetryTab }; };
+  const before = await read();
+  for (const [route, , body] of routes) { await turnedAway(server, 'GET', route, undefined, { session, mcp, link }); await turnedAway(server, 'POST', route, body, { session, mcp, link }); }
+  await turnedAway(server, 'POST', '/telemetry-tab', { show: false }, { session, mcp, link });
+  await turnedAway(server, 'GET', '/profiles', undefined, { session, mcp, link });
+  await turnedAway(server, 'POST', '/profiles', profile('late'), { session, mcp, link });
+  await turnedAway(server, 'DELETE', '/profiles/' + randomUUID(), undefined, { session, mcp, link });
+  assert.deepEqual(await read(), before, 'a refused caller changed nothing');
+
+  for (const [route, desk, phone] of routes) {
+    const one = await server.desk(route, 'POST', desk), was = await server.desk(route);
+    assert.equal(one.status, 200, `the desktop's ${route}: ${one.text}`);
+    const two = await server.remote(route, { method: 'POST', session, body: phone });
+    assert.equal(two.status, 200, `the phone's ${route}: ${two.text}`);
+    assert.deepEqual(Object.keys(two.body), Object.keys(one.body), route + ': the same answer');
+    const now = await server.desk(route);
+    assert.notDeepEqual(now.body, was.body, route + ': the phone\'s change is kept');
+    assert.deepEqual((await server.remote(route, { session })).body, now.body, route + ': the phone reads what the desktop does');
+    // A value the desktop is refused is refused here in the same words.
+    const bad = { nope: 1 }, refused = await server.desk(route, 'POST', bad), here = await server.remote(route, { method: 'POST', session, body: bad });
+    assert.equal(refused.status, 400, route);
+    assert.deepEqual([here.status, here.body], [refused.status, refused.body], route);
+  }
+  assert.equal((await server.remote('/telemetry-tab', { method: 'POST', session, body: { show: false } })).status, 200);
+  assert.equal((await server.desk('/usage')).body.telemetryTab, false);
+
+  // Profiles: made, changed and removed from the phone. The key and the command go in and never come out.
+  const secrets = ['sk-Phone-0001', 'print-my-key'], answers = [];
+  const ask = async (method, route, body) => { const r = await server.remote(route, { method, session, body }); answers.push(r.text); return r; };
+  const made = await ask('POST', '/profiles', profile('Phone'));
+  assert.equal(made.status, 200, made.text);
+  const { id } = made.body.profile;
+  assert.equal(made.body.profile.secret, 'key');
+  const changed = await ask('POST', '/profiles', { id, name: 'Phone', baseUrl: 'https://models.example.test/api', models: ['m-1', 'm-2'], command: '/usr/bin/print-my-key now' });
+  assert.deepEqual([changed.status, changed.body.profile?.secret], [200, 'command'], changed.text);
+  assert.deepEqual((await ask('GET', '/profiles')).body, (await server.desk('/profiles')).body);
+  await ask('GET', '/profiles/names');
+  for (const secret of secrets) assert.ok(!answers.join().includes(secret), 'an answer holds ' + secret);
+  assert.equal((await ask('DELETE', '/profiles/' + id)).status, 200);
+  assert.deepEqual((await server.desk('/profiles')).body.profiles, []);
+
+  const last = await read();
+  await revoke(server);
+  for (const [route, , body] of routes) for (const method of ['GET', 'POST']) assert.equal((await server.remote(route, { method, session, body: method === 'POST' ? body : undefined })).status, 401, `revoked: ${method} ${route}`);
+  assert.equal((await server.remote('/profiles', { method: 'POST', session, body: profile('late') })).status, 401);
+  assert.deepEqual(await read(), last, 'a revoked phone changed nothing');
+});
+
 test('a signed-in phone manages devices and linked machines as the desktop does; a linked machine\'s window only reads them', { timeout: 240000 }, async (t) => {
   const { server, chat, browser, session } = await start(t);
   const mcp = await mcpToken(server, chat), { window, token: link } = await linkPeer(t, server), other = await remoteDaemon(t);
@@ -340,6 +401,7 @@ async function phoneBrowser(browser, server, session) {
   await context.addInitScript((csrf) => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); sessionStorage.setItem('p9-csrf', csrf); }, session.csrf);
   return context;
 }
+const settingsPage = (page, name) => page.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name, exact: true }).click();
 
 test('at 390 px a phone commits, edits a macro, links a checkout and adds a skill', { timeout: 150000 }, async (t) => {
   const { server, project, chat, browser, session, site } = await start(t);
@@ -602,6 +664,7 @@ test('at 390 px a phone lets a device in, removes one, links a machine and appro
     await page.getByText('echo:hello', { exact: true }).waitFor({ timeout: 30000 });
     await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await settingsPage(page, 'Remote Connect');
   };
   await page.goto(server.origin + '/next/#chat=' + chat);
   await settings();
@@ -683,6 +746,7 @@ test('at 390 px a window signed in from a linked machine shows devices and links
   await page.getByText('echo:hello', { exact: true }).waitFor({ timeout: 30000 });
   await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await settingsPage(page, 'Remote Connect');
   const machines = page.locator('[data-slot="settings-machines"]');
   await machines.waitFor();
   await page.locator('[data-slot="settings-devices"]').getByText('Kitchen tablet').waitFor();
@@ -697,4 +761,78 @@ test('at 390 px a window signed in from a linked machine shows devices and links
   await devices.getByText('Kitchen tablet').waitFor();
   await devices.scrollIntoViewIfNeeded();
   await both(page, 'phone-devices-linked-window');
+});
+
+test('at 390 px a phone has the desktop\'s Settings pages, and adds a provider profile', { timeout: 150000 }, async (t) => {
+  const { server, chat, browser, session } = await start(t);
+  assert.equal((await server.desk(`/chat/${chat}/prompt`, 'POST', { text: 'hello' })).status, 202);
+  const page = await (await phoneBrowser(browser, server, session)).newPage(), errors = [], refused = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  // An archive check that ran while the phone was closed, as the daemon's record of it.
+  await page.route('**/auto-archive', async (r) => {
+    if (r.request().method() !== 'GET') return r.continue();
+    return r.fulfill({ json: { ...(await server.desk('/auto-archive')).body, checks: [{ hours: 48, at: 1_700_000_000_000, count: 3 }] } });
+  });
+  // A mode picked on the desktop: the phone's own is another setting, so the page says what workers start in.
+  assert.equal((await server.desk('/start-defaults', 'POST', { set: { claude: { mode: 'Bypass permissions' } } })).status, 200);
+  await page.goto(server.origin + '/next/#chat=' + chat);
+  await page.getByText('echo:hello', { exact: true }).waitFor({ timeout: 30000 });
+  await until(() => page.evaluate(() => localStorage.getItem('p9-archived-said') === '[1700000000000]'), 'the archive check, said on the phone');
+  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+  page.on('response', (r) => { if (r.status() >= 400) refused.push(r.status() + ' ' + new URL(r.url()).pathname); });
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const win = page.locator('[data-slot="settings-window"]');
+  const fits = async (name, first) => {
+    if (name !== 'General') await settingsPage(page, name);
+    await first.waitFor({ timeout: 15000 });
+    await page.waitForTimeout(500); // the page's other groups answer
+    assert.deepEqual(await sticksOut(page, '[data-slot="settings-window"]'), [], name + ' fits 390 px');
+    await both(page, 'phone-settings-' + name.toLowerCase().replace(' ', '-'));
+  };
+  await fits('General', win.getByRole('checkbox', { name: 'Show Tokens and Cost in Usage' }));
+  await win.locator('[data-slot="settings-sprints"]').getByText('A branch per worker').waitFor();
+  const greeting = win.getByRole('checkbox', { name: /welcome message/ });
+  await greeting.click();
+  await until(async () => (await server.desk('/terminal-greeting')).body.show === false, 'the greeting');
+  await fits('Git', win.getByRole('textbox', { name: 'How to write it' }));
+  await win.getByRole('textbox', { name: 'How to write it' }).fill('Short and plain.');
+  await win.getByRole('textbox', { name: 'How to write it' }).blur();
+  await until(async () => (await server.desk('/git-writer')).body.style === 'Short and plain.', 'the writing style');
+  await fits('Bento', win.locator('[data-slot="bento-files"]'));
+  await fits('Remote Connect', win.locator('[data-slot="settings-devices"]'));
+  await fits('Chat Focus', win.locator('[data-slot="settings-starts"]'));
+  for (const slot of ['settings-notices', 'settings-chats', 'settings-starts']) { await win.locator(`[data-slot="${slot}"]`).scrollIntoViewIfNeeded(); await both(page, 'phone-' + slot); }
+  const workers = win.getByText(/^Workers of Claude start in Bypass permissions/);
+  await workers.waitFor();
+  await win.getByRole('button', { name: 'Workers of Claude: clear' }).click();
+  await workers.waitFor({ state: 'detached' });
+  assert.equal((await server.desk('/start-defaults')).body.claude.mode, undefined, 'cleared from the phone');
+  // The other way round: the phone has its own mode and the daemon has none, so workers start in the agent's own.
+  await win.getByRole('button', { name: 'Default mode for Claude' }).click();
+  await page.getByRole('menuitemradio', { name: 'Manual', exact: true }).click();
+  await until(async () => (await server.desk('/start-defaults')).body.claude.mode === 'Manual', 'the phone\'s mode');
+  assert.equal((await server.desk('/start-defaults', 'POST', { set: { claude: { mode: '' } } })).status, 200);
+  await settingsPage(page, 'Git'); await settingsPage(page, 'Chat Focus');
+  await win.getByText(/^Workers of Claude start in Auto .* no pick is kept for them/).waitFor();
+  assert.deepEqual(await sticksOut(page, '[data-slot="settings-window"]'), [], 'the workers line fits 390 px');
+  await win.getByRole('button', { name: 'Workers of Claude: use Manual' }).click();
+  await until(async () => (await server.desk('/start-defaults')).body.claude.mode === 'Manual', 'workers start in the phone\'s mode');
+
+  await win.getByRole('button', { name: 'Add a profile' }).click();
+  const form = win.locator('[data-slot="profile-form"]');
+  await form.getByRole('textbox', { name: 'Name' }).fill('Far Cloud');
+  await form.getByRole('textbox', { name: 'Base URL' }).fill('https://models.example.test/api');
+  await form.getByRole('textbox', { name: 'Models' }).fill('glm-5.3');
+  await form.getByLabel('Key', { exact: true }).fill('sk-from-the-phone-0001');
+  await form.scrollIntoViewIfNeeded();
+  assert.deepEqual(await sticksOut(page, '[data-slot="settings-window"]'), [], 'the profile form fits 390 px');
+  await both(page, 'phone-profile-form');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await win.getByText('Far Cloud', { exact: true }).waitFor({ timeout: 10000 });
+  const { profiles } = (await server.desk('/profiles')).body;
+  assert.deepEqual(profiles.map((p) => [p.name, p.models, p.secret]), [['Far Cloud', ['glm-5.3'], 'key']]);
+  assert.ok(!(await page.content()).includes('sk-from-the-phone-0001'), 'the page keeps no key');
+  await both(page, 'phone-profile-saved');
+  assert.deepEqual(refused, [], 'Settings asked nothing the daemon refuses a phone');
+  assert.deepEqual(errors, []);
 });

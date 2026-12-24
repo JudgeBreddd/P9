@@ -10,10 +10,9 @@ import { NOTICES, CHATS, DELEGATION, hoursText, minutesText } from "../delegatio
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { modes, LOOSE } from "../helpers.mjs"
 import { defaultMode } from "../security.mjs"
-import { phoneChat, phoneRequest } from "./phone-chat.mjs"
+import { ownCall, ownChat } from "./phone-chat.mjs"
 import { lastModels, lastPickers, listDef, pickerKind } from "../model-lists.mjs"
 
-const p9 = () => (window as any).p9
 const Heading = ({ title, info }: { title: string; info: string }) => <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground" title={info}>{title}</span>
 const Note = ({ children, alert }: { children: React.ReactNode; alert?: boolean }) =>
   <p role={alert ? "alert" : undefined} className={"py-2 text-xs " + (alert ? "text-destructive" : "text-muted-foreground")}>{children}</p>
@@ -32,7 +31,7 @@ function Notices() {
     const n = ++read.current, fail = () => { if (n === read.current) setFailed(true) }
     setFailed(false)
     const late = setTimeout(fail, 10000)
-    p9().chat("notices", {}).then((r: any) => {
+    ownCall("notices", {}).then((r: any) => {
       clearTimeout(late)
       if (r?.status !== 200 || !r.body) return fail()
       setNotices((now) => now ?? r.body); setFailed(false)
@@ -43,7 +42,7 @@ function Notices() {
     const n = ++seq.current
     setWant((w) => ({ ...w, [k]: [v, n] })); setNote("")
     saves.current = saves.current.then(async () => {
-      const r = await p9().chat("notices", { set: { [k]: v } }).catch(() => null)
+      const r = await ownCall("notices", { set: { [k]: v } }).catch(() => null)
       setWant((w) => { if (w[k]?.[1] !== n) return w; const { [k]: _, ...rest } = w; return rest })
       if (r?.status === 200) setNotices(r.body); else setNote(NOTICES.notSaved)
     })
@@ -66,14 +65,13 @@ function Notices() {
   )
 }
 
-// The Asks switch, also on a phone's Settings: a phone has no window bridge, so it goes through the phone's.
-const asksCall = (body?: { on?: boolean; warm?: boolean }): Promise<any> => (p9()?.chat?.bind(p9()) ?? phoneChat())(body ? "asksSetting" : "asks", body ?? {})
 // under it, whether a long chat waiting on one has its cache kept warm (the daemon leaves warm out while it is on).
 const WARM = {
   title: "Keep long chats warm while they wait on you",
   note: "Claude chats only. About once an hour, for up to 8 hours, P9 sends a waiting chat a tiny message so your answer doesn't cost a full re-read. Each one is a small turn on your usage.",
 }
-export function Asks() {
+const asksCall = (body?: { on?: boolean; warm?: boolean }): Promise<any> => ownCall(body ? "asksSetting" : "asks", body ?? {})
+function Asks() {
   const [asks, setAsks] = React.useState<boolean | null>(null)
   const [warm, setWarm] = React.useState(true)
   const [note, setNote] = React.useState("")
@@ -97,10 +95,10 @@ export function Asks() {
   </>
 }
 
-// Who may start workers (the daemon's GET and POST /delegation; a phone's straight to them). Worker rows are gone: a
+// Who may start workers (the daemon's GET and POST /delegation). Worker rows are gone: a
 // worker starts on what its parent names, else New chats start in.
-const delegation = (start?: string): Promise<any> => (p9()?.chat ? p9().chat("delegation", start ? { start } : {}) : phoneRequest(start ? "POST" : "GET", "/delegation", start ? { start } : undefined))
-export function Workers() {
+const delegation = (start?: string): Promise<any> => ownCall("delegation", start ? { start } : {})
+function Workers() {
   const [start, setStart] = React.useState<string | null>(null)
   const [note, setNote] = React.useState("")
   React.useEffect(() => { delegation().then((r: any) => { if (r?.status === 200) setStart(r.body.start); else setNote(CHATS.failed) }, () => setNote(CHATS.failed)) }, [])
@@ -150,10 +148,10 @@ function PromptEdit({ kind, name, prompt, save }: { kind: string; name: string; 
     </Popover>
   )
 }
-// The front chat's switch, beside Asks and on a phone's Settings too (through the phone's bridge, as Asks). Off until the user
+// The front chat's switch, beside Asks. Off until the user
 // turns it on; a save tells the live store ('p9:front'), so the button shows or hides at once.
-const frontCall = (body?: { on: boolean } | { wake: boolean } | { prompt: string; text: string | null }): Promise<any> => (p9()?.chat?.bind(p9()) ?? phoneChat())(body === undefined ? "front" : "frontSetting", body ?? {})
-export function Front() {
+const frontCall = (body?: { on: boolean } | { wake: boolean } | { prompt: string; text: string | null }): Promise<any> => ownCall(body === undefined ? "front" : "frontSetting", body ?? {})
+function Front() {
   const [front, setFront] = React.useState<{ on: boolean; wake?: boolean; name: string; prompts?: Record<string, Prompt> } | null>(null)
   const [note, setNote] = React.useState("")
   React.useEffect(() => {
@@ -188,19 +186,19 @@ function Chats() {
   const [idleNote, setIdleNote] = React.useState("")
   // Read once per opening of Settings: a P9 without the routes, or one that failed, is not asked again in a loop.
   React.useEffect(() => {
-    p9().chat("autoArchive", {}).then((r: any) => { if (r?.status === 200) setArchive(r.body); else setNone(r?.status === 404 ? "none" : "failed") }, () => setNone("failed"))
-    p9().chat("idleStop", {}).then((r: any) => { if (r?.status === 200) setIdle(r.body); else setIdleNote(r?.status === 404 ? CHATS.idleNone : CHATS.idleFailed) }, () => setIdleNote(CHATS.idleFailed))
+    ownCall("autoArchive", {}).then((r: any) => { if (r?.status === 200) setArchive(r.body); else setNone(r?.status === 404 ? "none" : "failed") }, () => setNone("failed"))
+    ownCall("idleStop", {}).then((r: any) => { if (r?.status === 200) setIdle(r.body); else setIdleNote(r?.status === 404 ? CHATS.idleNone : CHATS.idleFailed) }, () => setIdleNote(CHATS.idleFailed))
   }, [])
   const hours = async (h: number) => {
-    const r = await p9().chat("autoArchive", { hours: h }).catch(() => null)
+    const r = await ownCall("autoArchive", { hours: h }).catch(() => null)
     if (r?.status === 200) { setArchive(r.body); setArchiveNote(r.body.archived ? CHATS.archived(r.body.archived, r.body.hours) : "") } else setArchiveNote(CHATS.notSaved)
   }
   const days = async (d: number) => {
-    const r = await p9().chat("autoArchive", { days: d }).catch(() => null)
+    const r = await ownCall("autoArchive", { days: d }).catch(() => null)
     if (r?.status === 200) { setArchive((a) => ({ ...a, ...r.body })); setArchiveNote("") } else setArchiveNote(CHATS.notSaved)
   }
   const minutes = async (m: number) => {
-    const r = await p9().chat("idleStop", { minutes: m }).catch(() => null)
+    const r = await ownCall("idleStop", { minutes: m }).catch(() => null)
     if (r?.status === 200) { setIdle(r.body); setIdleNote(r.body.stopped ? CHATS.stopped(r.body.stopped) : "") } else setIdleNote(CHATS.notSaved)
   }
   return (
@@ -228,11 +226,12 @@ function Chats() {
   )
 }
 
-// New chats start in: the old screen's rows. The mode is this computer's
-// (p9-mode-default:, read by startMode) and also sent to the daemon, which a worker started under Unrestricted starts in;
+// New chats start in: the old screen's rows. The mode is this device's (p9-mode-default:, read by startMode, and set by
+// Unrestricted mode too) and a pick is also sent to the daemon, which a worker started under Unrestricted starts in; where
+// the daemon keeps another one, picked on another device, or none, the row says so and can put this device's in its place;
 // the model and effort are the daemon's (newChatDefaults), which the live store reads at each New chat.
 type Opt = { value: string; name: string }
-type Starts = Record<string, { model?: string; effort?: string }> & { rev?: number }
+type Starts = Record<string, { model?: string; effort?: string; mode?: string }> & { rev?: number }
 // One save out at a time, in the order picked: the daemon could apply two sent at once in the other order.
 // Module scope, so closing and reopening Settings keeps one queue; it never stays rejected.
 let startsQueue: Promise<unknown> = Promise.resolve()
@@ -241,19 +240,20 @@ function StartsIn() {
   const [mode, setMode] = React.useState<Record<string, string>>(() => Object.fromEntries(Object.keys(modes).map((a) => [a, defaultMode(a) || ""])))
   const [ask, setAsk] = React.useState<{ a: string; m: string } | null>(null)
   const [note, setNote] = React.useState("")
+  const [saving, setSaving] = React.useState<string | null>(null) // the agent whose mode is on its way to the daemon
   // Each agent by the catalog's name (its short name first); read here, so the startup bundle carries none of it.
-  const [agentsById, setAgentsById] = React.useState<Record<string, { name: string; effortDefaultFrom?: string }>>({})
-  React.useEffect(() => { p9().chat("agents", {}).then((r: any) => { if (Array.isArray(r?.body?.agents)) setAgentsById(Object.fromEntries(r.body.agents.map((a: any) => [a.id, { name: a.short || a.name || a.id, effortDefaultFrom: a.effortDefaultFrom }]))) }, () => {}) }, [])
+  const [agentsById, setAgentsById] = React.useState<Record<string, { name: string; auto?: string; effortDefaultFrom?: string }>>({})
+  React.useEffect(() => { ownCall("agents", {}).then((r: any) => { if (Array.isArray(r?.body?.agents)) setAgentsById(Object.fromEntries(r.body.agents.map((a: any) => [a.id, { name: a.short || a.name || a.id, auto: a.auto, effortDefaultFrom: a.effortDefaultFrom }]))) }, () => {}) }, [])
   // The daemon counts up rev with each save it applies: the highest answer is what it kept, whatever order they arrive in.
   const rev = React.useRef(-1)
   // What the daemon kept goes to the open chats' menus too ("(Default)" on what a new chat starts on).
   const take = (b: Starts) => { if (Number.isSafeInteger(b?.rev) ? b.rev! >= rev.current : true) { rev.current = b.rev ?? rev.current; setStarts(b); window.dispatchEvent(new CustomEvent("p9-new-chat-defaults", { detail: b })) } }
   // Read behind any save still out from before Settings was closed, so it shows what that save kept.
-  React.useEffect(() => { startsQueue = startsQueue.then(() => p9().chat("newChatDefaults", {})).then((r: any) => { if (r?.status === 200 && r.body) take(r.body) }).catch(() => {}) }, [])
+  React.useEffect(() => { startsQueue = startsQueue.then(() => ownCall("newChatDefaults", {})).then((r: any) => { if (r?.status === 200 && r.body) take(r.body) }).catch(() => {}) }, [])
   const save = (a: string, kind: string, v: string) => {
     setNote("")
     const run = startsQueue.then(async () => {
-      const r = await p9().chat("newChatDefaults", { set: { [a]: { [kind]: v } } }).catch(() => null)
+      const r = await ownCall("newChatDefaults", { set: { [a]: { [kind]: v } } }).catch(() => null)
       if (r?.status === 200 && r.body) take(r.body); else setNote(CHATS.notSaved)
     })
     startsQueue = run.catch(() => {})
@@ -261,7 +261,7 @@ function StartsIn() {
   }
   const setStart = (a: string, m: string) => {
     m ? localStorage.setItem("p9-mode-default:" + a, m) : localStorage.removeItem("p9-mode-default:" + a)
-    setMode((now) => ({ ...now, [a]: m })); save(a, "mode", m)
+    setMode((now) => ({ ...now, [a]: m })); setSaving(a); void save(a, "mode", m).finally(() => setSaving(null))
   }
   // A loosened mode asks first, in red, unless Don't show again was ticked for it (the old screen's looseOk).
   const pickMode = (a: string, m: string) => (LOOSE as Record<string, string>)[m] && !localStorage.getItem("p9-mode-ok:" + m) ? setAsk({ a, m }) : setStart(a, m)
@@ -281,8 +281,12 @@ function StartsIn() {
         const defaultEffortLabel = fallback && starts?.[fallback]?.effort
           ? `Use ${agentsById[fallback]?.name ?? fallback}'s default effort`
           : "Agent's default" + own(el, def?.pickers?.[effort?.id])
+        const mine = mode[a] ?? "", kept = starts?.[a]?.mode
+        // With none kept, workers start in the agent's own worker mode.
+        const workers = kept || (starts && mine ? agentsById[a]?.auto : undefined)
         return (
-          <Row key={a} title={name} note={ml.length || el.length ? undefined : `Start one ${name} chat first: its models and efforts are listed here after that.`}>
+          <React.Fragment key={a}>
+          <Row title={name} note={ml.length || el.length ? undefined : `Start one ${name} chat first: its models and efforts are listed here after that.`}>
             <div className="flex flex-wrap justify-end gap-1.5">
               <Pick label={`Default mode for ${name}`} value={mode[a] ?? (defaultMode(a) || "")} off={false} change={(v) => pickMode(a, v)}
                 choices={[["", "Last mode picked"], ...(modes as Record<string, string[]>)[a].map((m) => [m, m] as [string, string])]} />
@@ -292,6 +296,12 @@ function StartsIn() {
                 choices={[["", defaultEffortLabel], ...el.map((o) => [o.value, o.name] as [string, string])]} />
             </div>
           </Row>
+          {workers && workers !== mine && saving !== a && (
+            <Row title="" note={`Workers of ${name} start in ${workers} while Unrestricted mode is on: ${kept ? "it was picked on another device or earlier" : "no pick is kept for them"}.`}>
+              <Button variant="outline" size="sm" aria-label={`Workers of ${name}: ${mine ? "use " + mine : "clear"}`} onClick={() => save(a, "mode", mine)}>{mine ? "Use " + mine : "Clear"}</Button>
+            </Row>
+          )}
+          </React.Fragment>
         )
       })}
       {!starts && agents.length > 0 && <Note>Reading the default models and efforts from P9…</Note>}
@@ -311,9 +321,9 @@ function StartsIn() {
     </div>
   )
 }
-const STARTS_INFO = "The mode a new chat starts in, per agent. Last mode picked: the mode you picked last in a chat. Full access and Bypass permissions ask first, in red, unless you ticked Don't show again for them; a loosened last pick does not start a new chat on its own. The agent lock still wins."
+const STARTS_INFO = "The mode a new chat started on this device starts in, per agent; the model and effort are the same on all of them. Last mode picked: the mode you picked last in a chat. Full access and Bypass permissions ask first, in red, unless you ticked Don't show again for them; a loosened last pick does not start a new chat on its own. The agent lock still wins."
 
 export default function ChatFocusPage() {
-  if (!p9()?.chat) return <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>
+  if (!ownChat()) return <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>
   return <div className="flex flex-col"><StartsIn /><Chats /><Notices /></div>
 }

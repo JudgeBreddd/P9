@@ -45,7 +45,7 @@ export function Remote() {
   const [err, setErr] = React.useState("")
   // The remote whose key offer was just armed: its row says what happens next, as nothing else changes until then.
   const [keyArmed, setKeyArmed] = React.useState("")
-  React.useEffect(() => { p9().server().then(setS, () => {}) }, [])
+  React.useEffect(() => { p9()?.server?.().then(setS, () => {}) }, [])
   if (!s || !p9()?.remotes) return null
   const { host, connected, error, hosts = [], remotes = [], keep = {}, noKey = [] } = s, all = [...new Set([...remotes, ...hosts])]
   const named = (h: string) => machineName(s, h)
@@ -210,6 +210,6 @@ function SendFiles({ at }: { at?: SettingsAt | null }) {
 
 export default function RemotePage({ at }: { at?: SettingsAt | null }) {
   const [turned, setTurned] = React.useState(0)
-  if (!p9()?.xferPlan && !p9()?.remotes && !p9()?.chat) return <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>
+  if (!p9()?.xferPlan && !p9()?.remotes && !ownChat()) return <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>
   return <div className="flex flex-col"><YourMachines turned={() => setTurned((n) => n + 1)} /><Remote /><Devices turned={turned} /><SendFiles at={at} /></div>
 }

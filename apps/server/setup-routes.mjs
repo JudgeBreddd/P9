@@ -216,17 +216,17 @@ export function setupRoutes(outer) {
     const made = await outer.terminals.create({}, { cwd: outer.workspace, typed: command });
     return outer.reply(c, made.terminal ? { status: 201, terminal: made.terminal, command } : { ...made, command });
   });
-  // Desktop only: { show: boolean }, for terminals made from then on (a running shell keeps what it printed).
-  outer.app.get('/terminal-greeting', (c) => c.json({ show: outer.greeting() }));
-  outer.app.post('/terminal-greeting', async (c) => {
+  // { show: boolean }, for terminals made from then on (a running shell keeps what it printed).
+  outer.api.get('/terminal-greeting', (c) => c.json({ show: outer.greeting() }));
+  outer.api.post('/terminal-greeting', async (c) => {
     const body = await outer.json(c);
     if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'show' || typeof body.show !== 'boolean') return c.json({ error: 'request-refused' }, 400);
     outer.ledger.db.prepare("INSERT INTO prefs (key, value) VALUES ('terminal-greeting', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(body.show ? 'on' : 'off');
     return c.json({ show: outer.greeting() });
   });
-  // Desktop only, Settings > General: { show: boolean }, whether the Usage window and the phone's Usage screen have the
+  // Settings > General: { show: boolean }, whether the Usage window and the phone's Usage screen have the
   // Tokens and Cost tabs (A3). Recording is not touched.
-  outer.app.post('/telemetry-tab', async (c) => {
+  outer.api.post('/telemetry-tab', async (c) => {
     const body = await outer.json(c);
     if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'show' || typeof body.show !== 'boolean') return c.json({ error: 'request-refused' }, 400);
     outer.ledger.db.prepare("INSERT INTO prefs (key, value) VALUES ('telemetry-tab', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(body.show ? 'on' : 'off');
@@ -240,16 +240,16 @@ export function setupRoutes(outer) {
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => !['start', 'max', 'workers', 'setup'].includes(k)) || !['off', 'ask', 'agent'].includes(body.start)) return c.json({ error: 'request-refused' }, 400);
     return c.json(outer.chat.setDelegation({ start: body.start }));
   });
-  // Desktop only, Settings > New chats start in (O133): each agent's Default model and Default effort; O137: and Default mode
+  // Settings > New chats start in (O133): each agent's Default model and Default effort; O137: and Default mode
   // ('' clears it; else one of that agent's own mode names), which a worker started under Unrestricted starts in.
   const startsOrder = new Map(); // window id -> the n of the last save applied from it (POST below)
-  outer.app.get('/start-defaults', (c) => c.json({ ...outer.chat.newChatDefaults(), rev: outer.chat.startDefaultsRev() })); // N6-2b: rev, the count of saves
+  outer.api.get('/start-defaults', (c) => c.json({ ...outer.chat.newChatDefaults(), rev: outer.chat.startDefaultsRev() })); // N6-2b: rev, the count of saves
   // Body { set: { <agent>: { model?, effort? } }, onlyEmpty?: true }: only the fields named change (see setNewChatDefaults).
   // Query ?window=<id>&n=<count>, both or neither: the window's own id and its count of saves sent. A save the window gave up
   // on (no answer in 10 s) can still arrive after the one it sent next; one numbered below the last applied from that window
   // is not applied, and is answered with what is kept (stale: true), never an error. Per window, as only a window knows its
   // own send order: two windows share no clock, and between them the last save to arrive wins, which rev lets each see.
-  outer.app.post('/start-defaults', async (c) => {
+  outer.api.post('/start-defaults', async (c) => {
     const body = await outer.json(c), agents = Object.keys(outer.chat.newChatDefaults()), str = (x) => typeof x === 'string' && x.length <= 200, set = body?.set;
     const win = c.req.query('window'), n = c.req.query('n'), order = win !== undefined || n !== undefined;
     if (!body || typeof body !== 'object' || Object.keys(body).some((k) => k !== 'set' && k !== 'onlyEmpty') || (body.onlyEmpty !== undefined && body.onlyEmpty !== true)
@@ -264,28 +264,28 @@ export function setupRoutes(outer) {
     }
     return c.json({ ...outer.chat.setNewChatDefaults(set, body.onlyEmpty === true), rev: outer.chat.startDefaultsRev() });
   });
-  // Settings > Git: who writes commit and PR text (chat.mjs gitWriter). Body { provider, model, effort, style }; provider null
-  // is the chat's own agent.
-  outer.app.get('/git-writer', (c) => c.json(outer.chat.gitWriter()));
-  outer.app.post('/git-writer', async (c) => { const r = outer.chat.setGitWriter(await outer.json(c).catch(() => null)); return c.json(r.body ?? { error: r.error }, r.status); });
-  // Desktop only, Settings > Notices (O197): how each kind of P9 notice reaches a parent chat, 'note' or 'message'.
-  outer.app.get('/notices', (c) => c.json(outer.chat.notices()));
+  // Settings > Git: who writes commit and PR text (chat.mjs gitWriter). Body { provider, model, effort, style }, any of them: only
+  // what is named changes. provider null is the chat's own agent.
+  outer.api.get('/git-writer', (c) => c.json(outer.chat.gitWriter()));
+  outer.api.post('/git-writer', async (c) => { const r = outer.chat.setGitWriter(await outer.json(c).catch(() => null)); return c.json(r.body ?? { error: r.error }, r.status); });
+  // Settings > Notices (O197): how each kind of P9 notice reaches a parent chat, 'note' or 'message'.
+  outer.api.get('/notices', (c) => c.json(outer.chat.notices()));
   // Body { set: { <kind>: 'note' | 'message' } }: only the kinds named change.
-  outer.app.post('/notices', async (c) => {
+  outer.api.post('/notices', async (c) => {
     const body = await outer.json(c), kinds = Object.keys(outer.chat.notices()), set = body?.set;
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => k !== 'set') || !set || typeof set !== 'object' || Array.isArray(set)
         || !Object.keys(set).length || !Object.entries(set).every(([k, x]) => kinds.includes(k) && (x === 'note' || x === 'message'))) return c.json({ error: 'bad-request' }, 400);
     return c.json(outer.chat.setNotices(set));
   });
-  // Desktop only, Settings > Chats (O302): the hours a chat goes unused before it is archived, one of ARCHIVE_HOURS (0 never).
+  // Settings > Chats (O302): the hours a chat goes unused before it is archived, one of ARCHIVE_HOURS (0 never).
   // A save runs the check at once and says how many chats it archived. checks: the newest checks that archived any
   // ([{ hours, at, ids, count? }], oldest first; count: an older P9's record, which names no chats), which a window that was not open then says once each; last: the newest as
   // { hours, at, count } (or null), for a window from before checks.
-  outer.app.get('/auto-archive', (c) => { const checks = outer.chat.archiveChecks(), n = checks.at(-1);
+  outer.api.get('/auto-archive', (c) => { const checks = outer.chat.archiveChecks(), n = checks.at(-1);
     return c.json({ hours: outer.chat.archiveAfter(), choices: ARCHIVE_HOURS, days: outer.chat.deleteAfter(), dayChoices: DELETE_DAYS, checks, last: n ? { hours: n.hours, at: n.at, count: Math.max(n.ids.length, n.count ?? 0) } : null }); });
   // The same group's "Delete archived chats after" (retention.mjs): { days }, one of DELETE_DAYS. Its save answers at once;
   // the deletes run after, in steps.
-  outer.app.post('/auto-archive', async (c) => {
+  outer.api.post('/auto-archive', async (c) => {
     const body = await outer.json(c);
     const ok = body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 1
       && (ARCHIVE_HOURS.includes(body.hours) || DELETE_DAYS.includes(body.days));
@@ -296,10 +296,10 @@ export function setupRoutes(outer) {
     try { archived = outer.autoArchive().length; } catch { /* saved all the same: the hourly check tries again */ }
     return c.json({ hours, choices: ARCHIVE_HOURS, days: outer.chat.deleteAfter(), dayChoices: DELETE_DAYS, archived });
   });
-  // Desktop only, Settings > Chats (#646): the minutes a running chat sits unused before it is stopped quietly, one of
+  // Settings > Chats (#646): the minutes a running chat sits unused before it is stopped quietly, one of
   // STOP_MINUTES (0 never). A save runs the check at once and says how many it stopped.
-  outer.app.get('/idle-stop', (c) => c.json({ minutes: outer.chat.stopAfter(), choices: STOP_MINUTES }));
-  outer.app.post('/idle-stop', async (c) => {
+  outer.api.get('/idle-stop', (c) => c.json({ minutes: outer.chat.stopAfter(), choices: STOP_MINUTES }));
+  outer.api.post('/idle-stop', async (c) => {
     const body = await outer.json(c);
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => k !== 'minutes') || !STOP_MINUTES.includes(body.minutes)) return c.json({ error: 'bad-request' }, 400);
     const minutes = outer.chat.setStopAfter(body.minutes);

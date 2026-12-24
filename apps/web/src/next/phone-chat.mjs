@@ -57,6 +57,9 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
 // The daemon this page belongs to, for a Settings page: the window's bridge, else the phone's own; null in neither.
 export const ownChat = () => { const p9 = /** @type {any} */ (globalThis).p9; return p9?.chat ? p9.chat.bind(p9) : document.querySelector('meta[name="p9-remote"]') ? phoneChat() : null; };
 
+// One call to that daemon; a page neither has answers as a daemon that is not there.
+export const ownCall = (/** @type {string} */ action, body = {}) => ownChat()?.(action, body) ?? Promise.resolve({ status: 503, body: { error: 'daemon-unavailable' } });
+
 // No agent ids: the routes that check them (agentTerminal, the agents fetch) are not /next's.
 export function phoneChat(net = {}) {
   const routes = chatRoutes([]);
@@ -64,14 +67,11 @@ export function phoneChat(net = {}) {
     if (!NEXT_ACTIONS.includes(action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) return refused;
     const { op, ...rest } = payload;
     if (action === 'newChatDefaults' && Object.keys(rest).some(k => k !== 'set')) return refused;
-    // The daemon refuses a phone the defaults read, so it is not asked: the phone's menus mark the agent's own start values.
-    if (action === 'newChatDefaults' && !('set' in rest)) return refused;
     const route = (op === undefined || uuid(op)) && routes[action](rest);
     if (!route) return refused;
-    // A phone reads only its profiles' names and models (no address, no key): enough for New chat on a profile.
-    if (action === 'profiles') return phoneRequest('GET', '/profiles/names', undefined, net);
     if (DESKTOP_READS[action]) return DESKTOP_READS[action];
-    const [method, path, body] = route;
-    return phoneRequest(method, path, body, { ...net, op });
+    const [method, path, body] = route, r = await phoneRequest(method, path, body, { ...net, op });
+    // A linked machine on an older P9 answers a phone its profiles' names and models alone: enough for New chat on one.
+    return action === 'profiles' && r.status === 404 ? phoneRequest('GET', '/profiles/names', undefined, net) : r;
   };
 }
