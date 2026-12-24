@@ -3056,7 +3056,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id, 'came-back:' + id); // every pref keyed by the chat, so none outlives it
       const lane = api.backLane(id); // a deleted front chat's back lane goes with it, after this delete
       if (lane) Promise.resolve().then(() => projects.chats.delete(lane)).catch(() => {});
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id); // the back lane's own rows
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id); // the back lane's own rows, and a move's (move.mjs)
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id); listMetaCache.delete(id);
       goals.delete(id); repoCleared.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
@@ -4440,7 +4440,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const move = createMove({ db, ledger, workspace, ownership, row, emit, stopConversation: (id) => stopConversation(id, { quiet: true }), recovered, loose,
         idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined) });
       // O48: the key does not travel, so a profile chat stays on this computer.
-      return { ...move, sendAway: (id) => (ID.test(id) && profileOf(id) ? { status: 409, error: 'move-unavailable', message: 'A chat on a provider profile cannot be sent to a remote: its key stays on this computer.' } : move.sendAway(id)) };
+      const PROFILE = 'A chat on a provider profile cannot be sent to a remote: its key stays on this computer.', keyed = (id) => ID.test(id) && profileOf(id);
+      return { ...move, moveState: async (id, carry) => (keyed(id) ? { status: 200, no: PROFILE } : move.moveState(id, carry)),
+        sendAway: (id, body) => (keyed(id) ? { status: 409, error: 'move-unavailable', message: PROFILE } : move.sendAway(id, body)) };
     })(),
     limitHits,
     liveAccounts,

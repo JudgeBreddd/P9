@@ -1,6 +1,6 @@
 // Attempt 2 items 1-3 (threat model row 78): a remote with no ssh key asks for the password in P9's own window, once, and
 // connects, on /next (P9_NEXT=1) as the window opens after flip day: main and the real ssh path. The setup wizard is
-// checked on /next against a stand-in bridge (next-live-2's setup wizard test).
+// checked on /next against a stand-in bridge (next-live-3's setup wizard test).
 // The stand-in ssh (fake-ssh.mjs) refuses key-only login to a host named password*, as OpenSSH does. Row 79: after a
 // password login P9 offers its own key; a stand-in ssh-keygen beside the stand-in ssh makes it, and home/ plays the remote's home.
 import test from 'node:test';
@@ -181,7 +181,7 @@ test('No ssh key, wrong password: the window says it did not work, Cancel stops,
 });
 
 // Left unticked (Done) or closed with Esc, the key checkbox is a no: nothing made or added, remembered, not offered at the
-// next password login. Settings' Offer again is next-live-2's Settings → Remote Connect test.
+// next password login. Settings' Offer again is next-live-3's Settings → Remote Connect test.
 for (const how of ['Done', 'Escape']) test('Key checkbox ' + (how === 'Done' ? 'unticked' : 'and Esc') + ': nothing is made or added, and the next password login offers nothing', { skip, timeout: 120000 }, async (t) => {
   const local = await daemon(t), remote = await daemon(t), s = await stage(remote);
   await writeFile(path.join(s.profile, 'p9-server.json'), JSON.stringify({ host: 'password-host', remotes: ['password-host'] }));

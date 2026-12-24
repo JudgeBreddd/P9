@@ -1,6 +1,6 @@
 // Hand off (PH5) on the real daemon, the fake agent and a private tmux socket. Hand off is never followed by Enter here:
 // that would start a real Remote Control session. The strip above a chat's composer (the plan, pinned cards) on /next:
-// next-live-2:6783, :6799 and :1673.
+// next-live-3's pinned cards tests and next-live-2's plan bar test.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

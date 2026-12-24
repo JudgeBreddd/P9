@@ -57,6 +57,7 @@
   --ink-1: #f2f4f8;
   --ink-2: #9aa2b2;
   --ink-3: #667085;
+  --ink-on-art: #b3bac8;
   --ink-dark: #000000;
 
   --status-green: #34d399;
@@ -389,6 +390,16 @@ body.kbd .next-phone-nav { display: none; }
 }
 [data-slot="chat-dock"] :is([data-slot="goal-bar"], [data-slot="pinned-card"], [data-slot="pinned-fold"] > summary, [data-slot="worker-report"]) {
   background: linear-gradient(var(--panel), var(--panel)), var(--background);
+}
+
+/* The space art behind the left bar (space-art.tsx). While it is there the bar's small grey text is lighter, and its resting
+   cards are thinner so the picture shows through; without it none of this applies. */
+[data-slot="next-sidebar-surface"]:has(> [data-slot="space-art"]) {
+  --muted-foreground: var(--ink-on-art);
+  --thread-card: 30%;
+  --thread-time: 100%;
+  position: relative;
+  isolation: isolate;
 }
 
 /* Notices rise above an open dialog, as the old screen's toasts do (both sit at z-50; a dialog's portal comes later). */
