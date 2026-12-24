@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AUTOMATIC, limitText, parseLimit, readLimit, reserveOf, setLimit, shareOf, updateLimit } from '../apps/server/memory-limit.mjs';
-import { chatCap, hardCap, poolCaps } from '../apps/server/process-tree.mjs';
+import { chatCap, hardCap, managerDir, poolCaps } from '../apps/server/process-tree.mjs';
+import { chatSlice } from '../apps/server/idle-stop.mjs';
 
 const G = 2 ** 30, near = (a, b) => assert.ok(Math.abs(a - b) < 0.06, `${a} is not ${b}`);
 const old = (high, max) => `[Unit]\nDescription=P9: daemon, chats, terminals and editor host\n[Slice]\nMemoryHigh=${high}\nMemoryMax=${max}\n`;
@@ -93,4 +94,10 @@ test('the setting: Automatic or 25 to 80%, refused under what P9 uses now, never
   assert.deepEqual(fs.readdirSync(path.dirname(b.file)), ['p9.slice'], 'no half-written file is left');
   for (const text of [limitText(null, { max: '8G', mark: 'P9_MEMORY_MAX' }), old('infinity', '6G'), null]) assert.deepEqual(await setLimit(60, box(t, text)), { error: 'limit-not-ours' });
   assert.equal(parseLimit(limitText(null, { high: '5G', mark: 'P9_MEMORY_MAX' })).kind, 'env');
+});
+
+test('the chats\' slice is found from the daemon\'s own cgroup, or from the user manager when the daemon runs outside it', { skip: process.platform !== 'linux' }, () => {
+  assert.equal(chatSlice({ slice: '/own/p9.slice' }, false), '/own/p9.slice');
+  assert.equal(chatSlice({ reason: 'no-user-manager' }, true), path.join(managerDir(), 'p9.slice'));
+  assert.equal(chatSlice({ reason: 'no-user-manager' }, false), null);
 });

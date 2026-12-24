@@ -19,7 +19,7 @@
 // each state (acp-v2.mjs). An agent that says neither would look idle with a command still running.
 import { unsettled } from './delegate.mjs';
 import { SUBAGENT_FILES, TASK_MARKS } from './agents.mjs';
-import { scopeJob } from './process-tree.mjs';
+import { hasUserManager, managerDir, scopeJob, SLICE } from './process-tree.mjs';
 import { findCgroup } from './telemetry.mjs';
 import { closeSync, openSync, readSync, readdirSync, statSync } from 'node:fs';
 import os from 'node:os';
@@ -70,8 +70,11 @@ export const STOP_MINUTES = [0, 61, 120, 240, 1440]; // 0: never. The choices Se
 // once nobody has used it for RECENT (Never too, but server.mjs only asks then when the cap is at its limit), and at
 // most that many stop, least recently used first. Every other rule above still holds. list: the chat list the caller already read.
 export const RECENT = 10 * 60_000; // a chat used this recently is one the user is reading: memory pressure never stops it
+// Where the chats' scopes sit: p9.slice under the user manager. A daemon started outside that manager (an ssh or tty login,
+// a CI runner) still has it start them there, so the slice is found from the uid when not from the daemon's own cgroup.
+export const chatSlice = (own = findCgroup(), managed = hasUserManager()) => own.slice ?? (managed ? path.join(managerDir(), SLICE) : null);
 // job(id): a job left running in that chat's scope; a test passes its own.
-export const scopeJobOf = (chat, slice = () => findCgroup().slice, proc = '/proc') => { let dir; return (id) => { const unit = chat.scopeOf?.(id); if (!unit) return false; dir ??= slice() ?? ''; return !!dir && scopeJob(path.join(dir, unit + '.scope'), proc) != null; }; };
+export const scopeJobOf = (chat, slice = chatSlice, proc = '/proc') => { let dir; return (id) => { const unit = chat.scopeOf?.(id); if (!unit) return false; dir ??= slice() ?? ''; return !!dir && scopeJob(path.join(dir, unit + '.scope'), proc) != null; }; };
 // except: a chat that stays. stop(id, by): what is done with each; the memory guard also asks only for the names.
 export function idleStop({ chat, db, now = Date.now(), only, oldest, list, job = scopeJobOf(chat), except = null, stop = chat.stopIdle, kept = () => false }) {
   const minutes = oldest ? 0 : chat.stopAfter();

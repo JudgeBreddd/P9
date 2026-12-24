@@ -10,13 +10,14 @@ import { biggestCommand, scopeCommands, stopCommand } from '../apps/server/chat-
 import { procStat } from '../apps/server/process-tree.mjs';
 
 const MB = 2 ** 20, temp = (t) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-command-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
-// A scope of made-up programs: [pid, parent, name, MB, ...arguments]; start is the pid's order.
-function scope(t, list) {
+// A scope of made-up programs: [pid, parent, name, MB, ...arguments]; start is the pid's order. leads: the pids that lead
+// their own session.
+function scope(t, list, leads = []) {
   const dir = temp(t);
   fs.writeFileSync(path.join(dir, 'cgroup.procs'), list.map(([pid]) => pid).join('\n') + '\n');
   list.forEach(([pid, ppid, name, mb, ...args], i) => {
     const at = path.join(dir, String(pid)); fs.mkdirSync(at);
-    fs.writeFileSync(path.join(at, 'stat'), `${pid} (${name}) S ${ppid} ${pid} ${'0 '.repeat(16)}${100 + i} 0`);
+    fs.writeFileSync(path.join(at, 'stat'), `${pid} (${name}) S ${ppid} ${pid} ${leads.includes(pid) ? pid : 0} ${'0 '.repeat(15)}${100 + i} 0`);
     fs.writeFileSync(path.join(at, 'status'), `Name:\t${name}\nRssAnon:\t${mb * 1024} kB\nVmSwap:\t0 kB\n`);
     fs.writeFileSync(path.join(at, 'cmdline'), [name, ...args].join('\0') + '\0');
   });
@@ -39,6 +40,12 @@ test('the agent, its adapter and its MCP servers are never a command, nor is one
   const left = scope(t, [[10, 1, 'node', 80], [11, 10, 'claude', 300], [40, 1, 'vite', 2000]]);
   assert.equal(biggestCommand(left, left).pid, 40);
   assert.deepEqual(scopeCommands(path.join(left, 'none'), left), { commands: [], alone: 0 });
+});
+
+test('a command whose shell became its program is named and can be stopped; an MCP server beside it is not a command', (t) => {
+  const dir = scope(t, [[10, 1, 'node', 80], [11, 10, 'codex', 400], [12, 11, 'node', 2500, 'mcp.js'], [13, 12, 'chrome', 100], [20, 11, 'python3', 3000, '/w/load.py'], [21, 20, 'python3', 50]], [13, 20]);
+  assert.deepEqual(scopeCommands(dir, dir).commands.map((c) => [c.pid, c.text, c.members.length]), [[20, 'python3 load.py', 2]]);
+  assert.equal(biggestCommand(dir, dir).pid, 20);
 });
 
 test('Stop command ends the named command and all it started, SIGKILL for one that ignores it, and nothing else', { skip: process.platform !== 'linux', timeout: 30000 }, async (t) => {

@@ -24,10 +24,9 @@ import { createCommunity } from './community.mjs';
 import { createChat } from './chat.mjs';
 import { autoArchive as archiveUnused } from './auto-archive.mjs';
 import { deleteOld } from './retention.mjs';
-import { idleStop as stopUnused, subagentAtWork } from './idle-stop.mjs';
+import { chatSlice, idleStop as stopUnused, subagentAtWork } from './idle-stop.mjs';
 import { readMachine, readSlice, startMemoryGuard } from './memory-guard.mjs';
 import { biggestCommand, stopCommand } from './chat-command.mjs';
-import { findCgroup } from './telemetry.mjs';
 const P9_IDLE_CHECK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_IDLE_CHECK_MS) > 0 ? Number(process.env.P9_IDLE_CHECK_MS) : 300_000; // tests: check sooner
 const P9_KEEP_WARM_MS = process.env.P9_TEST_HOME && Number(process.env.P9_KEEP_WARM_MS) > 0 ? Number(process.env.P9_KEEP_WARM_MS) : 60_000;
 const P9_LINK_SYNC_MS = process.env.P9_TEST_HOME && Number(process.env.P9_LINK_SYNC_MS) > 0 ? Number(process.env.P9_LINK_SYNC_MS) : 300_000; // tests: sync sooner
@@ -205,12 +204,12 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const idleStop = (only) => stopUnused({ chat, db: ledger.db, only, kept: (id) => mcp.ownerAsks?.warm.kept(id) }); // the idle-chats stop
   // Near p9.slice's cap, the oldest quiet chat stops (memory-guard.mjs). Tests name a fake slice folder.
   const testing = process.env.P9_TEST_HOME;
-  const slice = testing ? process.env.P9_TEST_SLICE : findCgroup().slice;
+  const slice = testing ? process.env.P9_TEST_SLICE : chatSlice();
   const machineNow = () => (!testing ? readMachine() : process.env.P9_TEST_MACHINE ? readMachine({ proc: process.env.P9_TEST_MACHINE, cgroup: process.env.P9_TEST_MACHINE }) : Promise.resolve(null));
   // What a memory limit is judged by: this machine's RAM and what P9 holds that the kernel cannot drop.
   const memoryRoom = async () => {
     const [m, r] = await Promise.all([machineNow(), slice ? readSlice(slice) : null]);
-    return { ...(m && { total: m.total }), used: r?.anon ?? 0 };
+    return { ...(m && { total: m.total }), used: r?.held ?? 0 };
   };
   const memory = startMemoryGuard({ dir: slice, machine: machineNow,
     scopes: () => chat.scopes(),

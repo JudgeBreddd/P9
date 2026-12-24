@@ -51,7 +51,8 @@ const MB = 2 ** 20, LEAST_ASK = 64 * MB, CHUNK = 128 * MB, PUSH_MS = 1500, WINDO
 const GB = (n) => (n / 2 ** 30).toFixed(1) + ' GB';
 
 // One reading of the slice folder, or null when it has no memory.stat. cap: the lower of memory.high and memory.max
-// ('max' = none), so a MemoryHigh set above MemoryMax still acts before the kernel's kill.
+// ('max' = none), so a MemoryHigh set above MemoryMax still acts before the kernel's kill. held: all the kernel cannot drop, so
+// also what is in tmpfs (counted as file) and the kernel's own memory.
 export async function readSlice(dir) {
   const read = (name) => readFile(path.join(dir, name), 'utf8').catch(() => null);
   const [stat, current, high, max, swapped, pressure] = await Promise.all(['memory.stat', 'memory.current', 'memory.high', 'memory.max', 'memory.swap.current', 'memory.pressure'].map(read));
@@ -60,7 +61,9 @@ export async function readSlice(dir) {
   const field = (key) => Number(new RegExp(`^${key} (\\d+)$`, 'm').exec(stat)?.[1] ?? 0);
   const anon = field('anon'), swap = count(swapped) ?? 0;
   const caps = [count(high), count(max)].filter((n) => n != null);
-  return { working: anon, anon, swap, file: field('file'), inactive: field('inactive_file'), current: count(current), cap: caps.length ? Math.min(...caps) : null,
+  const file = field('file'), total = count(current);
+  return { working: anon, anon, swap, file, inactive: field('inactive_file'), current: total,
+    held: Math.max(anon, (total ?? 0) - Math.max(0, file - field('shmem')) - field('slab_reclaimable')), cap: caps.length ? Math.min(...caps) : null,
     pressure: Number(/^some avg10=([\d.]+)/m.exec(pressure ?? '')?.[1] ?? NaN) };
 }
 

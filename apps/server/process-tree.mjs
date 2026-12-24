@@ -211,7 +211,7 @@ export function procStat(pid, proc = '/proc') {
   try {
     const text = readFileSync(`${proc}/${pid}/stat`, 'utf8'), close = text.lastIndexOf(')');
     const rest = text.slice(close + 2).split(' ');
-    return { pid, name: text.slice(text.indexOf('(') + 1, close), state: rest[0], ppid: Number(rest[1]), pgrp: Number(rest[2]), start: rest[19] };
+    return { pid, name: text.slice(text.indexOf('(') + 1, close), state: rest[0], ppid: Number(rest[1]), pgrp: Number(rest[2]), session: Number(rest[3]), start: rest[19] };
   } catch { return null; }
 }
 

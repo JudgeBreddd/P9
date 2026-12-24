@@ -1209,9 +1209,8 @@ const connection = acp.connectAgent(stream, {
       cancelled.delete(sessionId);
       const [size, rate] = text.slice(12).split(' ').map(Number);
       await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'mem-1', title: 'Run', kind: 'execute', status: 'in_progress' } });
-      // Through a shell, as an agent runs one; the exit keeps the shell from becoming the program.
-      const child = spawn('bash', ['-c', '"$0" -e "$1"; exit $?', process.execPath, `const held = []; let left = ${size}; const step = ${Math.ceil(rate / 10)};
-        setInterval(() => { if (left > 0) { held.push(Buffer.alloc(Math.min(step, left), 1)); left -= step; } }, 100);`], { stdio: 'ignore' });
+      const child = spawn(process.execPath, ['-e', `const held = []; let left = ${size}; const step = ${Math.ceil(rate / 10)};
+        setInterval(() => { if (left > 0) { held.push(Buffer.alloc(Math.min(step, left), 1)); left -= step; } }, 100);`], { stdio: 'ignore', detached: true }); // its own session, as an agent runs a command
       const ended = new Promise((resolve) => child.once('exit', (code, signal) => resolve(signal ?? code)));
       await say('mem-command:' + child.pid);
       while (!cancelled.has(sessionId) && child.exitCode === null && child.signalCode === null) await new Promise((resolve) => setTimeout(resolve, 50));

@@ -27,12 +27,16 @@ export function scopeCommands(folder, proc = '/proc') {
   }
   const first = Math.min(...[...procs.values()].map((p) => Number(p.start)));
   const isAgent = (p) => AGENTS.has(p.name) || AGENTS.has(p.exe), isShell = (p) => SHELLS.has(p.exe) || SHELLS.has(p.name);
-  // Up from a process to the agent that started it: its command is the outermost shell below that agent. With no agent
-  // above, a job left running is its own top process; under a program P9 does not know, the nearest shell.
+  // Up from a process to the agent that started it: its command is the outermost shell below that agent. A shell given one
+  // program becomes it (bash -c "x"), so with no shell it is the process below the agent when that leads its own session:
+  // agents start commands that way, and MCP servers in the agent's own. With no agent above, a job left running is its own
+  // top process; under a program P9 does not know, the nearest shell.
   const rootOf = (p) => {
     const chain = [];
-    for (let at = p; at && chain.length < 64; at = procs.get(at.ppid)) { if (isAgent(at)) return chain.findLast(isShell) ?? null; chain.push(at); }
+    let at = p;
+    while (at && !isAgent(at) && chain.length < 64) { chain.push(at); at = procs.get(at.ppid); }
     const top = chain.at(-1);
+    if (at && isAgent(at)) return chain.findLast(isShell) ?? (top.session === top.pid ? top : null);
     return Number(top.start) !== first ? top : chain.find(isShell) ?? null;
   };
   const groups = new Map();
