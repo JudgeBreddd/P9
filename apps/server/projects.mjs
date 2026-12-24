@@ -13,6 +13,7 @@ import { createDirectory, lockedName } from '../../packages/files/index.mjs';
 import { MARKED, hashOf, isPlan, seenKey, writerKey } from './sprint-files.mjs';
 import { stillAuthorized } from './authority.mjs';
 import { MAX_LISTED, NAME, card, drop, listIn, onOf, publish, stage, walk } from './skills.mjs';
+import { prefsOf } from './prefs.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_NAME = 120, MAX_ABOUT = 4000, MAX_INSTRUCTIONS = 32000, MAX_FILE = 4 * 1024 * 1024, MAX_FILES = 200;
@@ -123,7 +124,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     for (const folder of [folderOf(id), filesOf(id)]) if (!(await lstat(folder)).isDirectory()) throw new Error('unsafe-path');
     return filesOf(id);
   }
-  const pref = (key) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? 'null'); } catch { return null; } };
+  const { json: pref, put, drop: forget } = prefsOf(db);
   const githubOf = (id) => ID.test(id ?? '') ? pref('project-github:' + id) : null;
   const prepOf = (sprint) => (ID.test(sprint ?? '') ? pref('prep:' + sprint) : null);
   const started = (sprint) => (ID.test(sprint ?? '') ? pref('sprint-start:' + sprint) : null);
@@ -133,7 +134,6 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
   // merge allowed), or is merge the owner's. Kept here, never in the sprint's folder an agent writes; only the owner's
   // desktop route sets it. A sprint made from this version on starts with it off. The sprints there already the first
   // time this version runs keep merge allowed, as they had it: each is recorded on once, then never looked for again.
-  const put = (key, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
   if (db && sprintFiles && pref('merge-kept') === null) { for (const id of sprintFiles.all()) if (pref('merge:' + id) === null) put('merge:' + id, true); put('merge-kept', true); }
   const merge = (sprint) => ID.test(sprint ?? '') && pref('merge:' + sprint) === true;
   // H2: who wrote a Setup file the owner has not seen in this text: the writer P9 recorded (an agent through P9's tools),
@@ -318,7 +318,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
         moved.push(chat);
       }
       await rm(folderOf(id), { recursive: true, force: true });
-      db.prepare('DELETE FROM prefs WHERE key = ?').run('project-github:' + id);
+      forget('project-github:' + id);
       changed();
       return { status: 200, deleted: id, moved };
     },
@@ -450,7 +450,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       if (saved === 'no-links') return refused(507, 'sprint-file-no-links');
       if (!saved) return refused(400, 'request-refused');
       // O171 (framing), H2: this text's writer is the user (kept for the files whose text reaches chats, and Setup's marks).
-      if (MARKED.test(body.name)) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(writerKey(body.lead, body.name), JSON.stringify({ by: 'the user', hash: hashOf(body.text) }));
+      if (MARKED.test(body.name)) put(writerKey(body.lead, body.name), { by: 'the user', hash: hashOf(body.text) });
       // The saved file as written, not as read back: a writer landing between the rename and the list would otherwise
       // become the page's base, and its next save would replace that writer's text unasked (O93).
       return { status: 200, files: listed(body.lead).map((f) => (f.name === body.name ? { name: f.name, text: body.text, hash: hashOf(body.text) } : f)) };
@@ -488,10 +488,10 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       if (closed(sprint)) return refused(409, 'sprint-closed');
       put('merge:' + sprint, on); return { status: 200, merge: on };
     },
-    recordStart: (sprint, value) => { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('sprint-start:' + sprint, JSON.stringify(value)); },
-    clearStart: (sprint) => { db.prepare('DELETE FROM prefs WHERE key = ?').run('sprint-start:' + sprint); },
+    recordStart: (sprint, value) => { put('sprint-start:' + sprint, value); },
+    clearStart: (sprint) => { forget('sprint-start:' + sprint); },
     closed,
-    recordClose: (sprint, value) => { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('sprint-close:' + sprint, JSON.stringify(value)); },
+    recordClose: (sprint, value) => { put('sprint-close:' + sprint, value); },
     record,
     lock,
     startFolder,

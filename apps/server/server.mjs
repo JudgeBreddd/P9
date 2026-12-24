@@ -43,7 +43,7 @@ import { ACCOUNTS, createAccountUsage, createOpenRouterPrices, unreadKeyReason }
 import { readTurns } from './usage-turns.mjs';
 import { startUsageHistory } from './usage-history.mjs';
 import { planSizes } from './plan-size.mjs';
-import { CATALOG, COMMANDS, publicAgents } from './agents.mjs';
+import { CATALOG, publicAgents } from './agents.mjs';
 import { SIGN_IN_KIND } from './agents.mjs'; // its own line: CAT-1a edits the one above
 import { loginPage, loginScript } from './login-page.mjs';
 import { authority, stillAuthorized } from './authority.mjs';
@@ -53,6 +53,7 @@ import { found as onPath } from './deps.mjs';
 import pkg from '../../package.json' with { type: 'json' };
 import { setupRoutes } from './setup-routes.mjs';
 import { fileRunRoutes } from './file-runs.mjs';
+import { askFor, json, reply, send, sendTo } from './routes.mjs';
 import { linkPreviews } from './link-preview.mjs';
 import { webLink } from '../../packages/protocol/web-link.mjs';
 import { createMachine } from './machine.mjs';
@@ -60,6 +61,7 @@ import { createMachineLinks } from './machine-links.mjs';
 import { createLinkOverSsh } from './link-over-ssh.mjs';
 import { tailnet } from './tailnet.mjs';
 import { sshHosts } from '../desktop/remote.mjs';
+import { prefsOf } from './prefs.mjs';
 
 // RS1: a restart is done when /health names a different boot, not when the old process is gone.
 const boot = { pid: process.pid, started: Date.now() };
@@ -148,7 +150,6 @@ export function authorizeRemote(headers, method, route, auth, remote, linkedOrig
 
 // D7/D8: the agents' sign-in commands. P9 ships no agent program; a missing one is named with its official install
 // command (agents.mjs cli), never installed by P9.
-const AGENT_COMMANDS = COMMANDS;
 
 // The rebuild's test stand-ins count only under the test home (P9_TEST_HOME, the daemon's test switch): P9_PACKAGED=1
 // answers as a packaged app would, P9_BUILD runs instead of pnpm build. Outside it both are ignored.
@@ -172,21 +173,7 @@ export async function pruneDeleted(recovery, now = Date.now()) {
 }
 
 export function createListener({ workspace, savedWorkspace, recovery, state, ownership, credentials, transport, settings, settingsInvalid = false, settingsFile, ledger = openLedger(':memory:'), adapterOverride, share, instance = 'test', tmuxSocket = 'p9-' + instance, terminalPlatform, remote, anymouse = createAnymouse(), community = createCommunity(), updateRoot = fileURLToPath(new URL('../../', import.meta.url)).replace(/[\\/]$/, ''), updateArchive, updateReleases, updateTurnMs, polls = {}, accountApi = {} }) {
-  // outer: createListener's names that the modules split out of it (F9) read and set; getters and setters keep them live.
-  const outer = { get AGENT_COMMANDS() { return AGENT_COMMANDS; },
-    get STARTER_AGENTS() { return STARTER_AGENTS; }, get STARTER_SETTINGS() { return STARTER_SETTINGS; },
-    get STARTER_WAITING() { return STARTER_WAITING; }, get WIZARD_KEYS() { return WIZARD_KEYS; },
-    get allowed() { return allowed; }, get lastRuns() { return lastRuns; },
-    get api() { return api; }, get app() { return app; }, get autoArchive() { return autoArchive; }, get deleteArchived() { return deleteArchived; }, get idleStop() { return idleStop; }, get chat() { return chat; }, get drafts() { return drafts; },
-    get existing() { return existing; }, get greeting() { return greeting; }, get telemetryTab() { return telemetryTab; }, get instance() { return instance; }, get json() { return json; },
-    get ledger() { return ledger; }, get lifecycle() { return lifecycle; }, get loose() { return loose; },
-    get mcp() { return mcp; }, get mission() { return mission; }, set mission(v) { mission = v; }, get planFor() { return planFor; }, get present() { return present; },
-    get recovery() { return recovery; }, get reloadSettings() { return reloadSettings; }, get remote() { return remote; },
-    get replaceSettings() { return replaceSettings; }, get reply() { return reply; }, get server() { return server; },
-    get settings() { return settings; }, set settings(v) { settings = v; }, get settingsFile() { return settingsFile; },
-    get settingsInvalid() { return settingsInvalid; }, set settingsInvalid(v) { settingsInvalid = v; }, get settingsOnDisk() { return settingsOnDisk; },
-    get settingsSaves() { return settingsSaves; }, set settingsSaves(v) { settingsSaves = v; }, get terminals() { return terminals; },
-    get workspace() { return workspace; } };
+  const prefs = prefsOf(ledger.db);
   const lifecycle = createLifecycle();
   // The user's Allow answers for data tiles (threat model row 70): P9's own file beside settings.json, never in the space.
   const allowed = settingsFile ? path.join(path.dirname(settingsFile), 'mission-allowed.json') : undefined;
@@ -241,10 +228,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     });
   });
   // Settings > General: the shell's welcome message is shown unless the desktop hid it (createChat made the prefs table).
-  const greeting = () => ledger.db.prepare("SELECT value FROM prefs WHERE key = 'terminal-greeting'").get()?.value !== 'off';
+  const greeting = () => prefs.get('terminal-greeting') !== 'off';
   // A3 (3): Settings > General shows the Usage window's Tokens and Cost tabs (desktop and phone) unless it hid them. The
   // watcher writes telemetry.db either way.
-  const telemetryTab = () => ledger.db.prepare("SELECT value FROM prefs WHERE key = 'telemetry-tab'").get()?.value !== 'off';
+  const telemetryTab = () => prefs.get('telemetry-tab') !== 'off';
   const terminals = createTerminals({ ledger, workspace, lifecycle, socket: tmuxSocket, platform: terminalPlatform, greeting });
   // U11 Macros (SECURITY.md § Macros): runs in the terminals' tmux server (tmux only), so Stop All ends both.
   const macros = createMacros({ db: ledger.db, home: (ownership || state) && path.join(ownership || state, 'projects'), record: chat.projects.record,
@@ -274,12 +261,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // File protection (threat model row 4): on unless the desktop turned it off; createChat made the prefs table.
   // v0.1.6 U5: no read or write reaches inside P9's own folders, whatever root a request names.
   guardFolders(state, recovery, ownership && (() => { try { return realpathSync.native(ownership); } catch { return ownership; } })());
-  setProtection(ledger.db.prepare("SELECT value FROM prefs WHERE key = 'file-protection'").get()?.value !== 'off');
-  const json = async (c) => {
-    if (c.req.header('content-type') !== 'application/json') throw new Error('json-required');
-    return c.req.json();
-  };
-  const reply = (c, { status, ...result }) => c.json(result, status);
+  setProtection(prefs.get('file-protection') !== 'off');
   // EBUSY is 503 (try again), not 409, which the clients read as "the file changed", nor 423, which means a locked device.
   const statuses = { ENOENT: 404, EACCES: 403, EPERM: 403, EROFS: 403, EBUSY: 503, ENOSPC: 507, EDQUOT: 507, EIO: 500 };
   const onError = (error) => {
@@ -495,7 +477,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const target = await (outside ? absTarget(body.path) : c.get('device') ? phoneTarget(c, dev ? body.root : undefined) : devTarget(body));
     return { target, dev, outside, input: outside ? { ...body, path: target.file } : withoutRoot(body) };
   };
-  const fileRuns = fileRunRoutes({ api, json, reply, db: ledger.db, workspace, terminals, writeTarget, readOnly: (file) => readOnly(file), platform: terminalPlatform });
+  const fileRuns = fileRunRoutes({ api, db: ledger.db, workspace, terminals, writeTarget, readOnly: (file) => readOnly(file), platform: terminalPlatform });
   api.put('/files', async (c) => {
     if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'json-required' }, 415);
     const { target, dev, outside, input: given } = await writeTarget(c, await c.req.json());
@@ -671,13 +653,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     api.use(route, async (c, next) => { await reloadSettings(true); return settings ? next() : c.json({ error: settingsInvalid ? 'settings-invalid' : 'settings-missing' }, 503); });
   }
   api.get('/mission', async (c) => c.json({ ...(await mission.overview()), fileProtection: protection(), settingsError, restart: restart(), update: update.brief() }));
-  api.post('/mission/answer', async (c) => reply(c, await mission.answer(await json(c))));
+  api.post('/mission/answer', send((body) => mission.answer(body)));
   // Data tiles (row 70): the client asks only while Mission shows the tile; the daemon holds each tile to one run per 30 s.
   api.get('/mission/data', async (c) => reply(c, await mission.data(c.req.query('id'))));
   api.get('/mission/card', async (c) => reply(c, await mission.card(c.req.query('id'))));
   // Bento's community catalog (community.mjs): read from GitHub only when the Add panel asks.
   api.get('/mission/community', async (c) => reply(c, await community()));
-  api.post('/mission/data/allow', async (c) => reply(c, await mission.allow(await json(c))));
+  api.post('/mission/data/allow', send((body) => mission.allow(body)));
   // Fix with Claude: the daemon reads the file again and seeds a Claude chat with it; the client names only the folder
   // and file, never prompt text.
   api.post('/mission/fix', async (c) => {
@@ -699,14 +681,14 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/mission/folder', async (c) => reply(c, await mission.folderList(c.req.query('id'))));
   // Checklists (threat model row M4-a): mission.mjs lists the files, and writes one mark or one review line over the hash read.
   api.get('/mission/checklist', async (c) => reply(c, await mission.checklist(c.req.query('id'))));
-  api.post('/mission/checklist', async (c) => reply(c, await mission.checklistSet(await json(c))));
+  api.post('/mission/checklist', send((body) => mission.checklistSet(body)));
   // Both listeners: the phone's Bento has the same Archive control as the desktop's.
-  api.post('/mission/folder/archive', async (c) => reply(c, await mission.folderArchive(await json(c))));
+  api.post('/mission/folder/archive', send((body) => mission.folderArchive(body)));
   api.get('/mission/folder/file', async (c) => reply(c, await mission.folderRead(c.req.query('id'), c.req.query('path'))));
   api.get('/mission/notes', async (c) => reply(c, await mission.notesList(c.req.query('root'))));
-  api.post('/mission/notes/create', async (c) => reply(c, await mission.notesCreate(await json(c))));
-  api.post('/mission/notes/attach', async (c) => reply(c, await mission.notesAttach(await json(c))));
-  api.post('/scripts/:id/run', async (c) => reply(c, await mission.run(c.req.param('id'), await json(c))));
+  api.post('/mission/notes/create', send((body) => mission.notesCreate(body)));
+  api.post('/mission/notes/attach', send((body) => mission.notesAttach(body)));
+  api.post('/scripts/:id/run', sendTo((id, body) => mission.run(id, body)));
   api.get('/runs/:id', (c) => reply(c, mission.output(c.req.param('id'), Number(c.req.query('from') ?? 0))));
   api.post('/apps/:id/launch', async (c) => reply(c, await mission.launch('apps', c.req.param('id'), await json(c))));
   api.post('/pages/:id/launch', async (c) => reply(c, await mission.launch('pages', c.req.param('id'), await json(c))));
@@ -714,7 +696,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/agents', (c) => c.json(publicAgents(chat.offeredModes()))); // CAT-1: the agent catalog, no paths or commands
   // Settings > Security (c18, threat model rows 15, 4, 49 and 66): the phone changes the agent lock, File protection and
   // Mission Control files too, through the desktop's own handlers, behind its session, CSRF and the op ledger.
-  api.post('/agent-lock', async (c) => reply(c, await chat.setLock(await json(c))));
+  api.post('/agent-lock', send(chat.setLock));
   // ?lists=fresh (O47): a window or phone asks, and the first ask of a daemon run reads each agent's lists fresh.
   // Read head cursor before chat.list() so clients can bootstrap cursor + list in one ordered round-trip.
   const headCursor = ledger.db.prepare('SELECT COALESCE(MAX(cursor), 0) AS n FROM events');
@@ -727,8 +709,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/profiles/names', (c) => reply(c, chat.profiles.names()));
   // Provider profiles, on the desktop and a signed-in phone. A key goes in and never comes out: no answer holds one.
   api.get('/profiles', (c) => reply(c, chat.profiles.list()));
-  api.post('/profiles', async (c) => reply(c, chat.profiles.save(await json(c))));
-  api.delete('/profiles/:id', (c) => reply(c, chat.profiles.remove(c.req.param('id'))));
+  api.post('/profiles', send(chat.profiles.save));
+  api.delete('/profiles/:id', askFor(chat.profiles.remove));
   // The front chat's switch and name, and the one open now (chat.mjs frontSetting). The phone reads and sets it as the desktop does.
   api.get('/front', (c) => c.json(chat.frontSetting()));
   // Or one of its two prompts: { prompt: 'front' | 'lane', text } (text null: back to the shipped one).
@@ -822,8 +804,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const preview = await previewLink(url);
     return preview ? c.json(preview) : c.body(null, 204);
   });
-  api.get('/chat/:id/notes', (c) => reply(c, chat.workerNotes(c.req.param('id'))));
-  api.get('/chat/:id/folder', async (c) => reply(c, await chat.folder(c.req.param('id'))));
+  api.get('/chat/:id/notes', askFor(chat.workerNotes));
+  api.get('/chat/:id/folder', askFor(chat.folder));
   api.post('/chat/:id/paths', async (c) => { const body = await c.req.json().catch(() => null); return reply(c, await chat.paths(c.req.param('id'), body?.paths)); });
   // A linked pdf or document in pieces: desktop main copies it to its own machine and opens it there; a phone builds the file
   // from them and opens or shares it itself (files.tsx openReplyPath). A phone gets workspace files only (chat.foundPiece).
@@ -833,8 +815,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // macro (U11): a prompt macro's send carries its macro's id and rev, and goes only as that entry is now (macros.promptCheck).
   api.post('/chat/:id/prompt', async (c) => { const id = c.req.param('id'), body = await json(c), bad = await macros.promptCheck(id, body);
     return reply(c, bad ?? taken(id, await chat.prompt(id, body))); });
-  api.post('/chat/:id/upload', async (c) => reply(c, await chat.upload(c.req.param('id'), await json(c))));
-  api.post('/chat/:id/answer', async (c) => reply(c, chat.answer(c.req.param('id'), await json(c))));
+  api.post('/chat/:id/upload', sendTo(chat.upload));
+  api.post('/chat/:id/answer', sendTo(chat.answer));
   // I3 worker window (the Sprint View's Note): the owner's note to a chat, as send_chat's note: it starts no turn, a
   // running turn takes it when it can, else it waits for the next message. Text only, at most 20000 characters.
   api.post('/chat/:id/note', async (c) => { const body = await json(c);
@@ -843,7 +825,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // reason: what sent the stop (a client's 'escape-key', 'stop-button', ...), written on the turn's end; none is 'unnamed'.
   api.post('/chat/:id/cancel', async (c) => { const reason = (c.req.header('content-type') ? await json(c) : null)?.reason ?? 'unnamed';
     return reply(c, typeof reason === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(reason) ? await chat.cancel(c.req.param('id'), undefined, undefined, reason) : { status: 400, error: 'request-refused' }); });
-  api.post('/chat/:id/unhold', async (c) => reply(c, await chat.unhold(c.req.param('id'), await json(c))));
+  api.post('/chat/:id/unhold', sendTo(chat.unhold));
   // A waiting message's words, edited where it waits. An edited one needs its editor signed in too, not only its sender (chat.mjs editHeld).
   api.post('/chat/:id/held-text', async (c) => reply(c, chat.editHeld(c.req.param('id'), await json(c), c.req.header('x-p9-op'))));
   api.post('/chat/:id/stop', async (c) => reply(c, await chat.stop(c.req.param('id'), c.req.header('content-type') ? await json(c) : {})));
@@ -858,13 +840,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // N1 (threat model row N1): projects and a chat's project, title, archive and delete, on both listeners like the chat
   // routes (the phone's list groups by project). Shapes: apps/server/projects.mjs; every POST carries its x-p9-op.
   api.get('/projects', async (c) => reply(c, await chat.projects.list()));
-  api.post('/projects', async (c) => reply(c, await chat.projects.create(await json(c))));
-  api.get('/projects/:id', async (c) => reply(c, await chat.projects.get(c.req.param('id'))));
-  api.post('/projects/:id', async (c) => reply(c, await chat.projects.update(c.req.param('id'), await json(c))));
-  api.post('/projects/:id/locate', async (c) => reply(c, await chat.projects.relocate(c.req.param('id'), await json(c))));
-  api.post('/projects/:id/delete', async (c) => reply(c, await chat.projects.remove(c.req.param('id'), await json(c))));
-  api.post('/projects/:id/sprint-file', async (c) => reply(c, await chat.projects.sprintFile(c.req.param('id'), await json(c))));
-  api.post('/projects/:id/files', async (c) => reply(c, await chat.projects.addFile(c.req.param('id'), await json(c))));
+  api.post('/projects', send(chat.projects.create));
+  api.get('/projects/:id', askFor(chat.projects.get));
+  api.post('/projects/:id', sendTo(chat.projects.update));
+  api.post('/projects/:id/locate', sendTo(chat.projects.relocate));
+  api.post('/projects/:id/delete', sendTo(chat.projects.remove));
+  api.post('/projects/:id/sprint-file', sendTo(chat.projects.sprintFile));
+  api.post('/projects/:id/files', sendTo(chat.projects.addFile));
   api.post('/projects/:id/files/remove', async (c) => { const body = await json(c);
     return reply(c, body && typeof body === 'object' && Object.keys(body).join() === 'name' ? await chat.projects.removeFile(c.req.param('id'), body.name) : { status: 400, error: 'request-refused' }); });
   // Skills (SECURITY.md § Skills): a project's (:id) and the all-chats ones (/skills). Adding names a path on this
@@ -879,22 +861,22 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   }
   api.get('/chat/search', async (c) => reply(c, await chat.search(c.req.query('q'), { warm: c.req.query('warm') === '1', quick: c.req.query('quick') === '1' }))); // chats by what was said in them
   api.get('/chat/started-in', (c) => reply(c, chat.projects.chats.startedIn(c.req.query('folder'))));
-  api.post('/chat/:id/project', async (c) => reply(c, await chat.projects.chats.move(c.req.param('id'), await json(c))));
-  api.post('/chat/:id/rename', async (c) => reply(c, chat.projects.chats.rename(c.req.param('id'), await json(c))));
-  api.post('/chat/:id/archive', async (c) => reply(c, chat.projects.chats.archive(c.req.param('id'), await json(c))));
-  api.post('/chat/:id/goal', async (c) => reply(c, await chat.setGoal(c.req.param('id'), await json(c)))); // O265: the goal line's Set again and Clear
+  api.post('/chat/:id/project', sendTo(chat.projects.chats.move));
+  api.post('/chat/:id/rename', sendTo(chat.projects.chats.rename));
+  api.post('/chat/:id/archive', sendTo(chat.projects.chats.archive));
+  api.post('/chat/:id/goal', sendTo(chat.setGoal)); // O265: the goal line's Set again and Clear
   // Peer help: the user opens a chat to questions from other chats in its project.
-  api.post('/chat/:id/askable', async (c) => reply(c, chat.setAskable(c.req.param('id'), await json(c))));
-  api.post('/chat/:id/unlink', async (c) => reply(c, chat.unlink(c.req.param('id'), await json(c)))); // made by a message's links (prompt)
-  api.post('/chat/:id/pin', async (c) => reply(c, chat.setPinned(c.req.param('id'), await json(c))));
-  api.post('/chat/:id/repo', async (c) => reply(c, await chat.setRepo(c.req.param('id'), await json(c)))); // the chat's git repository folder
-  api.post('/chat/:id/delete', async (c) => reply(c, await chat.projects.chats.delete(c.req.param('id'), await json(c))));
+  api.post('/chat/:id/askable', sendTo(chat.setAskable));
+  api.post('/chat/:id/unlink', sendTo(chat.unlink)); // made by a message's links (prompt)
+  api.post('/chat/:id/pin', sendTo(chat.setPinned));
+  api.post('/chat/:id/repo', sendTo(chat.setRepo)); // the chat's git repository folder
+  api.post('/chat/:id/delete', sendTo(chat.projects.chats.delete));
   api.get('/chat/:id/images/:hash', async (c) => reply(c, await chat.image(c.req.param('id'), c.req.param('hash'))));
   api.get('/chat/:id/shots/:cursor/:n', (c) => reply(c, chat.shot(c.req.param('id'), c.req.param('cursor'), c.req.param('n'))));
   api.post('/projects/:id/github', async (c) => reply(c,
     await chat.projects.setGithub(c.req.param('id'), await json(c), async (folder) => githubCheckout(folder, await chat.checkedFolder(folder)))));
   // U11 Macros: listed, saved, removed and run on both listeners.
-  api.get('/projects/:id/macros', async (c) => reply(c, await macros.list(c.req.param('id'))));
+  api.get('/projects/:id/macros', askFor(macros.list));
   // rev: an edit's, the entry as the form opened it; the rest is the macro.
   api.put('/projects/:id/macros/:mid', async (c) => { const { rev, ...body } = Object(await json(c));
     return reply(c, await macros.save(c.req.param('id'), c.req.param('mid'), body, rev)); });
@@ -907,7 +889,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return reply(c, await macros.run(c.req.param('id'), c.req.param('mid'), trigger, body?.rev, undefined, undefined, body?.inputs)); // inputs: one per macro input
   });
   api.post('/chat/:id/macros/:mid/stop', async (c) => reply(c, await macros.stop(c.req.param('id'), c.req.param('mid'), (await json(c).catch(() => null))?.run)));
-  api.get('/chat/:id/macro-runs', (c) => reply(c, macros.runs(c.req.param('id'))));
+  api.get('/chat/:id/macro-runs', askFor(macros.runs));
   // The Macro card's scheduled prompts (delegate.mjs ownerSchedules): the person's own, and the agent's to pause or remove.
   const planned = (c, { status, ...r }) => c.json(r, status ?? (!r.error ? 200 : /not-found$/.test(r.error) ? 404 : r.error === 'request-refused' ? 400 : 409));
   // The phone listener mounts the same api: a paired phone lists, sets, changes, pauses and removes them as the desktop does.
@@ -929,7 +911,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // rest, and the linked repo's PRs and issues; the desktop and a signed-in phone, no MCP tool.
   api.get('/chat/:id/git', async (c) => reply(c, await git.status(c.req.param('id'), c.req.query('folder'))));
   api.get('/chat/:id/git/diff', async (c) => reply(c, await git.fileDiff(c.req.param('id'), c.req.query('file'))));
-  api.get('/chat/:id/git/worktrees', async (c) => reply(c, await git.worktrees(c.req.param('id'))));
+  api.get('/chat/:id/git/worktrees', askFor(git.worktrees));
   api.post('/chat/:id/github/:number/merge', async (c) => reply(c,
     await git.mergeReference(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
   api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'), c.req.query('wide') === '1')));
@@ -938,7 +920,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/github/:number/artifacts', async (c) => reply(c, await git.artifacts(c.req.param('id'), c.req.param('number'))));
   api.get('/chat/:id/github/:number/artifacts/:artifact/:picture', async (c) => reply(c,
     await git.artifactPicture(c.req.param('id'), c.req.param('number'), c.req.param('artifact'), c.req.param('picture'))));
-  api.get('/chat/:id/git/pr', async (c) => reply(c, await git.pr(c.req.param('id'))));
+  api.get('/chat/:id/git/pr', askFor(git.pr));
   api.post('/chat/:id/git', async (c) => reply(c, await git.act(c.req.param('id'), await json(c).catch(() => null))));
   // Output (the card): a P9 terminal attached to the running run's own session (SECURITY.md § Macros). exec: the terminal
   // ends when the run's session does or the person detaches, so one per press does not pile up.
@@ -946,8 +928,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return reply(c, r.status !== 200 ? r : await terminals.create({}, { typed: attachLine(terminals.socket, r.session), run: true, phone: !!c.get('device') })); });
   api.post('/chat/:id/goal-line', async (c) => reply(c, macros.goalLine(c.req.param('id'), (await json(c))?.text)));
   // The chat's quick note; a signed-in phone reads and writes it too.
-  api.get('/chat/:id/quick-note', (c) => reply(c, chat.quickNote(c.req.param('id'))));
-  api.post('/chat/:id/quick-note', async (c) => reply(c, chat.saveQuickNote(c.req.param('id'), await json(c))));
+  api.get('/chat/:id/quick-note', askFor(chat.quickNote));
+  api.post('/chat/:id/quick-note', sendTo(chat.saveQuickNote));
   api.get('/terminals', async (c) => {
     try { return c.json({ terminals: fileRuns.named(await terminals.list()) }); } catch (error) {
       if (error.message === 'tmux-not-found') return c.json({ error: 'tmux-not-found' }, 503);
@@ -956,7 +938,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     }
   });
   api.post('/terminals', async (c) => reply(c, await terminals.create(await json(c), { phone: !!c.get('device') })));
-  api.post('/terminals/:id/stop', async (c) => reply(c, await terminals.stop(c.req.param('id'))));
+  api.post('/terminals/:id/stop', askFor(terminals.stop));
   api.post('/stop-all', async (c) => {
     // Checked after the lifecycle wait for running starts, so a device revoked meanwhile stops nothing.
     // ponytail: a desktop Stop All that joins this one in that window gets its 401 too; pressing it again works.
@@ -1009,7 +991,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Desktop pass relay sits before operations() so raw single-use passes are never written to p9.db.
   app.post('/machines/links/:id/pass', async (c) => reply(c, await links.requestPassFor(c.req.param('id'), { kind: 'desktop' })));
   // Link a machine over ssh, before operations() for the same reason: its body can carry that machine's password.
-  app.post('/machines/links/ssh', async (c) => reply(c, server.linkOverSsh.start(await json(c))));
+  app.post('/machines/links/ssh', send((body) => server.linkOverSsh.start(body)));
   app.post('/machines/links/ssh/cancel', (c) => reply(c, server.linkOverSsh.cancel()));
   app.get('/machines/links/ssh', (c) => reply(c, server.linkOverSsh.state()));
   app.use('*', operations(ledger, 'desktop'));
@@ -1023,23 +1005,23 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // The person's machines on the tailnet, for the list Link starts from: the desktop's, before the shared route that gives a phone the name alone.
   app.get('/machines/tailnet', async (c) => c.json(await tailnet({ hosts: await sshHosts() })));
   // Send to server (D14, threat model row 51, move.mjs): the desktop moves a chat; the phone never sees these routes.
-  app.post('/chat/:id/send-away', async (c) => reply(c, await chat.sendAway(c.req.param('id'))));
+  app.post('/chat/:id/send-away', askFor(chat.sendAway));
   app.get('/chat/:id/move-part', async (c) => reply(c, await chat.part(c.req.param('id'), c.req.query('kind'), Number(c.req.query('offset')))));
-  app.post('/chat/:id/moved', async (c) => reply(c, await chat.moved(c.req.param('id'), await json(c))));
-  app.post('/chat-import/:id/part', async (c) => reply(c, await chat.take(c.req.param('id'), await json(c))));
-  app.post('/chat-import/:id/cancel', async (c) => reply(c, await chat.cancelUpload(c.req.param('id'))));
-  app.post('/chat-import/:id', async (c) => reply(c, await chat.land(c.req.param('id'), await json(c))));
+  app.post('/chat/:id/moved', sendTo(chat.moved));
+  app.post('/chat-import/:id/part', sendTo(chat.take));
+  app.post('/chat-import/:id/cancel', askFor(chat.cancelUpload));
+  app.post('/chat-import/:id', sendTo(chat.land));
   // Send files over the tunnel (item 23, xfer.mjs): desktop main copies a folder between two daemons; never the phone's.
-  app.post('/xfer/manifest', async (c) => reply(c, await xfer.manifest(await json(c))));
+  app.post('/xfer/manifest', send(xfer.manifest));
   app.get('/xfer/file', async (c) => reply(c, await xfer.file(c.req.query('path'), Number(c.req.query('offset')), c.req.query('root'))));
-  app.post('/xfer/:id/part', async (c) => reply(c, await xfer.part(c.req.param('id'), await json(c))));
-  app.post('/xfer/:id/commit', async (c) => reply(c, await xfer.commit(c.req.param('id'), await json(c))));
-  app.post('/xfer/:id/abort', async (c) => reply(c, await xfer.abort(c.req.param('id'))));
+  app.post('/xfer/:id/part', sendTo(xfer.part));
+  app.post('/xfer/:id/commit', sendTo(xfer.commit));
+  app.post('/xfer/:id/abort', askFor(xfer.abort));
   // The server updates itself on connect (update.mjs, threat model row 62): these routes are the desktop's; the phone starts
   // the same update through remoteApp /update below.
-  app.post('/update/:id/part', async (c) => reply(c, await update.part(c.req.param('id'), await json(c))));
-  app.post('/update/:id/commit', async (c) => reply(c, await update.commit(c.req.param('id'), await json(c))));
-  app.post('/update/fetch', async (c) => reply(c, await update.fetch(await json(c))));
+  app.post('/update/:id/part', sendTo(update.part));
+  app.post('/update/:id/commit', sendTo(update.commit));
+  app.post('/update/fetch', send(update.fetch));
   app.get('/update/status', async (c) => reply(c, await update.status()));
   // p9 doctor's check: the newest release for this server (update.mjs check); doctor then updates through /update/fetch.
   app.get('/update/latest', async (c) => reply(c, await update.check()));
@@ -1180,7 +1162,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     ...(paths.registry === undefined || await present(path.join(workspace, paths.registry)) ? [] : [paths.registry]),
     ...(paths.waiting === undefined || await isFolder(paths.waiting) ? [] : [paths.waiting + '/AGENTS.md']),
     ...(empty && !(await isFolder('_ideas')) ? ['_ideas/'] : [])];
-  const { signedIn } = setupRoutes(outer);
+  // The names setup-routes.mjs shares with this function. Those that change while P9 runs, or are made below, are read live.
+  const { signedIn } = setupRoutes({ STARTER_AGENTS, STARTER_SETTINGS, STARTER_WAITING, WIZARD_KEYS, allowed, api, app, autoArchive, chat, deleteArchived, drafts,
+    existing, greeting, idleStop, instance, lastRuns, ledger, lifecycle, loose, mcp, planFor, present, recovery, reloadSettings, replaceSettings,
+    settingsFile, settingsOnDisk, telemetryTab, terminals, workspace,
+    get mission() { return mission; }, set mission(v) { mission = v; }, get remote() { return remote; }, get server() { return server; },
+    get settings() { return settings; }, set settings(v) { settings = v; }, get settingsInvalid() { return settingsInvalid; }, set settingsInvalid(v) { settingsInvalid = v; },
+    get settingsSaves() { return settingsSaves; }, set settingsSaves(v) { settingsSaves = v; } });
   let settingsSaves = Promise.resolve();
   // A settings.json change from the daemon itself (allow_folder, row 69), in the same queue and writer as this route.
   // change(parsed, text) returns the next settings, or an { error } that writes nothing.
@@ -1209,7 +1197,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const body = await json(c), { on, rev, ...rest } = body && typeof body === 'object' ? body : {};
     if (typeof on !== 'boolean' || Object.keys(rest).length || (rev !== undefined && typeof rev !== 'string')) return c.json({ error: 'request-refused' }, 400);
     if (rev !== undefined && rev !== protectRev) return c.json({ on: protection(), rev: protectRev });
-    ledger.db.prepare("INSERT INTO prefs (key, value) VALUES ('file-protection', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? 'on' : 'off');
+    prefs.set('file-protection', on ? 'on' : 'off');
     setProtection(on); protectRev = randomUUID();
     return c.json({ on: protection(), rev: protectRev });
   });
@@ -1417,7 +1405,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       c.set('peer', peer);
       await next();
     };
-    linkDaemonApp.post('/machines/link', linkLimit, async (c) => reply(c, links.receiveRequest(await json(c))));
+    linkDaemonApp.post('/machines/link', linkLimit, send(links.receiveRequest));
     linkDaemonApp.post('/machines/link/:id/complete', linkLimit, async (c) => {
       let id;
       try { id = decodeURIComponent(c.req.param('id')); } catch { return c.json({ error: 'request-refused' }, 400); }
@@ -1488,8 +1476,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     };
     remoteApp.get('/login', (c) => c.html(loginPage));
     remoteApp.get('/login.js', (c) => c.body(loginScript, 200, { 'content-type': 'text/javascript; charset=utf-8' }));
-    remoteApp.post('/auth/enroll', async (c) => reply(c, auth.request(await json(c))));
-    remoteApp.post('/auth/enroll/:id/options', async (c) => reply(c, await auth.enrollOptions(c.req.param('id'))));
+    remoteApp.post('/auth/enroll', send((body) => auth.request(body)));
+    remoteApp.post('/auth/enroll/:id/options', askFor((id) => auth.enrollOptions(id)));
     remoteApp.post('/auth/enroll/:id/verify', async (c) => login(c, await auth.enrollVerify(c.req.param('id'), await json(c))));
     remoteApp.post('/auth/login/options', async (c) => reply(c, await auth.loginOptions(c.req.header('content-type') === 'application/json' ? await json(c) : {})));
     remoteApp.post('/auth/login/verify', async (c) => login(c, await auth.loginVerify(await json(c))));
@@ -1611,9 +1599,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
         // Review 670 #10: an agent that signs in only in its own program (AGY) is a line that says how, with no sign-in to start.
         CATALOG.filter((a) => SIGN_IN_KIND[a.id] === 'external').map((a) => [a.id, { signedIn: on[a.id] === true, external: true, name: a.short, how: a.account }]))));
     });
-    remoteApp.post('/phone/sign-in', async (c) => reply(c, await chat.login.start(await json(c))));
-    remoteApp.post('/phone/sign-in/code', async (c) => reply(c, chat.login.code(await json(c))));
-    remoteApp.post('/phone/sign-in/stop', async (c) => reply(c, await chat.login.stop(await json(c))));
+    remoteApp.post('/phone/sign-in', send(chat.login.start));
+    remoteApp.post('/phone/sign-in/code', send(chat.login.code));
+    remoteApp.post('/phone/sign-in/stop', send(chat.login.stop));
     remoteApp.route('/', api);
     const remoteServer = createServer(options, timed(getRequestListener(remoteApp.fetch), 'phone'));
     remoteServer.on('upgrade', (request, socket, head) => {

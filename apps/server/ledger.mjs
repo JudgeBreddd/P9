@@ -7,6 +7,7 @@ import { copyFileSync, existsSync, linkSync, readdirSync, readFileSync, renameSy
 import path from 'node:path';
 import { RAISE, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
 import { checkpoint } from './checkpoint.mjs';
+import { prefsOf } from './prefs.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const WEEK = 7 * 24 * 3600 * 1000;
@@ -147,7 +148,7 @@ export const NOTE_MAX = 20000;
 export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   const marker = file + '.migrating';
   if (file !== ':memory:' && existsSync(marker)) { replaceWith(file, readFileSync(marker, 'utf8')); rmSync(marker); }
-  const db = new DatabaseSync(file);
+  const db = new DatabaseSync(file), prefs = prefsOf(db);
   const version = db.prepare('PRAGMA user_version').get().user_version;
   if (version > steps.length) { db.close(); throw new Error(`state-schema-newer: ${file} is schema ${version}; this build reads up to ${steps.length}. Install the newer P9, or roll back its state (scripts/rollback.mjs).`); }
   // WAL with synchronous = NORMAL: every commit survives a process crash or SIGKILL (the WAL is appended before the commit
@@ -430,13 +431,13 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     },
     // One quick note per chat, { text, rev }. Not an event: history, search and memory never read it.
     quickNote(id) {
-      const value = db.prepare('SELECT value FROM prefs WHERE key = ?').get('quick-note:' + id)?.value;
+      const value = prefs.get('quick-note:' + id);
       return value ? JSON.parse(value) : { text: '', rev: 0 };
     },
     // The rev stays on an emptied note, so a device still holding the old text is told it changed.
     setQuickNote(id, text) {
       const note = { text, rev: this.quickNote(id).rev + 1 };
-      db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('quick-note:' + id, JSON.stringify(note));
+      prefs.put('quick-note:' + id, note);
       return note;
     },
     // O35: a chat's events and row go in one transaction. Returned: what it had spent (its own fold, for the 'deleted'
@@ -451,7 +452,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       const hashes = statements.photos.all(id).map((row) => row.hash).filter((hash) => typeof hash === 'string');
       // O191: the 'deleted' event carries the chat's profile, so its spend stays on the profile's row (chat.mjs drops its prefs next).
       let profile = null;
-      try { const p = JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('profile:' + id)?.value ?? 'null'); if (typeof p?.id === 'string') profile = { id: p.id, name: String(p.name) }; } catch {}
+      try { const p = JSON.parse(prefs.get('profile:' + id) ?? 'null'); if (typeof p?.id === 'string') profile = { id: p.id, name: String(p.name) }; } catch {}
       // The running fold reads up to now first, so every row of this chat is in it when it gives them back below.
       foldUsage();
       let unused;
@@ -460,7 +461,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
         // Keep anonymous cursor placeholders so readers can distinguish deletion from lost history.
         db.prepare("UPDATE events SET conversation = '', type = 'deleted-cursor', data = '{}', at = 0 WHERE conversation = ?").run(id);
         db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
-        db.prepare('DELETE FROM prefs WHERE key = ?').run('quick-note:' + id);
+        prefs.drop('quick-note:' + id);
         forgetSearch(id); // a deleted chat's words leave the search index with it
         // Only a chat that named photos asks which are still named, and only rows that name any are parsed.
         const still = new Set(hashes.length ? statements.named.all(JSON.stringify(hashes)).map((row) => row.hash) : []);

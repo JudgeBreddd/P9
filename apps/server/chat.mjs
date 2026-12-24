@@ -44,6 +44,7 @@ import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE } from './agents.mjs';
 import { AGENT_IDS, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
+import { prefsOf } from './prefs.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -379,7 +380,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const holders = createHolders(instance ?? 'run'); // an update keeps the agents running (holders.mjs)
   const holderArgv = holders.enabled ? holders.argv : null;
   const KEPT = KEPT_KEYS;
-  const db = ledger.db;
+  const db = ledger.db, prefs = prefsOf(db);
   const live = new Map(); // conversation -> { proc, agent, sessionId, exited, turn, pending: Map }
   // A live chat's systemd scope unit, or null. A shared scope counts only while one chat uses it, so a read is never another chat's.
   const scopeUnit = (s) => (s?.shared && s.shared.users.size !== 1 ? null : s?.proc.unit) ?? null;
@@ -1001,7 +1002,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // A typed /goal whose context already went as a P9 turn of its own (prompt()), and what makes one due.
   const contexted = new WeakSet();
   const goalContextDue = async (id, conversation) => waitingFor(id).length > 0 || Boolean(movedNote(db, id) || failedMoveNote(db, id))
-    || typeof keptPref('cut-by:' + id) === 'string' || await projects.note(conversation).then((p) => Boolean(p?.text && p.hash !== lastNoteOf(id)), () => false);
+    || typeof prefs.json('cut-by:' + id) === 'string' || await projects.note(conversation).then((p) => Boolean(p?.text && p.hash !== lastNoteOf(id)), () => false);
   // A sprint script's note or prompt (script, below): P9 as its sender and the script's first line. Both ride in every copy
   // of a message (a turn's queue, a pause, a restart's records, a parked note), so it needs no mark of its own.
   const SCRIPT = /^\[P9: from sprint script [^\n]*, not from the user\.\]\n\n/;
@@ -1014,8 +1015,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // A chat's waiting notes: from memory, or after a restart from prefs, each rebuilt as a note from its sender.
   const waitingFor = (id) => {
     if (!parked.has(id)) {
-      let kept = [];
-      try { kept = JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('parked:' + id)?.value ?? '[]'); } catch {}
+      const kept = prefs.json('parked:' + id, []);
       parked.set(id, (Array.isArray(kept) ? kept : []).filter((n) => typeof n?.text === 'string').map((n) => {
         const body = { text: n.text };
         notes.set(body, noteCount += 1);
@@ -1027,8 +1027,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     return parked.get(id);
   };
   const keepWaiting = (id, list = parked.get(id) ?? []) => {
-    if (list.length) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('parked:' + id, JSON.stringify(list.map((n) => ({ text: n.text, ...sender(n), ...(senders.has(n) && { fromTitle: titles.get(n) ?? null }), ...(resent.has(n) && { resent: true }) }))));
-    else db.prepare('DELETE FROM prefs WHERE key = ?').run('parked:' + id);
+    if (list.length) prefs.put('parked:' + id, list.map((n) => ({ text: n.text, ...sender(n), ...(senders.has(n) && { fromTitle: titles.get(n) ?? null }), ...(resent.has(n) && { resent: true }) })));
+    else prefs.drop('parked:' + id);
   };
   const withNote = (id, body) => {
     const list = [...waitingFor(id), body].sort((a, b) => notes.get(a) - notes.get(b)).slice(-20);
@@ -1164,7 +1164,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const left = list.filter((i) => !ids.includes(i.queued));
       if (left.length === list.length) continue;
       if (left.length) db.prepare('UPDATE prefs SET value = ? WHERE key = ?').run(JSON.stringify(left), key);
-      else db.prepare('DELETE FROM prefs WHERE key = ?').run(key);
+      else prefs.drop(key);
     }
   }
   // Streamed updates wake long polls once per tick, not once per event: a burst is one read for each poller (finding 16).
@@ -1177,10 +1177,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     waking = new Set([conversation]);
     setImmediate(() => { const ids = waking; waking = null; for (const wake of listeners) for (const id of ids) wake(id); });
   };
-  const sprintOf = (id) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('sprint:' + id)?.value ?? '{}'); } catch { return {}; } };
+  const sprintOf = (id) => prefs.json('sprint:' + id, {});
   const setSprint = (id, patch) => {
     const value = { ...sprintOf(id), ...patch };
-    db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('sprint:' + id, JSON.stringify(value));
+    prefs.put('sprint:' + id, value);
     emit(id, 'sprint-state', value);
     return value;
   };
@@ -1212,12 +1212,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // profile:<chat>; the key stays in profiles.mjs. gone: the profile was removed, so the chat can be read, not continued.
   const profiles = createProfiles(ownership || state);
   const profileOf = (id) => {
-    let kept; try { kept = JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('profile:' + id)?.value ?? 'null'); } catch { kept = null; }
+    let kept = prefs.json('profile:' + id);
     return kept && typeof kept.id === 'string' ? { id: kept.id, name: String(kept.name), model: String(kept.model), gone: !profiles.get(kept.id) } : null;
   };
   const profileError = (error, session) => (session.profile && error?.code === -32000 ? 'The provider did not accept the key of the profile "' + session.profile.name + '". Check it in Settings.' : agentError(error, session.provider));
   const recordAccountLimitHit = (account) => {
-    if (typeof account === 'string' && account) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('limit-hit:' + account, String(Date.now()));
+    if (typeof account === 'string' && account) prefs.set('limit-hit:' + account, String(Date.now()));
   };
   const recordLimitHit = (session, error) => {
     if (!isRateLimitError(error) || !session.account) return;
@@ -1259,7 +1259,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Agent lock (threat model row 15): kept in the ledger so a restart keeps it. While on, sessions run in the provider's
   // no-write mode and the daemon answers every permission request Reject itself.
   db.exec('CREATE TABLE IF NOT EXISTS prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
-  let locked = db.prepare("SELECT value FROM prefs WHERE key = 'agent-lock'").get()?.value === 'on'; let lockRev = randomUUID(); // O267b: setLock's rev
+  let locked = prefs.get('agent-lock') === 'on'; let lockRev = randomUUID(); // O267b: setLock's rev
   // O267b: a kept message's seq, strictly increasing: microseconds of the clock, or one more than the last when two land in
   // the same one. ponytail: kept in memory, so after a restart it starts from the clock again; a clock set back meanwhile
   // could put a newer message behind an older one in Close's merge. One kept before seq existed has none and counts as 0.
@@ -1270,20 +1270,20 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // ponytail: in memory only; after a P9 restart there is no check left and a held message goes out (SECURITY.md § Pause sprint).
   const heldAuthority = new Map();
   const pausedOf = (lead) => {
-    const value = ID.test(lead ?? '') ? db.prepare('SELECT value FROM prefs WHERE key = ?').get('paused:' + lead)?.value : undefined;
+    const value = ID.test(lead ?? '') ? prefs.get('paused:' + lead) : undefined;
     if (value === undefined) return null;
     try { const list = JSON.parse(value); return Array.isArray(list) ? list : []; } catch { return []; }
   };
   const setPaused = (lead, list) => list
-    ? db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('paused:' + lead, JSON.stringify(list))
-    : db.prepare('DELETE FROM prefs WHERE key = ?').run('paused:' + lead);
+    ? prefs.put('paused:' + lead, list)
+    : prefs.drop('paused:' + lead);
   // What Resume has still to send, under resuming:<lead>: a message leaves it once its prompt answered (taken or refused),
   // so a restart in between sends the rest. sending: the ledger's cursor when its prompt began; a 'user' event of its
   // text after that cursor means it was recorded before the restart, and it is not sent twice.
-  const resumingOf = (lead) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('resuming:' + lead)?.value ?? '[]'); } catch { return []; } };
+  const resumingOf = (lead) => prefs.json('resuming:' + lead, []);
   const setResuming = (lead, list) => list.length
-    ? db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('resuming:' + lead, JSON.stringify(list))
-    : db.prepare('DELETE FROM prefs WHERE key = ?').run('resuming:' + lead);
+    ? prefs.put('resuming:' + lead, list)
+    : prefs.drop('resuming:' + lead);
   const delivering = new Set(); // leads whose resuming list is being sent now
   const origins = new WeakMap(); // a body deliver() is sending -> { lead, id } of its resuming entry
   // Test home only: a file that SIGKILLs P9 once, just after hold() kept a message deliver() was sending (O109 FIX1 test).
@@ -1381,7 +1381,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }
     return repo;
   }
-  const rulesOf = (parent) => sprintFiles.read(parent, 'rules.md') ?? db.prepare('SELECT value FROM prefs WHERE key = ?').get('rules:' + parent)?.value ?? DEFAULT_RULES;
+  const rulesOf = (parent) => sprintFiles.read(parent, 'rules.md') ?? prefs.get('rules:' + parent) ?? DEFAULT_RULES;
   // A worker's instructions and notes path (open_chat, SECURITY.md § Sprint files), kept in prefs under start:<chat>
   // and sent after the rules of each message from its parent or from P9 itself (O171) until one is confirmed to have reached the agent
   // (startSent: the prompt's turn ended, or the steer was injected). sending: chats whose block is on its way; the
@@ -1407,9 +1407,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // A block that did not arrive goes back. A compaction's lone notes line written meanwhile joins it (unless the block has
   // it already); any other block written meanwhile is a newer start (startNote) and stays.
   const restore = (id, block) => {
-    const now = db.prepare('SELECT value FROM prefs WHERE key = ?').get('start:' + id)?.value, line = lineOf(id);
+    const now = prefs.get('start:' + id), line = lineOf(id);
     const value = now === undefined ? block : now === line ? (block.includes(line) ? block : block + line) : null;
-    if (value !== null) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('start:' + id, value);
+    if (value !== null) prefs.set('start:' + id, value);
   };
   // O214: an ACP v2 agent took a message into its thread (acp-v2.mjs's promptTaken): what was in it arrived, so the start block
   // it carried is used up then (fix 1: not at the turn's end, which a restart skips). Kept from that answer to the turn's end
@@ -1418,21 +1418,21 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // with kept set; if it fails, its block goes back and the earlier arrival stays.
   const taken = (id) => Boolean(db.prepare('SELECT 1 FROM prefs WHERE key = ?').get('taken:' + id));
   const atomic = (fn) => (...args) => { db.exec('BEGIN'); try { fn(...args); db.exec('COMMIT'); } catch (error) { db.exec('ROLLBACK'); throw error; } };
-  const record = (id, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('taken:' + id, JSON.stringify(value));
+  const record = (id, value) => prefs.put('taken:' + id, value);
   const take = atomic((id, turn) => {
     const start = sending.get(id) ?? '';
-    const was = db.prepare('SELECT value FROM prefs WHERE key = ?').get('taken:' + id)?.value;
+    const was = prefs.get('taken:' + id);
     record(id, { turn, start, kept: Boolean(was) && JSON.parse(was).turn !== turn });
     // O215: only the text it took; and the turn's end deletes nothing more (null), so a compaction's notes line written
     // after this, the same text when the block was only that line, stays.
     if (start) { db.prepare('DELETE FROM prefs WHERE key = ? AND value = ?').run('start:' + id, start); sending.set(id, null); }
   });
   const untake = atomic((id, turn) => {
-    const was = db.prepare('SELECT value FROM prefs WHERE key = ?').get('taken:' + id)?.value, v = was && JSON.parse(was);
+    const was = prefs.get('taken:' + id), v = was && JSON.parse(was);
     if (!v || (turn !== undefined && v.turn !== turn)) return;
     if (turn !== undefined && v.start) restore(id, v.start); // O215: a compaction's notes line meanwhile joins it
     if (turn !== undefined && v.kept) record(id, { turn: null, start: '', kept: true });
-    else db.prepare('DELETE FROM prefs WHERE key = ?').run('taken:' + id);
+    else prefs.drop('taken:' + id);
   });
   // A worker's notes file, found from its stored parent and key (a worker without a key: its chat ID), never from a request.
   const notesOf = (id) => { const c = row(id); return c?.parent && ID.test(c.parent) ? { lead: c.parent, name: `notes/${c.key ?? id}.md` } : null; };
@@ -1451,7 +1451,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const line = lineOf(id);
     if (!line) return;
     // O215: the block still on its way was read before this compaction: the line follows once it is confirmed.
-    const now = db.prepare('SELECT value FROM prefs WHERE key = ?').get('start:' + id)?.value;
+    const now = prefs.get('start:' + id);
     if (sending.has(id) && now === sending.get(id)) retell.set(id, line);
     else db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING').run('start:' + id, line);
   };
@@ -1576,13 +1576,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // as a block of P9's own. Its writer: the last write through P9 if the file still has that text, else unknown.
   // The project note hash the chat's last unsteered message carried (prompt() sends the note again when it changed).
   const lastNoteOf = (id) => db.prepare("SELECT data ->> '$.projectNote' AS hash FROM events WHERE conversation = ? AND type = 'user' AND json_valid(data) AND data ->> '$.steered' IS NULL ORDER BY cursor DESC LIMIT 1").get(id)?.hash;
-  const keptPref = (key) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? 'null'); } catch { return null; } };
   // O231: what cut a chat's last turn, if not the user (CUT above); taken by its next prompt.
-  const cutBy = (id, by) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('cut-by:' + id, JSON.stringify(by));
-  const takeCut = (id) => { const by = keptPref('cut-by:' + id); db.prepare('DELETE FROM prefs WHERE key = ?').run('cut-by:' + id); return typeof by === 'string' ? by : null; };
-  const approved = (sprint, name, raw) => typeof raw === 'string' && typeof keptPref('sprint-start:' + sprint)?.files?.[name] === 'string' && keptPref('sprint-start:' + sprint).files[name] === hashOf(raw);
-  const writerOf = (sprint, name, raw) => { const w = keptPref(writerKey(sprint, name)); return w && w.hash === hashOf(raw) && typeof w.by === 'string' ? w.by : 'unknown (changed outside P9\'s Setup tools)'; };
-  const wrote = (sprint, name, text, by) => MARKED.test(name) && db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(writerKey(sprint, name), JSON.stringify({ by, hash: hashOf(text) }));
+  const cutBy = (id, by) => prefs.put('cut-by:' + id, by);
+  const takeCut = (id) => { const by = prefs.json('cut-by:' + id); prefs.drop('cut-by:' + id); return typeof by === 'string' ? by : null; };
+  const approved = (sprint, name, raw) => typeof raw === 'string' && typeof prefs.json('sprint-start:' + sprint)?.files?.[name] === 'string' && prefs.json('sprint-start:' + sprint).files[name] === hashOf(raw);
+  const writerOf = (sprint, name, raw) => { const w = prefs.json(writerKey(sprint, name)); return w && w.hash === hashOf(raw) && typeof w.by === 'string' ? w.by : 'unknown (changed outside P9\'s Setup tools)'; };
+  const wrote = (sprint, name, text, by) => MARKED.test(name) && prefs.put(writerKey(sprint, name), { by, hash: hashOf(text) });
   // A chat's agent as a writer: its provider, or its profile, and model; never its title (a chat can rename itself).
   const agentOf = (id) => { const c = row(id); if (!c) return 'an agent'; const p = profileOf(id), model = live.get(id)?.models?.current ?? p?.model ?? '';
     return ('an agent: ' + (p ? 'profile ' + p.name : c.provider) + (model ? ' ' + model : '')).replace(/[[\]\r\n]+/g, ' ').slice(0, 120); };
@@ -1604,7 +1603,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const yes = ok.map(([name, r, t]) => `${name}, written by ${writerOf(lead, name, r)}:\n${quoted(t)}`).join('\n\n');
     // O171: the start block also rides with a message P9 itself sends: a lead started from the Setup page has no parent,
     // and its first message is P9's. The sprint rules stay with the parent's messages only.
-    const start = (mine || by('p9')) && !sending.has(conversation.id) ? db.prepare('SELECT value FROM prefs WHERE key = ?').get('start:' + conversation.id)?.value ?? '' : '';
+    const start = (mine || by('p9')) && !sending.has(conversation.id) ? prefs.get('start:' + conversation.id) ?? '' : '';
     const all = (yes ? `[P9: sprint rules the user approved when they started this sprint. They hold for all your work here.\n${yes}]\n\n` : '')
       + (text ? `[P9: ${api.front(lead) ? 'rules' : 'sprint rules'} from the chat that started you. They hold for all your work here.\n${text}]\n\n` : '') + start;
     return all ? { hash: createHash('sha256').update(all).digest('hex').slice(0, 12), text: all, started: Boolean(start), start } : null;
@@ -1648,7 +1647,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const folderPath = (folder) => path.resolve(workspace, folder ?? '');
   // A chat's git repository folder (prefs repo:<chat>), set by the user when the repository P9's git card, gh and the
   // agent should use is not the chat's own folder. Checked like the chat folder at every use; null when unset or gone.
-  const repoOf = (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('repo:' + id)?.value ?? null;
+  const repoOf = (id) => prefs.get('repo:' + id) ?? null;
   const repoDir = async (id) => { const repo = repoOf(id); return repo === null ? null : folderCheck(repo).then(() => folderPath(repo), () => null); };
   // A chat whose git repository was cleared while no agent ran: told at its next start, as a resumed history still names the old one.
   // ponytail: kept in memory; a daemon restart before that start drops the note.
@@ -1827,22 +1826,22 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // before its first message. Only models() writes here: a report from a live agent, never a replayed event.
   // def (MC-16): what a session starts on before anyone changes it, read from a session nobody has touched yet.
   const lists = Object.fromEntries(Object.keys(MODES).map((agent) => {
-    try { return [agent, JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('lists:' + agent)?.value ?? 'null')]; } catch { return [agent, null]; }
+    return [agent, prefs.json('lists:' + agent)];
   }));
   const keepList = (session) => {
     const def = session.fresh ? { model: session.models.current, pickers: Object.fromEntries(session.pickers.map((p) => [p.id, p.current])) } : lists[session.provider]?.def ?? null;
     lists[session.provider] = { ...configOf(session), def, at: Date.now() };
-    db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('lists:' + session.provider, JSON.stringify(lists[session.provider]));
+    prefs.put('lists:' + session.provider, lists[session.provider]);
   };
   // Review 670 #6: the mode values the agent's own session lists, kept like lists; GET /agents offers only these (agents.mjs modesFrom).
   const offered = Object.fromEntries(Object.keys(MODES).map((agent) => {
-    try { return [agent, JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('modes:' + agent)?.value ?? 'null')]; } catch { return [agent, null]; }
+    return [agent, prefs.json('modes:' + agent)];
   }).filter(([, v]) => Array.isArray(v)));
   const keepModes = (session, o) => {
     const values = o ? select(o).options.map((x) => x.value) : null;
     if (!session.provider || !values?.length || JSON.stringify(values) === JSON.stringify(offered[session.provider])) return;
     offered[session.provider] = values;
-    db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('modes:' + session.provider, JSON.stringify(values));
+    prefs.put('modes:' + session.provider, values);
   };
   const listed = (options) => { const o = Array.isArray(options) && options.find((x) => x?.type === 'select' && x.id === 'model' && Array.isArray(x.options)); return o ? select(o).options.length : Infinity; };
   const models = (session, id, options, tell = true) => {
@@ -2099,14 +2098,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // A7 restart wake (delegate.mjs): the chats a restart cut mid-turn. A killed daemon leaves them in 'turn'; one that shut
   // down in order stopped them itself and left their IDs in prefs (shutdown, below). An idle chat is in neither. storm:
   // this is the third start in 10 minutes, so nothing is woken (a sprint that crashes P9 must not start itself forever).
-  const pref = (key) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? '[]'); } catch { return []; } };
-  const setPref = (key, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
-  const cut = new Set(pref('cut-by-shutdown').filter((id) => ID.test(id)));
+  const cut = new Set(prefs.json('cut-by-shutdown', []).filter((id) => ID.test(id)));
   // The chats a shutdown in order stopped while their agent ran (comeBack, below); a killed daemon leaves them 'running'.
-  const wasLive = pref('live-at-shutdown').filter((id) => ID.test(id));
+  const wasLive = prefs.json('live-at-shutdown', []).filter((id) => ID.test(id));
   db.prepare("DELETE FROM prefs WHERE key IN ('cut-by-shutdown', 'live-at-shutdown')").run();
-  const starts = [...pref('starts').filter((at) => Number.isFinite(at) && Date.now() - at < 600000), Date.now()].slice(-3);
-  setPref('starts', starts);
+  const starts = [...prefs.json('starts', []).filter((at) => Number.isFinite(at) && Date.now() - at < 600000), Date.now()].slice(-3);
+  prefs.put('starts', starts);
   // Chats an update kept running: taken back below (reattach), so not interrupted or marked here.
   const kept = holders.take() ?? [];
   const keptIds = new Set(kept.map((h) => h.conversation));
@@ -2187,11 +2184,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (live.has(id) || db.prepare("SELECT 1 FROM prefs, json_each(CASE WHEN json_valid(prefs.value) THEN prefs.value ELSE '[]' END) AS item WHERE prefs.key LIKE 'resuming:%' AND item.value ->> '$.chat' = ? LIMIT 1").get(id)) return 'started';
     const role = db.prepare('SELECT 1 FROM prefs WHERE key IN (?, ?)').get('sprint-start:' + id, conversation.key ? 'sprint-start:' + conversation.parent : '');
     if (role && !api.delivered(id)) return 'undelivered';
-    const at = keptPref('came-back:' + id);
+    const at = prefs.json('came-back:' + id);
     if (Number.isInteger(at) && !db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'turn-end' AND cursor > ?").get(id, at)) return 'capped';
-    setPref('came-back:' + id, db.prepare('SELECT coalesce(max(cursor), 0) AS at FROM events').get().at);
+    prefs.put('came-back:' + id, db.prepare('SELECT coalesce(max(cursor), 0) AS at FROM events').get().at);
     const sent = await (goal ? api.command(id, '/goal ' + goal.objective, 'p9') : api.prompt(id, { text: RESUMED }, undefined, 'p9')).catch(() => ({ status: 500 }));
-    if (sent.status >= 300) { db.prepare('DELETE FROM prefs WHERE key = ?').run('came-back:' + id); return 'refused'; }
+    if (sent.status >= 300) { prefs.drop('came-back:' + id); return 'refused'; }
     return goal ? 'goal' : 'continue';
   }
   // The chat's active goal when its last agent run held it: the agent reported it after that run started. Both reads walk
@@ -3035,7 +3032,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // O267b: this write's own rev, taken before any await. The reply gives the lock as it is now (locked), and rev only
       // while this write is still the last one; a newer write meanwhile makes it rev: null (changed after, not to put back).
       const mine = lockRev = randomUUID(); locked = on;
-      db.prepare("INSERT INTO prefs (key, value) VALUES ('agent-lock', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(locked ? 'on' : 'off');
+      prefs.set('agent-lock', locked ? 'on' : 'off');
       await Promise.all([...live].map(async ([id, session]) => {
         if (!session.sessionId || session.stopping) return; // still starting: connect reads the new value itself
         if (locked) for (const [request, pending] of session.pending) if (pending.kind === 'approval') {
@@ -3441,7 +3438,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // note: the moved note goes in with this message (movedNote), so the history shows what the agent was told.
       emit(id, 'user', { text: body.text, ...shown(images), ...(held && { held }), ...(note && { note }), ...(project && { projectNote: project.hash }), ...(rules && { rules: rules.hash }), ...sender(body), ...(solo && { ask: true }), ...(repeats.has(body) && { repeat: true }), ...(bare && { command: true }), ...(typeof body.macro === 'string' && { macro: body.macro, ...(typeof body.macroProject === 'string' && { macroProject: body.macroProject }) }) }, // hash and type only: events stay small; macroProject: whose Last run it marks
         // U11 (#645 R2-7): a prompt macro is its project's last-run one in the same write as its message, never when only held.
-        typeof body.macro === 'string' && typeof body.macroProject === 'string' ? () => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('macro-last:' + body.macroProject, body.macro) : undefined);
+        typeof body.macro === 'string' && typeof body.macroProject === 'string' ? () => prefs.set('macro-last:' + body.macroProject, body.macro) : undefined);
       if (held?.length) crashAt('user-event');
       let session;
       try { session = await connect(conversation); } catch (error) { release(); return refused(error.status ?? 500, error.reason ?? (error.status === 409 ? 'stopping' : 'adapter-start-failed')); }
@@ -3634,7 +3631,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
             return done({ stopReason: 'cancelled' });
           }
           untake(id, turn); // O214: a failed turn is not a message that arrived
-          if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, cutLine); // not read: the next prompt says it
+          if (cutLine && !prefs.json('cut-by:' + id)) cutBy(id, cutLine); // not read: the next prompt says it
           if (session.turn === turn) for (const hook of turnFailedHooks) { try { hook(id, turn, Boolean(solo)); } catch {} }
           if (tmpNoteSent && !session.tmpNote) session.tmpNote = tmpNoteSent; // #633: not read, so the next prompt carries it
           if (rules?.started) startLost(id); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session, id); emit(id, 'error', { message: profileError(error, session), ends: true }); } }, // the error line ends every open ask on every screen, so the agent's waits end too
@@ -3993,42 +3990,42 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // P9's line into the running turn; refused, never held for the turn's end, by an agent that takes none (asks.mjs's timer).
     steerIn(id, text) { const body = { text, when: 'steer' }; steerOnly.add(body); return api.prompt(id, body, undefined, 'p9'); },
     // Open to questions: the user's mark on a chat, kept in prefs under askable:<chat>.
-    askable: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('askable:' + id)?.value === 'on',
+    askable: (id) => prefs.get('askable:' + id) === 'on',
     // The front chat (CAPCOM-PLAN phase 3): the user's master chat, marked once at create (prefs prime:<chat>, v0.1.9's key).
-    front: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('prime:' + id)?.value === 'on',
+    front: (id) => prefs.get('prime:' + id) === 'on',
     // Its switch (Chat settings, prefs front: 'on' or unset; off until the user turns it on) and the one open front chat.
-    frontOn: () => db.prepare("SELECT value FROM prefs WHERE key = 'front'").get()?.value === 'on',
-    setFrontOn(on) { if (typeof on !== 'boolean') return refused(400, 'request-refused'); db.prepare("INSERT INTO prefs (key, value) VALUES ('front', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? 'on' : 'off'); return api.frontSetting(); },
+    frontOn: () => prefs.get('front') === 'on',
+    setFrontOn(on) { if (typeof on !== 'boolean') return refused(400, 'request-refused'); prefs.set('front', on ? 'on' : 'off'); return api.frontSetting(); },
     // Settings: the front chat's message or question may start a stopped chat (delegate.mjs, wakeFirst). On until the user turns it off.
-    frontWakes: () => db.prepare("SELECT value FROM prefs WHERE key = 'front-wake'").get()?.value !== 'off',
-    setFrontWakes(on) { if (typeof on !== 'boolean') return refused(400, 'request-refused'); db.prepare("INSERT INTO prefs (key, value) VALUES ('front-wake', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? 'on' : 'off'); return api.frontSetting(); },
+    frontWakes: () => prefs.get('front-wake') !== 'off',
+    setFrontWakes(on) { if (typeof on !== 'boolean') return refused(400, 'request-refused'); prefs.set('front-wake', on ? 'on' : 'off'); return api.frontSetting(); },
     // Settings: the agent's guess at the user's next message, in the empty message box. On until the user turns it off; an
     // agent already running goes on making them, unshown, until its next start.
-    nextMessage: () => ({ on: db.prepare("SELECT value FROM prefs WHERE key = 'next-message'").get()?.value !== 'off' }),
-    setNextMessage(on) { if (typeof on !== 'boolean') return refused(400, 'request-refused'); db.prepare("INSERT INTO prefs (key, value) VALUES ('next-message', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? 'on' : 'off'); return api.nextMessage(); },
+    nextMessage: () => ({ on: prefs.get('next-message') !== 'off' }),
+    setNextMessage(on) { if (typeof on !== 'boolean') return refused(400, 'request-refused'); prefs.set('next-message', on ? 'on' : 'off'); return api.nextMessage(); },
     openFront: () => db.prepare("SELECT c.id FROM conversations c JOIN prefs p ON p.key = 'prime:' || c.id AND p.value = 'on' WHERE c.archived = 0 ORDER BY c.created LIMIT 1").get()?.id ?? null,
     // Its two prompts (the front chat's settings): the user's edit (prefs prompt:front, prompt:lane), else the shipped one. A front edit
     // reaches the next front chat (its system prompt); a lane edit reaches the lane at its next event (delegate.mjs toLane).
-    capcomPrompt: (kind, shipped) => (shipped ? null : db.prepare('SELECT value FROM prefs WHERE key = ?').get('prompt:' + kind)?.value) ?? PROMPTS[kind],
+    capcomPrompt: (kind, shipped) => (shipped ? null : prefs.get('prompt:' + kind)) ?? PROMPTS[kind],
     setPrompt(kind, text) {
       if (!Object.hasOwn(PROMPTS, kind) || !(text === null || (typeof text === 'string' && text.trim() && text.length <= PROMPT_MAX))) return refused(400, 'request-refused');
-      if (text === null || text === PROMPTS[kind]) db.prepare('DELETE FROM prefs WHERE key = ?').run('prompt:' + kind); // Reset, or the shipped text again
-      else db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('prompt:' + kind, text);
+      if (text === null || text === PROMPTS[kind]) prefs.drop('prompt:' + kind); // Reset, or the shipped text again
+      else prefs.set('prompt:' + kind, text);
       return api.frontSetting();
     },
     frontSetting() { return { on: api.frontOn(), wake: api.frontWakes(), name: FRONT_NAME, open: api.openFront(),
       prompts: Object.fromEntries(Object.keys(PROMPTS).map((k) => [k, { text: api.capcomPrompt(k), shipped: PROMPTS[k], changed: api.capcomPrompt(k) !== PROMPTS[k] }])) }; },
     // The back lane: laneOf(lane) is its front chat, backLane(front) its lane; both null when there is none.
-    laneOf: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('lane:' + id)?.value ?? null,
-    backLane: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('backlane:' + id)?.value ?? null,
+    laneOf: (id) => prefs.get('lane:' + id) ?? null,
+    backLane: (id) => prefs.get('backlane:' + id) ?? null,
     // A front chat's ledger (prefs ledger:<front chat>): { workers: { <chat>: { title, status, open, at } }, choices: [{ at, text }] }.
     // change(ledger) edits it in place; the newest 200 choices are kept.
     ledger(id, change) {
-      const read = () => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('ledger:' + id)?.value ?? 'null') ?? { workers: {}, choices: [] }; } catch { return { workers: {}, choices: [] }; } };
+      const read = () => prefs.json('ledger:' + id, { workers: {}, choices: [] });
       const it = read();
       if (!change) return it;
       change(it); it.choices = it.choices.slice(-200);
-      db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('ledger:' + id, JSON.stringify(it));
+      prefs.put('ledger:' + id, it);
       planBar(id, it);
       return it;
     },
@@ -4040,13 +4037,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     setAskable(id, body) {
       if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
       if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'on' || typeof body.on !== 'boolean') return refused(400, 'request-refused');
-      db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('askable:' + id, body.on ? 'on' : 'off');
+      prefs.set('askable:' + id, body.on ? 'on' : 'off');
       emit(id, 'askable', { on: body.on });
       return { status: 200, on: body.on };
     },
     // Pinned: the user's mark on a chat, kept in prefs under pinned:<chat>. The sidebar's
     // list puts a pinned chat first and the unused-chats check (auto-archive.mjs) leaves it and its workers.
-    pinned: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('pinned:' + id)?.value === 'on',
+    pinned: (id) => prefs.get('pinned:' + id) === 'on',
     // The chat's quick note (ledger.mjs). A save names the revision it was typed on; on any other one it is refused
     // with the saved text, so two devices never overwrite each other silently. The same text again is a lost answer's retry.
     quickNote: (id) => (ID.test(id) && row(id) ? { status: 200, ...ledger.quickNote(id) } : refused(404, 'unknown-conversation')),
@@ -4066,8 +4063,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     setPinned(id, body) {
       if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
       if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'on' || typeof body.on !== 'boolean') return refused(400, 'request-refused');
-      if (body.on) db.prepare("INSERT INTO prefs (key, value) VALUES (?, 'on') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run('pinned:' + id);
-      else db.prepare('DELETE FROM prefs WHERE key = ?').run('pinned:' + id);
+      if (body.on) prefs.set('pinned:' + id, 'on');
+      else prefs.drop('pinned:' + id);
       emit(id, 'pinned', { on: body.on });
       return { status: 200, on: body.on };
     },
@@ -4081,8 +4078,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (folder !== null && (typeof folder !== 'string' || folder.length > 4096)) return refused(400, 'request-refused'); // '' is the workspace itself
       if (folder !== null && !(await folderThere(folder))) return refused(409, 'folder-unavailable');
       stillAuthorized();
-      if (folder === null) db.prepare('DELETE FROM prefs WHERE key = ?').run('repo:' + id);
-      else db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('repo:' + id, folder);
+      if (folder === null) prefs.drop('repo:' + id);
+      else prefs.set('repo:' + id, folder);
       const session = live.get(id);
       if (session) { const note = folder === null ? CLEARED : repoText(folderPath(folder)); session.tmpNote = session.tmpNote ? session.tmpNote + '\n' + note : note; repoCleared.delete(id); }
       else if (folder === null) repoCleared.add(id); else repoCleared.delete(id); // told at its next start (startAgent)
@@ -4092,21 +4089,21 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     restarted: () => cameBack.then(() => ({ chats: [...notResent], storm: starts.length >= 3 })),
     rules: (id) => rulesOf(id),
     // The sprint script library (S18; sprint-hooks.mjs checks every row on the way in and out), in prefs under 'sprint-scripts'.
-    scriptLibrary: () => { try { const v = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'sprint-scripts'").get()?.value ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; } },
-    setScriptLibrary: (rows) => { db.prepare("INSERT INTO prefs (key, value) VALUES ('sprint-scripts', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(rows)); },
+    scriptLibrary: () => { const v = prefs.json('sprint-scripts', []); return Array.isArray(v) ? v : []; },
+    setScriptLibrary: (rows) => { prefs.put('sprint-scripts', rows); },
     // "Allow additional scripts" (S20; SECURITY.md § Sprint scripts, "Scripts added after Start"): off until the owner turns it on.
-    allowScripts: () => db.prepare("SELECT value FROM prefs WHERE key = 'sprint-scripts-allow'").get()?.value === 'true',
-    setAllowScripts: (on) => { db.prepare("INSERT INTO prefs (key, value) VALUES ('sprint-scripts-allow', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on === true ? 'true' : 'false'); },
+    allowScripts: () => prefs.get('sprint-scripts-allow') === 'true',
+    setAllowScripts: (on) => { prefs.set('sprint-scripts-allow', on === true ? 'true' : 'false'); },
     // Chat settings, Who may start workers (SECURITY.md § Delegate), kept in prefs under 'delegation': 'off', 'ask' (the
     // default) or 'agent'. Worker rows an older P9 saved there are never read (a save drops them): a worker starts on what its
     // parent names, else Settings > New chats start in.
-    delegation: () => { let v; try { v = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'delegation'").get()?.value ?? '{}'); } catch { v = {}; }
+    delegation: () => { let v = prefs.json('delegation', {});
       return { start: ['off', 'ask', 'agent'].includes(v?.start) ? v.start : 'ask' }; },
     // O133 (the Settings defaults kept going back to the agent default): Settings > New chats start in,
     // each agent's Default model and Default effort ('' the agent's own), kept here so a chat an agent opens starts on them
     // too, not only one the window makes. Kept in prefs under 'start-defaults'.
     modeNames: (agent) => Object.keys(MODES[agent] ?? {}),
-    newChatDefaults: () => { let v; try { v = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'start-defaults'").get()?.value ?? '{}'); } catch { v = {}; }
+    newChatDefaults: () => { let v = prefs.json('start-defaults', {});
       const str = (x) => (typeof x === 'string' && x.length <= 200 ? x : '');
       // O137: and the Default mode, kept here too so a worker started under Unrestricted starts in it (delegate.mjs startMode); listed only when set.
       return Object.fromEntries(Object.keys(MODES).map((a) => [a, { model: str(v?.[a]?.model), effort: str(v?.[a]?.effort), ...(Object.hasOwn(MODES[a], v?.[a]?.mode ?? ' ') && { mode: v[a].mode }) }])); },
@@ -4114,15 +4111,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // picks in flight, or two windows, never put back each other's older value. onlyEmpty (the one-time move of a value the window
     // kept itself) fills a field only while it is still ''.
     // N6-2b: each save also counts up rev, kept with them, so a window keeps the answer the daemon applied last, not the one it sent last.
-    startDefaultsRev: () => { try { const rev = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'start-defaults'").get()?.value ?? '{}')?.rev; return Number.isSafeInteger(rev) ? rev : 0; } catch { return 0; } },
+    startDefaultsRev: () => { const { rev } = prefs.json('start-defaults', {}); return Number.isSafeInteger(rev) ? rev : 0; },
     setNewChatDefaults(patch, onlyEmpty = false) { const v = this.newChatDefaults(), rev = this.startDefaultsRev() + 1;
       for (const [a, f] of Object.entries(patch)) for (const [k, x] of Object.entries(f)) if (!onlyEmpty || !v[a][k]) { if (k === 'mode' && !x) delete v[a].mode; else v[a][k] = x; }
-      db.prepare("INSERT INTO prefs (key, value) VALUES ('start-defaults', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ ...v, rev })); return this.newChatDefaults(); },
+      prefs.put('start-defaults', { ...v, rev }); return this.newChatDefaults(); },
     // Settings > Git: who writes a commit message or PR text (writeOnce), one P9-wide choice in prefs under 'git-writer'.
     // A save names only what it changes, so two devices do not put back each other's older words; a provider named without a model or effort clears them.
     // provider null: the chat's own agent, model and effort (ownWriter). style: the person's own words on how to write it.
     gitWriter: () => {
-      let v; try { v = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'git-writer'").get()?.value ?? '{}'); } catch { v = {}; }
+      let v = prefs.json('git-writer', {});
       const s = (x, n) => (typeof x === 'string' && x.length <= n ? x : null);
       return { provider: s(v?.provider, 120), model: s(v?.model, 200), effort: s(v?.effort, 200), style: s(v?.style, 2000) ?? '' };
     },
@@ -4133,38 +4130,38 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const was = api.gitWriter(), p = body.provider === undefined ? was.provider : body.provider, kept = body.provider === undefined ? was : {};
       if (p !== null && !Object.hasOwn(MODES, p) && !(p.startsWith('profile:') && profiles.get(p.slice(8)))) return refused(400, 'unknown-provider');
       const v = { provider: p, model: p === null ? null : body.model !== undefined ? body.model : kept.model ?? null, effort: p === null ? null : body.effort !== undefined ? body.effort : kept.effort ?? null, style: body.style ?? was.style };
-      db.prepare("INSERT INTO prefs (key, value) VALUES ('git-writer', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(v));
+      prefs.put('git-writer', v);
       return { status: 200, body: api.gitWriter() };
     },
     // git-actions.mjs write: the writer for chat id now (Settings > Git, else the chat's own), with the style.
     gitWriterFor: (id) => { const g = api.gitWriter(); return g.provider ? g : ownWriter(id) && { ...ownWriter(id), style: g.style }; },
     // O197: how each kind of P9 notice reaches a parent chat: 'note' (starts no turn) or 'message' (starts or joins its turn,
     // only in a parent that is open and not stopped; delegate.mjs notify). Kept in prefs under 'notices'; a save names only the kinds it changes.
-    notices: () => { let v; try { v = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'notices'").get()?.value ?? '{}'); } catch { v = {}; }
+    notices: () => { let v = prefs.json('notices', {});
       return Object.fromEntries(Object.entries(NOTICES).map(([k, d]) => [k, ['note', 'message'].includes(v?.[k]) ? v[k] : d])); },
     setNotices(patch) { const v = { ...this.notices(), ...patch };
-      db.prepare("INSERT INTO prefs (key, value) VALUES ('notices', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(v)); return this.notices(); },
+      prefs.put('notices', v); return this.notices(); },
     // O302: Settings > Chats, "Archive unused chats after": the hours a chat goes unused before the check archives it
     // (auto-archive.mjs, which also names the choices); 0, the default, never. Kept in prefs under 'archive-after'.
-    archiveAfter: () => { const n = Number(db.prepare("SELECT value FROM prefs WHERE key = 'archive-after'").get()?.value ?? 0); return Number.isInteger(n) && n > 0 && n <= 8760 ? n : 0; },
+    archiveAfter: () => { const n = Number(prefs.get('archive-after') ?? 0); return Number.isInteger(n) && n > 0 && n <= 8760 ? n : 0; },
     // The checks kept for a window that was not open (auto-archive.mjs); a record that does not parse reads as none. Before
     // any, an older P9's one record ('archive-last': { hours, at, count }, no ids) is read as its check (#601 r2).
     archiveChecks: () => { try {
       const row = db.prepare("SELECT value FROM prefs WHERE key = 'archive-checks'").get(), v = JSON.parse(row?.value ?? '[]');
-      const old = !row && JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'archive-last'").get()?.value ?? 'null');
+      const old = !row && JSON.parse(prefs.get('archive-last') ?? 'null');
       const list = old ? [{ ...old, ids: [] }] : Array.isArray(v) ? v : [];
       return list.filter((c) => Number.isInteger(c?.hours) && Number.isInteger(c.at) && Array.isArray(c.ids) && c.ids.every((id) => typeof id === 'string') && (c.count === undefined || Number.isInteger(c.count)))
         .map(({ hours, at, ids, count }) => ({ hours, at, ids, ...(count !== undefined && { count }) }));
     } catch { return []; } },
     // Settings > Chats, "Delete archived chats after" (retention.mjs): days, 0 never; unset is 30.
-    deleteAfter: () => { const n = Number(db.prepare("SELECT value FROM prefs WHERE key = 'delete-after'").get()?.value ?? 30); return Number.isInteger(n) && n > 0 && n <= 3650 ? n : 0; },
-    setDeleteAfter(days) { db.prepare("INSERT INTO prefs (key, value) VALUES ('delete-after', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(days)); return this.deleteAfter(); },
-    setArchiveAfter(hours) { db.prepare("INSERT INTO prefs (key, value) VALUES ('archive-after', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(hours)); return this.archiveAfter(); },
+    deleteAfter: () => { const n = Number(prefs.get('delete-after') ?? 30); return Number.isInteger(n) && n > 0 && n <= 3650 ? n : 0; },
+    setDeleteAfter(days) { prefs.set('delete-after', String(days)); return this.deleteAfter(); },
+    setArchiveAfter(hours) { prefs.set('archive-after', String(hours)); return this.archiveAfter(); },
     // #646: Settings > Chats, "Stop idle chats after": the minutes a running chat sits unused before idle-stop.mjs stops
     // it quietly (its next prompt resumes it); 0 never. Unset is the default, 61 (past the 1 h prompt cache). Kept in
     // prefs under 'stop-after'.
-    stopAfter: () => { const v = db.prepare("SELECT value FROM prefs WHERE key = 'stop-after'").get()?.value, n = Number(v ?? 61); return Number.isInteger(n) && n >= 0 && n <= 10080 ? n : 61; },
-    setStopAfter(minutes) { db.prepare("INSERT INTO prefs (key, value) VALUES ('stop-after', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(minutes)); return this.stopAfter(); },
+    stopAfter: () => { const v = prefs.get('stop-after'), n = Number(v ?? 61); return Number.isInteger(n) && n >= 0 && n <= 10080 ? n : 61; },
+    setStopAfter(minutes) { prefs.set('stop-after', String(minutes)); return this.stopAfter(); },
     // #646: the chats with an agent process running and nothing in flight P9 can see (no turn, prompt held, compaction,
     // unprompted run, background task or stop); idle-stop.mjs applies the rest of its rules.
     isLive: (id) => live.has(id),
@@ -4179,9 +4176,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     idleStuck: (id) => idleFailed.has(id) && row(id)?.state === 'cleanup-failed', // an idle stop that did not end: its next message ends it and starts the chat
     stopIdle: (id, by) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); const p = stopConversation(id, { quiet: true, by }).finally(() => { idling.delete(id); const r = row(id); if (r?.state === 'cleanup-failed') idleFailed.add(id); else if (r?.archived) dropTmp(id); }); p.catch(() => {}); return p; },
     // Which Settings row a worker started on (0 is the first); kept so a row frees only when its worker stops.
-    setDelegation(value) { db.prepare("INSERT INTO prefs (key, value) VALUES ('delegation', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(value)); return this.delegation(); },
-    setRules: (id, text) => { if (sprintFiles.write(id, 'rules.md', text)) { wrote(id, 'rules.md', text, agentOf(id)); db.prepare('DELETE FROM prefs WHERE key = ?').run('rules:' + id); }
-      else db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('rules:' + id, text); }, // no state folder: prefs, as before
+    setDelegation(value) { prefs.put('delegation', value); return this.delegation(); },
+    setRules: (id, text) => { if (sprintFiles.write(id, 'rules.md', text)) { wrote(id, 'rules.md', text, agentOf(id)); prefs.drop('rules:' + id); }
+      else prefs.set('rules:' + id, text); }, // no state folder: prefs, as before
     sprintFiles,
     // The window's Notes button: this worker's notes file as it is now, read by the same rules as the project page.
     workerNotes: (id) => { const at = notesOf(id), text = at && sprintFiles.read(at.lead, at.name); return text === null || text === undefined ? { status: 404, error: 'no-notes' } : { status: 200, name: at.name, text }; },
@@ -4192,7 +4189,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     instructionsOf,
     wrote,
     agentOf,
-    startNote: (id, text) => { if (text) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('start:' + id, text); },
+    startNote: (id, text) => { if (text) prefs.set('start:' + id, text); },
     gauge,
     profileOf,
     startFolder: (id) => startOf(row(id)).catch(() => null),
@@ -4280,8 +4277,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const keep = holders.passing() ? detach() : new Set();
       // A7: read at the next start. A prompt still reading its project note holds its claim and gives up on its own
       // (shutting-down), so no turn of it ran: it is not one a restart cut.
-      setPref('cut-by-shutdown', db.prepare("SELECT id FROM conversations WHERE state = 'turn'").all().map(({ id }) => id).filter((id) => !claims.has(id) && !keep.has(id)));
-      setPref('live-at-shutdown', [...live.keys()].filter((id) => !keep.has(id)));
+      prefs.put('cut-by-shutdown', db.prepare("SELECT id FROM conversations WHERE state = 'turn'").all().map(({ id }) => id).filter((id) => !claims.has(id) && !keep.has(id)));
+      prefs.put('live-at-shutdown', [...live.keys()].filter((id) => !keep.has(id)));
       // Every conversation that may own work: live, mid-Stop (already out of live), or left by a failed cleanup.
       return stopAll();
     },

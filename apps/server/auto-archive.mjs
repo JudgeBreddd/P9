@@ -11,6 +11,7 @@
 // Each check that archived anything is kept in prefs ('archive-checks': [{ hours, at, ids }], oldest first) for a window
 // that was not open, so it says each check once and counts each chat once (#601 r2).
 import { unsettled } from './delegate.mjs';
+import { prefsOf } from './prefs.mjs';
 
 export const ARCHIVE_HOURS = [0, 24, 48, 72, 168, 720, 2160]; // 0: never. The choices Settings offers, in hours.
 
@@ -43,6 +44,6 @@ export function autoArchive({ chat, db, now = Date.now() }) {
     if (chat.projects.chats.archive(c.id, { archived: true }, { hours, at: now }).status === 200) done.push(c.id);
   }
   // ponytail: the newest 20 checks; a window closed over more says the newest 20.
-  if (done.length) db.prepare("INSERT INTO prefs (key, value) VALUES ('archive-checks', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify([...chat.archiveChecks(), { hours, at: now, ids: done }].slice(-20)));
+  if (done.length) prefsOf(db).put('archive-checks', [...chat.archiveChecks(), { hours, at: now, ids: done }].slice(-20));
   return done;
 }

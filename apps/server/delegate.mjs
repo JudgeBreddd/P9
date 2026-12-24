@@ -18,6 +18,7 @@ import { TIER, AUTO, MODES, offersMode, CATALOG, AGENT_IDS, SHORT, GOALS, PROFIL
 import { EVERY_MAX, SCHEDULES_MAX, SCHEDULE_TEXT_MAX, createSchedules } from './schedules.mjs';
 import { MAX_FILE, SENT, hashOf, notesLine, planItems } from './sprint-files.mjs';
 import { BLOCKING, EVERY_MAX as SCRIPT_EVERY_MAX, EVERY_MIN as SCRIPT_EVERY_MIN, POINTS, REPORTED as SCRIPT_REPORTED, createHooks, parse as parseScripts, said as scriptSaid } from './sprint-hooks.mjs';
+import { prefsOf } from './prefs.mjs';
 
 const ID = /^[0-9a-f-]{36}$/;
 const KEY = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -249,6 +250,7 @@ const ghPr = (repo, number) => git('gh', ['api', `repos/${repo}/pulls/${number}`
 // P9_PR_EVERY_MS is honoured only under the test home, as P9_WAKE_AFTER_MS is.
 const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/, PR_EVERY_MS = process.env.P9_TEST_HOME && Number(process.env.P9_PR_EVERY_MS) > 0 ? Number(process.env.P9_PR_EVERY_MS) : 2 * 60_000;
 export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
+  const prefs = chat.db && prefsOf(chat.db);
   const readyTurns = new Map();
   const waiting = new Map(); // 'caller:chat' -> how many wait_chat calls that caller has open on that chat
   const tierOf = (provider, mode) => TIER[provider]?.[mode];
@@ -1998,7 +2000,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       making.set(front, chat.create({ provider: p.provider, title: ('Back lane: ' + p.title).slice(0, 120), folder: p.folder, ...(p.project && { project: p.project }) }, undefined, { lane: front })
         .then((made) => { if (!made.conversation) throw new Error(made.error ?? 'lane-not-made');
           // A new lane's system prompt already has the user's edit: nothing to tell it at its first event.
-          chat.db?.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('laneprompt:' + made.conversation, hashOf(chat.capcomPrompt?.('lane') ?? ''));
+          prefs?.set('laneprompt:' + made.conversation, hashOf(chat.capcomPrompt?.('lane') ?? ''));
           return made.conversation; }).finally(() => making.delete(front)));
     }
     return making.get(front);
@@ -2014,13 +2016,13 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     const taken = line.slice(0, 1000);
     laneIn.set(lane, [...laneIn.get(lane) ?? [], taken]); // before the prompt: its turn may end before the prompt returns
     // The user's edit of the lane's prompt (the front chat's settings) reaches a lane made before it with its next event, once.
-    const prompt = chat.capcomPrompt?.('lane'), seen = hashOf(prompt ?? ''), saw = chat.db?.prepare('SELECT value FROM prefs WHERE key = ?').get('laneprompt:' + lane)?.value ?? hashOf(chat.capcomPrompt?.('lane', true) ?? '');
+    const prompt = chat.capcomPrompt?.('lane'), seen = hashOf(prompt ?? ''), saw = prefs?.get('laneprompt:' + lane) ?? hashOf(chat.capcomPrompt?.('lane', true) ?? '');
     const changed = prompt && saw !== seen ? `[P9: the user changed your instructions. They now read, in place of your system prompt's:\n${prompt}]\n\n` : '';
     const text = changed + line + '\n' + PROVIDER_RULE; // every event, so the rule outlives a compaction (the row keeps the event alone)
     let sent = await chat.prompt(lane, { text, ...(mode && { mode }) }, undefined, 'p9');
     if (sent.status === 409) sent = await chat.prompt(lane, { text, when: 'queue', ...(mode && { mode }) }, undefined, 'p9');
     if (!(sent.status < 300)) { laneIn.set(lane, (laneIn.get(lane) ?? []).filter((x) => x !== taken)); throw new Error(sent.error ?? 'lane-refused'); }
-    if (prompt && chat.db) chat.db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('laneprompt:' + lane, seen);
+    if (prompt && chat.db) prefs.set('laneprompt:' + lane, seen);
   }
   // A front chat worker's /goal check that found it not met 3 more times since the lane last heard: the lane may clear or
   // rewrite it (worker_goal). The first job's worker re-checked a goal that waited on another machine for half an hour.
@@ -2072,7 +2074,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     const w = chat.info(args.chat), key = w.project ?? w.folder; // '' is a worker in P9's own workspace, with no project
     const list = { project: key, perms: userAsks.perms(key) };
     if (args.options === undefined) return list;
-    const asked = chat.db.prepare('SELECT value FROM prefs WHERE key = ?').get('handsoff:' + args.chat)?.value;
+    const asked = prefs.get('handsoff:' + args.chat);
     if (asked) return { error: 'already-asked', askId: asked, detail: 'You asked once for this worker; P9 does not ask again. Its project\'s list is perms.', ...list };
     // What the list already has is offered again, ticked, as far as it fits beside the front chat's options (each at most OPTION_MAX,
     // OPTIONS_MAX in all); what does not fit is not offered, and the answer keeps it (asks.mjs answer).

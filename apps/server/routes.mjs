@@ -1,0 +1,18 @@
+// What every route shares: the JSON body, the answer, and the routes that only check a body or pass it on.
+import { object } from '../desktop/route.mjs';
+
+export const json = async (c) => {
+  if (c.req.header('content-type') !== 'application/json') throw new Error('json-required');
+  return c.req.json();
+};
+export const reply = (c, { status, ...result }) => c.json(result, status);
+export const refused = (c, error = 'request-refused') => c.json({ error }, 400);
+// A body that names only these fields, each passing its check (route.mjs).
+export const fits = (body, fields) => object(body) && Object.keys(body).every((key) => Object.hasOwn(fields, key))
+  && Object.entries(fields).every(([key, ok]) => ok(body[key]));
+// A route that takes such a body, or refuses it before anything runs.
+export const takes = (fields, run) => async (c) => { const body = await json(c); return fits(body, fields) ? run(c, body) : refused(c); };
+// Routes that hand the request on and send back what comes of it: run(body), run(id) and run(id, body).
+export const send = (run) => async (c) => reply(c, await run(await json(c)));
+export const askFor = (run) => async (c) => reply(c, await run(c.req.param('id')));
+export const sendTo = (run) => async (c) => reply(c, await run(c.req.param('id'), await json(c)));

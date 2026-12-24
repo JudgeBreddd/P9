@@ -12,6 +12,7 @@ import { replace } from './projects.mjs';
 import { tmuxPath } from './terminals.mjs';
 import { hasUserManager } from './process-tree.mjs';
 import { canonKey, previewUrl } from '../../packages/protocol/index.mjs';
+import { prefsOf } from './prefs.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const LIMITS = { macros: 50, text: 100000, live: 8, lines: 40, tail: 4000 };
@@ -92,8 +93,7 @@ export function macroError(m, stored = false) {
 // The file is written whole by replace(). Each entry's hash (its rev) as P9 last saved it is kept in prefs, not in the
 // file, so an entry changed outside P9 lists as trusted: false until it is saved in P9 again (S3).
 export function createMacros({ db, home, record, link, lifecycle, tmux, proc = null, ensureServer = async () => {}, serverState = async () => 'query-failed', settleMs = 600000 }) {
-  const pref = (key) => db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? null;
-  const put = (key, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+  const { get: pref, set: put, drop } = prefsOf(db);
   const revOf = (macro) => createHash('sha256').update(JSON.stringify(macro)).digest('hex');
   const fileOf = (project) => path.join(home, project, 'macros.json');
   // Each command run's text as a file, <ownership>/tmp/macro-scripts/<run id>, private to the user: tmux's argv cannot
@@ -579,7 +579,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
     goalLine(chat, text) {
       if (!link.row(chat)) return refused(404, 'unknown-conversation');
       if (typeof text !== 'string' || text.length > 500 || !text.isWellFormed() || !plain(text)) return refused(400, 'request-refused');
-      if (text.trim()) put('goal:' + chat, text.trim()); else db.prepare('DELETE FROM prefs WHERE key = ?').run('goal:' + chat);
+      if (text.trim()) put('goal:' + chat, text.trim()); else drop('goal:' + chat);
       return { status: 200, goal: text.trim() };
     },
     // Server Stop All, before the terminals' (whose Stop All ends the tmux server itself): it answers only once every
