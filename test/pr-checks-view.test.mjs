@@ -97,6 +97,7 @@ test('Run again asks first, goes once, shows as running and is read until it end
   await button(p.confirm, 'Cancel').click(); assert.equal(await p.confirm.count(), 0);
   await button(unit, 'Run again').click(); await button(p.confirm, 'Run again').dblclick(); await p.page.clock.runFor(1000);
   await unit.getByLabel('running').waitFor();
+  await p.shot('checks-running-desktop');
   assert.deepEqual(await p.get('acts'), [{ act: 'again', job: 71, repo: 'example/shop', head: HEAD }]);
   await p.set(() => { Object.assign(window.list.checks[0], { job: 171, state: 'IN_PROGRESS', seconds: null }); }); await p.page.clock.runFor(16000);
   await unit.getByLabel('running').waitFor();
