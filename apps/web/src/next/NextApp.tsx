@@ -1055,7 +1055,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, [gitLive, cmds]) // eslint-disable-line react-hooks/exhaustive-deps
   const setCardSection = (id: CardSection, on: boolean) =>
     setCardHidden((h) => { const rest = h.filter((x) => x !== id); return on !== offAtFirst(id) ? rest : [...rest, id] })
-  React.useEffect(() => writeCardHidden(cardHidden), [cardHidden])
+  React.useEffect(() => void writeCardHidden(cardHidden), [cardHidden])
   const [showWorkspace, setShowWorkspace] = React.useState(true)
 
   // Composer state
@@ -2946,10 +2946,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   closed={(on("workers") || workers.length > 0) && live && !!activeChat?.sprintClosed && !activeChat.archived}
                   onClearAll={live && activeChat ? (ids, self) => void clearWorkers(ids.map((id) => workers.find((w: ChatThread) => w.id === id)).filter(Boolean) as ChatThread[], self ? activeChat : null) : undefined}
                   onSprintView={isPhone ? null : live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} />}
-                {live && shows("goal", !!snap.goal) && typeof snap.goal === "string" && snap.activeChatId && (chatId => <GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
+                {live && shows("goal", !!snap.goal) && typeof snap.goal === "string" && snap.activeChatId && (chatId => <GoalLine key={"goal" + chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
                   // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
                   onSave={(t) => store.saveGoal(chatId, t)} />)(snap.activeChatId)}
-                {live && on("note") && snap.activeChatId && (chatId => <QuickNote key={chatId} chatId={chatId} className="border-t border-border pt-3" phone={isPhone}
+                {live && on("note") && snap.activeChatId && (chatId => <QuickNote key={"note" + chatId} chatId={chatId} className="border-t border-border pt-3" phone={isPhone}
                   stamp={noteStamp} call={noteCall(chatId)} onAttach={attachNote} />)(snap.activeChatId)}
                 {(macrosShown || on("artifacts") || asksShown) && (
                   <MacroCard
@@ -2989,7 +2989,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   </div>
                 )}
                 {live && activeChat && !activeChat.archived && (
-                  <ScheduledSection key={activeChat.id} chatId={activeChat.id} calls={store as any} stamp={schedStamp} pending={!on("scheduled")}
+                  <ScheduledSection key={"jobs" + activeChat.id} chatId={activeChat.id} calls={store as any} stamp={schedStamp} pending={!on("scheduled")}
                     edit={(id) => setSched({ id: activeChat.id, start: "", editing: id })} className="border-t border-border pt-3"
                     add={isPhone && on("scheduled") ? () => setSched({ id: activeChat.id, start: "" }) : undefined} />
                 )}
@@ -3823,8 +3823,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 )
               })()}
 
-              {hashFor !== undefined && activeId && <HashPicker key={activeId} chat={activeId} draft={draft} word={hashFor} setDraft={setDraft} keys={hashKey} />}
-              {atFor !== undefined && activeChat && <AtPicker key={activeId} me={activeChat} chats={chats} draft={draft} word={atFor} patch={patchDraft} keys={hashKey} />}
+              {hashFor !== undefined && activeId && <HashPicker key={"#" + activeId} chat={activeId} draft={draft} word={hashFor} setDraft={setDraft} keys={hashKey} />}
+              {atFor !== undefined && activeChat && <AtPicker key={"@" + activeId} me={activeChat} chats={chats} draft={draft} word={atFor} patch={patchDraft} keys={hashKey} />}
               {slashList.length > 0 && (
                 <div className="relative">
                   <div data-slot="slash-list" role="group" aria-label="Commands" className="absolute inset-x-0 bottom-0 z-10 flex max-h-[260px] flex-col overflow-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md">

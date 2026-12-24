@@ -29,7 +29,7 @@ const ALLOW = {
   'apps/server/agy-usage.mjs': 1,
   'apps/server/auto-archive.mjs': 6,
   'apps/server/carry.mjs': 3,
-  'apps/server/chat.mjs': 189,
+  'apps/server/chat.mjs': 188,
   'apps/server/child-env.mjs': 1,
   'apps/server/claude-usage.mjs': 1,
   'apps/server/delegate.mjs': 76,

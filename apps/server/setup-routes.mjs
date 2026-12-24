@@ -314,7 +314,7 @@ export function setupRoutes(outer) {
   app.post('/sprints/:id/owner-done', takes({ item: text }, (c, { item }) => answered(c, mcp.ownerDone(id(c), item), {
     409: ['sprint-not-started', 'sprint-closed'], 422: ['not-the-owners'] }, 400)));
   // The owner's script library and a run of one approved script; an agent has tools of its own for these.
-  const scripted = (c, result) => answered(c, result, { 404: ['unknown-script'], 500: ['not-saved'],
+  const scripted = (c, result) => answered(c, result, { 404: ['unknown-sprint', 'unknown-script'], 500: ['not-saved'],
     409: ['script-not-approved', 'sprint-file-changed', 'scripts-changed', 'sprint-not-started', 'too-many-scripts'] }, 400);
   // Sprint View's numbers: the answer the sprint_status tool gives an agent. A closed sprint's page also gets its copy's change
   // and the yes's digest; the tool's answer does not.

@@ -23,7 +23,7 @@ import { BLOCKING, EVERY_MAX as SCRIPT_EVERY_MAX, EVERY_MIN as SCRIPT_EVERY_MIN,
 import { prefsOf } from './ledger.mjs';
 import { str } from './mission-fields.mjs';
 const git = promisify(execFile);
-const gitIn = (cwd, args, env) => git('git', args, { cwd, timeout: 10000, windowsHide: true, env: { ...childEnv(), ...env } }).then((r) => r.stdout);
+const gitIn = (cwd, args) => git('git', args, { cwd, timeout: 10000, windowsHide: true, env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' } }).then((r) => r.stdout);
 
 const ID = /^[0-9a-f-]{36}$/;
 const KEY = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -1078,7 +1078,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       if (!Array.isArray(facts.changed)) return { error: 'git-unavailable' };
     } else {
       let changed;
-      try { changed = await gitIn(folder, ['-c', 'core.hooksPath=' + os.devNull, '-c', 'core.fsmonitor=false', 'status', '--porcelain'], { GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' }); }
+      try { changed = await gitIn(folder, ['-c', 'core.hooksPath=' + os.devNull, '-c', 'core.fsmonitor=false', 'status', '--porcelain']); }
       catch { return { error: 'git-unavailable' }; }
       if (!stillCurrent()) return { error: 'no-active-turn' };
       if (changed.trim()) return { error: 'dirty-folder' };
@@ -1169,7 +1169,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     const was = heads.get(folder);
     if (was && Date.now() - was.at < 60000) return was.set;
     let set = null;
-    try { set = new Set((await gitIn(folder, ['ls-remote', '--heads', 'origin'], { GIT_TERMINAL_PROMPT: '0' })).split('\n').map((l) => l.split('\t')[0]).filter(Boolean)); } catch {}
+    try { set = new Set((await gitIn(folder, ['ls-remote', '--heads', 'origin'])).split('\n').map((l) => l.split('\t')[0]).filter(Boolean)); } catch {}
     heads.set(folder, { at: Date.now(), set });
     return set;
   };

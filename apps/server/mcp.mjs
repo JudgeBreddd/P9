@@ -766,7 +766,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
   // owner: what the user's own clicks and P9 itself call (not tools).
   const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, scriptSay, ...delegateCalls } = createDelegate({ chat, allowed, usage });
   // The tools that act for the chat calling.
-  const forChat = (run) => (args, conversation, signal) => run(conversation, args, signal);
+  const forChat = (tool) => (args, conversation, signal) => tool(conversation, args, signal);
   const calls = {
     ...delegateCalls,
     ...(macros && createMacroTools({ chat, macros, allowed, protection })),
