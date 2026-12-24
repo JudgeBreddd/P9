@@ -179,6 +179,7 @@
       "apps/server/windows.mjs",
       "apps/server/events.cjs",
       "apps/server/heartbeat.mjs",
+      "apps/server/launchd.mjs",
       "apps/server/deps.mjs",
       "apps/server/agents.mjs",
       "apps/server/update.mjs",

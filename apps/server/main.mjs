@@ -52,7 +52,7 @@ const saved = path.resolve(values.workspace);
 let workspace = await realpath(saved).then(async (real) => (await lstat(real)).isDirectory() ? real : null).catch(() => null);
 let savedWorkspace;
 if (!workspace) {
-  const fallback = path.join(os.homedir(), windows ? 'P9' : 'work');
+  const fallback = path.join(os.homedir(), process.platform === 'linux' ? 'work' : 'P9');
   await mkdir(fallback, { recursive: true });
   workspace = await realpath(fallback);
   if (workspace !== saved) savedWorkspace = saved;

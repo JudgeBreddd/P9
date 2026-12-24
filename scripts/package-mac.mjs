@@ -35,7 +35,7 @@ for (const font of fonts) await copyFile(path.join(root, 'node_modules', font, '
 // package.json and teh.mjs must be copies in .build: electron-builder leaves a file an extraResources entry names out of app.asar.
 const daemonExtra = path.join(build, 'daemon-extra');
 await mkdir(path.join(daemonExtra, 'scripts'), { recursive: true });
-for (const file of ['package.json', 'scripts/teh.mjs', 'scripts/p9.mjs', 'scripts/doctor.mjs']) await copyFile(path.join(root, file), path.join(daemonExtra, file));
+for (const file of ['package.json', 'scripts/teh.mjs', 'scripts/p9.mjs', 'scripts/doctor.mjs', 'scripts/uninstall-service.mjs']) await copyFile(path.join(root, file), path.join(daemonExtra, file));
 await writeFile(path.join(licenses, 'daemon-NOTICES.md'), await bundleDaemon(root, daemonExtra));
 // The signature is package.json's "-", free and made on the spot; an Apple chip runs nothing without one. electron-builder
 // skips it on a pull request's run unless told. The .dmg says its chip in words; the .zip says arm64 or x64, which is how

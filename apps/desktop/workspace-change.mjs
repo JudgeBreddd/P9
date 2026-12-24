@@ -15,7 +15,8 @@ export async function changeWorkspace(io, { waitMs = 60_000, stepMs = 1000 } = {
   const old = state && (await health(state).catch(() => null))?.workspace;
   if (!old) return { error: 'daemon-unavailable' };
   const win = io.platform === 'win32';
-  if (!win && io.platform !== 'linux') return { error: 'workspace-change-unsupported', workspace: old };
+  const mac = io.platform === 'darwin';
+  if (!win && !mac && io.platform !== 'linux') return { error: 'workspace-change-unsupported', workspace: old };
   // The steps below rewrite the p9-foundation unit; a window on the dev daemon (p9-dev) must not touch the daily one.
   if (!win && io.unitFor(state) !== 'p9-foundation.service') return { error: 'workspace-change-unsupported', workspace: old };
   // O6b: on Windows a dev window changes its own task's folder ('P9 p9-dev'), and only once that task exists.
@@ -49,6 +50,20 @@ export async function changeWorkspace(io, { waitMs = 60_000, stepMs = 1000 } = {
       return { error: 'workspace-not-started', detail: ran ? 'daemon-not-answering' : 'install-windows.ps1 failed (service-install.log)',
         workspace: (await health(state).catch(() => null))?.workspace ?? null };
     } finally { io.hold(false); }
+  }
+  // A Mac: its LaunchAgent written again with the other folder (launchd.mjs), the old one's again when the new one does not come up.
+  if (mac) {
+    if ((await io.daemonRequest(state, 'POST', '/stop-all', {}).catch(() => null))?.status !== 200) return { error: 'stop-all-failed', workspace: old };
+    const on = async (want) => {
+      const done = await io.setUpMac({ workspace: want, force: true });
+      if (done.error) return done.detail ?? done.error;
+      for (const end = Date.now() + waitMs; Date.now() < end; await new Promise(r => setTimeout(r, stepMs))) if ((await health(state).catch(() => null))?.workspace === want) return null;
+      return 'daemon-not-answering';
+    };
+    const why = await on(folder);
+    if (!why) { io.devToWorkspace(); return { workspace: folder, changed: true }; }
+    await on(old);
+    return { error: 'workspace-not-started', detail: why, workspace: (await health(state).catch(() => null))?.workspace ?? null };
   }
   // The unit as install-service.mjs quoted it: ExecStart's node and server, and Environment's PATH.
   const unit = await readFile(path.join(io.home, '.config', 'systemd', 'user', 'p9-foundation.service'), 'utf8').catch(() => '');
