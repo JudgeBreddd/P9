@@ -77,16 +77,55 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
   });
   // A front chat's back lane is hidden from the user, so it is never a PR's chat.
   const rows = (ids) => { const known = ids.filter((id) => UUID.test(id) && link.row(id) && !chat.laneOf(id)); return known.length ? chat.list(new Map(), known) : []; }; // last used first
+  const DEFAULT_BRANCHES = new Set(['main', 'master', 'dev', 'develop', 'trunk']);
+  const likeEsc = (s) => s.replace(/[\\%_]/g, '\\$&');
+  // Fallback for worktree workers whose chat folder stays on the workspace root (or workers that opened several PRs):
+  // find the non-front chat in this repository whose events mention the PR's non-default branch most, else the earliest
+  // one whose events carry the PR's GitHub URL. Cached in pr-chat: once found so it runs at most once per PR.
+  const fromEvents = (repo, number, branch, archived) => {
+    const ids = chatsOf(repo, archived).filter((id) => UUID.test(id) && link.row(id) && !chat.laneOf(id) && !chat.front?.(id));
+    if (!ids.length) return null;
+    const ph = ids.map(() => '?').join(',');
+    try {
+      if (branch && branch.length >= 3 && !DEFAULT_BRANCHES.has(branch.toLowerCase())) {
+        const hit = db.prepare(`SELECT conversation FROM events WHERE conversation IN (${ph}) AND data LIKE ? ESCAPE '\\' GROUP BY conversation ORDER BY count(*) DESC, max(cursor) DESC LIMIT 1`).get(...ids, `%${likeEsc(branch)}%`);
+        if (hit?.conversation) return rows([hit.conversation])[0] ?? null;
+      }
+      const urlPat = new RegExp(`https://github\\.com/${repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/pull/${number}(?![0-9])`, 'i');
+      const hits = db.prepare(`SELECT conversation, data FROM events WHERE conversation IN (${ph}) AND data LIKE ? ESCAPE '\\' ORDER BY cursor ASC LIMIT 40`).all(...ids, `%/pull/${number}%`);
+      for (const h of hits) if (urlPat.test(String(h.data ?? ''))) return rows([h.conversation])[0] ?? null;
+    } catch { return null; }
+    return null;
+  };
 
   // The chat a PR belongs to: the user's own pick, a worker's PR link, the chat that opened it through P9 or was found
-  // before, then a chat last seen on its branch. A fork's branch names nothing here. What is found is kept, so it
-  // outlives the branch and the folder.
+  // before, a chat last seen on its branch, then a non-front chat whose events worked on that branch or PR URL. A fork's
+  // branch names nothing here. What is found is kept, so it outlives the branch and the folder.
   function find(repo, number, branch) {
     const key = 'pr-chat:' + at(repo, number), kept = get(key), had = kept?.chat && rows([kept.chat])[0];
     if (kept?.by === 'you' && (kept.chat === null || had)) return { chat: had || null, how: 'you' };
     const on = (archived) => { const ids = branch ? new Set(chatsOf(repo, archived)) : null; return ids?.size ? rows(link.chatsAt((id) => ids.has(id), archived).filter((c) => c.branch === branch).map((c) => c.id))[0] : null; };
     const worker = rows(workersOn(repo, number)).sort((a, b) => a.archived - b.archived)[0];
-    const [found, how] = worker ? [worker, 'worker'] : had && (kept.by === 'opened' || !had.archived) ? [had, kept.by] : [on(false) ?? had ?? on(true) ?? null, 'branch'];
+    let found = null, how = null;
+    if (worker) [found, how] = [worker, 'worker'];
+    else if (had && (kept.by === 'opened' || !had.archived)) [found, how] = [had, kept.by];
+    else {
+      const liveBranch = on(false);
+      if (liveBranch) [found, how] = [liveBranch, 'branch'];
+      else {
+        const liveEv = fromEvents(repo, number, branch, false);
+        if (liveEv) [found, how] = [liveEv, 'events'];
+        else if (had) [found, how] = [had, kept.by];
+        else {
+          const oldBranch = on(true);
+          if (oldBranch) [found, how] = [oldBranch, 'branch'];
+          else {
+            const oldEv = fromEvents(repo, number, branch, true);
+            if (oldEv) [found, how] = [oldEv, 'events'];
+          }
+        }
+      }
+    }
     if (found && found.id !== kept?.chat) put(key, { chat: found.id, by: how });
     return { chat: found, how: found ? how : null };
   }

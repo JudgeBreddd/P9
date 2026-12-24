@@ -54,13 +54,13 @@ async function setup(t, prs) {
   process.env.PATH = gh.bin + path.delimiter + before; t.after(() => { process.env.PATH = before; });
   const db = new DatabaseSync(':memory:'); t.after(() => db.close());
   db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE conversations (id TEXT PRIMARY KEY, title TEXT, project TEXT, archived INTEGER, used INTEGER, branch TEXT)');
-  const w = { repo: REPO, merge: {}, lanes: {}, handed: new Set(), sent: [], answer: { status: 202 } }, P = randomUUID(), Q = randomUUID(); // Q: a project with no link
+  const w = { repo: REPO, merge: {}, lanes: {}, fronts: new Set(), handed: new Set(), sent: [], answer: { status: 202 } }, P = randomUUID(), Q = randomUUID(); // Q: a project with no link
   let used = 0;
   const add = (title, { branch = null, project = P, archived = 0 } = {}) => { const id = randomUUID(); db.prepare('INSERT INTO conversations VALUES (?,?,?,?,?,?)').run(id, title, project, archived, used += 1, branch); return id; };
   const row = (id) => db.prepare('SELECT * FROM conversations WHERE id = ?').get(id) ?? null;
   const chat = {
     list: (_, ids) => ids.map(row).sort((a, b) => b.used - a.used).map((r) => ({ id: r.id, title: r.title, project: r.project, archived: !!r.archived })),
-    laneOf: (id) => w.lanes[id] ?? null, handedOff: (id) => w.handed.has(id),
+    laneOf: (id) => w.lanes[id] ?? null, front: (id) => w.fronts.has(id), handedOff: (id) => w.handed.has(id),
     projects: { mergeOf: (id) => w.merge[id] ?? 'me', chats: { used() {} } },
     prompt: async (id, body) => { if (w.answer.status < 300) w.sent.push({ to: id, ...body }); return w.answer; },
     note: async (id, text, from, title) => { if (w.answer.status < 300) w.sent.push({ to: id, note: text, from, title }); return w.answer; },
@@ -342,4 +342,32 @@ test('the daemon delivers it as the user\'s message, keeps the project\'s choice
     assert.equal(r.status, 401, `${method} ${route}`);
   }
   for (const file of ['mcp.mjs', 'delegate.mjs', 'mcp-relay.mjs']) assert.doesNotMatch(await readFile(new URL('../apps/server/' + file, import.meta.url), 'utf8'), /pr-review|prReview|\/review['"`]|pr-comments|prComments|\/comments['"`]|pr-checks|prChecks|\/checks['"`]/, file);
+});
+
+test('find() recovers worktree worker chats from events by branch or PR URL, skipping front chats', async (t) => {
+  const s = await setup(t, {
+    21: pr(21, { headRefName: 'o600-mac-agents' }),
+    22: pr(22, { headRefName: 'fork-branch', isCrossRepository: true }),
+  });
+  s.db.exec('CREATE TABLE events (cursor INTEGER PRIMARY KEY AUTOINCREMENT, conversation TEXT NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL)');
+  const front = s.add('Coordinator', { branch: 'master' });
+  const worker = s.add('O600 worker', { branch: 'master' });
+  const other = s.add('Other worker', { branch: 'master' });
+  s.w.fronts.add(front);
+  // Ledger points worker to an older PR #10, not #21.
+  s.db.prepare('INSERT INTO prefs VALUES (?, ?)').run('ledger:' + front, JSON.stringify({ workers: { [worker]: { pr: 'https://github.com/example/shop/pull/10' } } }));
+  // Front chat mentions branch and URL, but worker actually worked on the branch.
+  for (let i = 0; i < 3; i++) s.db.prepare('INSERT INTO events (conversation, type, data) VALUES (?, ?, ?)').run(front, 'chunk', JSON.stringify({ text: 'o600-mac-agents https://github.com/example/shop/pull/22' }));
+  for (let i = 0; i < 4; i++) s.db.prepare('INSERT INTO events (conversation, type, data) VALUES (?, ?, ?)').run(worker, 'tool', JSON.stringify({ text: 'git push origin o600-mac-agents' }));
+  s.db.prepare('INSERT INTO events (conversation, type, data) VALUES (?, ?, ?)').run(other, 'chunk', JSON.stringify({ text: 'saw o600-mac-agents once' }));
+  // Cross-repo PR #22 has no local branch match, so PR URL in events finds the earliest non-front chat.
+  s.db.prepare('INSERT INTO events (conversation, type, data) VALUES (?, ?, ?)').run(other, 'tool', JSON.stringify({ text: 'https://github.com/example/shop/pull/22' }));
+  s.db.prepare('INSERT INTO events (conversation, type, data) VALUES (?, ?, ?)').run(worker, 'chunk', JSON.stringify({ text: 'also saw https://github.com/example/shop/pull/22' }));
+
+  const r21 = await s.review.read(front, '21');
+  assert.equal(r21.chat?.id, worker, 'branch mentions find the worktree worker even when its folder is on master');
+  assert.equal(r21.how, 'events');
+  const r22 = await s.review.read(front, '22');
+  assert.equal(r22.chat?.id, other, 'PR URL finds the earliest non-front chat, skipping the front chat');
+  assert.equal(r22.how, 'events');
 });

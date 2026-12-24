@@ -376,8 +376,16 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
     if (!item?.head) return
     setMerging(true)
     setMergeError("")
-    const reply = await merge({ repo: item.repo, prHead: item.head, ...(confirmation && { confirm: confirmation.token }) })
-    setMerging(false)
+    let reply: GithubAnswer = {}
+    try {
+      reply = await merge({ repo: item.repo, prHead: item.head, ...(confirmation && { confirm: confirmation.token }) })
+    } catch {
+      setMergeAsk(null)
+      setMergeError("P9 did not answer.")
+      return
+    } finally {
+      setMerging(false)
+    }
     if (reply.body?.error === "confirm-merge") {
       setMergeAsk(reply.body as MergeConfirmation)
     } else {
@@ -387,7 +395,7 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
         setAttempt((n) => n + 1)
       } else {
         const why = reply.body?.error ?? ""
-        setMergeError(messages[why] ?? (GIT_WHY as Record<string, string>)[why] ?? "GitHub did not confirm the merge.")
+        setMergeError(why === "step-failed" ? failText(reply) : messages[why] ?? (GIT_WHY as Record<string, string>)[why] ?? "GitHub did not confirm the merge.")
         // new commits since this was read: read the PR again so the next Merge pins the new head
         if (why === "pr-moved") setAttempt((n) => n + 1)
       }
@@ -445,6 +453,16 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
                 {saying === "fix" ? "Sending…" : `Fix findings (${toFix.length})`}</Button>}
             </>}
           </div>
+          {mergeAsk && <section aria-label="Confirm merge" className="flex shrink-0 flex-col gap-2 rounded-lg border border-border p-3">
+            <p className="text-sm">{METHOD[mergeAsk.method]} #{number} into <b>{mergeAsk.base}</b> on <b>{mergeAsk.repo}</b>.</p>
+            <p className="text-xs text-muted-foreground">GitHub will merge commit <code>{mergeAsk.prHead.slice(0, 7)}</code> if it is still the pull request’s head.</p>
+            <div className="flex gap-2">
+              <Button type="button" size="sm" autoFocus disabled={merging} onClick={() => void sendMerge(mergeAsk)}>{merging ? "Merging…" : "Confirm merge"}</Button>
+              <Button type="button" variant="ghost" size="sm" disabled={merging} onClick={() => setMergeAsk(null)}>Cancel</Button>
+            </div>
+          </section>}
+          {mergeError && <p role="alert" data-slot="pr-merge-error" className="shrink-0 text-sm text-destructive">{mergeError}</p>}
+          {merged && <p role="status" className="shrink-0 text-sm">Merged pull request #{number}.</p>}
           {(item.kept || item.failed) && <div data-slot="pr-kept" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             <p role="status">{item.kept && `As read ${span(item.age ?? 0)} ago. `}{!item.failed ? "Reading GitHub…" : `Not read again: ${messages[item.failed] ?? "GitHub did not answer."}`}</p>
             {item.failed && <Button type="button" variant="outline" size="xs" onClick={() => { setAnswer((was) => was && { ...was, body: { ...was.body, failed: undefined } as GithubAnswer["body"] }); setAttempt((n) => n + 1) }}>Retry</Button>}
@@ -456,16 +474,6 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
           {sayError && <p role="alert" data-slot="pr-say-error" className="text-sm text-destructive">{sayError}</p>}
           {workError && <p role="alert" data-slot="pr-work-error" className="text-sm text-destructive">{workError}</p>}
           {workNote && <p role="status" data-slot="pr-work-note" className="text-sm text-link">{workNote}</p>}
-          {mergeAsk && <section aria-label="Confirm merge" className="flex flex-col gap-2 rounded-lg border border-border p-3">
-            <p className="text-sm">{METHOD[mergeAsk.method]} #{number} into <b>{mergeAsk.base}</b> on <b>{mergeAsk.repo}</b>.</p>
-            <p className="text-xs text-muted-foreground">GitHub will merge commit <code>{mergeAsk.prHead.slice(0, 7)}</code> if it is still the pull request’s head.</p>
-            <div className="flex gap-2">
-              <Button type="button" size="sm" disabled={merging} onClick={() => void sendMerge(mergeAsk)}>{merging ? "Merging…" : "Confirm merge"}</Button>
-              <Button type="button" variant="ghost" size="sm" disabled={merging} onClick={() => setMergeAsk(null)}>Cancel</Button>
-            </div>
-          </section>}
-          {mergeError && <p role="alert" className="text-sm text-destructive">{mergeError}</p>}
-          {merged && <p role="status" className="text-sm">Merged pull request #{number}.</p>}
           <div role="tablist" aria-label={pull ? "Pull request" : "Issue"} className="flex shrink-0 gap-1 overflow-x-auto border-b border-border max-sm:gap-0">
             {tabs.map(([k, label, n]) => <Button key={k} type="button" variant="ghost" size="sm" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); if (k === "comments") setTalk(true); if (k === "checks") setRan(true) }}
               className="rounded-b-none border-0 border-b-2 border-transparent text-muted-foreground max-sm:px-1.5 aria-selected:border-b-link aria-selected:text-foreground">
