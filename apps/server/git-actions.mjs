@@ -43,8 +43,8 @@ function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env: x = {} }) 
 // Reads: no hooks, no fsmonitor, no optional locks, and no transport at all (an empty allowlist wins over every
 // protocol setting the repository has), so a partial clone missing a blob fails the read instead of fetching it.
 const QUIET = ['-c', 'core.hooksPath=' + devNull, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'protocol.allow=never'];
-const ghWhy = (r) => r.code === 'missing' ? 'missing' : /gh auth login|not logged in|authenticat/i.test(r.out) ? 'signed-out' : 'error';
-const ghApi = (args, options) => run('gh', ['api', '--hostname', 'github.com', ...args], options);
+export const ghWhy = (r) => r.code === 'missing' ? 'missing' : /gh auth login|not logged in|authenticat/i.test(r.out) ? 'signed-out' : 'error';
+export const ghApi = (args, options) => run('gh', ['api', '--hostname', 'github.com', ...args], options);
 const look = (cwd, args, env = {}, input) => run('git', [...QUIET, ...args], { cwd, timeout: LIMITS.statusMs, input, env: { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', ...env } });
 
 // A URL as the card may show it: any user name, password, query or fragment in it (where a token can sit) left out.
@@ -1317,5 +1317,5 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch }) {
 
   // As server.mjs's reply() takes it: { status, ...body }.
   const flat = ({ status, body }) => ({ status, ...body });
-  return { mergeReference: (id, number, body) => mergeReference(id, number, body).then(flat), reference: (id, number, diff) => reference(id, number, diff).then(flat), fileDiff: (id, file) => fileDiff(id, file).then(flat), pulls: (id, wide) => pulls(id, wide).then(flat), artifacts: (id, number) => artifactsOf(id, number).then(flat), artifactPicture: (id, number, artifact, index) => artifactPicture(id, number, artifact, index).then(flat), status: (id, folder) => status(id, folder).then(flat), worktrees: (id) => worktrees(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
+  return { linkedRepo, mergeReference: (id, number, body) => mergeReference(id, number, body).then(flat), reference: (id, number, diff) => reference(id, number, diff).then(flat), fileDiff: (id, file) => fileDiff(id, file).then(flat), pulls: (id, wide) => pulls(id, wide).then(flat), artifacts: (id, number) => artifactsOf(id, number).then(flat), artifactPicture: (id, number, artifact, index) => artifactPicture(id, number, artifact, index).then(flat), status: (id, folder) => status(id, folder).then(flat), worktrees: (id) => worktrees(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
 }

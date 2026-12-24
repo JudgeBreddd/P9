@@ -16,6 +16,9 @@ import { MAX_LISTED, NAME, card, drop, listIn, onOf, publish, stage, walk } from
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_NAME = 120, MAX_ABOUT = 4000, MAX_INSTRUCTIONS = 32000, MAX_FILE = 4 * 1024 * 1024, MAX_FILES = 200;
+// What the user's Approve on a pull request does about merging, unless they change it for that one (pr-review.mjs).
+// Nothing chosen is 'me'.
+export const MERGES = ['agent', 'auto', 'me'];
 const AGENT_FILES = ['AGENTS.md', 'CLAUDE.md'];
 const refused = (status, error) => ({ status, error });
 const text = (value, max) => typeof value === 'string' && value.length <= max && value.isWellFormed();
@@ -125,6 +128,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
   }
   const pref = (key) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? 'null'); } catch { return null; } };
   const githubOf = (id) => ID.test(id ?? '') ? pref('project-github:' + id) : null;
+  const mergeOf = (id) => { const v = ID.test(id ?? '') ? pref('project-merge:' + id) : null; return MERGES.includes(v) ? v : 'me'; };
   const prepOf = (sprint) => (ID.test(sprint ?? '') ? pref('prep:' + sprint) : null);
   const started = (sprint) => (ID.test(sprint ?? '') ? pref('sprint-start:' + sprint) : null);
   // Close sprint's record: { at, by, record } (delegate.mjs, closeSprint). Kept here, not in the sprint's folder, which an agent can write.
@@ -170,7 +174,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     const github = githubOf(value.id);
     return { ...(github && { github }), id: value.id, name: value.name, about: value.about, archived: value.archived === true, created: value.created,
       ...(value.icon && { icon: value.icon }), ...(value.color && { color: value.color }), ...(typeof value.needsLabel === 'string' && { needsLabel: value.needsLabel }),
-      work: { kind: value.work.kind, folder: value.work.kind === 'p9' ? null : value.work.folder }, found: entries !== null,
+      ...(pref('project-merge:' + value.id) && { prMerge: mergeOf(value.id) }), work: { kind: value.work.kind, folder: value.work.kind === 'p9' ? null : value.work.folder }, found: entries !== null,
       agentFiles: (entries ?? []).filter((entry) => !entry.dir && AGENT_FILES.includes(entry.name)).map((entry) => entry.name), chats,
       ...(full && { instructions: await instructions(value.id), files: await files(value.id), skills: await listIn(skillsOf(value.id), onOf(value.skills)), sharedWith, sprints, sprint: sprintOf(value) }) };
   }
@@ -202,7 +206,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     setup: typeof value.sprint?.setup === 'string' && value.sprint.setup.length <= 2000 ? value.sprint.setup : '' });
 
   const store = {
-    githubOf,
+    githubOf, mergeOf,
     setGithub: (id, body, inspect) => locked(id, async () => {
       const value = await record(id);
       if (!value) return refused(404, 'unknown-project');
@@ -275,13 +279,14 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     },
     // name, about, instructions, archived (archive hides without deleting), icon and color (names the web app draws
     // from its own list, project-icon.tsx; an unknown one draws the folder in the theme's colour; '' clears it),
-    // needsLabel (the label that puts a PR under Needs me on the GitHub page; '' is the page's own default).
+    // needsLabel (the label that puts a PR under Needs me on the GitHub page; '' is the page's own default),
+    // prMerge (mergeOf; kept in prefs, never in the project's folder).
     update: (id, body) => locked(id, async () => {
       const value = await record(id);
       if (!value) return refused(404, 'unknown-project');
-      if (!only(body, ['name', 'about', 'instructions', 'archived', 'icon', 'color', 'needsLabel']) || !Object.keys(body).length
+      if (!only(body, ['name', 'about', 'instructions', 'archived', 'icon', 'color', 'needsLabel', 'prMerge']) || !Object.keys(body).length
           || ['icon', 'color'].some((k) => body[k] !== undefined && (typeof body[k] !== 'string' || !/^[a-z0-9-]{0,32}$/.test(body[k])))
-          || (body.needsLabel !== undefined && !text(body.needsLabel, 50))
+          || (body.needsLabel !== undefined && !text(body.needsLabel, 50)) || (body.prMerge !== undefined && !MERGES.includes(body.prMerge))
           || (body.name !== undefined && (!text(body.name, MAX_NAME) || !body.name.trim())) || (body.about !== undefined && !text(body.about, MAX_ABOUT))
           || (body.instructions !== undefined && !text(body.instructions, MAX_INSTRUCTIONS)) || (body.archived !== undefined && typeof body.archived !== 'boolean'))
         return refused(400, 'request-refused');
@@ -290,6 +295,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
         ...(body.archived !== undefined && { archived: body.archived }), ...(body.icon !== undefined && { icon: body.icon || undefined }),
         ...(body.color !== undefined && { color: body.color || undefined }),
         ...(body.needsLabel !== undefined && { needsLabel: body.needsLabel.trim() || undefined }) };
+      if (body.prMerge !== undefined) { stillAuthorized(); put('project-merge:' + id, body.prMerge); }
       await save(next);
       return { status: 200, project: await view(next) };
     }),
@@ -319,7 +325,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
         moved.push(chat);
       }
       await rm(folderOf(id), { recursive: true, force: true });
-      db.prepare('DELETE FROM prefs WHERE key = ?').run('project-github:' + id);
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?)').run('project-github:' + id, 'project-merge:' + id);
       changed();
       return { status: 200, deleted: id, moved };
     },

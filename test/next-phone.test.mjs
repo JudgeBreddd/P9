@@ -2134,6 +2134,10 @@ test('a phone\'s /next lists, sets, changes, pauses and removes the chat\'s sche
   }
   const merge = await server.remote(`/chat/${chat}/github/12/merge`, { method: 'POST', session, body: { repo: 'example/shop', prHead: 'a'.repeat(40) }, headers: op() });
   assert.deepEqual([merge.status, merge.body?.error], [409, 'github-link-changed'], 'and its Merge (no link: not the repo it names)');
+  const review = await server.remote(`/chat/${chat}/github/12/review`, { session });
+  assert.deepEqual([review.status, review.body?.error], [409, 'github-not-linked'], 'and its review');
+  const verdict = await server.remote(`/chat/${chat}/github/12/review`, { method: 'POST', session, body: { act: 'send', repo: 'example/shop', prHead: 'a'.repeat(40), verdict: 'approve', merge: 'me', steps: ['chat'], chat }, headers: op() });
+  assert.deepEqual([verdict.status, verdict.body?.error], [409, 'github-link-changed'], 'and Approve (no link: not the repo it names)');
   const sid = (await server.desk(`/chat/${chat}/schedules`, 'POST', { text: 'Check the nightly and say what broke', at })).body.id;
   const kept = async () => (await server.desk(`/chat/${chat}/schedules`)).body.schedules.map((x) => [x.text, x.paused, x.everyMinutes ?? null]);
   const open = async () => { await page.getByRole('button', { name: 'Schedule a prompt' }).click(); await dlg.waitFor(); };

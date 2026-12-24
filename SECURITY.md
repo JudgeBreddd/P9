@@ -2373,6 +2373,26 @@ answers whichever screen the window loaded (https or http only).
   refreshes the PR in that repository and requires confirmation bound to its number, repository, base, head and
   merge method. The confirm request rechecks those values and sends the allowed method and expected head to
   GitHub. GitHub enforces permissions, checks and branch rules. The route has no agent tool.
+- **Pull request review.** `GET /chat/:id/github/:number/review` says which chat a pull request belongs to, and `POST`
+  carries your Approve, Request changes or Ask (desktop and phone). An approval is only worth something if you gave it,
+  so no agent tool reaches the route, a chat's own token does not open it, and nothing a pull request says picks the
+  chat, the verdict or who merges.
+  - *The chat* is your own pick first ("None of these" is kept too), then a worker whose record holds the pull
+    request's link, the chat that opened it through P9, the chat found before, and the newest one last shown on its
+    branch, in a project linked to that repository. A fork's branch name counts for nothing. The message is the
+    verdict, the number, the repository, the commit and your words; no title, body or branch from GitHub is in it.
+  - *One commit.* Each send names the commit the view showed. If the pull request has moved, nothing goes anywhere.
+  - *A review on GitHub* is posted as the signed-in `gh` account, on a pull request someone else opened, pinned to that
+    commit. It and auto-merge ask first: the confirm is bound to the account, repository, number, commit, verdict, exact
+    words, merge choice and chat, and any change asks again. GitHub goes first; if it refuses, the chat gets nothing and
+    auto-merge turned on for that approval goes off again. A retry sends only what is left, the same verdict and words
+    already on that commit are not posted again, and an answer that never came is read back or reported as unknown.
+  - *Auto-merge* is turned on for that commit with the repository's allowed method. GitHub keeps it on when someone with
+    write access pushes again, so P9 looks every minute and turns it off once the commit has changed. A push whose
+    checks pass inside that minute, or while P9 is not running, can still merge; a branch rule that dismisses old
+    approvals closes that gap. Turn off is always there, and Request changes turns it off first.
+  - *Its limit:* an agent with a terminal can run this computer's `gh` itself, so a review on GitHub alone does not
+    prove you pressed it. The message in the chat does.
 - **Reads run no repository code.** Every read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,
   `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, `protocol.allow=never` and an empty `GIT_ALLOW_PROTOCOL` (no transport,
   whatever per-protocol setting the repository has; a partial clone missing a blob fails the read instead of fetching),
