@@ -1898,11 +1898,14 @@ test('/next: Show earlier in a chat too short to scroll keeps the text read wher
   await earlier.click();
   await msg('m250').waitFor({ state: 'attached' });
   assert.ok(Math.abs(await y('ask one') - again) < 3, `a long older page: the text read stays put (${again} then ${await y('ask one')})`);
-  // A shorter window (a phone's keyboard) takes the blank, not the text.
-  await page.setViewportSize({ width: 1440, height: 500 });
-  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  // A shorter window (a phone's keyboard) takes the blank, not the text; one too short for the text shows its last line.
+  const resize = async height => { await page.setViewportSize({ width: 1440, height }); await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))); };
+  await resize(700);
   assert.ok(Math.abs(await y('ask one') - again) < 3, `a shorter window keeps the text read in view (${again} then ${await y('ask one')})`);
   await shot('low-window');
+  await resize(500);
+  const view = await scroller.boundingBox(), line = await msg('.'.repeat(199)).last().boundingBox(), left = view.y + view.height - line.y - line.height;
+  assert.ok(left >= 0 && left < 80, `a window too short for the text ends at its last line (${left} px under it)`);
   assert.deepEqual(errors, []);
 });
 
