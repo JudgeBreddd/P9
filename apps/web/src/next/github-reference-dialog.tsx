@@ -1,6 +1,7 @@
 import * as React from "react"
 import { GIT_WHY, METHOD, failText } from "../git-state.mjs"
 import { Artifacts, usePictures, type Artifact } from "./github-artifacts"
+import { GithubReview, type ReviewAnswer } from "./github-review"
 import { shownChat } from "./phone-chat.mjs"
 import { CHECKS, span } from "./github-rows.mjs"
 import { CircleCheck, CircleMinus, CircleX, ExternalLink, LoaderCircle } from "lucide-react"
@@ -260,8 +261,14 @@ const WORK_WHY: Record<string, string> = {
   "github-reference-unavailable": "GitHub did not find this pull request.",
 }
 
-function GithubReferenceDialog({ number, read, artifacts, merge, work, say, ask, pane, close, back, openLink, Markdown }: {
+function GithubReferenceDialog({ number, chat, review, unarchive, openChat, read, artifacts, merge, work, say, ask, pane, close, back, openLink, Markdown }: {
   number: number
+  /** The chat (or, on the GitHub page, maybe the project) the view was opened from. */
+  chat: string
+  /** The user's own review (github-review.tsx): its read, or one act. */
+  review: (act?: object) => Promise<ReviewAnswer>
+  unarchive: (chat: string) => Promise<ReviewAnswer>
+  openChat?: (chat: string) => void
   /** Explain and Fix findings: sends the text to the chat; why it was not sent, or null once it was (the view closes).
    *  Without say and ask (the GitHub page: no chat is showing) those three buttons are not there. */
   say?: (text: string) => Promise<string | null>
@@ -297,6 +304,7 @@ function GithubReferenceDialog({ number, read, artifacts, merge, work, say, ask,
   const [saying, setSaying] = React.useState<"" | "explain" | "fix">("")
   const [sayError, setSayError] = React.useState("")
   const [attempt, setAttempt] = React.useState(0)
+  const [sameChat, setSameChat] = React.useState(false) // the review's Ask goes to this chat too: one Ask is enough
   const [tab, setTab] = React.useState<Tab>("overview")
   const [target, setTarget] = React.useState<{ file: string; line: number } | null>(null)
   const panel = React.useRef<HTMLDivElement>(null)
@@ -431,7 +439,7 @@ function GithubReferenceDialog({ number, read, artifacts, merge, work, say, ask,
             {pull && say && <>
               <Button type="button" variant="outline" size="sm" data-slot="pr-explain" disabled={!!saying} onClick={() => send("explain", explainText(item))}>
                 {saying === "explain" ? "Sending…" : "Explain this PR"}</Button>
-              <Button type="button" variant="outline" size="sm" data-slot="pr-ask" onClick={ask}>Ask a question</Button>
+              {!sameChat && <Button type="button" variant="outline" size="sm" data-slot="pr-ask" onClick={ask}>Ask a question</Button>}
               {!!toFix?.length && <Button type="button" variant="outline" size="sm" data-slot="pr-fix" disabled={!!saying || item.kept} onClick={() => send("fix", fixText(item, toFix))}>
                 {saying === "fix" ? "Sending…" : `Fix findings (${toFix.length})`}</Button>}
             </>}
@@ -440,6 +448,9 @@ function GithubReferenceDialog({ number, read, artifacts, merge, work, say, ask,
             <p role="status">{item.kept && `As read ${span(item.age ?? 0)} ago. `}{!item.failed ? "Reading GitHub…" : `Not read again: ${messages[item.failed] ?? "GitHub did not answer."}`}</p>
             {item.failed && <Button type="button" variant="outline" size="xs" onClick={() => { setAnswer((was) => was && { ...was, body: { ...was.body, failed: undefined } as GithubAnswer["body"] }); setAttempt((n) => n + 1) }}>Retry</Button>}
           </div>}
+          {/* As Merge: only on what GitHub says now. */}
+          {pull && item.head && !item.kept && <GithubReview number={number} repo={item.repo} head={item.head} open={item.state === "OPEN"} author={item.author} chatId={chat} call={review} unarchive={unarchive}
+            openChat={openChat} refresh={() => setAttempt((n) => n + 1)} found={setSameChat} />}
           {say && !toFix && <p role="status" data-slot="pr-fix-unread" className="text-sm text-muted-foreground">The newest review’s findings could not be read here, so there is no Fix findings. Open on GitHub shows them.</p>}
           {sayError && <p role="alert" data-slot="pr-say-error" className="text-sm text-destructive">{sayError}</p>}
           {workError && <p role="alert" data-slot="pr-work-error" className="text-sm text-destructive">{workError}</p>}
@@ -508,7 +519,7 @@ export const call = async (action: string, body: { id: string; [k: string]: unkn
 // changing closes the view). A #N reference button in the chat, or the Git card's View PR (the "p9-github" event),
 // opens that number here, and the card's Pull requests (the event with 0) the list; kept out of NextApp so none of it is parsed before /next is usable.
 // Split view's right pane mounts its own (pane), for the #N pressed in it, and so does the GitHub page: what the view sends goes to the chat it was opened from.
-export default function GithubReferences({ chat, project, store, say, ask, pane, openLink, Markdown, first, took }: { chat: string; project?: string | null; store: unknown; say?: (text: string) => Promise<string | null>; ask?: (n: number) => void; pane?: boolean | "page"; openLink: (url: string) => void; Markdown: MarkdownView; first?: number; took?: () => void }) {
+export default function GithubReferences({ chat, project, store, say, ask, onChat, pane, openLink, Markdown, first, took }: { chat: string; project?: string | null; store: unknown; say?: (text: string) => Promise<string | null>; ask?: (n: number) => void; onChat?: (id: string) => void; pane?: boolean | "page"; openLink: (url: string) => void; Markdown: MarkdownView; first?: number; took?: () => void }) {
   const [number, setNumber] = React.useState<number | null>(first ?? null)
   const [fromList, setFromList] = React.useState(false)
   const show = (n: number | null, listed = false) => { setNumber(n); setFromList(listed) }
@@ -525,7 +536,11 @@ export default function GithubReferences({ chat, project, store, say, ask, pane,
     return () => { document.removeEventListener("click", click); window.removeEventListener("p9-github", asked) }
   }, [])
   if (number === 0) return <PullList read={() => call("githubPulls", { id: chat })} pick={(n) => show(n, true)} close={() => show(null)} />
-  return number ? <GithubReferenceDialog key={number} number={number} close={() => show(null)} back={fromList ? () => show(0) : undefined}
+  return number ? <GithubReferenceDialog key={number} number={number} chat={chat} openChat={onChat && ((id) => { show(null); if (id !== chat || pane === "page") onChat(id) })}
+    review={(act) => call("githubReview", { id: chat, number, ...(act && { act }) }) as Promise<ReviewAnswer>}
+    // Asked of the machine this view's chat is on: the pull request's chat is there too.
+    unarchive={async (id) => (await shownChat.call?.(chat, "archiveChat", { id, archived: false })) ?? {}}
+    close={() => show(null)} back={fromList ? () => show(0) : undefined}
     read={(diff, kept) => call("githubReference", { id: chat, number, ...(diff && { diff: true }), ...(kept && { kept: true }) })}
     artifacts={(artifact, picture) => call("githubArtifacts", { id: chat, number, ...(artifact !== undefined && { artifact, picture }) })}
     merge={(merge) => call("githubReference", { id: chat, number, merge }).then(r => { if (r.status === 200) (store as { gitPr: () => void }).gitPr(); return r })}

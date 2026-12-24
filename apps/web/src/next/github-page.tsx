@@ -279,7 +279,7 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
           })}
         </>
       )}
-      {open && <GithubReferences key={open.at} first={open.n} chat={open.chat} project={open.project} store={viewStore} openLink={openLink} Markdown={Markdown} pane="page" />}
+      {open && <GithubReferences key={open.at} first={open.n} chat={open.chat} project={open.project} store={viewStore} openLink={openLink} Markdown={Markdown} onChat={onChat} pane="page" />}
     </div>
   )
 }

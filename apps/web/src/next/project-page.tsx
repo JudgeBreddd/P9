@@ -2,7 +2,7 @@ import * as React from "react"
 import { lazy } from "./lazy"
 import { AlertTriangleIcon, FileIcon, FolderIcon, PinIcon, PlusIcon, XIcon } from "lucide-react"
 
-import { NEEDS_LABEL } from "./github-rows.mjs"
+import { MERGE_NAMES, NEEDS_LABEL } from "./github-rows.mjs"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
@@ -31,6 +31,7 @@ type Project = {
   found: boolean
   github?: { repo: string; folder: string }
   needsLabel?: string
+  prMerge?: string // what Approve on a pull request does about merging; none is "me"
   agentFiles?: string[] // the folder's own agent instruction files (AGENTS.md, CLAUDE.md…), read by the agents themselves
   instructions?: string
   files?: { name: string; size: number }[]
@@ -179,7 +180,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   const adopt = (project: Project) => setGot((g) => (g?.id === project.id ? { ...g, project } : g))
   // A save's answer takes only the field it saved: an answer that comes late carries the other fields as they were when
   // it was sent, and would put back instructions (or a name) saved since.
-  const adoptKey = (project: Project, k: "name" | "about" | "instructions" | "needsLabel") => setGot((g) => (g?.id === project.id && g.project ? { ...g, project: { ...g.project, [k]: project[k] } } : g))
+  const adoptKey = (project: Project, k: "name" | "about" | "instructions" | "needsLabel" | "prMerge") => setGot((g) => (g?.id === project.id && g.project ? { ...g, project: { ...g.project, [k]: project[k] } } : g))
   const said = (r: Read) => { const plain = (ERR as Record<string, string>)[r?.body?.error ?? ""]
     return plain ? `Not saved. ${plain}` : `Not saved: ${r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")}.` }
 
@@ -191,7 +192,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     out.current[k] = (out.current[k] ?? 0) + 1
     try { return await update(pid, body) } finally { out.current[k] -= 1 }
   }
-  const saveField = async (key: "name" | "about" | "needsLabel", v: string) => {
+  const saveField = async (key: "name" | "about" | "needsLabel" | "prMerge", v: string) => {
     if (!p || (key === "name" && !v)) return false
     if (v === (p[key] ?? "") && !out.current[key]) return true
     const r = await send(p.id, { [key]: v })
@@ -422,6 +423,11 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                     <Field label="Label for Needs me" max={50} value={p.needsLabel ?? ""} placeholder={NEEDS_LABEL} onSave={(v) => saveField("needsLabel", v)} className="min-w-0 flex-1 text-sm text-foreground" />
                   </div>
                   <p className="text-xs text-muted-foreground">A pull request with this label is under Needs me on the GitHub page.</p>
+                  <div role="radiogroup" aria-label="When I approve a pull request" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <span>When I approve a pull request</span>
+                    {MERGE_NAMES.map(([k, name]) => <Button key={k} type="button" role="radio" size="xs" aria-checked={(p.prMerge ?? "me") === k} variant={(p.prMerge ?? "me") === k ? "default" : "outline"} className="pointer-coarse:h-11" onClick={() => void saveField("prMerge", k)}>{name}</Button>)}
+                  </div>
+                  <p className="text-xs text-muted-foreground">You can change it for one pull request when you approve it.</p>
                 </>
               ) : <p className="text-sm text-muted-foreground">The Git panel uses each chat’s repository.</p>}
               {projectGithub && <div className="flex flex-wrap gap-2">

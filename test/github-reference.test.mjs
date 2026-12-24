@@ -708,6 +708,7 @@ test('the PR view draws what P9 kept, then GitHub\'s answer: no merge from the k
     await dialog.getByText('Prices.').waitFor();
     assert.equal(await kept.innerText(), 'As read 2 h ago. Reading GitHub…');
     assert.equal(await merge.isDisabled(), true, 'no merge from what was kept');
+    assert.equal(await dialog.locator('[data-slot="pr-chat"]').count(), 0, 'and no review of it');
     await page.waitForTimeout(300); // the window's zoom
     await shot('pr-view-kept');
     // GitHub does not answer: the kept view stays, says why, and still offers no merge.
@@ -725,6 +726,7 @@ test('the PR view draws what P9 kept, then GitHub\'s answer: no merge from the k
     await page.evaluate((pr) => window.answer({ status: 200, body: { ...pr, head: 'b'.repeat(40) } }), pr);
     await kept.waitFor({ state: 'detached' });
     assert.equal(await merge.isDisabled(), false);
+    await dialog.locator('[data-slot="pr-chat"]').waitFor();
     await dialog.getByRole('region', { name: '2.js' }).waitFor();
     assert.equal(await page.evaluate(() => window.diffs), 2);
     // A reference GitHub no longer has: its kept copy goes.

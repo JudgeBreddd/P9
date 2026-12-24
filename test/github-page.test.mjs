@@ -180,7 +180,8 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
         if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter((e) => body.only.includes(e.conversation)), cursor: 8 } };
         if (action === 'githubPulls') { window.reads.push([body.id, body.wide ? 'wide' : 'list']); if (body.fresh) window.fresh++; return window.hang === body.id ? new Promise(() => {}) : window.wide[body.id]; }
         if (action === 'githubReference' && body.kept) return { status: 404, body: { error: 'not-kept' } };
-        if (action === 'githubReference') { window.reads.push([body.id, 'view']); return { status: 200, body: view }; }
+        if (action === 'githubReference') { window.reads.push([body.id, 'view']); return { status: 200, body: window.owner ? { ...view, head: 'a'.repeat(40) } : view }; }
+        if (action === 'githubReview' && window.owner) return { status: 200, body: { repo: view.repo, number: 21, account: 'ann', author: 'ann', mine: true, state: 'OPEN', draft: false, head: 'a'.repeat(40), chat: { id: body.id, title: 'Its chat', archived: false }, how: 'branch', choices: [], reviewed: null, merge: 'me', auto: { on: false, stale: false, offered: false, why: null, ended: false } } };
         return new Promise(() => {});
       } };
     }, given);
@@ -284,6 +285,13 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     await hub.getByRole('button', { name: 'Refresh' }).click();
     await hub.locator('[data-row="example/shop#21"]').getByRole('button', { name: chat.title }).click();
     await hub.waitFor({ state: 'detached' });
+    // The PR view's own chat link does too, though the view is read through that same chat.
+    if (!phone) {
+      await go(); await page.evaluate(() => { window.owner = true; });
+      await hub.getByRole('button', { name: /^Card prices/ }).click();
+      await page.locator('[data-slot="pr-chat"]').getByRole('button', { name: 'Its chat' }).click();
+      await hub.waitFor({ state: 'detached' });
+    }
     assert.deepEqual(errors, [], say);
     await page.close();
   }
