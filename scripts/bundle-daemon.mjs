@@ -47,7 +47,7 @@ export async function bundleDaemon(root, out) {
   // schema (ledger.mjs, inlined in main.mjs, so copied whole), the slice name and limit (process-tree.mjs, memory-limit.mjs, which import only child-env.mjs and heartbeat.mjs) and
   // tests Server mode (desktop/remote.mjs, imports daemon-client.mjs). It updates the
   // server as the app does (desktop/server-update.mjs, imports daemon-client.mjs, update.mjs and pieces.mjs).
-  for (const file of ['rollback.mjs', 'remote.mjs', 'server-update.mjs']) await cp(path.join(root, 'apps', 'desktop', file), path.join(out, 'apps', 'desktop', file));
+  for (const file of ['rollback.mjs', 'mac-swap.mjs', 'remote.mjs', 'server-update.mjs']) await cp(path.join(root, 'apps', 'desktop', file), path.join(out, 'apps', 'desktop', file));
   const modulesDir = path.join(out, 'node_modules');
   const claudeAcp = await packageDir(root, '@agentclientprotocol/claude-agent-acp');
   modules.push(...await bundle(path.join(claudeAcp, 'dist', 'index.js'), path.join(modulesDir, '@agentclientprotocol', 'claude-agent-acp', 'dist', 'index.js')));
