@@ -844,10 +844,11 @@ test('Delegate: a chat working in a wider mode takes no message from a narrower 
   // message for Auto, queued after it, is not joined to it: yours runs first in Auto, and the chat's text after it in Plan.
   await call(instance, `/chat/${u.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Auto' });
   await said(u.conversation, 'mode:auto');
+  const late = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
   await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'late', mode: 'Plan' });
   assert.equal((await u.tool('send_chat', { chat: a.conversation, text: 'mode', when: 'queue' })).sent, 'waiting for the turn to end');
   assert.equal((await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Auto', when: 'queue' })).status, 202);
-  await said(a.conversation, 'mode:plan');
+  await said(a.conversation, 'mode:plan', (await said(a.conversation, 'mode:auto', late)).cursor);
   const replies = (await events(instance, a.conversation)).map((e) => e.data?.content?.text).filter((x) => typeof x === 'string');
   assert.deepEqual(replies.slice(replies.indexOf('late reply') + 1), ['mode:auto', 'mode:plan'], 'the chat\'s queued text ran in the mode of your later message, or before it');
 
