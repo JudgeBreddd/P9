@@ -430,13 +430,16 @@ test('expandAddress: a bare MagicDNS name or a scheme-less ts.net name becomes a
   assert.equal(at('  My-Server '), 'https://my-server.tail1234.ts.net');
   assert.equal(at('other.tail9999.ts.net'), 'https://other.tail9999.ts.net');
   assert.equal(expandAddress('my-server.tail1234.ts.net./', null), 'https://my-server.tail1234.ts.net');
+  assert.equal(at('my-server:8445'), 'https://my-server.tail1234.ts.net:8445', 'a port after the name is kept');
+  assert.equal(at('other.tail9999.ts.net:8445'), 'https://other.tail9999.ts.net:8445');
   assert.equal(expandAddress('my-server', null), null, 'no suffix, no guess');
+  assert.equal(expandAddress('my-server:8445', null), null, 'no suffix, no guess');
   // Full addresses pass as before, with or without a suffix.
   for (const full of ['https://alpha.example/', 'http://127.0.0.1:4321', 'http://evil.example', 'https://a.example/path']) {
     assert.equal(at(full), normalizeAddress(full), full);
     assert.equal(expandAddress(full, null), normalizeAddress(full), full);
   }
-  for (const bad of ['', 'evil.example', 'my-server:8787', 'my-server/path', 'my_server', '-server', 'me@my-server', 'me@a.tail1234.ts.net', 'a.tail1234.ts.net/path', 'a.ts.net.evil.example', 'http:my-server']) {
+  for (const bad of ['', 'evil.example', 'my-server:', 'my-server:port', 'my-server:99999', 'my-server:8445/path', 'my-server/path', 'my_server', '-server', 'me@my-server', 'me@a.tail1234.ts.net', 'a.tail1234.ts.net/path', 'a.ts.net.evil.example', 'http:my-server']) {
     assert.equal(at(bad), null, bad);
   }
   // A suffix that is not a ts.net or DNS name never reaches the address.

@@ -19,10 +19,10 @@ const freePort = () => new Promise((resolve, reject) => {
   s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
 });
 
-async function startPeer(t, label) {
+async function startPeer(t, label, fixed = null) {
   let port, origin, host, instance;
   for (let attempt = 0; ; attempt++) {
-    port = await freePort();
+    port = fixed ?? await freePort();
     origin = `http://${label}.p9.localhost:${port}`;
     host = `${label}.p9.localhost:${port}`;
     const tmux = 'p9t-' + randomUUID().slice(0, 8);
@@ -583,4 +583,78 @@ test('a peer that no longer knows the link ends it here, and a finished link can
   answer = () => ({ status: 401, body: { error: 'unauthorized' } });
   await links.broadcastSync();
   assert.deepEqual(db.prepare('SELECT device FROM sessions').all().map((s) => s.device), ['phone']);
+});
+
+const until = async (what, ready, ms = 20000) => {
+  for (const end = Date.now() + ms; ;) {
+    const got = await ready();
+    if (got) return got;
+    assert.ok(Date.now() < end, 'timed out: ' + what);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+};
+
+test('an approved link completes with nobody asking for it, and a name with no port finds P9 on the port it uses', { timeout: 120000 }, async (t) => {
+  const a = await startPeer(t, 'gamma');
+  const b = await startPeer(t, 'delta', 8445);
+  const idA = (await a.desk('/machine')).body.id, idB = (await b.desk('/machine')).body.id;
+
+  // The page asks by name alone, then closes: from here on nothing calls /machines/links/complete.
+  const asked = await a.desk('/machines/links/request', 'POST', { origin: 'http://delta.p9.localhost' });
+  assert.equal(asked.status, 201, JSON.stringify(asked.body));
+  assert.equal(asked.body.peerOrigin, b.origin);
+  const waiting = (await a.desk('/machines/links')).body.outbound;
+  assert.deepEqual(waiting.map((w) => [w.id, w.code, w.peerOrigin]), [[asked.body.requestId, asked.body.code, b.origin]], 'a page opened later can show the code again');
+  assert.ok(!JSON.stringify(waiting).includes('laim'), 'no secret in the list');
+
+  assert.equal((await b.desk(`/machines/links/requests/${asked.body.requestId}/approve`, 'POST')).status, 200);
+  const [link] = await until('the link here', async () => { const { links } = (await a.desk('/machines/links')).body; return links.length && links; });
+  assert.deepEqual([link.machineId, link.origin], [idB, b.origin]);
+  const there = (await b.desk('/machines/links')).body;
+  assert.deepEqual([there.links.map((l) => l.machineId), there.requests], [[idA], []]);
+  assert.deepEqual((await a.desk('/machines/links')).body.outbound, []);
+  // A page that was still open hears the same answer, however often it asks.
+  for (let i = 0; i < 2; i++) assert.equal((await a.desk('/machines/links/complete', 'POST', { requestId: asked.body.requestId })).status, 200);
+
+  // Cancelled: approving it there afterwards links nothing.
+  assert.equal((await a.desk(`/machines/links/${idB}/unlink`, 'POST')).status, 200);
+  const dropped = await a.desk('/machines/links/request', 'POST', { origin: b.origin });
+  assert.equal(dropped.status, 201, JSON.stringify(dropped.body));
+  assert.equal((await a.desk(`/machines/links/requests/${dropped.body.requestId}/cancel`, 'POST')).status, 200);
+  assert.deepEqual((await a.desk('/machines/links')).body.outbound, []);
+  assert.equal((await b.desk(`/machines/links/requests/${dropped.body.requestId}/approve`, 'POST')).status, 200);
+  await new Promise((r) => setTimeout(r, 5000)); // two of the checks that would have finished it
+  assert.deepEqual((await a.desk('/machines/links')).body.links, []);
+});
+
+test('finding the port: https on 8445 behind another site on 443, an old P9, a port as typed, and nothing there', async () => {
+  const peer = randomUUID();
+  let sites = {}, calls = [];
+  const fetch = async (url, init) => {
+    const { origin } = new URL(url);
+    calls.push(init.method + ' ' + origin);
+    const site = sites[origin];
+    if (!site) throw new TypeError('fetch failed');
+    if (init.method === 'GET') return Response.json(site.body, { status: site.status });
+    return site.status === 405
+      ? Response.json({ requestId: randomUUID(), code: '123456', name: 'Server', machineId: peer }, { status: 201 })
+      : Response.json(site.body, { status: site.status });
+  };
+  const db = new DatabaseSync(':memory:');
+  const links = createMachineLinks({ db, machine: { read: () => ({ id: randomUUID(), name: 'Laptop' }) }, remote: null, fetch });
+  const host = 'https://server.tail1234.ts.net', p9 = { status: 405, body: { error: 'request-refused' } };
+  const ask = async (origin) => { calls = []; const r = await links.askToLink(origin, 'desktop'); return [r.status, r.peerOrigin ?? r.error, calls.filter((c) => c.startsWith('POST'))]; };
+
+  sites = { [host]: { status: 200, body: { hello: 'another site' } }, [host + ':8445']: p9 };
+  assert.deepEqual(await ask(host), [201, host + ':8445', ['POST ' + host + ':8445']], 'only P9 is sent a request');
+  sites = { [host]: p9, [host + ':8445']: p9 };
+  assert.equal((await ask(host))[1], host, '443 first');
+  sites = { [host + ':8443']: { status: 401, body: { error: 'login-required' } } };
+  assert.deepEqual((await ask(host)).slice(0, 2), [502, 'login-required'], 'a P9 too old to link is found, and says so');
+  sites = { [host]: p9 };
+  assert.deepEqual(await ask(host + ':8445'), [503, 'peer-unreachable', ['POST ' + host + ':8445']]);
+  assert.deepEqual(calls, ['POST ' + host + ':8445'], 'a port that was typed is the only one asked');
+  sites = {};
+  assert.deepEqual((await ask(host)).slice(0, 2), [503, 'peer-unreachable']);
+  assert.deepEqual([(await links.askToLink('http://server.localhost', 'desktop')).error, calls.length > 0], ['invalid-origin', true]);
 });
