@@ -114,7 +114,7 @@ function ThreadCard({
         "h-auto w-full flex-col items-stretch gap-1 rounded-xl border px-2.5 py-2 text-left transition-colors",
         active
           ? "border-ring/45 bg-accent/85 text-foreground hover:bg-accent"
-          : "border-border/60 bg-card/45 text-foreground hover:border-border hover:bg-accent/45"
+          : "border-border/60 bg-card/[var(--thread-card,45%)] text-foreground hover:border-border hover:bg-accent/45"
       )}
     >
       {/* Line 1: muted project name + age on right. Without a mouse the ⋯ button always shows in the top-right
@@ -128,7 +128,7 @@ function ThreadCard({
               {thread.asks === 1 ? "1 Ask" : `${thread.asks} Asks`}
             </span>
           )}
-          {thread.updated && <span data-slot="thread-updated" className="tabular-nums text-muted-foreground/80">{thread.updated}</span>}
+          {thread.updated && <span data-slot="thread-updated" className="tabular-nums text-muted-foreground/[var(--thread-time,80%)]">{thread.updated}</span>}
         </span>
       </div>
 
