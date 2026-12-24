@@ -72,7 +72,8 @@ export const STOP_MINUTES = [0, 61, 120, 240, 1440]; // 0: never. The choices Se
 export const RECENT = 10 * 60_000; // a chat used this recently is one the user is reading: memory pressure never stops it
 // job(id): a job left running in that chat's scope; a test passes its own.
 export const scopeJobOf = (chat, slice = () => findCgroup().slice, proc = '/proc') => { let dir; return (id) => { const unit = chat.scopeOf?.(id); if (!unit) return false; dir ??= slice() ?? ''; return !!dir && scopeJob(path.join(dir, unit + '.scope'), proc) != null; }; };
-export function idleStop({ chat, db, now = Date.now(), only, oldest, list, job = scopeJobOf(chat), kept = () => false }) {
+// except: a chat that stays. stop(id, by): what is done with each; the memory guard also asks only for the names.
+export function idleStop({ chat, db, now = Date.now(), only, oldest, list, job = scopeJobOf(chat), except = null, stop = chat.stopIdle, kept = () => false }) {
   const minutes = oldest ? 0 : chat.stopAfter();
   const ids = chat.idleLive();
   if (!ids.length) return [];
@@ -100,12 +101,12 @@ export function idleStop({ chat, db, now = Date.now(), only, oldest, list, job =
   for (const id of oldest ? ids.filter((x) => byId.has(x)).sort((a, b) => byId.get(a).used - byId.get(b).used) : ids) {
     if (left <= 0) break;
     const c = byId.get(id);
-    if (!c || (picked && !picked.has(root(c))) || held.has(c.id) || !quiet(c)) continue;
+    if (!c || c.id === except || (picked && !picked.has(root(c))) || held.has(c.id) || !quiet(c)) continue;
     if (!oldest && !c.archived && kept(c.id)) continue;
     // Each stop uses up one of oldest's places; a chat that cannot stop never blocks the rest.
     // Why, for the screens' notice: memory, or the idle minutes; an archived chat is done with, so it says nothing.
     const by = oldest ? { by: 'memory' } : c.archived ? undefined : { by: 'idle', minutes };
-    try { if (chat.stopIdle(c.id, by)) { done.push(c.id); left -= 1; } } catch { /* this chat waits for the next check; the others still stop */ }
+    try { if (stop(c.id, by)) { done.push(c.id); left -= 1; } } catch { /* this chat waits for the next check; the others still stop */ }
   }
   return done;
 }

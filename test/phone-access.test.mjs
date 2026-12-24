@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from '@playwright/test';
 import { askEnrollment, enrollDevice, http, ledgerPath, passkeyDevice, remoteDaemon, remoteSession, root } from './helpers.mjs';
+import { limitText, sliceFile, writeLimit } from '../apps/server/memory-limit.mjs';
 import { sticksOut } from './next-live-shared.mjs';
 import { openTab } from '../apps/web/src/next/phone-chat.mjs';
 
@@ -33,6 +34,8 @@ async function setup({ directory, workspace }) {
     await mkdir(folder, { recursive: true });
     await writeFile(path.join(folder, 'SKILL.md'), `---\nname: ${who}-${scope}\ndescription: A test skill\n---\nBody\n`);
   }
+  // The memory limit's row can change only a slice file P9 wrote.
+  await writeLimit(sliceFile(directory), limitText(null));
   await writeFile(path.join(workspace, 'hub/registry.json'), JSON.stringify({ scripts: [], apps: [], pages: [] }));
   await writeFile(path.join(workspace, 'hub/space.json'), JSON.stringify({ sections: [{ id: 'notes', title: 'Notes', quick_note: { root: 'vault', path: 'inbox' } }] }));
   await writeFile(settings, JSON.stringify({ registry: 'hub/registry.json', space: 'hub/space.json', hub: 'hub', notes_roots: { vault } }));
@@ -159,6 +162,7 @@ test('a signed-in phone reads and changes every setting the desktop does, and no
     ['/notices', { set: { ready: 'note' } }, { set: { ready: 'message' } }],
     ['/auto-archive', { hours: 720 }, { hours: 2160 }],
     ['/idle-stop', { minutes: 240 }, { minutes: 1440 }],
+    ['/memory-limit', { percent: 40 }, { percent: 60 }],
   ];
   const profile = (name) => ({ name, baseUrl: 'https://models.example.test/api', models: ['m-1'], key: 'sk-' + name + '-0001' });
   const read = async () => { const all = {}; for (const route of [...routes.map(([r]) => r), '/profiles', '/usage']) all[route] = (await server.desk(route)).body; return { ...all, '/usage': all['/usage'].telemetryTab }; };

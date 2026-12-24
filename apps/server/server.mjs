@@ -25,7 +25,8 @@ import { createChat } from './chat.mjs';
 import { autoArchive as archiveUnused } from './auto-archive.mjs';
 import { deleteOld } from './retention.mjs';
 import { idleStop as stopUnused, subagentAtWork } from './idle-stop.mjs';
-import { startMemoryGuard } from './memory-guard.mjs';
+import { readMachine, readSlice, startMemoryGuard } from './memory-guard.mjs';
+import { biggestCommand, stopCommand } from './chat-command.mjs';
 import { findCgroup } from './telemetry.mjs';
 const P9_IDLE_CHECK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_IDLE_CHECK_MS) > 0 ? Number(process.env.P9_IDLE_CHECK_MS) : 300_000; // tests: check sooner
 const P9_KEEP_WARM_MS = process.env.P9_TEST_HOME && Number(process.env.P9_KEEP_WARM_MS) > 0 ? Number(process.env.P9_KEEP_WARM_MS) : 60_000;
@@ -178,7 +179,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     get STARTER_AGENTS() { return STARTER_AGENTS; }, get STARTER_SETTINGS() { return STARTER_SETTINGS; },
     get STARTER_WAITING() { return STARTER_WAITING; }, get WIZARD_KEYS() { return WIZARD_KEYS; },
     get allowed() { return allowed; }, get lastRuns() { return lastRuns; },
-    get api() { return api; }, get app() { return app; }, get autoArchive() { return autoArchive; }, get deleteArchived() { return deleteArchived; }, get idleStop() { return idleStop; }, get chat() { return chat; }, get drafts() { return drafts; },
+    get api() { return api; }, get app() { return app; }, get autoArchive() { return autoArchive; }, get deleteArchived() { return deleteArchived; }, get idleStop() { return idleStop; }, get memoryRoom() { return memoryRoom; }, get chat() { return chat; }, get drafts() { return drafts; },
     get existing() { return existing; }, get greeting() { return greeting; }, get telemetryTab() { return telemetryTab; }, get instance() { return instance; }, get json() { return json; },
     get ledger() { return ledger; }, get lifecycle() { return lifecycle; }, get loose() { return loose; },
     get mcp() { return mcp; }, get mission() { return mission; }, set mission(v) { mission = v; }, get planFor() { return planFor; }, get present() { return present; },
@@ -204,16 +205,28 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const idleStop = (only) => stopUnused({ chat, db: ledger.db, only, kept: (id) => mcp.ownerAsks?.warm.kept(id) }); // the idle-chats stop
   // Near p9.slice's cap, the oldest quiet chat stops (memory-guard.mjs). Tests name a fake slice folder.
   const testing = process.env.P9_TEST_HOME;
-  const memory = startMemoryGuard({ dir: testing ? process.env.P9_TEST_SLICE : findCgroup().slice,
+  const slice = testing ? process.env.P9_TEST_SLICE : findCgroup().slice;
+  const machineNow = () => (!testing ? readMachine() : process.env.P9_TEST_MACHINE ? readMachine({ proc: process.env.P9_TEST_MACHINE, cgroup: process.env.P9_TEST_MACHINE }) : Promise.resolve(null));
+  // What a memory limit is judged by: this machine's RAM and what P9 holds that the kernel cannot drop.
+  const memoryRoom = async () => {
+    const [m, r] = await Promise.all([machineNow(), slice ? readSlice(slice) : null]);
+    return { ...(m && { total: m.total }), used: r?.anon ?? 0 };
+  };
+  const memory = startMemoryGuard({ dir: slice, machine: machineNow,
+    scopes: () => chat.scopes(),
+    // The chats that could stop now, by the idle stop's own rules, none stopped.
+    idle: () => { const ids = []; stopUnused({ chat, db: ledger.db, oldest: Infinity, stop: (id) => { ids.push(id); return true; } }); return ids; },
+    command: async (folder) => biggestCommand(folder),
+    tell: (id, text) => { chat.remark(id, text).catch(() => {}); },
     // Under the test home it checks only when a test asks, so a slow test machine says nothing to other tests' screens.
     everyMs: testing ? Number(process.env.P9_MEMORY_CHECK_MS) || 0 : undefined,
     // Never in Settings > Chats: no chat stops for memory until the cap is at its limit (AT), where P9 itself slows down.
     // At the limit a job its agent left running (idle-stop.mjs scopeJob: a build tool's daemon too) holds no chat.
-    act: (level) => {
+    act: (level, except) => {
       const list = chat.list(undefined, chat.liveFamily()), byId = new Map(list.map((c) => [c.id, c]));
       const live = list.filter((c) => chat.isLive(c.id)).map((c) => ({ id: c.id, state: c.state }));
       if (level !== 'at' && !chat.stopAfter()) return { live, stopped: [] };
-      return { live, stopped: stopUnused({ chat, db: ledger.db, oldest: 1, list, ...(level === 'at' ? { job: () => false } : {}) }).map((id) => ({ id, title: byId.get(id)?.title })) };
+      return { live, stopped: stopUnused({ chat, db: ledger.db, oldest: 1, list, except, ...(level === 'at' ? { job: () => false } : {}) }).map((id) => ({ id, title: byId.get(id)?.title })) };
     } });
   // archived = done with: stop it once idle. Archives in one turn (the unused-chats check's many) share one pass.
   let archivedNow = null;
@@ -847,6 +860,12 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat/:id/unhold', async (c) => reply(c, await chat.unhold(c.req.param('id'), await json(c))));
   // A waiting message's words, edited where it waits. An edited one needs its editor signed in too, not only its sender (chat.mjs editHeld).
   api.post('/chat/:id/held-text', async (c) => reply(c, chat.editHeld(c.req.param('id'), await json(c), c.req.header('x-p9-op'))));
+  // Stop command (memory-guard.mjs): ends the one command a memory notice named, never the chat.
+  api.post('/chat/:id/stop-command', async (c) => {
+    const body = await json(c), unit = chat.scopeOf(c.req.param('id'));
+    if (!body || typeof body !== 'object' || Object.keys(body).sort().join() !== 'pid,start' || !Number.isSafeInteger(body.pid) || !/^\d{1,20}$/.test(body.start)) return c.json({ error: 'bad-request' }, 400);
+    return reply(c, unit && slice ? await stopCommand(path.join(slice, unit + '.scope'), body) : { status: 409, error: 'command-gone' });
+  });
   api.post('/chat/:id/stop', async (c) => reply(c, await chat.stop(c.req.param('id'), c.req.header('content-type') ? await json(c) : {})));
   // Hand off (PH5): the chat stops; a new P9 terminal opens in its folder with the claude command typed in. The user
   // presses Enter, so nothing reaches claude.ai before they do.
