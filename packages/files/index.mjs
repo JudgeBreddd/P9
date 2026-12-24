@@ -90,32 +90,42 @@ export const HEAVY = Object.freeze(['node_modules', '.venv', 'venv', '__pycache_
 // archive, private, intake, template and skill trees. Dot folders are skipped by each walk as well.
 export const WALK_SKIP = Object.freeze([...HEAVY, '_archive', '_private', '_intake', '_templates', 'templates', 'recommended-delete', 'agent_skills']);
 
-// Walk with O_NOFOLLOW directory handles; subsequent access stays on these inodes.
+const FOLDER = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+// The path of an open folder, or of a name in it: it stays on that folder's inode, whatever its path leads to now.
+const held = (folder, name) => `/proc/self/fd/${folder.fd}${name === undefined ? '' : `/${name}`}`;
+const closeAll = (handles) => Promise.all(handles.map((handle) => handle.close()));
+// Opens root and each folder of parts below it, following no link, adds them to handles and returns the last one.
+// create: a folder that is missing is made.
+async function descend(handles, root, parts, create = false) {
+  let parent = await open(root, FOLDER);
+  handles.push(parent);
+  if (await realpath(held(parent)) !== root) throw new Error('path-changed');
+  for (const part of parts) {
+    const next = held(parent, part);
+    if (create) await mkdir(next, 0o755).catch((error) => { if (error.code !== 'EEXIST') throw error; });
+    parent = await open(next, FOLDER);
+    handles.push(parent);
+  }
+  return parent;
+}
+
 // folder: the last part is a folder, opened and checked the same way (moveFile's folder move).
 async function resolveSafe(root, relative, maxBytes = MAX_BYTES, isLocked = locked, privateRoot = false, folder = false) {
   const parts = partsFor(relative, root, isLocked, privateRoot);
   if (win) return win.resolveSafe(root, parts, maxBytes);
   const handles = [];
   try {
-    let parent = await open(root, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-    handles.push(parent);
-    const canonicalRoot = await realpath(`/proc/self/fd/${parent.fd}`);
-    if (canonicalRoot !== root) throw new Error('path-changed');
-    for (const part of parts.slice(0, -1)) {
-      parent = await open(`/proc/self/fd/${parent.fd}/${part}`,
-        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-      handles.push(parent);
-    }
-    const anchored = `/proc/self/fd/${parent.fd}/${parts.at(-1)}`;
+    const parent = await descend(handles, root, parts.slice(0, -1));
+    const anchored = held(parent, parts.at(-1));
     const file = await open(anchored, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | (folder ? constants.O_DIRECTORY : 0));
     handles.push(file);
     const stat = await file.stat();
     if (folder ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1 || stat.size > maxBytes) throw new Error('unsafe-file');
     const actual = await realpath(anchored);
-    if (actual !== path.join(canonicalRoot, ...parts)) throw new Error('path-changed');
-    return { file, parent, stat, anchored, close: () => Promise.all(handles.map((handle) => handle.close())) };
+    if (actual !== path.join(root, ...parts)) throw new Error('path-changed');
+    return { file, parent, stat, anchored, close: () => closeAll(handles) };
   } catch (error) {
-    await Promise.all(handles.map((handle) => handle.close()));
+    await closeAll(handles);
     throw error;
   }
 }
@@ -188,38 +198,32 @@ export async function listDirectory(root, relative, { space = false, privateRoot
   if (win) return win.listDirectory(root, parts, isLocked);
   const handles = [];
   try {
-    let parent = await open(root, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-    handles.push(parent);
-    if (await realpath(`/proc/self/fd/${parent.fd}`) !== root) throw new Error('path-changed');
-    for (const part of parts) {
-      parent = await open(`/proc/self/fd/${parent.fd}/${part}`, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-      handles.push(parent);
-    }
+    const parent = await descend(handles, root, parts);
     // 64 lstat calls at a time, not one by one (finding 17); the sort below gives the same order.
-    const entries = [], names = (await readdir(`/proc/self/fd/${parent.fd}`)).filter((name) => !isLocked(name));
+    const entries = [], names = (await readdir(held(parent))).filter((name) => !isLocked(name));
     for (let i = 0; i < names.length; i += 64) {
-      const stats = await Promise.all(names.slice(i, i + 64).map((name) => lstat(`/proc/self/fd/${parent.fd}/${name}`).then((stat) => [name, stat], () => [name, null])));
+      const stats = await Promise.all(names.slice(i, i + 64).map((name) => lstat(held(parent, name)).then((stat) => [name, stat], () => [name, null])));
       for (const [name, stat] of stats) {
         if (stat?.isFile()) entries.push({ name, mtimeMs: stat.mtimeMs });
         else if (stat?.isDirectory()) entries.push({ name, mtimeMs: stat.mtimeMs, dir: true });
       }
     }
     return entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  } finally { await Promise.all(handles.map((handle) => handle.close())); }
+  } finally { await closeAll(handles); }
 }
 
 async function preserveDraft(root, recovery, record) {
   const directory = win ? win.openRecovery(recovery)
-    : await open(recovery, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    : await open(recovery, FOLDER);
   const name = `.p9-conflict-${randomUUID()}`;
-  const target = win ? name : `/proc/self/fd/${directory.fd}/${name}`;
+  const target = win ? name : held(directory, name);
   async function update(fields) {
     const next = { ...record, ...fields };
     let temporary, copy;
     try {
       if (win) ({ name: temporary, file: copy } = win.createExclusive(directory, '.p9-record-'));
       else {
-        temporary = `/proc/self/fd/${directory.fd}/.p9-record-${randomUUID()}`;
+        temporary = held(directory, `.p9-record-${randomUUID()}`);
         copy = await open(temporary,
           constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
       }
@@ -233,7 +237,7 @@ async function preserveDraft(root, recovery, record) {
   }
   try {
     const stat = await directory.stat();
-    const actual = win ? win.canonical(directory) : await realpath(`/proc/self/fd/${directory.fd}`);
+    const actual = win ? win.canonical(directory) : await realpath(held(directory));
     // v0.1.6 U1/U5: a root may hold the recovery folder (Unrestricted mode's home or drive root); the save may not land in it.
     // ponytail: no uid or mode bits on Windows; main.mjs leaves the private directories' ACLs to the installer there.
     // The daemon passes the recovery folder's realpath from startup; a parent swapped for a link since then lands elsewhere.
@@ -278,25 +282,19 @@ export async function createFile(root, relative, content, { privateRoot = false,
   const handles = [];
   let temporary;
   try {
-    let parent = await open(canonicalRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-    handles.push(parent);
-    if (await realpath(`/proc/self/fd/${parent.fd}`) !== canonicalRoot) throw new Error('path-changed');
-    for (const part of parts.slice(0, -1)) {
-      parent = await open(`/proc/self/fd/${parent.fd}/${part}`, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-      handles.push(parent);
-    }
-    temporary = `/proc/self/fd/${parent.fd}/.p9-new-${randomUUID()}`;
+    const parent = await descend(handles, canonicalRoot, parts.slice(0, -1));
+    temporary = held(parent, `.p9-new-${randomUUID()}`);
     const file = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
     try { await file.writeFile(content); await file.sync(); }
     finally { await file.close(); }
-    await link(temporary, `/proc/self/fd/${parent.fd}/${parts.at(-1)}`);
+    await link(temporary, held(parent, parts.at(-1)));
     await unlink(temporary);
     temporary = undefined;
     await parent.sync();
     return { kind: 'created', hash: hash(content) };
   } finally {
     if (temporary) await unlink(temporary).catch(() => {});
-    await Promise.all(handles.map((handle) => handle.close()));
+    await closeAll(handles);
   }
 }
 
@@ -307,16 +305,10 @@ export async function createDirectory(root, relative, { privateRoot = false, ope
   if (win) return win.createDirectory(canonicalRoot, parts);
   const handles = [];
   try {
-    let parent = await open(canonicalRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-    handles.push(parent);
-    if (await realpath(`/proc/self/fd/${parent.fd}`) !== canonicalRoot) throw new Error('path-changed');
-    for (const part of parts.slice(0, -1)) {
-      parent = await open(`/proc/self/fd/${parent.fd}/${part}`, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-      handles.push(parent);
-    }
-    await mkdir(`/proc/self/fd/${parent.fd}/${parts.at(-1)}`, 0o755);
+    const parent = await descend(handles, canonicalRoot, parts.slice(0, -1));
+    await mkdir(held(parent, parts.at(-1)), 0o755);
     await parent.sync();
-  } finally { await Promise.all(handles.map((handle) => handle.close())); }
+  } finally { await closeAll(handles); }
 }
 
 // A new name for a file in the same folder (Mission notes, threat model row 34), never over a name that exists: Linux
@@ -328,7 +320,7 @@ export async function renameFile(root, relative, name) {
   if (win) return win.renameNamed(root, parts, name);
   const safe = await resolveSafe(root, relative);
   try {
-    const target = `/proc/self/fd/${safe.parent.fd}/${name}`;
+    const target = held(safe.parent, name);
     // ponytail: a same-user process can swap the old name between these checks and the link or unlink, as it can race
     // guardedSave's final check; no rename-by-handle syscall exists. Each step checks the inode it opened.
     if ((await lstat(safe.anchored)).ino !== safe.stat.ino) throw new Error('path-changed');
@@ -388,16 +380,10 @@ export async function moveFile(root, relative, to, { privateRoot = false, opened
   // A move reads no bytes, so any size moves (Windows' renameNamed has no limit either); the link and nlink checks stay.
   const safe = await resolveSafe(root, relative, Infinity, lock, privateRoot, folder), handles = [];
   try {
-    let parent = await open(recovery ? into : canonicalRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-    handles.push(parent);
-    if (await realpath(`/proc/self/fd/${parent.fd}`) !== (recovery ? into : canonicalRoot)) throw new Error('path-changed');
-    for (const part of toParts.slice(0, -1)) {
-      parent = await open(`/proc/self/fd/${parent.fd}/${part}`, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-      handles.push(parent);
-    }
+    const parent = await descend(handles, recovery ? into : canonicalRoot, toParts.slice(0, -1));
     // Both opened folders are still where the walk says, inside the root (a folder moved away after it was opened is refused).
-    const inPlace = async () => await realpath(`/proc/self/fd/${safe.parent.fd}`) === path.join(canonicalRoot, ...parts.slice(0, -1))
-      && await realpath(`/proc/self/fd/${parent.fd}`) === into;
+    const inPlace = async () => await realpath(held(safe.parent)) === path.join(canonicalRoot, ...parts.slice(0, -1))
+      && await realpath(held(parent)) === into;
     if (!await inPlace()) throw new Error('path-changed');
     if ((await lstat(safe.anchored)).ino !== safe.stat.ino) throw new Error('path-changed');
     await moveRace.beforeMove?.();
@@ -407,7 +393,7 @@ export async function moveFile(root, relative, to, { privateRoot = false, opened
     // old name, or a folder moved meanwhile (the file landing outside the root), sends it back and refuses the move. Any
     // error from here on (a folder deleted, a name taken) still tries the undo and always ends in path-changed.
     let moved = false, back;
-    try { moved = (await lstat(`/proc/self/fd/${parent.fd}/${dest}`)).ino === safe.stat.ino && await inPlace(); } catch {}
+    try { moved = (await lstat(held(parent, dest))).ino === safe.stat.ino && await inPlace(); } catch {}
     if (!moved) {
       try {
         await moveRace.beforeUndo?.();
@@ -425,7 +411,7 @@ export async function moveFile(root, relative, to, { privateRoot = false, opened
     }
     await parent.sync();
     await safe.parent.sync();
-  } finally { await Promise.all(handles.map((handle) => handle.close())); await safe.close(); }
+  } finally { await closeAll(handles); await safe.close(); }
 }
 
 const pending = new Map();
@@ -484,7 +470,7 @@ async function save(root, relative, expectedHash, content, recovery, privateRoot
     let file;
     if (win) ({ name: temporary, file } = win.createExclusive(safe.parent, '.p9-save-', safe.file));
     else {
-      temporary = `/proc/self/fd/${safe.parent.fd}/.p9-save-${randomUUID()}`;
+      temporary = held(safe.parent, `.p9-save-${randomUUID()}`);
       file = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     }
     try {
@@ -540,16 +526,8 @@ async function anchored(root, relative, create, privateRoot = false, lock = lock
   const parts = partsFor(relative, root, lock, privateRoot), canonicalRoot = path.resolve(root), handles = [];
   if (win) return win.anchored(canonicalRoot, parts, create);
   try {
-    let parent = await open(canonicalRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-    handles.push(parent);
-    if (await realpath(`/proc/self/fd/${parent.fd}`) !== canonicalRoot) throw new Error('path-changed');
-    for (const part of parts.slice(0, -1)) {
-      const next = `/proc/self/fd/${parent.fd}/${part}`;
-      if (create) await mkdir(next, 0o755).catch((error) => { if (error.code !== 'EEXIST') throw error; });
-      parent = await open(next, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-      handles.push(parent);
-    }
-    const name = `/proc/self/fd/${parent.fd}/${parts.at(-1)}`;
+    const parent = await descend(handles, canonicalRoot, parts.slice(0, -1), create);
+    const name = held(parent, parts.at(-1));
     const file = await open(name, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error) => {
       if (error.code === 'ENOENT') return null;
       throw error;
@@ -558,9 +536,9 @@ async function anchored(root, relative, create, privateRoot = false, lock = lock
     const stat = file && await file.stat();
     if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('unsafe-file');
     if (stat && await realpath(name) !== path.join(canonicalRoot, ...parts)) throw new Error('path-changed');
-    return { parent, file, stat, name, close: () => Promise.all(handles.map((handle) => handle.close())) };
+    return { parent, file, stat, name, close: () => closeAll(handles) };
   } catch (error) {
-    await Promise.all(handles.map((handle) => handle.close()));
+    await closeAll(handles);
     throw error;
   }
 }
@@ -589,7 +567,7 @@ async function copyThrough(from, to) {
 // The old bytes, read through the open handle, into the recovery folder.
 async function keepCopy(recovery, tag, relative, file) {
   // ponytail: no uid or mode bits on Windows; the folder's ACL is the installer's there, as for preserveDraft.
-  const directory = win ? win.openRecovery(recovery) : await open(recovery, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  const directory = win ? win.openRecovery(recovery) : await open(recovery, FOLDER);
   try {
     const stat = await directory.stat();
     if (win ? win.canonical(directory) !== path.resolve(recovery) : stat.uid !== process.getuid() || (stat.mode & 0o777) !== 0o700) {
@@ -626,7 +604,7 @@ export async function replaceFile(root, relative, staged, expect, recovery, tag)
       await copy.sync();
       if (safe.file && !win.matchSecurity(copy, safe.file)) return { kind: 'changed', ...(kept && { recovery: kept }) };
     } else {
-      temporary = `/proc/self/fd/${safe.parent.fd}/.p9-xfer-${randomUUID()}`;
+      temporary = held(safe.parent, `.p9-xfer-${randomUUID()}`);
       await copyFile(staged, temporary, constants.COPYFILE_EXCL);
       const file = await open(temporary, constants.O_RDONLY | constants.O_NOFOLLOW);
       try { await file.chmod(safe.stat ? safe.stat.mode & 0o777 : 0o644); await file.sync(); }
