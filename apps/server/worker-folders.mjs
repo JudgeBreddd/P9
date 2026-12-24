@@ -1,12 +1,12 @@
 // Worker folders (sprint spec A1, A2, A4, A6, A7; SECURITY.md § Worker folders). One clone of the repository per sprint
 // in P9's own folder, one git worktree and branch per worker, made by P9 when the worker starts. The owner's folder is
 // only read. gitFacts is what P9 reads from git by itself, for the sprint's version stamp.
-import { link, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { endTree, launchTree, lookup, system32 } from './process-tree.mjs';
-import { applySprint, closeOf, copyKeptBecause, git, previewSprint, startCopy } from './folder-copy.mjs';
+import { applySprint, closeOf, copyKeptBecause, git, previewSprint, readRecord, startCopy } from './folder-copy.mjs';
 
 const ID = /^[0-9a-f-]{36}$/;
 const KEY = /^[a-z0-9][a-z0-9._-]{0,63}$/; // open_chat's key rule
@@ -166,7 +166,7 @@ export function createWorkerFolders({ home, setupMs = SETUP_MS, protocols = ['ht
     // A sprint from a folder with no remote, or a folder inside a larger repository: its copy (folder-copy.mjs), made once.
     if (await realDir(copy, 2)) {
       if (address) return { clone: copy };
-      const record = await readFile(path.join(dirOf(sprint), 'copy-record.json'), 'utf8').then(JSON.parse).catch(() => null);
+      const record = await readRecord(dirOf(sprint));
       const real = typeof source === 'string' && path.isAbsolute(source) ? await realpath(source).catch(() => null) : null;
       if (real && record?.source === real) return { clone: copy };
       return { error: 'other-repository', detail: 'This sprint\'s worker folders all come from one copy, made from another folder: a sprint has one repository. Leave folder out, name the folder the sprint started from, or start this work from another chat.' };
@@ -414,8 +414,8 @@ export function createWorkerFolders({ home, setupMs = SETUP_MS, protocols = ['ht
     const dir = dirOf(sprint ?? ''), copy = path.join(dir, 'copy');
     if (!home || !ID.test(sprint ?? '') || !await lstat(path.join(dir, 'copy-record.json')).then(() => true, () => false)) return null;
     const done = await closeOf(dir), out = done ? { applied: true, ...done } : { applied: false, ...await previewSprint(dir) };
-    const base = (await readFile(path.join(dir, 'copy-record.json'), 'utf8').then(JSON.parse).catch(() => null))?.baseline?.commit, main = await mainOf(copy);
-    const r = main && typeof base === 'string' && HEX.test(base) && await git(copy, ['rev-list', '--count', '--ignore-missing', main, '--not', base, ...named.filter((c) => typeof c === 'string' && HEX.test(c))]);
+    const base = (await readRecord(dir))?.baseline.commit, main = await mainOf(copy);
+    const r = main && HEX.test(base ?? '') && await git(copy, ['rev-list', '--count', '--ignore-missing', main, '--not', base, ...named.filter((c) => typeof c === 'string' && HEX.test(c))]);
     if (r?.code === 0) out.unnamed = Number(r.out.trim());
     return out;
   }
@@ -427,8 +427,8 @@ export function createWorkerFolders({ home, setupMs = SETUP_MS, protocols = ['ht
       if (!await lstat(path.join(dir, 'copy-record.json')).then(() => true, () => false)) continue;
       // The record's source names the owner's folder, so the list can say which folder a change is for (O233); a record
       // that does not read still lists its copy, with no source.
-      const record = await readFile(path.join(dir, 'copy-record.json'), 'utf8').then(JSON.parse).catch(() => null);
-      out.push({ id, source: typeof record?.source === 'string' ? record.source : '', applied: await lstat(path.join(dir, 'apply-result.json')).then(() => true, () => false) });
+      const record = await readRecord(dir);
+      out.push({ id, source: record?.source ?? '', applied: await lstat(path.join(dir, 'apply-result.json')).then(() => true, () => false) });
     }
     return { copies: out };
   }

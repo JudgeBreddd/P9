@@ -14,15 +14,15 @@ import { childEnv } from './child-env.mjs';
 
 // Every git P9 runs: allow-listed environment, never a prompt, no hooks, no file-system monitor, no external diff.
 // ponytail: a clean or smudge filter in the repository's own config still runs on status (SECURITY.md says so).
-export function git(cwd, args, { timeout = 60_000 } = {}) {
+export function git(cwd, args, { timeout = 60_000, encoding = 'utf8', maxBuffer = 16 * 1024 * 1024 } = {}) {
   const env = { ...childEnv(), GIT_TERMINAL_PROMPT: '0', SSH_ASKPASS_REQUIRE: 'never', GIT_PAGER: 'cat', GIT_OPTIONAL_LOCKS: '0' };
   const safe = ['-c', 'core.hooksPath=' + os.devNull, '-c', 'core.fsmonitor=false', '-c', 'core.pager=cat'];
-  return new Promise((resolve) => execFile('git', [...safe, ...args], { cwd, env, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
-    (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === 'number' ? error.code : -1) : 0, out: String(stdout), err: String(stderr) })));
+  return new Promise((resolve) => execFile('git', [...safe, ...args], { cwd, env, timeout, encoding, maxBuffer, windowsHide: true },
+    (error, out, err) => resolve({ code: error ? (typeof error.code === 'number' ? error.code : -1) : 0, out, err: String(err) })));
 }
 
 const AUTHOR = ['-c', 'user.name=P9', '-c', 'user.email=p9@localhost'];
-const MODE_FILE = new Set(['100644', '100755']);
+const MODE_FILE = new Set(['100644', '100755']), COMMIT = /^[0-9a-f]{40,64}$/;
 const NO_FOLLOW = constants.O_NOFOLLOW ?? 0;
 
 // Regular file bytes at rel, opened through held directory handles (packages/files openSafe): no link on the way or at the
@@ -56,10 +56,12 @@ async function writeNew(to, bytes, mode = 0o600) {
   try { await file.writeFile(bytes); await file.sync(); } finally { await file.close(); }
 }
 
-// One blob's bytes from the copy's object store. The commit fixes the blob id, so no worktree file is read to apply.
-const blobOf = (copy, id) => new Promise((resolve, reject) => execFile('git', ['-C', copy, 'cat-file', 'blob', id],
-  { encoding: 'buffer', maxBuffer: Infinity, timeout: 60_000, windowsHide: true, env: childEnv() },
-  (error, out) => (error ? reject(error) : resolve(out))));
+// A record as JSON (0600), renamed into place, so it is never read half written.
+async function writeJson(file, value) {
+  const part = file + '.part';
+  try { await writeFile(part, JSON.stringify(value, null, 1), { mode: 0o600 }); await rename(part, file); }
+  catch (error) { await rm(part, { force: true }).catch(() => {}); throw error; }
+}
 
 // Git's index for folder: regular files are copied. Links, submodules, deleted files, and untracked or ignored files are
 // named with their reason, never read; the names only, as SECURITY.md says. beforeRead(rel) is a test seam.
@@ -70,28 +72,21 @@ export async function copyTracked(folder, dest, { beforeRead } = {}) {
   const ignored = await git(folder, ['ls-files', '-o', '-i', '-z', '--exclude-standard']);
   if (untracked.code !== 0 || ignored.code !== 0) return { error: 'unreadable-index' };
   await mkdir(dest, { mode: 0o700 });
-  const paths = {}, left = [];
-  for (const name of untracked.out.split('\0').filter(Boolean)) left.push({ path: name, reason: 'untracked' });
-  for (const name of ignored.out.split('\0').filter(Boolean)) left.push({ path: name, reason: 'ignored-untracked' });
-  for (const record of listed.out.split('\0').filter(Boolean)) {
+  const names = (r) => r.out.split('\0').filter(Boolean), leave = (reason) => (name) => ({ path: name, reason });
+  const paths = {}, left = [...names(untracked).map(leave('untracked')), ...names(ignored).map(leave('ignored-untracked'))];
+  for (const record of names(listed)) {
     const m = /^(\d+) [0-9a-f]+ \d+\t([\s\S]*)$/.exec(record);
     if (!m) return { error: 'unreadable-index' };
     const [, mode, rel] = m;
-    if (mode === '120000') { left.push({ path: rel, reason: 'link' }); continue; }
-    if (mode === '160000') { left.push({ path: rel, reason: 'submodule' }); continue; }
-    if (!MODE_FILE.has(mode)) { left.push({ path: rel, reason: 'not-regular' }); continue; }
+    if (!MODE_FILE.has(mode)) { left.push({ path: rel, reason: { 120000: 'link', 160000: 'submodule' }[mode] ?? 'not-regular' }); continue; }
     const r = await readAt(folder, rel, beforeRead);
-    if (r.kind === 'absent') { left.push({ path: rel, reason: 'deleted' }); continue; }
-    if (r.kind === 'link') { left.push({ path: rel, reason: 'link-on-path' }); continue; }
-    if (r.kind !== 'file') { left.push({ path: rel, reason: r.kind === 'unreadable' ? 'unreadable' : 'not-regular' }); continue; }
+    if (r.kind !== 'file') { left.push({ path: rel, reason: { absent: 'deleted', link: 'link-on-path' }[r.kind] ?? r.kind }); continue; }
     await writeNew(path.join(dest, rel), r.bytes, mode === '100755' ? 0o700 : 0o600);
     paths[rel] = hash(r.bytes);
   }
-  if ((await git(dest, ['init', '-q', '-b', 'main'])).code !== 0) return { error: 'init-failed' };
-  if ((await git(dest, ['add', '--force', '--', '.'])).code !== 0) return { error: 'add-failed' };
-  if ((await git(dest, [...AUTHOR, 'commit', '-q', '--allow-empty', '-m', 'P9 copy of the sprint folder'])).code !== 0) return { error: 'commit-failed' };
-  const commit = (await git(dest, ['rev-parse', 'HEAD'])).out.trim();
-  return { baseline: { commit, paths }, left };
+  for (const [step, args] of Object.entries({ init: ['init', '-q', '-b', 'main'], add: ['add', '--force', '--', '.'],
+    commit: [...AUTHOR, 'commit', '-q', '--allow-empty', '-m', 'P9 copy of the sprint folder'] })) if ((await git(dest, args)).code !== 0) return { error: step + '-failed' };
+  return { baseline: { commit: await copyHead(dest), paths }, left };
 }
 
 // The change from the baseline commit to the pinned head: [{ path, status: 'A' | 'M' | 'D', blob }], blob the new blob id
@@ -120,14 +115,8 @@ export async function startCopy(sprintDir, source) {
   if (made.error) { await rm(part, { recursive: true, force: true }); return made; }
   await rename(part, copy);
   const record = { source: await realpath(source), baseline: made.baseline, left: made.left, made: new Date().toISOString() };
-  const recordPart = path.join(sprintDir, 'copy-record.json.part');
-  try {
-    await writeFile(recordPart, JSON.stringify(record, null, 1), { mode: 0o600 });
-    await rename(recordPart, path.join(sprintDir, 'copy-record.json'));
-  } catch (error) {
-    await rm(copy, { recursive: true, force: true }); await rm(recordPart, { force: true });
-    return { error: 'record-failed', detail: error.message };
-  }
+  try { await writeJson(path.join(sprintDir, 'copy-record.json'), record); }
+  catch (error) { await rm(copy, { recursive: true, force: true }); return { error: 'record-failed', detail: error.message }; }
   return { copy, record };
 }
 
@@ -145,7 +134,7 @@ export async function applyCopy({ folder, copy, baseline, record, tag = new Date
   if (dirty.code !== 0 || dirty.out !== '') return { refused: 'copy-dirty' };
   // Pinned: what is applied is that commit's blobs, whatever the worktree or HEAD does afterwards.
   const head = pinned ? pinned.head : await copyHead(copy);
-  if (!/^[0-9a-f]{40,64}$/.test(head)) return { refused: 'copy-unreadable' };
+  if (!COMMIT.test(head)) return { refused: 'copy-unreadable' };
   const changes = pinned ? pinned.changes : await changesOf(copy, baseline.commit, head);
   if (!changes) return { refused: 'copy-unreadable' };
 
@@ -172,10 +161,12 @@ export async function applyCopy({ folder, copy, baseline, record, tag = new Date
         backups.set(c.path, to);
       }
       if (c.status !== 'D') {
-        const bytes = await blobOf(copy, c.blob);
+        // From the copy's object store: the commit fixes the blob id, so no worktree file is read to apply.
+        const { code, out, err } = await git(copy, ['cat-file', 'blob', c.blob], { encoding: 'buffer', maxBuffer: Infinity });
+        if (code !== 0) throw new Error(err);
         const to = path.join(record, 'staged', tag, c.path);
-        await writeNew(to, bytes);
-        staged.set(c.path, { file: to, wrote: hash(bytes) });
+        await writeNew(to, out);
+        staged.set(c.path, { file: to, wrote: hash(out) });
       }
     }
   } catch (error) {
@@ -185,27 +176,23 @@ export async function applyCopy({ folder, copy, baseline, record, tag = new Date
   // 3. Write in order. Each path's written hash is the staged blob's; a write that landed and then threw is reconciled
   // against the folder, so it is rolled back like any other.
   const done = [];
-  for (let i = 0; i < changes.length; i++) {
-    const c = changes[i];
-    const s = staged.get(c.path) ?? null;
-    const wrote = s ? s.wrote : null;
+  for (const [i, c] of changes.entries()) {
+    const { file, wrote = null } = staged.get(c.path) ?? {};
     await between?.(c.path);
     let why = null;
     try {
       const outcome = c.status === 'D'
         ? await removeFile(folder, c.path, expectOf(c), record, tag)
-        : await replaceFile(folder, c.path, s.file, expectOf(c), record, tag);
+        : await replaceFile(folder, c.path, file, expectOf(c), record, tag);
       if (outcome.kind !== (c.status === 'D' ? 'removed' : 'written')) why = outcome.kind === 'changed' ? 'changed-since-check' : outcome.kind;
       else await afterWrite?.(c.path);
     } catch (error) {
       why = 'failed: ' + (error.code ?? error.message);
     }
-    if (!why) { done.push({ ...c, wrote }); continue; }
-    const now = await stateOf(folder, c.path);
-    const landed = c.status === 'D' ? now === null && expectOf(c) !== null : now === wrote;
+    // wrote is null for a delete, so a delete that landed is a path now absent.
+    const landed = !why || (await stateOf(folder, c.path) === wrote && (wrote !== null || expectOf(c) !== null));
     if (landed) done.push({ ...c, wrote });
-    const failedLeft = landed ? [] : [{ path: c.path, reason: why }];
-    return rollback(folder, record, tag, done, backups, expectOf, failedLeft, changes.slice(i + 1), why);
+    if (why) return rollback(folder, record, tag, done, backups, expectOf, landed ? [] : [{ path: c.path, reason: why }], changes.slice(i + 1), why);
   }
   return result(changes.map((c) => c.path));
 }
@@ -234,9 +221,9 @@ async function rollback(folder, record, tag, done, backups, expectOf, failedLeft
 // The yes binds to that digest: if the copy's change differs from what was shown, nothing is written.
 const digestOf = (changes) => hash(Buffer.from(JSON.stringify(changes.map((c) => [c.path, c.status, c.blob]))));
 export async function previewSprint(sprintDir) {
-  const record = await readRecord(sprintDir);
+  const record = await readRecord(sprintDir), copy = path.join(sprintDir, 'copy');
   if (!record) return { refused: 'no-copy' };
-  const changes = await changesOf(path.join(sprintDir, 'copy'), record.baseline.commit, await copyHead(path.join(sprintDir, 'copy')));
+  const changes = await changesOf(copy, record.baseline.commit, await copyHead(copy));
   if (!changes) return { refused: 'copy-unreadable' };
   return { source: record.source, changes: changes.map(({ path: p, status }) => ({ path: p, status })), left: record.left, shown: digestOf(changes) };
 }
@@ -247,32 +234,28 @@ export async function previewSprint(sprintDir) {
 // apply, before its result is recorded.
 export async function applySprint(sprintDir, { yes, shown, tag, between, afterWrite, onVerified, beforeFinalize } = {}) {
   if (yes !== true) return { refused: 'no-owner-yes' };
-  if (await exists(path.join(sprintDir, 'apply-result.json'))) return { refused: 'already-applied' };
+  const resultFile = path.join(sprintDir, 'apply-result.json');
+  if (await exists(resultFile)) return { refused: 'already-applied' };
   const record = await readRecord(sprintDir);
   if (!record) return { refused: 'no-copy' };
   const copy = path.join(sprintDir, 'copy');
   // One read of HEAD: the commit whose change the owner is shown is the commit applied (applyCopy gets this pin, no re-read).
   const head = await copyHead(copy);
-  const changes = /^[0-9a-f]{40,64}$/.test(head) ? await changesOf(copy, record.baseline.commit, head) : null;
+  const changes = COMMIT.test(head) ? await changesOf(copy, record.baseline.commit, head) : null;
   if (!changes) return { refused: 'copy-unreadable' };
   if (shown !== digestOf(changes)) return { refused: 'changed-since-shown' };
   await onVerified?.(head);
   // The outcome is written as pending before the owner's files change. If the final result cannot be written after they
   // change, it reads as unknown and still blocks another apply; if even pending cannot be written, nothing is changed.
-  const at = new Date().toISOString(), resultFile = path.join(sprintDir, 'apply-result.json');
-  try { await writeResult(sprintDir, { source: record.source, at, head, pending: true }); }
+  const about = { source: record.source, at: new Date().toISOString(), head };
+  try { await writeJson(resultFile, { ...about, pending: true }); }
   catch (error) { return { refused: 'record-failed', detail: error.code ?? error.message }; }
   const done = await applyCopy({ folder: record.source, copy, baseline: record.baseline, record: path.join(sprintDir, 'apply-record'), tag, between, afterWrite, pinned: { head, changes } });
   if (done.refused) { await rm(resultFile, { force: true }); return done; }
   await beforeFinalize?.();
-  try { await writeResult(sprintDir, { source: record.source, at, head, ...done }); }
+  try { await writeJson(resultFile, { ...about, ...done }); }
   catch (error) { return { ...done, recordError: 'result-not-recorded: ' + (error.code ?? error.message) }; }
   return done;
-}
-async function writeResult(sprintDir, body) {
-  const part = path.join(sprintDir, 'apply-result.json.part');
-  await writeFile(part, JSON.stringify(body, null, 1), { mode: 0o600 });
-  await rename(part, path.join(sprintDir, 'apply-result.json'));
 }
 
 // Clean-up may remove the copy only when it holds nothing but the applied commit (SECURITY.md: clean-up). Returns null when
@@ -287,7 +270,7 @@ export async function copyKeptBecause(sprintDir) {
   if (done.pending) return 'apply unknown: its result was not recorded';
   if (done.cause) return 'apply did not finish cleanly: ' + done.cause;
   if ((done.left ?? []).length) return 'something left in your folder';
-  if (!/^[0-9a-f]{40,64}$/.test(done.head ?? '')) return 'the applied commit is not recorded';
+  if (!COMMIT.test(done.head ?? '')) return 'the applied commit is not recorded';
   const extra = await notInCommit(copy, done.head);
   if (extra.length) return 'not part of the applied commit: ' + extra.join(', ');
   const refs = await git(copy, ['rev-list', '-n', '1', '--all', '--not', done.head]);
@@ -336,8 +319,7 @@ async function notInCommit(copy, head, max = 3) {
 export async function closeOf(sprintDir) {
   const done = await resultOf(sprintDir);
   if (!done) return null;
-  const pending = done.pending === true;
-  const written = done.written ?? [], rolledBack = done.rolledBack ?? [], left = done.left ?? [];
+  const pending = done.pending === true, { written = [], rolledBack = [], left = [] } = done;
   const partial = !pending && left.some((l) => /^(rollback-failed|newer-than-p9-write)/.test(l.reason));
   const copyKept = await exists(path.join(sprintDir, 'copy')) ? await copyKeptBecause(sprintDir) : null;
   const lines = pending
@@ -350,17 +332,10 @@ export async function closeOf(sprintDir) {
 }
 
 // A result that is there but does not parse, or is not a record, reads as unknown (pending), as one never finalized does: the copy is kept.
-async function resultOf(sprintDir) {
-  return readFile(path.join(sprintDir, 'apply-result.json'), 'utf8').then((text) => { try { const r = JSON.parse(text); if (r && typeof r === 'object' && !Array.isArray(r)) return r; } catch {} return { pending: true }; }, () => null);
-}
+const resultOf = (sprintDir) => readFile(path.join(sprintDir, 'apply-result.json'), 'utf8')
+  .then((text) => { try { const r = JSON.parse(text); if (r && typeof r === 'object' && !Array.isArray(r)) return r; } catch {} return { pending: true }; }, () => null);
 // A record that does not parse, or lacks its folder or baseline, is no copy.
-async function readRecord(sprintDir) {
-  return readFile(path.join(sprintDir, 'copy-record.json'), 'utf8').then(JSON.parse)
-    .then((r) => typeof r?.source === 'string' && typeof r.baseline?.commit === 'string' ? r : null).catch(() => null);
-}
-async function copyHead(copy) {
-  return (await git(copy, ['rev-parse', '-q', '--verify', 'HEAD^{commit}'])).out.trim();
-}
-async function exists(file) {
-  return stat(file).then(() => true, () => false);
-}
+export const readRecord = (sprintDir) => readFile(path.join(sprintDir, 'copy-record.json'), 'utf8').then(JSON.parse)
+  .then((r) => typeof r?.source === 'string' && typeof r.baseline?.commit === 'string' ? r : null).catch(() => null);
+const copyHead = async (copy) => (await git(copy, ['rev-parse', '-q', '--verify', 'HEAD^{commit}'])).out.trim();
+const exists = (file) => stat(file).then(() => true, () => false);

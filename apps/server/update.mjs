@@ -11,6 +11,8 @@ import { createWriteStream, existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { appendPiece, checkStaged, validPiece } from './pieces.mjs';
 import { unitOf } from './windows.mjs';
@@ -30,6 +32,7 @@ export const RELEASES = 'https://api.github.com/repos/JudgeBreddd/P9/releases';
 const LATEST_MS = 5 * 60_000, FAILED_MS = 30_000;
 const SWAP = fileURLToPath(new URL('../../scripts/update-swap.mjs', import.meta.url));
 const refused = (status, error, extra) => ({ status, error, ...extra });
+const readJson = (file) => readFile(file, 'utf8').then(JSON.parse).catch(() => null);
 // The service's PATH is systemd's default, which has no pnpm: install.sh puts it beside this node or in ~/.local/bin.
 export const toolPath = () => [process.env.PATH, path.dirname(process.execPath), path.join(os.homedir(), '.local', 'bin')].filter(Boolean).join(path.delimiter);
 
@@ -140,12 +143,12 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
   // Only a source checkout under systemd can be rebuilt and restarted (answer 6); a bundled or hand-started daemon cannot.
   const supported = () => process.platform !== 'win32' && !!process.env.INVOCATION_ID && !!folder
     && ['package.json', 'pnpm-lock.yaml', 'apps/server/main.mjs'].every((name) => existsSync(path.join(root, name)));
-  const active = () => job && !['failed'].includes(job.phase);
+  const active = () => job && job.phase !== 'failed', running = () => refused(409, 'update-running', { phase: job.phase });
   function gate(target) {
     if (typeof target !== 'string' || !VERSION.test(target)) return refused(400, 'request-refused');
     if (!newer(target, version)) return refused(409, 'not-newer', { version });
     if (!supported()) return refused(409, 'update-unsupported');
-    if (active()) return refused(409, 'update-running', { phase: job.phase });
+    if (active()) return running();
     return null;
   }
   const staged = (id) => path.join(folder, id + '.tar.gz');
@@ -153,8 +156,7 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
   // The last update asked for, for p9 doctor (scripts/doctor.mjs): the job log keeps only its tail and result.json is the
   // swap's alone, so a try that failed before the swap left its version nowhere.
   const tried = (j = job) => (j && folder ? writeFile(path.join(folder, 'last-try.json'), JSON.stringify({ id: j.id, version: j.version, from: j.from,
-    at: j.started, phase: j.phase, ...(j.error ? { error: j.error } : {}), ...(j.found !== undefined ? { found: j.found } : {}),
-    ...(j.detail ? { detail: j.detail } : {}) }), { mode: 0o600 }).catch(() => {}) : undefined);
+    at: j.started, phase: j.phase, error: j.error, found: j.found, detail: j.detail }), { mode: 0o600 }).catch(() => {}) : undefined);
   // Every failure, at any step: the job says it, its log ends with it, the journal has it, and last-try.json keeps it.
   async function failed(j, error, extra = {}) {
     const why = 'failed: ' + error + (extra.found !== undefined ? ' (found ' + extra.found + ')' : '') + (extra.detail ? ' (' + extra.detail + ')' : '');
@@ -186,7 +188,7 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       // GNU tar, no shell: it refuses names with .. and creates links last, so nothing lands outside `next`.
       if (!(await run('tar', ['-xzf', archiveFile, '-C', next, '--strip-components=1', '--no-same-owner', '--no-same-permissions'], parent)).ok) return fail('unpack-failed');
       await rm(archiveFile, { force: true });
-      const unpacked = await readFile(path.join(next, 'package.json'), 'utf8').then(JSON.parse).catch(() => null);
+      const unpacked = await readJson(path.join(next, 'package.json'));
       if (unpacked?.version !== job.version) return fail('version-mismatch', { found: unpacked?.version ?? null });
       // install.sh's steps: --ignore-scripts skips Electron's download, which only a desktop install has.
       const electron = existsSync(path.join(root, 'node_modules', 'electron', 'dist'));
@@ -228,7 +230,7 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
           lifecycle.release('updating');
         }
         if (Date.now() > end) return fail('turn-never-ended');
-        await new Promise((resolve) => setTimeout(resolve, TURN_POLL_MS));
+        await sleep(TURN_POLL_MS);
       }
       job.phase = 'restarting';
       await rm(path.join(folder, 'result.json'), { force: true });
@@ -244,8 +246,8 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       // say why. A restart ends this process, and this watch with it. ponytail: 30 minutes, past the swap's longest path
       // (two restarts of up to 120 s, two waits for active of up to 120 s, two 5 min health waits).
       const current = job;
-      for (const end = Date.now() + 30 * 60_000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 1000))) {
-        const result = await readFile(path.join(folder, 'result.json'), 'utf8').then(JSON.parse).catch(() => null);
+      for (const end = Date.now() + 30 * 60_000; Date.now() < end; await sleep(1000)) {
+        const result = await readJson(path.join(folder, 'result.json'));
         if (result?.id !== current.id) continue;
         if (!result.ok) { lifecycle.release?.('updating'); await failed(current, String(result.reason ?? 'swap-failed').slice(0, 100)); }
         return;
@@ -253,14 +255,15 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
     } catch (error) { await fail('update-failed', { detail: String(error?.message ?? error).slice(0, 300) }); }
   }
   async function status() {
-    const result = folder && await readFile(path.join(folder, 'result.json'), 'utf8').then(JSON.parse).catch(() => null);
-    const report = folder && await readFile(path.join(folder, 'missing.json'), 'utf8').then(JSON.parse).catch(() => null);
+    const result = folder && await readJson(path.join(folder, 'result.json'));
+    const report = folder && await readJson(path.join(folder, 'missing.json'));
     const current = job && (({ log, ...rest }) => ({ ...rest, logTail: job.phase === 'failed' ? log.slice(-1500) : undefined }))(job);
     return { status: 200, version, supported: supported(), ...(current ? { job: current } : {}), ...(result ? { result } : {}), ...(report ? { report } : {}) };
   }
-  function start(id, target, commit, archiveFile) {
-    job = { id, phase: 'building', version: target, ...(commit ? { commit } : {}), from: version, turns: 0, missing: [], log: '', started: Date.now() };
-    prepare(archiveFile);
+  const begin = (id, phase, target, commit) => { job = { id, phase, version: target, ...(commit ? { commit } : {}), from: version, turns: 0, missing: [], log: '', started: Date.now() }; };
+  function start(id, target, commit) {
+    begin(id, 'building', target, commit);
+    prepare(staged(id));
     return { status: 202, id, phase: job.phase };
   }
 
@@ -269,7 +272,7 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       await swept;
       if (!ID.test(id ?? '') || !validPiece(body?.offset, body?.data)) return refused(400, 'request-refused');
       if (!supported()) return refused(409, 'update-unsupported');
-      if (active()) return refused(409, 'update-running', { phase: job.phase });
+      if (active()) return running();
       return appendPiece(staged(id), body.offset, body.data, MAX_ARCHIVE, busy);
     },
     // { version, bytes, sha256, commit }: the pushed archive is whole, and its version is newer than this one.
@@ -280,10 +283,10 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       const refusal = gate(body.version);
       if (refusal) return refusal;
       // The job exists before the hash read, as fetch's does: a second commit meanwhile gets update-running, not a second build.
-      job = { id, phase: 'checking', version: body.version, from: version, turns: 0, missing: [], log: '', started: Date.now() };
+      begin(id, 'checking', body.version);
       await tried();
       if (!await checkStaged(staged(id), body.bytes, body.sha256)) { await failed(job, 'incomplete'); return refused(409, 'incomplete'); }
-      return start(id, body.version, body.commit, staged(id));
+      return start(id, body.version, body.commit);
     },
     // A packaged app (answer 7): it has no checkout to push, so this daemon downloads its version's source archive.
     async fetch(body) {
@@ -291,25 +294,22 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       const refusal = gate(body?.version);
       if (refusal) return refusal;
       const id = randomUUID(), file = staged(id);
-      job = { id, phase: 'downloading', version: body.version, from: version, turns: 0, missing: [], log: '', started: Date.now() };
+      begin(id, 'downloading', body.version);
       await tried();
       (async () => {
         let response;
         try { response = await fetch(archive + 'v' + body.version + '.tar.gz', { signal: AbortSignal.timeout(5 * 60_000) }); } catch {}
         if (!response?.ok) return failed(job, 'download-failed', { detail: response ? 'HTTP ' + response.status : 'unreachable' });
         let size = 0;
-        const out = createWriteStream(file, { mode: 0o600 });
         try {
-          for await (const chunk of response.body) {
-            if ((size += chunk.length) > MAX_ARCHIVE) throw new Error('too-large');
-            if (!out.write(chunk)) await new Promise((resolve) => out.once('drain', resolve));
-          }
-          await new Promise((resolve, reject) => out.end((error) => (error ? reject(error) : resolve())));
+          await pipeline(response.body, async function* (chunks) {
+            for await (const chunk of chunks) { if ((size += chunk.length) > MAX_ARCHIVE) throw new Error('too-large'); yield chunk; }
+          }, createWriteStream(file, { mode: 0o600 }));
         } catch (error) {
-          out.destroy(); await rm(file, { force: true });
+          await rm(file, { force: true });
           return failed(job, 'download-failed', { detail: String(error.message).slice(0, 200) });
         }
-        start(id, body.version, undefined, file);
+        start(id, body.version);
       })();
       return { status: 202, id, phase: job.phase };
     },
