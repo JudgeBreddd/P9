@@ -6,12 +6,11 @@ import { TAIL_MAX, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs'
 import { projectRoutes } from './project-routes.mjs';
 
 export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
-// The p9:mission actions /next may ask for (main.mjs): the server folder picker, the waiting folder, the Files panel, a
-// closed sprint's folder copy and Folder sprints, and the Bento board (k9/, k9-board.mjs). An action not here is refused
+// The p9:mission actions /next may ask for (main.mjs): the server folder picker, the waiting folder, the Files panel,
+// and the Bento board (k9/, k9-board.mjs). An action not here is refused
 // (test/next-live-2.test.mjs checks the list).
 export const NEXT_MISSION = [
   'folders', 'list', 'overview', 'answer', 'projectList', 'read', 'projectRead', 'image', 'projectImage', 'save', 'fileMake', 'fileRename', 'fileRemove', 'fileRun', 'scratch',
-  'sprintCopies', 'sprintPreview', 'sprintClose', 'sprintApply',
   // Bento: tiles, cards, lists, runs, Allow, notes, Archive, Fix with Claude, the saved layout and community widgets.
   'data', 'dataAllow', 'card', 'checklist', 'checklistSet', 'run', 'output', 'launch', 'folder', 'folderFile', 'folderArchive',
   'noteCreate', 'noteAttach', 'fix', 'board', 'community',
@@ -137,7 +136,7 @@ export const NEXT_ACTIONS = [
   'note',
   'cleanSprint',
   // Sprint Setup (next/sprint-setup.tsx) and the Sprint page's switches. The merge switch stays the
-  // owner's: these routes are the desktop's alone, and no agent tool sets it.
+  // owner's: no agent tool sets it.
   'sprintFile',
   'sprintSeen',
   'newSprint',
@@ -146,6 +145,11 @@ export const NEXT_ACTIONS = [
   'pauseSprint',
   'resumeSprint',
   'standingMerge',
+  // Folder sprints (next/folder-sprints.tsx) and a closed sprint's folder copy on its page.
+  'sprintCopies',
+  'sprintPreview',
+  'sprintClose',
+  'sprintApply',
 ];
 
 export const chatRoutes = (AGENT_IDS) => {
@@ -161,7 +165,7 @@ export const chatRoutes = (AGENT_IDS) => {
     list: () => ['GET', '/chat?lists=fresh'], // with each agent's model lists
     // Machine identity and hold switch: {} reads it, anything else updates it (the daemon checks the shape).
     machine: body => !Object.keys(body).length ? ['GET', '/machine'] : ['POST', '/machine', body],
-    // Linked machines (address is the desktop's alone): list, request, complete, approve, refuse, unlink, sync, the tailnet's suffix, or this machine's own
+    // Linked machines (address is the desktop's alone): list, request, complete, cancel, approve, refuse, unlink, sync, the tailnet's suffix, or this machine's own
     // private https address: address: null reads it, true and false turn it on and off.
     machineLink: b => {
       const k = Object.keys(b);
@@ -175,6 +179,7 @@ export const chatRoutes = (AGENT_IDS) => {
       if (uuid(b.complete)) return ['POST', '/machines/links/complete', { requestId: b.complete }];
       if (uuid(b.approve)) return ['POST', `/machines/links/requests/${b.approve}/approve`, {}];
       if (uuid(b.refuse)) return ['POST', `/machines/links/requests/${b.refuse}/refuse`, {}];
+      if (uuid(b.cancel)) return ['POST', `/machines/links/requests/${b.cancel}/cancel`, {}];
       if (uuid(b.unlink)) return ['POST', `/machines/links/${b.unlink}/unlink`, {}];
       if (b.tailnet === true) return ['GET', '/machines/tailnet'];
       if (b.address === null) return ['GET', '/machines/address'];
