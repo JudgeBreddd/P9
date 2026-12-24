@@ -66,4 +66,8 @@ function arrow({ o, lost, follow }: State): UpdateArrow | null {
   const ready = !lost && o?.newer && o.supported && !o.tried && !(o.job?.phase === "failed" && o.job.version === o.latest)
   return ready ? { tone: "ready", label: `P9 ${o.latest} is out. Tap to update` } : null
 }
-export const watchArrow = (take: (a: UpdateArrow | null) => void) => watch(() => take(arrow(state)))
+// Told only when the label changes (the tone and the fill follow it), so a re-read that says the same draws nothing.
+export function watchArrow(take: (a: UpdateArrow | null) => void) {
+  let last: string | undefined
+  return watch(() => { const a = arrow(state); if (a?.label !== last) { last = a?.label; take(a) } })
+}

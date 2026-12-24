@@ -964,7 +964,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   React.useEffect(() => {
     if (!isPhone || pane) return
     let off: (() => void) | undefined, gone = false
-    import("./server-update").then((m) => { if (!gone) off = m.watchArrow((a) => setServerArrow((was) => was?.label === a?.label ? was : a)) }, () => {})
+    import("./server-update").then((m) => { if (!gone) off = m.watchArrow(setServerArrow) }, () => {})
     return () => { gone = true; off?.() }
   }, [])
   const phoneArrow = serverArrow ?? update
