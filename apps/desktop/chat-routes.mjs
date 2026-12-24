@@ -95,6 +95,7 @@ export const NEXT_ACTIONS = [
   'gitWorktrees',
   'gitDiff',
   'githubReference',
+  'githubReview',
   'githubPulls',
   'githubArtifacts',
   'lock',
