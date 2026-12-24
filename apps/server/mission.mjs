@@ -973,9 +973,9 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     if (target.error) return target;
     if ((await answered())[id] !== target.key) return { status: 409, error: 'allow-required', script: target.script.title, every: target.everyMs / 1000 };
     const last = tileRuns.get(id);
-    if (last?.key === target.key && Date.now() - last.at < target.everyMs) return { status: 200, ...(await last.result) };
+    if (last?.key === target.key && performance.now() - last.at < target.everyMs) return { status: 200, ...(await last.result) };
     const result = runTile(target);
-    tileRuns.set(id, { key: target.key, at: Date.now(), result });
+    tileRuns.set(id, { key: target.key, at: performance.now(), result });
     return { status: 200, ...(await result) };
   }
   // One run: stdout only, 64 KiB at most, the whole tree ended at 10 s. Every outcome is an answer the tile draws as text.
