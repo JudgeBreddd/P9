@@ -127,7 +127,6 @@ import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 const CodeView = lazy(() => import("@/components/ui/code-view").then((m) => ({ default: m.CodeView })))
 import { KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
-import { WHATS_NEW } from "../whats-new.mjs"
 import { commands } from "../commands.mjs"
 const AgentGoal = lazy(() => import("./goal-line").then((m) => ({ default: m.AgentGoal })))
 const GoalLine = lazy(() => import("./goal-line").then((m) => ({ default: m.GoalLine })))
@@ -1428,9 +1427,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
   // After an update, the old screen's What's new: main answers once per start, so a reload does not show it again. The list
   // ships with the app (only when it is this version's); Full list of changes opens the release's page.
-  const [news, setNews] = React.useState<{ version: string; from: string | null; link: string; ping?: boolean } | null>(null)
+  const [news, setNews] = React.useState<{ version: string; from: string | null; link: string; ping?: boolean; changes: string[] } | null>(null)
   const [newsPing, setNewsPing] = React.useState(true) // the usage ping, asked once in What's new, ticked: closing keeps it on
-  React.useEffect(() => { if (!pane) (window as any).p9?.whatsNew?.().then((w: any) => { if (w) setNews(w) }, () => {}) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // The list is loaded only when there is news: a kilobyte or more of sentences, out of what every start parses.
+  React.useEffect(() => { if (!pane) (window as any).p9?.whatsNew?.().then(async (w: any) => { if (!w) return; const { WHATS_NEW } = await import("../whats-new.mjs"); setNews({ ...w, changes: WHATS_NEW.version === w.version ? WHATS_NEW.changes : [] }) }).catch(() => {}) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => pane ? undefined : wireRemoteNotices(), []) // eslint-disable-line react-hooks/exhaustive-deps -- a remote's update steps, its dropped connection and missing setup, in the bell
   // Split view's pane leaves these to the main pane's: one listener per window, or a click would copy or ask twice.
   React.useEffect(() => {
@@ -4291,7 +4291,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             {news && ((changes) => <DialogDescription render={<div />} className="min-h-0 overflow-y-auto text-sm text-foreground">
               <p>P9 went from {news.from || "an earlier version"} to {news.version}.{changes.length ? " What changed:" : ""}</p>
               {changes.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5">{changes.map((c, i) => <li key={i}>{c}</li>)}</ul>}
-            </DialogDescription>)(WHATS_NEW.version === news.version ? WHATS_NEW.changes : [])}
+            </DialogDescription>)(news.changes)}
             {news?.ping && <p data-slot="ping-ask" className="text-sm">The usage ping is on. Untick it to turn it off; Settings → Privacy changes it later.{" "}
               <Button variant="link" className="h-auto p-0" onClick={() => openLink("https://github.com/JudgeBreddd/P9/blob/main/SECURITY.md#usage-ping")}>What is sent</Button></p>}
             {news?.ping && <Box title="Send a usage ping" on={newsPing} busy={false} note={PING_NOTE}
