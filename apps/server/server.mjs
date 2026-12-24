@@ -262,6 +262,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const github = createGithubCache({ db: ledger.db, gh: ghApi, why: ghWhy, changed: chat.wakeAll });
   chat.projectsChanged(github.relinked);
   const git = createGit({ link: chat.macroLink, cache: github, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // SECURITY.md § Git actions
+  const prComments = createPrComments({ linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request comments
   const prReview = createPrReview({ db: ledger.db, chat, link: chat.macroLink, linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request review
   const machine = createMachine({ db: ledger.db, version: VERSION });
   let links = null;
@@ -1245,6 +1246,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   if (remote) openRemote(remote);
   server.linkOverSsh = createLinkOverSsh({ links, machine, address: server.phoneAddress, root: updateRoot, version: VERSION });
   server.on('close', () => server.linkOverSsh.close());
+  server.linksWaiting = () => links.waiting();
   // The MCP listener on 127.0.0.1: /mcp only, a chat's token only. A request with an Origin is a web page, never an agent, so a
   // browser cannot probe it. P9 never opens a stream to the agent, so GET is 405.
   const mcpApp = new Hono();
