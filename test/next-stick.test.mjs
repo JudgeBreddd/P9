@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { atEnd, follow, gap, movedUp, restTop } from '../apps/web/src/next/stick.mjs';
+import { atEnd, columnHeight, follow, gap, movedUp, readAt, restTop, trim } from '../apps/web/src/next/stick.mjs';
 
 // A scroller as a browser keeps it: a write clamps to the end, and a touch screen's bounce can report scrollTop past it.
 function scroller(scrollTop, scrollHeight = 2000, clientHeight = 800) {
@@ -40,4 +40,32 @@ test('stick to the bottom: only the end itself starts the follow again, a view a
   assert.equal(atEnd(scroller(1200)), true);
   assert.equal(atEnd(scroller(1250)), true, 'a bounce past the end is the end');
   assert.equal(atEnd(scroller(1185)), false, '15 px short is the reader\'s place');
+});
+
+// A thread column in an 800 px scroller, which is as tall as the column or the blank kept under it.
+function column(text, scrollTop = 0) {
+  const style = { minHeight: '' }, el = scroller(scrollTop);
+  const kept = () => style.minHeight ? 800 + parseFloat(style.minHeight.split('+')[1]) : 0;
+  const col = { style, text, get offsetHeight() { return Math.max(this.text, kept()); } };
+  Object.defineProperty(el, 'scrollHeight', { get: () => Math.max(800, col.offsetHeight) });
+  return { el, col };
+}
+
+test('stick to the bottom: the blank kept under a short chat is not its height, and goes once the text needs none', () => {
+  const { el, col } = column(1000);
+  assert.equal(readAt(el, col, 700), 700, 'the view rests past the text, on the blank');
+  assert.equal(columnHeight(el, col), 1000, 'the text alone');
+  assert.equal(el.scrollTop, 700, 'measuring leaves the view');
+  assert.equal(readAt(el, col, restTop(el) - 100), 600, 'text 100 shorter brings the view up with its last line');
+  el.top = 400;
+  el.writes = 0; trim(el, col);
+  assert.equal(gap(el), 0, 'a scroll up leaves only the blank in view');
+  el.top = 150;
+  trim(el, col);
+  assert.deepEqual([el.top, el.writes], [150, 0], 'a scroll up is never written over');
+  assert.equal(col.style.minHeight, '', 'no blank in view, none kept');
+  assert.equal(gap(el), 50, 'the end is the last line');
+  readAt(el, col, 700); col.text = 100;
+  assert.equal(readAt(el, col, restTop(el) - 900), 0, 'a reload to a short page shows it from its top');
+  assert.equal(col.style.minHeight, '');
 });

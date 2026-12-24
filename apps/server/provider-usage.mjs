@@ -280,7 +280,7 @@ export function isRateLimitError(error) {
     : Number.isInteger(error.data?.httpStatus) ? error.data.httpStatus : null;
   if (status !== null) return status === 429;
   const text = String(error.message ?? error);
-  return /rate[\s-]?limit|too many requests|quota exceeded|usage limit|http\s*429/i.test(text);
+  return /rate[\s-]?limit|too many requests|quota exceeded|usage limit|you['’]ve hit your\b.{0,40}\blimit\b|http\s*429/i.test(text);
 }
 
 export function groupProfilesByAccount(profiles) {

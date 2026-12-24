@@ -27,7 +27,7 @@ const agent = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], detached: true
 agent.stdin.on('error', () => {});
 agent.stderr.on('data', (chunk) => { try { process.stderr.write(chunk); } catch {} });
 agent.on('error', (error) => { say('agent did not start: ' + error.message); end(127); });
-agent.on('exit', (code, signal) => end(code ?? (signal ? 128 : 1)));
+agent.on('exit', (code, signal) => end(code ?? (signal === 'SIGKILL' ? 137 : signal ? 128 : 1)));
 
 // home: the daemon that started this holder (its stdio); later ones reattach on the socket.
 const home = { write: (line) => process.stdout.write(line) };
@@ -90,7 +90,8 @@ server.on('error', (error) => say('socket: ' + error.message)); // no reattach t
 try { unlinkSync(sock); } catch {}
 server.listen(sock);
 
-// The agent's own end: the holder ends with the same code, so the daemon sees what it saw before holders. With no daemon
+// The agent's own end: the holder ends with the same code, so the daemon sees what it saw before holders
+// (137 for a SIGKILL, how the kernel ends an agent out of memory: process-tree.mjs). With no daemon
 // attached (stopping, or waiting on a pass) nobody else stops the scope, so what the agent started goes with it here.
 function end(code) {
   try { unlinkSync(sock); } catch {}

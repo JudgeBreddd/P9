@@ -242,11 +242,36 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   assert.equal(await page.locator('[data-slot="workspace-task-row"]:visible').count(), 2, 'accordion lists both running tasks');
   // A task's Stop is grey until pointed at. Only the preview has one: no live agent takes a stop for one task.
   const taskStop = page.locator('button[aria-label="Stop Index workspace search"]');
-  const redNow = () => taskStop.evaluate((el) => { const i = el.appendChild(document.createElement('i')); i.style.color = 'var(--destructive)'; const same = getComputedStyle(i).color === getComputedStyle(el).color; i.remove(); return same; });
+  const redNow = (stop = taskStop) => stop.evaluate((el) => { const i = el.appendChild(document.createElement('i')); i.style.color = 'var(--destructive)'; const same = getComputedStyle(i).color === getComputedStyle(el).color; i.remove(); return same; });
   assert.equal(await redNow(), false, 'a task\'s Stop is not red at rest');
   await taskStop.hover();
   for (let i = 0; i < 40 && !await redNow(); i++) await page.waitForTimeout(50);
   assert.equal(await redNow(), true, 'and red under the pointer');
+  // A running macro's Stop is the same: grey at rest, red under the pointer.
+  await page.locator('[data-slot="macro-card"] button', { hasText: 'Run Test Suite' }).click();
+  const macroStop = page.locator('button[aria-label="Stop Run Test Suite"]');
+  const cardShots = async (name) => {
+    if (process.env.GITHUB_ACTIONS) return;
+    for (const theme of ['dark', 'light']) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+      await page.waitForTimeout(300);
+      console.log(`P9_SHOT macro-stop-${name}-${theme} ` + (await page.locator('[data-slot="macro-card"]').screenshot()).toString('base64'));
+    }
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+  };
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(300);
+  assert.equal(await redNow(macroStop), false, 'a macro\'s Stop is not red at rest');
+  await cardShots('rest');
+  await macroStop.hover();
+  for (let i = 0; i < 40 && !await redNow(macroStop); i++) await page.waitForTimeout(50);
+  assert.equal(await redNow(macroStop), true, 'and red under the pointer');
+  // Dark mode: the backing under the pointer is the red tint, not the ghost button's grey.
+  const redBacking = () => macroStop.evaluate((el) => { const c = document.createElement('canvas').getContext('2d'); c.fillStyle = getComputedStyle(el).backgroundColor; c.fillRect(0, 0, 1, 1); const [r, g, b] = c.getImageData(0, 0, 1, 1).data; return r > g + 40 && r > b + 40; });
+  for (let i = 0; i < 40 && !await redBacking(); i++) await page.waitForTimeout(50);
+  assert.equal(await redBacking(), true, 'with a red backing in dark mode');
+  await cardShots('hover');
+  await macroStop.click();
   await page.click('button[aria-label="Stop Index workspace search"]');
   await page.waitForTimeout(100);
   assert.equal(await tasksRow.count(), 0, 'one running task drops the accordion');
