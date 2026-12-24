@@ -256,4 +256,4 @@ function ComposerPick<T extends string>({
   )
 }
 
-export { Composer, ComposerFooter, ComposerFooterEnd, ComposerPick }
+export { Composer, ComposerPick }

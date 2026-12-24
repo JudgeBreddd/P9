@@ -23,4 +23,4 @@ const toggleVariants = cva(
 )
 
 
-export { Toggle, toggleVariants }
+export { toggleVariants }

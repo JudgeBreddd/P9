@@ -44,7 +44,8 @@ import { devIpc } from './dev-ipc.mjs';
 import { changeWorkspace } from './workspace-change.mjs';
 import { localService } from './local-service.mjs';
 import { pingStore, pingUrl, quiet, sendPing } from './ping.mjs';
-import { chatRoutes as makeChatRoutes, uuid, NEXT_ACTIONS, NEXT_MISSION } from './chat-routes.mjs';
+import { chatRoutes as makeChatRoutes, NEXT_ACTIONS, NEXT_MISSION } from './chat-routes.mjs';
+import { count, digest, flag, makeRoute, matching, maybe, orNull, text, upTo, uuid, yes } from './route.mjs';
 
 // The window's one page; every IPC handler that serves the page checks the asking frame is this address.
 export const PAGE_URL = 'p9://app/next/index.html';
@@ -702,60 +703,55 @@ export async function createDesktop({ state, open } = {}) {
     } catch { return { status: 503, body: { error: 'daemon-unavailable' } }; }
   });
   // Mission Control: a fixed list of actions, each mapped to one daemon route; the daemon validates the rest.
-  const id = value => (typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value) ? value : null);
+  const id = matching(/^[a-z0-9][a-z0-9-]{0,63}$/), route = makeRoute(id), filePath = upTo(1000), inChat = { path: text, chat: maybe(uuid) };
   const missionRoutes = {
-    overview: () => ['GET', '/mission'],
-    run: ({ id: script, ...body }) => id(script) && ['POST', `/scripts/${script}/run`, body],
-    output: ({ run, from }) => /^[0-9a-f-]{36}$/.test(run ?? '') && Number.isSafeInteger(from) && from >= 0 && ['GET', `/runs/${run}?from=${from}`],
-    launch: ({ kind, id: target, ...body }) => ['apps', 'pages'].includes(kind) && id(target) && ['POST', `/${kind}/${target}/launch`, body],
-    answer: body => ['POST', '/mission/answer', body],
+    overview: route('GET /mission'),
+    run: route('POST /scripts/:id/run', null),
+    output: route('GET /runs/:run', { run: matching(/^[0-9a-f-]{36}$/), from: count }),
+    launch: ({ kind, ...rest }) => ['apps', 'pages'].includes(kind) && route(`POST /${kind}/:id/launch`, null)(rest),
+    answer: route('POST /mission/answer', null),
     // Data tiles (threat model row 70): one tile's last answer, and the user's Allow for it.
-    data: ({ id: tile }) => id(tile) && ['GET', '/mission/data?' + new URLSearchParams({ id: tile })],
-    card: ({ id: card }) => id(card) && ['GET', '/mission/card?' + new URLSearchParams({ id: card })], // a card's HTML (row M5)
-    community: () => ['GET', '/mission/community'], // Bento's community catalog, read from GitHub when its Add panel opens
-    dataAllow: ({ id: tile }) => id(tile) && ['POST', '/mission/data/allow', { id: tile }],
-    fix: ({ id: item, path: file, mode }) => id(item) && typeof file === 'string' && ['POST', '/mission/fix', { id: item, path: file, ...(typeof mode === 'string' ? { mode } : {}) }], // MC-1: the pill's mode; the daemon checks it
-    board: ({ space, board, base, confirm, file }) => (space === null || typeof space === 'string') && board !== undefined && ['POST', '/mission/board', { space, board, ...(base !== undefined ? { base } : {}), ...(file === null || typeof file === 'string' ? { file } : {}), ...(confirm === true ? { confirm } : {}) }], // #661: Bento's layout into the space
+    data: route('GET /mission/data', { id }),
+    card: route('GET /mission/card', { id }), // a card's HTML
+    community: route('GET /mission/community'), // Bento's community catalog, read from GitHub when its Add panel opens
+    dataAllow: route('POST /mission/data/allow', { id }),
+    fix: route('POST /mission/fix', { id, path: text, mode: maybe(text) }), // mode: the pill's; the daemon checks it
+    board: body => body.board !== undefined && route('POST /mission/board', { space: orNull(text), board: () => true, base: () => true, file: maybe(orNull(text)), confirm: maybe(flag) })(body), // Bento's layout into the space
     // Folder sprints (SECURITY.md "Applying to your folder is a yes"): the copies, one copy's change to show, its close view,
     // and the owner's yes for exactly the change shown (the daemon checks yes and the digest again).
-    sprintCopies: () => ['GET', '/sprints'],
-    sprintPreview: ({ id }) => uuid(id) && ['GET', '/sprints/' + id + '/apply'],
-    sprintClose: ({ id }) => uuid(id) && ['GET', '/sprints/' + id + '/close'],
-    sprintApply: ({ id, shown, ...rest }) => uuid(id) && typeof shown === 'string' && !Object.keys(rest).length && ['POST', '/sprints/' + id + '/apply', { yes: true, shown }],
+    sprintCopies: route('GET /sprints'),
+    sprintPreview: route('GET /sprints/:id/apply', { id: uuid }),
+    sprintClose: route('GET /sprints/:id/close', { id: uuid }),
+    sprintApply: ({ id: sprint, shown, ...rest }) => uuid(sprint) && text(shown) && !Object.keys(rest).length && ['POST', `/sprints/${sprint}/apply`, { yes: true, shown }],
     // Chat Focus file browser (threat model row 23): read-only; the daemon applies the file routes' path and File protection rules.
-    list: ({ path: dir = '' }) => typeof dir === 'string' && ['GET', '/files/list?' + new URLSearchParams({ path: dir })],
-    projectList: ({ project, path: dir = '' }) => uuid(project) && typeof dir === 'string' && ['GET', '/files/list?' + new URLSearchParams({ project, path: dir })],
-    projectRead: ({ project, path: file, folder }) => uuid(project) && typeof file === 'string' && (folder === undefined || typeof folder === 'string') && ['GET', '/files?' + new URLSearchParams({ project, path: file, ...(folder !== undefined && { folder }) })],
-    projectImage: ({ project, path: file }) => uuid(project) && typeof file === 'string' && ['GET', '/files/image?' + new URLSearchParams({ project, path: file })],
-    folders: ({ path: dir = '' }) => typeof dir === 'string' && ['GET', '/files/folders?' + new URLSearchParams({ path: dir })], // U4: Unrestricted only
+    list: route('GET /files/list', { path: maybe(text) }),
+    projectList: route('GET /files/list', { project: uuid, path: maybe(text) }),
+    projectRead: route('GET /files', { project: uuid, path: text, folder: maybe(text) }),
+    projectImage: route('GET /files/image', { project: uuid, path: text }),
+    folders: route('GET /files/folders', { path: maybe(text) }), // Unrestricted only
     // chat: a file in that chat's own temp or attachments folder, by its real path (read-only; the daemon checks it is there).
-    read: ({ path: file, chat }) => typeof file === 'string' && (chat === undefined || uuid(chat)) && ['GET', '/files?' + new URLSearchParams({ path: file, ...(chat && { chat }) })],
-    image: ({ path: file, chat }) => typeof file === 'string' && (chat === undefined || uuid(chat)) && ['GET', '/files/image?' + new URLSearchParams({ path: file, ...(chat && { chat }) })],
+    read: route('GET /files', inChat),
+    image: route('GET /files/image', inChat),
     // The Chat Focus file window's Save (row 23): exactly the guarded PUT /files, which re-checks the path, locked names and the hash.
-    save: ({ path: file, hash, content, ...rest }) => !Object.keys(rest).length && typeof file === 'string' && file.length <= 1000 && typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)
-      && typeof content === 'string' && Buffer.byteLength(content) <= 2 * 1024 * 1024 && ['PUT', '/files', { path: file, hash, content }],
-    // The /next Files panel's New file, New folder, rename and delete: exactly Dev Focus's guarded POST /files, PATCH /files and
+    save: route('PUT /files', { path: filePath, hash: digest, content: value => text(value) && Buffer.byteLength(value) <= 2 * 1024 * 1024 }),
+    // The Files panel's New file, New folder, rename and delete: exactly Dev Focus's guarded POST /files, PATCH /files and
     // POST /files/remove, which check the path, locked names, links and (for a delete) the hash again.
-    fileMake: ({ path: file, folder, ...rest }) => !Object.keys(rest).length && typeof file === 'string' && file.length <= 1000 && typeof folder === 'boolean'
-      && ['POST', '/files', folder ? { path: file, folder } : { path: file, content: '' }],
-    fileRename: ({ path: file, to, ...rest }) => !Object.keys(rest).length && [file, to].every(v => typeof v === 'string' && v.length <= 1000) && ['PATCH', '/files', { path: file, to }],
-    fileRemove: ({ path: file, hash, permanent, ...rest }) => !Object.keys(rest).length && typeof file === 'string' && file.length <= 1000 && typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)
-      && [undefined, true].includes(permanent) && ['POST', '/files/remove', { path: file, hash, ...(permanent && { permanent }) }],
+    fileMake: ({ path: file, folder, ...rest }) => filePath(file) && flag(folder) && !Object.keys(rest).length && ['POST', '/files', { path: file, ...(folder ? { folder } : { content: '' }) }],
+    fileRename: route('PATCH /files', { path: filePath, to: filePath }),
+    fileRemove: route('POST /files/remove', { path: filePath, hash: digest, permanent: maybe(yes) }),
     // The file editor's Run (the daemon reads the file again and types its own line), and New scratch file: {} reads the folder,
     // { folder } sets it, { type } makes a file in it.
-    fileRun: ({ path: file, hash, ...rest }) => !Object.keys(rest).length && typeof file === 'string' && file.length <= 1000 && typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)
-      && ['POST', '/files/run', { path: file, hash }],
-    scratch: ({ type, folder, ...rest }) => !Object.keys(rest).length && (type === undefined ? folder === undefined ? ['GET', '/files/scratch'] : typeof folder === 'string' && ['PUT', '/files/scratch', { folder }]
-      : folder === undefined && typeof type === 'string' && ['POST', '/files/scratch', { type }]),
+    fileRun: route('POST /files/run', { path: filePath, hash: digest }),
+    scratch: body => ('type' in body ? route('POST /files/scratch', { type: text }) : 'folder' in body ? route('PUT /files/scratch', { folder: text }) : route('GET /files/scratch'))(body),
     // Folder lists (row 68): read-only; the daemon lists again and opens only a file its own list holds.
-    folder: ({ id: item }) => id(item) && ['GET', '/mission/folder?' + new URLSearchParams({ id: item })],
-    folderFile: ({ id: item, path: file }) => id(item) && typeof file === 'string' && ['GET', '/mission/folder/file?' + new URLSearchParams({ id: item, path: file })],
-    // Checklists (row M4-a): the daemon lists the item's files again and writes one mark or one review line over the hash read.
-    checklist: ({ id: item }) => id(item) && ['GET', '/mission/checklist?' + new URLSearchParams({ id: item })],
-    checklistSet: body => ['POST', '/mission/checklist', body],
-    noteCreate: body => ['POST', '/mission/notes/create', body],
-    noteAttach: body => ['POST', '/mission/notes/attach', body],
-    folderArchive: body => ['POST', '/mission/folder/archive', body],
+    folder: route('GET /mission/folder', { id }),
+    folderFile: route('GET /mission/folder/file', { id, path: text }),
+    // Checklists: the daemon lists the item's files again and writes one mark or one review line over the hash read.
+    checklist: route('GET /mission/checklist', { id }),
+    checklistSet: route('POST /mission/checklist', null),
+    noteCreate: route('POST /mission/notes/create', null),
+    noteAttach: route('POST /mission/notes/attach', null),
+    folderArchive: route('POST /mission/folder/archive', null),
   };
   ipcMain.handle('p9:mission', async (event, ...args) => {
     const [action, payload = {}] = args;
@@ -814,9 +810,9 @@ export async function createDesktop({ state, open } = {}) {
   // for the window's life); on a remote the catalog only fills the pickers until the remote's GET /agents answers (security.mjs).
   ipcMain.on('p9:agents', event => { event.returnValue = event.sender === window.webContents ? { agents: publicAgents().agents, local: !serverHost } : { agents: [], local: false }; });
   ipcMain.on('p9:sample', event => { event.returnValue = event.sender === window.webContents ? sample : null; }); // asked while the preload runs, before the frame has its URL
-  const terminalRoutes = { list: () => ['GET', '/terminals'], create: () => ['POST', '/terminals', {}], stop: ({ id: shell }) => uuid(shell) && ['POST', '/terminals/' + shell + '/stop', {}],
+  const terminalRoutes = { list: route('GET /terminals'), create: route('POST /terminals'), stop: route('POST /terminals/:id/stop', { id: uuid }),
     // Settings > General: {} reads the welcome message setting, { show } changes it.
-    greeting: body => !Object.keys(body).length ? ['GET', '/terminal-greeting'] : Object.keys(body).join() === 'show' && typeof body.show === 'boolean' && ['POST', '/terminal-greeting', { show: body.show }] };
+    greeting: body => (Object.keys(body).length ? route('POST /terminal-greeting', { show: flag }) : route('GET /terminal-greeting'))(body) };
   ipcMain.handle('p9:terminal', async (event, ...args) => {
     const [action, payload = {}] = args;
     // The loaded page: Dev Focus's terminal drawer and Settings.

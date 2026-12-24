@@ -4,8 +4,9 @@
 import { webLink } from '../../packages/protocol/web-link.mjs';
 import { TAIL_MAX, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
 import { projectRoutes } from './project-routes.mjs';
+import { count, digest, flag, listOf, makeRoute, matching, maybe, oneOf, orNull, readOrSave, text, upTo, uuid, yes } from './route.mjs';
 
-export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
+export { uuid };
 // The p9:mission actions /next may ask for (main.mjs): the server folder picker, the waiting folder, the Files panel, a
 // closed sprint's folder copy and Folder sprints, and the Bento board (k9/, k9-board.mjs). An action not here is refused
 // (test/next-live-2.test.mjs checks the list).
@@ -16,148 +17,18 @@ export const NEXT_MISSION = [
   'data', 'dataAllow', 'card', 'checklist', 'checklistSet', 'run', 'output', 'launch', 'folder', 'folderFile', 'folderArchive',
   'noteCreate', 'noteAttach', 'fix', 'board', 'community',
 ];
-// The actions /next may ask for: its chats (list, read, send, stop, answer, pictures, New chat, the row's menu), a project's page (read, edit, delete), the card's
-// macros, runs, folder and git, and its Settings (provider profiles, devices, notices, archive, idle stop, the git writer).
-// missionFiles: settings.json's paths and, on the desktop only, the remote address Continue on phone links to.
-// New chat's saved defaults are read with no fields and saved one field at a time with set.
-// One action per line: add a new one beside related actions, not at the end, so two PRs that each add one do not conflict.
-export const NEXT_ACTIONS = [
-  'list',
-  'machine',
-  'machineLink',
-  'machinePeer',
-  'handoff',
-  'asks',
-  'answerAsk',
-  'withdrawAsk',
-  'asksSetting',
-  'front',
-  'frontSetting',
-  'nextMessage',
-  'events',
-  'search',
-  'notes',
-  'projects',
-  'project',
-  'updateProject', 'locateProject', 'projectGithub',
-  'deleteProject',
-  'addProjectFile',
-  'removeProjectFile',
-  'skills',
-  'addSkill',
-  'skillText',
-  'setSkill',
-  'removeSkill',
-  'prompt',
-  'upload',
-  'cancel',
-  'stop',
-  'stopAll',
-  'unhold',
-  'heldText',
-  'answer',
-  'image',
-  'shot',
-  'agents',
-  'setup',
-  'agentTerminal',
-  'adminTerminal',
-  'missionFiles',
-  'saveMissionFiles',
-  'installAgents',
-  'programs',
-  'updateProgram',
-  'create',
-  'deleteChat',
-  'profiles',
-  'macros',
-  'macroRuns',
-  'goalLine',
-  'quickNote',
-  'goal',
-  'runMacro',
-  'stopMacro',
-  'macroOutput',
-  'chatFolder',
-  'gitStatus',
-  'newChatDefaults',
-  'moveChat',
-  'renameChat',
-  'pinChat',
-  'repoChat',
-  'archiveChat',
-  'askableChat',
-  'unlinkChat',
-  'gitAct',
-  'saveMacro',
-  'deleteMacro',
-  'gitPr',
-  'gitWorktrees',
-  'gitDiff',
-  'githubReference',
-  'githubPulls',
-  'githubArtifacts',
-  'lock',
-  'setLock',
-  'delegation',
-  'notices',
-  'autoArchive',
-  'idleStop',
-  'gitWriter',
-  'profileSave',
-  'profileRemove',
-  'devices',
-  'deviceApprove',
-  'deviceRefuse',
-  'deviceRemove',
-  'chatPaths',
-  'linkPreview',
-  'schedules',
-  'saveSchedule',
-  'removeSchedule',
-  'jobs',
-  'createProject',
-  'startedIn',
-  // The Sprint scripts window (next/sprint-scripts.tsx), the old window's calls.
-  'scriptLibrary',
-  'saveScript',
-  'removeScript',
-  'addScript',
-  'allowScripts',
-  'approveScripts',
-  'runSprintScript',
-  // The Sprint page (next/sprint-page.tsx): its status, Close, closing an owner's item, a note to one of its chats
-  // (Details) and Clean up worker folders.
-  'sprintStatus',
-  'closeSprint',
-  'ownerDone',
-  'note',
-  'cleanSprint',
-  // Sprint Setup (next/sprint-setup.tsx) and the Sprint page's switches. The merge switch stays the
-  // owner's: these routes are the desktop's alone, and no agent tool sets it.
-  'sprintFile',
-  'sprintSeen',
-  'newSprint',
-  'sprintSettings',
-  'startSprint',
-  'pauseSprint',
-  'resumeSprint',
-  'standingMerge',
-];
-
 export const chatRoutes = (AGENT_IDS) => {
-  const wizardPaths = body => Object.entries(body).every(([key, value]) => ['primary', 'registry', 'waiting', 'scripts_root'].includes(key) && typeof value === 'string' && value.length <= 400);
-  // Settings → Mission Control files (ST1/ST2): settings.json keys only, small values (null removes one); the daemon checks
+  // Settings → Mission Control files: settings.json keys only, small values (null removes one); the daemon checks
   // the rest as it checks the file itself.
   const SETTINGS_KEYS = ['primary', 'registry', 'waiting', 'scripts_root', 'space', 'page_schemes', 'notes_roots'];
-  const short = value => typeof value === 'string' && value.length <= 400;
+  const short = upTo(400);
   const settingsChange = body => Object.keys(body).length > 0 && Object.entries(body).every(([key, value]) => SETTINGS_KEYS.includes(key) && (value === null || short(value)
     || (Array.isArray(value) && value.length <= 16 && value.every(short))
     || (key === 'notes_roots' && typeof value === 'object' && Object.keys(value).length <= 16 && Object.entries(value).every(([name, folder]) => name.length <= 64 && short(folder)))));
+  const route = makeRoute();
   return {
-    list: () => ['GET', '/chat?lists=fresh'], // with each agent's model lists
-    // Machine identity and hold switch: {} reads it, anything else updates it (the daemon checks the shape).
-    machine: body => !Object.keys(body).length ? ['GET', '/machine'] : ['POST', '/machine', body],
+    list: route('GET /chat?lists=fresh'), // with each agent's model lists
+    machine: readOrSave('/machine'), // Machine identity and hold switch.
     // Linked machines (address is the desktop's alone): list, request, complete, approve, refuse, unlink, sync, the tailnet's suffix, or this machine's own
     // private https address: address: null reads it, true and false turn it on and off.
     machineLink: b => {
@@ -179,92 +50,82 @@ export const chatRoutes = (AGENT_IDS) => {
       return b.sync === true && ['POST', '/machines/links/sync', {}];
     },
     // Linked peer discovery and one-time pass relay for phone sessions.
-    machinePeer: b => !Object.keys(b).length ? ['GET', '/machines/peers'] : Object.keys(b).join() === 'machineId' && uuid(b.machineId) && ['POST', '/machines/pass-for', { machineId: b.machineId }],
-    // only/until (E2): one chat's history, or the chats still running at launch; the daemon checks them again.
-    // tail (P20, with only): the newest tail blocks of each of those chats. shots: images as places.
-    events: ({ after = 0, wait = 0, only, until, tail }) => Number.isSafeInteger(after) && after >= 0 && Number.isSafeInteger(wait) && wait >= 0 && wait <= 8000
-      && (only === undefined || Array.isArray(only) && only.length <= 100 && only.every(uuid)) && (until === undefined || Number.isSafeInteger(until) && until >= 0)
-      && (tail === undefined || only !== undefined && Number.isSafeInteger(tail) && tail >= 1 && tail <= TAIL_MAX)
+    machinePeer: body => (Object.keys(body).length ? route('POST /machines/pass-for', { machineId: uuid }) : route('GET /machines/peers'))(body),
+    // only/until: one chat's history, or the chats still running at launch; the daemon checks them again.
+    // tail (with only): the newest tail blocks of each of those chats. shots: images as places.
+    events: ({ after = 0, wait = 0, only, until, tail }) => count(after) && count(wait) && wait <= 8000 && maybe(listOf(uuid, 100))(only) && maybe(count)(until)
+      && (tail === undefined || only && count(tail) && tail >= 1 && tail <= TAIL_MAX)
       && ['GET', `/chat/events?shots=1&after=${after}&wait=${wait}${only ? '&only=' + only.join(',') : ''}${until === undefined ? '' : '&until=' + until}${tail === undefined ? '' : '&tail=' + tail}`],
-    create: body => ['POST', '/chat', body],
-    chatFolder: ({ id: item }) => uuid(item) && ['GET', `/chat/${item}/folder`],
-    linkPreview: ({ url }) => webLink(url) && ['POST', LINK_PREVIEW_ROUTE, { url }],
-    // F10 b: which written paths this chat could read (the daemon checks each again; at most 100, as it allows).
-    chatPaths: ({ id: item, paths }) => uuid(item) && Array.isArray(paths) && paths.length >= 1 && paths.length <= 100 && paths.every(p => typeof p === 'string' && p.length <= 1024) && ['POST', `/chat/${item}/paths`, { paths }],
-    prompt: ({ id: chat, ...body }) => uuid(chat) && ['POST', `/chat/${chat}/prompt`, body],
-    upload: ({ id: chat, ...body }) => uuid(chat) && ['POST', `/chat/${chat}/upload`, body], // a big file's pieces, before its prompt (attach.mjs)
-    answer: ({ id: chat, ...body }) => uuid(chat) && ['POST', `/chat/${chat}/answer`, body],
+    create: route('POST /chat', null),
+    chatFolder: route('GET /chat/:id/folder'),
+    linkPreview: route('POST ' + LINK_PREVIEW_ROUTE, { url: webLink }),
+    // Which written paths this chat could read (the daemon checks each again; at most 100, as it allows).
+    chatPaths: body => body.paths?.length > 0 && route('POST /chat/:id/paths', { paths: listOf(upTo(1024), 100) })(body),
+    prompt: route('POST /chat/:id/prompt', null),
+    upload: route('POST /chat/:id/upload', null), // a big file's pieces, before its prompt (attach.mjs)
+    answer: route('POST /chat/:id/answer', null),
     // reason: what sent the stop ('escape-key', 'stop-button', ...); the daemon writes it on the turn's end.
-    cancel: ({ id: chat, reason }) => uuid(chat) && (reason === undefined || typeof reason === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(reason)) && ['POST', `/chat/${chat}/cancel`, reason ? { reason } : {}],
-    note: ({ id: chat, text, ...rest }) => uuid(chat) && typeof text === 'string' && text.length <= 20000 && !Object.keys(rest).length && ['POST', `/chat/${chat}/note`, { text }], // I3: the Sprint View's Note
-    unhold: ({ id: chat, held, now, drop }) => uuid(chat) && uuid(held) && (now === undefined || now === true) && (drop === undefined || drop === true) && ['POST', `/chat/${chat}/unhold`, { held, ...(now && { now }), ...(drop && { drop }) }], // now: the bolt, send it now; drop: /next's bin
-    goal: ({ id: chat, action, ...rest }) => uuid(chat) && (action === 'set' || action === 'clear') && !Object.keys(rest).length && ['POST', `/chat/${chat}/goal`, { action }], // the goal line's buttons
-    heldText: ({ id: chat, held, text, was }) => uuid(chat) && uuid(held) && typeof text === 'string' && text.length <= 100000 && typeof was === 'string' && was.length <= 100000 && ['POST', `/chat/${chat}/held-text`, { held, text, was }], // A2 step 3: edit a queued one
-    stop: ({ id: chat, close, ...rest }) => uuid(chat) && (close === undefined || close === true) && !Object.keys(rest).length && ['POST', `/chat/${chat}/stop`, ...(close ? [{ close }] : [])],
-    handoff: ({ id: chat }) => uuid(chat) && ['POST', `/chat/${chat}/handoff`],
+    cancel: route('POST /chat/:id/cancel', { reason: maybe(matching(/^[a-z][a-z0-9-]{0,39}$/)) }),
+    note: route('POST /chat/:id/note', { text: upTo(20000) }), // the Sprint View's Note
+    unhold: route('POST /chat/:id/unhold', { held: uuid, now: maybe(yes), drop: maybe(yes) }), // now: the bolt, send it now; drop: the bin
+    goal: route('POST /chat/:id/goal', { action: oneOf('set', 'clear') }), // the goal line's buttons
+    heldText: route('POST /chat/:id/held-text', { held: uuid, text: upTo(100000), was: upTo(100000) }), // edit a queued one
+    stop: route('POST /chat/:id/stop', { close: maybe(yes) }),
+    handoff: route('POST /chat/:id/handoff'),
     // Provider profiles (threat model "Provider profiles"): the daemon checks the body and never sends a key back.
-    profiles: () => ['GET', '/profiles'],
-    profileSave: body => ['POST', '/profiles', body],
-    profileRemove: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['DELETE', '/profiles/' + id],
+    profiles: route('GET /profiles'),
+    profileSave: route('POST /profiles', null),
+    profileRemove: route('DELETE /profiles/:id'),
     // Settings > Devices: the phones that asked and the ones signed in; the page names an id, never a route.
-    devices: body => !Object.keys(body).length && ['GET', '/devices'],
-    deviceApprove: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['POST', `/devices/enrollments/${id}/approve`],
-    deviceRefuse: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['POST', `/devices/enrollments/${id}/refuse`],
-    deviceRemove: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['POST', `/devices/${id}/revoke`],
-    ...projectRoutes(uuid), // N1: projects and a chat's project, title, archive and delete
-    // D7/D8: an agent's sign-in command typed into a new terminal; the daemon holds the commands, the page only names one.
-    agentTerminal: ({ agent, action, ...rest }) => AGENT_IDS.includes(agent) && action === 'login' && !Object.keys(rest).length
-      && ['POST', '/setup/agent-terminal', { agent, action }],
-    // The wizard's check of the agents picked (each one's own program installed), and a system package's admin
-    // command typed into a terminal (row 61); the daemon holds the commands, the page only names a dependency.
-    // Review 670 #3: the agents the connected daemon names (an older remote names two), each a boolean; the daemon checks the rest.
-    installAgents: body => body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length > 0
-      && Object.keys(body).every(a => AGENT_IDS.includes(a) && typeof body[a] === 'boolean')
-      && ['POST', '/setup/agents', Object.fromEntries(Object.keys(body).map(a => [a, body[a]]))],
+    devices: route('GET /devices'),
+    deviceApprove: route('POST /devices/enrollments/:id/approve'),
+    deviceRefuse: route('POST /devices/enrollments/:id/refuse'),
+    deviceRemove: route('POST /devices/:id/revoke'),
+    ...projectRoutes(uuid),
+    // An agent's sign-in command typed into a new terminal; the daemon holds the commands, the page only names one.
+    agentTerminal: route('POST /setup/agent-terminal', { agent: oneOf(...AGENT_IDS), action: oneOf('login') }),
+    // The wizard's check of the agents picked: each agent this P9 knows, on or off.
+    installAgents: body => Object.keys(body).length > 0 && route('POST /setup/agents', Object.fromEntries(AGENT_IDS.map(agent => [agent, maybe(flag)])))(body),
     // The Updates popover: the agents' own programs, and one's own update command run by the daemon. latest false: the
     // sidebar arrow's read, which does not ask npm.
-    programs: ({ latest, ...rest }) => (latest === undefined || latest === false) && !Object.keys(rest).length && ['GET', latest === false ? '/setup/programs?latest=0' : '/setup/programs'],
+    programs: route('GET /setup/programs', { latest: oneOf(undefined, false) }),
     // An agent id's shape only (a phone has no catalog here); the daemon updates only the programs it lists.
-    updateProgram: ({ agent, ...rest }) => typeof agent === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(agent) && !Object.keys(rest).length && ['POST', '/setup/programs/update', { agent }],
-    adminTerminal: ({ id, ...rest }) => ['tmux', 'ssh'].includes(id) && !Object.keys(rest).length && ['POST', '/setup/admin-terminal', { id }],
+    updateProgram: route('POST /setup/programs/update', { agent: matching(/^[a-z][a-z0-9-]{0,31}$/) }),
+    // A system package's admin command typed into a terminal; the daemon holds the commands, the page only names one.
+    adminTerminal: route('POST /setup/admin-terminal', { id: oneOf('tmux', 'ssh') }),
     // A worker's notes file (SECURITY.md § Sprint files): read-only; the daemon builds the name from the chat's parent and key.
-    notes: ({ id: chat, ...rest }) => uuid(chat) && !Object.keys(rest).length && ['GET', `/chat/${chat}/notes`],
-    image: ({ id: chat, hash }) => uuid(chat) && typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) && ['GET', `/chat/${chat}/images/${hash}`],
+    notes: route('GET /chat/:id/notes'),
+    image: route('GET /chat/:id/images/:hash', { hash: digest }),
     // An agent's picture by its place in the events (the daemon's shot: "cursor/n"), fetched when it scrolls into view.
-    shot: ({ id: chat, shot, ...rest }) => uuid(chat) && !Object.keys(rest).length && typeof shot === 'string' && /^\d{1,15}\/\d{1,2}$/.test(shot) && ['GET', `/chat/${chat}/shots/${shot}`],
-    lock: () => ['GET', '/agent-lock'],
-    agents: (body) => !Object.keys(body).length && ['GET', '/agents'], // CAT-1e: the catalog the setup wizard reads
+    shot: route('GET /chat/:id/shots/:shot', { shot: matching(/^\d{1,15}\/\d{1,2}$/) }),
+    lock: route('GET /agent-lock'),
+    agents: route('GET /agents'), // the catalog the setup wizard reads
     // The wizard's paths ride as plain text (the daemon parses them as settings.json would): GET /setup's plan for them;
     // {} is the settings file's paths, or the starter set in an empty folder.
-    setup: body => wizardPaths(body) && ['GET', '/setup' + (Object.keys(body).length ? '?' + new URLSearchParams(body) : '')],
-    missionFiles: body => !Object.keys(body).length && ['GET', '/setup/settings'],
+    setup: route('GET /setup', Object.fromEntries(['primary', 'registry', 'waiting', 'scripts_root'].map(key => [key, maybe(short)]))),
+    missionFiles: route('GET /setup/settings'),
     saveMissionFiles: body => settingsChange(body) && ['POST', '/setup/settings', body],
-    setLock: body => ['POST', '/agent-lock', body],
-    stopAll: body => !Object.keys(body).length && ['POST', '/stop-all', body],
-    // Who may start workers (Settings > Chat Focus): {} reads it, anything else saves it (the daemon checks the shape).
-    delegation: body => !Object.keys(body).length ? ['GET', '/delegation'] : ['POST', '/delegation', body],
-    // Settings > New chats start in: {} reads them, anything else saves them (the daemon checks the shape).
-    newChatDefaults: body => !Object.keys(body).length ? ['GET', '/start-defaults'] : ['POST', '/start-defaults', body],
-    // Settings > Git: {} reads who writes commit and PR text, anything else saves it (the daemon checks the shape).
-    gitWriter: body => !Object.keys(body).length ? ['GET', '/git-writer'] : ['POST', '/git-writer', body],
-    // Settings > Notices: {} reads them, anything else saves them (the daemon checks the shape).
-    notices: body => !Object.keys(body).length ? ['GET', '/notices'] : ['POST', '/notices', body],
-    // Settings > Chats: {} reads the hours, anything else saves them (the daemon checks the shape).
-    autoArchive: body => !Object.keys(body).length ? ['GET', '/auto-archive'] : ['POST', '/auto-archive', body],
+    setLock: route('POST /agent-lock', null),
+    stopAll: route('POST /stop-all'),
+    // Settings, each checked by the daemon: who may start workers, what new chats start in, who writes commit and PR text,
+    // the notices, the hours until a chat is archived, Suggest my next message, and the idle stop.
+    delegation: readOrSave('/delegation'),
+    newChatDefaults: readOrSave('/start-defaults'),
+    gitWriter: readOrSave('/git-writer'),
+    notices: readOrSave('/notices'),
+    autoArchive: readOrSave('/auto-archive'),
+    nextMessage: readOrSave('/next-message'),
+    idleStop: readOrSave('/idle-stop'),
     // Asks (asks.mjs): the open ones (one chat's with chat; answered and withdrawn too with all), an answer, a dismiss, the switch.
-    asks: ({ chat: item, all }) => (item === undefined || uuid(item)) && ['GET', '/asks' + (item || all ? '?' + [item && 'chat=' + item, all && 'state=all'].filter(Boolean).join('&') : '')],
-    answerAsk: ({ id: item, text, via }) => uuid(item) && ['POST', `/asks/${item}/answer`, { text, via }],
-    withdrawAsk: ({ id: item }) => uuid(item) && ['POST', `/asks/${item}/withdraw`, {}],
-    asksSetting: ({ on }) => typeof on === 'boolean' && ['POST', '/asks/setting', { on }],
-    // The front chat (chat.mjs): its switch, name and the open one; and the switch saved.
-    front: () => ['GET', '/front'],
-    // Or one of its two prompts (the front chat's settings): text, or null for the shipped one.
-    // Or whether it may wake stopped chats.
-    frontSetting: ({ on, wake, prompt, text }) => (typeof on === 'boolean' ? ['POST', '/front/setting', { on }]
-      : typeof wake === 'boolean' ? ['POST', '/front/setting', { wake }]
-      : ['front', 'lane'].includes(prompt) && (text === null || typeof text === 'string') && ['POST', '/front/setting', { prompt, text }]),
-    // Suggest my next message: {} reads it, anything else saves it (the daemon checks the shape).
-    nextMessage: body => !Object.keys(body).length ? ['GET', '/next-message'] : ['POST', '/next-message', body],
-    idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],
+    asks: ({ all, ...rest }) => route('GET /asks', { chat: maybe(uuid), state: maybe(text) })({ ...rest, ...(all && { state: 'all' }) }),
+    answerAsk: route('POST /asks/:id/answer', null),
+    withdrawAsk: route('POST /asks/:id/withdraw'),
+    asksSetting: route('POST /asks/setting', { on: flag }),
+    // The front chat (chat.mjs): its switch, name and the open one. Saved one at a time: the switch, whether it may wake
+    // stopped chats, or one of its two prompts (text null: the shipped one).
+    front: route('GET /front'),
+    frontSetting: body => route('POST /front/setting', 'on' in body ? { on: flag } : 'wake' in body ? { wake: flag } : { prompt: oneOf('front', 'lane'), text: orNull(text) })(body),
   };
 };
+// The actions the page and a phone may ask for: every one in the table.
+export const NEXT_ACTIONS = Object.keys(chatRoutes([]));

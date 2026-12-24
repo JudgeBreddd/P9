@@ -16,9 +16,9 @@ const ALLOW = {
   'apps/desktop/dev-preload.cjs': 1,
   'apps/desktop/editor-host.mjs': 4,
   'apps/desktop/installed-offer.mjs': 1,
-  'apps/desktop/main.mjs': 15,
+  'apps/desktop/main.mjs': 14,
   'apps/desktop/pets-ipc.mjs': 2,
-  'apps/desktop/project-routes.mjs': 7,
+  'apps/desktop/project-routes.mjs': 5,
   'apps/desktop/remote.mjs': 4,
   'apps/desktop/server-update.mjs': 1,
   'apps/desktop/use-installed.mjs': 2,
@@ -58,7 +58,7 @@ const ALLOW = {
   'apps/server/xfer.mjs': 1,
   'apps/web/public/sw.js': 1,
   'apps/web/src/artifact.mjs': 1,
-  'apps/web/src/chat-files.mjs': 3,
+  'apps/web/src/chat-files.mjs': 1,
   'apps/web/src/commands.mjs': 1,
   'apps/web/src/composer.mjs': 8,
   'apps/web/src/drafts.mjs': 1,
@@ -78,9 +78,7 @@ const ALLOW = {
   'apps/web/src/k9/widgets/waiting.mjs': 1,
   'apps/web/src/landing-sky.mjs': 1,
   'apps/web/src/phone-errors.ts': 1,
-  'apps/web/src/phone-projects.mjs': 2,
   'apps/web/src/pinned.mjs': 1,
-  'apps/web/src/side.mjs': 3,
   'apps/web/src/terminal.mjs': 2,
   'packages/files/index.mjs': 2,
   'packages/files/win32.mjs': 13,
@@ -90,7 +88,7 @@ const ALLOW = {
   'scripts/package-windows.mjs': 2,
   'scripts/shot.mjs': 1,
   'scripts/teh.mjs': 4,
-  'scripts/with-tmp.mjs': 2
+  'scripts/with-tmp.mjs': 2,
 };
 
 // A history line names where work came from instead of what it does: a row id, an issue or PR number, a date, a review

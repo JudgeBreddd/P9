@@ -226,7 +226,5 @@ export {
   ToastProvider,
   ToastTitle,
   ToastViewport,
-  createToastManager,
   toast,
-  useToastManager,
 }

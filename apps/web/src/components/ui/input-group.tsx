@@ -70,8 +70,4 @@ function InputGroupAddon({
 export {
   InputGroup,
   InputGroupAddon,
-  InputGroupButton,
-  InputGroupText,
-  InputGroupInput,
-  InputGroupTextarea,
 }

@@ -62,8 +62,6 @@ function PopoverTitle({ className, ...props }: PopoverPrimitive.Title.Props) {
 export {
   Popover,
   PopoverContent,
-  PopoverDescription,
-  PopoverHeader,
   PopoverTitle,
   PopoverTrigger,
 }
