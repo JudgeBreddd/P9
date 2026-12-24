@@ -134,26 +134,37 @@ export function launchTree(argv, cwd, { instance = 'run', prefix = 'p9-chat', sc
     detached = false;
   } else if (scope && hasUserManager()) {
     unit = `${prefix}-${instance}-${randomUUID()}`;
-    // shared: an OOM kill of one chat's command leaves the scope (and every other chat in it) running instead of stopping it.
+    // OOMPolicy: a command the kernel kills for memory ends alone; systemd's default would stop the chat it ran in too, and
+    // every other chat in a shared scope.
     // MemoryHigh at 3/4 of the cap, for a chat only: a chat whose file reads fill its cache is slowed while the kernel drops
     // that cache, in its own scope; the slice has no throttle of its own, so the daemon is not (install-service.mjs). A
     // Mission run (a button's build) keeps only its hard cap.
     const cap = agentCap(), pool = shared && poolCaps(hardCap());
-    const high = prefix === 'p9-chat' ? ['-p', `MemoryHigh=${Math.floor(cap * 0.75)}`] : [];
+    const high = prefix === 'p9-chat' ? ['-p', `MemoryHigh=${Math.floor(cap * 0.75)}`, '-p', 'OOMPolicy=continue'] : [];
     const limits = shared ? ['-p', `MemoryMax=${pool.max}`, '-p', `MemoryHigh=${pool.high}`, '-p', 'OOMPolicy=continue'] : ['-p', `MemoryMax=${cap}`, ...high];
     full = ['systemd-run', '--user', '--scope', '--quiet', ...(watch ? [] : ['--collect']), '--slice=' + SLICE, '--unit', unit, ...limits,
       '-p', 'TimeoutStopSec=2', '--', ...(hold ? hold(unit, argv) : argv)];
   }
+  const kills = unit && watch ? oomKills() : null;
   const child = spawn(full[0], full.slice(1), { cwd, env: { ...childEnv(), ...env }, shell: false, detached, stdio, windowsHide: true });
-  return { child, unit, job, status, watch };
+  return { child, unit, job, status, watch, kills };
 }
+
+// How many processes the kernel has killed for memory in all of P9's scopes, ended ones included; null when unreadable.
+function oomKills() {
+  try { return Number(/^oom_kill (\d+)$/m.exec(readFileSync(path.join(managerDir(), SLICE, 'memory.events'), 'utf8'))[1]); } catch { return null; }
+}
+// The agent itself was killed for memory: a SIGKILL P9 did not send (137 from its holder), and the kernel's count has risen
+// since it started. Its scope goes with its last process, so nothing of its own is left to read.
+const agentKilled = ({ child, kills }) => (child.signalCode === 'SIGKILL' || child.exitCode === 137) && kills != null && oomKills() > kills;
 
 // How a watched scope is ending, read before it is stopped: a failed scope keeps Result and MemoryPeak until reset-failed.
 // now: the live cgroup's working set (workingSet) plus what it has in swap, null once the cgroup is gone. max: the lower
 // of MemoryHigh and MemoryMax, as the heartbeat reads it: a chat held at its MemoryHigh (with swap) and stopped there
 // ended at its cap. The swap counts because the kernel holds it there by swapping it out, so its working set alone dips
 // below 90% of the cap between reclaims and a Stop in such a dip read as not capped.
-async function scopeCap(unit) {
+async function scopeCap(tree) {
+  const { unit } = tree;
   try {
     const { stdout } = await run('systemctl', ['--user', 'show', '-p', 'Result,MemoryPeak,MemoryMax,MemoryHigh,ControlGroup', unit + '.scope'], { env: childEnv(), timeout: 1000 });
     const field = Object.fromEntries(stdout.split('\n').map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1).trim()]));
@@ -164,7 +175,7 @@ async function scopeCap(unit) {
       now = workingSet(readFileSync(path.join(dir, 'memory.current'), 'utf8'), readFileSync(path.join(dir, 'memory.stat'), 'utf8'), swap);
     } catch {}
     const peak = Number(field.MemoryPeak), caps = [field.MemoryMax, field.MemoryHigh].map(Number).filter((n) => Number.isFinite(n) && n > 0);
-    return { oom: field.Result === 'oom-kill', hit: false, now, max: caps.length ? Math.min(...caps) : null, peak: Number.isFinite(peak) ? peak : null };
+    return { oom: field.Result === 'oom-kill' || agentKilled(tree), hit: false, now, max: caps.length ? Math.min(...caps) : agentCap(), peak: Number.isFinite(peak) && peak > 0 ? peak : null };
   } catch { return null; }
 }
 
@@ -262,7 +273,7 @@ export function sweepJobFiles(dir = os.tmpdir(), now = Date.now()) {
 export async function endTree(tree, before = []) {
   const { child, unit, job } = tree;
   if (unit) {
-    if (tree.watch) tree.cap = await scopeCap(unit);
+    if (tree.watch) tree.cap = await scopeCap(tree);
     await run('systemctl', ['--user', 'stop', unit + '.scope'], { env: childEnv(), timeout: 1000 }).catch(() => {});
     for (let i = 0; i < 20 && await scopeActive(unit); i++) await wait(50);
     const result = (await scopeActive(unit)) ? 'cleanup-failed' : 'stopped';

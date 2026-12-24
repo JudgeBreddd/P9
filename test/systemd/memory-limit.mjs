@@ -85,6 +85,12 @@ async function start(t) {
   const age = (id, hours) => { for (const sql of ['UPDATE events SET at = at - ? WHERE conversation = ?', 'UPDATE conversations SET created = created - ? WHERE id = ?']) db.prepare(sql).run(hours * 3600_000, id); };
   return { instance, call, chat, prompt, said, ended, hold, running, age, lines, seen, health: () => health, slowest: () => slowest, fresh: () => { slowest = 0; } };
 }
+// P9's programs get no swap for one check.
+function noSwap(t) {
+  if (!swaps) return;
+  user('set-property', '--runtime', SLICE, 'MemorySwapMax=0');
+  t.after(() => { user('set-property', '--runtime', SLICE, 'MemorySwapMax=infinity'); });
+}
 const alive = (pid) => { try { return !/^State:\s+Z/m.test(readFileSync(`/proc/${pid}/status`, 'utf8')); } catch { return false; } };
 
 test('an older P9\'s limit is brought up to date on the running slice, and nothing restarts', async () => {
@@ -96,13 +102,15 @@ test('an older P9\'s limit is brought up to date on the running slice, and nothi
   assert.equal(user('is-active', 'p9-proof-keep.scope'), 'active');
 });
 
-test('a program outside P9 asks for memory: P9 stops its oldest idle chat and gives it back, and the newer one stays', async (t) => {
+test('a program outside P9 asks for memory: P9 stops its oldest idle chat and gives it back, and the newer ones stay', async (t) => {
+  noSwap(t); // with swap the idle chats' memory goes there instead, and none has to stop
   assert.deepEqual(await setLimit(80, { file, total }), {});
   await until('the picked limit', () => Math.abs(cap() / total - 0.8) < 0.01, 5000);
   const p9 = await start(t);
-  const each = 0.29 * total, reserve = Math.max(0.15 * total, Math.min(2 * GB, 0.25 * total));
-  const old = await p9.hold(each), newer = await p9.hold(each);
-  p9.age(old, 2); p9.age(newer, 1);
+  // Together over P9's normal share, each under the size at which a chat's own scope is held (3 GB on a big machine).
+  const count = Math.ceil(0.58 * total / (2.7 * GB)), each = 0.58 * total / count, reserve = Math.max(0.15 * total, Math.min(2 * GB, 0.25 * total));
+  const ids = []; for (let i = 0; i < count; i += 1) ids.push(await p9.hold(each));
+  ids.forEach((id, i) => p9.age(id, count - i));
   await wait(65_000); // past the minute in which a chat's growth counts as the cause
   p9.fresh();
   const free = (await readMachine()).available;
@@ -111,8 +119,7 @@ test('a program outside P9 asks for memory: P9 stops its oldest idle chat and gi
   const full = performance.now();
   await until('the reserve back', async () => (await readMachine()).available >= reserve, 30_000);
   measure('give-back', `${((performance.now() - full) / 1000).toFixed(1)} s after the other program had its memory (it took ${((full - from) / 1000).toFixed(1)} s to fill it)`);
-  assert.deepEqual(await p9.running(), [newer], 'only the oldest idle chat stopped');
-  assert.ok(old !== newer);
+  assert.deepEqual((await p9.running()).sort(), ids.slice(1).sort(), 'only the oldest idle chat stopped');
   measure('slowest answer while giving back', `${Math.round(p9.slowest())} ms`);
   assert.ok(p9.slowest() < 2000, 'the daemon answered throughout');
 });
@@ -151,9 +158,8 @@ test('at the hard cap the kernel ends a chat\'s command, never the daemon', asyn
   // With swap the kernel moves memory there instead, so this check turns it off for P9's slice; the smaller limit keeps a
   // chat's own cap a share of it on a big machine too.
   if (swaps) {
-    t.after(async () => { user('set-property', '--runtime', SLICE, 'MemorySwapMax=infinity'); await setLimit(0, { file, total }); });
+    noSwap(t); t.after(() => setLimit(0, { file, total }));
     assert.deepEqual(await setLimit(25, { file, total }), {});
-    user('set-property', '--runtime', SLICE, 'MemorySwapMax=0');
     await until('the smaller limit', () => Math.abs(cap() / total - 0.25) < 0.01, 5000);
   }
   const p9 = await start(t), chats = [await p9.chat(), await p9.chat()];
@@ -161,9 +167,12 @@ test('at the hard cap the kernel ends a chat\'s command, never the daemon', asyn
   for (const id of chats) await p9.prompt(id, `mem-command ${Math.round(0.55 * cap())} ${600 * MB}`);
   const pids = []; for (const id of chats) pids.push(Number((await p9.said(id, 'mem-command:')).split(':')[1]));
   await until('one command killed', () => pids.some((pid) => !alive(pid)), 60_000);
-  await wait(1000);
+  await wait(3000);
   const events = readdirSync(slice).filter((n) => n.endsWith('.scope')).map((n) => `${n.slice(0, 16)} ${readFileSync(path.join(slice, n, 'memory.events'), 'utf8').replace(/\n/g, ' ')}`);
-  assert.equal(pids.filter(alive).length, 1, `one was enough: ${events.join('; ')}; ${JSON.stringify(p9.seen.filter((e) => e.type !== 'update').slice(-6))}; ${JSON.stringify(p9.lines)}`);
+  assert.deepEqual((await p9.running()).sort(), [...chats].sort(), `both chats stay: ${events.join('; ')}; ${JSON.stringify(p9.seen.filter((e) => e.type !== 'update').slice(-6))}; ${JSON.stringify(p9.lines)}`);
+  // The kernel may end both commands, not just one: it can pick the second while the first is still freeing its memory.
+  for (const [i, id] of chats.entries()) if (!alive(pids[i])) assert.match(await p9.said(id, 'mem-ended:'), /SIGKILL/);
+  measure('commands killed at the hard cap', pids.filter((pid) => !alive(pid)).length);
   assert.equal(p9.instance.child.exitCode, null); assert.equal(p9.instance.child.signalCode, null);
   assert.equal((await p9.call('/memory')).status, 200);
   measure('kernel kills in the slice', readFileSync(path.join(slice, 'memory.events'), 'utf8').match(/^oom_kill \d+/m)[0]);

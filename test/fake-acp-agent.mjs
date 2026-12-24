@@ -1208,6 +1208,7 @@ const connection = acp.connectAgent(stream, {
     if (text.startsWith('mem-command ')) {
       cancelled.delete(sessionId);
       const [size, rate] = text.slice(12).split(' ').map(Number);
+      process.title = 'claude'; // the name P9 knows a real agent's process by, so what it starts counts as a command (chat-command.mjs)
       await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'mem-1', title: 'Run', kind: 'execute', status: 'in_progress' } });
       const child = spawn(process.execPath, ['-e', `const held = []; let left = ${size}; const step = ${Math.ceil(rate / 10)};
         setInterval(() => { if (left > 0) { held.push(Buffer.alloc(Math.min(step, left), 1)); left -= step; } }, 100);`], { stdio: 'ignore', detached: true }); // its own session, as an agent runs a command
