@@ -62,9 +62,24 @@ test('the daemon keeps his words for the page alone: no agent tool, no log', { t
   for (const body of [{}, { words: 1 }, { words: 'x'.repeat(5001) }, { words: 'x', more: 1 }, []]) assert.equal((await call(instance, '/pr-words', 'POST', body)).status, 400, JSON.stringify(body).slice(0, 40));
   assert.deepEqual((await call(instance, '/pr-words')).body, { words: SECRET + '\nMaple Street' }, 'a refusal keeps them');
   const names = await (await agent(t, instance, { front: true })).list();
-  assert.ok(names.includes('send_chat'), 'the real list'); assert.deepEqual(names.filter((n) => /word|personal/i.test(n)), []);
+  assert.ok(names.includes('send_chat'), 'the real list'); assert.deepEqual(names.filter((n) => /word|personal|dismiss/i.test(n)), []);
   for (const f of await readdir(instance.directory, { recursive: true, withFileTypes: true })) if (f.isFile() && !/^p9\.db/.test(f.name))
     assert.ok(!(await readFile(path.join(f.parentPath, f.name), 'latin1')).includes(SECRET), `${f.name} has none of them`);
   const { prWords } = chatRoutes([]);
   assert.deepEqual([prWords({}), prWords({ words: 'a' }), prWords({ words: 1 }), prWords({ words: 'a', x: 1 })], [['GET', '/pr-words'], ['POST', '/pr-words', { words: 'a' }], false, false]);
+});
+
+test('the daemon keeps what was dismissed in one pull request, as hashes, one at a time', { timeout: 120000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] })), k = (c) => c.repeat(64);
+  const get = async (q) => (await call(instance, '/pr-dismissed?' + q)).body.keys, put = (body) => call(instance, '/pr-dismissed', 'POST', { repo: 'Example/shop', number: 13, ...body });
+  assert.deepEqual(await get('repo=example/shop&number=13'), []);
+  assert.deepEqual((await put({ key: k('a'), on: true })).body, { ok: true }); await put({ key: k('b'), on: true }); await put({ key: k('a'), on: true });
+  assert.deepEqual((await get('repo=example/SHOP&number=13')).sort(), [k('a'), k('b')], 'once each, whatever the case of the name');
+  assert.deepEqual([await get('repo=example/shop&number=14'), await get('repo=example/other&number=13')], [[], []], 'that pull request only');
+  for (const body of [{}, { key: 'sam@shop', on: true }, { key: k('c') }, { key: k('c'), on: 1 }, { key: k('c'), on: true, more: 1 }, { key: k('c'), on: true, number: 0 }, { key: k('c'), on: true, repo: 'shop' }]) assert.equal((await put(body)).status, 400, JSON.stringify(body));
+  for (const q of ['', 'repo=example/shop', 'repo=shop&number=1', 'repo=example/shop&number=x']) assert.equal((await call(instance, '/pr-dismissed?' + q)).status, 400, q);
+  await put({ key: k('a'), on: false }); assert.deepEqual(await get('repo=example/shop&number=13'), [k('b')], 'a refusal changes nothing, and one is taken back alone');
+  const { prDismissed } = chatRoutes([]), at = { repo: 'example/shop', number: 13 };
+  assert.deepEqual([prDismissed(at), prDismissed({ ...at, key: k('a'), on: true }), prDismissed({ ...at, x: 1 }), prDismissed({ number: 13 })],
+    [['GET', '/pr-dismissed?repo=example%2Fshop&number=13'], ['POST', '/pr-dismissed', { ...at, key: k('a'), on: true }], false, false]);
 });

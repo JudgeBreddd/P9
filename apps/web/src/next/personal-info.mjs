@@ -33,6 +33,11 @@ const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script
 /** @param {string} c */
 const beside = (c) => UNSPACED.test(c) ? '' : /\p{L}/u.test(c) ? '\\p{L}' : /\p{N}/u.test(c) ? '\\p{N}' : '';
 
+/** The whole line, or lines, a find stands on: what says whether it is still the same one after a push.
+ * @param {string} text
+ * @param {{ at: number; text: string }} x */
+export const lineAt = (text, x) => { const end = text.indexOf('\n', x.at + x.text.length); return text.slice(text.lastIndexOf('\n', x.at - 1) + 1, end < 0 ? undefined : end); };
+
 /** The check, with his words in it: text to what it found, in order, none over another.
  * @param {string} words
  * @returns {(text: string) => { at: number; text: string; kind: string }[]} */

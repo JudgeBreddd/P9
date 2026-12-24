@@ -4325,6 +4325,22 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       db.prepare("INSERT INTO prefs (key, value) VALUES ('pr-words', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(body.words);
       return { status: 200, body: { ok: true } }; // not the words: the ledger keeps an answer for a week
     },
+    // What the person dismissed in one pull request's view (github-marks.tsx): the page's hashes of a find and its line,
+    // never the text. As with the words, no agent tool reads or sets them.
+    // ponytail: the newest 2,000 for a pull request; one dropped past that is flagged again, never hidden.
+    prDismissed({ repo, number }) {
+      if (typeof repo !== 'string' || !/^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(repo) || !Number.isSafeInteger(number) || number < 1) return refused(400, 'request-refused');
+      return { status: 200, body: { keys: JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(`pr-dismissed:${repo.toLowerCase()}#${number}`)?.value ?? '[]') } };
+    },
+    setPrDismissed(body) {
+      const { repo, number, key, on, ...rest } = Object(body), was = api.prDismissed({ repo, number });
+      if (was.status !== 200 || typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key) || typeof on !== 'boolean' || Object.keys(rest).length) return refused(400, 'request-refused');
+      const keys = was.body.keys.filter((k) => k !== key), at = `pr-dismissed:${repo.toLowerCase()}#${number}`;
+      if (on) keys.push(key);
+      if (keys.length) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(at, JSON.stringify(keys.slice(-2000)));
+      else db.prepare('DELETE FROM prefs WHERE key = ?').run(at);
+      return { status: 200, body: { ok: true } };
+    },
     // git-actions.mjs write: the writer for chat id now (Settings > Git, else the chat's own), with the style.
     gitWriterFor: (id) => { const g = api.gitWriter(); return g.provider ? g : ownWriter(id) && { ...ownWriter(id), style: g.style }; },
     // O197: how each kind of P9 notice reaches a parent chat: 'note' (starts no turn) or 'message' (starts or joins its turn,

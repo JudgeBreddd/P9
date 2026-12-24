@@ -406,6 +406,12 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
     ? [["overview", "Overview"], ["diff", "Diff"], ["checks", "Checks", item.checks?.length], ["comments", "Comments", said?.comments.length ?? item.comments.length], ["commits", "Commits", item.commits?.length],
       ...(art && !tooOld && (!artList || artList.length || tab === "artifacts") ? [["artifacts", "Artifacts", artList?.length] as [Tab, string, number?]] : [])]
     : [["overview", "Overview"], ["comments", "Comments", said?.comments.length ?? item?.comments.length]]
+  const tabRow = <div role="tablist" aria-label={pull ? "Pull request" : "Issue"} className={cn("flex gap-1 overflow-x-auto max-sm:gap-0", pull ? "min-w-0 flex-1" : "shrink-0 border-b border-border")}>
+    {tabs.map(([k, label, n]) => <Button key={k} type="button" variant="ghost" size="sm" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); if (k === "comments") setTalk(true); if (k === "checks") setRan(true) }}
+      className="rounded-b-none border-0 border-b-2 border-transparent text-muted-foreground max-sm:px-1.5 aria-selected:border-b-link aria-selected:text-foreground">
+      {label}{n != null && <span className="text-xs tabular-nums text-muted-foreground">{n}</span>}
+    </Button>)}
+  </div>
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
       <DialogContent data-slot="github-reference" data-github-pane={pane} className="flex max-h-dvh flex-col gap-3 max-sm:h-dvh max-sm:max-w-none max-sm:rounded-none sm:h-5/6 sm:max-w-5xl">
@@ -469,14 +475,8 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
           </section>}
           {mergeError && <p role="alert" className="text-sm text-destructive">{mergeError}</p>}
           {merged && <p role="status" className="text-sm">Merged pull request #{number}.</p>}
-          <div role="tablist" aria-label={pull ? "Pull request" : "Issue"} className="flex shrink-0 gap-1 overflow-x-auto border-b border-border max-sm:gap-0">
-            {tabs.map(([k, label, n]) => <Button key={k} type="button" variant="ghost" size="sm" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); if (k === "comments") setTalk(true); if (k === "checks") setRan(true) }}
-              className="rounded-b-none border-0 border-b-2 border-transparent text-muted-foreground max-sm:px-1.5 aria-selected:border-b-link aria-selected:text-foreground">
-              {label}{n != null && <span className="text-xs tabular-nums text-muted-foreground">{n}</span>}
-            </Button>)}
-          </div>
-          {pull && <PersonalMarks body={item.body ?? ""} comments={said?.comments ?? item.comments} waiting={said === undefined} old={!!said?.old} textCut={said === null || !!said?.cut || (item.body ?? "").length >= 60000 || (said?.comments ?? item.comments).some((c) => [12000, 65536].includes(c.body.length))} files={files} diffCut={!!patch?.body?.truncated} diffFailed={!!patch && patch.status !== 200 && !loadingDiff}
-            retry={() => void loadDiff()} panel={panel} tab={tab} show={(at) => { setTarget(at.file ? { file: at.file, line: at.line ?? 0 } : null); setTab(at.tab) }} />}
+          {pull ? <PersonalMarks key={`${item.repo}#${number}`} repo={item.repo} number={number} body={item.body ?? ""} comments={said?.comments ?? item.comments} waiting={said === undefined} old={!!said?.old} textCut={said === null || !!said?.cut || (item.body ?? "").length >= 60000 || (said?.comments ?? item.comments).some((c) => [12000, 65536].includes(c.body.length))} files={files} diffCut={!!patch?.body?.truncated} diffFailed={!!patch && patch.status !== 200 && !loadingDiff}
+            retry={() => void loadDiff()} panel={panel} tab={tab} show={(at) => { setTarget(at.file ? { file: at.file, line: at.line ?? 0 } : null); setTab(at.tab) }}>{tabRow}</PersonalMarks> : tabRow}
           <div ref={panel} role="tabpanel" aria-label={tabs.find(([k]) => k === tab)?.[1]} className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 text-sm">
             {tab === "overview" && (item.body ? <div data-pr-text="overview"><Markdown text={item.body} github /></div> : <p className="text-muted-foreground">No description.</p>)}
             {pull && ran && <div hidden={tab !== "checks"}><GithubChecks head={item.head ?? ""} checks={item.checks} call={checks} stamp={attempt} showing={tab === "checks"} refresh={() => setAttempt((n) => n + 1)} openLink={openLink} /></div>}
