@@ -3,17 +3,18 @@
 // the user says yes. Applied: the three lists, partial marked partial, a reason for each path. Not applied: the change to
 // show, and the user's yes for exactly that change (its digest, checked again by the daemon); No closes without writing
 // anything. The words are sprint-view-rules.mjs's, shared with the old screen. The list is every copy on this computer,
-// as the old one is, and is left off the page when there are none. Desktop only, as the daemon serves these routes to the desktop alone; project-page.tsx loads it lazily.
+// as the old one is, and is left off the page when there are none. project-page.tsx loads it lazily, on the desktop and a phone.
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
+import { ownMission } from "./phone-chat.mjs"
 import { COPY_SHOWN, COPY_STALE, copiesFailed, copyChanges, copyFolder, copyRefusal, copyState } from "../sprint-view-rules.mjs"
 
 type Answer = { status?: number; body?: any }
 type Copy = { id: string; source: string; applied: boolean }
 // A call that throws answers like a refusal, so every caller has one shape to read.
-const mission = (action: string, body: object = {}): Promise<Answer> =>
-  Promise.resolve().then(() => (window as any).p9.mission(action, body)).catch((e: Error) => ({ status: 0, body: { error: e?.message || String(e) } }))
+const mission = (action: Parameters<typeof ownMission>[0], body: object = {}): Promise<Answer> =>
+  Promise.resolve().then(() => ownMission(action, body)).catch((e: Error) => ({ status: 0, body: { error: e?.message || String(e) } }))
 const WHERE = "this computer"
 
 const heading = (text: string) => <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{text}</h3>

@@ -4,7 +4,7 @@
 // marked seen, the scripts Start approves, the user's standing-merge switch, Start, and every sprint file opened in the
 // Files panel's editor (files.tsx FileEditor). SprintControls is the switch with Pause or Resume, also on a started
 // sprint's page (sprint-page.tsx). The words are sprint-scripts-rules.mjs's and sprint-view-rules.mjs's, shared with the
-// old screen. NextApp loads it lazily; the desktop only, as the daemon serves these routes to the desktop alone.
+// old screen. NextApp loads it lazily, on the desktop and a phone.
 import * as React from "react"
 import { ChevronLeftIcon, FileTextIcon, PlusIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -14,6 +14,7 @@ import { Pick, type Runners } from "./settings"
 import { FileEditor, drafted, type Files } from "./files"
 import { say } from "./say"
 import { liveCall } from "../live-call.mjs"
+import { ownCall } from "./phone-chat.mjs"
 import { modes, LOOSE, profileModel, runnerChoices } from "../helpers.mjs"
 import { lastModels, lastPickers, pickerKind } from "../model-lists.mjs"
 import { APPROVED, HOOKS_MOVED, KEY_SAID, ROLES_CHANGED, SETUP_ABOUT, UNREAD, fileNote, pauseWords, readOnlyFile, rolesOf, scriptLine, scriptsAsk, setupFiles, startLabel, startText, startTitle, startedLine, workerKey } from "../sprint-scripts-rules.mjs"
@@ -25,17 +26,16 @@ type Script = { name: string; command: string; point: string; blocking?: boolean
 type Role = { key: string; provider?: string; model?: string; effort?: string; mode?: string; owns?: string }
 type Answer = { status?: number; body?: any }
 
-const p9 = () => (window as any).p9
 // Writes carry an operation ID and are asked again under it when unsure (live-call.mjs), as the old screen's calls.
 const call = (action: string, body: object): Promise<Answer> =>
-  liveCall((a: string, b: object) => p9().chat(a, b), action, body).then((x: { r: Answer }) => x.r, () => ({}))
+  liveCall(ownCall, action, body).then((x: { r: Answer }) => x.r, () => ({}))
 const why = (r: Answer) => r.body?.detail || r.body?.error || r.status || "no answer"
 const heading = (text: string) => <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{text}</h3>
 const READ_MS = 5000
 // A roles.json read between an outside writer's truncate and its write: read again this often, this many times (the old page's).
 const TORN_MS = 500, TORN_TRIES = 10
 
-// The standing-merge switch (SECURITY.md § Standing merge: only the user's desktop page sets it) and Pause or Resume.
+// The standing-merge switch (SECURITY.md § Standing merge: only the user sets it, on the desktop or a signed-in phone) and Pause or Resume.
 // after: reads the sprint again, so what shows is what P9 kept.
 export function SprintControls({ sp, after }: { sp: Sprint; after: () => Promise<unknown> }) {
   const [busy, setBusy] = React.useState(false)

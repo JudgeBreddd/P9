@@ -1,7 +1,7 @@
 // A phone's /next: the live store's chat(action, body) over this origin's HTTP, as main.mjs's p9:chat is over the daemon's
 // socket. The same route table and /next's actions; the daemon checks each request again (session, CSRF, operation ID),
 // and refuses a phone the few desktop-only routes itself. Answers { status, body }, as the window's bridge does (liveCall).
-import { chatRoutes, NEXT_ACTIONS, uuid } from '../../../desktop/chat-routes.mjs';
+import { chatRoutes, NEXT_ACTIONS, sprintMission, uuid } from '../../../desktop/chat-routes.mjs';
 import { csrfToken } from '../csrf.mjs';
 import { clearPhoneCache } from './phone-cache.mjs';
 
@@ -59,6 +59,14 @@ export const ownChat = () => { const p9 = /** @type {any} */ (globalThis).p9; re
 
 // One call to that daemon; a page neither has answers as a daemon that is not there.
 export const ownCall = (/** @type {string} */ action, body = {}) => ownChat()?.(action, body) ?? Promise.resolve({ status: 503, body: { error: 'daemon-unavailable' } });
+
+// One Folder sprints call to that daemon: the window's p9:mission, else the same route over HTTP.
+export const ownMission = (/** @type {keyof typeof sprintMission} */ action, body = {}) => {
+  const p9 = /** @type {any} */ (globalThis).p9;
+  if (p9?.mission) return p9.mission(action, body);
+  const route = sprintMission[action](/** @type {any} */ (body));
+  return route ? phoneRequest(route[0], route[1], route[2]) : Promise.resolve(refused);
+};
 
 // No agent ids: the routes that check them (agentTerminal, the agents fetch) are not /next's.
 export function phoneChat(net = {}) {

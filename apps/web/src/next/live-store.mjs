@@ -1283,7 +1283,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     listChats: rows,
     listProjects: () => projects.map(p => ({ ...p })),
     readProject: id => call('project', { id }),
-    // Desktop only (the daemon serves these to the desktop alone): a new sprint to prepare, and every sprint's settings.
+    // A new sprint to prepare, and every sprint's settings.
     newSprint: (id, title) => call('newSprint', { id, title }),
     sprintSettings: (id, source, setup) => call('sprintSettings', { id, source, setup }),
     linkPreview: (_id, url) => chat('linkPreview', { url }).then(r => r.status === 200 ? r.body : null, () => null),

@@ -5,6 +5,7 @@ import { link, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, wri
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import { stillAuthorized } from './authority.mjs';
 import { endTree, launchTree, lookup, system32 } from './process-tree.mjs';
 import { applySprint, closeOf, copyKeptBecause, git, previewSprint, startCopy } from './folder-copy.mjs';
 
@@ -153,7 +154,7 @@ export function createWorkerFolders({ home, setupMs = SETUP_MS, protocols = ['ht
   const queued = (sprint, work) => {
     const run = (busy.get(sprint) ?? Promise.resolve()).then(work);
     busy.set(sprint, run.catch(() => {}));
-    return run.catch((error) => ({ error: 'worker-folder-failed', detail: error.message }));
+    return run.catch((error) => { if (error.message === 'session-ended') throw error; return { error: 'worker-folder-failed', detail: error.message }; });
   };
   const dirOf = (sprint) => path.join(home, sprint);
   const branchOf = (sprint, item) => 'sprint/' + sprint.slice(0, 8) + '/' + item;
@@ -307,6 +308,7 @@ export function createWorkerFolders({ home, setupMs = SETUP_MS, protocols = ['ht
       const tip = facts && await one(clone, ['rev-parse', '-q', '--verify', 'refs/heads/' + branch + '^{commit}']);
       let why = !facts ? 'not a worker folder' : on !== 'refs/heads/' + branch || !tip || tip !== facts.commit ? 'not on its sprint branch'
         : facts.dirty ? 'unsaved changes' : await facts.inMain(tip) !== true ? 'not in the main line' : null;
+      stillAuthorized(); // a phone signed out meanwhile removes no further folder; the one begun is finished
       const saved = bundle && why === 'not in the main line' ? await bundleOf(clone, sprint, item, branch) : null;
       if (saved) why = null; else if (bundle && why === 'not in the main line') why = 'not in the main line; its bundle could not be written';
       const real = !why && await realpath(folder).catch(() => folder);
@@ -338,6 +340,7 @@ export function createWorkerFolders({ home, setupMs = SETUP_MS, protocols = ['ht
       // The copy (folder-copy.mjs) goes only once its work is provably applied (copyKeptBecause); its apply record stays.
       const parts = ['workers', 'ready', 'clone'];
       if (await copyKeptBecause(dirOf(sprint)) === null) parts.push('copy');
+      stillAuthorized();
       for (const part of parts) await rm(path.join(dirOf(sprint), part), { recursive: true, force: true });
       await rmdir(dirOf(sprint)).catch(() => {});
     }
@@ -419,7 +422,7 @@ export function createWorkerFolders({ home, setupMs = SETUP_MS, protocols = ['ht
     if (r?.code === 0) out.unnamed = Number(r.out.trim());
     return out;
   }
-  // The copies P9 made, for the desktop's review list: each sprint id, and whether its apply is recorded. Read-only.
+  // The copies P9 made, for the review list: each sprint id, and whether its apply is recorded. Read-only.
   async function copies() {
     const out = [];
     for (const id of home ? (await readdir(home).catch(() => [])).filter((n) => ID.test(n)).sort() : []) {

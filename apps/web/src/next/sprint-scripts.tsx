@@ -2,7 +2,7 @@
 // sprint row of the project page. One window for a sprint's scripts and the user's own library: the rows the agents' tools read
 // and write too (sprint_scripts, sprint_script_save, _remove, _add, run_sprint_script). P9 checks every row it is sent; a
 // script runs only in a copy that stands (approved at Start, or after it), so Run now is offered on those rows alone.
-// NextApp loads it lazily; the desktop only, as the daemon serves these routes to the desktop alone.
+// NextApp loads it lazily, on the desktop and a phone.
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { Input } from "@/components/ui/input"
 import { scriptLine, scriptsOf } from "../sprint-scripts-rules.mjs"
 import { liveCall } from "../live-call.mjs"
+import { ownCall } from "./phone-chat.mjs"
 import { say } from "./say"
 
 type Script = { name: string; command: string; point: string; blocking?: boolean; every?: number }
@@ -19,10 +20,9 @@ type Answer = { status?: number; body?: any }
 type Stands = { allowed: boolean; additional: Script[]; waiting: Script[]; hash: string }
 type Form = { name: string; command: string; point: string; blocking: boolean; every: string }
 
-const p9 = () => (window as any).p9
 // Writes carry an operation ID and are asked again under it when unsure (live-call.mjs), as the old window's calls.
 const call = (action: string, body: object): Promise<Answer> =>
-  liveCall((a: string, b: object) => p9().chat(a, b), action, body).then((x: { r: Answer }) => x.r, () => ({}))
+  liveCall(ownCall, action, body).then((x: { r: Answer }) => x.r, () => ({}))
 const stands = (b: any): Stands => ({ allowed: b.allowed === true, additional: b.additional ?? [], waiting: b.waiting ?? [], hash: b.hash ?? "" })
 // An agent's tools write these rows too (sprint_script_save, _add, request_sprint_scripts) and no event says so, so the
 // window reads again every few seconds while open, as Sprint Setup does. A read equal to the last keeps the old object.

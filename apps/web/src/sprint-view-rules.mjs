@@ -82,7 +82,7 @@ export const rolesWhy = sp => { const t = sp.files.find(f => f.name === 'roles.j
 const ROLE = { lead: 'Lead: runs the sprint, merges what passed review', review: 'Reviewer: reviews each piece, gets no worker folder' };
 export const roleAbout = key => ROLE[key] ?? `Worker: its own folder on branch sprint/…/${key}`;
 export const isWorker = key => key !== 'lead' && key !== 'review';
-// The user's standing-merge switch (SECURITY.md § Standing merge): only Sprint Setup on the desktop sets it, no agent tool does.
+// The user's standing-merge switch (SECURITY.md § Standing merge): only the user sets it, in Sprint Setup; no agent tool does.
 export const MERGE_LABEL = 'Standing merge: the lead may merge';
 export const MERGE_TITLE = 'On: the lead may merge a PR that passed review, once the sprint\'s before-merge scripts allow it. Off: the lead is told merge is yours and asks you. A new sprint starts with it off; a sprint made before this switch existed keeps merge on. It binds a lead that reports before it merges (sprint_event), as the sprint rules tell it to; it cannot stop git itself.';
 

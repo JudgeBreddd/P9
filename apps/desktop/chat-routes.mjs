@@ -16,6 +16,15 @@ export const NEXT_MISSION = [
   'data', 'dataAllow', 'card', 'checklist', 'checklistSet', 'run', 'output', 'launch', 'folder', 'folderFile', 'folderArchive',
   'noteCreate', 'noteAttach', 'fix', 'board', 'community',
 ];
+// Folder sprints (SECURITY.md "Applying to your folder is a yes"), named by the window's p9:mission and a phone's ownMission:
+// the copies, one copy's change to show, its close view, and the user's yes for exactly the change shown (the daemon checks
+// the yes and the digest again).
+export const sprintMission = {
+  sprintCopies: () => ['GET', '/sprints'],
+  sprintPreview: ({ id }) => uuid(id) && ['GET', '/sprints/' + id + '/apply'],
+  sprintClose: ({ id }) => uuid(id) && ['GET', '/sprints/' + id + '/close'],
+  sprintApply: ({ id, shown, ...rest }) => uuid(id) && typeof shown === 'string' && !Object.keys(rest).length && ['POST', '/sprints/' + id + '/apply', { yes: true, shown }],
+};
 // The actions /next may ask for: its chats (list, read, send, stop, answer, pictures, New chat, the row's menu), a project's page (read, edit, delete), the card's
 // macros, runs, folder and git, and its Settings (provider profiles, devices, notices, archive, idle stop, the git writer).
 // missionFiles: settings.json's paths and, on the desktop only, the remote address Continue on phone links to.
