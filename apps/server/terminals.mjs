@@ -6,12 +6,12 @@ import { childEnv } from './child-env.mjs';
 import { stillAuthorized } from './authority.mjs';
 import { hasUserManager } from './process-tree.mjs';
 import { quietFfi } from '../../packages/files/index.mjs';
+import { ID } from '../../packages/protocol/index.mjs';
 // Loaded on Windows only (node:ffi and kernel32); a failed load leaves the terminal unavailable with its reason.
 const conpty = process.platform === 'win32' ? await quietFfi(() => import('./conpty.mjs')).catch((error) => ({ error })) : null;
 
 const run = promisify(execFile);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SOCKET = /^[a-zA-Z0-9_-]{1,64}$/;
 // The one control frame (threat model surface 13): exactly {"resize":[cols,rows]}, integers in range, else null.
 export function resizeFrame(text) {

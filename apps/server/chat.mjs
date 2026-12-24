@@ -32,7 +32,7 @@ import { createProjects, IN_P9 } from './projects.mjs';
 import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { reportFailure, short } from './failures.mjs';
 import { MARKED, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
-import { NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
+import { ID as WHOLE_ID, NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { defaultEffort } from '../../packages/protocol/effort.mjs';
 import { readPiece } from './pieces.mjs';
 import { counted, eachImage, openAsk, placed, NOTE_MAX, prefsOf, together } from './ledger.mjs';
@@ -987,7 +987,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // 200-character rules still apply to it).
   // ponytail: the last 20 replies of this run of the agent, in memory; a copy that comes after a restart, of an older
   // reply, or of a short reply under an id that is not a uuid or more than COPY_MS later is recorded.
-  const COPY_MS = 5000, UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const COPY_MS = 5000, UUID = new RegExp(WHOLE_ID, 'i');
   const repeated = (session, update) => {
     const heard = session.heard ??= [], open = heard.at(-1), going = open && !open.over, at = Date.now();
     if (update?.sessionUpdate === 'compaction_update') { if (open) open.over = true; return false; }

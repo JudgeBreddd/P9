@@ -9,8 +9,8 @@ import { devNull } from 'node:os';
 import { childEnv } from './child-env.mjs';
 import { quote } from './macro-tools.mjs';
 import { budgetOf, hashOf, phasesOf, planItems } from './sprint-files.mjs';
+import { ID } from '../../packages/protocol/index.mjs';
 
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // The four a script may refuse, then the notices.
 // O162 PRs an hour: items merged (each item is one PR) per hour since Start, to one decimal. Within the first hour it is
 // the count merged so far, which is that hour's count: no huge rate from a few minutes' run.

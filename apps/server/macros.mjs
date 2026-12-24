@@ -11,10 +11,9 @@ import { authority, stillAuthorized } from './authority.mjs';
 import { replace } from './projects.mjs';
 import { tmuxPath } from './terminals.mjs';
 import { hasUserManager } from './process-tree.mjs';
-import { canonKey, previewUrl } from '../../packages/protocol/index.mjs';
+import { ID, canonKey, previewUrl } from '../../packages/protocol/index.mjs';
 import { prefsOf, together } from './ledger.mjs';
 
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const LIMITS = { macros: 50, text: 100000, live: 8, lines: 40, tail: 4000 };
 // A command's first line "#!<interpreter> [one argument]", as the kernel reads it: the run starts that interpreter on the
 // saved script, so a pasted Python or Bash script runs as it is. null when the command has none.

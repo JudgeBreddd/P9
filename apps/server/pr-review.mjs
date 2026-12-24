@@ -7,8 +7,9 @@ import { stillAuthorized } from './authority.mjs';
 import { ghApi, ghWhy, LIMITS } from './git-actions.mjs';
 import { prefsOf } from './ledger.mjs';
 import { MERGES } from './projects.mjs';
+import { ID } from '../../packages/protocol/index.mjs';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, OID = /^[0-9a-f]{40,64}$/;
+const UUID = new RegExp(ID, 'i'), OID = /^[0-9a-f]{40,64}$/;
 const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/;
 const MAX_NOTE = 20_000, MAX_CHOICES = 100, STEPS = ['auto', 'github', 'chat']; // in this order: GitHub refuses auto-merge on a PR the review just made ready
 const EVENT = { approve: 'APPROVE', changes: 'REQUEST_CHANGES', ask: 'COMMENT' };

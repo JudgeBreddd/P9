@@ -11,8 +11,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { listDirectory } from '../../packages/files/index.mjs';
 import { NOTE_MAX, together } from './ledger.mjs';
+import { ID } from '../../packages/protocol/index.mjs';
 
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, HASH = /^[0-9a-f]{64}$/;
+const HASH = /^[0-9a-f]{64}$/;
 const KINDS = ['transcript', 'events'];
 // Raw bytes a piece: as base64 in JSON it stays well under the daemon's 12 MiB body limit.
 export const PIECE = 4 * 1024 * 1024;

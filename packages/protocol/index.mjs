@@ -1,4 +1,6 @@
 export const ORIGIN = 'http://p9.local';
+// The shape of the IDs P9 makes (crypto.randomUUID).
+export const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const MAX_BYTES = 2 * 1024 * 1024;
 // A space file's installed community widget copies together (its board's pins, as JSON text): half the file's limit, so they never fill it.
 export const PINS_BYTES = MAX_BYTES / 2;

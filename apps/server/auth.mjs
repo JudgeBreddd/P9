@@ -3,6 +3,7 @@
 // never adds a device. by, on every action: 'desktop', 'self', or the id of the device that did it, kept in the audit.
 // Lock means the device needs a fresh passkey; revoke is final and always wins during cross-machine sync.
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { ID } from '../../packages/protocol/index.mjs';
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse,
   verifyRegistrationResponse } from '@simplewebauthn/server';
 
@@ -20,7 +21,7 @@ const MAX_PASSES = 64;
 const MAX_PASSES_PER_DEVICE = 8;
 const hash = (token) => createHash('sha256').update(token).digest('hex');
 const NAME = /^[\p{L}\p{N} ._'-]{1,40}$/u;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = new RegExp(ID, 'i');
 const DEVICE_STATES = new Set(['active', 'locked', 'revoked']);
 
 // verify is replaceable so a test can hold a ceremony's await open and race a revoke or reset against it.

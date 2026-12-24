@@ -10,11 +10,12 @@ import { imageType, MAX_IMAGE } from '../../packages/files/index.mjs';
 import { stillAuthorized } from './authority.mjs';
 import { childEnv } from './child-env.mjs';
 import { answering, onRefusal, Refusal, refuse } from './routes.mjs';
+import { ID } from '../../packages/protocol/index.mjs';
 
 // actionMs: one action, every command in it together, ends inside the window's 10 minute wait (live-call.mjs).
 // prMs: the PR read, from the request's arrival, inside the desktop's 60 s wait.
 export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10_000, actionMs: 480_000, prMs: 30_000, prBody: 60_000, artifacts: 30, artifactBody: 100_000, pictures: 6, pictureMs: 20_000 };
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = new RegExp(ID, 'i');
 const HEADS = 'refs/heads/';
 
 const asked = (ok, error) => { if (!ok) refuse(400, error); };

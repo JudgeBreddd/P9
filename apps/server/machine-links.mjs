@@ -4,6 +4,7 @@ import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 
 import { request as httpRequest } from 'node:http';
 import { parsePeerOrigin, tailnetRpId } from '../../packages/protocol/machine.mjs';
 import { stillAuthorized } from './authority.mjs';
+import { ID } from '../../packages/protocol/index.mjs';
 
 const APPROVAL_MS = 10 * 60 * 1000;
 const WINDOW_MS = 5 * 60 * 1000;
@@ -11,7 +12,7 @@ const MAX_FAILURES = 10;
 const MAX_PENDING = 3;
 const MAX_OUTBOUND = 8;
 const MAX_PEER_RESPONSE = 256 * 1024;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = new RegExp(ID, 'i');
 const HEX64 = /^[0-9a-f]{64}$/;
 const NAME = /^[\p{L}\p{N} ._'-]{1,64}$/u;
 
