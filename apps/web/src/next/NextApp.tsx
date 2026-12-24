@@ -40,6 +40,7 @@ import {
   XIcon,
   SettingsIcon,
   RadioTowerIcon,
+  ServerIcon,
   ArrowDownIcon,
   HeadsetIcon,
 } from "lucide-react"
@@ -106,13 +107,14 @@ import {
 import { createFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import type { UserAsk } from "./ask-block"
+import { SpaceArt } from "./space-art"
 const AskBlock = part(() => import("./ask-block"), "AskBlock")
 const InlineVisual = part(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
+import { pastedFiles, quoted, sentParts, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
@@ -146,6 +148,8 @@ import { agentColour, nameParts, namesIn } from "./at-names.mjs"
 import type { PreviewStore } from "./link-preview"
 const LinkPreview = part(() => import("./link-preview"))
 const ThreadPeek = part(() => import("./thread-peek"), "ThreadPeek")
+const CarryDialog = part(() => import("./carry-ui"), "CarryDialog")
+const CarryStrip = part(() => import("./carry-ui"), "CarryStrip")
 const RemoteConnect = part(() => import("./remote-connect"))
 const RemoteFolders = part(() => import("./remote-folders"))
 const ServerMenu = lazy(() => import("./server-menu"))
@@ -161,7 +165,7 @@ import { MODAL } from "./over-view"
 import { Bell, restart as restartP9 } from "./bell"
 import { wireRemoteNotices } from "./remote-notices"
 import { ChatSearch, type SearchHit } from "./chat-search"
-import { Box, focusOn, settings, zoomNow, zoomTo, type Focus, type SettingsAt } from "./settings-core"
+import { focusOn, settings, zoomNow, zoomTo, type Focus, type SettingsAt } from "./settings-core"
 const SettingsWindow = part(() => import("./settings"), "SettingsWindow")
 import { tellMode } from "./session-mode"
 import { oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
@@ -172,6 +176,8 @@ const MacroForm = part(() => import("./macro-form"))
 const ScheduleDialog = part(() => import("./schedule"))
 const Jobs = part(() => import("./jobs"))
 const Updates = part(() => import("./updates-popover"))
+const MsgCopy = lazy(() => import("./msg-copy"))
+const WhatsNew = part(() => import("./updates-popover"), "WhatsNew")
 // The picture viewer: loaded the first time a picture is opened.
 const PictureView = part(() => import("./picture-view"), "PictureView")
 const ScheduledSection = part(() => import("./schedule"), "ScheduledSection")
@@ -319,6 +325,7 @@ type ChatMessage = {
   level?: "notice" | "warn" | "error" // the divider's kind: an error is red, a warning amber
   restart?: boolean // an agent asked for a restart of P9: the divider has Restart P9
   text?: string
+  writing?: boolean // live: the agent may still be adding to this reply (live-store toMessages)
   cur?: number // live: the ledger cursor of its first event, where a search hit scrolls to (live-store toMessages)
   attached?: string[]
   parts?: ({ text: string } | { artifact: Artifact })[] // a live reply cut at its artifact blocks (live-store partsOf)
@@ -385,6 +392,16 @@ const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
 const named = (text: string, names: { title: string; agent?: string }[], box?: boolean, github?: boolean) => nameParts(text, names).map((p, k) =>
   typeof p !== "string" ? <span key={k} data-slot="at-name" className={box ? undefined : "font-semibold"} style={{ color: agentColour(p.agent), WebkitTextStroke: box ? "0.5px" : undefined }}>@{p.title}</span>
     : github ? <GitHubText key={k} text={p} /> : p)
+// The words beside a quote's pick, on one line and cut at a word, so a quote stays a line or two long.
+const NEAR = 40
+const nearBefore = (t: string) => { const s = t.replace(/\s+/g, " "); return s.length > NEAR ? "…" + s.slice(-NEAR).replace(/^\S*\s(?=\S)/, "") : s }
+const nearAfter = (t: string) => { const s = t.replace(/\s+/g, " "); return s.length > NEAR ? s.slice(0, NEAR).replace(/(\S)\s\S*$/, "$1") + "…" : s }
+// A sent message: each quote in its own box, the pick marked among the dim words around it, and what was typed as text.
+const sentBody = (text: string, words: (text: string) => React.ReactNode) => sentParts(text).map((p, k) => typeof p === "string" ? <div key={k}>{words(p)}</div> : (
+  <blockquote key={k} data-slot="sent-quote" title={p.before || p.after ? p.before + p.text + p.after : undefined} className="my-1.5 max-h-60 overflow-y-auto rounded-lg bg-foreground/5 px-2.5 py-1.5 wrap-anywhere text-muted-foreground dark:bg-black/35">
+    {nearBefore(p.before)}<mark className="rounded-sm bg-foreground/15 box-decoration-clone px-0.5 text-foreground">{p.text}</mark>{nearAfter(p.after)}
+  </blockquote>
+))
 function GitHubText({ text }: { text: string }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
   return React.useMemo(() => <span dangerouslySetInnerHTML={{ __html: pathAsk.links(esc(text), undefined, true) }} />, [text, v])
@@ -518,6 +535,9 @@ function QueuedLine({ held }: { held: { at?: number }[] }) {
 const keepBoxFocus = (e: React.SyntheticEvent) => { if ((e.target as Element).closest?.('button[aria-label="Send"], button[aria-label="Stop"]')) e.preventDefault() }
 const composerIn = (root: ParentNode | null = document) => (root ?? document).querySelector<HTMLTextAreaElement>('[data-slot="chat-dock"] textarea[aria-label="Message composer"]')
 
+// Copy under a message (the row's look: next.css msg-controls). It is not needed to draw the screen, so its code loads
+// with the first message; until then its room is held.
+const copyOf = (text: string) => <React.Suspense fallback={<span className="size-6" />}><MsgCopy text={text} /></React.Suspense>
 // The comment box for a quote, opened from its trigger (a reply's Quote, the Comment button over a selection, or a quote
 // chip's pencil): Enter adds it, Shift+Enter is a new line, Esc or Cancel closes it adding nothing. Clicking away keeps
 // what was typed (a new quote with no comment typed is not added). onAdd returns false to keep it open.
@@ -1136,7 +1156,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const skillsApi = React.useMemo(() => {
     if (!store.skills) return undefined
     return { list: (id: string | null) => store.skills(id), text: (id: string | null, n: string) => store.skillText(id, n), set: (id: string | null, n: string, on: boolean, digest?: string) => store.setSkill(id, n, on, digest),
-      remove: (id: string | null, n: string) => store.removeSkill(id, n), add: (id: string | null, f: string) => store.addSkill(id, f) }
+      remove: (id: string | null, n: string) => store.removeSkill(id, n), add: (id: string | null, f: string) => store.addSkill(id, f),
+      pick: () => store.pickDir("Choose the skill's folder", "Add", "skill"), here: (id: string | null) => store.skillsHere?.(id) ?? true }
   }, [store])
   const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
   const runners = React.useCallback(() => store.runners?.() ?? { agents: [], profiles: [] }, [store])
@@ -1226,7 +1247,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // A chat moving to the remote, or moved there, is frozen here with the old screen's words: it carries on
   // on the remote. Read without the move bridge's gate, so a moved chat stays frozen however this window was opened.
   const away = isLive && activeChat ? moves.moveOf?.(activeChat.id) : undefined
-  const awayLine = away?.state === "moved" ? "Moved to " + (away.movedTo || "the remote") : away?.state === "moving" || away?.leaving ? "Moving to the remote…" : ""
+  const awayLine = away?.state === "moved" ? "Moved to " + (away.movedTo || "the remote") : away?.state === "moving" || away?.leaving ? "Moving to " + (away.movedTo || "the remote") + "…" : ""
   const disconnect = () => {
     setLeaving(true)
     const p9 = window.p9
@@ -1383,8 +1404,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
   // After an update, the old screen's What's new: main answers once per start, so a reload does not show it again. The list
   // ships with the app (only when it is this version's); Full list of changes opens the release's page.
-  const [news, setNews] = React.useState<{ version: string; from: string | null; link: string; ping?: boolean; changes: string[] } | null>(null)
-  const [newsPing, setNewsPing] = React.useState(true) // the usage ping, asked once in What's new, ticked: closing keeps it on
+  const [news, setNews] = React.useState<import("./updates-popover").News | null>(null)
   // The list is loaded only when there is news: a kilobyte or more of sentences, out of what every start parses.
   React.useEffect(() => { if (!pane) window.p9?.whatsNew?.().then(async (w: any) => { if (!w) return; const { WHATS_NEW } = await import("../whats-new.mjs"); setNews({ ...w, changes: WHATS_NEW.version === w.version ? WHATS_NEW.changes : [] }) }).catch(() => {}) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => pane ? undefined : wireRemoteNotices(), []) // eslint-disable-line react-hooks/exhaustive-deps -- a remote's update steps, its dropped connection and missing setup, in the bell
@@ -2199,6 +2219,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     </div>
   )
   const [deleting, setDeleting] = React.useState<ChatThread | null>(null)
+  const [carried, setCarried] = React.useState<ChatThread | null>(null)
   React.useEffect(() => { if (!rowNote) return; const t = window.setTimeout(() => setRowNote(null), 6000); return () => window.clearTimeout(t) }, [rowNote])
   const chatAct = async (t: { id: string; title: string }, what: string, v?: unknown, done?: { text: string; undo?: () => void }) => {
     const e = await store.chatAction(t.id, what, v)
@@ -2310,7 +2331,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       </>
     )
   }
-  const rowMenu = (t: ChatThread) => (
+  const rowMenu = (t: ChatThread, move = moves.moveOf?.(t.id), going = move?.state?.startsWith("mov")) => (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
@@ -2369,7 +2390,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => setRenaming({ id: t.id, title: t.title })}><PencilIcon />Rename…</DropdownMenuItem>
         <DropdownMenuItem onClick={() => chatAct(t, "pin", !t.pinned)}><PinIcon />{t.pinned ? "Unpin" : "Pin"}</DropdownMenuItem>
-        {store.canHandOff?.(t.agentId) && !t.archived && !["moving", "moved"].includes(store.moveOf?.(t.id)?.state ?? "") && <DropdownMenuItem onClick={() => void handOff(t)}><RadioTowerIcon />Hand off to Remote Control</DropdownMenuItem>}
+        {store.canHandOff?.(t.agentId) && !t.archived && !going && <DropdownMenuItem onClick={() => void handOff(t)}><RadioTowerIcon />Hand off to Remote Control</DropdownMenuItem>}
+        {showMachineIcons && !t.archived && !going && move?.moves !== false && <DropdownMenuItem data-slot="chat-carry" onClick={() => setCarried(t)}><ServerIcon />Send to another machine…</DropdownMenuItem>}
         <DropdownMenuItem onClick={() => archiveChat(t, !t.archived)}><ArchiveIcon />{t.archived ? "Unarchive" : "Archive"}</DropdownMenuItem>
         <DropdownMenuItem onClick={() => chatAct(t, "askable", !t.askable, { text: !t.askable ? `${t.title} is open to questions from other chats in its project. It answers them read-only.` : `${t.title} no longer takes questions from other chats.` })}>
           <MessageCircleQuestionIcon />{t.askable ? "Close to questions" : "Open to questions"}
@@ -2607,6 +2629,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       data-slot="next-sidebar-surface"
       className="flex h-full min-h-0 flex-col gap-3 rounded-[20px] border border-border bg-panel p-3 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     >
+      {liveReady && <SpaceArt />}
       <div className="flex items-center gap-1.5">
       <div className="min-w-0 flex-1">
       <Button
@@ -3262,7 +3285,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   Phone
                 </Button>
               )}
-              {moveView?.session && moveView.state !== "moved" && moveView.moves && (
+              {moveView?.session && moveView.state !== "moved" && moveView.moves && !(moveView.carried && moveView.state === "moving") && (
                 <Button variant="ghost" size="xs" data-slot="send-remote" onClick={() => sendAway(activeChat!.id)}
                   disabled={moveView.profile || moveView.leaving || moveView.state !== "moving" && moveView.busy}
                   title={moveView.profile ? "A chat on a provider profile stays on this computer: its key is not sent to a remote" : moveView.leaving ? "Moving this chat to the remote"
@@ -3319,7 +3342,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             }}
             className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-6 md:px-8 md:pt-8 md:pb-8"
           >
-          {scrollEl && activeChat && isLive && <LinkPreview container={scrollEl} store={store as PreviewStore} chat={activeChat.id} />}
+          {scrollEl && activeChat && isLive && <LinkPreview container={chatMainRef.current ?? scrollEl} store={store as PreviewStore} chat={activeChat.id} github={!!githubRepo} />}
           <div
             ref={threadColMount}
             data-slot="thread-column"
@@ -3516,7 +3539,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
 
                 if (msg.role === "user") {
                   return (
-                    <div key={msg.id} className="flex justify-end">
+                    <div key={msg.id} className="flex flex-col items-end gap-1">
                       <div className="max-w-[85%] rounded-2xl border border-glass-rim/60 bg-popover px-4 py-3 text-[13.5px] leading-relaxed text-foreground">
                         <div className="mb-1 text-[11px] text-muted-foreground">
                           <div className="flex items-center gap-1">
@@ -3556,7 +3579,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                           const edit = msg.held && activeChat && store.heldEdit?.(msg.held.id)
                           return edit && msg.held && activeChat
                             ? <HeldEdit key={edit.was} store={store as HeldEdits} chat={activeChat.id} held={msg.held.id} edit={edit} />
-                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}>{named(msg.text ?? "", activeChat?.names ?? NO_NAMES, false, !!githubRepo)}</div>
+                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}>{sentBody(msg.text ?? "", (t) => named(t, activeChat?.names ?? NO_NAMES, false, !!githubRepo))}</div>
                         })()}
                         {pictures(msg.images, "Sent picture")}
                         {msg.attached && msg.attached.length > 0 && (
@@ -3569,6 +3592,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                           </div>
                         )}
                       </div>
+                      {msg.text && !msg.held && <div data-slot="msg-controls">{copyOf(msg.text)}</div>}
                     </div>
                   )
                 }
@@ -3580,16 +3604,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         {msg.author ?? "Primary Agent · Model Large"}
                       </span>
                       {msg.time && <span className="text-muted-foreground" title={msg.timeFull}>· {msg.time}</span>}
-                      {msg.text && !msg.ask && (
-                        <QuoteBox box={composerBox}
-                          onAdd={(c) => quoteNow.current(msg.id, msg.text ?? "", c)}
-                          trigger={
-                            <Button variant="ghost" size="xs" aria-label="Quote this reply" className="ml-auto h-6 gap-1 px-1.5 text-[11.5px] text-muted-foreground hover:text-foreground">
-                              <QuoteIcon className="size-3" /> Quote
-                            </Button>
-                          }
-                        />
-                      )}
                     </div>
                     <div data-reply={msg.ask ? undefined : msg.id} data-cur={msg.cur} className={cn("text-sm leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
                       {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? p.artifact.mode === "inline" ? visual(p.artifact, k, msg.id, msg.pics) : chip(p.artifact, k)
@@ -3597,6 +3611,19 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         : <Markdown text={msg.text ?? ""} chat={activeChat?.id} github={!!githubRepo} />}
                     </div>
                     {pictures(msg.images, `Picture from ${msg.author ?? "the agent"}`)}
+                    {msg.text && !msg.ask && (
+                      <div data-slot="msg-controls" className={cn("-mt-1", msg.writing && "invisible")}>
+                        {copyOf(msg.text)}
+                        <QuoteBox box={composerBox}
+                          onAdd={(c) => quoteNow.current(msg.id, msg.text ?? "", c)}
+                          trigger={
+                            <Button type="button" variant="ghost" size="icon-xs" aria-label="Quote this reply" title="Quote">
+                              <QuoteIcon />
+                            </Button>
+                          }
+                        />
+                      </div>
+                    )}
                     {msg.ask && (
                       <div className="mt-1">
                         {msg.ask.chosen ? (
@@ -3829,6 +3856,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 )
               })()}
 
+              {away?.state === "moving" && <CarryStrip key={activeChat!.id} store={store as never} chat={activeChat!} />}
               {hashFor !== undefined && activeId && <HashPicker key={"#" + activeId} chat={activeId} draft={draft} word={hashFor} setDraft={setDraft} keys={hashKey} />}
               {atFor !== undefined && activeChat && <AtPicker key={"@" + activeId} me={activeChat} chats={chats} draft={draft} word={atFor} patch={patchDraft} keys={hashKey} />}
               {slashList.length > 0 && (
@@ -3874,8 +3902,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 }}
                 disabled={!!awayLine}
                 placeholder={
-                  away?.state === "moved" ? "This chat carries on at " + (away.movedTo || "the remote") + ": open it there (the title-bar badge switches to it)"
-                  : awayLine ? "Moving to the remote…"
+                  away?.state === "moved" && !away.carried ? "This chat carries on at " + (away.movedTo || "the remote") + ": open it there (the title-bar badge switches to it)"
+                  : awayLine ? awayLine
                   : guess && !tapGuess ? guess + " (Tab to use)"
                   : isDesktop
                     ? isLive ? "Message agent… (/ for commands, @ for chats)" : "Message agent… (/ for commands)"
@@ -3998,7 +4026,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   </>
                 }
               />
-              {linked.length > 0 && activeChat && <LinkRow links={linked} compact={isPhone} onOpen={handleSelectThread} onUnlink={(c) => {
+              {(linked.length > 0 || (githubRepo && draft.includes("#"))) && activeChat && <LinkRow links={linked} compact={isPhone} onOpen={handleSelectThread}
+                pr={githubRepo && draft.includes("#") ? { chat: activeChat.id, draft, onRemove: setDraft } : undefined}
+                onUnlink={(c) => {
                 patchDraft((d) => ({ ...d, names: d.names?.filter((n) => n.id !== c.id) })) // still in the box: words now, no link
                 void chatAct(activeChat, "unlink", c.id)
               }} />}
@@ -4113,7 +4143,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {cmdsOpen && <CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} />}
         {updatesOpen && <Updates close={() => setUpdatesOpen(false)} />}
         {jobsOpen && <Jobs store={store as any} projects={snap.projects} project={activeChat?.projectId} close={() => setJobsOpen(false)} />}
-        {settingsOpen && <SettingsWindow skills={skillsApi} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
+        {settingsOpen && <SettingsWindow skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           follow={(on) => store.followFree?.(on)}
           runners={runners}
           reloadProfiles={() => store.reloadProfiles?.()}
@@ -4211,23 +4241,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               </DialogContent>
             </Dialog>
           ) })()}
-        <Dialog open={!!news} onOpenChange={(open) => { if (!open) setNews(null) }}>
-          <DialogContent data-slot="whats-new" showCloseButton={false} className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-md">
-            <DialogTitle>Updated to {news?.version}</DialogTitle>
-            {news && ((changes) => <DialogDescription render={<div />} className="min-h-0 overflow-y-auto text-sm text-foreground">
-              <p>P9 went from {news.from || "an earlier version"} to {news.version}.{changes.length ? " What changed:" : ""}</p>
-              {changes.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5">{changes.map((c, i) => <li key={i}>{c}</li>)}</ul>}
-            </DialogDescription>)(news.changes)}
-            {news?.ping && <p data-slot="ping-ask" className="text-sm">The usage ping is on. Untick it to turn it off; Settings → Privacy changes it later.{" "}
-              <Button variant="link" className="h-auto p-0" onClick={() => openLink("https://github.com/JudgeBreddd/P9/blob/main/SECURITY.md#usage-ping")}>What is sent</Button></p>}
-            {news?.ping && <Box title="Send a usage ping" on={newsPing} busy={false} note={PING_NOTE}
-              change={(on) => window.p9.ping(on).then((p: { on: boolean }) => setNewsPing(p.on), () => {})} />}
-            <DialogFooter>
-              <Button variant="outline" onClick={() => news && openLink(news.link)}>Full list of changes</Button>
-              <Button variant="outline" autoFocus onClick={() => setNews(null)}>Close</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        {news && <WhatsNew news={news} openLink={openLink} close={() => setNews(null)} />}
         <Dialog open={!!linkAsk} onOpenChange={(open) => { if (!open) answerLink("no") }}>
           <DialogContent data-slot="link-ask" showCloseButton={false} className="sm:max-w-md">
             <DialogTitle>Open this link in your browser?</DialogTitle>
@@ -4301,6 +4315,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </form>
           </DialogContent>
         </Dialog>
+        {carried && <CarryDialog store={store as never} chat={carried} onClose={(sent) => { setCarried(null); if (sent) handleSelectThread(carried.id) }} />}
         <Dialog open={!!deleting} onOpenChange={(open) => { if (!open) setDeleting(null) }}>
           <DialogContent data-slot="delete-chat" showCloseButton={false} className="sm:max-w-md">
             <DialogTitle>Delete “{deleting?.title}”?</DialogTitle>

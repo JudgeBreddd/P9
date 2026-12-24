@@ -36,6 +36,7 @@ import { createMacros, attachLine } from './macros.mjs';
 import { createProcessRunner } from './macro-process.mjs';
 import { createGit, ghApi, ghWhy, githubCheckout } from './git-actions.mjs';
 import { createGithubCache } from './github-cache.mjs';
+import { createPrChecks } from './pr-checks.mjs';
 import { createPrComments } from './pr-comments.mjs';
 import { createPrReview } from './pr-review.mjs';
 import { previewSock } from './preview-sock.mjs';
@@ -111,7 +112,7 @@ const STARTER_AGENTS = '# My workspace\n\nAgents working in this folder read thi
 const STARTER_WAITING = '# Needs you\n\nAgents put a note here when they need your answer or your OK. Each .md file in this folder shows\n'
   + 'on Mission Control as an item that needs you, until it is moved or deleted.\n';
 const webRoot = fileURLToPath(new URL('../web/dist/', import.meta.url));
-const types = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2' };
+const types = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2', '.webp': 'image/webp' };
 
 export function authorize(headers, method, transport, credentials) {
   // The desktop check. The remote listener never accepts desktop credentials, proxy headers or source IP.
@@ -271,9 +272,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   chat.macroHooks(macros.hooks);
   // The one GitHub reader: a change in what it keeps wakes the live poll, and a changed link drops or reads a repository.
   const github = createGithubCache({ db: ledger.db, gh: ghApi, why: ghWhy, changed: chat.wakeAll });
+  chat.githubCache(github);
   chat.projectsChanged(github.relinked);
   const git = createGit({ link: chat.macroLink, cache: github, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // SECURITY.md § Git actions
   const prComments = createPrComments({ linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request comments
+  const prChecks = createPrChecks({ linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request checks
   const prReview = createPrReview({ db: ledger.db, chat, link: chat.macroLink, linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request review
   const machine = createMachine({ db: ledger.db, version: VERSION });
   let links = null;
@@ -903,8 +906,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Its review threads and comments, and the user's Reply, Resolve, Comment and 👍 (SECURITY.md § Pull request comments).
   api.get('/chat/:id/github/:number/comments', call(prComments.read, id, number));
   api.post('/chat/:id/github/:number/comments', call(prComments.act, id, number, soft));
-  api.get('/chat/:id/github', call(git.pulls, id, yesIn('wide'), yesIn('fresh')));
-  api.get('/chat/:id/github/:number', call(git.reference, id, number, yesIn('diff'), yesIn('kept')));
+  // The Checks tab: its read, one check's log (?job=N, &whole=1 for all of it), and Run again.
+  api.get('/chat/:id/github/:number/checks', call((chatId, n, job, whole) => job === undefined ? prChecks.read(chatId, n) : prChecks.log(chatId, n, job, whole), id, number, query('job'), yesIn('whole')));
+  api.post('/chat/:id/github/:number/checks', call(prChecks.act, id, number, soft));
+  api.get('/chat/:id/github', call(git.pulls, id, yesIn('wide'), yesIn('fresh'), yesIn('refs')));
+  api.get('/chat/:id/github/:number', call(git.reference, id, number, yesIn('diff'), yesIn('kept'), yesIn('summary')));
   api.get('/chat/:id/github/:number/artifacts', call(git.artifacts, id, number));
   api.get('/chat/:id/github/:number/artifacts/:artifact/:picture', call(git.artifactPicture, id, number, param('artifact'), param('picture')));
   api.get('/chat/:id/git/pr', askFor(git.pr));
@@ -987,14 +993,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   });
   // The machines on the tailnet, for the list Link starts from; the shared route below gives a phone the name alone.
   app.get('/machines/tailnet', async (c) => c.json(await tailnet({ hosts: await sshHosts() })));
-  // Send to server (move.mjs): the desktop moves a chat.
   const offset = (c) => Number(c.req.query('offset'));
-  app.post('/chat/:id/send-away', askFor(chat.sendAway));
-  app.get('/chat/:id/move-part', call(chat.part, id, query('kind'), offset));
-  app.post('/chat/:id/moved', sendTo(chat.moved));
-  app.post('/chat-import/:id/part', sendTo(chat.take));
-  app.post('/chat-import/:id/cancel', askFor(chat.cancelUpload));
-  app.post('/chat-import/:id', sendTo(chat.land));
   // Send files over the tunnel (xfer.mjs): desktop main copies a folder between two daemons.
   app.post('/xfer/manifest', send(xfer.manifest));
   app.get('/xfer/file', call(xfer.file, query('path'), offset, query('root')));
@@ -1158,6 +1157,16 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const { error, ...result } = await mcp.saveBoard(body.space, body.board, body.base, body.confirm, body.file);
     return c.json(error ? { error, ...result } : result, !error ? 200 : error === 'registry-read-only' ? 403 : ['space-changed', 'hash-conflict', 'board-changed'].includes(error) ? 409 : ['save-failed', 'file-missing'].includes(error) ? 500 : 400);
   }));
+  // Send to server (move.mjs): a chat moves to another P9, its pieces carried by the desktop over ssh or by a signed-in page
+  // between two linked machines.
+  const optional = async (c) => (c.req.header('content-type') ? await json(c) ?? {} : {});
+  api.get('/chat/:id/move', call(chat.moveState, id, query('carry')));
+  api.post('/chat/:id/send-away', call(chat.sendAway, id, optional));
+  api.get('/chat/:id/move-part', call(chat.part, id, query('kind'), (c) => Number(c.req.query('offset')), query('move'), (c) => c.req.query('size') === undefined ? undefined : Number(c.req.query('size'))));
+  api.post('/chat/:id/moved', call(chat.moved, id, json, (c) => !!c.get('device')));
+  api.post('/chat-import/:id/part', sendTo(chat.take));
+  api.post('/chat-import/:id/cancel', call(chat.cancelUpload, id, optional));
+  api.post('/chat-import/:id', sendTo(chat.land));
   // Devices and linked machines. A linked machine's window (link:<id>) reads them and changes nothing: what it approved would
   // outlive its own unlinking.
   const actor = (c) => c.get('device') ?? 'desktop';

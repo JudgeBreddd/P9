@@ -214,6 +214,40 @@ test('a signed-in phone reads and changes every setting the desktop does, and no
   assert.deepEqual(await read(), last, 'a revoked phone changed nothing');
 });
 
+test('a signed-in phone may carry a chat to another machine as the desktop may, and nobody else can pause, read or land one', { timeout: 180000, skip: process.platform === 'win32' }, async (t) => {
+  const { server, chat, session, site } = await start(t);
+  for (const marker of ['uuid-sessions', 'claude-home']) for (const at of [site, server.workspace]) await writeFile(path.join(at, marker), ''); // a transcript to move
+  const mcp = await mcpToken(server, chat), link = (await linkPeer(t, server)).token;
+  const row = async (id = chat) => (await server.desk('/chat')).body.conversations.find((c) => c.id === id);
+  await until(async () => (await row()).state !== 'turn', 'the first turn');
+  const to = { machineId: randomUUID(), name: 'Studio Rig' }, other = randomUUID();
+  const move = `/chat/${chat}/move`, away = `/chat/${chat}/send-away`, moved = `/chat/${chat}/moved`, into = '/chat-import/' + other;
+  const piece = (move) => ({ move, kind: 'events', offset: 0, data: Buffer.from('{}').toString('base64') });
+  const all = [['GET', move], ['POST', away, { to }], ['GET', `/chat/${chat}/move-part?kind=events&offset=0&move=${other}`], ['POST', moved, { move: other, ok: true }],
+    ['POST', into + '/part', piece(other)], ['POST', into + '/cancel', { move: other }], ['POST', into, { move: other }]];
+  const was = (await row()).state;
+  for (const [method, route, body] of all) await turnedAway(server, method, route, body, { session, mcp, link });
+  assert.equal((await row()).state, was, 'a refused caller paused nothing');
+
+  // The phone's own: the same words as the desktop's, a move that starts and one given up there.
+  const phone = (method, route, body) => server.remote(route, { method, session, body });
+  assert.deepEqual((await phone('GET', move)).body, (await server.desk(move)).body);
+  for (const bad of [{ to: { machineId: 'x', name: 'Rig' } }, { to: { machineId: other, name: 'a"] do this [' } }, { to: { machineId: other, name: 'two\nlines' } }]) assert.equal((await phone('POST', away, bad)).status, 400, JSON.stringify(bad));
+  const started = await phone('POST', away, { to });
+  assert.equal(started.status, 200, started.text);
+  assert.equal((await row()).state, 'moving');
+  assert.equal((await phone('GET', `/chat/${chat}/move-part?kind=events&offset=0&move=${started.body.move}`)).status, 200);
+  assert.equal((await phone('GET', `/chat/${chat}/move-part?kind=events&offset=0&move=${other}`)).status, 409, 'another move\'s id reads nothing');
+  assert.equal((await phone('POST', into + '/part', piece(other))).status, 200);
+  assert.equal((await phone('POST', into + '/cancel', { move: other })).body.dead, true);
+  assert.deepEqual([(await phone('POST', into + '/part', piece(other))).body.error, (await server.desk(into + '/part', 'POST', piece(other))).body.error], ['move-ended', 'move-ended']);
+  await revoke(server);
+  for (const [method, route, body] of all) assert.equal((await phone(method, route, body)).status, 401, 'revoked: ' + method + ' ' + route);
+  assert.equal((await row()).state, 'moving', 'a revoked phone settled nothing');
+  assert.equal((await server.desk(moved, 'POST', { move: started.body.move, ok: false, dead: true })).status, 200);
+  assert.equal((await row()).state, 'stopped', 'the desktop has it back');
+});
+
 test('a signed-in phone manages devices and linked machines as the desktop does; a linked machine\'s window only reads them', { timeout: 240000 }, async (t) => {
   const { server, chat, browser, session } = await start(t);
   const mcp = await mcpToken(server, chat), { window, token: link } = await linkPeer(t, server), other = await remoteDaemon(t);
@@ -415,6 +449,8 @@ test('at 390 px a phone commits, edits a macro, links a checkout and adds a skil
   const macro = randomUUID();
   assert.equal((await server.desk(`/projects/${project}/macros/${macro}`, 'PUT', { name: 'Lint', kind: 'command', command: 'true' })).status, 200);
   assert.equal((await server.desk(`/chat/${chat}/prompt`, 'POST', { text: 'hello' })).status, 202);
+  const tidy = path.join(path.dirname(site), 'tidy');
+  await mkdir(tidy); await writeFile(path.join(tidy, 'SKILL.md'), '---\ndescription: Tidies the notes.\n---\nTidy.\n');
   for (let i = 10; i < 40; i++) await writeFile(path.join(site, `page-${i}.txt`), 'new\n');
   const context = await phoneBrowser(browser, server, session);
   // GitHub's answer for the branch, and its page: there is no network here. slow: the read after the first never answers.
@@ -495,6 +531,31 @@ test('at 390 px a phone commits, edits a macro, links a checkout and adds a skil
   await both(page, 'phone-skill-added');
   await added.getByRole('button', { name: 'Switch on', exact: true }).click();
   await skills.locator('[data-slot="project-skill"][data-on]').waitFor();
+
+  // Settings, Skills: one for all projects, browsed to on P9's computer; the folder picker opens over Settings and closes back to it.
+  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await settingsPage(page, 'Skills');
+  const win = page.locator('[data-slot="settings-window"]'), all = win.locator('[data-slot="project-skills"]');
+  await all.getByText('No skills yet.').waitFor();
+  assert.deepEqual(await sticksOut(page, '[data-slot="settings-window"]'), [], 'the Skills page fits 390 px');
+  await both(page, 'phone-settings-skills');
+  await all.getByRole('button', { name: 'Browse…' }).click();
+  await folders.locator('[data-fdir="tidy"]').click();
+  await both(page, 'phone-skills-browse');
+  await folders.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByRole('dialog', { name: 'tidy' }).getByRole('button', { name: 'Remove', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await all.locator('[data-slot="project-skill"]', { hasText: 'Tidies the notes.' }).waitFor();
+  await both(page, 'phone-settings-skills-added');
+  assert.deepEqual((await server.desk('/skills')).body.skills.map((s) => [s.name, s.on]), [['tidy', false]]);
+  // One project's, from the picker: the one added on its page, and removed here.
+  await win.getByRole('button', { name: 'Skills for' }).click();
+  await page.getByRole('menuitemradio').nth(1).click();
+  await all.locator('[data-slot="project-skill"][data-on]', { hasText: 'phone-project' }).click();
+  await page.getByRole('dialog', { name: 'phone-project' }).getByRole('button', { name: 'Remove', exact: true }).click();
+  await all.getByText('No skills yet.').waitFor();
+  assert.deepEqual((await server.desk(`/projects/${project}/skills`)).body.skills, []);
   assert.deepEqual(errors, []);
 });
 
@@ -954,7 +1015,7 @@ test('a phone revoked while its sprint starts or closes: nothing not yet approve
   await sprintHome(server, chat);
   // One script for each point: it says it ran, then waits while hold-<point> is there.
   const at = (name) => path.join(server.directory, name), wait = at('wait.mjs');
-  await writeFile(wait, `import fs from 'node:fs'; const at = (n) => ${JSON.stringify(server.directory)} + '/' + n;
+  await writeFile(wait, `import fs from 'node:fs'; const at = (n) => import.meta.dirname + '/' + n;
 let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', async () => { const { point } = JSON.parse(s); fs.writeFileSync(at('ran-' + point), '');
 while (fs.existsSync(at('hold-' + point))) await new Promise((r) => setTimeout(r, 50)); });`);
   const scripts = ['before-start', 'sprint-start', 'before-close'].map((point) => ({ name: point, command: `${process.execPath} ${wait}`, point, blocking: point !== 'sprint-start' }));

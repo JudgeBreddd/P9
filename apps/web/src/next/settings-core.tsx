@@ -2,7 +2,7 @@
 import { Checkbox } from "@/components/ui/checkbox"
 import { say } from "./say"
 
-export const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Bento", "Remote Connect"] as const
+export const PAGES = ["General", "Chat Focus", "Skills", "Dev Focus", "Git", "Bento", "Remote Connect"] as const
 export type SettingsAt = { page: (typeof PAGES)[number]; id: string }
 export type Saved = { zoom: number; name: string } & Record<string, unknown>
 export type Focus = "chat" | "dev" | "bento"

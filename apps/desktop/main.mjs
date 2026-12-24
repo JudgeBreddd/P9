@@ -46,6 +46,7 @@ import { localService } from './local-service.mjs';
 import { pingStore, pingUrl, quiet, sendPing } from './ping.mjs';
 import { chatRoutes as makeChatRoutes, NEXT_ACTIONS, NEXT_MISSION } from './chat-routes.mjs';
 import { count, digest, flag, isPlace, makeRoute, matching, maybe, object, oneOf, orNull, placed, text, upTo, uuid, yes } from './route.mjs';
+import { moveRoutes } from './move-routes.mjs';
 
 // The window's one page; every IPC handler that serves the page checks the asking frame is this address.
 export const PAGE_URL = 'p9://app/next/index.html';
@@ -755,7 +756,7 @@ export async function createDesktop({ state, open } = {}) {
     return await askDaemon(route[0], route[1], route[2], undefined, action === 'fix' ? AGENT_START_MS : undefined) ?? NO_DAEMON;
   }));
   // Chat: the same pattern. The renderer may name its own operation ID so a retry after a lost reply is not run twice.
-  const chatRoutes = makeChatRoutes(AGENT_IDS), startsId = randomUUID();
+  const chatRoutes = { ...makeChatRoutes(AGENT_IDS), ...moveRoutes }, startsId = randomUUID();
   const peerChat = createPeerChat({ daemonRequest });
   let startsN = 0;
   // ponytail: room for the lead's minute and about 20 workers' starts, not measured; also an agent program's own update.
@@ -773,7 +774,7 @@ export async function createDesktop({ state, open } = {}) {
     // host: which P9 did not answer, so the page can say so in words (chatFailed in helpers.mjs).
     const where = serverHost ? { host: serverHost } : {};
     if (!state) return { status: 503, body: { error: 'daemon-unavailable', ...where } };
-    const timeoutMs = action === 'prompt' ? AGENT_START_MS : ['startSprint', 'runSprintScript', 'gitAct', 'githubReview', 'githubComments', 'updateProgram'].includes(action) ? SPRINT_START_MS : ['gitStatus', 'gitPr', 'githubArtifacts'].includes(action) || action === 'machineLink' && (rest.address !== undefined || rest.origin !== undefined) ? 60_000 : undefined;
+    const timeoutMs = action === 'prompt' ? AGENT_START_MS : ['moveAway', 'movePart', 'movePut', 'moveLand'].includes(action) ? 120_000 : ['startSprint', 'runSprintScript', 'gitAct', 'githubReview', 'githubComments', 'githubChecks', 'updateProgram'].includes(action) ? SPRINT_START_MS : ['gitStatus', 'gitPr', 'githubArtifacts'].includes(action) || action === 'machineLink' && (rest.address !== undefined || rest.origin !== undefined) ? 60_000 : undefined;
     // window-10: Start sprint waits for the lead's agent (up to a minute) and then each chat under it, staggered. The daemon
     // goes on if this gives up first (its route takes no signal); a press meanwhile is refused as sprint-starting.
     // A git status read is several git calls, each up to 10 s: it waits as long as the page's own deadline (60 s), so a
@@ -1327,7 +1328,7 @@ export async function createDesktop({ state, open } = {}) {
   // or an outside folder only in Unrestricted mode. The daemon checks it again when the chat is made.
   // Setup's Pick buttons name a file ('setup-file') or folder ('setup-folder') the same way; the daemon checks the path again.
   const PICKS = { 'setup-file': ['Choose the file', 'Use this file', 'openFile'], 'setup-folder': ['Choose the folder', 'Use this folder', 'openDirectory'],
-    repo: ['Git repository folder', 'Use for git', 'openDirectory'] }; // a chat's git repository folder: a chat folder's rules
+    repo: ['Git repository folder', 'Use for git', 'openDirectory'], skill: ['Choose the skill\'s folder', 'Add', 'openDirectory'] }; // both by a chat folder's rules
   ipcMain.handle('p9:pick-folder', async (event, ...args) => {
     // The loaded page picks a new chat's folder (no argument) and, with a kind, a settings file (/next's Settings, Bento page).
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
@@ -1335,7 +1336,7 @@ export async function createDesktop({ state, open } = {}) {
     if (!state) return null;
     // Server mode: this machine's dialog cannot browse the server. Setup's picks act as Cancel; a new chat's folder is
     // picked in the page from the server's own folder list (v0.1.6 U4), so main only says so.
-    const chatLike = !args.length || args[0] === 'repo';
+    const chatLike = !args.length || args[0] === 'repo' || args[0] === 'skill';
     if (serverHost) return chatLike ? { remote: true } : undefined;
     const root = await realpath((await health(state)).workspace);
     const [title, buttonLabel, kind] = args.length ? PICKS[args[0]] : ['Start the chat in', 'Start here', 'openDirectory'];

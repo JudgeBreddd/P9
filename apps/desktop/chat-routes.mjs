@@ -130,5 +130,6 @@ export const chatRoutes = (AGENT_IDS) => {
     frontSetting: body => route('POST /front/setting', 'on' in body ? { on: flag } : 'wake' in body ? { wake: flag } : { prompt: oneOf('front', 'lane'), text: orNull(text) })(body),
   };
 };
-// The actions the page and a phone may ask for: every one in the table.
-export const NEXT_ACTIONS = Object.keys(chatRoutes([]));
+// The actions the page and a phone may ask for: every one in the table, and the chat moves (move-routes.mjs, by name: a phone
+// loads that module only when a chat is sent).
+export const NEXT_ACTIONS = [...Object.keys(chatRoutes([])), 'moveState', 'moveAway', 'movePart', 'moveDone', 'movePut', 'moveCancel', 'moveLand'];

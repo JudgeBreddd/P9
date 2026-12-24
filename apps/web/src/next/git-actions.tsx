@@ -3,7 +3,9 @@
 // the commit, push, Open PR and merge dialogs, and Write it in the commit and Open PR dialogs. NextApp loads it lazily, only for a live chat with a git status. The
 // rules and words are git-state.mjs's, shared with the old card.
 import * as React from "react"
-import { ChevronDownIcon, GitPullRequestIcon } from "lucide-react"
+import { ChevronDownIcon } from "lucide-react"
+import { refStateWord, refTone } from "./github-ref-state.mjs"
+import { RefSymbol } from "./github-refs-store"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
@@ -37,7 +39,7 @@ type PushAsk = { act: Act; c: { ref: string; remote: string; label: string; isDe
 type MergeAsk = { act: Act; c: { number: number; title: string; base: string; repo: string; prHead: string; method: string; token: string } }
 type PrAsk = { act: Act; c: { source: string; branch: string; base: string; baseBranch: string; isDefault?: boolean; subject: string; text: string; token: string } }
 // The PR read as the daemon gave it (gitPr), or null while none is shown.
-export type GitPr = { pr: { number: number; title: string; url: string; detail?: { headOid: string; base: string; failing?: { name: string; url?: string }[] } } | null; [k: string]: unknown } | null
+export type GitPr = { pr: { number: number; title: string; url: string; isDraft?: boolean; detail?: { headOid: string; base: string; state?: string; isDraft?: boolean; checks?: string | null; mergeable?: string | null; failing?: { name: string; url?: string }[] } } | null; [k: string]: unknown } | null
 
 // What an action says while it is out.
 const runOf = (a: Act) => a.action === "merge" ? (a.confirm ? "Merging…" : "Asking GitHub…") : a.action === "ready" ? "Marking ready…"
@@ -143,10 +145,14 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
   if (github) items.push({ action: "pulls", label: "Pull requests", disabled: false, why: "" })
   return (
     <div data-slot="git-actions" className={cn("mt-1.5 flex flex-col gap-1 pl-5", className)}>
-      {row && (
+      {row && (() => {
+        const d = pr?.pr?.detail
+        const refItem = { kind: "pull", state: d?.state ?? "OPEN", draft: d?.isDraft ?? pr?.pr?.isDraft, checks: d?.checks ?? null, mergeable: d?.mergeable ?? null }
+        const tone = refTone(refItem, false)
+        return (
         <div data-slot="git-pr" className="flex min-w-0 items-center gap-1.5 text-xs">
-          <GitPullRequestIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <b className="truncate font-medium" title={`#${row.number} ${row.title}`}>#{row.number}</b>
+          <RefSymbol item={refItem} />
+          <b data-pr-tone={tone} aria-label={`#${row.number} (${refStateWord(refItem)})`} className="truncate font-medium tabular-nums" title={`#${row.number} ${row.title}`}>#{row.number}</b>
           <span data-slot="git-checks" className="min-w-0 flex-1 truncate text-muted-foreground">{row.checks}</span>
           {row.act && (
             <Button variant="outline" size="xs" data-slot="git-pr-go" disabled={row.act.disabled} title={row.act.disabled ? row.act.why : row.act.tip}
@@ -155,7 +161,8 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
             </Button>
           )}
         </div>
-      )}
+        )
+      })()}
       <div className="flex items-center">
         <Button variant="outline" size="xs" data-slot="git-go" disabled={!!q.disabled} title={q.disabled ? q.why : undefined}
           onClick={() => q.action && go(q.action)} className="h-7 rounded-l-lg rounded-r-none border-r-0 px-2.5 text-xs">

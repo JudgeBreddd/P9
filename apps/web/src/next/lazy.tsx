@@ -9,11 +9,10 @@ import { Button } from "@/components/ui/button"
 export function lazy<M, K extends keyof M = "default" & keyof M>(load: () => Promise<M>, name = "default" as K): M[K] {
   type Part = React.ComponentType<any>
   let got: Part | null = null
-  const fetch = () => load().then((m) => ({ default: m[name] as Part }))
-  const again = () => fetch().then((m) => (got = m.default))
-  return React.lazy(() => fetch().catch((e) => {
+  const get = () => load().then((m) => (got = m[name] as Part))
+  return React.lazy(() => get().then((part) => ({ default: part }), (e) => {
     console.error("a part of P9 did not load", e)
-    return { default: ((props: object) => <Retry again={again} got={() => got} props={props} />) as Part }
+    return { default: ((props: object) => <Retry again={get} got={() => got} props={props} />) as Part }
   })) as M[K]
 }
 

@@ -325,6 +325,8 @@ If a connection drops on its own and is still down 30 s later, a notification sa
 
 In a Claude or Codex chat, **Send to remote** moves that chat to the remote and carries on there. Codex chats move too. A black-hole animation with a progress bar shows the move; **Cancel** stops it. Before the chat moves, P9 sends the workspace's files the same way as Send files (below), so the chat finds what it was working on. When the move finishes, P9 asks **Open it on <host>?**; tick "Don't show again" to always open it, or always stay. A loosened mode (Bypass permissions, Full access) does not carry to the new chat.
 
+**From a phone, or between linked machines.** Once two machines are linked (Settings → Remote Connect → Your machines), a chat's menu has **Send to another machine…**. The chat goes through the page you are holding, so keep P9 open and the screen on until it finishes. Only the chat goes: the other machine must already have the files it changed, and P9 names any that are missing before it sends anything. If the page closes or the connection drops, the chat shows **Move paused** on every device: **Continue** goes on with it, and **Keep it here** ends the move. Both need the other machine to be on, because it may already have the chat. A chat that has moved to a machine cannot be sent back.
+
 ### Send files
 
 The files panel's **Send files to remote** copies your workspace's files to the remote's workspace, over the same ssh tunnel, with no Syncthing.
@@ -423,11 +425,12 @@ A turn cut off keeps the reply so far in the history. Stop All doesn't stop apps
 
 ## Settings
 
-The gear opens Settings. It has six pages, picked on the left: **General**, **Chat Focus**, **Dev Focus**, **Git**, **Bento** and **Remote Connect**. A phone has the same pages without Dev Focus, picked across the top. Each focus mode's page holds its on/off switch. Each row says under its name what it does.
+The gear opens Settings. It has seven pages, picked on the left: **General**, **Chat Focus**, **Skills**, **Dev Focus**, **Git**, **Bento** and **Remote Connect**. A phone has the same pages without Dev Focus, picked across the top. Each focus mode's page holds its on/off switch. Each row says under its name what it does.
 
 - **P9 docs on GitHub**, **Anymouse** and **Setup**, at the top: this guide, [Anymouse](#anymouse) and the [first-start](#first-start) window again.
 - **Zoom** makes everything in the window bigger or smaller, in every focus mode. Ctrl = and Ctrl - do the same; Ctrl 0 resets.
 - **Your name** is what cards waiting on you say: "needs" and your name. Empty, they say "needs you". P9 opens in Chat Focus (or the first view still on, if Chat is off).
+- **Skills** adds, shows and removes the skills your agents may read, for all projects or for one picked at the top. A skill is a folder holding `SKILL.md`: browse to it or type its path, read it, then switch it on. A linked machine's skills are picked by its name; type the path there, as Browse shows only this P9's folders.
 - **Close the chat window on send** closes a chat window opened from a Chat Focus card or the Notification Center once your message is sent.
 - **New chats start in** sets the mode a new chat starts in, for Claude and for Codex. "Last mode picked" is the default. Each device keeps its own mode; the last one picked on any of them is also what a worker starts in while Unrestricted mode is on, and the page says so where it is not this device's. A loosened mode (Bypass permissions, Full access) asks first, in red, unless you ticked "Don't show again" for it. Beside it, **Default model** and **Default effort** per agent: "Agent's default" (no override) or one of the agent's own models or efforts as P9 last received them; before the first chat with that agent only "Agent's default" is offered. A new chat starts with them when the agent still offers them; a pick inside a chat changes that chat only.
 - **Suggest my next message** (the Chat Focus page) is on by default. After a turn, Claude's guess at your next message shows in grey in the empty message box. Tab puts it in the box, where you can change it; on a phone, tap the line above the box. P9 never sends it by itself. Typing hides it, and Esc drops it. Claude makes no guess on a chat's first turn, in plan mode, after an error or near your usage limit. Off hides it at once, and each Claude chat stops making them the next time it starts.

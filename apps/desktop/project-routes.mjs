@@ -89,19 +89,23 @@ export const projectRoutes = (uuid) => {
     gitAct: ({ id, act, ...rest }) => uuid(id) && object(act) && !Object.keys(rest).length && ['POST', `/chat/${id}/git`, act],
     // merge: { repo, prHead, confirm? } posts the merge instead, checked by the server (git-actions.mjs mergeReference).
     // kept: as it was last opened, at once.
-    githubReference: ({ id, number: n, diff, merge, kept, ...rest }) => uuid(id) && number(n) && maybe(yes)(diff) && maybe(yes)(kept) && !(kept && (diff || merge)) && (merge === undefined || !diff && object(merge)) && !Object.keys(rest).length
-      && [merge ? 'POST' : 'GET', `/chat/${id}/github/${n}${merge ? '/merge' : diff ? '?diff=1' : kept ? '?kept=1' : ''}`, merge],
+    githubReference: ({ id, number: n, diff, merge, kept, summary, ...rest }) => uuid(id) && number(n) && maybe(yes)(diff) && maybe(yes)(kept) && maybe(yes)(summary) && [diff, merge, kept, summary].filter(Boolean).length < 2 && (merge === undefined || !diff && object(merge)) && !Object.keys(rest).length
+      && [merge ? 'POST' : 'GET', `/chat/${id}/github/${n}${merge ? '/merge' : diff ? '?diff=1' : kept ? '?kept=1' : summary ? '?summary=1' : ''}`, merge],
     // act: { act: 'pick' | 'send' | 'auto-off', ... } posts it, checked by the server (pr-review.mjs); without one, the read.
     githubReview: ({ id, number: n, act, ...rest }) => uuid(id) && number(n) && maybe(object)(act) && !Object.keys(rest).length
       && [act ? 'POST' : 'GET', `/chat/${id}/github/${n}/review`, act],
     // The same shape for the Comments tab (pr-comments.mjs): 'reply', 'comment', 'resolve' or 'like', or its read.
     githubComments: ({ id, number: n, act, ...rest }) => uuid(id) && number(n) && maybe(object)(act) && !Object.keys(rest).length
       && [act ? 'POST' : 'GET', `/chat/${id}/github/${n}/comments`, act],
+    // The Checks tab (pr-checks.mjs): its read, one check's log (job, whole: all of it), or 'again' and 'again-failed'.
+    githubChecks: ({ id, number: n, act, job, whole, ...rest }) => uuid(id) && number(n) && !Object.keys(rest).length
+      && maybe(object)(act) && maybe(number)(job) && maybe(yes)(whole) && !(act && job) && !(whole && !job)
+      && [act ? 'POST' : 'GET', `/chat/${id}/github/${n}/checks${job ? `?job=${job}${whole ? '&whole=1' : ''}` : ''}`, act],
     // artifact and picture (its place in the artifact's text): that one picture instead of the list.
     githubArtifacts: (body) => route('GET /chat/:id/github/:number/artifacts' + ('artifact' in body || 'picture' in body ? '/:artifact/:picture' : ''),
       { number, ...(('artifact' in body || 'picture' in body) && { artifact: number, picture: count }) })(body),
-    // wide: what the GitHub page's rows show. id may be a project's own there, as githubReference's may. fresh: GitHub is read first (Refresh).
-    githubPulls: route('GET /chat/:id/github', { wide: maybe(yes), fresh: maybe(yes) }),
+    // wide: what the GitHub page's rows show. id may be a project's own there, as githubReference's may. fresh: GitHub is read first (Refresh). refs: include merged/closed PRs and ref fields for #N links.
+    githubPulls: route('GET /chat/:id/github', { wide: maybe(yes), fresh: maybe(yes), refs: maybe(yes) }),
     moveChat: route('POST /chat/:id/project', { project: orNull(uuid) }),
     renameChat: route('POST /chat/:id/rename', { title: text }),
     archiveChat: route('POST /chat/:id/archive', { archived: flag }),

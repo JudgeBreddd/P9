@@ -355,8 +355,8 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     skills: skillList,
     async addSkill(id, body) {
       if (!(await scopeOf(id))) return gone();
-      if (!only(body, ['folder']) || !text(body.folder, 4096) || body.folder.includes('\0') || !path.isAbsolute(body.folder)) return bad();
-      const staged = await stage(body.folder, skillsOf(id));
+      if (!only(body, ['folder']) || !text(body.folder, 4096) || body.folder.includes('\0')) return bad();
+      const staged = await stage(path.resolve(workspace, body.folder), skillsOf(id)); // the folder pickers name one in the workspace relative to it
       if (staged.error) return { status: staged.error === 'skill-not-found' ? 404 : 400, ...staged };
       const done = await publish(staged, skillsOf(id));
       if (done.error) return refused(409, done.error);

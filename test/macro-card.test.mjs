@@ -1,6 +1,6 @@
 // Prompt macros and the goal line on the real daemon and the fake agent: a prompt macro sent with its id carries it and becomes
 // the project's last run, even when it was queued and its chat moved before it ran; the goal line is kept for the chat and never
-// sent. /next's card, its split button and goal box are next-live's and next-live-2's card tests.
+// sent. /next's card, its split button and goal box are next-live's and next-live-3's card tests.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';

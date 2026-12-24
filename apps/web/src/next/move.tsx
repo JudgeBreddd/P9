@@ -13,12 +13,13 @@ import RemoteFolders, { type FolderPick } from "./remote-folders"
 import "../styles/move-fx.css"
 
 export type MoveEvent = { id: string; phase: string; host: string; percent?: number; bytes?: { sent: number; total: number }; message?: string }
-export type MoveView = { session: string | null; state: string; moves: boolean; movedTo: string; profile: boolean; title: string; folder: string; busy: boolean; leaving: boolean }
+export type MoveView = { session: string | null; state: string; moves: boolean; movedTo: string; carried?: boolean; profile: boolean; title: string; folder: string; busy: boolean; leaving: boolean }
 export type MoveStore = {
   moveOf: (id: string) => MoveView | undefined
   moveNote: (id: string, text: string, on?: boolean) => void
   setLeaving: (id: string, on: boolean) => void
   selectChat: (id: string) => boolean
+  chatCall?: (id: string, action: string, body: object) => Promise<{ status: number; body: { to?: unknown } }>
 }
 // Move events come before this file loads (a window reloaded mid-move): NextApp keeps them here until take is set.
 export type MoveBus = { q: MoveEvent[]; take: ((m: MoveEvent) => void) | null }
@@ -215,6 +216,8 @@ export default function Move({ store, press, files, last, active, ids, bus, open
     const wait = setTimeout(async () => {
       const left = props.current.ids.find((id) => store.moveOf(id)?.state === "moving")
       if (!left || live.current.fx || live.current.asking) return
+      // One a page carries to a linked machine is finished or kept from the strip above its box (carry-ui.tsx).
+      if ((await store.chatCall?.(left, "moveState", { id: left }).catch(() => null))?.body?.to) return
       const r = await moveAsk({ title: "Finish the move?", yes: "Finish the move", no: "Not now",
         text: "\"" + (store.moveOf(left)?.title || "This chat") + "\" was moving to " + (props.current.last || "the remote") + " when the window closed. It stays paused here until the move finishes; its Send to remote button finishes it later." })
       if (r.yes) void leave(left)
