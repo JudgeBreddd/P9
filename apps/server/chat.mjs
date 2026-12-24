@@ -2005,14 +2005,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // nothing else for as long as it lives.
   const answers = (id) => { const session = live.get(id); return Boolean(session?.solo || session?.copy); };
   const removeCopy = (copy) => copy.id.then((made) => made && projects.chats.delete(made)).catch(() => {});
-  // The chat's turn ended (or the copy failed): the copy goes, once it has answered what it holds. now: the chat itself
-  // is deleted, so the copy goes with what it holds, and those askers are told they got no answer.
-  const dropCopy = (id, now) => {
+  // Every stored copy of a chat: the one of its running turn, and any that outlives a turn to answer what it holds.
+  const copiesOf = (id) => db.prepare("SELECT substr(key, 8) AS copy FROM prefs WHERE key LIKE 'copyof:%' AND value = ?").all(id).map((r) => r.copy);
+  // The chat's turn ended (or the copy failed): the copy goes, once it has answered what it holds.
+  const dropCopy = (id) => {
     const copy = copies.get(id);
     if (!copy) return;
     copies.delete(id);
     copy.gone = true;
-    if (now || !copy.open) removeCopy(copy);
+    if (!copy.open) removeCopy(copy);
   };
   const COPY_NOTE = '[P9: you are a copy of this chat, made from its last finished turn. The chat itself is working on a newer message you have not seen, so your answer may be one turn behind: say so where it matters.]\n\n';
   const carry = async (session, conversation, options, { config: was, mode } = lastPicks(conversation.id)) => {
@@ -3137,7 +3138,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id, 'came-back:' + id); // every pref keyed by the chat, so none outlives it
       const lane = api.backLane(id); // a deleted front chat's back lane goes with it, after this delete
       if (lane) Promise.resolve().then(() => projects.chats.delete(lane)).catch(() => {});
-      dropCopy(id, true); // and its hidden copy, at once
+      // And its hidden copies, at once, with what they hold: those askers are told they got no answer.
+      dropCopy(id);
+      for (const copy of copiesOf(id)) Promise.resolve().then(() => projects.chats.delete(copy)).catch(() => {});
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id, 'fork:' + id, 'copyof:' + id); // the back lane's own rows, a move's (move.mjs), and a fork not yet started
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id); listMetaCache.delete(id);
       goals.delete(id); repoCleared.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
@@ -3946,7 +3949,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (at >= 0) { const [item] = list.splice(at, 1); unheld(id, [item], body.drop ? 'dropped' : 'removed'); return { status: 200, ok: true, text: item.body.text }; } // text: as edited (A2 step 3)
       }
       // A question to this chat may wait in a copy of it, one that outlives the chat's turn to answer what it holds too.
-      for (const { copy } of db.prepare("SELECT substr(key, 8) AS copy FROM prefs WHERE key LIKE 'copyof:%' AND value = ?").all(id)) {
+      for (const copy of copiesOf(id)) {
         const taken = api.unhold(copy, body);
         if (taken.status === 200) return taken;
       }
@@ -4268,7 +4271,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // The copy gave no answer: it is removed, and this question and the turn's later ones wait for the turn's end.
         const failed = (made) => { copy.open -= 1; copy.id = Promise.resolve(null); if (made) projects.chats.delete(made).catch(() => {}); return self(); };
         const made = await copy.id;
-        if (!made) return failed();
+        if (!made || !row(id)) return failed(made); // not made, or its chat was deleted meanwhile
         const back = (outcome) => {
           // The copy broke while the asker still waits: the chat answers. A question taken back or refused just ends.
           if (outcome?.reply === undefined && ['stopped', 'failed', 'cancelled'].includes(outcome?.error) && still?.() !== false) return void Promise.resolve(failed(made)).then((sent) => { if (sent.status !== 202) end({ error: sent.error ?? 'failed' }); }, () => end({ error: 'failed' }));
