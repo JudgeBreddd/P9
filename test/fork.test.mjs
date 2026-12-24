@@ -61,6 +61,12 @@ test('fork at the newest reply, and a fork of a fork', { timeout: 180000 }, asyn
   const long = (await call(instance, `/chat/${id}/fork`, 'POST', { at: pieces[0].cursor })).body.conversation;
   assert.deepEqual((await events(instance, long)).map(text).filter(Boolean).slice(-2), ['one ', 'two'], 'a fork at a long reply\'s first piece holds all of it');
   assert.equal(text(await turn(instance, long, 'recall')), 'recall:plum,kite,in two');
+  // A reply the agent sends by itself after its turn is a later reply: a fork at the one before does not hold it.
+  const started = await turn(instance, id, 'later');
+  await until(instance, (event) => event.conversation === id && text(event) === 'done', started.cursor);
+  const early = (await call(instance, `/chat/${id}/fork`, 'POST', { at: started.cursor })).body.conversation;
+  assert.deepEqual((await events(instance, early)).map(text).filter(Boolean).slice(-2), ['two', 'started'], 'not the later reply, which the fork\'s agent does not have');
+  assert.equal(text(await turn(instance, early, 'recall')), 'recall:plum,kite,in two,later');
   const again = (await call(instance, `/chat/${fork}/fork`, 'POST', { at: (await events(instance, fork)).findLast((e) => text(e)).cursor })).body.conversation;
   assert.equal(text(await turn(instance, again, 'recall')), 'recall:plum,kite,recall', 'a fork is forked like any chat');
   // The screen is told the chat can be forked, and a fork made while the original works says so in its first line.

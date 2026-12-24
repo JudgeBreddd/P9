@@ -1961,7 +1961,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   };
   // was: read before anything is set on the new session (resume sets Codex's and the lock's mode first, which is an event too).
   const lastPicks = (id) => ({ config: lastOf(id, 'config'), mode: lastOf(id, 'mode')?.mode });
-  // A chat made by Fork that has not started yet: { from, session, cursorId? }, the original's session and the point to cut at.
+  // A chat made by Fork that has not started yet: { from, session, through, cursorId? }, the original's session, the last
+  // event the fork holds and the agent's point to cut at.
   const forkOf = (id) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('fork:' + id)?.value ?? 'null'); } catch { return null; } };
   // Whether Fork is offered in this chat: its agent says it can, and the chat is one a fork can stand beside (fork, below).
   const forkable = (conversation, init) => !!init?.agentCapabilities?.sessionCapabilities?.fork && conversation.folder !== WORKER && !api.laneOf(conversation.id);
@@ -1975,10 +1976,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const first = db.prepare("SELECT data FROM events WHERE cursor = ? AND conversation = ? AND type = 'update'").get(at, conversation.id);
     let data; try { data = JSON.parse(first?.data ?? 'null'); } catch { data = null; }
     if (data?.sessionUpdate !== 'agent_message_chunk') return null;
-    let cursorId, through = at, last = true;
+    let cursorId, through = at, last = true, ended = false;
     for (const event of db.prepare('SELECT cursor, type, data FROM events WHERE conversation = ? AND cursor > ? ORDER BY cursor').iterate(conversation.id, at)) {
       let update; try { update = event.type === 'update' ? JSON.parse(event.data) : null; } catch { update = null; }
-      if (event.type === 'user' || update?.sessionUpdate === 'tool_call') { last = false; break; }
+      // Reply text after the turn's end is a later reply (the agent answering by itself), not a piece of this one.
+      if (event.type === 'user' || update?.sessionUpdate === 'tool_call' || (ended && update?.sessionUpdate === 'agent_message_chunk')) { last = false; break; }
+      if (event.type === 'turn-end') ended = true;
       if (cursorId === undefined && update?.sessionUpdate === 'cursor_update' && update.capabilities?.fork && typeof update.cursorId === 'string') cursorId = update.cursorId;
       through = event.cursor;
     }
@@ -4000,7 +4003,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const fork = made.conversation;
       // Read again: a turn may have started while the chat was made.
       flushChunks(id);
-      const cut = forkPoint(row(id), body.at);
+      const now = row(id), cut = now && forkPoint(now, body.at);
       if (!cut) { await projects.chats.delete(fork); return refused(409, 'fork-unavailable'); }
       const repo = repoOf(id);
       emit(fork, 'forked', { from: id, title: conversation.title, ...(row(id).state === 'turn' && { working: true }) });
