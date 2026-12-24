@@ -3376,7 +3376,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-6 md:px-8 md:pt-8 md:pb-8"
           >
           {scrollEl && activeChat && isLive && <React.Suspense fallback={null}>
-            <LinkPreview container={scrollEl} store={store as PreviewStore} chat={activeChat.id} />
+            <LinkPreview container={chatMainRef.current ?? scrollEl} store={store as PreviewStore} chat={activeChat.id} github={!!githubRepo} />
           </React.Suspense>}
           <div
             ref={threadColMount}
@@ -4071,8 +4071,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   </>
                 }
               />
-              {linked.length > 0 && activeChat && <React.Suspense fallback={null}>
-                <LinkRow links={linked} compact={isPhone} onOpen={handleSelectThread} onUnlink={(c) => {
+              {(linked.length > 0 || (githubRepo && draft.includes("#"))) && activeChat && <React.Suspense fallback={null}>
+                <LinkRow links={linked} compact={isPhone} onOpen={handleSelectThread}
+                  pr={githubRepo && draft.includes("#") ? { chat: activeChat.id, draft, onRemove: setDraft } : undefined}
+                  onUnlink={(c) => {
                   patchDraft((d) => ({ ...d, names: d.names?.filter((n) => n.id !== c.id) })) // still in the box: words now, no link
                   void chatAct(activeChat, "unlink", c.id)
                 }} />
