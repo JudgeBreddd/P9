@@ -171,6 +171,21 @@ test('one answered between tries is not sent again', async (t) => {
   assert.equal(await s.wait(60_000), 1);
 });
 
+test('a phone removed, locked or switched off between tries gets no more of them', async (t) => {
+  for (const [name, change] of Object.entries({
+    removed: (s) => { s.db.exec("UPDATE devices SET state = 'revoked' WHERE id = 'phone'"); s.push.sweep(); },
+    locked: (s) => s.db.exec("UPDATE devices SET state = 'locked' WHERE id = 'phone'"),
+    off: (s) => s.push.off('phone'),
+    switched: (s) => s.save('phone', { needs: false }),
+  })) await t.test(name, async (t) => {
+    const s = fake(t, { answers: [500, 500] });
+    s.approval(); await s.wait();
+    assert.equal(await s.wait(2_000), 2, 'still wanted: tried again');
+    change(s);
+    assert.equal(await s.wait(60_000), 2);
+  });
+});
+
 test('unpairing deletes it; the same browser paired again is one browser; the keys are made once', (t) => {
   const s = fake(t), { key } = s.push.shown('phone');
   assert.equal(Buffer.from(key, 'base64url').length, 65);

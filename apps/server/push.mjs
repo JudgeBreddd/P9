@@ -40,6 +40,9 @@ export function createPush({ db, chat, asks, on = () => true, fetch = globalThis
   // An unpaired device's subscription goes with it, however it was unpaired (here, a reset, or a linked machine's word).
   const sweep = () => { db.prepare("DELETE FROM push_subscriptions WHERE device NOT IN (SELECT id FROM devices WHERE state != 'revoked')").run(); };
 
+  // Who gets this kind of alert now. A locked device gets none until its owner signs in on it again.
+  const takers = (kind) => db.prepare(`SELECT s.* FROM push_subscriptions s JOIN devices d ON d.id = s.device WHERE d.state = 'active' AND s.${kind} = 1`).all();
+
   // Everything that waits on the user, as { id, chat }: the app icon's number, and whether an alert is still wanted.
   // An archived chat's Ask stays open in the store, but is off the list the user works from.
   const waiting = () => [...chat.waiting(), ...(asks?.waiting() ?? [])].filter((w) => chat.info(w.chat)?.archived === false);
@@ -52,7 +55,7 @@ export function createPush({ db, chat, asks, on = () => true, fetch = globalThis
     for (const id of ids) looks.set(id, now);
   }
 
-  // One push. still: asked again before each retry, so one answered meanwhile is not sent.
+  // One push. still: asked again before each retry, so one answered meanwhile, or a device removed or locked, is not sent it.
   async function send({ endpoint, p256dh, auth }, message, { still = () => true, retries = RETRY_MS, urgency = 'high' } = {}) {
     if (!pushHost(endpoint)) { drop(endpoint); return { status: 400, error: 'push-host-refused' }; }
     let answer = 0;
@@ -89,11 +92,10 @@ export function createPush({ db, chat, asks, on = () => true, fetch = globalThis
       sweep();
       const all = waiting(), owed = all.some((w) => w.chat === id);
       const message = { title: String(chat.info(id)?.title || 'New chat').slice(0, 120), body: WORDS[name], chat: id, badge: all.length };
-      // A locked device gets none until its owner signs in on it again.
-      for (const row of db.prepare(`SELECT s.* FROM push_subscriptions s JOIN devices d ON d.id = s.device WHERE d.state = 'active' AND s.${kind} = 1`).all()) {
+      for (const row of takers(kind)) {
         // "Finished" would replace the chat's own alert that something there still waits.
         if (kind === 'finished' && owed && (row.needs || row.asks)) continue;
-        void send(row, message, { still: wanted, urgency: kind === 'finished' ? 'normal' : 'high' });
+        void send(row, message, { still: () => wanted() && takers(kind).some((t) => t.device === row.device && t.endpoint === row.endpoint), urgency: kind === 'finished' ? 'normal' : 'high' });
       }
     }, WAIT_MS));
     held.get(key).unref?.();
