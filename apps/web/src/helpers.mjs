@@ -276,10 +276,13 @@ export const quoted = (quotes, text) => [...(quotes || []).map(q => q.text.repla
 const CLOSERS = `[.!?"')\\] ]{0,20}`;
 const sentQuote = after => new RegExp(`(> .*(?:\\n> .*)*)(?:\\n\\nContext: "((?:(?!\\n\\n> )[^]){0,300}?)\\[quoted part\\](${after})"|(?!\\n\\nContext: "))(?=\\n\\n|$)`, 'y');
 const SENT_QUOTE = sentQuote(`(?:${CLOSERS}\\n\\s{0,20})??.{0,300}?`), PAST_CLOSER = sentQuote(`${CLOSERS}"${CLOSERS}\\n\\s{0,20}(?!> ).{1,300}?`);
-// The quote at `at`. A context left with an open quote mark ended on the reply's own closing one: read on past it.
+// The quote at `at`. When the text can be read two ways (a quote mark that ends a paragraph may close the Context line, or
+// be the reply's own or the comment's), it is read on past the first only if that pairs up the quote marks; else it is
+// not cut, so no one's words are drawn as another's. ponytail: an unpaired mark on both sides (6") can still fool it.
 const quoteAt = (text, at) => {
-  const read = re => { re.lastIndex = at; return re.exec(text); }, m = read(SENT_QUOTE);
-  return m?.[2] !== undefined && (m[1] + m[2] + m[3]).split('"').length % 2 === 0 && read(PAST_CLOSER) || m;
+  const read = re => { re.lastIndex = at; return re.exec(text); }, open = m => (m[1] + m[2] + m[3]).split('"').length % 2 === 0;
+  const m = read(SENT_QUOTE), past = m?.[2] !== undefined && read(PAST_CLOSER);
+  return !past ? m : open(m) && !open(past) ? past : null;
 };
 /** @param {string} text @returns {(string | { text: string, before: string, after: string })[]} */
 export function sentParts(text) {

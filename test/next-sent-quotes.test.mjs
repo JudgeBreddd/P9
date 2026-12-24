@@ -22,11 +22,18 @@ test('a sent message is cut back into its quotes and the words between them; any
     ['Press the button marked "Restart now"\n\nThen wait a minute. Done.', 'Restart now'],
     ['It said "Update failed."\n\nThen it stopped. Done.', 'Update failed'],
     ['It said "Update failed."\n\nThen it stopped. Done.', 'Update failed.'],
-    ['First line.\n\nThe pick. Then more.', 'First line.'], ['All of it', 'All of it'], ['One. Two.\n\nThree', 'Three'],
+    ['First line.\n\nThe pick. Then more.', 'First line.'],
   ]) for (const comment of ['why?', 'Say "yes"', 'Say "yes"\n\nand "no"', '']) {
     const q = { text: pick, ...quoteContext(reply, reply.indexOf(pick), pick.length), comment };
     assert.deepEqual(cut([q, Q2], ''), [part(q), ...(comment ? [comment] : []), part(Q2), Q2.comment], reply + ' / ' + pick + ' / ' + comment);
   }
+  // Text that reads two ways is not cut: neither the comment nor the reply's next words land on the wrong side.
+  const picked = (reply, pick, comment) => quoted([{ text: pick, ...quoteContext(reply, reply.indexOf(pick), pick.length), comment }], '');
+  for (const [reply, pick, comment] of [
+    ['Use a 6" pipe', 'pipe', 'Say "yes"'], ['One. Two.\n\nThree', 'Three', 'Say "yes"'],
+    ['Intro.\n\nIt said "One. Two. Three."\n\nNext para here. End.', '. Three', 'why?'],
+  ]) assert.deepEqual(sentParts(picked(reply, pick, comment)), [picked(reply, pick, comment)], reply);
+  for (const [reply, pick] of [['Use a 6" pipe', 'pipe'], ['One. Two.\n\nThree', 'Three']]) assert.equal(sentParts(picked(reply, pick, 'why "this" one?'))[1], 'why "this" one?', reply);
   for (const near of [
     'Read the deploy log', '', 'a > b', '>no space', 'Look:\n\n> the pick\n\nwhy?', // not a quote first
     '> the pick\nand the next line', // the quote runs into other words
