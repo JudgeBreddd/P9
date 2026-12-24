@@ -78,6 +78,7 @@ test('/next: a stopped chat says when it resumes, its buttons ask P9, the sideba
   const mark = page.locator('[data-slot="thread-limit"]');
   assert.equal(await mark.count(), 1);
   assert.match(await mark.getAttribute('title'), /^Resumes /);
+  assert.equal(await line.locator('p').evaluate((el) => getComputedStyle(el).fontFamily === getComputedStyle(document.body).fontFamily), true, 'the font of the lines above it');
   await shot('limit-waiting');
   await page.getByRole('button', { name: 'Chats sidebar' }).click();
   assert.match(await page.locator('[data-slot="bots-strip-chat"]').first().getAttribute('aria-label'), /Waiting for its usage limit to reset$/);
