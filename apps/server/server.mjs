@@ -24,11 +24,12 @@ import { createCommunity } from './community.mjs';
 import { createChat } from './chat.mjs';
 import { autoArchive as archiveUnused } from './auto-archive.mjs';
 import { deleteOld } from './retention.mjs';
-import { idleStop as stopUnused, subagentAtWork } from './idle-stop.mjs';
-import { startMemoryGuard } from './memory-guard.mjs';
-import { findCgroup } from './telemetry.mjs';
+import { chatSlice, idleStop as stopUnused, subagentAtWork } from './idle-stop.mjs';
+import { readMachine, readSlice, startMemoryGuard } from './memory-guard.mjs';
+import { biggestCommand, stopCommand } from './chat-command.mjs';
 const P9_IDLE_CHECK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_IDLE_CHECK_MS) > 0 ? Number(process.env.P9_IDLE_CHECK_MS) : 300_000; // tests: check sooner
 const P9_KEEP_WARM_MS = process.env.P9_TEST_HOME && Number(process.env.P9_KEEP_WARM_MS) > 0 ? Number(process.env.P9_KEEP_WARM_MS) : 60_000;
+const P9_LIMIT_CHECK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_LIMIT_CHECK_MS) > 0 ? Number(process.env.P9_LIMIT_CHECK_MS) : 30_000;
 const P9_LINK_SYNC_MS = process.env.P9_TEST_HOME && Number(process.env.P9_LINK_SYNC_MS) > 0 ? Number(process.env.P9_LINK_SYNC_MS) : 300_000; // tests: sync sooner
 import { createMcp } from './mcp.mjs';
 import { createLifecycle } from './lifecycle.mjs';
@@ -37,6 +38,7 @@ import { createMacros, attachLine } from './macros.mjs';
 import { createProcessRunner } from './macro-process.mjs';
 import { createGit, ghApi, ghWhy, githubCheckout } from './git-actions.mjs';
 import { createGithubCache } from './github-cache.mjs';
+import { createPrChecks } from './pr-checks.mjs';
 import { createPrComments } from './pr-comments.mjs';
 import { createPrReview } from './pr-review.mjs';
 import { previewSock } from './preview-sock.mjs';
@@ -114,7 +116,7 @@ const STARTER_AGENTS = '# My workspace\n\nAgents working in this folder read thi
 const STARTER_WAITING = '# Needs you\n\nAgents put a note here when they need your answer or your OK. Each .md file in this folder shows\n'
   + 'on Mission Control as an item that needs you, until it is moved or deleted.\n';
 const webRoot = fileURLToPath(new URL('../web/dist/', import.meta.url));
-const types = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
+const types = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.webp': 'image/webp' };
 
 export function authorize(headers, method, transport, credentials) {
   // The desktop check. The remote listener never accepts desktop credentials, proxy headers or source IP.
@@ -183,7 +185,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     get STARTER_AGENTS() { return STARTER_AGENTS; }, get STARTER_SETTINGS() { return STARTER_SETTINGS; },
     get STARTER_WAITING() { return STARTER_WAITING; }, get WIZARD_KEYS() { return WIZARD_KEYS; },
     get allowed() { return allowed; }, get lastRuns() { return lastRuns; },
-    get api() { return api; }, get app() { return app; }, get autoArchive() { return autoArchive; }, get deleteArchived() { return deleteArchived; }, get idleStop() { return idleStop; }, get chat() { return chat; }, get drafts() { return drafts; },
+    get api() { return api; }, get app() { return app; }, get autoArchive() { return autoArchive; }, get deleteArchived() { return deleteArchived; }, get idleStop() { return idleStop; }, get memoryRoom() { return memoryRoom; }, get chat() { return chat; }, get drafts() { return drafts; },
     get existing() { return existing; }, get greeting() { return greeting; }, get telemetryTab() { return telemetryTab; }, get instance() { return instance; }, get json() { return json; },
     get ledger() { return ledger; }, get lifecycle() { return lifecycle; }, get loose() { return loose; },
     get mcp() { return mcp; }, get mission() { return mission; }, set mission(v) { mission = v; }, get planFor() { return planFor; }, get present() { return present; },
@@ -209,16 +211,28 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const idleStop = (only) => stopUnused({ chat, db: ledger.db, only, kept: (id) => mcp.ownerAsks?.warm.kept(id) }); // the idle-chats stop
   // Near p9.slice's cap, the oldest quiet chat stops (memory-guard.mjs). Tests name a fake slice folder.
   const testing = process.env.P9_TEST_HOME;
-  const memory = startMemoryGuard({ dir: testing ? process.env.P9_TEST_SLICE : findCgroup().slice,
+  const slice = testing ? process.env.P9_TEST_SLICE : chatSlice();
+  const machineNow = () => (!testing ? readMachine() : process.env.P9_TEST_MACHINE ? readMachine({ proc: process.env.P9_TEST_MACHINE, cgroup: process.env.P9_TEST_MACHINE }) : Promise.resolve(null));
+  // What a memory limit is judged by: this machine's RAM and what P9 holds that the kernel cannot drop.
+  const memoryRoom = async () => {
+    const [m, r] = await Promise.all([machineNow(), slice ? readSlice(slice) : null]);
+    return { ...(m && { total: m.total }), used: r?.held ?? 0 };
+  };
+  const memory = startMemoryGuard({ dir: slice, machine: machineNow,
+    scopes: () => chat.scopes(),
+    // The chats that could stop now, by the idle stop's own rules, none stopped.
+    idle: () => { const ids = []; stopUnused({ chat, db: ledger.db, oldest: Infinity, stop: (id) => { ids.push(id); return true; } }); return ids; },
+    command: async (folder) => biggestCommand(folder),
+    tell: (id, text) => { chat.remark(id, text).catch(() => {}); },
     // Under the test home it checks only when a test asks, so a slow test machine says nothing to other tests' screens.
     everyMs: testing ? Number(process.env.P9_MEMORY_CHECK_MS) || 0 : undefined,
     // Never in Settings > Chats: no chat stops for memory until the cap is at its limit (AT), where P9 itself slows down.
     // At the limit a job its agent left running (idle-stop.mjs scopeJob: a build tool's daemon too) holds no chat.
-    act: (level) => {
+    act: (level, except) => {
       const list = chat.list(undefined, chat.liveFamily()), byId = new Map(list.map((c) => [c.id, c]));
       const live = list.filter((c) => chat.isLive(c.id)).map((c) => ({ id: c.id, state: c.state }));
       if (level !== 'at' && !chat.stopAfter()) return { live, stopped: [] };
-      return { live, stopped: stopUnused({ chat, db: ledger.db, oldest: 1, list, ...(level === 'at' ? { job: () => false } : {}) }).map((id) => ({ id, title: byId.get(id)?.title })) };
+      return { live, stopped: stopUnused({ chat, db: ledger.db, oldest: 1, list, except, ...(level === 'at' ? { job: () => false } : {}) }).map((id) => ({ id, title: byId.get(id)?.title })) };
     } });
   // archived = done with: stop it once idle. Archives in one turn (the unused-chats check's many) share one pass.
   let archivedNow = null;
@@ -258,9 +272,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   chat.macroHooks(macros.hooks); // U11 hooks: settle
   // The one GitHub reader: a change in what it keeps wakes the live poll, and a changed link drops or reads a repository.
   const github = createGithubCache({ db: ledger.db, gh: ghApi, why: ghWhy, changed: chat.wakeAll });
+  chat.githubCache(github);
   chat.projectsChanged(github.relinked);
   const git = createGit({ link: chat.macroLink, cache: github, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
   const prComments = createPrComments({ linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request comments
+  const prChecks = createPrChecks({ linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request checks
   const prReview = createPrReview({ db: ledger.db, chat, link: chat.macroLink, linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request review
   const machine = createMachine({ db: ledger.db, version: VERSION });
   let links = null;
@@ -865,6 +881,12 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat/:id/unhold', async (c) => reply(c, await chat.unhold(c.req.param('id'), await json(c))));
   // A waiting message's words, edited where it waits. An edited one needs its editor signed in too, not only its sender (chat.mjs editHeld).
   api.post('/chat/:id/held-text', async (c) => reply(c, chat.editHeld(c.req.param('id'), await json(c), c.req.header('x-p9-op'))));
+  // Stop command (memory-guard.mjs): ends the one command a memory notice named, never the chat.
+  api.post('/chat/:id/stop-command', async (c) => {
+    const body = await json(c), unit = chat.scopeOf(c.req.param('id'));
+    if (!body || typeof body !== 'object' || Object.keys(body).sort().join() !== 'pid,start' || !Number.isSafeInteger(body.pid) || !/^\d{1,20}$/.test(body.start)) return c.json({ error: 'bad-request' }, 400);
+    return reply(c, unit && slice ? await stopCommand(path.join(slice, unit + '.scope'), body) : { status: 409, error: 'command-gone' });
+  });
   api.post('/chat/:id/stop', async (c) => reply(c, await chat.stop(c.req.param('id'), c.req.header('content-type') ? await json(c) : {})));
   // Hand off (PH5): the chat stops; a new P9 terminal opens in its folder with the claude command typed in. The user
   // presses Enter, so nothing reaches claude.ai before they do.
@@ -944,6 +966,17 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/asks/setting', async (c) => { const body = await json(c).catch(() => null); return asked(c, mcp.ownerAsks?.setOn(body?.on, body?.warm)); });
   api.post('/asks/:id/answer', async (c) => asked(c, await mcp.ownerAsks?.answer(c.req.param('id'), await json(c).catch(() => null))));
   api.post('/asks/:id/withdraw', (c) => asked(c, mcp.ownerAsks?.withdraw(c.req.param('id'), 'user')));
+  // A chat a usage limit stopped (limit-resume.mjs): the Settings switch, and each chat's own row and buttons, on the
+  // desktop and a signed-in phone. No MCP tool.
+  const only = (body, key) => body && typeof body === 'object' && Object.keys(body).join() === key ? body[key] : undefined;
+  api.get('/limit-resume', (c) => planned(c, mcp.limitResume ? { on: mcp.limitResume.on() } : { error: 'limit-resume-unavailable' }));
+  api.post('/limit-resume', async (c) => { const on = only(await json(c).catch(() => null), 'on');
+    return planned(c, typeof on !== 'boolean' ? { error: 'request-refused' } : mcp.limitResume ? { on: mcp.limitResume.setOn(on) } : { error: 'limit-resume-unavailable' }); });
+  api.get('/chat/:id/limit', (c) => planned(c, { limit: mcp.limitResume?.view(c.req.param('id')) ?? null }));
+  api.post('/chat/:id/limit', async (c) => { const id = c.req.param('id'), action = only(await json(c).catch(() => null), 'action');
+    if (!['at-reset', 'now', 'cancel'].includes(action)) return planned(c, { error: 'request-refused' });
+    const done = mcp.limitResume ? await mcp.limitResume.act(id, action) : { error: 'limit-resume-unavailable' };
+    return planned(c, done.error ? done : { limit: mcp.limitResume.view(id) }); });
   // Git actions (SECURITY.md § Git actions): the chat folder's status, the card's commit, push and the
   // rest, and the linked repo's PRs and issues; the desktop and a signed-in phone, no MCP tool.
   api.get('/chat/:id/git', async (c) => reply(c, await git.status(c.req.param('id'), c.req.query('folder'))));
@@ -960,9 +993,14 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/github/:number/comments', async (c) => reply(c, await prComments.read(c.req.param('id'), c.req.param('number'))));
   api.post('/chat/:id/github/:number/comments', async (c) => reply(c,
     await prComments.act(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
-  api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'), c.req.query('wide') === '1', c.req.query('fresh') === '1')));
+  // Its checks, one check's log (?job=, and &whole=1 for all of it), and the user's Run again (SECURITY.md § Pull request checks).
+  api.get('/chat/:id/github/:number/checks', async (c) => reply(c, c.req.query('job') === undefined ? await prChecks.read(c.req.param('id'), c.req.param('number'))
+    : await prChecks.log(c.req.param('id'), c.req.param('number'), c.req.query('job'), c.req.query('whole') === '1')));
+  api.post('/chat/:id/github/:number/checks', async (c) => reply(c,
+    await prChecks.act(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
+  api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'), c.req.query('wide') === '1', c.req.query('fresh') === '1', c.req.query('refs') === '1')));
   api.get('/chat/:id/github/:number', async (c) => reply(c,
-    await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1', c.req.query('kept') === '1')));
+    await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1', c.req.query('kept') === '1', c.req.query('summary') === '1')));
   api.get('/chat/:id/github/:number/artifacts', async (c) => reply(c, await git.artifacts(c.req.param('id'), c.req.param('number'))));
   api.get('/chat/:id/github/:number/artifacts/:artifact/:picture', async (c) => reply(c,
     await git.artifactPicture(c.req.param('id'), c.req.param('number'), c.req.param('artifact'), c.req.param('picture'))));
@@ -1052,13 +1090,6 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   });
   // The person's machines on the tailnet, for the list Link starts from: the desktop's, before the shared route that gives a phone the name alone.
   app.get('/machines/tailnet', async (c) => c.json(await tailnet({ hosts: await sshHosts() })));
-  // Send to server (D14, threat model row 51, move.mjs): the desktop moves a chat; the phone never sees these routes.
-  app.post('/chat/:id/send-away', async (c) => reply(c, await chat.sendAway(c.req.param('id'))));
-  app.get('/chat/:id/move-part', async (c) => reply(c, await chat.part(c.req.param('id'), c.req.query('kind'), Number(c.req.query('offset')))));
-  app.post('/chat/:id/moved', async (c) => reply(c, await chat.moved(c.req.param('id'), await json(c))));
-  app.post('/chat-import/:id/part', async (c) => reply(c, await chat.take(c.req.param('id'), await json(c))));
-  app.post('/chat-import/:id/cancel', async (c) => reply(c, await chat.cancelUpload(c.req.param('id'))));
-  app.post('/chat-import/:id', async (c) => reply(c, await chat.land(c.req.param('id'), await json(c))));
   // Send files over the tunnel (item 23, xfer.mjs): desktop main copies a folder between two daemons; never the phone's.
   app.post('/xfer/manifest', async (c) => reply(c, await xfer.manifest(await json(c))));
   app.get('/xfer/file', async (c) => reply(c, await xfer.file(c.req.query('path'), Number(c.req.query('offset')), c.req.query('root'))));
@@ -1259,6 +1290,16 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const { error, ...result } = await mcp.saveBoard(body.space, body.board, body.base, body.confirm, body.file);
     return c.json(error ? { error, ...result } : result, !error ? 200 : error === 'registry-read-only' ? 403 : ['space-changed', 'hash-conflict', 'board-changed'].includes(error) ? 409 : ['save-failed', 'file-missing'].includes(error) ? 500 : 400);
   });
+  // Send to server (threat model row 51, move.mjs): a chat moves to another P9, its pieces carried by the desktop over ssh or
+  // by a signed-in page between two linked machines.
+  const optional = async (c) => (c.req.header('content-type') ? await json(c) ?? {} : {});
+  api.get('/chat/:id/move', async (c) => reply(c, await chat.moveState(c.req.param('id'), c.req.query('carry'))));
+  api.post('/chat/:id/send-away', async (c) => reply(c, await chat.sendAway(c.req.param('id'), await optional(c))));
+  api.get('/chat/:id/move-part', async (c) => reply(c, await chat.part(c.req.param('id'), c.req.query('kind'), Number(c.req.query('offset')), c.req.query('move'), c.req.query('size') === undefined ? undefined : Number(c.req.query('size')))));
+  api.post('/chat/:id/moved', async (c) => reply(c, await chat.moved(c.req.param('id'), await json(c), !!c.get('device'))));
+  api.post('/chat-import/:id/part', async (c) => reply(c, await chat.take(c.req.param('id'), await json(c))));
+  api.post('/chat-import/:id/cancel', async (c) => reply(c, await chat.cancelUpload(c.req.param('id'), await optional(c))));
+  api.post('/chat-import/:id', async (c) => reply(c, await chat.land(c.req.param('id'), await json(c))));
   // Devices and linked machines: the desktop, or a signed-in phone. A linked machine's window (link:<id>) reads them and
   // changes nothing here: what it approved would outlive its own unlinking.
   const actor = (c) => c.get('device') ?? 'desktop';
@@ -1337,6 +1378,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   archiveTimers.push(setInterval(() => { try { idleStop(); } catch { /* the next check tries again */ } }, P9_IDLE_CHECK_MS));
   // the keep-warm message to a long chat waiting on an Ask, when its cache hour is nearly up.
   archiveTimers.push(setInterval(() => { mcp.ownerAsks?.warm.tick(subagentAtWork).catch(() => { /* the next check tries again */ }); }, P9_KEEP_WARM_MS));
+  // The chats a usage limit stopped, whose usage has reset.
+  archiveTimers.push(setInterval(() => { mcp.limitResume?.tick().catch(() => { /* the next check tries again */ }); }, P9_LIMIT_CHECK_MS));
   // Deleted items past their keep time: at start, then every 15 minutes.
   if (recovery) { void pruneDeleted(recovery); archiveTimers.push(setInterval(() => void pruneDeleted(recovery), 15 * 60_000)); }
   // Linked machines: the device lists both ways shortly after the start, then every 5 minutes, so a revoke made while

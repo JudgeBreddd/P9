@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, readFile, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, readFile, stat } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { daemon, http, authenticated } from './helpers.mjs';
 import { shapeHtml, answerOf } from '../apps/web/src/k9/widgets/data.mjs';
@@ -114,4 +115,29 @@ test('MC-20: refresh 300 on a section runs its tile once in 31 s while a default
   await new Promise((done) => setTimeout(done, 31000));
   for (const id of ['list', 'stat']) assert.ok((await tile(instance, id)).body.shape, id);
   assert.deepEqual([await ran(instance, 'list'), await ran(instance, 'stat')], ['x', 'xx'], 'refresh 300 kept the answer; the default ran again after 30 s');
+});
+
+test('MC-20: a wall clock that steps back does not hold a tile past its refresh', { timeout: 30000 }, async (t) => {
+  const { createMission } = await import('../apps/server/mission.mjs');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-mc20-')), workspace = path.join(dir, 'ws');
+  await mkdir(path.join(workspace, 'hub'), { recursive: true });
+  await writeFile(path.join(workspace, SETTINGS.registry), JSON.stringify({ scripts: SCRIPTS, apps: [], pages: [] }));
+  await writeFile(path.join(workspace, SETTINGS.space), JSON.stringify(SPACE));
+  const mission = createMission({ workspace, recovery: path.join(dir, 'recovery'), settings: SETTINGS, instance: 'mc20-' + process.pid });
+  t.after(() => mission.stopAll());
+  const wall = Date.now.bind(Date), steady = performance.now.bind(performance);
+  let wallAhead = 0, steadyAhead = 0;
+  t.mock.method(Date, 'now', () => wall() + wallAhead);
+  t.mock.method(performance, 'now', () => steady() + steadyAhead);
+  assert.equal((await mission.allow({ id: 'tile-stat' })).status, 200);
+  assert.ok((await mission.data('tile-stat')).shape);
+  // 31 s pass, and the wall clock is set back further than that on the way.
+  steadyAhead = 31000;
+  wallAhead = -1200;
+  assert.ok((await mission.data('tile-stat')).shape);
+  assert.equal(await ran({ workspace }, 'stat'), 'xx', 'the tile ran again after its 30 s');
+  // A sleeping computer stops the monotonic clock; the wall clock shows the time that passed.
+  wallAhead += 31000;
+  assert.ok((await mission.data('tile-stat')).shape);
+  assert.equal(await ran({ workspace }, 'stat'), 'xxx', 'the tile ran again after a sleep');
 });

@@ -534,7 +534,7 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
       } };
     }, { LIST, HISTORY, OPEN });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-    const reads = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'githubReference' && !c[1].kept).map(c => ({ id: c[1].id, number: c[1].number })));
+    const reads = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'githubReference' && !c[1].kept && !c[1].summary).map(c => ({ id: c[1].id, number: c[1].number })));
     const view = n => page.getByRole('dialog', { name: `#${n} Phone settings` });
     // Escape goes to whatever has focus, and the view takes it a moment after it shows (over a phone's drawer too).
     const shut = async n => {

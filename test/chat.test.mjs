@@ -1125,6 +1125,7 @@ test('every process the server starts gets childEnv(); only launchTree adds name
   const FIXED = { P9_PHONE: 'terminal opened from the phone', P9_NO_GREETING: 'terminal welcome hidden',
     GIT_TERMINAL_PROMPT: 'git never asks', GIT_OPTIONAL_LOCKS: 'git status takes no lock', SSH_ASKPASS_REQUIRE: 'git never asks', GIT_PAGER: 'git never pages', GH_PROMPT_DISABLED: 'gh never asks (Capcom\'s PR watch)',
     PATH: 'toolPath(): the daemon\'s own node folder too, for pnpm', CI: 'the update\'s pnpm runs non-interactive',
+    LC_ALL: 'a Mac\'s ps answers in one language', TZ: 'a Mac\'s ps answers in one time zone',
     P9_SCRIPT_SOCKET: 'O189: a sprint script\'s run, the desktop socket', P9_SCRIPT_TOKEN: 'O189: a sprint script\'s run, its own token',
     // MC-15 shell-edits.mjs: its snapshot's private git folder; the values are paths it builds or constants, none read from the repo.
     GIT_NO_LAZY_FETCH: 'MC-15: a snapshot fetches no missing object', GIT_DIR: 'MC-15: the snapshot\'s private git folder',
@@ -1270,7 +1271,7 @@ test('agents see only allowlisted environment names, in a new session and a resu
   // A unit without a PATH line still finds tmux in ~/.local/bin, once, after the system directories.
   assert.equal(childEnv({ HOME: '/h', PATH: '/usr/bin' }, 'linux').PATH, '/usr/bin:/h/.local/bin:/h/.local/share/p9/bin');
   assert.equal(childEnv({ HOME: '/h', PATH: '/h/.local/bin:/usr/bin' }, 'linux').PATH, '/h/.local/bin:/usr/bin:/h/.local/share/p9/bin');
-  assert.equal(childEnv({ HOME: '/h', PATH: '/usr/bin' }, 'darwin').PATH, '/usr/bin');
+  assert.equal(childEnv({ HOME: '/h', PATH: '/usr/bin' }, 'darwin').PATH, '/usr/bin:/h/.local/bin:/h/.local/share/p9/bin');
   console.log(`PASS child env: agent saw ${fresh.length} names (no sentinel, no API key), same after resume`);
 });
 

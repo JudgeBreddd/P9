@@ -1,6 +1,6 @@
 // F10 (0.1.9): one command registry (apps/web/src/commands.mjs). The palette's rows and the shell's shortcuts are one list:
 // a row shows its key, the key runs the row's own run(), and a row whose when() fails is neither listed nor run by its key.
-// The window's Ctrl K list and keys: next-live-2 'Ctrl+K opens the command list' and next-chat-layout's Ctrl Tab test.
+// The window's Ctrl K list and keys: next-live-3 'Ctrl+K opens the command list' and next-chat-layout's Ctrl Tab test.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { commands } from '../apps/web/src/commands.mjs';

@@ -14,6 +14,7 @@ import { setupApply } from "./remote-notices"
 import { SETUP_NAMES, WINDOW_ONLY } from "../helpers.mjs"
 import { ago } from "./live-store.mjs"
 import { serviceNote } from "../wiz-err.mjs"
+import { keyText } from "./keys.mjs"
 
 type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null }
 const LEVEL: Record<string, string> = { ok: "bg-success", warn: "bg-status-interrupted", bad: "bg-destructive" }
@@ -78,7 +79,7 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
         data-slot="bell"
         data-items={rows.length}
         aria-label={"Notification Center" + (n ? ` (${n})` : "")}
-        title={"Notification Center" + (n ? ` (${n})` : "") + " · Ctrl Shift N"}
+        title={"Notification Center" + (n ? ` (${n})` : "") + " · " + keyText("Ctrl Shift N")}
         onClick={() => setShown(true)}
         className="relative size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground"
       >
@@ -164,6 +165,8 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
             <div className="flex items-center gap-2">
               {win.back && <Button variant="outline" size="sm" onClick={() => leave(true)}>Back</Button>}
               <span className="flex-1" />
+              {win.a.chat && chats.some((c) => c.id === win.a.chat) && <Button variant="outline" size="sm" onClick={() => { alertWindow.close(); openChat(win.a.chat!) }}>Open chat</Button>}
+              {win.a.command && <Button variant="outline" size="sm" onClick={() => { alertWindow.close(); void import("./stop-command").then((m) => m.stopCommand(win.a)) }}>Stop command</Button>}
               {win.a.restart && p9()?.restartService && <Button variant="outline" size="sm" onClick={() => { alertWindow.close(); restart() }}>Restart P9</Button>}
               <Button variant="outline" size="sm" onClick={() => { drop(win.a); leave(win.back) }}>Dismiss</Button>
             </div>

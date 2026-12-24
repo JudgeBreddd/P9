@@ -84,8 +84,9 @@
       "source": "_engine/registry/ui/ask-card.tsx",
       "target": "src/components/ui/ask-card.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "3ab165cfa2c8b8b695658a031d97a5bb58dc100e5518ae8a4896d1f9f386ec7f",
-      "origin": "deeplethe/solid-glass/ask-card"
+      "sha256": "609d36c89348d8b3dbf87ee33e44300b51d5de8165ca6334b0cee655ba92cba2",
+      "origin": "deeplethe/solid-glass/ask-card",
+      "customizations": "No longer matches source at commit: the answers are Button parts, with an outline on keyboard focus. Not in DUWOP yet; carry over."
     },
     {
       "registry": "composer",
@@ -132,8 +133,9 @@
       "source": "_engine/registry/ui/tag.tsx",
       "target": "src/components/ui/tag.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "2f1b734d1ec6524cd7f395e941cd3229c208aebcae238cab4bd15b6fe78c8938",
-      "origin": "deeplethe/solid-glass/tag"
+      "sha256": "166466024b6fded44891d0e3081f98d4ae364bfed36da379bbf311ba685f471d",
+      "origin": "deeplethe/solid-glass/tag",
+      "customizations": "No longer matches source at commit: the uploading icon uses the Spinner part. Not in DUWOP yet; carry over."
     },
     {
       "registry": "toast",
@@ -148,8 +150,9 @@
       "source": "_engine/registry/ui/tool-steps.tsx",
       "target": "src/components/ui/tool-steps.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "c8488fa8c91d8252ce4d05dea00eb61bfcac7c360e9d4de564fa7ed2b5aad30e",
-      "origin": "deeplethe/solid-glass/tool-steps"
+      "sha256": "542a1ea4604287f5e94b357b23553c4c1a60a54da1fb6f1de39b27ca4e3f5909",
+      "origin": "deeplethe/solid-glass/tool-steps",
+      "customizations": "No longer matches source at commit: the two folds are the Collapsible part. Not in DUWOP yet; carry over."
     },
     {
       "registry": "turn-status",
@@ -212,8 +215,9 @@
       "source": "_engine/registry/ui/focus-switcher.tsx",
       "target": "src/components/ui/focus-switcher.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "5d7d32d948058a5e5990ec0d679f43389bce0d47b4233425c96f066b32cc3150",
-      "origin": "p9/composed/focus-switcher"
+      "sha256": "a3c74d14ef47a199e1fd70a11b1f2149a388bac35175e95826b668e96e1d22d6",
+      "origin": "p9/composed/focus-switcher",
+      "customizations": "No longer matches source at commit: the switch is the ToggleGroup part. Not in DUWOP yet; carry over."
     },
     {
       "registry": "goal-bar",
@@ -228,7 +232,7 @@
       "source": "_engine/registry/ui/macro-card.tsx",
       "target": "src/components/ui/macro-card.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "22b10c9f2b5b5fe911e2edc53edbcab598542e91b94bb6e3ff30afd3d2328276",
+      "sha256": "8e1ee14c72b10559dd4e7fe1a1111047fb6de55bb10af2a9102c5bc4b196a68c",
       "origin": "p9/composed/macro-card"
     },
     {
@@ -244,7 +248,7 @@
       "source": "_engine/registry/ui/sidebar-nav.tsx",
       "target": "src/components/ui/sidebar-nav.tsx",
       "commit": "aadae429d884d898f27d9549e704ba14a0ea55d9",
-      "sha256": "98e8eb7c3fa166740342bca1c8fb5ac0e1c7a2cb1fb6a29d8e5fe24923f7b8bd",
+      "sha256": "ef271af6395ffc6505e353734bf0a9172f879bf33633a490c2d228713645deb8",
       "origin": "p9/composed/sidebar-nav"
     },
     {
@@ -348,7 +352,7 @@
       "source": "_engine/registry/ui/workspace-panel.tsx",
       "target": "src/components/ui/workspace-panel.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "88bb0adeb4cee4de047df8c2c5361ead99d6ff22df133622c6dc97fd49aa3b82",
+      "sha256": "cad3790815c55a73665f05cab3c11d58985edd44cef4a4daad078d60f8683a0e",
       "origin": "p9/composed/workspace-panel"
     },
     {
@@ -390,6 +394,22 @@
       "sha256": "69976334cbb140b67ac1107f34436e1dd5ce326e579876c16ccbe5d16d894007",
       "origin": "p9/composed/code-view",
       "customizations": "Not in DUWOP yet; carry over."
+    },
+    {
+      "registry": "badge",
+      "source": "shadcn base-nova badge",
+      "target": "src/components/ui/badge.tsx",
+      "sha256": "608015da72625f30f577be616afb3098b6f1a2cc33bd5a59edc0dafc7397f840",
+      "origin": "shadcn/base-nova/badge",
+      "customizations": "P9 cn path. Not in DUWOP yet; carry over."
+    },
+    {
+      "registry": "spinner",
+      "source": "shadcn base-nova spinner",
+      "target": "src/components/ui/spinner.tsx",
+      "sha256": "0782a49c0731c46237faa99273ab5d3086ed4afcbc56d133b2003650e8fe8e0b",
+      "origin": "shadcn/base-nova/spinner",
+      "customizations": "P9 cn path, lucide icon written out. Not in DUWOP yet; carry over."
     }
   ],
   "note": "Every pinned vendor file in P9, one list. Entries without their own repository/commit come from JudgeBreddd/DUWOP at the top-level commit, or the entry's commit. `origin` is where a component first came from before it moved into DUWOP. Checked by scripts/check-component-pins.mjs (and gate.mjs duwopPins); target is relative to apps/web.",

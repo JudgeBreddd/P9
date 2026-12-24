@@ -1,7 +1,8 @@
 import * as React from "react"
-import { Loader2, X } from "lucide-react"
+import { X } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { Spinner } from "@/components/ui/spinner"
 
 /**
  * Something attached to what is being written: a tool, a file, a folder. A
@@ -56,7 +57,7 @@ function Tag({
         />
       )}
       <span className={cn("relative flex", error ? "text-destructive" : "text-muted-foreground")}>
-        {error ? <X /> : going ? <Loader2 className="animate-spin" /> : icon}
+        {error ? <X /> : going ? <Spinner aria-hidden="true" /> : icon}
       </span>
       <span className="relative truncate">{children}</span>
       {/* As wide as "100%" from the start, so the tag does not grow, and push its neighbours along, as the count gains a digit. */}

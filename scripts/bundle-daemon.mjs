@@ -41,14 +41,14 @@ export async function bundleDaemon(root, out) {
   // its absence: the doctor could not start). telemetry.mjs and memory.mjs are worker threads, loaded by path (memory.mjs imports secret-rules.mjs, both import failures.mjs). events.cjs runs on
   // its own when the daemon is gone (the unit's ExecStopPost, windows-host.ps1). All of them import
   // only Node's standard library and each other.
-  for (const file of ['mcp-relay.mjs', 'windows.mjs', 'child-env.mjs', 'daemon-client.mjs', 'deps.mjs', 'agents.mjs', 'telemetry.mjs', 'memory.mjs', 'checkpoint.mjs', 'failures.mjs', 'secret-rules.mjs', 'anymouse.mjs', 'update.mjs', 'pieces.mjs', 'ledger.mjs', 'process-tree.mjs', 'heartbeat.mjs', 'events.cjs']) await cp(path.join(root, 'apps', 'server', file), path.join(out, 'apps', 'server', file));
+  for (const file of ['mcp-relay.mjs', 'windows.mjs', 'child-env.mjs', 'daemon-client.mjs', 'deps.mjs', 'agents.mjs', 'telemetry.mjs', 'memory.mjs', 'checkpoint.mjs', 'failures.mjs', 'secret-rules.mjs', 'anymouse.mjs', 'update.mjs', 'pieces.mjs', 'ledger.mjs', 'process-tree.mjs', 'memory-limit.mjs', 'heartbeat.mjs', 'launchd.mjs', 'events.cjs']) await cp(path.join(root, 'apps', 'server', file), path.join(out, 'apps', 'server', file));
   // p9 doctor (scripts/doctor.mjs) runs from the daemon copy: it compares versions with update.mjs (which imports pieces.mjs,
   // windows.mjs and child-env.mjs) and reads the update state through rollback.mjs, which links an
   // issue through anymouse.mjs. Both import only Node's standard library and each other. It also reads the chat database's
-  // schema (ledger.mjs, inlined in main.mjs, so copied whole), the slice name (process-tree.mjs, imports child-env.mjs and heartbeat.mjs) and
+  // schema (ledger.mjs, inlined in main.mjs, so copied whole), the slice name and limit (process-tree.mjs, memory-limit.mjs, which import only child-env.mjs and heartbeat.mjs) and
   // tests Server mode (desktop/remote.mjs, imports daemon-client.mjs). It updates the
   // server as the app does (desktop/server-update.mjs, imports daemon-client.mjs, update.mjs and pieces.mjs).
-  for (const file of ['rollback.mjs', 'remote.mjs', 'server-update.mjs']) await cp(path.join(root, 'apps', 'desktop', file), path.join(out, 'apps', 'desktop', file));
+  for (const file of ['rollback.mjs', 'mac-swap.mjs', 'remote.mjs', 'server-update.mjs']) await cp(path.join(root, 'apps', 'desktop', file), path.join(out, 'apps', 'desktop', file));
   const modulesDir = path.join(out, 'node_modules');
   const claudeAcp = await packageDir(root, '@agentclientprotocol/claude-agent-acp');
   modules.push(...await bundle(path.join(claudeAcp, 'dist', 'index.js'), path.join(modulesDir, '@agentclientprotocol', 'claude-agent-acp', 'dist', 'index.js')));
