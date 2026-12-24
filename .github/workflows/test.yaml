@@ -96,6 +96,13 @@ jobs:
             if [ -n "$files" ] && ! grep -qv '\.md$' <<<"$files" && ! grep -qE '^(LICENSES\.md|docs/guide\.md|third-party/)' <<<"$files"; then heavy=false; fi
           fi
           echo "heavy=$heavy" >> "$GITHUB_OUTPUT"; echo "heavy jobs: $heavy"
+      - name: Report PR code size
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: |
+          if ! timeout 30s python3 scripts/count-code.py . HEAD^1 HEAD >> "$GITHUB_STEP_SUMMARY"; then
+            echo 'PR code size could not be measured.' >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
