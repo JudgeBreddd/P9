@@ -1380,6 +1380,20 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (el) setRowGo(null)
   })
   const rowPr = rowGo?.id === activeId && Date.now() - rowGo.at <= 5000 ? rowGo.pr : undefined
+  // An Ask's #N is the PR of the asking chat's repository. The open chat's view reads that same repository: it opens here.
+  // Another one (a worker's, listed in a front chat): that chat opens, then its view, as a sidebar row's PR number does.
+  const askProse = (ask: UserAsk) => {
+    const t = chats.find((c) => c.id === ask.chat), repo = t && githubOf(t)?.repo
+    if (!t || !repo) return undefined
+    // Another machine's chat reads through its own machine.
+    return (text: string) => repo === githubRepo && t.machineId === activeChat?.machineId ? <GitHubText text={text} /> : <span onClick={(e) => {
+      const number = (e.target as Element).closest<HTMLElement>("[data-github-reference]")?.dataset.githubReference
+      if (!number) return
+      e.stopPropagation() // the open chat's view would read its own repository
+      if (!floatStack) closeCards()
+      goRow(t, Number(number))
+    }}><GitHubText text={text} /></span>
+  }
   // Why a file was not attached (the old screen's words), under the box until the next send or another chat. A send clears
   // it, so one shown is newer than the chat's sendError and is said first.
   const [attachSay, setAttachSay] = React.useState<string | null>(null)
@@ -3061,7 +3075,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     <div key={ask.id} className="flex flex-col gap-1">
                     {ask.from && <p data-slot="ask-from" className="truncate text-xs text-muted-foreground">From {ask.from}</p>}
                     <React.Suspense fallback={null}>
-                    <AskBlock ask={ask} onAnswer={(text) => answerAsk(ask.id, text, "list")}
+                    <AskBlock ask={ask} prose={askProse(ask)} onAnswer={(text) => answerAsk(ask.id, text, "list")}
                       onJump={inChat ? () => {
                         if (!floatStack) closeCards()
                         document.querySelector(`[data-ask-block="${CSS.escape(ask.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })
@@ -3501,7 +3515,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   const ask = msg.userAsk
                   return (
                     <div key={msg.id} data-ask-block={ask.id} className="min-w-0">
-                      <React.Suspense fallback={null}><AskBlock ask={ask} onAnswer={(text) => answerAsk(ask.id, text, "chat")} /></React.Suspense>
+                      <React.Suspense fallback={null}><AskBlock ask={ask} prose={askProse(ask)} onAnswer={(text) => answerAsk(ask.id, text, "chat")} /></React.Suspense>
                     </div>
                   )
                 }
@@ -4060,6 +4074,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         return why
       }}
       ask={(n) => {
+        if (!floatStack) closeCards() // opened from the Asks drawer, the box it writes into is under it
         patchDraft((d) => ({ ...d, text: `${d.text}${/\S$/.test(d.text) ? " " : ""}#${n} ` }))
         requestAnimationFrame(() => { const box = composerBox(); box?.focus(); box?.setSelectionRange(box.value.length, box.value.length) })
       }} />
