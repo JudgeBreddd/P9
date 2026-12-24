@@ -302,7 +302,7 @@ test('a phone\'s Settings has every page but Dev Focus, with what a phone can us
   await win.getByText('Reload window').waitFor();
   // Every page but Dev Focus, which holds only a computer's own switches.
   const go = (name) => win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name, exact: true }).click();
-  assert.deepEqual(await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button').allTextContents(), ['General', 'Chat Focus', 'Git', 'Bento', 'Remote Connect']);
+  assert.deepEqual(await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button').allTextContents(), ['General', 'Chat Focus', 'Skills', 'Git', 'Bento', 'Remote Connect']);
   assert.equal(await win.getByText('Nothing to set here in this window.').count(), 0);
   // The docs are a plain link (no window bridge to open them); there is no old screen to go back to.
   const docs = win.getByRole('link', { name: 'P9 docs on GitHub' });

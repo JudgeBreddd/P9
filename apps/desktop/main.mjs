@@ -1383,7 +1383,7 @@ export async function createDesktop({ state, open } = {}) {
   // or an outside folder only in Unrestricted mode. The daemon checks it again when the chat is made.
   // Setup's Pick buttons name a file ('setup-file') or folder ('setup-folder') the same way; the daemon checks the path again.
   const PICKS = { 'setup-file': ['Choose the file', 'Use this file', 'openFile'], 'setup-folder': ['Choose the folder', 'Use this folder', 'openDirectory'],
-    repo: ['Git repository folder', 'Use for git', 'openDirectory'] }; // a chat's git repository folder: a chat folder's rules
+    repo: ['Git repository folder', 'Use for git', 'openDirectory'], skill: ['Choose the skill\'s folder', 'Add', 'openDirectory'] }; // both by a chat folder's rules
   ipcMain.handle('p9:pick-folder', async (event, ...args) => {
     // The loaded page picks a new chat's folder (no argument) and, with a kind, a settings file (/next's Settings, Bento page).
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
@@ -1391,7 +1391,7 @@ export async function createDesktop({ state, open } = {}) {
     if (!state) return null;
     // Server mode: this machine's dialog cannot browse the server. Setup's picks act as Cancel; a new chat's folder is
     // picked in the page from the server's own folder list (v0.1.6 U4), so main only says so.
-    const chatLike = !args.length || args[0] === 'repo';
+    const chatLike = !args.length || args[0] === 'repo' || args[0] === 'skill';
     if (serverHost) return chatLike ? { remote: true } : undefined;
     const root = await realpath((await health(state)).workspace);
     const [title, buttonLabel, kind] = args.length ? PICKS[args[0]] : ['Start the chat in', 'Start here', 'openDirectory'];

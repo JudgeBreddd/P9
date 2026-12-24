@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { http, authenticated } from './helpers.mjs';
@@ -383,6 +383,35 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await page.keyboard.press('Control+Tab');
   await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-thread-card"][data-active="true"]')?.textContent?.includes('Laptop UI polish'));
 
+  // Settings, Skills, with the laptop's chat open: All projects is still this P9's, and the laptop's are picked by its name.
+  // Browse shows this P9's folders, so it is not offered for the laptop; a typed path goes to the laptop.
+  for (const [d, name] of [[dA, 'backup'], [dB, 'polish']]) {
+    await mkdir(path.join(d.workspace, name));
+    await writeFile(path.join(d.workspace, name, 'SKILL.md'), `---\ndescription: The ${name} steps.\n---\nSteps.\n`);
+  }
+  assert.equal((await tA('addSkill', { id: null, folder: path.join(dA.workspace, 'backup') })).status, 200);
+  await page.locator('[data-slot="sidebar-footer-settings"]').click();
+  const win = page.locator('[data-slot="settings-window"]'), skills = win.locator('[data-slot="project-skills"]');
+  await win.getByRole('button', { name: 'Skills', exact: true }).click();
+  await skills.getByText('The backup steps.').waitFor();
+  await skills.getByRole('button', { name: 'Browse…' }).waitFor();
+  await win.getByRole('button', { name: 'Skills for' }).click();
+  await page.getByRole('menuitemradio', { name: 'Work Laptop: all projects' }).click();
+  await skills.getByText('No skills yet.').waitFor();
+  assert.equal(await skills.getByRole('button', { name: 'Browse…' }).count(), 0, 'Browse would show this P9\'s folders');
+  await skills.getByRole('textbox', { name: 'Skill folder' }).fill(path.join(dB.workspace, 'polish'));
+  await skills.getByRole('button', { name: 'Add skill' }).click();
+  await page.getByRole('dialog', { name: 'polish' }).getByRole('button', { name: 'Switch on', exact: true }).click();
+  await skills.locator('[data-slot="project-skill"][data-on]', { hasText: 'The polish steps.' }).waitFor();
+  const kept = async (call) => (await call('skills', { id: null })).body.skills.map((s) => [s.name, s.on]);
+  assert.deepEqual([await kept(tA), await kept(tB)], [[['backup', false]], [['polish', true]]]);
+  for (const dark of [false, true]) {
+    await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+    await page.waitForTimeout(500);
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT settings-skills-machine-${dark ? 'dark' : 'light'} ` + (await win.screenshot({ type: 'png' })).toString('base64'));
+  }
+  await page.keyboard.press('Escape');
+
   // Reopen Settings > Remote Connect to toggle Hold and capture screenshots, over the harmless chat (see the Asks shots).
   await showChat();
   await page.locator('[data-slot="sidebar-footer-settings"]').click();
@@ -522,6 +551,20 @@ test('a new chat for a named project starts on the machine that project is on an
   assert.equal(now()[0], 'far3');
   assert.deepEqual(made.map(([name]) => name), ['here', 'far', 'far']);
   assert.equal(await multi.addChat({}), 'far4'); // no project: the machine showing
+});
+
+test('skills: a project\'s go to its machine, the ones for all projects to this P9 or the machine named, and Browse fits only this P9\'s', async () => {
+  const sent = [], store = (name, project) => ({ start() { return this; }, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [], selectChat: () => true,
+    getState: () => ({ chats: [{ id: 'c-' + name }], activeChatId: null, projects: [{ id: project }], archivedProjects: [], openAsks: [], live: {} }), addSkill: (...a) => { sent.push([name, ...a]); } });
+  const machines = [{ id: 'here', local: true, status: 'connected' }, { id: 'far', status: 'connected' }];
+  const multi = createMultiStore(store('here', 'p-here'), { primary: () => machines[0], list: () => machines, get: (id) => machines.find((m) => m.id === id), transportOf: () => () => {}, subscribe: () => () => {} },
+    { createStore: () => store('far', 'p-far') });
+  multi.getState();
+  multi.selectChat('c-far'); // the other machine's chat is open
+  const ids = [null, 'far', 'p-here', 'p-far'];
+  for (const id of ids) multi.addSkill(id, '/s');
+  assert.deepEqual(sent, [['here', null, '/s'], ['far', null, '/s'], ['here', 'p-here', '/s'], ['far', 'p-far', '/s']]);
+  assert.deepEqual(ids.map((id) => multi.skillsHere(id)), [true, false, true, false]);
 });
 
 test('expandAddress: a bare MagicDNS name or a scheme-less ts.net name becomes an https address; nothing else gets looser', () => {

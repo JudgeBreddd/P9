@@ -838,11 +838,11 @@ test('Git actions: View PR shows only the PR read of the status it answers', () 
   assert.equal(prMark(null), null); assert.equal(prMark({ ...read, pr: null }), null); assert.equal(prMark({ ...read, gh: 'error', pr: null }), null);
   const pr7 = { ...read.pr, repo: 'a/b' };
   // The hover's lines are the daemon's (prHover); a PR read without them shows its number and title.
-  assert.deepEqual(prMark({ ...read, pr: pr7 }), { number: 7, url: pr7.url, state: 'OPEN', draft: false, checks: null, title: '#7 T' });
+  assert.deepEqual(prMark({ ...read, pr: pr7 }), { number: 7, url: pr7.url, state: 'OPEN', draft: false, checks: null, tone: 'blue', title: '#7 T' });
   assert.deepEqual(prHover(pr7), ['#7 T', 'Open · a/b']);
   const bad = { ...pr7, isDraft: true, detail: { state: 'OPEN', mergeable: 'CONFLICTING', review: 'CHANGES_REQUESTED', checks: 'FAILURE' } };
   const m = prMark({ ...read, pr: { ...bad, hover: prHover(bad) } });
-  assert.deepEqual([m.draft, m.checks, m.title], [true, 'FAILURE', '#7 T\nOpen, draft · a/b\nChecks failing\nChanges requested\nHas conflicts']);
+  assert.deepEqual([m.draft, m.checks, m.tone, m.title], [true, 'FAILURE', 'blue', '#7 T\nOpen, draft · a/b\nChecks failing\nChanges requested\nHas conflicts']);
   assert.deepEqual(prHover({ ...pr7, detail: { state: 'OPEN', mergeable: 'MERGEABLE', review: null, checks: null } }), ['#7 T', 'Open · a/b', 'No checks', 'No conflicts']);
 });
 
