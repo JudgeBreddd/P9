@@ -15,7 +15,7 @@ const git = promisify(execFile);
 import { WORKER } from './worker-folders.mjs';
 import { LINK_ROUNDS } from './links.mjs';
 import { createAsks, NONE, QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, WHY_MAX, OPEN_MAX, CHOICE_MAX, MINUTES, MINUTES_MAX } from './asks.mjs';
-import { createLimitResume } from './limit-resume.mjs';
+import { createLimitResume, limitNews } from './limit-resume.mjs';
 import { quote, TOO_LONG } from './macro-tools.mjs';
 import { decide } from './carry.mjs';
 import { usageReport, noRoom } from './limits.mjs';
@@ -137,8 +137,8 @@ export const DELEGATE_TOOLS = (input) => {
       effort: { type: 'string', description: 'The same for its effort.' },
       provider: { type: 'string', description: 'The agent a worker you started runs on from this message on: ' + AGENT_IDS.join(', ') + ', or profile:<id> (list_providers); model then names one of its models (in a sprint, a roles.json row decides both). Not while it works or is paused, not with a note. The user is asked first, as for a new worker.' } }, ['chat', 'text'])],
     ['wait_chat', 'Wait until a chat\'s turn ends, or it asks for an approval or an answer, or timeoutMs passes (default and most: ' + WAIT_MS + '). Returns state (working, idle, '
-      + 'stopped or failed), ended, waiting (the open approval or question, or null), timedOut, last (the end of its newest reply) and goal ({ objective, status }) when its agent keeps one. A timeout stops nothing: call it again. '
-      + 'Not waiting, a worker\'s turn end reaches you from P9 as a note, which starts no turn (unless Settings > Notices makes it a message); one still stopped 10 minutes later starts your turn once, and a failed turn at once. '
+      + 'stopped or failed), ended, waiting (the open approval or question, or null), timedOut, last (the end of its newest reply) and goal ({ objective, status }) when its agent keeps one, and resumesAt when a usage limit stopped it and it resumes by itself (ms, or \'unknown\'). A timeout stops nothing: call it again. '
+      + 'Not waiting, a worker\'s turn end reaches you from P9 as a note, which starts no turn (unless Settings > Notices makes it a message); one still stopped 10 minutes later starts your turn once, and a failed turn at once. A usage limit has its own note, with when the worker resumes, or that it will not by itself: then send_chat, or schedule_prompt for the reset, starts it again. '
       + 'A worker that starts waiting on an approval or a question tells you at once, by default as a message that starts your turn (a note when Settings > Notices says so); it names the request and the answer answer_chat takes.',
     input({ chat, timeoutMs: { type: 'integer', minimum: 0, maximum: WAIT_MS } }, ['chat'])],
     ['read_chat', 'Read a chat\'s messages after a cursor: what it was sent and what it replied, oldest first, with next for the following call. Without after, it starts at '
@@ -147,7 +147,7 @@ export const DELEGATE_TOOLS = (input) => {
     ['save_reply', 'Save the newest finished reply of a chat you can read, as unchanged UTF-8 text, to a new file. '
       + 'Use a path relative to your chat folder or an absolute path within your chat folder or your chat’s temp folder. Returns path and size in bytes.',
     input({ chat, file: { type: 'string' } }, ['chat', 'file'])],
-    ['stop_chat', 'Interrupt the running turn of a chat you started, and of the chats it started. With close: true they are stopped altogether, which frees their places, and archived (archive_chat with archived: false brings one back); withdrawn: the open Asks that took off the user\'s list. A chat the user stops takes the chats it started with it.',
+    ['stop_chat', 'Interrupt the running turn of a chat you started, and of the chats it started. It also ends their wait for a usage limit to reset, so they do not resume by themselves. With close: true they are stopped altogether, which frees their places, and archived (archive_chat with archived: false brings one back); withdrawn: the open Asks that took off the user\'s list. A chat the user stops takes the chats it started with it.',
       input({ chat, close: { type: 'boolean' } }, ['chat'])],
     ['archive_chat', 'Move a chat you started to Archived when its work is done (archived: false brings it back). Nothing is deleted at once: the user can open or unarchive it, until the Delete archived chats after setting (30 days unless changed) deletes it. A chat that is working or waiting on an answer is refused: stop it first. One still running (a background command) is stopped as it is archived, with the chats it started, and is refused while one of those is working. A refusal names the chat that blocked it (chat), lists in stopped the chats already stopped, and in archived any of those it archived. Its open Asks leave the user\'s list without an answer (withdrawn names them) and are open again when it is brought back.',
       input({ chat, archived: { type: 'boolean' } }, ['chat'])],
@@ -165,7 +165,7 @@ export const DELEGATE_TOOLS = (input) => {
       input({ chat }, ['chat'])],
     ['rename_chat', 'Rename a chat you started, or your own chat (no chat), so the list and the sprint card name the work it does now. The user can rename it again; P9 no longer names it from its first message.',
       input({ chat, title: { type: 'string', maxLength: 120, description: 'The new name: 1 to 120 characters, one line.' } }, ['title'])],
-    ['list_chats', 'The chats you can reach: your project\'s and the ones you started. Each has id, title, provider, state, waiting, linked: true on a chat the user linked to yours (it may be in another project), askable (ask_chat may ask it), model, plan (the pool in plan_usage it spends; null when it spends none P9 reads: a local profile, or a cloud profile whose key is not the key that owns that pool\'s Usage row), context (tokens used and the window\'s size, or null), spent (what it has used so far: inputTokens, outputTokens and cachedTokens of its prompted turns and of the runs Claude Code started itself, costUsd of every run, and turns, or null until it reports any), budget (the US dollars open_chat gave it, or null), active (when it was last used), parent, key and preview, paused: true while its sprint is paused, held: true while its lead holds it (pause_sprint with chat), goal ({ objective, status }) when its agent keeps one, and switches ([{ from, to, at, by }], oldest first, its last 20) on a chat that was switched to another agent: by is user, or the ID of the chat that asked.', input({})],
+    ['list_chats', 'The chats you can reach: your project\'s and the ones you started. Each has id, title, provider, state, waiting (\'usage-reset\': a usage limit stopped it and it resumes by itself at resumesAt, in ms, or \'unknown\'; a message from you goes first and ends that wait), linked: true on a chat the user linked to yours (it may be in another project), askable (ask_chat may ask it), model, plan (the pool in plan_usage it spends; null when it spends none P9 reads: a local profile, or a cloud profile whose key is not the key that owns that pool\'s Usage row), context (tokens used and the window\'s size, or null), spent (what it has used so far: inputTokens, outputTokens and cachedTokens of its prompted turns and of the runs Claude Code started itself, costUsd of every run, and turns, or null until it reports any), budget (the US dollars open_chat gave it, or null), active (when it was last used), parent, key and preview, paused: true while its sprint is paused, held: true while its lead holds it (pause_sprint with chat), goal ({ objective, status }) when its agent keeps one, and switches ([{ from, to, at, by }], oldest first, its last 20) on a chat that was switched to another agent: by is user, or the ID of the chat that asked.', input({})],
     ['list_providers', 'What can be named as provider, in open_chat and in a sprint\'s roles.json: ' + AGENT_IDS.join(', ') + ' with the models and efforts each offers (null until P9 has read that agent\'s list), and each provider profile the user made in Settings as profile:<id> with its name and models. '
       + 'A profile takes Claude\'s efforts. open_chat may start any of them; plan_usage says how much room each has left.', input({})],
     ['plan_usage', 'Every provider\'s plan use, from the same source as the user\'s Usage page: providers has one key per provider P9 runs, null when nothing is recorded or it is signed out (signedOut lists those). '
@@ -1300,6 +1300,11 @@ export function createDelegate({ chat, allowed, usage, github = null, prState = 
     if (onHold(id)) return { hold: 'sprint-paused' };
     const place = mayStart(id);
     return place?.error ? { hold: place.error } : place;
+  }, news: (id, words, gone) => {
+    const child = chat.info(id), parent = child?.parent && chat.info(child.parent), line = `[p9] ${child?.title} ${words}`;
+    if (!parent || shelved(parent.id) || !up(parent.id)) return;
+    // Its late wake passed while it still waited, so a wait P9 gave up starts the parent's turn, as that wake would.
+    if (gone) wake(parent, id, line); else notify(parent.id, 'ended', line, id);
   } }) : null;
   function askUser(caller, args) {
     if (!userAsks) return NO_ASKS;
@@ -1607,10 +1612,10 @@ export function createDelegate({ chat, allowed, usage, github = null, prState = 
       for (;;) {
         const info = chat.info(args.chat);
         if (!info) return { error: 'chat-not-found' };
-        const ask = info.asks[0] ?? null, state = briefing.has(args.chat) ? 'working' : stateOf(info), left = until - Date.now(); // a brief's "ok" is not its end: its /goal follows
+        const ask = info.asks[0] ?? null, limit = limitResume?.view(args.chat), state = briefing.has(args.chat) && !limit ? 'working' : stateOf(info), left = until - Date.now(); // a brief's "ok" is not its end: its /goal follows
         if (ask || state !== 'working' || left <= 0 || signal?.aborted) {
           if (!near(caller, args.chat)) return { error: 'chat-not-found' }; // unlinked while it waited
-          return { guidance: CROSS_CHAT, chat: args.chat, state, ended: state !== 'working', waiting: ask, timedOut: state === 'working' && !ask, ...(info.compacting && { compacting: true }), ...(info.goal && { goal: info.goal }), last: chat.reply(args.chat).slice(-400) };
+          return { guidance: CROSS_CHAT, chat: args.chat, state, ended: state !== 'working', waiting: ask, timedOut: state === 'working' && !ask, ...(info.compacting && { compacting: true }), ...(limit?.waiting && { resumesAt: limit.at ?? 'unknown' }), ...(info.goal && { goal: info.goal }), last: chat.reply(args.chat).slice(-400) };
         }
         await Promise.race([chat.changed(Math.min(left, 8000), args.chat), aborted]);
       }
@@ -1860,7 +1865,7 @@ export function createDelegate({ chat, allowed, usage, github = null, prState = 
     // is not: it starts no turn, so release waits until it is brought back (then it is listed held, and the watch sees it).
     const held = (c) => c.parent === caller && chat.paused?.(c.id) && !isLead(c.id), open = userAsks?.openIn(mine) ?? [];
     const past = rows.slice(200).filter((c) => held(c) || linked.has(c.id)); // a chat the user linked too
-    return { guidance: CROSS_CHAT, chats: [...rows.slice(0, 200), ...past].map((c) => ({ id: c.id, title: c.title, provider: c.provider, state: stateOf({ ...c, busy: false, compacting: chat.compacting?.(c.id) }), ...(chat.compacting?.(c.id) && { compacting: true }), waiting: c.waiting,
+    return { guidance: CROSS_CHAT, chats: [...rows.slice(0, 200), ...past].map((c) => ({ id: c.id, title: c.title, provider: c.provider, state: stateOf({ ...c, busy: false, compacting: chat.compacting?.(c.id) }), ...(chat.compacting?.(c.id) && { compacting: true }), waiting: c.waiting || (c.limit?.waiting ? 'usage-reset' : c.waiting), ...(c.limit?.waiting && { resumesAt: c.limit.at ?? 'unknown' }),
       ...((asks) => asks.length && { asks: asks.map(({ id, question }) => ({ id, question })) })(open.filter((a) => a.chat === c.id)), ...chat.gauge(c.id), budget: chat.sprint?.(c.id).budget ?? null, plan: planOf(c), active: new Date(c.used).toISOString(), parent: c.parent ?? null, key: family.find((f) => f.id === c.id)?.key ?? null, yours: mine.includes(c.id),
       // askable: open to questions, and not the caller's parent or below it (ask_chat's own two checks).
       ...(linked.has(c.id) && { linked: true }), askable: (c.askable || linked.has(c.id)) && !mine.includes(c.id) && !below(family, c.id).includes(caller), preview: c.preview, ...((chat.paused?.(c.parent) || (chat.paused?.(c.id) && isLead(c.id))) && { paused: true }), ...(chat.paused?.(c.id) && !isLead(c.id) && { held: true }), ...((g) => g && { goal: g })(chat.goal?.(c.id)), ...((s) => s?.length && { switches: s })(chat.switches?.(c.id)) })), ...(rows.length - 200 - past.length > 0 && { more: rows.length - 200 - past.length }) };
@@ -2022,6 +2027,7 @@ export function createDelegate({ chat, allowed, usage, github = null, prState = 
   // settled hook), so a cancelled second turn drops the held line. A turn answering ask_chat takes none: the held line
   // keeps its own text (read at the end, not 3 s later) and goes, and only a prompted turn still running at 3 s drops it.
   const endGen = new Map(); // chat -> number of its latest end
+  const limitTold = new Map(); // worker -> when the limit its parent was last told of came
   const briefing = new Map(); // The front chat worker -> { goal, caller } while its brief turn runs (openChat): that end sends the /goal
   // O84: a worker that starts waiting on an approval or a question tells its parent at once (O197: by default a message that
   // starts its turn; a note when Settings > Notices says so), with
@@ -2052,8 +2058,10 @@ export function createDelegate({ chat, allowed, usage, github = null, prState = 
     // A front chat's worker's brief, answered "ok": its /goal goes now, alone, and that turn's end is the one reported. A brief
     // turn that failed is reported like any other end, and gets no /goal.
     // The entry stays until the /goal is taken, so wait_chat keeps the worker working till then.
+    // A brief a usage limit cut short is said again when the worker resumes, so its /goal waits for that turn.
+    const since = limitResume?.since(id) ?? null, limited = since !== null && limitTold.get(id) !== since;
     const aim = briefing.get(id);
-    if (aim && !aim.sent) {
+    if (aim && !aim.sent && !limited) {
       if (!ok) briefing.delete(id);
       else return void (aim.sent = true, turnEnd(id)).then(() => chat.command(id, '/goal ' + aim.goal, aim.caller)).then((r) => {
         briefing.delete(id);
@@ -2071,10 +2079,11 @@ export function createDelegate({ chat, allowed, usage, github = null, prState = 
     // but one: the lead may be stopped, since an O192 run often ends while its lead is (O188's check never prompts a stopped parent).
     if (how === 'unprompted' && at && inSprint(at)) setTimeout(() => {
       if (endGen.get(id) === gen && chat.acts(id) === acts && chat.info(id)?.state !== 'turn' && !chat.info(id)?.compacting
-        && !chat.activeTaskTurn(id) && !chat.sprint(id).ready && !shelved(at) && !waiting.has(at + ':' + id)) carry(at, { type: 'idle', chat: id, ended, sentToLead }).catch(() => {});
+        && !chat.activeTaskTurn(id) && !chat.sprint(id).ready && !shelved(at) && !waiting.has(at + ':' + id) && !limitResume?.view(id)?.waiting) carry(at, { type: 'idle', chat: id, ended, sentToLead }).catch(() => {});
     }, END_HOLD_MS).unref?.();
     // An end line that says nothing for the parent sends nothing: it is kept in the worker's status at once, not held.
-    const first = ok && at ? lastLine(chat.reply(id)).slice(0, 400) : null;
+    if (limited) limitTold.set(id, since);
+    const first = limited ? limitNews(limitResume.view(id)) : ok && at ? lastLine(chat.reply(id)).slice(0, 400) : null;
     if (first !== null && NOTHING_FOR.test(first) && !chat.sprint(id).ready) return void chat.setSprint(id, { endNote: { at: Date.now(), text: first } });
     setTimeout(() => {
     const child = chat.info(id), parent = child?.parent && chat.info(child.parent);
@@ -2088,14 +2097,15 @@ export function createDelegate({ chat, allowed, usage, github = null, prState = 
     }
     const last = first;
     if (!live || !parent || shelved(parent.id) || waited || waiting.has(parent.id + ':' + id) || !up(parent.id)) return;
-    if (!ok) return void wake(parent, id, '[p9] ' + child.title + ' failed; read_chat shows why.');
+    if (!ok && !limited) return void wake(parent, id, '[p9] ' + child.title + ' failed; read_chat shows why.');
     // O188: by default the end is a note (starts no turn) and the parent is prompted only if the worker is still stopped
     // WAKE_AFTER_MS later. O197: set to message, the end line prompts the parent now; the late wake then replaces it if still waiting.
-    notify(parent.id, 'ended', '[p9] ' + child.title + ' ended its turn: ' + last, id); // its key is the late wake's: a newer one replaces it while it waits
+    // A usage limit has its own line in the end line's place, and a worker that resumes by itself never prompts its parent.
+    notify(parent.id, 'ended', '[p9] ' + child.title + (limited ? ' ' : ' ended its turn: ') + last, id); // its key is the late wake's: a newer one replaces it while it waits
     if (chat.front(parent.id)) return; // its back lane took the end now; a second turn 10 min later would only repeat it
     setTimeout(() => {
       const child = chat.info(id), parent = child?.parent && chat.info(child.parent);
-      if (endGen.get(id) !== gen || !child || child.state === 'turn' || child.compacting || chat.acts(id) !== acts || chat.sprint(id).ready || chat.activeTaskTurn(id)) return;
+      if (endGen.get(id) !== gen || !child || child.state === 'turn' || child.compacting || chat.acts(id) !== acts || chat.sprint(id).ready || chat.activeTaskTurn(id) || limitResume?.view(id)?.waiting) return;
       if (!parent || shelved(parent.id) || waiting.has(parent.id + ':' + id) || !up(parent.id)) return;
       if (inSprint(parent.id)) return void carry(parent.id, { type: 'idle', chat: id, ended, sentToLead }).catch(() => {}); // O193
       wake(parent, id, '[p9] ' + child.title + ' has been stopped 10 min: ' + last);
@@ -2148,7 +2158,8 @@ export function createDelegate({ chat, allowed, usage, github = null, prState = 
     if (STATUS[kind] && ID.test(worker)) chat.ledger(front, (l) => {
       const w = l.workers[worker] ??= { title: chat.info(worker)?.title ?? worker, open: true };
       w.open = !chat.info(worker)?.archived; // a worker brought back from archive is open again
-      w.status = kind === 'ended' ? 'ended: ' + line.replace(/^\[p9\] .*? ended its turn: /s, '').slice(0, 300) : STATUS[kind]; w.at = Date.now();
+      const own = `[p9] ${chat.info(worker)?.title} `, said = line.startsWith(own) ? line.slice(own.length) : line;
+      w.status = kind !== 'ended' ? STATUS[kind] : said.startsWith('ended its turn: ') ? 'ended: ' + said.slice(16, 316) : said.slice(0, 300); w.at = Date.now();
     });
     const lane = await laneFor(front), mode = chat.info(front)?.mode ?? chat.lastMode?.(front) ?? undefined; // never wider than its front chat
     const taken = line.slice(0, 1000);

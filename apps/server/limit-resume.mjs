@@ -55,6 +55,22 @@ export function viewOf(db, id) {
   return wait && { provider: wait.provider, window: wait.window, resetsAt: wait.resetsAt, busy: Boolean(wait.busy), waiting: on, at: on && wait.resetsAt !== null ? wait.due : null, off: wait.off ?? null };
 }
 
+// "at 1:08 AM", or "Thu 1:08 AM" on another day.
+const clock = (at, now) => {
+  const day = (ms) => new Date(ms).toDateString(), time = new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, ' ');
+  return day(at) === day(now) ? 'at ' + time : new Date(at).toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + time;
+};
+// What a parent is told of its worker's limit, after the worker's title.
+export function limitNews(view, now = Date.now()) {
+  const agent = SHORT[view.provider], hit = `hit its ${agent} limit`, resets = view.resetsAt > now ? `; it resets ${clock(view.resetsAt, now)}` : '';
+  if (view.waiting) return view.at === null ? `${hit}; it resumes when ${agent} shows room again.` : `${hit}; it resumes ${clock(Math.max(view.at, now), now)}.`;
+  if (view.off === 'busy' || (view.busy && !resets && !view.off)) return `stopped because ${agent} was too busy to answer; it won't resume by itself.`;
+  if (view.off === 'limits') return `${hit} again after each resume, so P9 stopped trying${resets}.`;
+  if (view.off === 'refused' || view.off === 'overdue') return `${hit} and P9 could not resume it; it won't resume by itself.`;
+  if (!resets && view.resetsAt === null) return `${hit}; P9 can't tell when it resets, so it won't resume by itself.`;
+  return `${hit}${resets}. ${view.off ? "It won't resume by itself." : 'Auto resume is off.'}`;
+}
+
 // Written with the 'limited' event. account: the key its plan's usage is read under, null when there is none.
 export function recordWait(db, id, limit, account, now = Date.now()) {
   const before = kept(db, id), last = db.prepare(`SELECT cursor FROM events WHERE conversation = ? AND ${WORD} ORDER BY cursor DESC LIMIT 1`).get(id)?.cursor;
@@ -95,8 +111,9 @@ const fullUntil = (reading, now, since) => {
 };
 
 // gate(id): why P9 may not start a turn there now ({ hold }), or ever ({ drop }), else null or the place it takes
-// ({ release }). usage(): the plan readings, as GET /usage has them.
-export function createLimitResume({ chat, now = Date.now, gate, usage }) {
+// ({ release }). usage(): the plan readings, as GET /usage has them. news(id, words, gone): what the chat's
+// parent is told; gone when P9 gave a wait up, so nothing resumes the chat unless the parent does.
+export function createLimitResume({ chat, now = Date.now, gate, usage, news = () => {} }) {
   const { db } = chat, sending = new Set();
   // A 'limit-wait' event (tellLimit) tells every open window what the chat's row shows now. A press always sends one; a
   // check sends one only when the row changed, or when a stored message took the row away and the wait still stands.
@@ -175,11 +192,23 @@ export function createLimitResume({ chat, now = Date.now, gate, usage }) {
   }
   const late = (wait) => now() - Math.max(wait.due, wait.held ?? 0) > OVERDUE;
 
+  // The parent hears of a wait that starts, ends or gets its time. gaveUp: said at a check, which the user's own Don't
+  // resume or switch can come before: that press has told the parent already.
+  const changed = (id, was, gaveUp) => {
+    const view = viewOf(db, id);
+    if (gaveUp && view && !view.waiting && (!view.off || view.off === 'cancelled')) return;
+    if (view && was && (was.waiting !== view.waiting || (view.waiting && was.at === null && view.at !== null))) news(id, limitNews(view, now()), Boolean(gaveUp && !view.waiting));
+  };
+
   async function press(id, action) {
     const wait = waitOf(db, id);
     if (action === 'cancel') return dropWait(db, id) ? {} : { error: wait ? 'not-waiting' : 'no-limit' };
     if (!wait) return { error: 'no-limit' };
-    if (action === 'now') return send(id, wait, true);
+    if (action === 'now') {
+      const done = await send(id, wait, true);
+      if (!done.error) news(id, `was resumed by the user after its ${SHORT[wait.provider]} limit.`);
+      return done;
+    }
     if (wait.resetsAt === null || wait.off === 'too-far') return { error: 'no-reset-time' };
     const { off, ...rest } = wait;
     write(db, id, { ...rest, armed: 'user', due: Math.max(wait.due, now()), ...(off && { tries: 0 }) });
@@ -191,7 +220,7 @@ export function createLimitResume({ chat, now = Date.now, gate, usage }) {
     on: () => resumeOn(db),
     // The user's switch. On is for the chats a limit has stopped already too, at most a day past their time.
     setOn(value) {
-      const was = resumeOn(db);
+      const was = resumeOn(db), showed = new Map(ids().map((id) => [id, viewOf(db, id)]));
       db.prepare("INSERT INTO prefs (key, value) VALUES ('limit-resume', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(value ? 'on' : 'off');
       // The setting is not on the rows, so every chat that still waits is told.
       for (const id of ids()) {
@@ -199,12 +228,22 @@ export function createLimitResume({ chat, now = Date.now, gate, usage }) {
         if (!wait || wait.off) continue;
         if (value && !was && late(wait)) write(db, id, { ...wait, armed: null, off: 'overdue' });
         chat.tellLimit(id);
+        changed(id, showed.get(id));
       }
       return resumeOn(db);
     },
     view: (id) => viewOf(db, id),
+    // When the limit the chat stands at came, or null: its last turn ended on it.
+    since: (id) => waitOf(db, id)?.at ?? null,
     // The row's buttons.
-    async act(id, action) { try { return await press(id, action); } finally { chat.tellLimit(id); } },
+    async act(id, action) {
+      const was = viewOf(db, id);
+      try {
+        const done = await press(id, action);
+        if (action !== 'now') changed(id, was);
+        return done;
+      } finally { chat.tellLimit(id); }
+    },
     // server.mjs, every 30 seconds: one chat per plan each time, oldest first, so chats on one plan do not start at once.
     async tick() {
       if (ticking) return;
@@ -215,13 +254,13 @@ export function createLimitResume({ chat, now = Date.now, gate, usage }) {
           const wait = waitOf(db, id), old = kept(db, id);
           // An ended wait is kept only while a limit that comes back would count for its resume.
           if (!wait) { if (!(now() - old?.sentAt < AGAIN) && !sending.has(id)) { db.prepare('DELETE FROM prefs WHERE key = ?').run(KEY + id); chat.tellLimit(id); } continue; }
-          const on = armed(db, wait);
+          const on = armed(db, wait), showed = viewOf(db, id);
           if (wait.off || wait.due > now() || sending.has(id) || !(on || (wait.resetsAt === null && wait.tries === 0 && !wait.looked))) continue;
-          if (late(wait)) { write(db, id, { ...wait, armed: null, off: 'overdue' }); chat.tellLimit(id); continue; }
+          if (late(wait)) { write(db, id, { ...wait, armed: null, off: 'overdue' }); chat.tellLimit(id); changed(id, showed, true); continue; }
           // Asked before the plans are read: a read keeps their polls going, and a chat may be held for days.
           const place = on ? placeOf(id, wait) : {};
           place.release?.();
-          if (place.drop) chat.tellLimit(id);
+          if (place.drop) { chat.tellLimit(id); changed(id, showed, true); }
           else if (!place.hold) due.push(id);
         }
         if (!due.length) return;
@@ -230,11 +269,11 @@ export function createLimitResume({ chat, now = Date.now, gate, usage }) {
         for (const [id] of oldest) {
           const wait = waitOf(db, id); // read again: a send before this one took time
           if (!wait || wait.off || wait.due > now()) continue;
-          const was = shown(id);
-          if (!ready(id, wait, limits)) { tellNew(id, was); continue; }
-          const plan = wait.account ?? id;
+          const showed = viewOf(db, id), was = shown(id), plan = wait.account ?? id;
+          if (!ready(id, wait, limits)) { tellNew(id, was); changed(id, showed, true); continue; }
           if (!armed(db, wait) || gone.has(plan)) continue;
-          if ((await send(id, wait)).error) tellNew(id, was); else gone.add(plan);
+          if ((await send(id, wait)).error) { tellNew(id, was); changed(id, showed, true); }
+          else { gone.add(plan); news(id, `resumed after its ${SHORT[wait.provider]} limit reset.`); }
         }
       } finally { ticking = false; }
     },
