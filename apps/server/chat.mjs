@@ -128,6 +128,7 @@ const PING_MS = 60_000; // how long a keep-warm message may take before it is ca
 // What the agent says back to it: not kept in the chat. Its settings, mode, commands and a compaction still arrive.
 const WARM_SAID = new Set(['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan', 'usage_update', 'session_info_update']);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const tick = () => new Promise((resolve) => setImmediate(resolve)); // lets other work in
 // contracts.md rule 1: without elicitation.form both adapters silently skip questions. fs and terminal stay off:
 // agents read, write and run under their own permission checks.
 // The ACP version P9 asks each agent for (0.1.9 O52). ACP 2 is still a draft to its authors, so each agent has its own
@@ -446,26 +447,26 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // An agent warning's start. SQLite's LIKE ignores ASCII case, so warns() does too: the batching join (emit) and these
   // queries agree on which text is a warning.
   const WARN = 'Warning: ', warns = (text) => text.slice(0, WARN.length).toLowerCase() === WARN.toLowerCase();
-  const replyChunk = `type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
-    AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%'`;
+  const updateKind = `json_extract(${valid}, '$.sessionUpdate')`, updateText = `json_extract(${valid}, '$.content.text')`;
+  const anyReply = `type = 'update' AND ${updateKind} = 'agent_message_chunk'`, replyChunk = `${anyReply} AND ${updateText} NOT LIKE '${WARN}%'`;
   const said = db.prepare(`SELECT cursor, type, data FROM events WHERE conversation = ? AND (type = 'user' OR (${replyChunk}))
     ORDER BY cursor DESC LIMIT 1`);
   const runFrom = db.prepare(`SELECT cursor FROM events WHERE conversation = ? AND cursor < ? AND (type = 'user' OR (type = 'update'
-    AND json_extract(${valid}, '$.sessionUpdate') = 'tool_call')) ORDER BY cursor DESC LIMIT 1`);
+    AND ${updateKind} = 'tool_call')) ORDER BY cursor DESC LIMIT 1`);
   // ponytail: the first 80 chunks of the reply; a first line longer than that is cut anyway.
-  const replyText = db.prepare(`SELECT group_concat(text, '') AS text FROM (SELECT json_extract(${valid}, '$.content.text') AS text FROM events
-    WHERE conversation = ? AND cursor > ? AND cursor <= ? AND type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
+  const replyText = db.prepare(`SELECT group_concat(text, '') AS text FROM (SELECT ${updateText} AS text FROM events
+    WHERE conversation = ? AND cursor > ? AND cursor <= ? AND ${anyReply}
     AND text NOT LIKE '${WARN}%' ORDER BY cursor LIMIT 80)`);
   // ponytail: the last 400 chunks of the reply, in order; a longer reply loses its start (read_chat pages the whole).
-  const replyEnd = db.prepare(`SELECT group_concat(text, '') AS text FROM (SELECT text FROM (SELECT cursor, json_extract(${valid}, '$.content.text') AS text FROM events
-    WHERE conversation = ? AND cursor > ? AND cursor <= ? AND type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
+  const replyEnd = db.prepare(`SELECT group_concat(text, '') AS text FROM (SELECT text FROM (SELECT cursor, ${updateText} AS text FROM events
+    WHERE conversation = ? AND cursor > ? AND cursor <= ? AND ${anyReply}
     AND text NOT LIKE '${WARN}%' ORDER BY cursor DESC LIMIT 400) ORDER BY cursor)`);
   // The whole reply since the chat's last user message (visualImages, at its turn-end).
   // turn: the cursor of that user message, which the window keys the turn's pictures by.
   const replySince = db.prepare(`WITH u AS (SELECT COALESCE(MAX(cursor), 0) AS turn FROM events WHERE conversation = ?1 AND type = 'user')
-    SELECT (SELECT turn FROM u) AS turn, (SELECT group_concat(text, '') FROM (SELECT json_extract(${valid}, '$.content.text') AS text FROM events
+    SELECT (SELECT turn FROM u) AS turn, (SELECT group_concat(text, '') FROM (SELECT ${updateText} AS text FROM events
     WHERE conversation = ?1 AND cursor > (SELECT turn FROM u)
-    AND type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk' ORDER BY cursor)) AS text`);
+    AND ${anyReply} ORDER BY cursor)) AS text`);
   const preview = (id) => {
     const last = said.get(id);
     if (!last) return '';
@@ -517,10 +518,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     WHERE conversation = ? AND cursor > ? AND cursor <= ? AND ${replyChunk}
     AND json_type(${valid}, '$.content.text') = 'text' ORDER BY cursor`);
   // A prompt comes whole (data: who sent it as well as its text); a warning chunk is not a hit, the chat draws it as a notice.
-  const sayings = db.prepare(`SELECT cursor, conversation AS id, type, CASE type WHEN 'user' THEN ${valid} END AS data,
-    CASE type WHEN 'update' THEN json_extract(${valid}, '$.content.text') END AS text FROM events WHERE cursor < ? AND (type IN ('user', ${ENDS})
-    OR (type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
-    AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%')) ORDER BY cursor DESC LIMIT ?`);
+  const saying = `SELECT cursor, conversation AS id, type, CASE type WHEN 'user' THEN ${valid} END AS data,
+    CASE type WHEN 'update' THEN ${updateText} END AS text FROM events WHERE (type IN ('user', ${ENDS}) OR (${replyChunk})) AND cursor`;
+  const sayings = db.prepare(`${saying} < ? ORDER BY cursor DESC LIMIT ?`);
   const SEARCH_PAGE = 2000, SEARCH_MS = 3000, QUICK_MS = 300, HITS = 50, HITS_PER_CHAT = 5, LINES = 2, SIDE = 300;
   let searches = 0; // the newest search's number: an older one still reading stops at its next page
   // The lines around text[i, i + n): LINES either side, at most SIDE characters either side; at is where the words start in it.
@@ -538,12 +538,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // joins them. Built in pages of 1000 events after search_state's cursor, yielding between pages: at the first start
   // after an update that is the whole ledger, in the background; after that only the events since the last search.
   const STEP = 1000; // a page held the daemon up to 235 ms at 5000 on the real ledger (tool rows are large)
-  const sayingRows = db.prepare(`SELECT cursor, conversation AS id, type, CASE type WHEN 'user' THEN ${valid} END AS data,
-    CASE type WHEN 'update' THEN json_extract(${valid}, '$.content.text') END AS text FROM events WHERE cursor > ? AND cursor <= ? AND (type IN ('user', ${ENDS})
-    OR (type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
-    AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%')) ORDER BY cursor`);
-  const replyPieces = db.prepare(`SELECT cursor, json_extract(${valid}, '$.content.text') AS text FROM events WHERE conversation = ? AND cursor >= ? AND cursor < ?
-    AND type = 'update' AND instr(data, '"agent_message_chunk"') > 0 AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk' AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%' ORDER BY cursor`);
+  const sayingRows = db.prepare(`${saying} > ? AND cursor <= ? ORDER BY cursor`);
+  const replyPieces = db.prepare(`SELECT cursor, ${updateText} AS text FROM events WHERE conversation = ? AND cursor >= ? AND cursor < ?
+    AND type = 'update' AND instr(data, '"agent_message_chunk"') > 0 AND ${updateKind} = 'agent_message_chunk' AND ${updateText} NOT LIKE '${WARN}%' ORDER BY cursor`);
   const promptAt = db.prepare("SELECT data FROM events WHERE cursor = ? AND conversation = ? AND type = 'user'");
   const searchOpen = db.prepare('SELECT conversation AS id, lo, hi FROM search_sayings WHERE hi IS NULL');
   const searchHits = db.prepare('SELECT s.conversation AS id, s.lo, s.hi FROM search_text t JOIN search_sayings s ON s.id = t.rowid WHERE search_text MATCH ?');
@@ -602,7 +599,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     run = (async () => {
       try {
         while (!indexFailed && indexPage()) {
-          await new Promise((resolve) => setImmediate(resolve));
+          await tick();
           if (closing) return;
         }
         indexBuilt = true;
@@ -659,6 +656,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         hits.push({ chat: id, cursor: pieces[k].cursor, i, n, who, ...by, ...around(joined, i, n) });
       }
     };
+    const checkUser = (id, cursor, data) => {
+      let d = null;
+      try { d = JSON.parse(data); } catch {}
+      // Not the user's own words: the sender, as the chat names it (chat-events.mjs senderName).
+      const from = d?.ask || d?.info ? (d.from ?? true) : d?.from;
+      if (typeof d?.text === 'string') check(id, [{ cursor, text: d.text }], 'you', from != null && { from, ...(d.fromTitle && { fromTitle: d.fromTitle }) });
+    };
     let before = Number.MAX_SAFE_INTEGER, partial = false;
     // with the index built, only the sayings whose trigrams hold the words (and the replies still open) are
     // read back from the ledger and matched as below, so the index can narrow what is read but never change a result.
@@ -692,10 +696,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (hits.length > HITS && found.has(id) && hi != null && hi < topCut) continue;
         if (lo === hi) {
           const row = promptAt.get(lo, id);
-          let d = null;
-          try { d = row && JSON.parse(row.data); } catch {}
-          const from = d?.ask || d?.info ? (d.from ?? true) : d?.from;
-          if (typeof d?.text === 'string') check(id, [{ cursor: lo, text: d.text }], 'you', from != null && { from, ...(d.fromTitle && { fromTitle: d.fromTitle }) });
+          if (row) checkUser(id, lo, row.data);
         } else {
           const pieces = replyPieces.all(id, lo, hi ?? Number.MAX_SAFE_INTEGER).filter((p) => typeof p.text === 'string');
           if (pieces.length) check(id, pieces, 'agent', null);
@@ -703,7 +704,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         refreshCut();
         if (++n % 200 === 0) {
           if (Date.now() - start > cap) { partial = true; break; }
-          await new Promise((resolve) => setImmediate(resolve));
+          await tick();
           if (run !== searches) { partial = true; break; }
         }
       }
@@ -715,11 +716,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           if (type !== 'update') {
             const reply = replies.get(id);
             if (reply) { check(id, reply.pieces, 'agent', null, reply.kept); replies.delete(id); }
-            let d = null;
-            try { d = type === 'user' && JSON.parse(data); } catch {}
-            // Not the user's own words: the sender, as the chat names it (chat-events.mjs senderName).
-            const from = d?.ask || d?.info ? (d.from ?? true) : d?.from;
-            if (typeof d?.text === 'string') check(id, [{ cursor, text: d.text }], 'you', from != null && { from, ...(d.fromTitle && { fromTitle: d.fromTitle }) });
+            if (type === 'user') checkUser(id, cursor, data);
             continue;
           }
           if (typeof text !== 'string') continue;
@@ -736,7 +733,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (page.length < SEARCH_PAGE) break;
         before = page.at(-1).cursor;
         if (Date.now() - start > cap) { partial = true; break; }
-        await new Promise((resolve) => setImmediate(resolve));
+        await tick();
         if (run !== searches) { partial = true; break; }
       }
     }
@@ -783,13 +780,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const attachDir = ownership && path.join(ownership, 'attachments');
   // FIX1 (Reviewer): the attachments folder itself is checked too, on save, start and delete: one swapped for a link
   // would take the chat's folder, its files and a delete outside ownership.
-  const rootOk = () => lstatSync(attachDir, { throwIfNoEntry: false })?.isDirectory() === true;
+  const isFolder = (dir) => lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() === true; // not a link to one
+  const makeFolder = (dir, refuse) => { mkdirSync(dir, { recursive: true, mode: 0o700 }); if (!isFolder(dir)) throw new Error(refuse); };
+  const rootOk = () => isFolder(attachDir);
   const filesOf = (id) => {
-    mkdirSync(attachDir, { recursive: true, mode: 0o700 });
-    if (!rootOk()) throw new Error('attachments-not-a-folder');
     const dir = path.join(attachDir, id);
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    if (!lstatSync(dir).isDirectory()) throw new Error('attachments-not-a-folder');
+    for (const at of [attachDir, dir]) makeFolder(at, 'attachments-not-a-folder');
     return dir;
   };
   // #633: each chat's own temp folder, <ownership>/tmp/<12 of its id> (on disk; the state folder and /tmp can be RAM). Every
@@ -803,7 +799,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Find the chat's existing private folders without following links in place of the root or the folder itself.
   const ownFolder = (root, name) => {
     const dir = root && path.join(root, name);
-    return dir && lstatSync(root, { throwIfNoEntry: false })?.isDirectory() && lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ? dir : null;
+    return dir && isFolder(root) && isFolder(dir) ? dir : null;
   };
   const mineOf = (id) => Promise.all([[tmpRoot, tmpName(id)], [attachDir, id]].map(([root, name]) => {
     const dir = ownFolder(root, name);
@@ -824,7 +820,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       for (const [, , body] of text.matchAll(/^(`{3,})html artifact\b[^\n]*\n([\s\S]*?)^\1[ \t]*$/gm))
         for (const [, , src] of body.matchAll(/<img\b[^>]*?\bsrc\s*=\s*(["'])([^"'<>]{1,4096})\1/gi)) if (/^(\/|file:\/)/.test(src)) srcs.add(src);
       if (!srcs.size) return;
-      const own = (root, dir) => { try { return lstatSync(root).isDirectory() && lstatSync(dir).isDirectory() ? [realpathSync(dir)] : []; } catch { return []; } };
+      const own = (root, dir) => { try { return isFolder(root) && isFolder(dir) ? [realpathSync(dir)] : []; } catch { return []; } };
       const cwd = live.get(id)?.cwd;
       const roots = [...(cwd ? own(cwd, cwd) : []), ...(tmpRoot ? own(tmpRoot, path.join(tmpRoot, tmpName(id))) : []), ...(attachDir ? own(attachDir, path.join(attachDir, id)) : [])];
       const content = [];
@@ -839,11 +835,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     } catch {}
   };
   const tmpOf = (id) => {
-    mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
-    if (!lstatSync(tmpRoot).isDirectory()) throw new Error('tmp-not-a-folder');
     const dir = path.join(tmpRoot, tmpName(id));
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    if (!lstatSync(dir).isDirectory()) throw new Error('tmp-not-a-folder');
+    for (const at of [tmpRoot, dir]) makeFolder(at, 'tmp-not-a-folder');
     return dir;
   };
   // Renamed aside at once, then removed in the background: a chat started right after gets a fresh folder, never one
@@ -853,11 +846,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     try { renameSync(path.join(tmpRoot, name), gone); } catch { return; }
     rm(gone, { recursive: true, force: true }).catch(() => {});
   };
-  const dropTmp = (id) => { if (tmpRoot && ID.test(id) && lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) trash(tmpName(id)); };
+  const dropTmp = (id) => { if (tmpRoot && ID.test(id) && isFolder(tmpRoot)) trash(tmpName(id)); };
   // #633: at start and then hourly, the folders of chats that are gone or archived, so archived chats hold no disk. An
   // archived chat can still be messaged: one whose agent runs or is starting a turn keeps its folder until a later sweep.
   const sweepTmp = () => {
-    if (!tmpRoot || !lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) return;
+    if (!tmpRoot || !isFolder(tmpRoot)) return;
     // A chat moved to another machine never runs here again, so its folder goes like an archived one's.
     const keep = new Set(db.prepare("SELECT id FROM conversations WHERE (archived = 0 AND state != 'moved') OR state IN ('running', 'turn', 'stopping', 'moving')").all()
       .map((c) => c.id).concat([...live.keys()]).map(tmpName));
@@ -931,7 +924,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // folder (rootOk, as filesOf checks): one swapped for a link is never swept.
   const sweepStages = () => {
     const stages = attachDir && path.join(attachDir, '.uploading');
-    if (!stages || !rootOk() || !lstatSync(stages, { throwIfNoEntry: false })?.isDirectory()) return;
+    if (!stages || !rootOk() || !isFolder(stages)) return;
     for (const name of readdirSync(stages)) { const at = path.join(stages, name); if (Date.now() - (lstatSync(at, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 86_400_000) rmSync(at, { force: true }); }
   };
   // What an event shows of a message's images and files: photos by hash (keep), files by name and size.
