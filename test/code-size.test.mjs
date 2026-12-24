@@ -28,11 +28,20 @@ test('code size shows signed app and test deltas from committed lines and tokens
   commit('Change');
   await write('app.css', 'Uncommitted content is ignored.\n');
 
-  const summary = execFileSync('python3', [path.join(root, 'scripts/count-code.py'), workspace, base, 'HEAD'], { encoding: 'utf8' });
-  assert.deepEqual(summary.trim().split('\n').filter((line) => line.startsWith('|')).slice(2), [
+  const rows = (from, to) => {
+    const summary = execFileSync('python3', [path.join(root, 'scripts/count-code.py'), workspace, from, to], { encoding: 'utf8' });
+    return summary.trim().split('\n').filter((line) => line.startsWith('|')).slice(2);
+  };
+  assert.deepEqual(rows(base, 'HEAD'), [
     '| App | Lines | 2 | 4 | +2 |',
     '| App | Tokens | 14 | 17 | +3 |',
     '| Tests | Lines | 1 | 1 | 0 |',
     '| Tests | Tokens | 5 | 4 | -1 |',
+  ]);
+  assert.deepEqual(rows(base, base), [
+    '| App | Lines | 2 | 2 | 0 |',
+    '| App | Tokens | 14 | 14 | 0 |',
+    '| Tests | Lines | 1 | 1 | 0 |',
+    '| Tests | Tokens | 5 | 5 | 0 |',
   ]);
 });
