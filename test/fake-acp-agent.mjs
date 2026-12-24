@@ -232,6 +232,7 @@ const connection = acp.connectAgent(stream, {
   },
   async forkSession(params) {
     called('fork');
+    if (existsSync('forks/pids')) appendFileSync('forks/pids', process.pid + '\n'); // every process that was asked to fork, for a test that checks none is left
     if (existsSync('forks/refuse') || !existsSync(forkFile(params.sessionId))) throw new Error('This session cannot be forked.');
     const all = forkHistory(params.sessionId), sessionId = `fake-${process.argv[2]}-${process.pid}-fork-${Date.now()}`;
     writeFileSync(forkFile(sessionId), JSON.stringify(params.cursorId ? all.slice(0, Number(params.cursorId.slice('after:'.length))) : all));
