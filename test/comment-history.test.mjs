@@ -37,7 +37,7 @@ const ALLOW = {
   'apps/server/folder-copy.mjs': 9,
   'apps/server/idle-stop.mjs': 1,
   'apps/server/ledger.mjs': 14,
-  'apps/server/macros.mjs': 16,
+  'apps/server/macros.mjs': 15,
   'apps/server/main.mjs': 3,
   'apps/server/memory.mjs': 1,
   'apps/server/mission-fields.mjs': 1,

@@ -22,6 +22,8 @@ export const shebang = (command) => {
   return m ? [m[1], ...(m[2] ? [m[2]] : [])] : null;
 };
 const refused = (status, error) => ({ status, error });
+const isId = (v) => typeof v === 'string' && ID.test(v), short = (error) => String(error.message).slice(0, 200);
+const LIVE = "state IN ('starting', 'running', 'ending')"; // a run that has not ended
 // Output's line (server.mjs): a P9 terminal attached to one run's own session, by its exact name (=), never another's.
 export const attachLine = (socket, session) => `exec env -u TMUX tmux -L ${socket} attach -t =${session}`;
 
@@ -60,20 +62,19 @@ const octal = (v) => [...Buffer.from(v)].map((b) => '\\0' + b.toString(8).padSta
 // null, or why a macro is refused. stored: a macro read back from the file, which also has its id and by.
 export function macroError(m, stored = false) {
   if (!m || typeof m !== 'object' || Array.isArray(m) || Object.keys(m).some((k) => !FIELDS.includes(k) && !(stored && ['id', 'by'].includes(k)))) return 'request-refused';
-  if (stored && (typeof m.id !== 'string' || !ID.test(m.id) || !['user', 'agent'].includes(m.by))) return 'request-refused';
+  if (stored && (!isId(m.id) || !['user', 'agent'].includes(m.by))) return 'request-refused';
   const body = m.kind === 'command' ? 'command' : m.kind === 'prompt' ? 'text' : null;
   if (!body || !str(m.name, 60) || !plain(m.name) || m[body === 'command' ? 'text' : 'command'] !== undefined || BOOLS.some((k) => m[k] !== undefined && typeof m[k] !== 'boolean')) return 'request-refused';
   if (!str(m[body], LIMITS.text)) return typeof m[body] === 'string' && m[body].length > LIMITS.text ? 'too-long' : 'request-refused';
-  if (m.args !== undefined && !argsOk(m.args)) return 'request-refused';
-  if (m.icon !== undefined && (typeof m.icon !== 'string' || !/^[a-z0-9-]{1,40}$/.test(m.icon))) return 'request-refused';
+  const asks = m.args !== undefined, prompt = body === 'text', hook = m.settle || m.afterTurn || m.stopOnSettle;
+  if ((asks && !argsOk(m.args)) || (m.icon !== undefined && (typeof m.icon !== 'string' || !/^[a-z0-9-]{1,40}$/.test(m.icon)))) return 'request-refused';
   if (m.key !== undefined && !keyOk(m.key)) return 'bad-key';
   if (m.url !== undefined && !previewUrl(m.url) && !(stored && zeroPort(m.url))) return 'bad-url';
   // A prompt macro's send would start the next turn (after-turn) or reach a stopped chat (settle): only click, key, agent
   // and phone.
-  if (m.kind === 'prompt' && m.args !== undefined) return 'prompt-trigger';
+  if (prompt && (asks || hook || m.wait || m.openPreview || m.url !== undefined)) return 'prompt-trigger';
   // A hook has no one to ask: a macro that asks for inputs runs on a click, key, phone or agent run only.
-  if (m.args !== undefined && (m.settle || m.setup || m.afterTurn || m.stopOnSettle)) return 'args-trigger';
-  if (m.kind === 'prompt' && (m.settle || m.afterTurn || m.stopOnSettle || m.wait || m.openPreview || m.url !== undefined)) return 'prompt-trigger';
+  if (asks && (hook || m.setup)) return 'args-trigger';
   // Run on chat start and its wait come with the durable hold (U11 PR4b); stopOnSettle and after-turn wait on a design
   // decision. Until then a save asking for them is refused, and an entry that has them (hand-written, or saved before)
   // lists, but none of them runs.
@@ -155,6 +156,14 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
   let saving = Promise.resolve();
   const failed = (no) => refused(no === 'macros-trust-failed' ? 500 : 409, no);
   const serial = (fn) => { const next = saving.then(fn); saving = next.catch(() => {}); return next; };
+  // The file as an edit of one macro finds it, or no: why the edit is refused. must: the entry has to be there.
+  // rev: the entry as the form opened it; one changed since is refused and stays.
+  const editing = async (id, mid, rev, must) => {
+    const { macros, whole, stamp } = await read(id), was = macros.find((m) => m.id === mid);
+    const no = !whole ? refused(409, 'macros-file-invalid') : must && !was ? refused(404, 'unknown-macro')
+      : rev !== undefined && revOf(was) !== rev ? refused(409, 'macro-changed') : null;
+    return { macros, stamp, was, no, others: macros.filter((m) => m.id !== mid) };
+  };
   const project = async (id) => (!home ? refused(503, 'projects-unavailable') : ID.test(id ?? '') && await record(id) ? null : refused(404, 'unknown-project'));
 
   const store = {
@@ -171,11 +180,8 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       const error = macroError(body);
       if (!ID.test(mid ?? '') || error || (rev !== undefined && typeof rev !== 'string')) return refused(400, error ?? 'request-refused');
       if (body.key) body = { ...body, key: canonKey(body.key) };
-      const { macros, whole, stamp } = await read(id), others = macros.filter((m) => m.id !== mid), macro = { id: mid, ...body, by };
-      if (!whole) return refused(409, 'macros-file-invalid');
-      const was = macros.find((m) => m.id === mid);
-      if (rev !== undefined && !was) return refused(404, 'unknown-macro');
-      if (rev !== undefined && revOf(was) !== rev) return refused(409, 'macro-changed');
+      const { macros, stamp, was, no, others } = await editing(id, mid, rev, rev !== undefined), macro = { id: mid, ...body, by };
+      if (no) return no;
       if (others.length >= LIMITS.macros) return refused(409, 'too-many-macros');
       if (body.key && others.some((m) => m.key && canonKey(m.key) === body.key)) return refused(409, 'key-taken');
       const roles = ['setup', 'settle'].filter((k) => body[k]), drop = roles.includes('setup') ? [...roles, 'wait'] : roles;
@@ -192,21 +198,15 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       // An approval this save does not match goes just before the rename, as on delete; a refused save keeps it.
       // A failed hash write after the rename keeps the save: the entry lists untrusted until it is saved again.
       const revoke = kept[mid] !== undefined && kept[mid] !== revOf(macro) ? () => trust(id, others) : undefined;
-      const no = await write(id, next, stamp, check, () => trust(id, next, macro, ...released), revoke);
-      if (no) return failed(no);
-      return { status: 200, macro: listed(id, [macro])[0], released: lost };
+      const unsaved = await write(id, next, stamp, check, () => trust(id, next, macro, ...released), revoke);
+      return unsaved ? failed(unsaved) : { status: 200, macro: listed(id, [macro])[0], released: lost };
     }),
-    // rev: as on save, the entry as the form opened it; one changed since is refused and stays (#647 r1 5).
     remove: async (id, mid, rev) => (await project(id)) ?? serial(async () => {
       if (rev !== undefined && typeof rev !== 'string') return refused(400, 'request-refused');
-      const { macros, whole, stamp } = await read(id), was = macros.find((m) => m.id === mid);
-      if (!whole) return refused(409, 'macros-file-invalid');
-      if (!was) return refused(404, 'unknown-macro');
-      if (rev !== undefined && revOf(was) !== rev) return refused(409, 'macro-changed');
-      const next = macros.filter((m) => m.id !== mid);
-      const no = await write(id, next, stamp, undefined, undefined, () => trust(id, next));
-      if (no) return failed(no);
-      return { status: 200, removed: mid };
+      const { others, stamp, no } = await editing(id, mid, rev, true);
+      if (no) return no;
+      const unsaved = await write(id, others, stamp, undefined, undefined, () => trust(id, others));
+      return unsaved ? failed(unsaved) : { status: 200, removed: mid };
     }),
   };
 
@@ -217,14 +217,15 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
   db.exec(`CREATE TABLE IF NOT EXISTS macro_runs (id TEXT PRIMARY KEY, chat TEXT NOT NULL, project TEXT, macro TEXT NOT NULL,
       name TEXT NOT NULL, command TEXT NOT NULL, trigger TEXT NOT NULL, state TEXT NOT NULL, why TEXT, session TEXT NOT NULL,
       pane TEXT, code INTEGER, tail TEXT, started INTEGER NOT NULL, ended INTEGER);
-    CREATE UNIQUE INDEX IF NOT EXISTS macro_runs_live ON macro_runs (chat, macro) WHERE state IN ('starting', 'running', 'ending');`);
+    CREATE UNIQUE INDEX IF NOT EXISTS macro_runs_live ON macro_runs (chat, macro) WHERE ${LIVE};`);
   // U11 hooks: a hook run's epoch (the chat's newest user cursor at its event; NULL for a click, key, agent or phone run).
   // One settle claim per (chat, epoch), whichever macro has the role (#648 r1c 1): the tx1 INSERT is the claim (design
   // note O282 hooks, rule 1).
   if (!db.prepare('PRAGMA table_info(macro_runs)').all().some((c) => c.name === 'epoch')) db.exec('ALTER TABLE macro_runs ADD COLUMN epoch INTEGER');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS macro_runs_settle ON macro_runs (chat, epoch) WHERE epoch IS NOT NULL');
   const get = (id) => db.prepare('SELECT * FROM macro_runs WHERE id = ?').get(id);
-  const liveRows = () => db.prepare("SELECT * FROM macro_runs WHERE state IN ('starting', 'running', 'ending')").all();
+  const liveRows = () => db.prepare(`SELECT * FROM macro_runs WHERE ${LIVE}`).all();
+  const liveOf = (chat, macro) => db.prepare(`SELECT * FROM macro_runs WHERE chat = ? AND macro = ? AND ${LIVE}`).get(chat, macro);
   const view = ({ session: _, pane: __, ...run }) => run;
   const UNREAD = '(output could not be read)';
   // One conditional step into ending, with why (stop, exit, launch or lost) and, for an exit, its code and tail. false:
@@ -356,7 +357,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
   // An orphan is a session whose run the ledger has ended (a launch tmux finished after P9 gave up on it): it is killed.
   // A p9m- session with no row (one made by hand) is not P9's and is left alone.
   async function orphans(names) {
-    const ended = db.prepare("SELECT 1 FROM macro_runs WHERE session = ? AND state NOT IN ('starting', 'running', 'ending')");
+    const ended = db.prepare(`SELECT 1 FROM macro_runs WHERE session = ? AND NOT ${LIVE}`);
     for (const name of names) if (name.startsWith('p9m-') && ended.get(name)) await kill({ session: name }).catch(() => {});
   }
   let timer = null, ticking = null;
@@ -439,7 +440,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       if ((hook || approved) && kept !== rev) return refused(409, hook && kept === undefined ? 'untrusted' : 'macro-changed');
       if (hook && link.closing()) return refused(503, 'shutting-down');
       if (hook && Object.entries(hook.gen).some(([k, v]) => link.gen(chat)[k] !== v)) return refused(409, 'lifecycle-changed');
-      const live = db.prepare("SELECT state FROM macro_runs WHERE chat = ? AND macro = ? AND state IN ('starting', 'running', 'ending')").get(chat, mid);
+      const live = liveOf(chat, mid);
       if (live) return { status: 409, error: live.state, ...(trigger === 'key' && { quiet: true }) };
       if (liveRows().length >= LIMITS.live) return refused(429, 'too-many-runs');
       // The command runs from its script file (writeScript), as the pane's own process, never typed: "$SHELL <file>", or the
@@ -490,9 +491,9 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
   // answers 500 and leaves the row ending for the next Stop or poll.
   // run: the run the card showed (#645 N10). One that has ended answers as it ended; a run started since is never touched.
   async function stop(chat, mid, run) {
-    if (run !== undefined && (typeof run !== 'string' || !ID.test(run))) return refused(400, 'request-refused');
+    if (run !== undefined && !isId(run)) return refused(400, 'request-refused');
     await ready().catch(() => {});
-    const live = db.prepare("SELECT * FROM macro_runs WHERE chat = ? AND macro = ? AND state IN ('starting', 'running', 'ending')").get(chat, mid);
+    const live = liveOf(chat, mid);
     if (run !== undefined && live?.id !== run) { const was = get(run); return was?.chat === chat && was.macro === mid ? { status: 200, run: view(was) } : refused(404, 'unknown-run'); }
     if (!live) return { status: 200, run: null };
     stillAuthorized();
@@ -520,10 +521,10 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
           const { macros } = await read(at.project), kept = hashes(at.project);
           for (const m of macros.filter((m) => m.settle)) {
             if (kept[m.id] !== revOf(m)) { log(m.id, 'untrusted'); continue; }
-            const r = await run(chat, m.id, 'settle', revOf(m), { epoch, gen, at }).catch((error) => refused(500, String(error.message).slice(0, 200)));
+            const r = await run(chat, m.id, 'settle', revOf(m), { epoch, gen, at }).catch((error) => refused(500, short(error)));
             if (r.status !== 201) log(m.id, r.error);
           }
-        } catch (error) { log(null, String(error.message).slice(0, 200)); } finally { release(); }
+        } catch (error) { log(null, short(error)); } finally { release(); }
       });
     },
   };
@@ -545,13 +546,13 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
     // tmux unit cannot be asked; never with proc). saved: runs are proc's, whose output is shown once they end. A unit that is down is learned from a run's 503. goal: the chat's goal line (the card's).
     // Every live run and the newest run of each macro (#645 B9: a row limit never hides a run that still runs).
     // ponytail: at most 100 rows, live ones first (8 at most run at once); past 100 macros ever run here, the oldest ended drop.
-    runs: (chat) => (link.row(chat) ? { status: 200, runs: db.prepare(`SELECT * FROM macro_runs r WHERE chat = ? AND (state IN ('starting', 'running', 'ending')
-      OR started = (SELECT MAX(started) FROM macro_runs WHERE chat = r.chat AND macro = r.macro)) ORDER BY state IN ('starting', 'running', 'ending') DESC, started DESC LIMIT 100`).all(chat).map(view),
+    runs: (chat) => (link.row(chat) ? { status: 200, runs: db.prepare(`SELECT * FROM macro_runs r WHERE chat = ? AND (${LIVE}
+      OR started = (SELECT MAX(started) FROM macro_runs WHERE chat = r.chat AND macro = r.macro)) ORDER BY ${LIVE} DESC, started DESC LIMIT 100`).all(chat).map(view),
       ...(!proc && (!tmux || !hasUserManager()) && { refused: 'macros-need-tmux' }), ...(proc && { saved: true }), ...(pref('goal:' + chat) && { goal: pref('goal:' + chat) }) }
       : refused(404, 'unknown-conversation')),
     // Output: the session of this chat's running run of that macro (run: that run only, #645 N10), for a P9 terminal to attach to (server.mjs).
     // saved (runs above): with proc there is no terminal to attach; a run's output is its kept tail once it ends.
-    output: (chat, mid, run) => { if (run !== undefined && (typeof run !== 'string' || !ID.test(run))) return refused(400, 'request-refused');
+    output: (chat, mid, run) => { if (run !== undefined && !isId(run)) return refused(400, 'request-refused');
       if (proc) return refused(409, 'output-at-end');
       const row = db.prepare("SELECT session FROM macro_runs WHERE chat = ? AND macro = ? AND state = 'running' AND (? IS NULL OR id = ?)").get(chat, mid, run ?? null, run ?? null);
       return row ? { status: 200, session: row.session } : refused(409, 'not-running'); },
@@ -562,7 +563,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
     async promptCheck(chat, body) {
       if (!body || typeof body !== 'object' || body.macro === undefined) return null;
       const { rev } = body;
-      if (typeof body.macro !== 'string' || !ID.test(body.macro) || typeof rev !== 'string') return refused(400, 'request-refused');
+      if (!isId(body.macro) || typeof rev !== 'string') return refused(400, 'request-refused');
       const at = link.row(chat);
       if (!at) return refused(404, 'unknown-conversation');
       if (!at.project || !home) return refused(409, 'no-project');
