@@ -6720,7 +6720,9 @@ test('/next: Settings → Chat Focus sets Notices, Archive unused chats, Stop id
   await w.getByText('Set by hand in p9.slice, so P9 leaves it alone.').waitFor();
   assert.deepEqual([await pick('Memory P9 may use').innerText(), await pick('Memory P9 may use').isDisabled()], ['6G', true]);
   await again(() => { window.limit = { ...window.limit, kind: 'none', max: null }; });
-  await w.getByText('Only on Linux, with P9 installed as a service.').waitFor();
+  await w.getByText('A set limit needs Linux, with P9 installed as a service.').waitFor();
+  assert.equal(await w.getByText('idle chats go to swap first').count(), 0, 'nothing is swapped without a limit');
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(500); console.log('P9_SHOT settings-no-limit ' + (await page.screenshot()).toString('base64')); }
   assert.equal(await pick('Memory P9 may use').innerText(), 'Not set');
   await again(() => { window.limitStatus = 404; });
   await w.getByText('Memory P9 may use: the P9 this window is on does not have it yet.').waitFor();
