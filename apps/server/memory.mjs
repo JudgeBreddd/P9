@@ -75,17 +75,19 @@ export function scrub(text) {
 // the workspace-relative path; outside it (Unrestricted folders) the absolute one. ponytail: read from the disk at capture
 // time, so a rebuild after folders move can give an old turn a different project.
 const STRONG = ['.git', 'plan.md'], WEAK = ['AGENTS.md', 'CLAUDE.md', 'package.json'];
+const holds = (dir, names) => names.some((name) => existsSync(path.join(dir, name)));
+const under = (folder, target) => target === folder || target.startsWith(folder + path.sep);
 export function resolverFor(workspace) {
   const root = path.resolve(workspace), home = os.homedir();
   const marks = new Map();
   const markOf = (dir) => {
-    if (!marks.has(dir)) marks.set(dir, STRONG.some((name) => existsSync(path.join(dir, name))) ? 'strong' : WEAK.some((name) => existsSync(path.join(dir, name))) ? 'weak' : null);
+    if (!marks.has(dir)) marks.set(dir, holds(dir, STRONG) ? 'strong' : holds(dir, WEAK) ? 'weak' : null);
     return marks.get(dir);
   };
   const ids = new Map();
   return (target) => {
     if (ids.has(target)) return ids.get(target);
-    const inside = target === root || target.startsWith(root + path.sep);
+    const inside = under(root, target);
     let weak = null, found = null;
     for (let dir = target; ; dir = path.dirname(dir)) {
       if (dir === root || dir === home || dir === path.dirname(dir)) break;
@@ -104,21 +106,26 @@ export function resolverFor(workspace) {
 const PATHISH = /(?:^|[\s'"`(=:,;<>[\]{}])((?:~\/|\.{1,2}\/|\/)?[\w.@+-]+(?:\/[\w.@+-]+)+)/g;
 const tokens = (text) => typeof text === 'string' ? [...text.matchAll(PATHISH)].map((m) => m[1]) : [];
 const absolute = (token, cwd) => token.startsWith('~/') ? path.join(os.homedir(), token.slice(2)) : path.resolve(cwd, token);
+const pathsIn = (text, cwd) => tokens(text).map((token) => absolute(token, cwd));
+const parsed = (text) => { try { return JSON.parse(text); } catch {} };
+// The paths in lists a tool call named, each a list or its JSON; anything else in them is left out.
+const pathsOf = (cwd, ...lists) => lists.map((list) => typeof list === 'string' ? parsed(list) : list).filter(Array.isArray).flat()
+  .filter((value) => typeof value === 'string' && value.trim()).map((value) => absolute(value.trim(), cwd));
 
 // --- The privacy gate in SQL: each row trimmed to the fields capture() reads. ---
+const fields = (...names) => `json_object(${names.map((name) => `'${name}', data ->> '$.${name}'`).join(', ')})`;
+const WHOLE = `json_array(${['file_path', 'path', 'notebook_path', 'cwd', 'workdir'].map((name) => `data ->> '$.rawInput.${name}'`).join(', ')})`;
+const PLACES = "(SELECT json_group_array(value ->> '$.path') FROM json_each(data, '$.locations'))";
+const CONTROL = `WHEN type = 'created' THEN ${fields('provider', 'folder', 'project')} WHEN type = 'project' THEN ${fields('project')} WHEN type = 'memory' THEN data`;
 const SELECT = `SELECT cursor, conversation, type, at, CASE WHEN NOT json_valid(data) THEN '{}'
   WHEN type = 'update' THEN json_object('u', data ->> '$.sessionUpdate',
     'text', CASE WHEN data ->> '$.sessionUpdate' = 'agent_message_chunk' AND data ->> '$.content.type' = 'text' THEN data ->> '$.content.text' END,
     'messageId', CASE WHEN data ->> '$.sessionUpdate' = 'agent_message_chunk' THEN data ->> '$.messageId' END,
     'toolCallId', data ->> '$.toolCallId', 'name', coalesce(data ->> '$._meta.claudeCode.toolName', data ->> '$.name'), 'kind', data ->> '$.kind',
-    'whole', json_array(data ->> '$.rawInput.file_path', data ->> '$.rawInput.path', data ->> '$.rawInput.notebook_path', data ->> '$.rawInput.cwd',
-      data ->> '$.rawInput.workdir'),
-    'command', data ->> '$.rawInput.command', 'locations', (SELECT json_group_array(value ->> '$.path') FROM json_each(data, '$.locations')))
-  WHEN type = 'user' THEN json_object('text', data ->> '$.text', 'steered', data ->> '$.steered')
-  WHEN type = 'created' THEN json_object('provider', data ->> '$.provider', 'folder', data ->> '$.folder', 'project', data ->> '$.project')
-  WHEN type = 'project' THEN json_object('project', data ->> '$.project')
-  WHEN type = 'memory' THEN data
-  ELSE json_object('unprompted', data ->> '$.unprompted') END AS data
+    'whole', ${WHOLE}, 'command', data ->> '$.rawInput.command', 'locations', ${PLACES})
+  WHEN type = 'user' THEN ${fields('text', 'steered')}
+  ${CONTROL}
+  ELSE ${fields('unprompted')} END AS data
   FROM events WHERE cursor > ? AND type IN (${TYPES.map((type) => `'${type}'`).join(', ')})
   AND (type <> 'update' OR data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'tool_call', 'tool_call_update')) ORDER BY cursor LIMIT 2000`;
 
@@ -133,7 +140,7 @@ export function capture(state, row, ctx) {
   if (!(cursor > state.cursor)) return [];
   state.cursor = cursor;
   let data = row.data;
-  if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = {}; } }
+  if (typeof data === 'string') data = parsed(data);
   data ??= {};
   const at = Number(row.at), out = [];
   if (row.type === 'memory') {
@@ -155,7 +162,8 @@ export function capture(state, row, ctx) {
   const turn = chat.open;
   const open = (text) => { chat.open = { key: cursor, start: at, last: at, on: state.on || ctx.always, texts: [text], reply: '', messageId: undefined,
     tools: new Map(), touched: new Map(), textPaths: [] }; userPaths(chat.open, text); };
-  const userPaths = (t, text) => { for (const token of tokens(text)) t.textPaths.push(absolute(token, chat.cwd)); };
+  const userPaths = (t, text) => { for (const target of pathsIn(text, chat.cwd)) t.textPaths.push(target); };
+  const end = (outcome) => { if (turn) out.push(...close(state, chat, turn, row, outcome, outcome === 'cut-off' ? turn.last : at, ctx)); };
   if (turn && !ENDS.has(row.type) && !(row.type === 'user' && !data.steered)) turn.last = at;
   switch (row.type) {
     case 'created':
@@ -168,7 +176,7 @@ export function capture(state, row, ctx) {
     case 'user': {
       const text = typeof data.text === 'string' ? data.text : '';
       if (data.steered && turn) { turn.texts.push(text); userPaths(turn, text); break; }
-      if (turn) out.push(...close(state, chat, turn, row, 'cut-off', turn.last, ctx));
+      end('cut-off');
       open(text);
       break;
     }
@@ -184,19 +192,12 @@ export function capture(state, row, ctx) {
       const id = String(data.toolCallId);
       if (data.u === 'tool_call' && !turn.tools.has(id)) turn.tools.set(id, String(data.name ?? data.kind ?? 'other').slice(0, 60));
       if (!turn.tools.has(id)) break; // an update for a tool this turn never opened
-      const seen = turn.touched.get(id) ?? new Set();
-      let list = data.locations;
-      if (typeof list === 'string') { try { list = JSON.parse(list); } catch { list = []; } }
-      let whole = data.whole;
-      if (typeof whole === 'string') { try { whole = JSON.parse(whole); } catch { whole = []; } }
-      for (const value of [...(Array.isArray(list) ? list : []), ...(Array.isArray(whole) ? whole : [])]) if (typeof value === 'string' && value.trim()) seen.add(absolute(value.trim(), chat.cwd));
-      for (const token of tokens(data.command)) seen.add(absolute(token, chat.cwd));
-      turn.touched.set(id, seen);
+      turn.touched.set(id, new Set([...turn.touched.get(id) ?? [], ...pathsOf(chat.cwd, data.locations, data.whole), ...pathsIn(data.command, chat.cwd)]));
       break;
     }
-    case 'turn-end': if (turn) out.push(...close(state, chat, turn, row, 'finished', at, ctx)); break;
-    case 'error': case 'exited': if (turn) out.push(...close(state, chat, turn, row, 'failed', at, ctx)); break;
-    case 'interrupted': if (turn) out.push(...close(state, chat, turn, row, 'cut-off', turn.last, ctx)); break;
+    case 'turn-end': end('finished'); break;
+    case 'error': case 'exited': end('failed'); break;
+    case 'interrupted': end('cut-off'); break;
   }
   return out;
 }
@@ -219,11 +220,11 @@ function close(state, chat, turn, row, outcome, end, ctx) {
   chat.open = null;
   const toolPaths = [...turn.touched.values()].flatMap((set) => [...set]);
   const root = path.resolve(ctx.workspace);
-  const cwdId = ctx.resolve(chat.cwd) ?? (chat.cwd === root || chat.cwd.startsWith(root + path.sep) ? path.relative(root, chat.cwd) : chat.cwd);
+  const cwdId = ctx.resolve(chat.cwd) ?? (under(root, chat.cwd) ? path.relative(root, chat.cwd) : chat.cwd);
   // N1: a chat in a project takes its id; only a chat in none is inferred from paths.
   const project = chat.explicit ?? (chat.project = projectOf(toolPaths, ctx.resolve) ?? projectOf(turn.textPaths, ctx.resolve) ?? chat.project ?? cwdId);
   if (!turn.on) return [];
-  const inside = (target) => [...state.private].some((folder) => target === folder || target.startsWith(folder + path.sep));
+  const inside = (target) => [...state.private].some((folder) => under(folder, target));
   const isPrivate = [...toolPaths, ...turn.textPaths, chat.cwd].some(inside);
   return [{ cursor: Number(row.cursor), record: { key: turn.key, conversation: String(row.conversation), end_cursor: Number(row.cursor), capture: CAPTURE,
     rules: RULES, outcome, start_at: turn.start, end_at: end, provider: chat.provider, user_text: scrub(turn.texts.join('\n\n')), reply: scrub(turn.reply),
@@ -267,8 +268,7 @@ const unwrap = (command) => { const m = /^(?:\S*\/)?(?:ba|z)?sh\s+-l?c\s+(['"])(
 // whether it was a steer), and per tool call its name, command, paths and last status. Never rawOutput or content.
 const TURN_SQL = `SELECT type, data ->> '$.text' text, data ->> '$.steered' steered, data ->> '$.toolCallId' id, data ->> '$.status' status,
   coalesce(data ->> '$._meta.claudeCode.toolName', data ->> '$.name', data ->> '$.kind') name, data ->> '$.rawInput.command' command,
-  json_array(data ->> '$.rawInput.file_path', data ->> '$.rawInput.path', data ->> '$.rawInput.notebook_path', data ->> '$.rawInput.cwd',
-    data ->> '$.rawInput.workdir') whole, (SELECT json_group_array(value ->> '$.path') FROM json_each(data, '$.locations')) locations
+  ${WHOLE} whole, ${PLACES} locations
   FROM events WHERE conversation = ? AND cursor BETWEEN ? AND ? AND json_valid(data)
   AND (type = 'user' OR (type = 'update' AND data ->> '$.sessionUpdate' IN ('tool_call', 'tool_call_update'))) ORDER BY cursor`;
 export function turnsOf(ledger, records, workspace) {
@@ -285,10 +285,7 @@ export function turnsOf(ledger, records, workspace) {
       tool.name ??= row.name;
       if (typeof row.command === 'string' && row.command.trim()) tool.command = scrub(unwrap(row.command));
       if (row.status) tool.status = row.status;
-      let list = [];
-      try { list = [...JSON.parse(row.locations ?? '[]'), ...JSON.parse(row.whole ?? '[]')]; } catch {}
-      for (const value of list) if (typeof value === 'string' && value.trim()) tool.paths.add(absolute(value.trim(), cwd));
-      for (const token of tokens(tool.command)) tool.paths.add(absolute(token, cwd));
+      for (const target of [...pathsOf(cwd, row.locations, row.whole), ...pathsIn(tool.command, cwd)]) tool.paths.add(target);
       tools.set(String(row.id), tool);
     }
     return { key: record.key, end: record.end_cursor, at: record.end_at, project: record.project, private: record.private, cwd, reply: record.reply ?? '',
@@ -325,7 +322,7 @@ export function compile({ turns, handoff = null, resolve, workspace }) {
     if (seen.has(kind + '\n' + claim)) return;
     seen.add(kind + '\n' + claim);
     const toolPaths = range.flatMap((turn) => turn.tools.flatMap((tool) => tool.paths));
-    const textPaths = range.flatMap((turn) => turn.parts.flatMap((part) => tokens(part.text).map((token) => absolute(token, turn.cwd))));
+    const textPaths = range.flatMap((turn) => turn.parts.flatMap((part) => pathsIn(part.text, turn.cwd)));
     const f = flags.slice(lo, hi + 1);
     items.push({ kind, claim, anchors, from_cursor: turns[lo].key, to_cursor: turns[hi].end,
       project: EXPLICIT.test(range.at(-1).project ?? '') ? range.at(-1).project : projectOf(toolPaths, resolve) ?? projectOf(textPaths, resolve) ?? range.at(-1).project,
@@ -386,6 +383,8 @@ export function closures(items) {
 
 export const COLUMNS = ['key', 'conversation', 'end_cursor', 'capture', 'rules', 'outcome', 'start_at', 'end_at', 'provider', 'user_text', 'reply',
   'tools', 'project', 'private'];
+const ITEM = ['conversation', 'kind', 'claim', 'anchors', 'from_cursor', 'to_cursor', 'project', 'cross', 'private', 'weight', 'source', 'valid_from'];
+const into = (table, columns) => `INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`;
 const TABLES = `
 CREATE TABLE IF NOT EXISTS records (key INTEGER PRIMARY KEY, conversation TEXT NOT NULL, end_cursor INTEGER NOT NULL, capture INTEGER NOT NULL,
   rules TEXT NOT NULL, outcome TEXT NOT NULL CHECK (outcome IN ('finished', 'failed', 'cut-off')), start_at INTEGER NOT NULL, end_at INTEGER NOT NULL,
@@ -439,9 +438,14 @@ const CORRUPT = new Set([11, 26]); // SQLITE_CORRUPT, SQLITE_NOTADB
 function sqliteFile(file, version, tables, aside, stats, onOpen) {
   const store = { db: null };
   store.corrupt = (error) => CORRUPT.has(error?.errcode & 0xff);
+  store.shut = () => { try { store.db?.close(); } catch {} store.db = null; };
+  // A write that failed: its error kept for the stats, its transaction undone.
+  store.failed = (error) => {
+    stats.lastError = error.errstr ?? error.message;
+    try { if (store.db?.isTransaction) store.db.exec('ROLLBACK'); } catch {}
+  };
   store.setAside = () => {
-    try { store.db?.close(); } catch {}
-    store.db = null;
+    store.shut();
     let name = file + '.set-aside-' + Date.now();
     for (let i = 1; existsSync(name); i++) name = file + '.set-aside-' + Date.now() + '-' + i;
     for (const suffix of ['', '-wal', '-shm']) if (existsSync(file + suffix)) renameSync(file + suffix, name + suffix);
@@ -465,10 +469,9 @@ function sqliteFile(file, version, tables, aside, stats, onOpen) {
       onOpen(store.db);
       return true;
     } catch (error) {
-      stats.lastError = error.errstr ?? error.message;
+      store.failed(error);
       if (store.corrupt(error) && aside.length < 5) { store.setAside(); return store.opened(); }
-      try { store.db?.close(); } catch {}
-      store.db = null;
+      store.shut();
       return false;
     }
   };
@@ -495,40 +498,42 @@ function runWorker({ ledgerFile, file, workspace, always }) {
       meta.done = '0';
     }
     done = Number(meta.done);
-    sql = {
-      record: db.prepare('INSERT OR REPLACE INTO records (' + COLUMNS.join(', ') + ') VALUES (' + COLUMNS.map(() => '?').join(', ') + ')'),
-      unshare: db.prepare('DELETE FROM shared WHERE key = ?'),
-      share: db.prepare('INSERT INTO shared (key, project, user_text, reply) VALUES (?, ?, ?, ?)'),
-      forget: db.prepare('DELETE FROM records WHERE key = ?'),
-      open: db.prepare('SELECT key, project, conversation FROM records WHERE private = 0'),
-      chatOf: db.prepare('SELECT conversation FROM records WHERE key = ?'),
-      stale: db.prepare('INSERT OR IGNORE INTO stale (conversation) VALUES (?)'),
-      staleAll: db.prepare('SELECT conversation FROM stale'),
-      fresh: db.prepare('DELETE FROM stale'),
-      chat: db.prepare('SELECT * FROM records WHERE conversation = ? ORDER BY key'),
-      chatProjects: db.prepare('SELECT DISTINCT project FROM items WHERE conversation = ?'),
-      unitems: db.prepare('DELETE FROM items WHERE conversation = ?'),
-      unshareChat: db.prepare('DELETE FROM shared WHERE key IN (SELECT key FROM records WHERE conversation = ?)'),
-      unrecord: db.prepare('DELETE FROM records WHERE conversation = ?'),
-      unstale: db.prepare('DELETE FROM stale WHERE conversation = ?'),
-      undropped: db.prepare('DELETE FROM dropped WHERE conversation = ?'),
-      item: db.prepare('INSERT INTO items (conversation, kind, claim, anchors, from_cursor, to_cursor, project, cross, private, weight, source, valid_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
-      drop: db.prepare('INSERT INTO dropped (conversation, kind, claim, reason, cursor) VALUES (?, ?, ?, ?, ?)'),
-      tombs: db.prepare('SELECT text, project, at FROM tombstones'),
-      liveItems: db.prepare('SELECT id, conversation, kind, claim, project, valid_from, to_cursor FROM items WHERE valid_to IS NULL'),
-      unitem: db.prepare('DELETE FROM items WHERE id = ?'),
-      projectItems: db.prepare('SELECT id, project, kind, anchors, valid_from FROM items WHERE project IS ?'),
-      reopen: db.prepare('UPDATE items SET valid_to = NULL WHERE project IS ?'),
-      close: db.prepare('UPDATE items SET valid_to = ? WHERE id = ?'),
-      hide: db.prepare('UPDATE records SET private = 1 WHERE key = ?'),
-      tombstone: db.prepare('INSERT OR REPLACE INTO tombstones (cursor, text, project, at) VALUES (?, ?, ?, ?)'),
-      done: db.prepare("UPDATE meta SET value = ? WHERE key = 'done'"),
+    const text = {
+      record: 'INSERT OR REPLACE ' + into('records', COLUMNS),
+      unshare: 'DELETE FROM shared WHERE key = ?',
+      share: 'INSERT INTO shared (key, project, user_text, reply) VALUES (?, ?, ?, ?)',
+      forget: 'DELETE FROM records WHERE key = ?',
+      open: 'SELECT key, project, conversation FROM records WHERE private = 0',
+      chatOf: 'SELECT conversation FROM records WHERE key = ?',
+      stale: 'INSERT OR IGNORE INTO stale (conversation) VALUES (?)',
+      staleAll: 'SELECT conversation FROM stale',
+      fresh: 'DELETE FROM stale',
+      chat: 'SELECT * FROM records WHERE conversation = ? ORDER BY key',
+      chatProjects: 'SELECT DISTINCT project FROM items WHERE conversation = ?',
+      unitems: 'DELETE FROM items WHERE conversation = ?',
+      unshareChat: 'DELETE FROM shared WHERE key IN (SELECT key FROM records WHERE conversation = ?)',
+      unrecord: 'DELETE FROM records WHERE conversation = ?',
+      unstale: 'DELETE FROM stale WHERE conversation = ?',
+      undropped: 'DELETE FROM dropped WHERE conversation = ?',
+      item: 'INSERT ' + into('items', ITEM),
+      drop: 'INSERT INTO dropped (conversation, kind, claim, reason, cursor) VALUES (?, ?, ?, ?, ?)',
+      tombs: 'SELECT text, project, at FROM tombstones',
+      liveItems: 'SELECT id, conversation, kind, claim, project, valid_from, to_cursor FROM items WHERE valid_to IS NULL',
+      unitem: 'DELETE FROM items WHERE id = ?',
+      projectItems: 'SELECT id, project, kind, anchors, valid_from FROM items WHERE project IS ?',
+      reopen: 'UPDATE items SET valid_to = NULL WHERE project IS ?',
+      close: 'UPDATE items SET valid_to = ? WHERE id = ?',
+      hide: 'UPDATE records SET private = 1 WHERE key = ?',
+      tombstone: 'INSERT OR REPLACE INTO tombstones (cursor, text, project, at) VALUES (?, ?, ?, ?)',
+      done: "UPDATE meta SET value = ? WHERE key = 'done'",
     };
+    sql = Object.fromEntries(Object.entries(text).map(([name, query]) => [name, db.prepare(query)]));
   });
   const reclose = (project) => {
     sql.reopen.run(project);
     for (const [id, to] of closures(sql.projectItems.all(project).map((row) => ({ ...row, anchors: JSON.parse(row.anchors) })))) sql.close.run(to, id);
   };
+  const block = (item) => sql.drop.run(item.conversation, item.kind, item.claim, 'tombstone', item.to_cursor);
   const apply = (outputs, through) => {
     let forgot = false;
     for (const output of outputs) {
@@ -555,13 +560,13 @@ function runWorker({ ledgerFile, file, workspace, always }) {
         // A folder turned private: its earlier turns leave the shared index too.
         for (const { key, project, conversation } of sql.open.all()) {
           const target = path.resolve(workspace, project ?? '');
-          if (project !== null && project !== '' && (target === output.private || target.startsWith(output.private + path.sep))) { sql.hide.run(key); sql.unshare.run(key); sql.stale.run(conversation); }
+          if (project && under(output.private, target)) { sql.hide.run(key); sql.unshare.run(key); sql.stale.run(conversation); }
         }
       } else if (output.tombstone) {
         sql.tombstone.run(output.cursor, output.tombstone, output.project, output.at);
         // A new tombstone takes out the live items it blocks.
         const tomb = { text: output.tombstone, project: output.project, at: output.at };
-        for (const item of sql.liveItems.all()) if (blocked(item, [tomb])) { sql.unitem.run(item.id); sql.drop.run(item.conversation, item.kind, item.claim, 'tombstone', item.to_cursor); }
+        for (const item of sql.liveItems.all()) if (blocked(item, [tomb])) { sql.unitem.run(item.id); block(item); }
       }
     }
     sql.done.run(String(through));
@@ -580,9 +585,10 @@ function runWorker({ ledgerFile, file, workspace, always }) {
         for (const row of sql.chatProjects.all(conversation)) projects.add(row.project);
         sql.unitems.run(conversation); sql.undropped.run(conversation);
         const { items, dropped } = compile({ turns: turnsOf(ledger, sql.chat.all(conversation), workspace), resolve: ctx.resolve, workspace });
-        for (const item of items) {
-          if (blocked(item, tombs)) { sql.drop.run(conversation, item.kind, item.claim, 'tombstone', item.to_cursor); continue; }
-          sql.item.run(conversation, item.kind, item.claim, JSON.stringify(item.anchors), item.from_cursor, item.to_cursor, item.project, item.cross, item.private, item.weight, item.source, item.valid_from);
+        for (const found of items) {
+          const item = { ...found, conversation, anchors: JSON.stringify(found.anchors) };
+          if (blocked(item, tombs)) { block(item); continue; }
+          sql.item.run(...ITEM.map((column) => item[column]));
           projects.add(item.project);
           stats.items += 1;
         }
@@ -592,10 +598,7 @@ function runWorker({ ledgerFile, file, workspace, always }) {
       sql.fresh.run();
       store.db.exec('COMMIT');
       stats.compiled += chats.length;
-    } catch (error) {
-      stats.lastError = error.errstr ?? error.message;
-      try { if (store.db?.isTransaction) store.db.exec('ROLLBACK'); } catch {}
-    }
+    } catch (error) { store.failed(error); }
   };
   const write = (outputs, through) => {
     if (!store.opened()) { stats.droppedOutputs += outputs.length; return false; }
@@ -607,12 +610,10 @@ function runWorker({ ledgerFile, file, workspace, always }) {
       forgotten ||= forgot;
       return true;
     } catch (error) {
-      stats.lastError = error.errstr ?? error.message;
-      try { if (store.db?.isTransaction) store.db.exec('ROLLBACK'); } catch {}
+      store.failed(error);
       if (store.corrupt(error) && stats.setAside.length < 5) { store.setAside(); state = freshState(); return pass(); }
       // Closed so the next pass opens it again: a file made writable again (or unlocked) is written from the ledger then.
-      try { store.db?.close(); } catch {}
-      store.db = null;
+      store.shut();
       stats.droppedOutputs += outputs.length;
       return false;
     }
@@ -628,30 +629,22 @@ function runWorker({ ledgerFile, file, workspace, always }) {
       page ??= ledger.prepare(SELECT);
       // When capture is off (and not forced by always), skip scanning chat messages and tool updates until the next memory control event.
       nextMem ??= ledger.prepare("SELECT cursor FROM events WHERE conversation = ? AND cursor > ? AND type = 'memory' ORDER BY cursor LIMIT 1");
-      metaPage ??= ledger.prepare("SELECT cursor, conversation, type, at, CASE WHEN NOT json_valid(data) THEN '{}' WHEN type = 'created' THEN json_object('provider', data ->> '$.provider', 'folder', data ->> '$.folder', 'project', data ->> '$.project') WHEN type = 'project' THEN json_object('project', data ->> '$.project') WHEN type = 'memory' THEN data ELSE '{}' END AS data FROM events WHERE cursor > ? AND cursor <= ? AND type IN ('memory', 'created', 'project', 'deleted') ORDER BY cursor LIMIT 5000");
+      metaPage ??= ledger.prepare(`SELECT cursor, conversation, type, at, CASE WHEN NOT json_valid(data) THEN '{}' ${CONTROL} ELSE '{}' END AS data FROM events WHERE cursor > ? AND cursor <= ? AND type IN ('memory', 'created', 'project', 'deleted') ORDER BY cursor LIMIT 5000`);
       maxCur ??= ledger.prepare('SELECT COALESCE(MAX(cursor), 0) AS n FROM events');
       for (;;) {
-        if (!state.on && !always && ![...state.conversations.values()].some((c) => c.open)) {
-          const until = Number(nextMem.get(MEMORY_CONVERSATION, state.cursor)?.cursor ?? maxCur.get().n);
-          if (until <= state.cursor) break;
-          const rows = metaPage.all(state.cursor, until);
-          const outputs = [];
-          for (const row of rows) for (const output of capture(state, row, ctx)) if (output.cursor > done && !(output.deleteChat && !store.db && !existsSync(file))) outputs.push(output);
-          stats.replayedEvents += rows.length;
-          if (outputs.length && !write(outputs, state.cursor)) { state = freshState(); failed = true; break; }
-          if (rows.length < 5000) state.cursor = Math.max(state.cursor, until);
-          continue;
-        }
-        const rows = page.all(state.cursor);
-        if (!rows.length) break;
-        const outputs = [];
+        const idle = !state.on && !always && ![...state.conversations.values()].some((c) => c.open);
+        const until = idle && Number(nextMem.get(MEMORY_CONVERSATION, state.cursor)?.cursor ?? maxCur.get().n);
+        if (idle && until <= state.cursor) break;
+        const rows = idle ? metaPage.all(state.cursor, until) : page.all(state.cursor);
+        if (!idle && !rows.length) break;
         // A delete with no memory.db has nothing to remove, and must not create one while capture is off.
-        for (const row of rows) for (const output of capture(state, row, ctx)) if (output.cursor > done && !(output.deleteChat && !store.db && !existsSync(file))) outputs.push(output);
+        const outputs = rows.flatMap((row) => capture(state, row, ctx)).filter((output) => output.cursor > done && !(output.deleteChat && !store.db && !existsSync(file)));
         stats.replayedEvents += rows.length;
         if (outputs.length && !write(outputs, state.cursor)) { state = freshState(); failed = true; break; } // dropped: the next pass starts over
+        if (idle && rows.length < 5000) state.cursor = Math.max(state.cursor, until);
       }
       clean = !failed;
-    } catch (error) { stats.lastError = error.errstr ?? error.message; state = freshState(); }
+    } catch (error) { store.failed(error); state = freshState(); }
     compileStale();
     if (forgotten && store.db) { try { store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); forgotten = false; } catch {} } // forgotten text leaves the -wal file too
     stats.passMs = Date.now() - began;
