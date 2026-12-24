@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { appendFile, copyFile, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { chromium } from '@playwright/test';
-import { enrollDevice, passkeyDevice, remoteDaemon, remoteSession, root } from './helpers.mjs';
+import { enrollDevice, ledgerPath, passkeyDevice, remoteDaemon, remoteSession, root } from './helpers.mjs';
 import { sticksOut } from './next-live-shared.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { carry, keepHere } from '../apps/web/src/next/carry.mjs';
@@ -194,6 +195,75 @@ test('a chat that cannot go is refused before it is paused, and missing files ar
     assert.equal((await listed(here, plain)).state === 'moving', false);
   }
   assert.equal(await live(plain), 1);
+});
+
+test('what another machine says counts only for this move, and a chat gone on from there never comes back', { skip, timeout: 120000 }, async (t) => {
+  const { here, there, move, keep } = await pair(t);
+  // It lands there, no answer says so, and it goes on from there to a third machine. Both buttons then finish the move.
+  for (const finish of [keep, move]) {
+    const id = await newChat(here, 'hello');
+    let landed = false;
+    there.call.between = async (action, send, body) => { if (action === 'moveLand' && !body.check) landed = true; const r = await send(); return landed ? LOST : r; };
+    assert.equal((await move(id)).paused, true);
+    there.call.between = null;
+    const on = await there.call('moveAway', { id, to: { machineId: randomUUID(), name: 'Garage Box' } });
+    assert.equal((await there.call('moveDone', { id, move: on.body.move, ok: true })).status, 200);
+    assert.deepEqual(await finish(id), { moved: true });
+    assert.equal((await listed(here, id)).state, 'moved');
+  }
+
+  // Paused on its way to one machine, sent to another from a dialog left open: that one's word ends nothing.
+  const id = await newChat(here, 'hello');
+  there.call.between = (action, send) => (action === 'movePut' ? LOST : send());
+  assert.equal((await move(id)).paused, true);
+  const asked = [], third = async (action) => { asked.push(action); return { status: 200, body: { state: 'moved' } }; };
+  const other = await carry({ from: here.call, to: third, id, target: { id: randomUUID(), name: 'Garage Box' }, pause: 20 });
+  assert.match(other.message, /on its way to Studio Rig/);
+  assert.deepEqual([asked, (await listed(here, id)).state], [[], 'moving']);
+  // Continued, it lands; deleted there, it leaves no record of the move.
+  there.call.between = null;
+  assert.deepEqual(await move(id), { moved: true });
+  const records = () => { const db = new DatabaseSync(ledgerPath(there), { readOnly: true }); try { return db.prepare("SELECT COUNT(*) AS n FROM prefs WHERE key IN ('move:' || ?, 'move-landed:' || ?)").get(id, id).n; } finally { db.close(); } };
+  assert.equal(records(), 1);
+  const gone = await there.desk(`/chat/${id}/delete`, 'POST', {});
+  assert.equal(gone.status, 200, gone.text);
+  assert.equal(records(), 0);
+
+  // A move the desktop started over ssh is not a page's to settle.
+  const ssh = await newChat(here, 'hello');
+  assert.equal((await here.desk(`/chat/${ssh}/send-away`, 'POST', {})).status, 200);
+  const settle = { ok: false, host: 'server' }, page = await here.remote(`/chat/${ssh}/moved`, { method: 'POST', session: here.session, body: settle });
+  assert.deepEqual([page.status, page.body.error, (await listed(here, ssh)).state], [409, 'other-move', 'moving']);
+  assert.equal((await here.desk(`/chat/${ssh}/moved`, 'POST', settle)).status, 200);
+});
+
+test('a slow link gets smaller pieces, other pages see the move is held, and Cancel does not wait for a machine that hangs', { skip, timeout: 120000 }, async (t) => {
+  const { here, there, move } = await pair(t);
+  const id = await newChat(here, 'hello');
+  await appendFile(await transcript(here, id), (JSON.stringify({ type: 'pad', text: 'x'.repeat(1000) }) + '\n').repeat(2000));
+  // A machine that cuts every request over 400 KB, as its time limit does on a slow upload; one piece takes 7 s.
+  let quiet = null, most = 0;
+  there.call.between = async (action, send, body) => {
+    if (action !== 'movePut') return send();
+    if (body.data.length > 400_000) return LOST;
+    most = Math.max(most, body.data.length);
+    if (quiet === null) { await new Promise((r) => setTimeout(r, 7000)); quiet = (await here.call('moveState', { id })).body.quiet; }
+    return send();
+  };
+  assert.deepEqual(await move(id), { moved: true });
+  assert.ok(most > 200_000, 'no smaller than it had to be: ' + most);
+  assert.ok(quiet < 5000, 'heard of while a slow piece was out: ' + quiet);
+
+  const hung = await newChat(here, 'hello'), stop = new AbortController();
+  there.call.between = () => new Promise(() => {});
+  setTimeout(() => stop.abort(), 300);
+  assert.deepEqual(await move(hung, { signal: stop.signal }), { refused: true, message: 'You cancelled the move. The chat stays here.' });
+  assert.equal((await listed(here, hung)).state === 'moving', false);
+
+  // The machine it is on could not stage it (a full disk): the chat is paused by then, so it is said as paused.
+  there.call.between = null;
+  here.call.between = async (action, send) => { const r = await send(); return action === 'moveAway' ? { status: 500, body: { error: 'move-stage-failed' } } : r; };
+  assert.equal((await move(hung)).paused, true);
 });
 
 const shot = async (page, name) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot({ type: 'png' })).toString('base64')); };

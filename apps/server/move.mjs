@@ -88,6 +88,8 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
   const keepMove = (id, value) => setPref.run('move:' + id, JSON.stringify(value));
   // On the receiving machine: a move its owner gave up. ponytail: one small row per cancelled move, never pruned.
   const dead = (move) => !!move && !!getPref.get('move-dead:' + move);
+  // The move that brought a chat here, kept with the chat: this machine has had it, even once it has gone on to a third.
+  const landedBy = (id, move) => !!move && getPref.get('move-landed:' + id)?.value === move;
   const badMove = (move) => move !== undefined && (typeof move !== 'string' || !ID.test(move));
   // When a moving chat's last piece went out. Not kept over a restart: nothing is carrying it then.
   const lastPiece = new Map();
@@ -152,7 +154,7 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
 
   // Why a chat cannot leave now, or null.
   async function stays(conversation) {
-    if (!AGENT[conversation.provider]) return refused(409, 'move-unavailable');
+    if (!AGENT[conversation.provider]) return refused(409, 'move-unavailable', { message: 'Only a Claude Code or Codex chat without a provider profile can move.' });
     if (!ID.test(conversation.session ?? '')) return refused(409, 'move-unavailable', { message: 'This chat has no ' + AGENT[conversation.provider] + ' session yet. Send it a message first.' });
     if (!moves) return refused(503, 'move-unavailable', { message: 'This P9 cannot stage a move.' });
     if (conversation.state === 'turn') return refused(409, 'turn-running', { message: BUSY });
@@ -229,17 +231,18 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
       } catch (error) { console.error(JSON.stringify({ event: 'P9_MOVE_STAGE_FAILED', code: error.code })); return refused(500, 'move-stage-failed'); }
     },
     // One piece of a frozen chat's transcript or history, base64.
-    async part(id, kind, offset, move) {
+    // size: how much at most; a page on a slow link asks for less than PIECE.
+    async part(id, kind, offset, move, size = PIECE) {
       const conversation = ID.test(id) && row(id);
       if (!conversation || conversation.state !== 'moving') return refused(409, 'not-moving');
-      if (!KINDS.includes(kind) || !Number.isSafeInteger(offset) || offset < 0) return refused(400, 'request-refused');
+      if (!KINDS.includes(kind) || !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(size) || size < 1 || size > PIECE) return refused(400, 'request-refused');
       const mine = () => { const kept = moveOf(id); return !kept?.to || kept.move === move; };
       if (!mine()) return refused(409, 'other-move');
       const file = kind === 'events' ? staged(id + '.events') : await transcriptOf(conversation.session, conversation.provider);
       const handle = file && await open(file, 'r').catch(() => null);
       if (!handle) return refused(409, 'move-stage-missing');
       try {
-        const buffer = Buffer.alloc(PIECE), { bytesRead } = await handle.read(buffer, 0, PIECE, offset);
+        const buffer = Buffer.alloc(size), { bytesRead } = await handle.read(buffer, 0, size, offset);
         // The move may have been given up while this was read: then the piece stays here.
         if (!mine() || row(id)?.state !== 'moving') return refused(409, 'other-move');
         lastPiece.set(id, Date.now());
@@ -249,7 +252,8 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
     // ok: the server has the chat, so this copy is moved for good. Not ok: the server refused it, so the chat runs here again.
     // A page's move names itself (move), and the machine's name is the one kept when it started. It may bring the chat back
     // here only once the other machine said it does not have the chat and never will (dead, from its cancel).
-    async moved(id, body) {
+    // page: a signed-in page asks. A move the desktop started over ssh is the desktop's to settle.
+    async moved(id, body, page = false) {
       const conversation = ID.test(id) && row(id);
       if (!conversation) return refused(404, 'unknown-conversation');
       const kept = moveOf(id), to = kept?.to;
@@ -257,6 +261,7 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
           || (body.message !== undefined && (typeof body.message !== 'string' || body.message.length > 600))) return refused(400, 'request-refused');
       if (conversation.state === 'moved' && body.ok) return { status: 200, ok: true };
       if (conversation.state !== 'moving') return refused(409, 'not-moving');
+      if (page && !to) return refused(409, 'other-move');
       if (to ? body.move !== kept.move : body.move !== undefined && body.move !== kept?.move) return refused(409, 'other-move');
       if (to && !body.ok && body.dead !== true) return refused(409, 'may-be-there', { message: to.name + ' may have this chat already.' });
       stillAuthorized();
@@ -297,7 +302,7 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
       if (!ID.test(id) || badMove(move)) return refused(400, 'request-refused');
       if (!moves) return refused(503, 'move-unavailable');
       const here = row(id);
-      if (here && !(move && here.state === 'moved')) return refused(409, 'already-here');
+      if (here && (!move || here.state !== 'moved' || landedBy(id, move))) return refused(409, 'already-here');
       stillAuthorized();
       if (move) setPref.run('move-dead:' + move, JSON.stringify({ chat: id, at: Date.now() }));
       const files = KINDS.map((kind) => staged('in-' + id + '.' + kind)), busy = files.some((file) => appending.has(file));
@@ -316,8 +321,9 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
           || (body.note !== undefined && (typeof body.note !== 'string' || body.note.length > NOTE_MAX)) || !fromOk(body.from) || !Number.isSafeInteger(body.created) || !KINDS.every((kind) => part(body.parts?.[kind]))
           || badMove(body.move) || !Array.isArray(body.files) || body.files.length > MAX_FILES || !body.files.every((f) => relative(f?.path) && (f.sha256 === null || HASH.test(f.sha256)))) return refused(400, 'request-refused');
       if (!moves) return refused(503, 'move-unavailable');
-      // The copy left behind when this chat moved away from here is not the chat: answering "already here" would leave no live one.
-      const taken = (it) => (it.session !== body.session ? refused(409, 'id-taken') : it.state === 'moved' ? refused(409, 'moved-away') : { status: 200, already: true });
+      // The copy left behind when this chat moved away from here is not the chat: answering "already here" would leave no live
+      // one. Unless this very move brought it: then it was here, and has gone on from here.
+      const taken = (it) => (it.session !== body.session ? refused(409, 'id-taken') : it.state === 'moved' && !landedBy(id, body.move) ? refused(409, 'moved-away') : { status: 200, already: true });
       const here = row(id);
       if (here) return taken(here);
       if (dead(body.move)) return refused(409, 'move-ended');
@@ -367,8 +373,8 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
       const existing = await transcriptOf(body.session, provider);
       stillAuthorized();
       if (existing && await sha256(existing) !== body.parts.transcript.sha256) return refused(409, 'session-here');
+      const target = provider === 'codex' ? path.join(codexSessions(), ...body.rollout.split('/')) : path.join(projects(), projectFolder(cwd), body.session + '.jsonl');
       if (!existing) {
-        const target = provider === 'codex' ? path.join(codexSessions(), ...body.rollout.split('/')) : path.join(projects(), projectFolder(cwd), body.session + '.jsonl');
         const folder = path.dirname(target);
         await mkdir(folder, { recursive: true, mode: 0o700 });
         await copyFile(files.transcript, target + '.p9-tmp');
@@ -377,7 +383,10 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
       }
       // Synchronous from here: no other request can add this chat in between.
       if (row(id)) return taken(row(id));
-      if (dead(body.move)) return refused(409, 'move-ended');
+      if (dead(body.move)) {
+        if (!existing) await rm(target, { force: true }); // left here, it would refuse this chat's next move as session-here
+        return refused(409, 'move-ended');
+      }
       stillAuthorized();
       const insert = db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
       db.exec('BEGIN');
@@ -386,6 +395,7 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
           .run(id, provider, body.title, body.session, body.created, folder);
         for (const event of events) insert.run(id, event.type, JSON.stringify(event.data), event.at);
         if (body.note) ledger.setQuickNote(id, body.note);
+        if (body.move) setPref.run('move-landed:' + id, body.move);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
       emit(id, 'moved-in', { from: body.from, to: cwd });

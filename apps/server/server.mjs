@@ -1224,8 +1224,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const optional = async (c) => (c.req.header('content-type') ? await json(c) ?? {} : {});
   api.get('/chat/:id/move', async (c) => reply(c, await chat.moveState(c.req.param('id'), c.req.query('carry'))));
   api.post('/chat/:id/send-away', async (c) => reply(c, await chat.sendAway(c.req.param('id'), await optional(c))));
-  api.get('/chat/:id/move-part', async (c) => reply(c, await chat.part(c.req.param('id'), c.req.query('kind'), Number(c.req.query('offset')), c.req.query('move'))));
-  api.post('/chat/:id/moved', async (c) => reply(c, await chat.moved(c.req.param('id'), await json(c))));
+  api.get('/chat/:id/move-part', async (c) => reply(c, await chat.part(c.req.param('id'), c.req.query('kind'), Number(c.req.query('offset')), c.req.query('move'), c.req.query('size') === undefined ? undefined : Number(c.req.query('size')))));
+  api.post('/chat/:id/moved', async (c) => reply(c, await chat.moved(c.req.param('id'), await json(c), !!c.get('device'))));
   api.post('/chat-import/:id/part', async (c) => reply(c, await chat.take(c.req.param('id'), await json(c))));
   api.post('/chat-import/:id/cancel', async (c) => reply(c, await chat.cancelUpload(c.req.param('id'), await optional(c))));
   api.post('/chat-import/:id', async (c) => reply(c, await chat.land(c.req.param('id'), await json(c))));

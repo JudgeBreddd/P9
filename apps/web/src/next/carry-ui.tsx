@@ -12,7 +12,7 @@ type Store = { machines?: Machines }
 export type CarryChat = { id: string; title: string; machineId?: string }
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
-const QUIET = 15_000 // no piece for this long: nothing is carrying it
+const QUIET = 15_000 // nothing heard of the move for this long: nothing is carrying it
 const size = (n: number) => n < 1048576 ? Math.max(1, Math.round(n / 1024)) + " KB" : (n / 1048576).toFixed(1) + " MB"
 const isPhone = () => !!document.querySelector('meta[name="p9-remote"]')
 const useLive = (id: string) => React.useSyncExternalStore(carrying.subscribe, () => carrying.get(id))
@@ -41,6 +41,8 @@ export function CarryDialog({ store, chat, onClose }: { store: Store; chat: Carr
   }, [chat.id])
   // Once the chat is paused the strip above its box carries on from here.
   React.useEffect(() => { if (busy && !["checking", "stopping"].includes(live!.phase)) onClose(true) }, [busy, live?.phase]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Cancel works while the machines are still being asked too: one that never answers does not hold the dialog.
+  const leave = () => { if (busy) carrying.cancel(chat.id); onClose(false) }
   const go = async () => {
     setSaid(null)
     const out = await send(m, chat, target!)
@@ -50,7 +52,7 @@ export function CarryDialog({ store, chat, onClose }: { store: Store; chat: Carr
   }
   const note = said ?? info?.no
   return (
-    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(false) }}>
+    <Dialog open onOpenChange={(open) => { if (!open) leave() }}>
       <DialogContent data-slot="carry-dialog">
         <DialogTitle>Send this chat to another machine?</DialogTitle>
         <DialogDescription>
@@ -67,7 +69,7 @@ export function CarryDialog({ store, chat, onClose }: { store: Store; chat: Carr
         <p className="text-sm text-muted-foreground">Files are not copied. The other machine must already have the files this chat changed; P9 checks before it sends anything.</p>
         {note && <p role="alert" className="text-sm text-destructive">{note}</p>}
         <DialogFooter>
-          <Button type="button" variant="outline" disabled={busy} onClick={() => onClose(false)}>Cancel</Button>
+          <Button type="button" variant="outline" onClick={leave}>Cancel</Button>
           <Button type="button" data-slot="carry-send" disabled={busy || !target || !info || !!info.no} onClick={() => void go()}>{busy ? "Checking…" : "Send"}</Button>
         </DialogFooter>
       </DialogContent>
@@ -80,11 +82,11 @@ const WHAT: Record<string, string> = { checking: "Checking both machines…", st
 export function CarryStrip({ store, chat }: { store: Store; chat: CarryChat }) {
   const m = store.machines, live = useLive(chat.id), going = !!live?.going
   const from = m?.transportOf(homeOf(m, chat)) ?? null
-  const [at, setAt] = React.useState<{ move: string; to: { machineId: string; name: string } | null; quiet: number | null } | null>(null)
+  const [at, setAt] = React.useState<{ move: string; to: { machineId: string; name: string } | null; heard: number | null } | null>(null)
   React.useEffect(() => {
     if (going || !from) return
     let on = true
-    const look = () => void from("moveState", { id: chat.id }).catch(() => null).then((r) => { if (on && r?.status === 200) setAt(r.body.state === "moving" ? r.body : null) })
+    const look = () => void from("moveState", { id: chat.id }).catch(() => null).then((r) => { if (on && r?.status === 200) setAt(r.body.state === "moving" ? { ...r.body, heard: r.body.quiet === null ? null : Date.now() - r.body.quiet } : null) })
     look()
     const t = setInterval(look, 5000)
     return () => { on = false; clearInterval(t) }
@@ -103,13 +105,14 @@ export function CarryStrip({ store, chat }: { store: Store; chat: CarryChat }) {
   // to null: the desktop's own move over SSH; its Send to remote button finishes that one.
   if (!m || !from || !at?.to) return null
   const name = at.to.name, to = m.get(at.to.machineId)?.status === "connected" ? m.transportOf(at.to.machineId) : null
-  // This page's own move just stopped (live.message): nothing else carries it, so its buttons show at once.
-  if (at.quiet !== null && at.quiet < QUIET && !live?.message) return <div data-slot="carry-strip" role="status" className={box}>Another page is sending this chat to {name}.</div>
+  // This page's own move just stopped (live.message): its buttons show at once, unless another page was heard of since.
+  const own = !!live?.message && (at.heard ?? 0) < (live.ended ?? 0) + 2000
+  if (at.heard !== null && Date.now() - at.heard < QUIET && !own) return <div data-slot="carry-strip" role="status" className={box}>Another page is sending this chat to {name}.</div>
   return (
     <div data-slot="carry-strip" role="status" className={box}>
       <div className="min-w-0 flex-1 basis-48">
         <p className="font-medium">Move paused</p>
-        <p className="text-muted-foreground">{live?.message ?? `This chat was on its way to ${name}.`}{to ? "" : ` ${name} is not connected here: both buttons need it.`}</p>
+        <p className="text-muted-foreground">{(own && live?.message) || `This chat was on its way to ${name}.`}{to ? "" : ` ${name} is not connected here: both buttons need it.`}</p>
       </div>
       <Button type="button" size="sm" disabled={!to} onClick={() => void send(m, chat, { id: at.to!.machineId, name })}>Continue</Button>
       <Button type="button" variant="outline" size="sm" disabled={!to} onClick={() => void carrying.run(chat.id, name, () => keepHere({ from, to: to!, id: chat.id, move: at.move, name }))}>Keep it here</Button>

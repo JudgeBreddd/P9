@@ -402,3 +402,11 @@ test('lane line: a thought a back-lane turn lands in stays one', () => {
   think('half'); applyEvent(s, turn(1)); think(', whole');
   assert.deepEqual(s.events.filter((e) => e.t === 'thought').map((e) => e.text), ['half, whole']);
 });
+
+test('chat-events: a move over ssh after a page\'s move does not keep that machine\'s name', () => {
+  const s = chat(), on = (type, data) => applyEvent(s, { conversation: 'c1', type, data, at: 1 });
+  on('moving', { host: 'Studio Rig', machine: 'm1' }); on('move-failed', { host: 'Studio Rig' });
+  assert.equal(s.movedTo, 'Studio Rig');
+  on('moving', null);
+  assert.equal(s.movedTo, '');
+});

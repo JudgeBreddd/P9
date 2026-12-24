@@ -1987,13 +1987,14 @@ checks every field again, whoever carries.
   with `/part` and `/cancel`) take the session, CSRF token and operation ID as every phone write does. Agents, a link token
   and a revoked or locked device are refused, and a revoke in the middle of a write stops it. A page needs its own sign-in
   on both machines: neither daemon asks the other for anything.
-- **What passes through the page.** The agent's own history of the chat and P9's record of it, in pieces of at most 4 MiB
+- **What passes through the page.** The agent's own history of the chat and P9's record of it, in pieces of at most 1 MiB
   held in the page's memory only. No file of the folder is sent: the other machine must already have the files the chat
   changed, by SHA-256, before the first piece goes out. A chat on a provider profile never moves; its key stays here.
 - **Never two live copies.** The chat is paused before the first piece is read. It counts as moved once the other machine
   has it. It comes back only when the page passes on the other machine's word that it does not have the chat and will
   refuse this move's id from then on, so a page that wakes up later cannot land a second one. With no such word the chat
-  stays paused, over restarts too, until a signed-in page continues it or keeps it here with both machines on.
+  stays paused, over restarts too, until a signed-in page continues it or keeps it here with both machines on. A move the
+  desktop started over ssh is settled by the desktop only.
 - **What that word is worth.** It comes through the page, so someone holding a signed-in device could lie and leave a live
   copy on both. They could already message the chat on both machines; it opens nothing further.
 - **Where it may land.** The same folder inside the other workspace; outside it only while the agent lock and File

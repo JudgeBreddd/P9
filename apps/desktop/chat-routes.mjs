@@ -184,7 +184,7 @@ export const chatRoutes = (AGENT_IDS) => {
     // chat is on, the last three to the one it goes to. The daemons check every field again.
     moveState: ({ id: chat, carry }) => uuid(chat) && (carry === undefined || uuid(carry)) && ['GET', `/chat/${chat}/move${carry ? '?carry=' + carry : ''}`],
     moveAway: ({ id: chat, to }) => uuid(chat) && uuid(to?.machineId) && typeof to.name === 'string' && ['POST', `/chat/${chat}/send-away`, { to: { machineId: to.machineId, name: to.name } }],
-    movePart: ({ id: chat, move, kind, offset }) => uuid(chat) && uuid(move) && ['transcript', 'events'].includes(kind) && Number.isSafeInteger(offset) && offset >= 0 && ['GET', `/chat/${chat}/move-part?kind=${kind}&offset=${offset}&move=${move}`],
+    movePart: ({ id: chat, move, kind, offset, size }) => uuid(chat) && uuid(move) && ['transcript', 'events'].includes(kind) && Number.isSafeInteger(offset) && offset >= 0 && Number.isSafeInteger(size) && ['GET', `/chat/${chat}/move-part?kind=${kind}&offset=${offset}&move=${move}&size=${size}`],
     moveDone: ({ id: chat, move, ok, dead, message }) => uuid(chat) && uuid(move) && typeof ok === 'boolean' && ['POST', `/chat/${chat}/moved`, { move, ok, ...(dead === true && { dead }), ...(message !== undefined && { message }) }],
     movePut: ({ id: chat, move, kind, offset, data }) => uuid(chat) && uuid(move) && typeof data === 'string' && ['POST', `/chat-import/${chat}/part`, { move, kind, offset, data }],
     moveCancel: ({ id: chat, move }) => uuid(chat) && uuid(move) && ['POST', `/chat-import/${chat}/cancel`, { move }],
