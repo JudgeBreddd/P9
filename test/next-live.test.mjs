@@ -3306,7 +3306,7 @@ test('/next: the project page lists its skills; one is read before it is switche
     window.p9 = { chat: async (action, body) => {
       window.calls.push([action, body]);
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
-      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
+      if (action === 'projects') return { status: 200, body: { projects: window.dropped ? [] : [{ id: 'p1', name: project.name, folder: '/w' }] } };
       if (action === 'project') return { status: 200, body: { project } };
       if (action === 'skills') return { status: 200, body: { skills } };
       if (action === 'skillText' && body.name === 'deploy') return { status: 200, body: { name: 'deploy', text: '---\ndescription: Ships the app.\n---\nRun scripts/ship.sh.\n', files: [{ path: 'SKILL.md', size: 50 }, { path: 'scripts/ship.sh', size: 9 }], digest: (++reads === 1 ? 'a' : 'b').repeat(64) } };
@@ -3318,6 +3318,8 @@ test('/next: the project page lists its skills; one is read before it is switche
       if (action === 'newChatDefaults') return { status: 200, body: {} };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      // drop: another window deletes the project, and the next events answer says the projects changed.
+      if (action === 'events' && !body.only) return new Promise(r => { window.drop = () => { window.dropped = true; r({ status: 200, body: { events: [], cursor: 8, projects: 99 } }); }; });
       return new Promise(() => {});
     }, pickFolder: async (kind) => { window.calls.push(['pick', { kind }]); return window.picks.shift(); } };
     window.picks = [undefined, null, 'tools/tidy']; // Cancel, refused by the window's folder rules, a folder in the workspace
@@ -3386,6 +3388,10 @@ test('/next: the project page lists its skills; one is read before it is switche
   assert.deepEqual(await sent('pick'), [{ kind: 'skill' }, { kind: 'skill' }, { kind: 'skill' }]);
   await page.keyboard.press('Escape');
   await list.locator('[data-slot="project-skill"]').nth(2).waitFor();
+  // The picked project is deleted in another window: the page goes back to All projects, not to the project's raw id.
+  await page.evaluate(() => window.drop());
+  await win.getByRole('button', { name: 'Skills for' }).getByText('All projects', { exact: true }).waitFor();
+  await page.waitForFunction(() => window.calls.filter(([a]) => a === 'skills').at(-1)[1].id === null);
   assert.deepEqual(errors, []);
 });
 

@@ -385,11 +385,12 @@ function Maintenance() {
 type SkillProject = { id: string; name: string; machineId?: string }
 export type SkillMachine = { id: string; name: string; local?: boolean; status?: string }
 function SkillsPage({ api, projects, machines = [] }: { api?: SkillsApi; projects: SkillProject[]; machines?: SkillMachine[] }) {
-  const [scope, setScope] = React.useState("") // a project's id, a linked machine's id for all of its projects, "" for all of this P9's
+  const [picked, setScope] = React.useState("") // a project's id, a linked machine's id for all of its projects, "" for all of this P9's
   if (!api) return null
   const far = machines.filter((m) => !m.local && m.status === "connected")
   const on = (p: SkillProject) => { const m = far.find((x) => x.id === p.machineId); return m ? `${p.name} on ${m.name}` : p.name }
   const choices: [string, string][] = [["", "All projects"], ...far.map((m): [string, string] => [m.id, `${m.name}: all projects`]), ...projects.map((p): [string, string] => [p.id, on(p)])]
+  const scope = choices.some(([id]) => id === picked) ? picked : "" // a project deleted elsewhere is no longer a choice
   return (
     <>
       <Row title="Skills for" note="A project's agents get its own skills and the ones for all projects.">
