@@ -1223,12 +1223,15 @@ test('L168: the Updates arrow opens a popover with P9 and the agent programs, ea
 
 test('the model menu names each agent as text in its rail, on desktop and on a phone, and a long name stays inside', { timeout: 60000 }, async (t) => {
   for (const [size, viewport] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
-    const { page, context } = await openNext(t, viewport, () => localStorage.setItem('p9-theme', 'dark'));
+    const { page, context } = await openNext(t, viewport);
     await page.click('[data-slot="model-menu-trigger"]');
     const rail = page.locator('[data-slot="model-agent-rail"]');
     await rail.waitFor();
-    await page.waitForTimeout(300);
-    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT rail-${size} ` + (await page.screenshot()).toString('base64'));
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+      await page.waitForTimeout(400); // the theme's colour fade
+      if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT rail-${size}-${theme} ` + (await page.screenshot()).toString('base64'));
+    }
     // Each name is drawn whole, inside the rail, and is the button's exact accessible name.
     const read = () => rail.evaluate((el) => {
       const r = el.getBoundingClientRect(), menu = el.closest('[data-slot="model-menu-popover"]').getBoundingClientRect();
