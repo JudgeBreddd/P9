@@ -3,7 +3,7 @@
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { installWhy, keyChanged, needNames } from "../daemon-label.mjs"
+import { installWhy, keyChanged, needNames } from "../remote-words.mjs"
 import { StepCard, STEPS } from "./private-address"
 import { Row } from "./settings"
 

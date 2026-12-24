@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Row, Section, Pick, settings, save, type SettingsAt } from "./settings"
 import { chosenName, machineName } from "./machine"
+import { noLocal } from "./keys.mjs"
 import { ownChat, toLogin } from "./phone-chat.mjs"
 import { LINKED_WINDOW, YourMachines } from "./your-machines"
 
@@ -49,6 +50,7 @@ export function Remote() {
   const { host, connected, error, hosts = [], remotes = [], keep = {}, noKey = [] } = s, all = [...new Set([...remotes, ...hosts])]
   const named = (h: string) => machineName(s, h)
   const note = host ? (connected ? "This window works on " + named(host) + ". Chats there keep running when you switch or quit." : "Connecting to " + named(host) + (error ? " (" + error + ")" : "") + ".")
+    : all.length && noLocal() ? "Connect to a remote to work on its P9 over ssh."
     : all.length ? "This window works on this computer. Connect to a remote to work on its P9 over ssh." : "No remotes yet. Add one below."
   const remotesNow = async (action: string, h: string) => {
     const r = await window.p9.remotes(action, h).catch(() => null)
@@ -78,11 +80,11 @@ export function Remote() {
   }
   const nameSaved = (names: Record<string, string> | null) => { if (names) { setS(x => x && { ...x, names }); setErr("") } else setErr("Not saved: P9 did not take the name. Try again in a moment.") }
   return (
-    <Section slot="settings-remote" title="Remote" info="Remote mode: chat, Bento, the terminal and Dev Focus use the P9 on another machine, through one ssh tunnel that forwards its socket. This computer's P9 keeps running, and Use this computer goes back. If ssh needs a password, P9 asks for it in its own window and can add its own key so it stops asking. Folder pickers, Open in VS Code and Repair stay on this computer." flat>
+    <Section slot="settings-remote" title="Remote" info={"Remote mode: chat, Bento, the terminal and Dev Focus use the P9 on another machine, through one ssh tunnel that forwards its socket. " + (noLocal() ? "" : "This computer's P9 keeps running, and Use this computer goes back. ") + "If ssh needs a password, P9 asks for it in its own window and can add its own key so it stops asking. " + (noLocal() ? "" : "Folder pickers, Open in VS Code and Repair stay on this computer.")} flat>
       <p className="pb-1 text-xs text-muted-foreground">{note}</p>
-      <Row title={"This computer" + (chosenName(s, "") ? " (" + named("") + ")" : "")} note={s.self ? "Hostname " + s.self : undefined}>
+      {!noLocal() && <Row title={"This computer" + (chosenName(s, "") ? " (" + named("") + ")" : "")} note={s.self ? "Hostname " + s.self : undefined}>
         <NameBox host="" s={s} saved={nameSaved} />
-      </Row>
+      </Row>}
       {all.map(h => (
         <Row key={h} title={named(h)} note={(named(h) !== h ? h + " · " : "") + (remotes.includes(h) ? "Added here" : "From ~/.ssh/config") + (keyArmed === h && !noKey.includes(h) ? " · P9 offers its key at your next password login" : "")}>
           <NameBox host={h} s={s} saved={nameSaved} />
@@ -94,14 +96,14 @@ export function Remote() {
         </Row>
       ))}
       {"openOn" in s && <Row title="Open P9 on" note="Applies the next time P9 starts.">
-        <Pick label="Open P9 on" value={at} choices={[["last", "Where it was last"], ["local", "This computer"], ...places.map(h => [h, named(h)] as [string, string])]} off={false} change={openOnNow} />
+        <Pick label="Open P9 on" value={at} choices={[["last", "Where it was last"], ...(noLocal() ? [] : [["local", "This computer"] as [string, string]]), ...places.map(h => [h, named(h)] as [string, string])]} off={false} change={openOnNow} />
       </Row>}
       <form className="flex items-center gap-2 py-2" onSubmit={add}>
         <Input id="remote-add" value={name} onChange={e => setName(e.currentTarget.value)} placeholder="Host name or user@address" aria-label="Remote to add" maxLength={253} autoComplete="off" spellCheck={false} className="flex-1" />
         <Button type="submit">Add remote</Button>
       </form>
       {err && <p role="alert" className="text-xs text-destructive">{err}</p>}
-      {host && <div className="flex justify-end py-2"><Button variant="outline" onClick={() => window.p9.server(null)}>Use this computer</Button></div>}
+      {host && !noLocal() && <div className="flex justify-end py-2"><Button variant="outline" onClick={() => window.p9.server(null)}>Use this computer</Button></div>}
     </Section>
   )
 }

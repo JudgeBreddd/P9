@@ -1,3 +1,5 @@
+import { noLocal } from "./keys.mjs"
+
 // The desktop window's bridge (apps/desktop/preload.cjs); a phone or a browser has none.
 declare global { interface Window { p9?: any } }
 
@@ -18,4 +20,4 @@ export const chosenName = (m: Machine | null, host: string) => {
 export const machineName = (m: Machine | null, host: string) => chosenName(m, host) || (host === "" ? m?.self ?? "" : host)
 
 // The Workspace card's machine line: the remote in use by its name, else "This computer (<its name>)".
-export const machineLine = (m: Machine) => m.host ? machineName(m, m.host) : machineName(m, "") ? `This computer (${machineName(m, "")})` : "This computer"
+export const machineLine = (m: Machine) => m.host ? machineName(m, m.host) : noLocal() ? "No machine yet" : machineName(m, "") ? `This computer (${machineName(m, "")})` : "This computer"

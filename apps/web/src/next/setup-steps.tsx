@@ -14,6 +14,7 @@ import { clearExpired, loadSetup, rowsOf, setupDone, setupStore, skipSetup, type
 import { Remote } from "./settings-remote"
 import { AgentSignIn, Row, Yes, type Login, type SignInAgent } from "./agent-sign-in"
 import type { MacroOut } from "./macro-form"
+import { noLocal } from "./keys.mjs"
 
 const MacroOutput = part(() => import("./macro-form"), "MacroOutput")
 
@@ -322,7 +323,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
           </> : key === "agents" && !(s && (setupDone(s) as Record<string, boolean>).agents) ? <>
             <span className="text-xs text-muted-foreground">Sign in to one to go on, or Skip.</span>
             <Button disabled>Next</Button>
-          </> : !last && <Button onClick={() => { keepName(); go(i + 1) }}>{key !== "welcome" ? "Next" : window.p9?.server ? "Set up this computer" : "Start"}</Button>}
+          </> : !last && <Button onClick={() => { keepName(); go(i + 1) }}>{key !== "welcome" ? "Next" : window.p9?.server && !noLocal() ? "Set up this computer" : "Start"}</Button>}
         </DialogFooter>
       </DialogContent>
       {term && <MacroOutput out={term} phone={false} close={() => { setTerm(null); if (termFor.current === setupStore.expired()) clearExpired(); void refresh() }} />}

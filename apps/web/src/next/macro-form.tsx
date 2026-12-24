@@ -16,6 +16,7 @@ import { canonKey } from "../../../../packages/protocol/index.mjs"
 import { ICONS, SWITCHES, argsText, FORM_WHY, macroWhy, macroFields, TEXT_MAX, tooLong } from "../macro-rules.mjs"
 import { say } from "./say"
 import { RUN_LABEL } from "../macro-words.mjs"
+import { onMac } from "./keys.mjs"
 
 export type Macro = { id: string; rev: string; name: string; kind: "command" | "prompt"; command?: string; text?: string; icon?: string; key?: string; url?: string; args?: unknown[]; settle?: boolean; openPreview?: boolean }
 export type MacroProject = { id: string; name: string; macros: Macro[] }
@@ -125,7 +126,7 @@ export default function MacroForm({ project, macro, save, remove, run, close }: 
             </div>
             <label className="flex flex-col gap-1 text-sm">Key
               <Input name="key" readOnly value={key} placeholder="Press a shortcut" onKeyDown={onKey} />
-              <span className="text-xs text-muted-foreground">Ctrl, Alt or Meta with a letter or digit, or an F key. Backspace clears it. It works in this project's chats.</span>
+              <span className="text-xs text-muted-foreground">{onMac() ? "Control, Option or Command (shown as Ctrl, Alt and Meta)" : "Ctrl, Alt or Meta"} with a letter or digit, or an F key. Backspace clears it. It works in this project's chats.</span>
             </label>
             <label className="flex flex-col gap-1 text-sm">{kind === "prompt" ? "Prompt" : "Command"}
               <Textarea name="body" rows={3} spellCheck={false} className="max-h-48" aria-invalid={over || undefined} value={body} onChange={(e) => edit(setBody)(e.target.value)} />

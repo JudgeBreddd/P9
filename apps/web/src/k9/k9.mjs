@@ -35,6 +35,7 @@ import { tileMenu, openMenu, stepSize, bottomSpot } from './menu.mjs';
 import { minLine } from './widgets/data.mjs';
 import { WAIT_LIMIT, WAIT_SORT, LIMIT_MIN, LIMIT_MAX, loadLimit, saveLimit, loadSort, saveSort, limitProblem } from './waiting-items.mjs';
 import { loadWset, saveWset, valuesOf, keptProblem, readSetting, withSettings, TEXT_MAX } from './settings.mjs';
+import { keyText } from '../next/keys.mjs';
 import {
   VIEWS, VIEW_NAMES, loadViews, saveViews, boardViews, hasBoardViews, withViews, viewOf, secView, minOf, setMinSize, dropTile, setTileView, setSectionView, copyViews, renameViews, dropViews, dropSection,
   viewSize, pack,
@@ -869,7 +870,7 @@ export async function mountK9(outer, opts = {}) {
   const showOn = (inst, words) => { const el = putOn(inst); drawBar(); el?.focus?.(); say(words); };
   // Copies a text; where copying is blocked, its box is selected instead.
   const copyText = (text, box, what, done) => Promise.resolve().then(() => globalThis.navigator.clipboard.writeText(text ?? '')).then(() => say(done), () => {
-    box?.focus(); box?.select(); say(`Copying was blocked. The ${what} is selected: press Ctrl+C.`);
+    box?.focus(); box?.select(); say(keyText(`Copying was blocked. The ${what} is selected: press Ctrl+C.`));
   });
 
   // + Omakase: a sentence in, an agent writes the widget (omakase.mjs). Make it by hand is the fallback: name, one line, card.html.

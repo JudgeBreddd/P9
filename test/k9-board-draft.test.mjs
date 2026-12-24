@@ -17,6 +17,7 @@ import { PINS_BYTES } from '../packages/protocol/index.mjs';
 
 const k9 = path.join(root, 'apps/web/src/k9'), gs = path.join(root, 'node_modules/gridstack/dist/gridstack-all.js');
 const proto = path.join(root, 'packages/protocol/index.mjs'); // ekiben.mjs reads its limits from here
+const keys = path.join(root, 'apps/web/src/next/keys.mjs'); // k9.mjs reads the key names from here
 const gsCss = path.join(root, 'node_modules/gridstack/dist/gridstack.css');
 // The real P9 app (/next) on a daemon instance, on a fresh profile; closed before the daemon stops.
 async function bentoApp(instance) {
@@ -33,9 +34,9 @@ const bentoButton = (win) => win.getByRole('group', { name: 'Focus mode' }).getB
 async function serve(t) {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x').pathname;
-    const file = url === '/gs.js' ? gs : url === '/gs.css' ? gsCss : url === '/packages/protocol/index.mjs' ? proto : url.startsWith('/k9/') ? path.join(k9, path.normalize(url.slice(4))) : null;
+    const file = url === '/gs.js' ? gs : url === '/gs.css' ? gsCss : url === '/packages/protocol/index.mjs' ? proto : url === '/next/keys.mjs' ? keys : url.startsWith('/k9/') ? path.join(k9, path.normalize(url.slice(4))) : null;
     if (url === '/') { res.setHeader('content-type', 'text/html'); return res.end('<!doctype html><div id="o" style="width:1200px"></div><script src="/gs.js"></script>'); }
-    if (!file || !file.startsWith(k9 + path.sep) && file !== gs && file !== gsCss && file !== proto) { res.statusCode = 404; return res.end(); }
+    if (!file || !file.startsWith(k9 + path.sep) && file !== gs && file !== gsCss && file !== proto && file !== keys) { res.statusCode = 404; return res.end(); }
     try { const body = await readFile(file); res.setHeader('content-type', file.endsWith('.css') ? 'text/css' : 'text/javascript'); res.end(body); } catch { res.statusCode = 404; res.end(); }
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

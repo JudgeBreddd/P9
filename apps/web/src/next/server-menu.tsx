@@ -12,6 +12,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { noLocal } from "./keys.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
 
 // Each machine's row says how it stands, as the old menu: a saved or last-used
@@ -57,7 +58,7 @@ export default function ServerMenu({ line, machine, reread, addMachine }: {
     <DropdownMenu onOpenChange={(open) => { if (open) { reread(); check() } else round.current++ }}>
       <DropdownMenuTrigger
         data-slot="workspace-server"
-        title={"This window works on " + (host ? line : "this computer") + ". Click to pick another machine."}
+        title={"This window works on " + (host ? line : noLocal() ? "no machine yet" : "this computer") + ". Click to pick another machine."}
         className="flex min-w-0 items-center gap-1 rounded-md text-left font-medium text-foreground outline-none hover:text-foreground/80 focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className="truncate">{line}</span>
@@ -68,9 +69,9 @@ export default function ServerMenu({ line, machine, reread, addMachine }: {
       <DropdownMenuContent align="end" sideOffset={4} className="w-64 bg-popover before:hidden">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Work on</DropdownMenuLabel>
-          <DropdownMenuItem data-slot="server-row" aria-current={!host || undefined} onClick={() => go(null)} className="text-xs">
+          {!noLocal() && <DropdownMenuItem data-slot="server-row" aria-current={!host || undefined} onClick={() => go(null)} className="text-xs">
             {row(null, machineLine({ ...machine, host: null }))}
-          </DropdownMenuItem>
+          </DropdownMenuItem>}
           {all.map((h) => (
             <DropdownMenuItem key={h} data-slot="server-row" aria-current={h === host || undefined} onClick={() => go(h)} className="text-xs">
               {row(h, machineName(machine, h))}
@@ -80,7 +81,7 @@ export default function ServerMenu({ line, machine, reread, addMachine }: {
         <DropdownMenuSeparator />
         {host && (
           <DropdownMenuItem
-            title={"Back to this computer, and P9 on " + line + " turns off. Pick another machine above to leave it running."}
+            title={(noLocal() ? "P9 on " : "Back to this computer, and P9 on ") + line + " turns off. Pick another machine above to leave it running."}
             onClick={() => void (p9.serverOff ? p9.serverOff() : p9.server(null)).catch(() => {})}
             className="text-xs"
           >

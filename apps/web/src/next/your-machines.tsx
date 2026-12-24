@@ -14,6 +14,7 @@ import { subscribeCatalog, normalizeAddress, expandAddress, bareName, type Machi
 import { addLinkedPeers } from "./peer-auth.mjs"
 import { ownChat } from "./phone-chat.mjs"
 import { PrivateAddress } from "./private-address"
+import { noLocal } from "./keys.mjs"
 import { MachineList, LinkProgress, useSshLink, running, codeCan, linkWhy, hostOf, nameOf, type Job, type Machine, type Tailnet } from "./link-machine"
 
 type LinkRecord = { machineId: string; name: string; origin: string | null; state: string; created: number }
@@ -304,7 +305,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
           : "text-muted-foreground"
         const linked = linkedIds.has(m.id)
         return (
-          <Row key={m.id} title={m.name} note={m.local ? "This computer" : m.address}>
+          <Row key={m.id} title={m.name} note={m.local ? noLocal() ? "The machine this window works on" : "This computer" : m.address}>
             <div data-slot="machine-row" data-machine={m.id} data-status={m.status} className="flex flex-wrap items-center gap-3">
               <MachineIcon icon={m.icon} kind={m.kind} className="size-4" />
               <span data-slot="machine-status" className={"text-xs font-medium " + statusClass}>{statusText}</span>

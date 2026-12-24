@@ -14,6 +14,7 @@ import { setupApply } from "./remote-notices"
 import { SETUP_NAMES, WINDOW_ONLY } from "../helpers.mjs"
 import { ago } from "./live-store.mjs"
 import { serviceNote } from "../wiz-err.mjs"
+import { keyText } from "./keys.mjs"
 
 type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null }
 const LEVEL: Record<string, string> = { ok: "bg-success", warn: "bg-status-interrupted", bad: "bg-destructive" }
@@ -76,7 +77,7 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
         data-slot="bell"
         data-items={rows.length}
         aria-label={"Notification Center" + (n ? ` (${n})` : "")}
-        title={"Notification Center" + (n ? ` (${n})` : "") + " · Ctrl Shift N"}
+        title={"Notification Center" + (n ? ` (${n})` : "") + " · " + keyText("Ctrl Shift N")}
         onClick={() => setShown(true)}
         className="relative size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground"
       >

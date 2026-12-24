@@ -10,7 +10,7 @@ The repository is public, so downloading and updating need no GitHub account. Ev
 
 - **Linux** with a graphical session, systemd user services and Chromium sandbox support (user namespaces). P9 is built and tested daily on Arch-based CachyOS, and runs headless on Ubuntu Server. `tmux` and util-linux `flock` are needed; without a system `tmux`, P9 uses a pinned copy of its own (no admin password).
 - **Windows 11**, x64 or Arm. A per-user install, no admin rights.
-- **macOS** is not supported.
+- **macOS 13 or later**, as a window onto another machine's P9 only: see [Mac](#mac). P9 can't run agents on the Mac itself yet.
 - **For chat:** a Claude and/or Codex account. P9 ships both CLIs and puts a launcher for each in its own `bin` folder. The setup wizard's *Claude, Codex or both?* step installs the ones you pick, and its next step signs you in. P9 never stores your provider login.
 - **For Remote Connect, Send to remote and Send files:** an `ssh` client here, and a Linux machine there that takes your key or your password. P9 need not be on the remote; the first connect installs it.
 - **Optional:** `konsole` for buttons marked `"terminal": true`, `xdg-open` for apps and pages that open a link, and VS Code at `/usr/bin/code` for **Open in VS Code**. Everything else works without them.
@@ -31,6 +31,18 @@ A terminal window that flashes up and takes the focus now and then, with Antigra
 2. `chmod +x` it and run it. A stock Ubuntu Desktop opens it with no extra packages and no admin password.
 
 On its first start it copies its daemon to `~/.local/share/p9/daemon`, installs the Dev Focus editor server it carries into `~/.local/share/p9/codium-server` (checked against a pinned SHA-256), puts `p9` in `~/.local/bin`, and installs the `p9-foundation` user service with `~/P9` as the workspace. If it finds a `p9-foundation` service from a source install, it leaves that alone. On Ubuntu 23.10 and newer, AppArmor can stop an AppImage's sandbox from starting: allow it with an AppArmor profile for the file, never with `--no-sandbox`. Like the Windows app, it updates itself.
+
+### Mac
+
+P9 on a Mac is a window onto the P9 on another machine you reach with ssh. It doesn't run agents, a terminal or the editor on the Mac itself yet. The Mac files aren't on the release page yet; every run of the *Mac app* workflow on GitHub has them.
+
+1. Pick the file for your Mac. Apple menu > **About This Mac**: if it says **Chip** (M1, M2 and so on), take the `.dmg` that ends in `mac-apple-chip`; if it says **Processor** (Intel), take the one that ends in `mac-intel`.
+2. Open the `.dmg` and drag P9 to **Applications**. Updates only work from there.
+3. Open P9. P9 has no paid Apple signature, so macOS stops it the first time: click **Done**, not Move to Trash.
+4. Open **System Settings > Privacy & Security**, scroll down to the line about P9, click **Open Anyway** and give your password. You do this once.
+5. P9 asks which machine to work on. Pick one from your ssh config, or add one.
+
+Closing the window leaves P9 running in the Dock, still connected; Command Q quits it. Updates arrive inside P9, are checked against the published checksum, and keep the version before. macOS may ask again about your folders after an update.
 
 ### Linux from source
 
