@@ -29,14 +29,14 @@ export const strip = (s, since, local) => { const n = (s.held?.length ?? 0) + s.
 
 // What a key in the box does while a turn runs: 'steer', 'queue', 'cancel', or null (the box keeps the key).
 export const turnKey = e => e.shiftKey || e.altKey || e.ctrlKey || e.metaKey ? null : { Enter: 'steer', Tab: 'queue', Escape: 'cancel' }[e.key] ?? null;
-// What Escape in the box does while a turn runs. 'pass': an IME composition or a popup over the box owns the key, so it
-// is left alone. 'stop': the user pressed another key or the pointer in this window within ESC_FRESH ms before it.
-// 'again': nobody acted lately (a key sent to the window from elsewhere, with nobody at it, stopped turns), so it asks
-// for a second press. idle: the ms since that last key or pointer press.
 // A moment on both clocks, and the time since it: a wall clock set back does not make it recent again, and time asleep,
 // which performance.now() skips on Linux, still counts. No moment yet: forever ago.
 export const stamp = () => ({ mono: performance.now(), wall: Date.now() });
 export const msSince = at => at ? Math.max(performance.now() - at.mono, Date.now() - at.wall) : Infinity;
+// What Escape in the box does while a turn runs. 'pass': an IME composition or a popup over the box owns the key, so it
+// is left alone. 'stop': the user pressed another key or the pointer in this window within ESC_FRESH ms before it.
+// 'again': nobody acted lately (a key sent to the window from elsewhere, with nobody at it, stopped turns), so it asks
+// for a second press. idle: the ms since that last key or pointer press.
 export const ESC_FRESH = 4000;
 export const escapeDoes = (e, { popup, idle }) => e.isComposing || popup ? 'pass' : idle <= ESC_FRESH ? 'stop' : 'again';
 export const ESC_AGAIN = 'Press Esc again to stop this turn.';
