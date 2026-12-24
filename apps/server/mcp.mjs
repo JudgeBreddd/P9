@@ -821,7 +821,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       : result.error ? result : { error: result.reason ?? 'save-failed', code: result.code };
   }
 
-  const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, scriptSay, ...delegateCalls } = createDelegate({ chat, allowed, usage }); // ownerDone: the Sprint View's own click (not a tool)
+  const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, limitResume, scriptSay, ...delegateCalls } = createDelegate({ chat, allowed, usage }); // ownerDone: the Sprint View's own click (not a tool)
   const calls = {
     ...delegateCalls,
     ...(macros && createMacroTools({ chat, macros, allowed, protection })),
@@ -1034,5 +1034,5 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         + (card.frame === false ? ' frame is false, so it draws with no box or title of its own.' : ' It draws in a box under its title.'),
       document: head + html };
   }
-  return { handle, update, patch, move, saveBoard, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, scriptSay };
+  return { handle, update, patch, move, saveBoard, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, limitResume, scriptSay };
 }
