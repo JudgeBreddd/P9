@@ -52,7 +52,7 @@ const WHY: Record<string, string> = {
   "handed-off": "That chat was handed off to Remote Control. Open it and take it back first.",
   busy: "Another send for this pull request is still going.",
 }
-const reason = (r: ReviewAnswer) => { const e = r.body?.error ?? ""; return e === "step-failed" ? `${r.body?.step === "auto-off" ? "Auto-merge could not be turned off, so nothing was sent" : "GitHub refused it"}: ${(r.body?.output ?? "").trim().slice(0, 300) || "no reason given"}` : WHY[e] ?? (r.body?.step === "chat" ? `The chat did not take the message (${e || r.status}). Try again, or open the chat.` : r.status ? `P9 could not send it (${e || r.status}).` : "P9 did not answer.") }
+const reason = (r: ReviewAnswer) => { const e = r.body?.error ?? ""; return e === "step-failed" ? `${r.body?.step === "auto-off" ? "Auto-merge could not be turned off, so it is still on" : "GitHub refused it"}: ${(r.body?.output ?? "").trim().slice(0, 300) || "no reason given"}` : WHY[e] ?? (r.body?.step === "chat" ? `The chat did not take the message (${e || r.status}). Try again, or open the chat.` : r.status ? `P9 could not send it (${e || r.status}).` : "P9 did not answer.") }
 const titled = (c: { title: string | null }) => c.title || "Untitled chat"
 const DONE: Record<Step, string> = { github: "Your review is posted on GitHub.", auto: "Auto-merge is on.", chat: "The message was sent." }
 
@@ -130,7 +130,7 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
     if (r.status === 200) { reset(); setSent({ done: all, held: !!r.body?.held, idle: !!r.body?.idle, chat: toChat ? chat : null }); setAttempt((n) => n + 1); return }
     setDone(all)
     if (r.body?.error === "pr-moved") setMoved(true); else setError(reason(r))
-    if (r.body?.done?.length || ["step-failed", "auto-on", "auto-stale", "auto-not-offered", "auto-unknown", "review-unknown", "chat-archived", "chat-not-offered"].includes(r.body?.error ?? "")) setAttempt((n) => n + 1)
+    if (r.body?.error !== "pr-moved" || r.body?.done?.length) setAttempt((n) => n + 1) // what did happen shows
   }
   const pick = async (id: string) => {
     const r = await run({ act: "pick", chat: id || null })

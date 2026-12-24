@@ -144,7 +144,19 @@ test('auto-merge: off with its reason, on with Turn off, and said when new commi
   await on.shot('pr-review-auto-desktop');
   await on.button('Cancel').click(); await on.start('Request changes');
   await on.slot('pr-review-to').getByText('Auto-merge is turned off first.').waitFor();
+  // Auto-merge went off, then the chat refused the words: the line above follows.
+  await on.note('Wait.'); await on.replies({ status: 503, body: { error: 'agent-down', step: 'chat', done: [] } });
+  await on.page.evaluate(() => { window.review = { ...window.review, auto: { ...window.review.auto, on: false, offered: true } }; });
+  await on.button('Send').click();
+  await on.slot('pr-auto').waitFor({ state: 'detached' }); await on.slot('pr-review-error').getByText('(agent-down)').waitFor();
   await on.button('Cancel').click();
+  await on.page.evaluate(() => { window.review = { ...window.review, auto: { ...window.review.auto, on: true, offered: false } }; });
+  await on.start('Ask'); await on.note('x'); await on.replies({ status: 503, body: { error: 'agent-down', step: 'chat', done: [] } }); await on.button('Send').click();
+  await on.slot('pr-auto').waitFor(); await on.button('Cancel').click();
+  await on.replies({ status: 502, body: { error: 'step-failed', step: 'auto-off', output: 'No.' } });
+  await on.slot('pr-auto').getByRole('button', { name: 'Turn off' }).click();
+  await on.page.getByText('Auto-merge could not be turned off, so it is still on: No.').waitFor();
+  await on.page.evaluate(() => { window.acts.length = 0; });
   await on.replies({ status: 200, body: { off: true } });
   await on.page.evaluate((auto) => { window.review = { ...window.review, auto: { ...auto, ended: true } }; }, AUTO);
   await on.slot('pr-auto').getByRole('button', { name: 'Turn off' }).click();
