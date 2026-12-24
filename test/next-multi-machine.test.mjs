@@ -396,7 +396,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await skills.getByText('The backup steps.').waitFor();
   await skills.getByRole('button', { name: 'Browse…' }).waitFor();
   await win.getByRole('button', { name: 'Skills for' }).click();
-  await page.getByRole('menuitemradio', { name: 'All projects on Work Laptop' }).click();
+  await page.getByRole('menuitemradio', { name: 'Work Laptop: all projects' }).click();
   await skills.getByText('No skills yet.').waitFor();
   assert.equal(await skills.getByRole('button', { name: 'Browse…' }).count(), 0, 'Browse would show this P9\'s folders');
   await skills.getByRole('textbox', { name: 'Skill folder' }).fill(path.join(dB.workspace, 'polish'));

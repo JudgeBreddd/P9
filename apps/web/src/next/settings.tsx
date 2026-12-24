@@ -389,7 +389,7 @@ function SkillsPage({ api, projects, machines = [] }: { api?: SkillsApi; project
   if (!api) return null
   const far = machines.filter((m) => !m.local && m.status === "connected")
   const on = (p: SkillProject) => { const m = far.find((x) => x.id === p.machineId); return m ? `${p.name} on ${m.name}` : p.name }
-  const choices: [string, string][] = [["", "All projects"], ...far.map((m): [string, string] => [m.id, `All projects on ${m.name}`]), ...projects.map((p): [string, string] => [p.id, on(p)])]
+  const choices: [string, string][] = [["", "All projects"], ...far.map((m): [string, string] => [m.id, `${m.name}: all projects`]), ...projects.map((p): [string, string] => [p.id, on(p)])]
   return (
     <>
       <Row title="Skills for" note="A project's agents get its own skills and the ones for all projects.">
