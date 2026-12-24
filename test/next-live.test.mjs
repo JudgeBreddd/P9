@@ -3500,9 +3500,6 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
     const status = window.sprintStatus = { 's-run': run, 's-done': done };
     window.p9 = {       mission: async (action, body) => {
         window.calls.push([action, body]);
-        // The folder changed after the page showed its change: refused, and the next read shows the new one.
-        if (action === 'sprintApply' && body.shown === 'd1') { status['s-done'] = { ...done, copy: { ...done.copy, changes: [...done.copy.changes, { path: 'src/late.ts', status: 'A' }], shown: 'd2' } }; return { status: 409, body: { refused: 'Your folder changed since this was shown.' } }; }
-        if (action === 'sprintApply') { status['s-done'] = { ...done, copy: { applied: true, lines: [], written: ['src/ring.ts', 'src/new.ts'], rolledBack: [], left: [] } }; return { status: 200, body: {} }; }
         return new Promise(() => {});
       },
       chat: async (action, body) => {
@@ -3514,6 +3511,9 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
         if (action === 'ownerDone') { const s = status[body.sprint]; status[body.sprint] = { ...s, owner: { total: 1, done: 1, items: [{ ...s.owner.items[0], done: true }] } }; return { status: 200, body: {} }; }
         if (action === 'closeSprint' && !window.closeOk) return { status: 409, body: { error: 'sprint-busy' } };
         if (action === 'closeSprint') { status['s-run'] = { ...status['s-run'], closed: { at: Date.now(), by: 'owner' } }; return { status: 200, body: {} }; }
+        // The folder changed after the page showed its change: refused, and the next read shows the new one.
+        if (action === 'sprintApply' && body.shown === 'd1') { status['s-done'] = { ...done, copy: { ...done.copy, changes: [...done.copy.changes, { path: 'src/late.ts', status: 'A' }], shown: 'd2' } }; return { status: 409, body: { refused: 'Your folder changed since this was shown.' } }; }
+        if (action === 'sprintApply') { status['s-done'] = { ...done, copy: { applied: true, lines: [], written: ['src/ring.ts', 'src/new.ts'], rolledBack: [], left: [] } }; return { status: 200, body: {} }; }
         if (action === 'cleanSprint') return { status: 200, body: { removed: [], kept: [] } };
         if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
         if (action === 'newChatDefaults') return { status: 200, body: {} };
@@ -3878,15 +3878,15 @@ test('/next: the project page lists the folder sprints; a review shows the chang
     const record = { 'c-done': { lines: ['2 of 3 files written; 1 left.'], written: ['src/a.ts', 'src/b.ts'], rolledBack: [], left: [{ path: 'big.bin', reason: 'over the size limit' }] } };
     window.p9 = {       mission: async (action, body) => {
         window.calls.push([action, body]);
+        return new Promise(() => {});
+      },
+      chat: async (action, body) => {
+        window.calls.push([action, body]);
         if (action === 'sprintCopies' && window.none) return { status: 200, body: { copies: [] } };
         if (action === 'sprintCopies') return { status: 200, body: { copies: [{ id: 'c-wait', source: '/work/notes', applied }, { id: 'c-done', source: '/work/app', applied: true }] } };
         if (action === 'sprintClose') return body.id === 'c-wait' && !applied ? { status: 404, body: { error: 'not-applied' } } : { status: 200, body: record[body.id] ?? { lines: ['All 2 files written.'], written: ['src/x.ts', 'src/y.ts'], rolledBack: [], left: [] } };
         if (action === 'sprintPreview') return { status: 200, body: { changes: [{ path: 'src/x.ts', status: 'M' }, { path: 'src/y.ts', status: 'A' }], left: [{ path: '.env', reason: 'not copied: a secret' }], shown: 'digest-1' } };
         if (action === 'sprintApply') { applied = true; return { status: 200, body: {} }; }
-        return new Promise(() => {});
-      },
-      chat: async (action, body) => {
-        window.calls.push([action, body]);
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
         if (action === 'project') return { status: 200, body: { project } };
@@ -3902,9 +3902,9 @@ test('/next: the project page lists the folder sprints; a review shows the chang
   await page.getByTitle("Open this project's page").click();
   const pj = page.locator('[data-slot="project-page"]'), list = pj.locator('[data-slot="folder-sprints"]'), row = list.locator('[data-slot="folder-sprint"]');
   const review = page.locator('[data-slot="folder-sprint-review"]');
-  const sent = (a) => page.evaluate((a) => window.calls.filter(([x]) => x === a).map(([, b]) => b), a);
+  const sent = (a) => page.evaluate((a) => window.calls.filter(([x]) => x === a).map(([, { op, ...rest }]) => rest), a);
   const text = async (loc) => (await loc.allInnerTexts()).map(x => x.replace(/\s+/g, ' ').trim());
-  // The list beside the sprint rows: every copy on this computer, named by its folder, in the old screen's words.
+  // The list beside the sprint rows: every copy on the project's machine, named by its folder, in the old screen's words.
   await row.first().waitFor();
   assert.match(await list.getByRole('heading').textContent(), /Folder sprints\s*2/);
   assert.deepEqual(await text(row), ['notes Review change', 'app Applied']);
@@ -3936,7 +3936,7 @@ test('/next: the project page lists the folder sprints; a review shows the chang
   assert.deepEqual(await text(review.locator('code')), ['src/a.ts', 'src/b.ts', 'big.bin']);
   assert.match(await review.textContent(), /Rolled backNone\.Left or failedbig\.bin: over the size limit/);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT folder-sprint-applied ' + (await page.screenshot()).toString('base64'));
-  // No copies on this computer: the list read again on close leaves the page with no Folder sprints section at all.
+  // No copies on that machine: the list read again on close leaves the page with no Folder sprints section at all.
   await page.evaluate(() => { window.none = true; });
   const asked = (await sent('sprintCopies')).length;
   await page.keyboard.press('Escape');

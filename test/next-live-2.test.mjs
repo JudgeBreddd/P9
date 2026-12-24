@@ -284,7 +284,7 @@ test('every Mission action /next and its Bento board ask the bridge for is one t
   for (const dir of ['next/', 'k9/']) for (const f of await readdir(new URL(dir, web), { recursive: true })) if (/\.(tsx?|mjs)$/.test(f)) src += await readFile(new URL(dir + f, web), 'utf8');
   const asked = [...new Set([...src.matchAll(/(?:\bmission\??\.?\(|\bmission\(\)\(|\bask\()\s*["']([a-z][a-zA-Z]*)["']\s*[,)]/g)].map(m => m[1]))];
   const { NEXT_MISSION: allowed } = await import('../apps/desktop/chat-routes.mjs');
-  assert.ok(['overview', 'answer', 'sprintCopies', 'sprintPreview', 'sprintClose', 'sprintApply', 'card', 'checklist', 'data', 'board', 'run'].every(a => asked.includes(a)), 'the waiting folder\'s, Folder sprints\' and the board\'s actions were found: ' + asked);
+  assert.ok(['overview', 'answer', 'card', 'checklist', 'data', 'board', 'run'].every(a => asked.includes(a)), 'the waiting folder\'s and the board\'s actions were found: ' + asked);
   // Files builds its project actions by joining ("project" + List/Read/Image), so the scan cannot see them.
   asked.push('projectList', 'projectRead', 'projectImage');
   assert.deepEqual(asked.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next');
