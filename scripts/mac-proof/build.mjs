@@ -24,7 +24,10 @@ async function build(number, target, extraResources) {
     // "-" is the free signature an Apple chip needs to run anything; the hardened runtime refuses Electron's own frameworks under it.
     mac: { identity: '-', hardenedRuntime: false, target, category: 'public.app-category.developer-tools' },
   } }, null, 2));
-  const result = spawnSync('pnpm', ['dlx', 'electron-builder@26.15.3', '--mac', target, '--' + process.arch, '--publish', 'never', '--projectDir', app], { cwd: work, stdio: 'inherit' });
+  const result = spawnSync('pnpm', ['dlx', 'electron-builder@26.15.3', '--mac', target, '--' + process.arch, '--publish', 'never', '--projectDir', app], {
+    // electron-builder skips signing on a pull request's run unless told; this signature uses no secret.
+    cwd: work, stdio: 'inherit', env: { ...process.env, CSC_FOR_PULL_REQUEST: 'true' },
+  });
   if (result.status !== 0) throw new Error('electron-builder failed');
   return path.join(dist, (await readdir(dist)).find((name) => name.endsWith('.' + target)));
 }
