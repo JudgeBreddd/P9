@@ -1,8 +1,9 @@
-// The server's own update as a phone or browser sees it (GET /update): one read, shared by the drawer's Updates arrow
+// The server's own update as a phone or browser sees it (GET /update): one read, shared by the drawer's Updates button
 // and the Updates popover's P9 row. Read when first watched, when the page is shown again and every 30 minutes; every
 // 3 s while an update runs; never on a timer while the page is hidden.
 import * as React from "react"
-import type { UpdateArrow } from "@/components/ui/sidebar-nav"
+import { Button } from "@/components/ui/button"
+import { UpdateIcon, type UpdateArrow } from "@/components/ui/sidebar-nav"
 import { phoneRequest } from "./phone-chat.mjs"
 
 export type Offer = { version: string; supported: boolean; latest: string | null; newer: boolean; error?: string; tried?: { phase: string; reason?: string; rolledBack?: boolean }
@@ -66,8 +67,13 @@ function arrow({ o, lost, follow }: State): UpdateArrow | null {
   const ready = !lost && o?.newer && o.supported && !o.tried && !(o.job?.phase === "failed" && o.job.version === o.latest)
   return ready ? { tone: "ready", label: `P9 ${o.latest} is out. Tap to update` } : null
 }
-// Told only when the label changes (the tone and the fill follow it), so a re-read that says the same draws nothing.
-export function watchArrow(take: (a: UpdateArrow | null) => void) {
-  let last: string | undefined
-  return watch(() => { const a = arrow(state); if (a?.label !== last) { last = a?.label; take(a) } })
+// The phone drawer's Updates button. It is its own chunk and only mounts with the drawer, so GitHub is asked while the
+// drawer is open and not before. The server's update wins over `fallback`, a too-old agent program.
+export function UpdatesButton({ fallback, ...props }: { fallback?: UpdateArrow | null } & React.ComponentProps<typeof Button>) {
+  const update = arrow(useServerUpdate()) ?? fallback
+  return (
+    <Button variant="ghost" size="sm" data-slot="sidebar-footer-updates" data-update={update?.tone} aria-label={update?.label} className="text-muted-foreground" {...props}>
+      <UpdateIcon update={update} />Updates
+    </Button>
+  )
 }

@@ -560,7 +560,11 @@ test('a phone\'s /next draws the server\'s update on the Updates arrow: green wh
   const colour = () => foot.locator('svg').last().evaluate((e) => getComputedStyle(e).color);
   const token = (name) => page.evaluate((name) => { const e = document.body.appendChild(document.createElement('i')); e.style.color = `var(${name})`; const c = getComputedStyle(e).color; e.remove(); return c; }, name);
 
-  await page.reload(); await open();
+  await page.reload();
+  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).waitFor();
+  await page.waitForTimeout(1500);
+  assert.equal(reads, 0, 'nothing is asked before the drawer opens');
+  await open();
   await shows(null, 'Updates');
   await shot(page, 'phone-arrow-grey');
   await next({ ...none, latest: null, error: 'check-failed: HTTP 403' });
