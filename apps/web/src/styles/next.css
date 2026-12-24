@@ -21,11 +21,11 @@
 }
 /* Darker on a light page, so a name can be read there. */
 :root:not(.dark) { --agent-claude: #a04526; --agent-codex: #17639a; --agent-agy: #0d6a5f; }
-/* The status colours by the names /next uses, in light: the kit's own light ones. */
+/* The status colours by the names /next uses, in light: the kit's own light ones, darkened so small text reads (4.5 to 1). */
 :root:not(.dark) {
-  --status-green: var(--success);
-  --status-red: var(--destructive);
-  --status-amber: var(--status-interrupted);
+  --status-green: color-mix(in srgb, var(--success) 80%, black);
+  --status-red: color-mix(in srgb, var(--destructive) 90%, black);
+  --status-amber: color-mix(in srgb, var(--status-interrupted) 64%, black);
   --status-amber-bg: color-mix(in oklch, var(--status-interrupted) 14%, transparent);
   --status-amber-line: color-mix(in oklch, var(--status-interrupted) 45%, transparent);
 }
