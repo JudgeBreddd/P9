@@ -7,6 +7,7 @@ import {
   BotIcon,
   HandIcon,
   CheckIcon,
+  CopyIcon,
   CalendarClockIcon,
   ClockIcon,
   ChevronDownIcon,
@@ -519,6 +520,22 @@ function QueuedLine({ held }: { held: { at?: number }[] }) {
 // The message box in root: a window in split view has two, one in each pane's chat-main.
 const keepBoxFocus = (e: React.SyntheticEvent) => { if ((e.target as Element).closest?.('button[aria-label="Send"], button[aria-label="Stop"]')) e.preventDefault() }
 const composerIn = (root: ParentNode | null = document) => (root ?? document).querySelector<HTMLTextAreaElement>('[data-slot="chat-dock"] textarea[aria-label="Message composer"]')
+
+// The controls under a message: hidden until the pointer is over the message, one of them has the keyboard or its box
+// is open, and always shown, faint, where there is no pointer to hover with. Its room is kept, so nothing moves.
+const MSG_CONTROLS = "flex gap-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(hover:none)]:opacity-60"
+const MSG_CONTROL = "hover:text-foreground pointer-coarse:size-9"
+// Copy a message's text as it was written (a reply's markdown), with a tick for a moment once it is on the clipboard.
+function MsgCopy({ text }: { text: string }) {
+  const [said, setSaid] = React.useState("")
+  const say = (s: string) => { setSaid(s); setTimeout(() => setSaid(""), 2000) }
+  return (
+    <Button type="button" variant="ghost" size="icon-xs" aria-label="Copy this message" title={said || "Copy"} className={MSG_CONTROL}
+      onClick={() => void navigator.clipboard.writeText(text).then(() => say("Copied"), (e) => say(`Copy failed: ${e?.message || e}`))}>
+      {said === "Copied" ? <CheckIcon data-slot="copied" /> : <CopyIcon />}
+    </Button>
+  )
+}
 
 // The comment box for a quote, opened from its trigger (a reply's Quote, the Comment button over a selection, or a quote
 // chip's pencil): Enter adds it, Shift+Enter is a new line, Esc or Cancel closes it adding nothing. Clicking away keeps
@@ -1562,9 +1579,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const quoteNow = React.useRef(addQuote)
   quoteNow.current = addQuote
   const rows = React.useRef(new WeakMap<object, { deps: string; el: React.ReactNode }>())
+  // The reply still being written: a working chat's last row, leaving out what waits after it (held messages, asks).
+  const writing = activeChat?.state === "running" ? activeChat.messages.findLast((m) => !m.held && !m.ask && !m.userAsk) : undefined
   const keepRow = (msg: { userAsk?: unknown; ask?: unknown; held?: unknown; images?: unknown[] }, draw: () => React.ReactNode) => {
     if (msg.userAsk || msg.ask || msg.held || msg.images?.length) return draw()
-    const deps = `${hideSteps}\n${activeChat?.id}`, was = rows.current.get(msg)
+    const deps = `${hideSteps}\n${activeChat?.id}\n${msg === writing}`, was = rows.current.get(msg)
     if (was?.deps === deps) return was.el
     const el = draw()
     rows.current.set(msg, { deps, el })
@@ -3575,7 +3594,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
 
                 if (msg.role === "user") {
                   return (
-                    <div key={msg.id} className="flex justify-end">
+                    <div key={msg.id} className="group/msg flex flex-col items-end gap-1">
                       <div className="max-w-[85%] rounded-2xl border border-glass-rim/60 bg-popover px-4 py-3 text-[13.5px] leading-relaxed text-foreground">
                         <div className="mb-1 text-[11px] text-muted-foreground">
                           <div className="flex items-center gap-1">
@@ -3628,27 +3647,18 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                           </div>
                         )}
                       </div>
+                      {msg.text && !msg.held && <div data-slot="msg-controls" className={MSG_CONTROLS}><MsgCopy text={msg.text} /></div>}
                     </div>
                   )
                 }
 
                 return (
-                  <div key={msg.id} data-msg={msg.id} className="flex flex-col gap-2">
+                  <div key={msg.id} data-msg={msg.id} className="group/msg flex flex-col gap-2">
                     <div className="flex items-baseline gap-2 text-[12px]">
                       <span className="font-medium text-ring" style={activeChat?.agentId && msg.author === activeChat.agent ? { color: agentColour(activeChat.agentId) } : undefined}>
                         {msg.author ?? "Primary Agent · Model Large"}
                       </span>
                       {msg.time && <span className="text-muted-foreground" title={msg.timeFull}>· {msg.time}</span>}
-                      {msg.text && !msg.ask && (
-                        <QuoteBox box={composerBox}
-                          onAdd={(c) => quoteNow.current(msg.id, msg.text ?? "", c)}
-                          trigger={
-                            <Button type="button" variant="ghost" size="xs" aria-label="Quote this reply" className="ml-auto h-6 gap-1 px-1.5 text-[11.5px] text-muted-foreground hover:text-foreground">
-                              <QuoteIcon className="size-3" /> Quote
-                            </Button>
-                          }
-                        />
-                      )}
                     </div>
                     <div data-reply={msg.ask ? undefined : msg.id} data-cur={msg.cur} className={cn("text-sm leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
                       {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? p.artifact.mode === "inline" ? visual(p.artifact, k, msg.id, msg.pics) : chip(p.artifact, k)
@@ -3656,6 +3666,19 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         : <Markdown text={msg.text ?? ""} chat={activeChat?.id} github={!!githubRepo} />}
                     </div>
                     {pictures(msg.images, `Picture from ${msg.author ?? "the agent"}`)}
+                    {msg.text && !msg.ask && (
+                      <div data-slot="msg-controls" className={cn(MSG_CONTROLS, "-mt-1", msg === writing && "invisible")}>
+                        <MsgCopy text={msg.text} />
+                        <QuoteBox box={composerBox}
+                          onAdd={(c) => quoteNow.current(msg.id, msg.text ?? "", c)}
+                          trigger={
+                            <Button type="button" variant="ghost" size="icon-xs" aria-label="Quote this reply" title="Quote" className={MSG_CONTROL}>
+                              <QuoteIcon />
+                            </Button>
+                          }
+                        />
+                      </div>
+                    )}
                     {msg.ask && (
                       <div className="mt-1">
                         {msg.ask.chosen ? (
