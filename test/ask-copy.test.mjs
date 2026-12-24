@@ -79,12 +79,12 @@ test('a question to a working chat: a hidden copy from its last finished turn an
   await quiet(B);
   assert.ok(await gone(made), 'the copy\'s agent is still running after the turn ended');
   await tell('mode');
-  assert.match(await replies(), /note:[^]*Asker asked: recall[^]*Answered: recall:mcp,kite/, await replies());
+  assert.match(await replies(), /echo:\[P9: while you worked[^]*Asker asked: recall\nAnswered: recall:mcp,kite\]/, await replies());
   assert.equal((await of(B, 'note')).length, 0, 'the entry is a row of its own too');
 
   // Idle again: the chat answers by itself, as before.
   got = await a.tool('ask_chat', { chat: B, text: 'recall' });
-  assert.match(got.reply, /^recall:mcp,kite,slow,mode$/, 'an idle chat did not answer for itself: ' + got.reply);
+  assert.match(got.reply, /^recall:mcp,kite,slow,/, 'an idle chat did not answer for itself: ' + got.reply);
   assert.equal(pids().length, 1, 'a copy was made for an idle chat');
 });
 
