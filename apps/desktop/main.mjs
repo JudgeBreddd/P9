@@ -1471,7 +1471,9 @@ export async function createDesktop({ state, open } = {}) {
   // reads it now, and it must never install anything, so it goes at each start.
   const channelFile = path.join(app.getPath('userData'), 'update-channel.json');
   rm(path.join(app.getPath('userData'), 'update-pending.json'), { force: true }).catch(() => {});
-  const updater = startUpdater({ app, version, log: updateLog, skip: {
+  const updater = startUpdater({ app, version, log: updateLog,
+    // The sidebar's Updates arrow fills as a download runs: the status p9:updates reads, pushed, with no reply.
+    onChange: state => { if (!window.isDestroyed()) window.webContents.send('p9:update-state', state); }, skip: {
     get: () => readState(startFile).skip,
     clear: () => { const start = readState(startFile); start.skip = null; writeState(startFile, start); } }, channel: {
     get: () => { try { return JSON.parse(readFileSync(channelFile, 'utf8'))?.nightly === true; } catch { return false; } },

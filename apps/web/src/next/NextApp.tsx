@@ -74,7 +74,7 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
-import { CHAT_DRAG, SidebarFooter, SidebarNav, type SidebarFooterAction } from "@/components/ui/sidebar-nav"
+import { CHAT_DRAG, SidebarFooter, SidebarNav, type SidebarFooterAction, type UpdateArrow } from "@/components/ui/sidebar-nav"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Tag } from "@/components/ui/tag"
 import { Textarea } from "@/components/ui/textarea"
@@ -127,7 +127,6 @@ import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 const CodeView = lazy(() => import("@/components/ui/code-view").then((m) => ({ default: m.CodeView })))
 import { KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
-import { WHATS_NEW } from "../whats-new.mjs"
 import { commands } from "../commands.mjs"
 const AgentGoal = lazy(() => import("./goal-line").then((m) => ({ default: m.AgentGoal })))
 const GoalLine = lazy(() => import("./goal-line").then((m) => ({ default: m.GoalLine })))
@@ -930,24 +929,35 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
   const settingsOpenRef = React.useRef(settingsOpen)
   settingsOpenRef.current = settingsOpen
-  // L168: the sidebar's Updates arrow, colored while an update waits: P9's (main's updater, a window with one) or an agent
-  // program's (programs.ts, loaded after the page). It opens the Updates popover in every window on a daemon;
-  // undefined hides it (a page with no daemon). Read on open, then every 30 minutes and when Settings or the popover closes.
-  const [update, setUpdate] = React.useState<boolean | undefined>(undefined)
+  // The sidebar's Updates arrow: blue and filling while P9 downloads (main pushes each step), green once P9 is ready to
+  // install, amber while an agent program is older than P9 needs (programs.ts, loaded after the page), else grey. P9's own
+  // state wins. It opens the Updates popover in every window on a daemon; undefined hides it (a page with no daemon).
+  // Read on open, then every 30 minutes and when Settings or the popover closes.
+  type P9Update = { state?: string; available?: string | null; percent?: number | null } | null
+  const [p9Update, setP9Update] = React.useState<P9Update | undefined>(undefined)
+  const [oldProgram, setOldProgram] = React.useState<string | undefined>(undefined)
+  // A slow read answering after a push must not move the fill back.
+  const takeUpdate = React.useCallback((u: P9Update) => setP9Update((was) => was?.state === "downloading" && u?.state === "downloading"
+    && was.available === u.available && (was.percent ?? -1) > (u.percent ?? -1) ? was : u), [])
+  React.useEffect(() => { if (!pane) (window as any).p9?.onUpdates?.(takeUpdate) }, [])
   React.useEffect(() => {
     const w = (window as any).p9
     if (pane) return // the main pane reads it
     if (!w && !onPhone()) return
-    const p9 = () => w?.updates ? w.updates().then((u: { state?: string; available?: string }) => u?.state === "ready" || (!!u?.available && u?.state !== "error"), () => false) : false
+    const p9 = (): Promise<P9Update> => w?.updates ? w.updates().catch(() => null) : Promise.resolve(null)
     // P9's answer shows the arrow at once; a slow or unanswered programs read only colors it later.
-    const read = () => Promise.resolve(p9()).then((a) => {
-      setUpdate(a)
-      if (!a) import("./programs").then((m) => m.programsWaiting(), () => false).then((b) => { if (b) setUpdate(true) })
+    const read = () => p9().then((u) => {
+      takeUpdate(u)
+      import("./programs").then((m) => m.programsWaiting()).then(setOldProgram, () => {})
     })
     if (!settingsOpen && !updatesOpen) read() // read again when Settings or the Updates popover closes: a check may have run there
     const t = setInterval(read, 30 * 60_000)
     return () => clearInterval(t)
   }, [settingsOpen, updatesOpen])
+  const update: UpdateArrow | null | undefined = p9Update === undefined ? undefined
+    : p9Update?.state === "downloading" ? { tone: "downloading", label: `Downloading P9 ${p9Update.available}`, percent: p9Update.percent }
+    : p9Update?.state === "ready" ? { tone: "ready", label: `P9 ${p9Update.available} is ready. Click to update` }
+    : oldProgram ? { tone: "waiting", label: `${oldProgram} needs an update` } : null
   // The Workspace card's machine line: main's p9:server on the desktop, read again when its menu opens, a name changes in
   // Settings > Remote Connect, or the remote comes up (remote-connect.tsx); a phone or browser on the daemon has its hostname in the page.
   const [machine, setMachine] = React.useState<Machine | null>(null)
@@ -1417,9 +1427,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
   // After an update, the old screen's What's new: main answers once per start, so a reload does not show it again. The list
   // ships with the app (only when it is this version's); Full list of changes opens the release's page.
-  const [news, setNews] = React.useState<{ version: string; from: string | null; link: string; ping?: boolean } | null>(null)
+  const [news, setNews] = React.useState<{ version: string; from: string | null; link: string; ping?: boolean; changes: string[] } | null>(null)
   const [newsPing, setNewsPing] = React.useState(true) // the usage ping, asked once in What's new, ticked: closing keeps it on
-  React.useEffect(() => { if (!pane) (window as any).p9?.whatsNew?.().then((w: any) => { if (w) setNews(w) }, () => {}) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // The list is loaded only when there is news: a kilobyte or more of sentences, out of what every start parses.
+  React.useEffect(() => { if (!pane) (window as any).p9?.whatsNew?.().then(async (w: any) => { if (!w) return; const { WHATS_NEW } = await import("../whats-new.mjs"); setNews({ ...w, changes: WHATS_NEW.version === w.version ? WHATS_NEW.changes : [] }) }).catch(() => {}) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => pane ? undefined : wireRemoteNotices(), []) // eslint-disable-line react-hooks/exhaustive-deps -- a remote's update steps, its dropped connection and missing setup, in the bell
   // Split view's pane leaves these to the main pane's: one listener per window, or a click would copy or ask twice.
   React.useEffect(() => {
@@ -2308,13 +2319,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {/* One action on hover or focus (Part 4): go to the Ask while it waits on you, else Stop while it works, else Archive. */}
         {(t.state === "needs-review" || !!t.asks) ? (
           <Button variant="ghost" size="icon-xs" data-slot="thread-go-ask" aria-label={`Go to the Ask in ${t.title}`} title="Go to the Ask" onClick={() => goRow(t)}
-            className="absolute top-1 right-8 bg-card text-ring opacity-0 focus-visible:opacity-100 group-hover/thread:opacity-100 [@media(hover:none)]:hidden">
+            className="absolute top-1 right-8 bg-card text-(--status-amber) opacity-0 hover:text-(--status-amber) focus-visible:opacity-100 group-hover/thread:opacity-100 [@media(hover:none)]:hidden">
             <HandIcon className="size-3" />
           </Button>
         ) : t.canStop ? (
           <Button variant="ghost" size="icon-xs" data-slot="thread-stop" aria-label={`Stop ${t.title}`} title={`Stop ${usageNames[t.agent as keyof typeof usageNames] ?? t.agent} in this chat`}
             onClick={() => store.toggleThreadState(t.id)}
-            className="absolute top-1 right-8 bg-card text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/thread:opacity-100 [@media(hover:none)]:hidden">
+            className="absolute top-1 right-8 bg-card text-muted-foreground opacity-0 hover:text-destructive focus-visible:text-destructive focus-visible:opacity-100 group-hover/thread:opacity-100 [@media(hover:none)]:hidden">
             <SquareIcon className="size-3" />
           </Button>
         ) : t.state !== "running" && !t.archived && (
@@ -3262,7 +3273,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               </div>
               {/* A phone's narrow header keeps its room for the title: Idle is said only on a wider screen. A moved chat says where instead (away-label). */}
               {isLive && activeChat && !activeChat.loading && !awayLine && (isDesktop || activeChat.state !== "idle") && (
-                <span data-slot="chat-state" data-state={activeChat.state} className={cn("shrink-0 text-xs", activeChat.state === "needs-review" ? "text-ring" : "text-muted-foreground")}>
+                <span data-slot="chat-state" data-state={activeChat.state} className={cn("shrink-0 text-xs", activeChat.state === "needs-review" ? "text-(--status-amber)" : activeChat.state === "running" ? "text-ring" : "text-muted-foreground")}>
                   {activeChat.state === "needs-review" ? "Waiting on you" : activeChat.state === "running" ? "Running" : activeChat.state === "stopped" ? "Stopped" : "Idle"}
                 </span>
               )}
@@ -3791,7 +3802,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 const steps = ms.slice(from + 1).findLast((m) => m.role === "steps")?.steps
                 const last = steps?.findLast((s) => s.status === "running") ?? steps?.at(-1)
                 return last ? (
-                  <div data-slot="now-step" data-running={last.status === "running" || undefined} role="status" className="truncate px-1 text-xs text-muted-foreground">
+                  <div data-slot="now-step" data-running={last.status === "running" || undefined} role="status" className="truncate px-1 text-xs text-ring">
                     {last.status === "running" && <Loader2Icon className="mr-1.5 inline size-3 animate-spin align-[-2px] text-ring" aria-hidden="true" />}{last.label}
                   </div>
                 ) : null
@@ -4163,8 +4174,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           if (!waiting && !working) return null
           const text = waiting ? (waiting > 1 ? `${waiting} agents wait on you` : "An agent waits on you") : working > 1 ? `${working} agents working…` : "Working…"
           return (
-            <span data-slot="agent-ind" data-state={waiting ? "waiting" : "working"} role="status" title={text} className="inline-flex shrink-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
-              {waiting ? <span className="size-2 rounded-full bg-ring" aria-hidden="true" /> : <Loader2Icon className="size-3.5 animate-spin text-ring" aria-hidden="true" />}
+            <span data-slot="agent-ind" data-state={waiting ? "waiting" : "working"} role="status" title={text} className={cn("inline-flex shrink-0 items-center gap-1.5 px-1 text-xs", waiting ? "text-muted-foreground" : "text-ring")}>
+              {waiting ? <span className="size-2 rounded-full bg-(--status-amber)" aria-hidden="true" /> : <Loader2Icon className="size-3.5 animate-spin text-ring" aria-hidden="true" />}
               <span className="max-lg:sr-only">{text}</span>
             </span>
           )
@@ -4241,7 +4252,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                       aria-label={`${c.title} · ${stripLabel(c)}`} aria-current={c.id === activeChat?.id || undefined} onClick={() => handleSelectThread(c.id)}
                       className={cn("relative text-muted-foreground aria-[current]:bg-accent aria-[current]:text-foreground", c.state === "running" && "text-ring")}>
                       <BotIcon className={cn(c.state === "running" && "animate-pulse")} />
-                      {c.state === "needs-review" ? <HandIcon className="absolute -right-0.5 -bottom-0.5 size-3 text-ring" aria-hidden="true" />
+                      {c.state === "needs-review" ? <HandIcon className="absolute -right-0.5 -bottom-0.5 size-3 text-(--status-amber)" aria-hidden="true" />
                         : c.state === "running" ? null : c.unseen === "failed" ? <XIcon className="absolute -right-0.5 -bottom-0.5 size-3 text-destructive" aria-hidden="true" />
                         : c.unseen === "done" ? <span className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-ring" aria-hidden="true" /> : null}
                     </Button>
@@ -4280,7 +4291,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             {news && ((changes) => <DialogDescription render={<div />} className="min-h-0 overflow-y-auto text-sm text-foreground">
               <p>P9 went from {news.from || "an earlier version"} to {news.version}.{changes.length ? " What changed:" : ""}</p>
               {changes.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5">{changes.map((c, i) => <li key={i}>{c}</li>)}</ul>}
-            </DialogDescription>)(WHATS_NEW.version === news.version ? WHATS_NEW.changes : [])}
+            </DialogDescription>)(news.changes)}
             {news?.ping && <p data-slot="ping-ask" className="text-sm">The usage ping is on. Untick it to turn it off; Settings → Privacy changes it later.{" "}
               <Button variant="link" className="h-auto p-0" onClick={() => openLink("https://github.com/JudgeBreddd/P9/blob/main/SECURITY.md#usage-ping")}>What is sent</Button></p>}
             {news?.ping && <Box title="Send a usage ping" on={newsPing} busy={false} note={PING_NOTE}

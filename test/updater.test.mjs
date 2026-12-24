@@ -29,7 +29,7 @@ test('updates are off for a source checkout, a build with no feed, another syste
   // Off means electron-updater is never loaded.
   let loaded = false;
   const off = await startUpdater({ app: { isPackaged: false }, version: '1.0.0', log() {}, resources, platform: 'win32', env: {}, load: () => { loaded = true; } });
-  assert.deepEqual(off.check(), { state: 'off', current: '1.0.0', available: null, reason: 'source checkout', nightly: false });
+  assert.deepEqual(off.check(), { state: 'off', current: '1.0.0', available: null, reason: 'source checkout', nightly: false, percent: null });
   assert.equal(loaded, false);
 });
 
@@ -58,7 +58,7 @@ test('states follow electron-updater; install runs only once a download is ready
   assert.deepEqual(calls, [], 'install before a download is ready');
   assert.equal(updates.check().state, 'checking');
   fake.emit('update-available', { version: '1.0.1' });
-  assert.deepEqual(updates.read(), { state: 'downloading', current: '1.0.0', available: '1.0.1', reason: null, nightly: false });
+  assert.deepEqual(updates.read(), { state: 'downloading', current: '1.0.0', available: '1.0.1', reason: null, nightly: false, percent: null });
   updates.check();
   fake.emit('update-downloaded', { version: '1.0.1' });
   updates.check();
@@ -67,8 +67,62 @@ test('states follow electron-updater; install runs only once a download is ready
   await new Promise(setImmediate);
   assert.deepEqual(calls, ['check', 'download', 'install true,true']);
   fake.emit('error', new Error('net::ERR_INTERNET_DISCONNECTED\n<html>...'));
-  assert.deepEqual(updates.read(), { state: 'error', current: '1.0.0', available: '1.0.1', reason: 'net::ERR_INTERNET_DISCONNECTED', nightly: false });
+  assert.deepEqual(updates.read(), { state: 'error', current: '1.0.0', available: '1.0.1', reason: 'net::ERR_INTERNET_DISCONNECTED', nightly: false, percent: null });
   assert.ok(lines.includes('state ready 1.0.1'));
+});
+
+// The window is told each change of state and each new whole percent, so the sidebar's arrow can fill without asking.
+test('each change of state and of the whole percent is pushed; a lower percent never goes back; percents are not logged', async () => {
+  const fake = new EventEmitter(), told = [], lines = [];
+  fake.checkForUpdates = async () => {};
+  fake.downloadUpdate = async () => {};
+  const updates = await startUpdater({ app: { isPackaged: true }, version: '1.0.0', log: line => lines.push(line), resources: await feed(),
+    platform: 'win32', env: {}, load: async () => fake, onChange: s => told.push([s.state, s.available, s.percent]) });
+  fake.emit('update-available', { version: '1.0.1' });
+  const before = lines.length;
+  for (const percent of [0.4, 45.2, 45.9, 30, NaN, 99.99, 100]) fake.emit('download-progress', { percent });
+  assert.equal(lines.length, before, 'no line per percent');
+  fake.emit('update-downloaded', { version: '1.0.1' });
+  fake.emit('download-progress', { percent: 100 });
+  fake.emit('error', new Error('no'));
+  assert.deepEqual(told, [['idle', null, null], ['downloading', '1.0.1', null], ['downloading', '1.0.1', 0], ['downloading', '1.0.1', 45],
+    ['downloading', '1.0.1', 99], ['downloading', '1.0.1', 100], ['ready', '1.0.1', null], ['error', '1.0.1', null]]);
+  assert.equal(updates.read().percent, null);
+});
+
+test('Nightly turned off mid-download: the arrow is told idle, and the dropped download\'s progress says nothing', async () => {
+  const fake = new EventEmitter(), told = [];
+  fake.checkForUpdates = async () => {};
+  fake.downloadUpdate = async () => {};
+  let nightly = true;
+  const updates = await startUpdater({ app: { isPackaged: true }, version: '1.0.0', log() {}, resources: await feed(), platform: 'win32', env: {},
+    load: async () => fake, channel: { get: () => nightly, set: on => { nightly = on; } }, onChange: s => told.push(s.state) });
+  fake.emit('update-available', { version: '1.0.1-nightly.1' });
+  fake.emit('download-progress', { percent: 40 });
+  updates.nightly({ nightly: false });
+  fake.emit('download-progress', { percent: 60 });
+  assert.deepEqual(told, ['idle', 'downloading', 'downloading', 'idle', 'checking']);
+  assert.equal(updates.read().percent, null);
+});
+
+test('Nightly off mid-download with a newer stable out: the stable one is not given the dropped download\'s percent', async () => {
+  const fake = new EventEmitter();
+  let settle; const pending = new Promise(resolve => { settle = resolve; });
+  fake.checkForUpdates = async () => {};
+  fake.downloadUpdate = () => pending; // electron-updater answers a second ask with the download already running
+  let nightly = true;
+  const updates = await startUpdater({ app: { isPackaged: true }, version: '1.0.0', log() {}, resources: await feed(), platform: 'win32', env: {},
+    load: async () => fake, channel: { get: () => nightly, set: on => { nightly = on; } } });
+  const now = () => { const { state, available, percent } = updates.read(); return [state, available, percent]; };
+  fake.emit('update-available', { version: '1.0.2-nightly.1' });
+  updates.nightly({ nightly: false });
+  fake.emit('update-available', { version: '1.0.1' });
+  fake.emit('download-progress', { percent: 60 });
+  assert.deepEqual(now(), ['downloading', '1.0.1', null]);
+  settle();
+  await new Promise(setImmediate);
+  fake.emit('download-progress', { percent: 10 });
+  assert.deepEqual(now(), ['downloading', '1.0.1', 10]);
 });
 
 // O2 (0.1.8): the Nightly switch is read at start, kept through channel.set, and turns electron-updater's pre-releases
