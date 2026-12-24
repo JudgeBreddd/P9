@@ -635,9 +635,9 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
 // A Capcom (front) chat with 30 workers, most of them done, one always busy, two waiting on an Ask, and a reviewer under a
 // worker waiting on one too: what a busy day's Capcom looks like. Its events keep coming while the test runs.
 const FRONT = '10000000-0000-4000-8000-000000000000', worker = n => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`, REVIEWER = '20000000-0000-4000-8000-000000000001';
-async function capcom(t, viewport = { width: 1440, height: 900 }) {
+async function capcom(t, asked = true) {
   const { server, browser } = await openDist(t);
-  const page = await browser.newPage({ viewport, colorScheme: 'dark' });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const now = Date.now();
   // 1-3 work, 4-15 idle after their turn, 16-24 stopped, 25-30 archived.
@@ -651,13 +651,13 @@ async function capcom(t, viewport = { width: 1440, height: 900 }) {
   const ASKS = [ask(Q1, worker(4), 'Merge the first one?', 9e5), ask(Q2, worker(16), 'Use the new port?', 6e5), ask(Q3, REVIEWER, 'Read the whole diff?', 3e5)];
   const HISTORY = [{ cursor: 1, conversation: FRONT, type: 'user', at: now - 60000, data: { text: 'Start the list' } }];
   const MACROS = [1, 2, 3].map(n => ({ id: `m${n}`, name: `Macro ${n}`, kind: 'command', command: 'true' }));
-  await page.addInitScript(({ LIST, HISTORY, ASKS, MACROS, FRONT }) => {
+  await page.addInitScript(({ LIST, HISTORY, ASKS, MACROS, FRONT, asked }) => {
     window.__queue = []; window.__wake = null;
     window.__push = (...e) => { window.__queue.push(...e); window.__wake?.(); };
     window.p9 = { chat: async (action, body) => {
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9', folder: '/w' }] } };
-      if (action === 'asks') return { status: 200, body: { on: true, asks: ASKS } };
+      if (action === 'asks') return { status: 200, body: { on: true, asks: asked ? ASKS : [] } };
       if (action === 'macros') return { status: 200, body: { macros: MACROS } };
       if (action === 'macroRuns') return { status: 200, body: { runs: [{ id: 'r1', macro: 'm2', name: 'Macro 2', state: 'running', started: Date.now() - 5000, chat: FRONT }] } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 1 } };
@@ -668,7 +668,7 @@ async function capcom(t, viewport = { width: 1440, height: 900 }) {
       }
       return new Promise(() => {});
     } };
-  }, { LIST, HISTORY, ASKS, MACROS, FRONT });
+  }, { LIST, HISTORY, ASKS, MACROS, FRONT, asked });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const row = name => page.locator('[data-slot="sidebar-thread"]', { has: page.locator('[data-slot="thread-title"]', { hasText: new RegExp(`^${name}$`) }) });
   await row('Capcom').waitFor({ timeout: 15000 });
@@ -703,7 +703,7 @@ test('/next card: Capcom with 30 workers: right-click works on any part of it, a
   await page.keyboard.press('Escape');
   await menu.waitFor({ state: 'hidden', timeout: 5000 });
   await shot('capcom-card-workers-off');
-  assert.deepEqual(await rows.locator('button[title^="Open "]').evaluateAll(b => b.map(x => x.title)), ['Open Worker 1', 'Open Worker 2', 'Open Worker 3'], 'off: only the workers still working');
+  assert.deepEqual(await rows.locator('button[title^="Open "]').evaluateAll(b => b.map(x => x.title)), ['Open Worker 1', 'Open Worker 2', 'Open Worker 3', 'Open Worker 4', 'Open Worker 16'], 'off: only the workers still working, or with an Ask open');
   assert.deepEqual(await macros.evaluateAll(m => m.map(x => x.dataset.macroId)), ['m2'], 'off: only the macro that runs');
   assert.deepEqual(errors, []);
 });
@@ -734,5 +734,21 @@ test('/next chats list: Capcom\'s row counts every open Ask of its workers, fold
   // One answered elsewhere leaves the count.
   await page.evaluate(e => window.__push(e), { cursor: 99999, conversation: ASKS[0].chat, type: 'ask', at: Date.now(), data: { ...ASKS[0], state: 'answered', answer: 'Yes' } });
   await page.waitForFunction(() => document.querySelector('[data-slot="thread-asks"]')?.textContent === '2 Asks', undefined, { timeout: 5000 });
+  assert.deepEqual(errors, []);
+});
+
+test('/next card: an Asks list opened with no Ask comes into view under many workers, and an Ask that arrives later does not move the card', { timeout: 90000 }, async (t) => {
+  const { page, errors, ASKS } = await capcom(t, false);
+  await page.locator('[data-slot="workspace-worker-row"]').nth(23).waitFor({ timeout: 10000 });
+  await page.getByRole('button', { name: 'Asks (0)' }).click();
+  const panel = page.locator('[data-slot="asks-panel"]');
+  await page.waitForFunction(() => { const r = document.querySelector('[data-slot="asks-panel"]')?.getBoundingClientRect(); return r && r.top >= 0 && r.bottom <= innerHeight; }, undefined, { timeout: 5000 });
+  const folder = page.locator('[data-slot="workspace-folder-btn"]');
+  await folder.scrollIntoViewIfNeeded();
+  const top = (await folder.boundingBox()).y;
+  await page.evaluate(e => window.__push(e), { cursor: 99999, conversation: ASKS[0].chat, type: 'ask', at: Date.now(), data: ASKS[0] });
+  await panel.locator('[data-ask-open]').waitFor({ timeout: 5000 });
+  await page.waitForTimeout(500);
+  assert.equal((await folder.boundingBox()).y, top, 'the card stays where it was read');
   assert.deepEqual(errors, []);
 });

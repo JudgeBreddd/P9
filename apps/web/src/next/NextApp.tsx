@@ -1062,7 +1062,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const inWs = (p: string) => !!ws && /^(\/|[A-Za-z]:[\\/])/.test(p) && wsPath({ ws }, p, "") !== null
   const [showAsks, setShowAsks] = React.useState(false)
   // The Asks list opens under the card, which many workers make taller than the window: once its first Ask is drawn
-  // (AskBlock may still be loading), the list scrolls into view, once for each time it is opened.
+  // (AskBlock may still be loading), or its empty line, the list scrolls into view, once for each time it is opened.
   const asksDue = React.useRef(false)
   const asksIn = React.useCallback((el: HTMLElement | null) => {
     if (!el || !asksDue.current) return
@@ -2867,7 +2867,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const rowsOf = <T,>(id: CardSection, all: T[], inUse: (row: T) => boolean) => all.filter((r) => shows(id, inUse(r)))
     // The chats this one started, under it in the list: the card's Workers.
     const allWorkers = snap.chats.filter((c: ChatThread) => c.parentId && c.parentId === snap.activeChatId && !c.archived)
-    const workers = rowsOf("workers", allWorkers, (c: ChatThread) => c.state === "running" || c.state === "needs-review")
+    const workers = rowsOf("workers", allWorkers, (c: ChatThread) => c.state === "running" || c.state === "needs-review" || !!c.asks)
     const askOpen = openAsks.filter((a) => a.state === "open").length
     const asksShown = shows("asks", askOpen > 0)
     const macroRows = rowsOf("macros", snap.macros as MacroItem[], (m) => !!m.running)
@@ -3139,7 +3139,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     </React.Suspense>
                     </div>
                   )
-                }) : <p className="text-xs text-muted-foreground">No open Asks in this chat.</p>}
+                }) : <p ref={asksIn} data-asks-first="" className="text-xs text-muted-foreground">No open Asks in this chat.</p>}
               </div>
             </Panel>
           </div>
