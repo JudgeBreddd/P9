@@ -1,4 +1,4 @@
-// O600: one shortcut written with Ctrl answers Cmd in a Mac's window, and its label says so.
+// One shortcut written with Ctrl answers Cmd in a Mac's window, and its label says so.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { keyText, keyView } from '../apps/web/src/next/keys.mjs';

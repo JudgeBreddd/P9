@@ -1,4 +1,4 @@
-// O600 step 1: a Mac's window (P9_MAC=1 stands in for one) with no P9 of its own: it asks which machine to work on, connects
+// A Mac's window (P9_MAC=1 stands in for one) with no P9 of its own: it asks which machine to work on, connects
 // over ssh (fake-ssh.mjs), never offers this computer, and answers Cmd where the others answer Ctrl.
 import test from 'node:test';
 import assert from 'node:assert/strict';

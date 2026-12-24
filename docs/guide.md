@@ -340,6 +340,8 @@ If a connection drops on its own and is still down 30 s later, a notification sa
 
 In a Claude or Codex chat, **Send to remote** moves that chat to the remote and carries on there. Codex chats move too. A black-hole animation with a progress bar shows the move; **Cancel** stops it. Before the chat moves, P9 sends the workspace's files the same way as Send files (below), so the chat finds what it was working on. When the move finishes, P9 asks **Open it on <host>?**; tick "Don't show again" to always open it, or always stay. A loosened mode (Bypass permissions, Full access) does not carry to the new chat.
 
+**From a phone, or between linked machines.** Once two machines are linked (Settings → Remote Connect → Your machines), a chat's menu has **Send to another machine…**. The chat goes through the page you are holding, so keep P9 open and the screen on until it finishes. Only the chat goes: the other machine must already have the files it changed, and P9 names any that are missing before it sends anything. If the page closes or the connection drops, the chat shows **Move paused** on every device: **Continue** goes on with it, and **Keep it here** ends the move. Both need the other machine to be on, because it may already have the chat. A chat that has moved to a machine cannot be sent back.
+
 ### Send files
 
 The files panel's **Send files to remote** copies your workspace's files to the remote's workspace, over the same ssh tunnel, with no Syncthing.

@@ -403,6 +403,14 @@ test('lane line: a thought a back-lane turn lands in stays one', () => {
   assert.deepEqual(s.events.filter((e) => e.t === 'thought').map((e) => e.text), ['half, whole']);
 });
 
+test('chat-events: a move over ssh after a page\'s move does not keep that machine\'s name', () => {
+  const s = chat(), on = (type, data) => applyEvent(s, { conversation: 'c1', type, data, at: 1 });
+  on('moving', { host: 'Studio Rig', machine: 'm1' }); on('move-failed', { host: 'Studio Rig' });
+  assert.equal(s.movedTo, 'Studio Rig');
+  on('moving', null);
+  assert.equal(s.movedTo, '');
+});
+
 test('chat-events: the agent\'s guess at the next message is kept on the chat until anything newer is said', () => {
   const guess = (text, cursor = 5) => ({ ...up({ sessionUpdate: 'session_info_update', _meta: { promptSuggestions: { suggestions: text === null ? [] : [{ text }] } } }), cursor });
   const s = chat();
