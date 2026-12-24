@@ -6,7 +6,7 @@ the same as these: open the one that fits before that part of the work.
 | Before you | Read |
 |---|---|
 | Write or change code | [docs/rules/code.md](docs/rules/code.md) |
-| Write a test, open a PR or answer a review | [docs/rules/pull-requests.md](docs/rules/pull-requests.md) |
+| Plan a change, write a test, open a PR, or answer a review | [docs/rules/pull-requests.md](docs/rules/pull-requests.md) |
 | Mark a PR ready, handle a red or flaky test, merge, or touch CI | [docs/rules/ci.md](docs/rules/ci.md) |
 
 - **Stack:** Astro with React islands, a Hono server, an Electron shell, TypeScript and modern JavaScript, Vite. Styling
@@ -28,8 +28,9 @@ the same as these: open the one that fits before that part of the work.
 - **2. Code rules.** Lists over hardcoding, theme tokens over raw values, no duplication, no dead code, and every feature
   works for every agent P9 runs.
 - **3. Code comments.** What it is and why it is needed, in a line. No row, issue or PR numbers, dates or names.
-- **4. Tests.** The failing test first, then the fix. Only the tests the change needs, never directly on a workstation.
-- **5. Building a PR.** One feature per PR, about 800 lines at most, opened as a draft. `pnpm check:quick` before every push.
+- **4. Tests.** The failing test first, then the fix. Only what the change needs; maintainers never run them on a workstation.
+- **5. Building a PR.** One feature per PR, about 800 lines at most. `pnpm check:quick` before every push. A change to
+  stored or running state starts with a design note. Maintainers open a draft; others follow `CONTRIBUTING.md`.
 - **6. Before review.** Read your own diff and fix what you find. Never push for review or merge what you know is broken.
 
 ## 7. Review
@@ -46,6 +47,7 @@ the same as these: open the one that fits before that part of the work.
   server with P9 on default settings, up to 10 agent chats open and P9 running for days. Not normal: killing P9
   mid-action, two windows racing on one item, hand-edited internal files, data from an old release, many agents writing
   one file at once.
+- Round 1 reviews the whole PR, round 2 only the fix. No round 3: cut, redesign or split, then start again at round 1.
 
 ## 8. Writing (code, commits, PRs, docs)
 
@@ -55,4 +57,4 @@ the same as these: open the one that fits before that part of the work.
 
 ## 9. CI, flakes and merging
 
-All of it is in [docs/rules/ci.md](docs/rules/ci.md). A PR stays a draft until its review passes. No rerun as the fix.
+All of it is in [docs/rules/ci.md](docs/rules/ci.md). A maintainer's PR stays a draft until its review passes.
