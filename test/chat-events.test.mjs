@@ -478,6 +478,9 @@ test('chat-events: Fork is marked on a reply the agent gave a point for and on t
   assert.deepEqual(marks(s), [['first', true], ['second', false], ['third', false]], 'a point after a tool call is not the reply\'s; not the newest while its turn runs');
   assert.deepEqual(marks(end(s)), [['first', true], ['second', false], ['third', true]], 'at rest the newest forks with no point');
   assert.deepEqual(marks(end(build(false))), [['first', false], ['second', false], ['third', false]], 'an agent that cannot fork');
+  // A note under the newest reply starts no turn, and the daemon can still cut there.
+  applyEvent(s, { conversation: 'c1', type: 'note', data: { text: 'A worker finished.', from: 'p9' }, at: 1 });
+  assert.deepEqual(marks(s), [['first', true], ['second', false], ['third', true]], 'a note after the newest reply keeps its Fork');
   const f = chat();
   applyEvent(f, { conversation: 'c1', type: 'forked', data: { from: 'c0', title: 'Plans', working: true }, at: 1 });
   assert.deepEqual(toMessages(f).map((m) => [m.divider, m.origin]), [['Forked from "Plans".', { id: 'c0', working: true }]]);

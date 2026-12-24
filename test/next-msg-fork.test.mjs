@@ -29,11 +29,11 @@ test('/next Fork: under the replies a fork can be cut at, opens the new chat wit
       window.push = (...e) => { queue.push(...e); wake?.(); };
       window.__forks = []; window.__answers = [];
       window.p9 = { chat: async (action, body) => {
-        if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+        if (action === 'list') return { status: 200, body: { conversations: [...list, ...(window.__listed ?? [])], lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
         if (action === 'fork') { window.__forks.push(body); const a = window.__answers.shift(); if (a.held) await new Promise(r => { window.__letGo = r; }); window.push(...(a.events ?? [])); return a.r; }
         if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 19 } };
-        if (action === 'events' && body.only) return { status: 200, body: { events: events.filter(e => body.only.includes(e.conversation)), cursor: 19 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [...events, ...(window.__stored ?? [])].filter(e => body.only.includes(e.conversation)), cursor: 19 } };
         if (action === 'events') {
           if (!queue.length) await new Promise(r => { wake = r; });
           const sent = queue.splice(0);
@@ -140,6 +140,19 @@ test('/next Fork: under the replies a fork can be cut at, opens the new chat wit
   await forkIn(turn.page, 'It is 4b33af2a.').waitFor();
   assert.equal(await turn.page.getByRole('button', { name: 'Fork from this reply' }).count(), 1);
   assert.deepEqual(turn.errors, []);
+
+  // A fork whose copied history reaches this window as one full read: the window reads every chat again, which redraws the
+  // replies under the pressed button. The fork still opens.
+  const full = await open(false, LIST, history(true));
+  await forkIn(full.page, 'It is 4b33af2a.').waitFor();
+  await full.page.evaluate(({ r, events, row }) => {
+    window.__listed = [row]; window.__stored = events;
+    window.__answers.push({ r, events: Array.from({ length: 500 }, () => events[0]) });
+  }, { ...made(F, 600, false), row: { ...LIST[0], id: F, title: 'Fork of Deploy check' } });
+  await forkIn(full.page, 'It is 4b33af2a.').click();
+  await full.page.locator('[data-slot="chat-notice"]').filter({ hasText: 'Forked from' }).waitFor({ timeout: 8000 });
+  assert.equal(await full.page.getByText('Before it: 91c0de17.').count(), 0, 'the new chat is the one shown');
+  assert.deepEqual(full.errors, []);
 
   // A long chat: the page read no longer holds the event that said the chat can be forked. The list's row says it.
   const long = await open(false, LIST.map(c => (c.id === A ? { ...c, forks: true } : c)), history(true).slice(1));
