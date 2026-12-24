@@ -29,7 +29,8 @@ const pull = (p) => ({ number: p.number, head: p.headRefOid, branch: p.isCrossRe
   reviews: (p.reviews?.nodes ?? []).filter(Boolean).map((r) => ({ id: r.id, ...who(r.author), push: !!r.authorCanPushToRepository, state: r.state, at: time(r.submittedAt) })),
   comments: (p.comments?.nodes ?? []).filter(Boolean).map((c) => ({ id: c.id, ...who(c.author), state: 'commented', at: time(c.createdAt) })) });
 
-// The one reader of GitHub here. O577's shared reader replaces read(); nothing else in this file asks GitHub.
+// The one GitHub read here; nothing else in this file asks GitHub. The shared reader (github-cache.mjs) keeps no
+// reviews, comments or per-check results, so it cannot answer this.
 export function githubReader({ now = Date.now, api = (args) => ghApi(args, { timeout: LIMITS.prMs }) } = {}) {
   const writers = new Map(); // 'repo login' -> { push, until }
   // A rate limit: until GitHub's own reset, else ten minutes.
@@ -79,7 +80,7 @@ export function messageFor(repo, number, news) {
   return [`News on pull request #${number} (https://github.com/${repo}/pull/${number}) at commit ${news.head}:`, ...lines.map((l) => '- ' + l),
     "Carry on with this pull request by its repository's rules. This is not the user's approval."].join('\n');
 }
-// The chat's one line: "Woken: checks passed on #1482".
+// The chat's one line, such as "Woken: checks passed on" and the pull request's number.
 export function lineFor(number, news) {
   const what = [news.checks && (news.checks.failed.length ? 'checks failed' : 'checks passed'), news.conflict && 'a conflict', news.reviews.length && 'a review'].filter(Boolean);
   return `${what.join(' and ')} on #${number}`;
