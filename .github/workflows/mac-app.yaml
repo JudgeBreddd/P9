@@ -6,6 +6,7 @@ on:
   push:
     branches: [o600-mac-window] # TEMPORARY: out before the PR
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ['apps/desktop/mac*.mjs', 'apps/desktop/updater.mjs', 'apps/desktop/start.cjs', 'apps/web/src/next/mac-welcome.tsx',
       'scripts/package-mac.mjs', 'scripts/mac-check.mjs', '.github/workflows/mac-app.yaml']
 
@@ -18,6 +19,7 @@ concurrency:
 
 jobs:
   app:
+    if: ${{ !github.event.pull_request.draft }} # a draft runs only `quick`
     strategy:
       fail-fast: false
       matrix:
