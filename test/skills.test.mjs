@@ -38,8 +38,8 @@ test('skills: added off, listed in the note once on, read only while unchanged, 
   const id = (await call(instance, '/projects', 'POST', { name: 'Site', work: { kind: 'p9' } })).body.project.id;
   const base = `/projects/${id}/skills`;
 
-  // Refused before anything is copied: a relative path, no SKILL.md description, a link, a locked name.
-  assert.equal((await call(instance, base, 'POST', { folder: 'relative' })).status, 400);
+  // Refused before anything is copied: a folder that is not there, no SKILL.md description, a link, a locked name.
+  assert.equal((await call(instance, base, 'POST', { folder: 'relative' })).status, 404);
   assert.equal((await call(instance, base, 'POST', { folder: await skill(instance, 'bare', { description: '' }) })).body.reason, 'SKILL.md has no description: line in its front matter');
   const linked = await skill(instance, 'linked');
   await symlink('/etc/passwd', path.join(linked, 'pw'));
@@ -47,8 +47,9 @@ test('skills: added off, listed in the note once on, read only while unchanged, 
   assert.match((await call(instance, base, 'POST', { folder: await skill(instance, 'envy', { files: { '.env': 'K=1' } }) })).body.reason, /^\.env: a locked name/);
 
   // Added: off, its SKILL.md readable; the same name again is refused, never replaced.
+  // A path that is not full is taken from the workspace, as the folder pickers name one.
   const deploy = await skill(instance, 'deploy', { files: { 'scripts/run.sh': 'echo hi\n' } });
-  const added = await call(instance, base, 'POST', { folder: deploy });
+  const added = await call(instance, base, 'POST', { folder: 'deploy' });
   assert.equal(added.status, 200, added.text);
   assert.deepEqual(added.body.skills, [{ name: 'deploy', description: 'Does deploy things.', on: false }]);
   assert.equal((await call(instance, base, 'POST', { folder: deploy })).status, 409);
