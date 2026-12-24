@@ -2513,13 +2513,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (session.models) emit(conversation.id, 'config', configOf(session));
         if (held.turn) quiet(session, conversation.id);
       } else {
-        const own = conversation.provider === 'claude' ? { emitRawSDKMessages: rawResults } : {}; // rawResults above
-        let _meta = own.emitRawSDKMessages ? { claudeCode: own } : undefined;
+        // rawResults above. With Suggest my next message off, the agent makes no guesses (the adapter asks for them itself).
+        const own = conversation.provider === 'claude' ? { emitRawSDKMessages: rawResults, ...(!api.nextMessage().on && { options: { promptSuggestions: false } }) } : {};
+        let _meta = own.emitRawSDKMessages || own.options ? { claudeCode: own } : undefined;
         if (profile) {
           const creds = await bounded(profiles.credentials(profile.id));
           session.account = poolOfProfile(creds);
           session.keyHash = session.account ? credentialHash(creds.key) : null;
-          _meta = { claudeCode: { ...own, options: { env: { ANTHROPIC_BASE_URL: creds.baseUrl, ANTHROPIC_AUTH_TOKEN: creds.key } } } };
+          _meta = { claudeCode: { ...own, options: { ...own.options, env: { ANTHROPIC_BASE_URL: creds.baseUrl, ANTHROPIC_AUTH_TOKEN: creds.key } } } };
         }
         // A2 step 1: the chat's files folder, on new and on resume (claude-agent-acp restarts a resumed query once when it changes).
         // And its temp folder, so writing there never asks (the agent is told to use it).
@@ -4037,6 +4038,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // Settings: the front chat's message or question may start a stopped chat (delegate.mjs, wakeFirst). On until the user turns it off.
     frontWakes: () => db.prepare("SELECT value FROM prefs WHERE key = 'front-wake'").get()?.value !== 'off',
     setFrontWakes(on) { if (typeof on !== 'boolean') return refused(400, 'request-refused'); db.prepare("INSERT INTO prefs (key, value) VALUES ('front-wake', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? 'on' : 'off'); return api.frontSetting(); },
+    // Settings: the agent's guess at the user's next message, in the empty message box. On until the user turns it off; an
+    // agent already running goes on making them, unshown, until its next start.
+    nextMessage: () => ({ on: db.prepare("SELECT value FROM prefs WHERE key = 'next-message'").get()?.value !== 'off' }),
+    setNextMessage(on) { if (typeof on !== 'boolean') return refused(400, 'request-refused'); db.prepare("INSERT INTO prefs (key, value) VALUES ('next-message', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? 'on' : 'off'); return api.nextMessage(); },
     openFront: () => db.prepare("SELECT c.id FROM conversations c JOIN prefs p ON p.key = 'prime:' || c.id AND p.value = 'on' WHERE c.archived = 0 ORDER BY c.created LIMIT 1").get()?.id ?? null,
     // Its two prompts (the front chat's settings): the user's edit (prefs prompt:front, prompt:lane), else the shipped one. A front edit
     // reaches the next front chat (its system prompt); a lane edit reaches the lane at its next event (delegate.mjs toLane).

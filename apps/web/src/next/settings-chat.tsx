@@ -95,6 +95,24 @@ function Asks() {
   </>
 }
 
+// The agent's guess at the next message in the empty box.
+const guessCall = (on?: boolean): Promise<any> => ownCall("nextMessage", on === undefined ? {} : { on })
+function NextMessage() {
+  const [on, setOn] = React.useState<boolean | null>(null)
+  const [note, setNote] = React.useState("")
+  React.useEffect(() => {
+    guessCall().then((r: any) => { if (r?.status === 200) setOn(r.body.on === true); else setNote(r?.status === 404 ? CHATS.guessNone : CHATS.guessFailed) }, () => setNote(CHATS.guessFailed))
+  }, [])
+  const change = async (want: boolean) => {
+    const r = await guessCall(want).catch(() => null)
+    if (r?.status === 200) { setOn(r.body.on); setNote(""); dispatchEvent(new Event("p9:next-message")) } else setNote(CHATS.notSaved)
+  }
+  return <>
+    <Box title="Suggest my next message" note={CHATS.guess} on={on === true} busy={on === null} change={change} />
+    {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
+  </>
+}
+
 // Who may start workers (the daemon's GET and POST /delegation). Worker rows are gone: a
 // worker starts on what its parent names, else New chats start in.
 const delegation = (start?: string): Promise<any> => ownCall("delegation", start ? { start } : {})
@@ -216,6 +234,7 @@ function Chats() {
         <Pick label="Stop idle chats after" value={String(idle?.minutes ?? 61)} off={!idle}
           choices={(idle?.choices ?? [61]).map((m) => [String(m), minutesText(m)] as [string, string])} change={(v) => minutes(Number(v))} />
       </Row>
+      <NextMessage />
       <Asks />
       <Workers />
       <Front />

@@ -360,6 +360,15 @@ test('a phone\'s Settings has every page but Dev Focus, with what a phone can us
   for (let i = 0; i < 50 && (await server.desk('/asks')).body.warm === false; i++) await new Promise((r) => setTimeout(r, 200));
   assert.equal((await server.desk('/asks')).body.warm, undefined, 'and on again');
   if (!was) { await asks.click(); await reaches(false); }
+  // Suggest my next message, the same way.
+  const guess = win.getByRole('checkbox', { name: 'Suggest my next message' });
+  assert.equal(await guess.isChecked(), true, 'on by default');
+  await guess.scrollIntoViewIfNeeded();
+  await guess.click();
+  for (let i = 0; i < 50 && (await server.desk('/next-message')).body.on; i++) await new Promise((r) => setTimeout(r, 200));
+  assert.equal((await server.desk('/next-message')).body.on, false, 'the phone turned it off');
+  await win.getByText('Suggest my next message', { exact: true }).scrollIntoViewIfNeeded();
+  await shot(page, 'phone-next-settings-guess');
   assert.deepEqual(refused, [], 'Settings asked nothing the daemon refuses a phone');
   assert.deepEqual(errors, []);
 });
@@ -2983,5 +2992,37 @@ test('a phone draws a visual reply inline, full width, and opens it full screen'
   await visual.getByRole('alert').filter({ hasText: 'another page' }).waitFor({ timeout: 10000 });
   await page.waitForTimeout(3000);
   assert.equal(await page.getByText('A visual in your reply failed').count(), 0, 'a stopped navigation is not reported');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone shows the agent\'s guess as a line above the box: a tap puts it in the box and sends nothing, Send sends it once', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const id = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'guess run the tests and tell me what failed' })).status, 202);
+  const { device, session } = await signedIn(t, server, 'next-guess');
+  const { page } = device;
+  const errors = [], posts = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/prompt')) posts.push(r.postDataJSON().text); });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  const line = page.locator('[data-slot="next-guess"]'), box = page.getByRole('textbox', { name: 'Message composer' });
+  await line.waitFor({ timeout: 30000 });
+  assert.equal(await line.innerText(), 'run the tests and tell me what failed');
+  assert.ok((await line.boundingBox()).height >= 40, 'tall enough to tap');
+  await shot(page, 'phone-next-guess');
+  await line.click();
+  assert.equal(await box.inputValue(), 'run the tests and tell me what failed');
+  assert.equal(await box.evaluate((el) => el === document.activeElement), true, 'the keyboard opens');
+  assert.equal(await line.count(), 0);
+  await shot(page, 'phone-next-guess-taken');
+  await page.waitForTimeout(500);
+  assert.deepEqual(posts, [], 'a tap sends nothing');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.getByText('echo:run the tests and tell me what failed', { exact: true }).waitFor({ timeout: 30000 });
+  assert.deepEqual(posts, ['run the tests and tell me what failed']);
+  assert.equal(await line.count(), 0, 'a newer message is in the chat');
   assert.deepEqual(errors, []);
 });
