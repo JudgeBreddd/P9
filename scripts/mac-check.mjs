@@ -80,6 +80,15 @@ let p9app;
 try {
   p9app = await _electron.launch({ executablePath: exe, timeout: 60000 });
   const page = await p9app.firstWindow(), shot = (name) => page.screenshot({ path: path.join(out, name + '.png') });
+  // P9 finds the update about 10 s after it opens; its Update now box is answered only when this check gets to it.
+  await p9app.evaluate(({ dialog }) => {
+    const real = dialog.showMessageBox.bind(dialog);
+    dialog.showMessageBox = async (...args) => {
+      if (args.at(-1).buttons?.[0] !== 'Update now') return real(...args);
+      while (!globalThis.updateNow) await new Promise((resolve) => setTimeout(resolve, 200));
+      return { response: 0 };
+    };
+  });
   const status = () => page.evaluate(() => window.p9.getStatus());
   await until("P9 runs on this Mac, and the window is on it", async () => { const r = await status(); return r.status === 'ok' && r.mode !== 'server'; }, 120000);
   const first = await health(places.state);
@@ -117,7 +126,7 @@ try {
   await until('opening P9 again brings the window back', async () => await visible() === 'true');
 
   const state = () => page.evaluate(() => window.p9.updates());
-  await p9app.evaluate(({ dialog }) => { dialog.showMessageBox = async (...args) => { globalThis.asked = args.at(-1); return { response: 0 }; }; }).catch(() => {});
+  await p9app.evaluate(() => { globalThis.updateNow = true; });
   const gone = new Promise((resolve) => p9app.process().once('exit', resolve));
   if (['idle', 'error'].includes((await state()).state)) await page.evaluate(() => window.p9.updates({ check: true }));
   await Promise.race([gone, sleep(180000).then(async () => { throw new Error('no update: ' + JSON.stringify(await state().catch(() => null))); })]);
