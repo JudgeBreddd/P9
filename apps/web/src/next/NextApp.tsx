@@ -201,6 +201,7 @@ const Anymouse = lazy(() => import("./anymouse"))
 const CommandListDialog = lazy(() => import("./command-list"))
 const GithubPage = lazy(() => import("./github-page"))
 const UsagePage = lazy(() => import("./usage-page"), "UsagePage")
+const ChatDialogs = lazy(() => import("./chat-dialogs"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
 const moveBus: MoveBus = { q: [], take: null }
@@ -772,6 +773,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [isPhone] = React.useState(onPhone)
   // The window's first draw is on screen and its buttons answer: test/next-bundle.test.mjs counts the JS parsed before it.
   React.useEffect(() => { if (!pane) performance.mark("p9-next-usable") }, [])
+  // The dialogs a click opens (chat-dialogs.tsx) load after that mark and stay drawn, so they open and close as before.
+  const [late, setLate] = React.useState(false)
+  React.useEffect(() => setLate(true), [])
   // Load multi-machine client support after first paint so startup JS stays unchanged.
   React.useEffect(() => {
     if (pane) return
@@ -4334,12 +4338,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </DialogFooter>
           </DialogContent>
         </Dialog>
-        <Dialog open={!!workerNotes} onOpenChange={(open) => { if (!open) setWorkerNotes(null) }}>
-          <DialogContent data-slot="worker-notes" aria-describedby={undefined} className="sm:max-w-2xl">
-            <DialogTitle className="truncate pr-6">Notes · {workerNotes?.title}</DialogTitle>
-            <pre data-notes-text className="max-h-[70vh] overflow-auto font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">{workerNotes?.text}</pre>
-          </DialogContent>
-        </Dialog>
         <Dialog open={!!phone} onOpenChange={(open) => { if (!open) setPhone(null) }}>
           <DialogContent data-slot="phone-link" showCloseButton={false} aria-describedby={undefined} className="sm:max-w-md">
             <DialogTitle>Continue on phone</DialogTitle>
@@ -4356,6 +4354,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </DialogFooter>
           </DialogContent>
         </Dialog>
+        {late && <React.Suspense fallback={null}><ChatDialogs workerNotes={workerNotes} setWorkerNotes={setWorkerNotes} renaming={renaming} setRenaming={setRenaming} deleting={deleting} setDeleting={setDeleting} chatAct={chatAct} /></React.Suspense>}
         {/* A picture full size, centred: a click anywhere or Esc closes it; arrows and swipes step through the chat's. */}
         {picture && <React.Suspense fallback={null}><PictureView at={picture} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} /></React.Suspense>}
         {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}
@@ -4374,41 +4373,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             {artifact && notes && <ArtifactNotes notes={notes} set={setNote} onSend={sendNotes} />}
           </DialogContent>
         </Dialog>
-        {/* The row menu's Rename and Delete, in the old screen's words. */}
-        <Dialog open={!!renaming} onOpenChange={(open) => { if (!open) setRenaming(null) }}>
-          <DialogContent data-slot="rename-chat" className="sm:max-w-md">
-            <DialogTitle>Rename chat</DialogTitle>
-            <form
-              className="flex flex-col gap-3"
-              onSubmit={(e) => {
-                e.preventDefault()
-                const r = renaming, t = String(new FormData(e.currentTarget).get("title") ?? "").trim()
-                setRenaming(null)
-                if (r && t && t !== r.title) chatAct(r, "rename", t)
-              }}
-            >
-              <Input name="title" aria-label="Chat name" defaultValue={renaming?.title} autoFocus onFocus={(e) => e.currentTarget.select()} />
-              <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => setRenaming(null)}>Cancel</Button>
-                <Button type="submit">Rename</Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
         {carried && <React.Suspense fallback={null}><CarryDialog store={store as never} chat={carried} onClose={(sent) => { setCarried(null); if (sent) handleSelectThread(carried.id) }} /></React.Suspense>}
-        <Dialog open={!!deleting} onOpenChange={(open) => { if (!open) setDeleting(null) }}>
-          <DialogContent data-slot="delete-chat" showCloseButton={false} className="sm:max-w-md">
-            <DialogTitle>Delete “{deleting?.title}”?</DialogTitle>
-            <DialogDescription>
-              Deletes the chat, what P9 remembered from it and its photos no other chat uses; its files and what it spent stay.
-              {deleting && (deleting.state === "running" || deleting.state === "needs-review") ? " It stops first." : ""} This can't be undone.
-            </DialogDescription>
-            <DialogFooter>
-              <Button variant="outline" autoFocus onClick={() => setDeleting(null)}>Cancel</Button>
-              <Button variant="destructive" onClick={() => { const t = deleting; setDeleting(null); if (t) chatAct(t, "delete", undefined, { text: `Deleted ${t.title}.` }) }}>Delete chat</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
         {rowNote && (
           <div data-slot="row-note" role="status" className="fixed right-4 bottom-4 z-50 flex max-w-sm items-center gap-3 rounded-lg border border-border bg-popover px-3 py-2 text-[12.5px] text-popover-foreground shadow-md">
             <span className="min-w-0 flex-1">{rowNote.text}</span>
