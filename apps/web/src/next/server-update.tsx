@@ -77,7 +77,7 @@ function arrow({ o, lost, follow }: State): UpdateArrow | null {
 export function UpdatesButton({ fallback, ...props }: { fallback?: UpdateArrow | null } & React.ComponentProps<typeof Button>) {
   const update = arrow(useServerUpdate()) ?? fallback
   return (
-    <Button variant="ghost" size="sm" data-slot="sidebar-footer-updates" data-update={update?.tone} aria-label={update && `Updates: ${update.label}`} className="text-muted-foreground" {...props}>
+    <Button variant="ghost" size="sm" data-slot="sidebar-footer-updates" data-update={update?.tone} aria-label={update ? `Updates: ${update.label}` : undefined} className="text-muted-foreground" {...props}>
       <UpdateIcon update={update} />Updates
     </Button>
   )
