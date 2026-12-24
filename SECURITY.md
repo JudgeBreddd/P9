@@ -945,7 +945,7 @@ Settings, on the desktop or a signed-in phone. P9 ships no preset and no key. Co
 ## Delegate
 
 Delegate lets a chat's agent start and steer other chats through the P9 MCP server: `open_chat`,
-`send_chat`, `wait_chat`, `read_chat`, `stop_chat`, `archive_chat`, `compact_chat`, `rename_chat`, `list_chats`, `list_providers`, `plan_usage`, `sprint_scripts`, `sprint_status`, `sprint_setup`, `sprint_setup_save`, `close_sprint` (§ Close sprint), `set_rules`,
+`send_chat`, `wait_chat`, `read_chat`, `save_reply`, `stop_chat`, `archive_chat`, `compact_chat`, `rename_chat`, `list_chats`, `list_providers`, `plan_usage`, `sprint_scripts`, `sprint_status`, `sprint_setup`, `sprint_setup_save`, `close_sprint` (§ Close sprint), `set_rules`,
 `answer_chat` and `ask_chat`, and record task completion and review with `ready` and `verdict`. The
 chat that starts them is the parent, the chats it starts are its workers, and the group is a
 sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
@@ -955,6 +955,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   chat started, directly or through a worker. A general chat (no project) reaches only the chats
   it started. `stop_chat` reaches only the chats the caller started: a chat cannot stop its parent
   or a chat beside it. A chat outside that reach is answered as if it did not exist.
+- **Saving a reply.** `save_reply` uses the same chat access as `read_chat`. It writes a new file in the
+  caller's working folder or its own temp folder and returns the path and byte count.
 - **Compacting.** `compact_chat` sends a chat the caller started that agent's own `/compact`, so a finished
   worker is cheap to restart once its cache has gone cold. It is the only message P9 sends with no
   label in front: an agent runs a slash command only when it is the first text, and the label would
@@ -1071,7 +1073,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   that chat as the person's own queued message, unmarked, with no agent lock check and no place under Workers; an
   archived chat or a closed sprint's chat does not send it, and a closed sprint takes no new or resumed one. The card
   lists the agent's schedules beside the person's and may pause, resume or remove them, never change their text or time.
-- **The agent lock.** `open_chat`, `send_chat`, `set_rules`, `sprint_setup_save`, `archive_chat`, `compact_chat`, `rename_chat`, `answer_chat`, `schedule_prompt`, `pause_schedule` and `remove_schedule` are refused while it
+- **The agent lock.** `open_chat`, `send_chat`, `save_reply`, `set_rules`, `sprint_setup_save`, `archive_chat`, `compact_chat`, `rename_chat`, `answer_chat`, `schedule_prompt`, `pause_schedule` and `remove_schedule` are refused while it
   is on, as are `ready`, `verdict` and `close_sprint`. Reading (`list_chats`, `list_providers`, `plan_usage`, `sprint_scripts`, `sprint_status`, `sprint_setup`, `read_chat`, `wait_chat`) and `stop_chat` still work: a locked
   agent may always stop work it started. A close under the lock stops and archives nothing.
 - **Plan use.** `plan_usage` (and `GET /usage/plan`, with the desktop's own sign-in) gives any chat's agent what the Usage page shows for each agent P9 runs: the percent used of

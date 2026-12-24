@@ -440,8 +440,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // An agent warning's start. SQLite's LIKE ignores ASCII case, so warns() does too: the batching join (emit) and these
   // queries agree on which text is a warning.
   const WARN = 'Warning: ', warns = (text) => text.slice(0, WARN.length).toLowerCase() === WARN.toLowerCase();
-  const said = db.prepare(`SELECT cursor, type, data FROM events WHERE conversation = ? AND (type = 'user' OR (type = 'update'
-    AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk' AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%'))
+  const replyChunk = `type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
+    AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%'`;
+  const said = db.prepare(`SELECT cursor, type, data FROM events WHERE conversation = ? AND (type = 'user' OR (${replyChunk}))
     ORDER BY cursor DESC LIMIT 1`);
   const runFrom = db.prepare(`SELECT cursor FROM events WHERE conversation = ? AND cursor < ? AND (type = 'user' OR (type = 'update'
     AND json_extract(${valid}, '$.sessionUpdate') = 'tool_call')) ORDER BY cursor DESC LIMIT 1`);
@@ -500,6 +501,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Read newest first in pages, yielding between them, so a long history never holds the daemon; past SEARCH_MS the search
   // stops with partial. ponytail: a scan per search (36 chats, 200 MB timed in the test); an FTS index if it gets slow.
   const ENDS = "'turn-end', 'interrupted', 'exited', 'stopped', 'closed', 'error'";
+  const completedTurn = db.prepare(`SELECT cursor FROM events WHERE conversation = ? AND cursor < ? AND type = 'turn-end'
+    AND json_extract(${valid}, '$.stopReason') <> 'cancelled' ORDER BY cursor DESC LIMIT 1`);
+  const replyStart = db.prepare(`SELECT cursor FROM events WHERE conversation = ? AND cursor < ? AND (type IN ('user', ${ENDS})
+    AND (type <> 'error' OR json_extract(${valid}, '$.ends'))) ORDER BY cursor DESC LIMIT 1`);
+  const lastReplyPiece = db.prepare(`SELECT cursor FROM events WHERE conversation = ? AND cursor > ? AND cursor < ?
+    AND ${replyChunk} ORDER BY cursor DESC LIMIT 1`);
+  const finishedPieces = db.prepare(`SELECT ${valid} -> '$.content.text' AS text FROM events
+    WHERE conversation = ? AND cursor > ? AND cursor <= ? AND ${replyChunk}
+    AND json_type(${valid}, '$.content.text') = 'text' ORDER BY cursor`);
   // A prompt comes whole (data: who sent it as well as its text); a warning chunk is not a hit, the chat draws it as a notice.
   const sayings = db.prepare(`SELECT cursor, conversation AS id, type, CASE type WHEN 'user' THEN ${valid} END AS data,
     CASE type WHEN 'update' THEN json_extract(${valid}, '$.content.text') END AS text FROM events WHERE cursor < ? AND (type IN ('user', ${ENDS})
@@ -787,11 +797,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // the 108-byte limit. ponytail: 12 hex of the id; two chats sharing them (1 in 2^48) would share a folder.
   const tmpRoot = ownership && path.join(ownership, 'tmp');
   const tmpName = (id) => id.replace(/-/g, '').slice(0, 12);
-  // The chat's own temp and attachments folders, real paths, those that are there (nothing is made): its links into them open.
-  // A folder or root swapped for a link is not the chat's own (the agent can write there), as in tmpOf and rootOk.
-  const mineOf = (id) => Promise.all([[tmpRoot, tmpName(id)], [attachDir, id]].map(([root, name]) => {
+  // Find the chat's existing private folders without following links in place of the root or the folder itself.
+  const ownFolder = (root, name) => {
     const dir = root && path.join(root, name);
-    return dir && lstatSync(root, { throwIfNoEntry: false })?.isDirectory() && lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ? realpath(dir).catch(() => null) : null;
+    return dir && lstatSync(root, { throwIfNoEntry: false })?.isDirectory() && lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ? dir : null;
+  };
+  const mineOf = (id) => Promise.all([[tmpRoot, tmpName(id)], [attachDir, id]].map(([root, name]) => {
+    const dir = ownFolder(root, name);
+    return dir ? realpath(dir).catch(() => null) : null;
   })).then((a) => a.filter(Boolean));
   // An html visual in a reply may show a local image by its path (<img src="/abs/x.png">, or a file: URL). When the
   // turn ends the daemon reads each such file once and writes them as one p9_visual_images update just before the turn-end,
@@ -1692,13 +1705,23 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     folderQueue.set(id, step.catch(() => {}));
     return step;
   };
-  const startOf = async (conversation) => {
-    if (conversation.folder === IN_P9) return await projects.filesStart(conversation.project) ?? (await folderCheck(''), folderPath(''));
+  const startTarget = async (conversation) => {
+    if (conversation.folder === IN_P9) {
+      const root = await projects.filesStart(conversation.project);
+      if (root) return { root, privateRoot: true };
+      await folderCheck('');
+      return { root: folderPath('') };
+    }
     // A worker folder (SECURITY.md § Worker folders): found from the chat's parent and key, never a path a client sent.
-    if (conversation.folder === WORKER) return await workers.where(conversation.parent, conversation.key) ?? Promise.reject(new Error('unsafe-path'));
+    if (conversation.folder === WORKER) {
+      const root = await workers.where(conversation.parent, conversation.key);
+      if (!root) throw new Error('unsafe-path');
+      return { root, privateRoot: true };
+    }
     await folderCheck(conversation.folder ?? '');
-    return folderPath(conversation.folder);
+    return { root: folderPath(conversation.folder) };
   };
+  const startOf = async (conversation) => (await startTarget(conversation)).root;
   // Step 1d (threat model row N1d; moving a chat into a project is the permission): while a chat is in a project,
   // a read by its agent of that project's own files/ is answered here, once, without asking. Only Claude asks for reads
   // (Codex's sandbox reads anywhere), so only Claude's built-in Read, Glob and Grep, by their real request shape
@@ -4198,10 +4221,26 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     gauge,
     profileOf,
     startFolder: (id) => startOf(row(id)).catch(() => null),
+    startTarget: (id) => startTarget(row(id)).catch(() => null),
+    tempFolder: (id) => ownFolder(tmpRoot, tmpName(id)),
     // A folder a chat asked for, as its full path once it passes the "Start in" check (row 24), else null.
     checkedFolder: (folder) => folderCheck(folder).then(() => folderPath(folder), () => null),
     workers,
     modes: MODES,
+    finishedReply(id) {
+      let before = Number.MAX_SAFE_INTEGER, end;
+      while ((end = completedTurn.get(id, before))) {
+        const start = replyStart.get(id, end.cursor)?.cursor ?? 0;
+        const last = lastReplyPiece.get(id, start, end.cursor);
+        if (last) {
+          const from = Math.max(start, runFrom.get(id, last.cursor)?.cursor ?? 0);
+          // Keep the JSON string until JS decodes it so SQLite text reads preserve embedded NULs.
+          return finishedPieces.all(id, from, last.cursor).map(({ text }) => JSON.parse(text)).join('');
+        }
+        before = end.cursor;
+      }
+      return null;
+    },
     // The newest reply's text, whole (preview() keeps its first line): the chunks since the prompt or tool call before it.
     reply(id) {
       flushChunks(id); // a reply run still held (up to CHUNK_MS) is written first, so the reply has its last words
