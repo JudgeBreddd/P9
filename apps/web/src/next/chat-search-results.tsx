@@ -37,7 +37,7 @@ export default function SearchResults({ entries, byId, each, note, choose }: {
                 <span className="shrink-0">·</span>
                 <span className="truncate">{h.text === undefined ? marked(project, each) : project}</span>
                 <span className="shrink-0">· {c.agent}</span>
-                {c.archived && <Badge variant="outline" className="ml-auto h-4.5 rounded px-1.25 py-0 font-normal text-muted-foreground">Archived</Badge>}
+                {c.archived && <Badge variant="ghost" className="ml-auto h-4.5 rounded px-1.25 py-0 font-normal text-muted-foreground ring-1 ring-border ring-inset hover:bg-transparent dark:hover:bg-transparent">Archived</Badge>}
               </div>
               {h.text !== undefined && (
                 <div className="mt-0.5 break-words whitespace-pre-wrap text-xs text-foreground/90">

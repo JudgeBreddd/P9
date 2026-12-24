@@ -133,7 +133,8 @@
       "target": "src/components/ui/tag.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
       "sha256": "166466024b6fded44891d0e3081f98d4ae364bfed36da379bbf311ba685f471d",
-      "origin": "deeplethe/solid-glass/tag"
+      "origin": "deeplethe/solid-glass/tag",
+      "customizations": "No longer matches source at commit: the uploading icon uses the Spinner part. Not in DUWOP yet; carry over."
     },
     {
       "registry": "toast",
