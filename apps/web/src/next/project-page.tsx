@@ -2,6 +2,7 @@ import * as React from "react"
 import { lazy } from "./lazy"
 import { AlertTriangleIcon, FileIcon, FolderIcon, PinIcon, PlusIcon, XIcon } from "lucide-react"
 
+import { NEEDS_LABEL } from "./github-rows.mjs"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
@@ -29,6 +30,7 @@ type Project = {
   work: { kind: string; folder: string | null }
   found: boolean
   github?: { repo: string; folder: string }
+  needsLabel?: string
   agentFiles?: string[] // the folder's own agent instruction files (AGENTS.md, CLAUDE.md…), read by the agents themselves
   instructions?: string
   files?: { name: string; size: number }[]
@@ -75,10 +77,11 @@ const SAVE_AFTER_MS = 600
 
 // The name or the line, edited where it is shown: saved when the box is left or Enter is pressed. Escape, an empty
 // name or a refused save puts the shown text back.
-function Field({ label, value, placeholder, onSave, className }: {
+function Field({ label, value, placeholder, max = 400, onSave, className }: {
   label: string
   value: string
   placeholder?: string
+  max?: number
   onSave: (v: string) => Promise<boolean>
   className: string
 }) {
@@ -91,7 +94,7 @@ function Field({ label, value, placeholder, onSave, className }: {
       aria-label={label}
       title="Click to edit"
       placeholder={placeholder}
-      maxLength={label === "Project name" ? 120 : 400}
+      maxLength={max}
       value={v}
       onChange={(e) => setV(e.currentTarget.value)}
       onKeyDown={(e) => {
@@ -176,7 +179,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   const adopt = (project: Project) => setGot((g) => (g?.id === project.id ? { ...g, project } : g))
   // A save's answer takes only the field it saved: an answer that comes late carries the other fields as they were when
   // it was sent, and would put back instructions (or a name) saved since.
-  const adoptKey = (project: Project, k: "name" | "about" | "instructions") => setGot((g) => (g?.id === project.id && g.project ? { ...g, project: { ...g.project, [k]: project[k] } } : g))
+  const adoptKey = (project: Project, k: "name" | "about" | "instructions" | "needsLabel") => setGot((g) => (g?.id === project.id && g.project ? { ...g, project: { ...g.project, [k]: project[k] } } : g))
   const said = (r: Read) => { const plain = (ERR as Record<string, string>)[r?.body?.error ?? ""]
     return plain ? `Not saved. ${plain}` : `Not saved: ${r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")}.` }
 
@@ -188,7 +191,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     out.current[k] = (out.current[k] ?? 0) + 1
     try { return await update(pid, body) } finally { out.current[k] -= 1 }
   }
-  const saveField = async (key: "name" | "about", v: string) => {
+  const saveField = async (key: "name" | "about" | "needsLabel", v: string) => {
     if (!p || (key === "name" && !v)) return false
     if (v === (p[key] ?? "") && !out.current[key]) return true
     const r = await send(p.id, { [key]: v })
@@ -336,7 +339,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
           {p ? (
             <>
               <h1 className="text-lg font-medium text-foreground">
-                <Field label="Project name" value={p.name} onSave={(v) => saveField("name", v)} className="truncate text-lg md:text-lg" />
+                <Field label="Project name" max={120} value={p.name} onSave={(v) => saveField("name", v)} className="truncate text-lg md:text-lg" />
               </h1>
               <Field label="What it is about" value={p.about ?? ""} placeholder="Add a line about what this project is for" onSave={(v) => saveField("about", v)} className="mt-1 text-sm text-muted-foreground placeholder:text-muted-foreground/60" />
             </>
@@ -414,6 +417,11 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                   <p className="break-all text-sm text-foreground">{p.github.repo}</p>
                   <p className="break-all font-mono text-xs text-muted-foreground">{p.github.folder || "Workspace"}</p>
                   <p className="text-xs text-muted-foreground">Git and pull requests stay inside this repository, not a fork’s parent.</p>
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <span className="shrink-0">Label for Needs me</span>
+                    <Field label="Label for Needs me" max={50} value={p.needsLabel ?? ""} placeholder={NEEDS_LABEL} onSave={(v) => saveField("needsLabel", v)} className="min-w-0 flex-1 text-sm text-foreground" />
+                  </div>
+                  <p className="text-xs text-muted-foreground">A pull request with this label is under Needs me on the GitHub page.</p>
                 </>
               ) : <p className="text-sm text-muted-foreground">The Git panel uses each chat’s repository.</p>}
               {projectGithub && <div className="flex flex-wrap gap-2">

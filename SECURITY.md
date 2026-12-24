@@ -2311,6 +2311,15 @@ answers whichever screen the window loaded (https or http only).
   number, title, draft, head branch name, author login, head check state) and open issues (at most 50: number and
   title) with one fixed GraphQL query, the repository passed as variables. The request supplies the chat id only. The
   PR list and the message box's `#` picker read it. The route has no agent tool.
+- **GitHub page.** The same route with `?wide=1` answers up to 100 of each with how many are open in all, and adds: opened and
+  updated times, whether the author is a bot, label names and colours, assignee logins, an issue's author and comment
+  count, a pull request's changed line counts and whether it merges cleanly, the IDs of this repository's chats on its
+  branch, the signed-in `gh` login, and the default branch's name, check state, failing check names and how long it has
+  failed. Its queries are fixed too. The page reads by project ID, so a linked project with no chat is
+  read, and a numbered reference and a pull request's artifacts take one as well; all still reach only that project's
+  linked repository. The page reads
+  each linked repository when it opens, on Refresh and each minute while it shows; it writes nothing to GitHub.
+  `needsLabel` on a project (`POST /projects/:id`, at most 50 characters) is only compared with label names here.
 - **Pull request artifacts.** `GET /chat/:id/github/:number/artifacts` (desktop and phone) reads what GitHub holds beside a
   pull request (screenshots, notes) from the linked repository: at most 30, the first 100,000 characters of each. Anyone
   who may write to the pull request can write one, so the text is untrusted: P9's Markdown draws it, an HTML artifact is
