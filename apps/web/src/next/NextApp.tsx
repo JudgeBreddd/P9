@@ -107,6 +107,7 @@ import {
 import { createFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import type { UserAsk } from "./ask-block"
+import { SpaceArt } from "./space-art"
 const AskBlock = lazy(() => import("./ask-block").then((m) => ({ default: m.AskBlock })))
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
@@ -1165,7 +1166,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const st = store as unknown as Record<string, (...a: unknown[]) => Promise<any>>
     if (!st.skills) return undefined
     return { list: (id: string | null) => st.skills(id), text: (id: string | null, n: string) => st.skillText(id, n), set: (id: string | null, n: string, on: boolean, digest?: string) => st.setSkill(id, n, on, digest),
-      remove: (id: string | null, n: string) => st.removeSkill(id, n), add: (id: string | null, f: string) => st.addSkill(id, f) }
+      remove: (id: string | null, n: string) => st.removeSkill(id, n), add: (id: string | null, f: string) => st.addSkill(id, f),
+      pick: () => st.pickDir("Choose the skill's folder", "Add", "skill"), here: (id: string | null) => (st as unknown as { skillsHere?: (id: string | null) => boolean }).skillsHere?.(id) ?? true }
   }, [store])
   const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
   const runners = React.useCallback(() => (store as { runners?: () => Runners }).runners?.() ?? { agents: [], profiles: [] }, [store])
@@ -2651,6 +2653,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       data-slot="next-sidebar-surface"
       className="flex h-full min-h-0 flex-col gap-3 rounded-[20px] border border-border bg-panel p-3 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     >
+      {liveReady && <SpaceArt />}
       <div className="flex items-center gap-1.5">
       <div className="min-w-0 flex-1">
       <Button
@@ -4194,7 +4197,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
         {jobsOpen && <React.Suspense fallback={null}><Jobs store={store as any} projects={snap.projects} project={activeChat?.projectId} close={() => setJobsOpen(false)} /></React.Suspense>}
-        {settingsOpen && <React.Suspense fallback={null}><SettingsWindow skills={skillsApi} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
+        {settingsOpen && <React.Suspense fallback={null}><SettingsWindow skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={runners}
           reloadProfiles={() => (store as { reloadProfiles?: () => unknown }).reloadProfiles?.()}
