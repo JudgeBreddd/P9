@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 
 type Answer = { status?: number; body?: { conversation?: string; title?: string; error?: string; detail?: string } }
-type Store = { fork?: (chat: string, at: number) => Promise<Answer>; selectChat: (id: string) => boolean }
+type Store = { fork?: (chat: string, at: number) => Promise<Answer>; selectChat: (id: string) => boolean; getState: () => { activeChatId: string | null } }
 
 export default function MsgFork({ store, chat, at, from }: { store: unknown; chat?: string; at?: number; from?: { id: string; working: boolean } }) {
   const s = store as Store
@@ -26,9 +26,10 @@ export default function MsgFork({ store, chat, at, from }: { store: unknown; cha
     setBusy(true); setSaid(""); setMade("")
     const r: Answer = await Promise.resolve(s.fork?.(chat as string, at as number)).catch((e) => ({ body: { detail: String(e?.message || e) } })) ?? {}
     const id = r.status === 201 && r.body?.conversation
-    // The new chat reaches the list as the daemon's own event, a moment after the answer.
+    // The new chat reaches the list as the daemon's own event, a moment after the answer. Someone who opened another
+    // chat meanwhile stays there.
     let open = false
-    for (let i = 0; id && i < 50 && !(open = s.selectChat(id)); i++) await new Promise((done) => setTimeout(done, 100))
+    for (let i = 0; id && i < 50 && s.getState().activeChatId === chat && !(open = s.selectChat(id)); i++) await new Promise((done) => setTimeout(done, 100))
     setBusy(false)
     // Made but not shown here: say so, or the next press makes a second one.
     if (id && !open) setMade(`The fork was made. Look for "${r.body?.title ?? "Fork of this chat"}" in the chat list.`)

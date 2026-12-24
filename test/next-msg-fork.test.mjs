@@ -68,7 +68,7 @@ test('/next Fork: under the replies a fork can be cut at, opens the new chat wit
   // then a cross and the reason beside it (read out too), still shown. The chat stays.
   await page.evaluate(() => window.__answers.push({ held: true, r: { status: 409, body: { error: 'fork-unavailable' } } }));
   await forkIn(page, 'It is 4b33af2a.').click();
-  await page.mouse.move(700, 700);
+  await page.mouse.move(2, 2);
   await reply(page, 'It is 4b33af2a.').locator('[data-slot="msg-fork"] [data-slot="spinner"]').waitFor();
   assert.equal(await shown(page, 'It is 4b33af2a.'), '1', 'shown while the fork is being made');
   assert.equal(await shown(page, 'Before it: 91c0de17.'), '0', 'the other rows stay hidden');
@@ -83,7 +83,7 @@ test('/next Fork: under the replies a fork can be cut at, opens the new chat wit
   // A fork that was made but never reaches this window: said in plain words, not as a failure, so it is not made twice.
   await page.evaluate(() => window.__answers.push({ r: { status: 201, body: { conversation: '66666666-6666-4666-8666-666666666666', title: 'Fork of Deploy check' } } }));
   await forkIn(page, 'It is 4b33af2a.').click();
-  await page.mouse.move(700, 700);
+  await page.mouse.move(2, 2);
   await said.filter({ hasText: 'The fork was made. Look for "Fork of Deploy check" in the chat list.' }).waitFor({ timeout: 15000 });
   assert.equal(await reply(page, 'It is 4b33af2a.').locator('[data-slot="fork-failed"]').count(), 0, 'no cross');
   assert.ok(!(await said.getAttribute('class')).includes('destructive'), 'not in the failure colour');

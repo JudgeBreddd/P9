@@ -1966,6 +1966,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const forkOf = (id) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('fork:' + id)?.value ?? 'null'); } catch { return null; } };
   // Whether Fork is offered in this chat: its agent says it can, and the chat is one a fork can stand beside (fork, below).
   const forkable = (conversation, init) => !!init?.agentCapabilities?.sessionCapabilities?.fork && conversation.folder !== WORKER && !api.laneOf(conversation.id);
+  // The same, kept for the chat list (forks:<chat>): a window reads it there, since a long chat's page of events no
+  // longer holds the start that said so.
+  const keepForkable = (conversation, init) => {
+    const yes = forkable(conversation, init);
+    if (yes) db.prepare("INSERT INTO prefs (key, value) VALUES (?, 'on') ON CONFLICT(key) DO NOTHING").run('forks:' + conversation.id);
+    else db.prepare('DELETE FROM prefs WHERE key = ?').run('forks:' + conversation.id);
+    return yes;
+  };
   // Whether a chat got a message, a reply or a tool call after event `through`.
   const wentOn = (id, through) => !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND (type = 'user' OR (type = 'update' AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'tool_call'))) LIMIT 1").get(id, through ?? 0);
   // Where a chat can be forked at the reply holding event `at` (any piece of it; a long reply is stored in several): the
@@ -2656,7 +2664,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           if (!locked && was.mode && was.mode !== session.mode) changes.push('Mode: ' + (Object.keys(MODES[conversation.provider]).find((k) => MODES[conversation.provider][k] === session.mode) ?? session.mode ?? 'unknown'));
           // MC-3: also when the chat has no mode on record (made before P9 told its mode), so the pill never shows a guess.
           if (session.mode && was.mode !== session.mode) tellMode(session, conversation.provider); else session.told = true;
-          emit(conversation.id, 'resumed', { session: conversation.session, ...(forkable(conversation, init) && { fork: true }), ...(session.models && { model: label(session.models) }), ...(changes.length && { restoreNotice: changes }) });
+          emit(conversation.id, 'resumed', { session: conversation.session, ...(keepForkable(conversation, init) && { fork: true }), ...(session.models && { model: label(session.models) }), ...(changes.length && { restoreNotice: changes }) });
           if (session.models) emit(conversation.id, 'config', configOf(session));
         } else {
           // A fork's first start: the agent makes this chat's session out of the original's, cut at the kept point, where any
@@ -2680,7 +2688,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // contracts.md rule 2: P9 picks the starting mode, not the adapter (claude-agent-acp 0.104.1 starts in auto, 0.88.0 in default).
           // Claude's is quiet, as the adapter's own start was: the window's picked mode comes with the first prompt.
           await bounded(setMode(session, conversation.provider, undefined, TELL_START[conversation.provider] || locked));
-          emit(conversation.id, 'connected', { session: session.sessionId, ...(forkable(conversation, init) && { fork: true }) });
+          emit(conversation.id, 'connected', { session: session.sessionId, ...(keepForkable(conversation, init) && { fork: true }) });
           // A fork keeps the original's model and effort, as a resumed chat keeps its own.
           if (fork) { await bounded(carry(session, conversation, created.configOptions, was)); if (session.models) emit(conversation.id, 'config', configOf(session)); }
           else {
@@ -3102,7 +3110,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id, 'came-back:' + id); // every pref keyed by the chat, so none outlives it
       const lane = api.backLane(id); // a deleted front chat's back lane goes with it, after this delete
       if (lane) Promise.resolve().then(() => projects.chats.delete(lane)).catch(() => {});
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id, 'fork:' + id); // the back lane's own rows, a move's (move.mjs), and a fork not yet started
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id, 'fork:' + id, 'forks:' + id); // the back lane's own rows, a move's (move.mjs), and a fork not yet started
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id); listMetaCache.delete(id);
       goals.delete(id); repoCleared.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
@@ -3267,6 +3275,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           askable: prefMap.get('askable:' + c.id) === 'on',
           ...(linkMap.has(c.id) && { links: linkMap.get(c.id) }),
           ...(prefMap.get('prime:' + c.id) === 'on' && { front: true }),
+          ...(prefMap.get('forks:' + c.id) === 'on' && !['moving', 'moved'].includes(c.state) && { forks: true }),
           ...(prefMap.get('pinned:' + c.id) === 'on' && { pinned: true }),
           ...(repo !== null && { repo }),
           ...(paused && { paused: true }),
