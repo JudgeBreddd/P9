@@ -593,7 +593,7 @@ const connection = acp.connectAgent(stream, {
     if (text === 'detach') {
       const child = process.platform === 'win32'
         ? spawn(process.execPath, ['-e', 'setInterval(() => {}, 300000)'], { detached: true, stdio: 'ignore' })
-        : spawn('setsid', ['sleep', '300'], { stdio: 'ignore' });
+        : spawn('sleep', ['300'], { detached: true, stdio: 'ignore' }); // detached is setsid, which a Mac has no command for
       child.unref();
       await new Promise((resolve) => setTimeout(resolve, 200));
       await say('detach:' + child.pid);

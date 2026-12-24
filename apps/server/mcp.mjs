@@ -821,7 +821,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       : result.error ? result : { error: result.reason ?? 'save-failed', code: result.code };
   }
 
-  const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, scriptSay, ...delegateCalls } = createDelegate({ chat, allowed, usage }); // ownerDone: the Sprint View's own click (not a tool)
+  const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, limitResume, scriptSay, ...delegateCalls } = createDelegate({ chat, allowed, usage }); // ownerDone: the Sprint View's own click (not a tool)
   const calls = {
     ...delegateCalls,
     ...(macros && createMacroTools({ chat, macros, allowed, protection })),
@@ -944,8 +944,8 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       return json({ path: uri === 'p9://registry' ? settings.registry : where, hash: file.hash, text: file.content, invalid });
     }
     if (uri === 'p9://daemon-log') {
-      // Windows: the task's daemon.log, next to the state folder (install-windows.ps1). Linux: the unit's journal.
-      if (process.platform === 'win32') return (await readText(path.join(state, '..', 'daemon.log'), 'utf8').catch(() => '')).split('\n').slice(-101).join('\n');
+      // Windows: the task's daemon.log, next to the state folder (install-windows.ps1). A Mac: the same file (launchd.mjs). Linux: the unit's journal.
+      if (process.platform !== 'linux') return (await readText(path.join(state, '..', 'daemon.log'), 'utf8').catch(() => '')).split('\n').slice(-101).join('\n');
       try { return (await run('journalctl', ['--user', '-u', 'p9-foundation.service', '-n', '100', '-o', 'cat', '--no-pager'], { env: childEnv(), timeout: 5000 })).stdout; }
       catch { return ''; }
     }
@@ -1034,5 +1034,5 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         + (card.frame === false ? ' frame is false, so it draws with no box or title of its own.' : ' It draws in a box under its title.'),
       document: head + html };
   }
-  return { handle, update, patch, move, saveBoard, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, scriptSay };
+  return { handle, update, patch, move, saveBoard, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, limitResume, scriptSay };
 }
