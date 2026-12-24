@@ -27,6 +27,7 @@ export const NEXT_ACTIONS = [
   'machinePeer',
   'moveState', 'moveAway', 'movePart', 'moveDone', 'movePut', 'moveCancel', 'moveLand',
   'handoff',
+  'fork',
   'asks',
   'answerAsk',
   'withdrawAsk',
@@ -215,6 +216,8 @@ export const chatRoutes = (AGENT_IDS) => {
     heldText: ({ id: chat, held, text, was }) => uuid(chat) && uuid(held) && typeof text === 'string' && text.length <= 100000 && typeof was === 'string' && was.length <= 100000 && ['POST', `/chat/${chat}/held-text`, { held, text, was }], // A2 step 3: edit a queued one
     stop: ({ id: chat, close, ...rest }) => uuid(chat) && (close === undefined || close === true) && !Object.keys(rest).length && ['POST', `/chat/${chat}/stop`, ...(close ? [{ close }] : [])],
     handoff: ({ id: chat }) => uuid(chat) && ['POST', `/chat/${chat}/handoff`],
+    fork: ({ id: chat, at, ...rest }) => uuid(chat) && Number.isSafeInteger(at) && !Object.keys(rest).length && ['POST', `/chat/${chat}/fork`, { at }], // a new chat up to the reply holding event at
+
     // Provider profiles (threat model "Provider profiles"): the daemon checks the body and never sends a key back.
     profiles: () => ['GET', '/profiles'],
     profileSave: body => ['POST', '/profiles', body],

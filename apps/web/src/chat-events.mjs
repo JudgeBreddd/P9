@@ -164,9 +164,9 @@ export function applyEvent(s, ev, into, on = {}) {
     // A note from another chat that waits for this chat's next message: shown where it arrived; it started nothing.
     case 'note': case 'uncapped': s.events.push({ t: 'user', text: d.text, at: ev.at, info: d.from ?? true, fromTitle: d.fromTitle }); break;
     case 'unheld': s.held = s.held?.filter(h => h.id !== d.id); if (!toBox(d) && !/^(not|resum|replac|remov|dropp)ed$/.test(d.why)) notice('Not sent (' + d.why + '): ' + (d.idle ? d.text.split('\n')[0] : d.text)); break;
-    case 'connected': notice('Connected over ACP'); s.state = 'running'; s.session = d.session; break;
+    case 'connected': notice('Connected over ACP'); s.state = 'running'; s.session = d.session; if (!into) s.forks = !!d.fork; break;
     // The model the resumed session is really on, so a change shows (the Model pill follows the config event after it).
-    case 'resumed': notice('Resumed natively (session/resume)' + (typeof d.model === 'string' ? ' on ' + d.model : '')); if (Array.isArray(d.restoreNotice) && d.restoreNotice.length) notice('Could not restore ' + d.restoreNotice.join(', ')); s.state = 'running'; s.session = d.session; break;
+    case 'resumed': if (!into) s.forks = !!d.fork; notice('Resumed natively (session/resume)' + (typeof d.model === 'string' ? ' on ' + d.model : '')); if (Array.isArray(d.restoreNotice) && d.restoreNotice.length) notice('Could not restore ' + d.restoreNotice.join(', ')); s.state = 'running'; s.session = d.session; break;
     // The mode the daemon last set for this chat (the phone's own rule), so after a restart or an update the Mode pill, and
     // the mode each message sends, are the chat's own and not a new chat's. The lock's mode is the lock's, not the chat's.
     // Taken as the daemon gave it, not checked against the catalog (it may not have answered yet, or a remote's
@@ -179,6 +179,8 @@ export function applyEvent(s, ev, into, on = {}) {
     // The boundary between a moved chat's imported history and this computer: the daemon takes it in stopped, in no project
     // and not archived (move.mjs), so a project or archive from the other computer's history ends here; later events apply.
     case 'moved-in': s.state = 'stopped'; s.project = null; s.archived = false; notice('Moved here from another computer. Send a message to carry on where it left off.'); break;
+    // A fork's first line: where it came from (origin opens that chat) and that the two share their files.
+    case 'forked': s.events.push({ t: 'notice', origin: d.from, text: 'Forked from "' + String(d.title ?? '') + '". The files are not copied: both chats work in the same folder.' + (d.working ? ' The original chat is still working in this folder, so both could change the same files.' : '') }); break;
     case 'handed-off': notice('Handed off: press Enter in the terminal to start Claude Code Remote Control, then open this session in claude.ai or the Claude app. Resume here only after you end it there.'); break;
     case 'card': case 'unpin': applyCard(s, ev.type, d); if (ev.type === 'card' && isReport(String(d.id))) s.events.push({ t: 'report', id: String(d.id), text: String(d.text ?? ''), at: ev.at }); break; // pin_card and unpin_card, pinned above the composer
     // The agent's own mode list changed (agy, chat.mjs configOf): GET /agents again, which offers only those.
@@ -231,6 +233,8 @@ export function applyEvent(s, ev, into, on = {}) {
         const air = d._meta?.jetbrains?.air, g = air && typeof air === 'object' && Object.hasOwn(air, 'goal') ? air.goal : undefined;
         if (g === null) s.goal = null; else if (typeof g?.objective === 'string' && g.objective.trim()) s.goal = { objective: g.objective.trim().slice(0, 2000), status: typeof g.status === 'string' && g.status ? g.status.slice(0, 20) : 'active', ...(Number.isInteger(g.iterations) && g.iterations > 0 && { iterations: g.iterations }), ...(typeof g.lastReason === 'string' && g.lastReason.trim() && { lastReason: g.lastReason.trim().slice(0, 500) }) }; }
       else if (d.sessionUpdate === 'usage_update' && d.size > 0) { s.context = { used: Number(d.used) || 0, size: Number(d.size) }; if (d._meta?.['_claude/rateLimit']) on.usage?.(); }
+      // The agent's fork point: the reply before it, with no tool call or message between, is one a fork can be cut at.
+      else if (d.sessionUpdate === 'cursor_update' && d.capabilities?.fork) { const e = s.events.findLast(x => x.t === 'agent' || x.t === 'tool' || x.t === 'user'); if (e?.t === 'agent') e.fork = true; }
       else if (d.sessionUpdate === 'plan') { const entries = (Array.isArray(d.entries) ? d.entries : []).map(x => { const m = x?._meta, needs = typeof m?.['p9/needs'] === 'string' ? m['p9/needs'].slice(0, 200) : null, link = typeof m?.['p9/link'] === 'string' && /^https:\/\//.test(m['p9/link']) ? m['p9/link'] : null; /* the front chat's Status bar: what a worker needs from the user, and its PR */ return needs || link ? [String(x?.status), String(x?.content ?? ''), { ...(needs && { needs }), ...(link && { link }) }] : [String(x?.status), String(x?.content ?? '')]; }), plan = s.events.find(e => e.t === 'plan'); if (plan) plan.entries = entries; else s.events.push({ t: 'plan', entries }); }
       break;
     case 'approval': s.events.push({ ...d, t: 'approval', at: ev.at, title: d.toolCall?.title || 'Tool call', diff: toolDiff(d.toolCall?.content) || [], options: d.options.map(o => [o.optionId, o.name, o.kind]), plan: planText(d.toolCall) }); s.pending = 'approval'; break;

@@ -1962,6 +1962,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const lastPicks = (id) => ({ config: lastOf(id, 'config'), mode: lastOf(id, 'mode')?.mode });
   // A chat made by Fork that has not started yet: { from, session, cursorId? }, the original's session and the point to cut at.
   const forkOf = (id) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('fork:' + id)?.value ?? 'null'); } catch { return null; } };
+  // Whether Fork is offered in this chat: its agent says it can, and the chat is one a fork can stand beside (fork, below).
+  const forkable = (conversation, init) => !!init?.agentCapabilities?.sessionCapabilities?.fork && conversation.folder !== WORKER && !api.laneOf(conversation.id);
   // Where a chat can be forked at the reply holding event `at` (any piece of it; a long reply is stored in several): the
   // agent's fork point that follows it with no tool call and no message between, and the last event that still belongs
   // to that reply (through). A reply with no point forks only when it is the newest and no turn runs: the agent then
@@ -2647,7 +2649,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           if (!locked && was.mode && was.mode !== session.mode) changes.push('Mode: ' + (Object.keys(MODES[conversation.provider]).find((k) => MODES[conversation.provider][k] === session.mode) ?? session.mode ?? 'unknown'));
           // MC-3: also when the chat has no mode on record (made before P9 told its mode), so the pill never shows a guess.
           if (session.mode && was.mode !== session.mode) tellMode(session, conversation.provider); else session.told = true;
-          emit(conversation.id, 'resumed', { session: conversation.session, ...(session.models && { model: label(session.models) }), ...(changes.length && { restoreNotice: changes }) });
+          emit(conversation.id, 'resumed', { session: conversation.session, ...(forkable(conversation, init) && { fork: true }), ...(session.models && { model: label(session.models) }), ...(changes.length && { restoreNotice: changes }) });
           if (session.models) emit(conversation.id, 'config', configOf(session));
         } else {
           // A fork's first start: the agent makes this chat's session out of the original's, cut at the kept point, where any
@@ -2668,7 +2670,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // contracts.md rule 2: P9 picks the starting mode, not the adapter (claude-agent-acp 0.104.1 starts in auto, 0.88.0 in default).
           // Claude's is quiet, as the adapter's own start was: the window's picked mode comes with the first prompt.
           await bounded(setMode(session, conversation.provider, undefined, TELL_START[conversation.provider] || locked));
-          emit(conversation.id, 'connected', { session: session.sessionId });
+          emit(conversation.id, 'connected', { session: session.sessionId, ...(forkable(conversation, init) && { fork: true }) });
           // A fork keeps the original's model and effort, as a resumed chat keeps its own.
           if (fork) { await bounded(carry(session, conversation, created.configOptions, was)); if (session.models) emit(conversation.id, 'config', configOf(session)); }
           else {
@@ -3989,7 +3991,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         ...(conversation.project && { project: conversation.project }), ...(profile && { profile: profile.id, model: profile.model }) });
       if (made.status !== 201) return made;
       const fork = made.conversation;
-      emit(fork, 'forked', { from: id, title: conversation.title });
+      emit(fork, 'forked', { from: id, title: conversation.title, ...(conversation.state === 'turn' && { working: true }) });
       flushChunks(id);
       db.exec('BEGIN');
       try {
