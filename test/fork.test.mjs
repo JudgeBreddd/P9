@@ -30,6 +30,7 @@ test('fork at an earlier reply: the new chat shows the history up to it, its age
   fs.mkdirSync(path.join(instance.workspace, 'side'));
   assert.equal((await call(instance, `/chat/${id}/repo`, 'POST', { folder: 'side' })).status, 200);
   const before = await events(instance, id), usage = await spent(instance);
+  assert.equal((await call(instance, '/chat')).body.conversations.find((c) => c.id === id).forks, true, 'the list says the chat can be forked: a long chat\'s page no longer holds the event that did');
   const made = await call(instance, `/chat/${id}/fork`, 'POST', { at: first.cursor });
   assert.equal(made.status, 201, JSON.stringify(made.body));
   assert.match(made.body.title, /^Fork of /, 'the answer names the new chat, for a window that cannot open it');

@@ -54,7 +54,7 @@ test('/next Fork: under the replies a fork can be cut at, opens the new chat wit
     ev(cursor, id, 'created', { provider: 'claude', title: 'Fork of Deploy check', folder: '/w', project: 'p1' }),
     ev(cursor + 1, id, 'forked', { from, title: 'Deploy check', ...(working && { working: true }) }),
     ev(cursor + 2, id, 'user', { text: 'Which commit is live?', _meta: { 'p9/fork': true } }), chunk(cursor + 3, id, 'It is 4b33af2a.')] });
-  const shown = (page, words) => reply(page, words).locator('[data-slot="msg-controls"]').evaluate(e => getComputedStyle(e).opacity);
+  const shown = (page, words) => reply(page, words).locator('[data-slot="msg-controls"]').evaluate(async e => { await Promise.all(e.getAnimations().map(a => a.finished)); return getComputedStyle(e).opacity; });
 
   const { page, errors } = await open(false, LIST, history(true));
   // The reply with a point and the newest reply have Fork, between Copy and Quote; the reply a tool call follows has none.
@@ -122,6 +122,12 @@ test('/next Fork: under the replies a fork can be cut at, opens the new chat wit
   await forkIn(turn.page, 'It is 4b33af2a.').waitFor();
   assert.equal(await turn.page.getByRole('button', { name: 'Fork from this reply' }).count(), 1);
   assert.deepEqual(turn.errors, []);
+
+  // A long chat: the page read no longer holds the event that said the chat can be forked. The list's row says it.
+  const long = await open(false, LIST.map(c => (c.id === A ? { ...c, forks: true } : c)), history(true).slice(1));
+  await forkIn(long.page, 'It is 4b33af2a.').waitFor();
+  assert.equal(await long.page.getByRole('button', { name: 'Fork from this reply' }).count(), 2);
+  assert.deepEqual(long.errors, []);
 
   // An agent that cannot fork, or a chat not started since P9 could tell: no Fork anywhere.
   const none = await open(false, LIST, history(false));
