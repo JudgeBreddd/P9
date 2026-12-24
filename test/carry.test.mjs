@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { chromium } from '@playwright/test';
 import { enrollDevice, ledgerPath, passkeyDevice, remoteDaemon, remoteSession, root } from './helpers.mjs';
 import { sticksOut } from './next-live-shared.mjs';
-import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
+import { moveRoutes as routes } from '../apps/desktop/move-routes.mjs';
 import { carry, keepHere } from '../apps/web/src/next/carry.mjs';
 
 const skip = process.platform === 'win32' ? 'the passkey browser and the stand-in transcripts are Unix here; the move is the same code' : false;
@@ -18,7 +18,6 @@ const setup = async ({ workspace }) => {
   return { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] };
 };
 const until = async (check, what, ms = 20000) => { for (const end = Date.now() + ms; !(await check());) { assert.ok(Date.now() < end, 'timed out: ' + what); await new Promise((r) => setTimeout(r, 100)); } };
-const routes = chatRoutes(['claude', 'codex']);
 const listed = async (server, id) => (await server.desk('/chat')).body.conversations.find((c) => c.id === id);
 const events = async (server, id) => (await server.desk('/chat/events?after=0&only=' + id)).body.events;
 const said = async (server, id) => (await events(server, id)).filter((e) => e.type === 'update' && e.data.sessionUpdate === 'agent_message_chunk').map((e) => e.data.content.text);

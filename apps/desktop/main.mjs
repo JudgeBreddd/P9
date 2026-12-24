@@ -46,6 +46,7 @@ import { changeWorkspace } from './workspace-change.mjs';
 import { localService } from './local-service.mjs';
 import { pingStore, pingUrl, quiet, sendPing } from './ping.mjs';
 import { chatRoutes as makeChatRoutes, uuid, NEXT_ACTIONS, NEXT_MISSION } from './chat-routes.mjs';
+import { moveRoutes } from './move-routes.mjs';
 
 // The window's one page; every IPC handler that serves the page checks the asking frame is this address.
 export const PAGE_URL = 'p9://app/next/index.html';
@@ -769,7 +770,7 @@ export async function createDesktop({ state, open } = {}) {
     catch { return { status: 503, body: { error: 'daemon-unavailable' } }; }
   });
   // Chat: the same pattern. The renderer may name its own operation ID so a retry after a lost reply is not run twice.
-  const chatRoutes = makeChatRoutes(AGENT_IDS), startsId = randomUUID();
+  const chatRoutes = { ...makeChatRoutes(AGENT_IDS), ...moveRoutes }, startsId = randomUUID();
   const peerChat = createPeerChat({ daemonRequest });
   let startsN = 0;
   // ponytail: room for the lead's minute and about 20 workers' starts, not measured; also an agent program's own update.

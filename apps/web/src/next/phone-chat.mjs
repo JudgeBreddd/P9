@@ -67,7 +67,8 @@ export function phoneChat(net = {}) {
     if (!NEXT_ACTIONS.includes(action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) return refused;
     const { op, ...rest } = payload;
     if (action === 'newChatDefaults' && Object.keys(rest).some(k => k !== 'set')) return refused;
-    const route = (op === undefined || uuid(op)) && routes[action](rest);
+    const make = routes[action] ?? (await import('../../../desktop/move-routes.mjs')).moveRoutes[action];
+    const route = (op === undefined || uuid(op)) && make(rest);
     if (!route) return refused;
     if (DESKTOP_READS[action]) return DESKTOP_READS[action];
     const [method, path, body] = route, r = await phoneRequest(method, path, body, { ...net, op });
