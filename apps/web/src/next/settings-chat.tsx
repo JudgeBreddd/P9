@@ -95,20 +95,22 @@ function Asks() {
   </>
 }
 
-// The agent's guess at the next message in the empty box.
-const guessCall = (on?: boolean): Promise<any> => ownCall("nextMessage", on === undefined ? {} : { on })
+// The agent's guess at the next message in the empty box. codex: Codex's own switch, hidden on a P9 without it.
+type Guesses = { on: boolean; codex?: boolean }
+const guessCall = (body: Partial<Guesses> = {}): Promise<any> => ownCall("nextMessage", body)
 function NextMessage() {
-  const [on, setOn] = React.useState<boolean | null>(null)
+  const [set, setSet] = React.useState<Guesses | null>(null)
   const [note, setNote] = React.useState("")
   React.useEffect(() => {
-    guessCall().then((r: any) => { if (r?.status === 200) setOn(r.body.on === true); else setNote(r?.status === 404 ? CHATS.guessNone : CHATS.guessFailed) }, () => setNote(CHATS.guessFailed))
+    guessCall().then((r: any) => { if (r?.status === 200) setSet(r.body); else setNote(r?.status === 404 ? CHATS.guessNone : CHATS.guessFailed) }, () => setNote(CHATS.guessFailed))
   }, [])
-  const change = async (want: boolean) => {
+  const change = async (want: Partial<Guesses>) => {
     const r = await guessCall(want).catch(() => null)
-    if (r?.status === 200) { setOn(r.body.on); setNote(""); dispatchEvent(new Event("p9:next-message")) } else setNote(CHATS.notSaved)
+    if (r?.status === 200) { setSet(r.body); setNote(""); dispatchEvent(new Event("p9:next-message")) } else setNote(CHATS.notSaved)
   }
   return <>
-    <Box title="Suggest my next message" note={CHATS.guess} on={on === true} busy={on === null} change={change} />
+    <Box title="Suggest my next message" note={CHATS.guess} on={set?.on === true} busy={set === null} change={(on) => change({ on })} />
+    {typeof set?.codex === "boolean" && <Box title="Suggest my next message in Codex chats" note={CHATS.guessCodex} on={set.codex} busy={false} change={(codex) => change({ codex })} />}
     {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
   </>
 }

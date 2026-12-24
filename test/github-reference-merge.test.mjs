@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createGit } from '../apps/server/git-actions.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
+import { cacheOf, fakeHub, pull, repoOf } from './github-cache-shared.mjs';
 
 test('the desktop sends a PR merge as a POST and refuses one asking for the diff too', () => {
   const { githubReference } = chatRoutes([]), id = randomUUID(), merge = { repo: 'example/shop', prHead: 'a'.repeat(40) };
@@ -37,7 +38,10 @@ if (args[3] === 'graphql') {
 } else process.exit(1);`, { mode: 0o755 });
   const id = randomUUID();
   let github = { repo: 'example/shop', folder: 'checkout' };
-  const git = createGit({ link: { row: (chat) => chat === id ? { id } : null, githubOf: () => github } });
+  // What P9 keeps names the reviewed head all along: a merge reads GitHub itself, so a push it has not heard of refuses it.
+  const hub = fakeHub({ 'example/shop': repoOf('example/shop', [pull(13, { headRefOid: 'a'.repeat(40) })]) }), cache = cacheOf(['example/shop'], { gh: hub.gh });
+  await cache.list('example/shop');
+  const git = createGit({ cache, link: { row: (chat) => chat === id ? { id } : null, githubOf: () => github } });
   const input = { repo: github.repo, prHead: 'a'.repeat(40) };
   const prompt = await git.mergeReference(id, '13', input);
   assert.deepEqual([prompt.error, prompt.title, prompt.base], ['confirm-merge', 'Update prices', 'main']);
@@ -52,6 +56,8 @@ if (args[3] === 'graphql') {
   github = { repo: input.repo, folder: 'checkout' };
   const merged = await git.mergeReference(id, '13', confirm);
   assert.deepEqual([merged.status, merged.merged], [200, true]);
+  await cache.settled();
+  assert.equal(hub.calls.length, 2, 'after the merge the lists are read again; a refused one reads nothing');
   assert.deepEqual(JSON.parse(await readFile(log, 'utf8')), { sha: input.prHead, merge_method: 'squash' });
 });
 

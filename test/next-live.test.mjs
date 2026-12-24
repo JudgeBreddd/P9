@@ -5475,3 +5475,25 @@ test('live store: a malformed GET /agents answer offers no modes and keeps every
   assert.deepEqual(store.startable(), [{ id: 'eighteenth', name: 'Broken' }, { id: 'nineteenth', name: 'Nineteenth' }]);
   assert.equal(await store.sendMessage(A, 'still sends'), null);
 });
+
+test('live store: the poll carries the GitHub count only while the page is on screen, and a change it hears is told once', async (t) => {
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'document'), doc = Object.assign(new EventTarget(), { hidden: false });
+  Object.defineProperty(globalThis, 'document', { value: doc, configurable: true, writable: true });
+  let count = 0, told = 0; const heard = () => told++;
+  const window = Object.getOwnPropertyDescriptor(globalThis, 'dispatchEvent'); globalThis.dispatchEvent = (e) => { if (e.type === 'p9-github-seen') heard(); return true; };
+  const b = bridge({ github: () => count }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); real ? Object.defineProperty(globalThis, 'document', real) : delete globalThis.document; window ? Object.defineProperty(globalThis, 'dispatchEvent', window) : delete globalThis.dispatchEvent; });
+  const polls = () => b.calls.filter(([a, x]) => a === 'events' && !x.only).map(([, x]) => x.github);
+  const next = async () => { const n = polls().length; b.push(); await waitFor(() => polls().length > n, 'the next poll'); return polls().at(-1); };
+  await waitFor(() => polls().length, 'the first poll');
+  assert.equal(polls()[0], -1, 'nothing heard yet');
+  assert.deepEqual([await next(), told], [0, 0], 'the first count is no change');
+  count = 1;
+  assert.deepEqual([await next(), told], [1, 1]);
+  assert.deepEqual([await next(), told], [1, 1], 'the same count again tells nothing');
+  doc.hidden = true; count = 2;
+  assert.deepEqual([await next(), told], [undefined, 1], 'a hidden page asks for none and reads nothing');
+  doc.hidden = false;
+  await next();
+  assert.deepEqual([await next(), told], [2, 2], 'shown again, it hears of what it missed');
+});
