@@ -3,6 +3,7 @@
 import { MACHINE_KIND_ICON, checkMachineVersion } from '../../../../packages/protocol/machine.mjs';
 
 export const MACHINES_STORAGE_KEY = 'p9-machines';
+const CONNECTED_PROBE_INTERVAL_MS = 30_000;
 
 /** @typedef {{ id: string, local: boolean, address: string, name: string, hostname: string, kind: string, icon: string, hold: boolean, version: string | null, protocol: number | null, status: 'connecting' | 'connected' | 'outdated' | 'offline', error: string | null }} MachineEntry */
 /** @typedef {ReturnType<typeof createMachineCatalog>} MachineCatalog */
@@ -183,7 +184,14 @@ export function createMachineCatalog({ primaryChat, transportFor = null, storage
     retry.timer = null;
     retry.pending = check(entry, retry).finally(() => {
       retry.pending = null;
-      if (!retry.timer) probes.delete(entry);
+      if (retry.timer || probes.get(entry) !== retry) return;
+      if (started && entry.status === 'connected') {
+        retry.failures = 0;
+        retry.timer = setTimeout(() => void probe(entry), CONNECTED_PROBE_INTERVAL_MS);
+        retry.timer.unref?.();
+      } else {
+        probes.delete(entry);
+      }
     });
     return retry.pending;
   };

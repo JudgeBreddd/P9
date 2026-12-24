@@ -100,6 +100,39 @@ test('local and linked machines recover from missed probes without Recheck', asy
   }
 });
 
+test('a connected machine going offline updates without Recheck', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const advance = async (ms) => {
+    t.mock.timers.tick(ms);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  let online = true;
+  const catalog = createMachineCatalog({
+    primaryChat: async () => ({ status: 200, body: { id: 'desk', protocol: 1 } }),
+    transportFor: () => async () => online
+      ? { status: 200, body: { id: 'peer', protocol: 1 } }
+      : { status: 503 },
+    storage: memStorage(),
+  });
+  catalog.addMachine({ address: 'https://peer.tailnet.ts.net' });
+  catalog.start();
+  try {
+    await advance(0);
+    assert.deepEqual(catalog.list().map((m) => m.status), ['connected', 'connected']);
+    online = false;
+    await advance(30_000);
+    await advance(500);
+    await advance(1_000);
+    assert.deepEqual(catalog.list().map((m) => m.status), ['connected', 'offline']);
+    assert.equal(catalog.list()[1].error, 'Cannot reach machine');
+    online = true;
+    await advance(2_000);
+    assert.deepEqual(catalog.list().map((m) => m.status), ['connected', 'connected']);
+  } finally {
+    catalog.stop();
+  }
+});
+
 test('two real daemons: machine list persistence, version gate, hold switch, merged chats and Asks from every machine', { timeout: 120000 }, async (t) => {
   assert.equal(normalizeAddress('https://alpha.tailnet.ts.net/'), 'https://alpha.tailnet.ts.net');
   assert.equal(normalizeAddress('http://127.0.0.1:4321'), 'http://127.0.0.1:4321');
