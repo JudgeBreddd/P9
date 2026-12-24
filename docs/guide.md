@@ -189,11 +189,11 @@ This is off by default. Turn it on in **Settings → Chat Focus → Resume chats
 - **On**, a stopped chat shows "Resumes at" and the time, with **Resume now** and **Don't resume**, and a clock on its row in the sidebar. It resumes about two minutes after the reset, with a short message from P9: go on, or the message that got no answer once more. Chats on one plan start one after another, not all at once.
 - **Off**, the row still says when the limit resets. **Resume at reset** arms that one chat, and **Resume now** tries at once.
 - **No known time.** With the setting on, P9 first looks for a newer usage reading that shows a time or room again. Without one, the row says that P9 can't tell when the limit resets and that the chat won't resume by itself, and **Resume now** is the only button.
-- **What ends a wait**: **Don't resume**, a message in the chat, archiving it or handing it off. Turning the setting off ends every wait except one you started with **Resume at reset**.
+- **What ends a wait**: **Don't resume**, **Stop**, a message in the chat, switching it to another agent, archiving it or handing it off. Turning the setting off ends every wait except one you started with **Resume at reset**.
 - **What holds one**: an open approval or question in the chat, the agent lock and a paused sprint. It goes on when that is over.
 - **When P9 stops trying**: after three resumes that each met the limit again, or when the time passed more than a day ago because P9 was closed. The row says so.
 
-A worker waits and resumes the same way. The chat that started it gets one line when the limit stops the worker and one when it resumes, and stopping the worker ends its wait.
+A worker waits and resumes the same way. The chat that started it gets one line when the limit stops the worker, one when it resumes, and one if you change or end the wait. Those lines start no turn; if P9 gives the wait up, that chat starts a turn, so it can decide what to do.
 
 ### Delegate
 
