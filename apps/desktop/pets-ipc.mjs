@@ -4,16 +4,17 @@ import { loadPet, listPet, PET_NAME, addPet } from './pet-files.mjs';
 import { readdir, mkdtemp, mkdir, writeFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { upTo } from './route.mjs';
 
 export function petsIpc(outer) {
+  const { onPage } = outer;
   // Pets: no argument lists the usable ones (name and display name only); one argument is a folder name to load.
-  ipcMain.handle('p9:pets', async (event, ...args) => {
-    if (!outer.fromPage(event) || args.length > 1) throw new Error('ipc-sender-refused');
-    if (args.length) return (await loadPet(outer.petsFolder, args[0])) ?? Promise.reject(new Error('pet-refused'));
+  ipcMain.handle('p9:pets', onPage([() => true], async (wanted) => {
+    if (wanted !== undefined) return (await loadPet(outer.petsFolder, wanted)) ?? Promise.reject(new Error('pet-refused'));
     const names = (await readdir(outer.petsFolder).catch(() => [])).filter(name => PET_NAME.test(name)).sort().slice(0, 50);
     const pets = (await Promise.all(names.map(name => listPet(outer.petsFolder, name)))).filter(Boolean);
     return { folder: outer.petsFolder, pets, importable: (await importable()).length };
-  });
+  }));
   // Import: Codex's pets folders, names P9 does not have yet; each still goes through addPet's checks on the click. Codex keeps
   // them under CODEX_HOME when it is set, but petdex 1.4.0 always writes ~/.codex/pets (read 2026-11-01), so both are read,
   // CODEX_HOME's first; a name in both comes from CODEX_HOME.
@@ -33,10 +34,7 @@ export function petsIpc(outer) {
     }
     return { added, refused };
   };
-  ipcMain.handle('p9:pet-import', async (event, ...args) => {
-    if (!outer.fromPage(event) || args.length) throw new Error('ipc-sender-refused');
-    return addFolders(await importable());
-  });
+  ipcMain.handle('p9:pet-import', onPage([], async () => addFolders(await importable())));
   // Install (paste the npm command petdex.dev shows): the page sends the pasted text; main keeps only the pet
   // names after "install", then does what petdex 1.4.0's install does (read 2026-10-18): petdex.dev's manifest, then the pet's
   // pet.json and sheet from assets.petdex.dev only. Nothing downloaded runs; each pet goes through Add's checks (threat model row 16).
@@ -46,12 +44,11 @@ export function petsIpc(outer) {
     const bytes = Buffer.from(await res.arrayBuffer()); if (bytes.length > max) throw new Error('fetch'); return bytes;
   };
   const asset = (rel, base) => { const u = new URL(rel, base + '/'); if (u.protocol !== 'https:' || u.hostname !== 'assets.petdex.dev') throw new Error('host'); return u.href; };
-  ipcMain.handle('p9:pet-install', async (event, ...args) => {
-    if (!outer.fromPage(event) || args.length !== 1 || typeof args[0] !== 'string' || args[0].length > 300) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:pet-install', onPage([upTo(300)], async (typed) => {
     // The words after the last "install" (or all of them), each a pet name; split, not one regex (a nested one froze main on a long typo).
-    const words = args[0].trim().split(/\s+/), tail = words.slice(words.lastIndexOf('install') + 1);
+    const words = typed.trim().split(/\s+/), tail = words.slice(words.lastIndexOf('install') + 1);
     const names = tail.every(word => PET_NAME.test(word)) ? [...new Set(tail)].slice(0, 5) : [];
-    if (!names.length) return { added: [], refused: [{ name: args[0].slice(0, 80), why: 'command' }] };
+    if (!names.length) return { added: [], refused: [{ name: typed.slice(0, 80), why: 'command' }] };
     let list;
     try { const m = JSON.parse(await getBytes('https://petdex.dev/api/manifest/v2', 16 << 20)); list = m.v === 2 && Array.isArray(m.pets) && m.pets; if (!list) throw 0; asset('', m.assetBase); list.base = m.assetBase; }
     catch { return { added: [], refused: names.map(name => ({ name, why: 'offline' })) }; }
@@ -71,14 +68,13 @@ export function petsIpc(outer) {
       }
       const r = await addFolders(folders); r.refused.push(...refused); return r;
     } finally { await rm(tmp, { recursive: true, force: true }); }
-  });
+  }));
   // Add: no argument; the user picks folders in the native picker (it opens where the petdex command installs). Remove: one pet name.
-  ipcMain.handle('p9:pet-add', async (event, ...args) => {
-    if (!outer.fromPage(event) || args.length) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:pet-add', onPage([], async () => {
     let petdex = app.getPath('home');
     for (const folder of petdexFolders()) if ((await stat(folder).catch(() => null))?.isDirectory()) { petdex = folder; break; }
     const pick = await dialog.showOpenDialog(outer.window, { title: 'Add pets', buttonLabel: 'Add', properties: ['openDirectory', 'multiSelections'],
       defaultPath: petdex });
     return addFolders(pick.canceled ? [] : pick.filePaths);
-  });
+  }));
 }

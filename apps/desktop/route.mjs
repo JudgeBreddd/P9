@@ -6,6 +6,7 @@ export const digest = matching(/^[0-9a-f]{64}$/);
 export const flag = (value) => typeof value === 'boolean';
 export const object = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 export const count = (value) => Number.isSafeInteger(value) && value >= 0;
+export const pixels = (value) => count(value) && value <= 100000; // a place or size in the window
 export const upTo = (max) => (value) => text(value) && value.length <= max;
 export const oneOf = (...values) => (value) => values.includes(value);
 export const yes = oneOf(true);

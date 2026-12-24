@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, session, shell, WebContentsView } from 'electron';
 import { execFile, spawn } from 'node:child_process';
-import { appendFile, lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { appendFileSync, openSync, readFileSync, watch } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -45,7 +45,7 @@ import { changeWorkspace } from './workspace-change.mjs';
 import { localService } from './local-service.mjs';
 import { pingStore, pingUrl, quiet, sendPing } from './ping.mjs';
 import { chatRoutes as makeChatRoutes, NEXT_ACTIONS, NEXT_MISSION } from './chat-routes.mjs';
-import { count, digest, flag, makeRoute, matching, maybe, orNull, text, upTo, uuid, yes } from './route.mjs';
+import { count, digest, flag, makeRoute, matching, maybe, object, oneOf, orNull, pixels, text, upTo, uuid, yes } from './route.mjs';
 
 // The window's one page; every IPC handler that serves the page checks the asking frame is this address.
 export const PAGE_URL = 'p9://app/next/index.html';
@@ -156,7 +156,12 @@ export async function accountName() {
 const isDevPage = url => url.split(/[?#]/)[0] === DEV_URL;
 
 
-
+// A page in the user's own browser. P9_OPEN_URL: the program the tests open it with instead.
+async function openOutside(url) {
+  if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [url], { shell: false, stdio: 'ignore' }).on('error', () => {});
+  else await shell.openExternal(url);
+  return { opened: true };
+}
 
 export async function createDesktop({ state, open } = {}) {
   // outer: createDesktop's names that the modules split out of it (F9) read and set; getters and setters keep them live.
@@ -164,12 +169,12 @@ export async function createDesktop({ state, open } = {}) {
     get devFolder() { return devFolder; },
     get devReady() { return devReady; }, set devReady(v) { devReady = v; }, get devServing() { return devServing; }, get devRoot() { return devRoot; },
     get devToWorkspace() { return devToWorkspace; }, get devView() { return devView; }, get editorHost() { return editorHost; },
-    get fromPage() { return fromPage; }, get fromDev() { return fromDev; }, get localState() { return localState; }, get look() { return look; },
+    get onPage() { return onPage; }, get onDev() { return onDev; }, get localState() { return localState; }, get look() { return look; },
     get openDev() { return openDev; }, get petsFolder() { return petsFolder; }, get queued() { return queued; }, get serve() { return serve; },
     get serverHost() { return serverHost; }, get serverLast() { return serverLast; }, get serverUpdate() { return serverUpdate; },
     get settings() { return settings; }, get sites() { return sites; }, get sshCommand() { return sshCommand; }, get state() { return state; },
     get tellUpdate() { return tellUpdate; }, set tellUpdate(v) { tellUpdate = v; },
-    get updateWindow() { return updateWindow; }, set updateWindow(v) { updateWindow = v; }, get uuid() { return uuid; },
+    get updateWindow() { return updateWindow; }, set updateWindow(v) { updateWindow = v; },
     get window() { return window; } };
   // KDE/GNOME on Wayland match a window to its menu entry and icon by app id; without this it is "electron" (generic icon).
   if (process.platform === 'linux') app.setDesktopName('p9-event-horizon.desktop');
@@ -547,8 +552,7 @@ export async function createDesktop({ state, open } = {}) {
         buttons: ['Report on GitHub', 'Close'], defaultId: 0, cancelId: 1, noLink: true });
       if (response !== 0) return;
       const link = reportLink({ from: record.from, to: record.to, log });
-      if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [link], { shell: false, stdio: 'ignore' }).on('error', () => {});
-      else await shell.openExternal(link);
+      await openOutside(link);
     }).catch(error => updateLog('rollback notice failed: ' + error.message));
   }
   window.webContents.on('dom-ready', () => window.webContents.setZoomFactor(settings.zoom));
@@ -595,13 +599,25 @@ export async function createDesktop({ state, open } = {}) {
     note(details.type + ' process gone: ' + details.reason);
     events.record(blackBox, { proc: details.type.toLowerCase(), kind: 'gone', reason: details.reason, exitCode: details.exitCode });
   });
+  const fromPage = event => event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame && event.senderFrame.url === PAGE_URL;
+  // A handler for calls from the loaded page (onPage) or Dev Focus's (onDev) only. checks: one per argument, or one function of
+  // them all; a call that fails them is refused.
+  const only = from => (checks, run) => async (event, ...args) => {
+    const ok = typeof checks === 'function' ? checks(...args) : args.length <= checks.length && checks.every((check, i) => check(args[i]));
+    if (!from(event) || !ok) throw new Error('ipc-sender-refused');
+    return run(...args);
+  };
+  const onPage = only(event => fromPage(event));
+  const onDev = only(event => fromDev(event));
+  // The daemon's answer, or null when it gave none.
+  const askDaemon = async (...route) => state && await daemonRequest(state, ...route).catch(() => null);
+  const NO_DAEMON = { status: 503, body: { error: 'daemon-unavailable' } }, NO_USAGE = { status: 503, body: { state: 'unavailable' } }, REFUSED = { status: 400, body: { error: 'request-refused' } };
+  const isHost = matching(HOST);
   let persistent = true, stoppingBeforeQuit = false;
-  ipcMain.handle('p9:lifecycle', async (event, action, payload) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
-        || action !== 'mode' || !payload || Object.keys(payload).join(',') !== 'persistent' || typeof payload.persistent !== 'boolean') throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:lifecycle', onPage([oneOf('mode'), payload => object(payload) && Object.keys(payload).join(',') === 'persistent' && flag(payload.persistent)], async (_mode, payload) => {
     persistent = payload.persistent;
     return { ok: true };
-  });
+  }));
   app.on('before-quit', (event) => {
     // Server mode: quitting this window never stops the server's chats; the phone may be in one.
     if (persistent || stoppingBeforeQuit || !state || serverHost) return;
@@ -611,8 +627,7 @@ export async function createDesktop({ state, open } = {}) {
       .catch(() => {}).finally(() => app.quit());
   });
   // The status bar, from the loaded page (as p9:usage).
-  ipcMain.handle('p9:get-status', async (event, ...args) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL || args.length) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:get-status', onPage([], async () => {
     // savedWorkspace: the saved folder was not there at the daemon's start, so it runs on the default (apps/server/main.mjs).
     // Server mode: mode and host for the title-bar badge; error says why it is not connected yet (remote.mjs codes).
     if (serverHost) {
@@ -632,29 +647,22 @@ export async function createDesktop({ state, open } = {}) {
     if (process.platform !== 'win32' || !state) return { status: 'unavailable', ...(missingLib && { reason: 'missing-library', library: missingLib }) };
     await local.wake();
     return { status: 'unavailable', reason: local.reason() };
-  });
+  }));
   // The plan windows: /next's card (Part 2 PR 5b) reads them, so the loaded page may ask.
-  ipcMain.handle('p9:usage', async (event, ...args) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL || args.length) throw new Error('ipc-sender-refused');
-    if (!state) return { status: 503, body: { state: 'unavailable' } };
-    try { return await daemonRequest(state, 'GET', '/usage'); }
-    catch { return { status: 503, body: { state: 'unavailable' } }; }
-  });
+  ipcMain.handle('p9:usage', onPage([], async () => {
+    return await askDaemon('GET', '/usage') ?? NO_USAGE;
+  }));
   // A3 (2): the Usage window's Tokens and Cost tabs (/next's Usage page, from the loaded page), one range of the route's (usage-turns.mjs RANGES) a call.
-  ipcMain.handle('p9:usage-turns', async (event, ...args) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
-      || args.length !== 1 || ![1, 7, 30, 90].includes(args[0])) throw new Error('ipc-sender-refused');
-    if (!state) return { status: 503, body: { state: 'unavailable' } };
-    try { return await daemonRequest(state, 'GET', '/usage/turns?days=' + args[0]); }
-    catch (error) { return error?.status === 404 ? { status: 404, body: { state: 'unsupported' } } : { status: 503, body: { state: 'unavailable' } }; }
-  });
+  ipcMain.handle('p9:usage-turns', onPage([oneOf(1, 7, 30, 90)], async (days) => {
+    if (!state) return NO_USAGE;
+    try { return await daemonRequest(state, 'GET', '/usage/turns?days=' + days); }
+    catch (error) { return error?.status === 404 ? { status: 404, body: { state: 'unsupported' } } : NO_USAGE; }
+  }));
   // Anymouse: the daemon files the note, or answers with GitHub's prefilled new-issue page for P9's repo, which only
   // this exact prefix (anymouse.mjs NEW_ISSUE) may open (in the user's browser). ponytail: P9_OPEN_URL swaps the browser for a test logger.
-  ipcMain.handle('p9:anymouse', async (event, ...args) => {
-    const [payload] = args;
+  ipcMain.handle('p9:anymouse', onPage([object], async (payload) => {
     // /next's top bar (the loaded page) sends it.
-    if (!fromPage(event) || args.length !== 1 || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
-    if (!state) return { status: 503, body: { error: 'daemon-unavailable' } };
+    if (!state) return NO_DAEMON;
     let result;
     // A bug note carries p9 doctor's check of this computer (scripts/doctor.mjs), names, addresses and keys removed; the
     // box says so. A check that fails, or a note it would push past the 50,000 limit, sends the note as written.
@@ -667,24 +675,19 @@ export async function createDesktop({ state, open } = {}) {
       if (report && text.length <= 50000) note = { ...payload, text };
     }
     try { result = await daemonRequest(state, 'POST', '/anymouse', note); }
-    catch { return { status: 503, body: { error: 'daemon-unavailable' } }; }
+    catch { return NO_DAEMON; }
     const open = result.body?.open;
     if (open === undefined) return result;
     if (typeof open !== 'string' || !open.startsWith(NEW_ISSUE) || /[\s]/.test(open)) return { status: 502, body: { error: 'request-refused' } };
-    if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [open], { shell: false, stdio: 'ignore' }).on('error', () => {});
-    else await shell.openExternal(open);
+    await openOutside(open);
     const cut = result.body.cut === true, counts = cut && Number.isSafeInteger(result.body.kept) && Number.isSafeInteger(result.body.total);
     return { status: 200, body: { opened: true, cut, ...(counts ? { kept: result.body.kept, total: result.body.total } : {}) } };
-  });
+  }));
   // Wizard sign-in (threat model row 31): the daemon runs the agent's own login CLI. "Browser didn't open?" opens the
   // URL the CLI printed only after signInUrl's origin check. The page sees whether a URL exists, never the URL or any other
   // output; D8: Codex's one-time code is shown, and only when it has exactly a code's shape.
-  ipcMain.handle('p9:agent-login', async (event, ...args) => {
-    const [action, agent, code] = args;
-    if (!fromPage(event)
-        || !['state', 'start', 'open', 'code', 'stop'].includes(action) || args.length !== (action === 'code' ? 3 : action === 'state' ? 1 : 2)
-        || (action !== 'state' && (typeof agent !== 'string' || !Object.hasOwn(SIGN_IN_ORIGINS, agent)))) throw new Error('ipc-sender-refused');
-    if (!state) return { status: 503, body: { error: 'daemon-unavailable' } };
+  ipcMain.handle('p9:agent-login', onPage((action, agent, code) => (action === 'state' ? agent === undefined : ['start', 'open', 'code', 'stop'].includes(action) && text(agent) && Object.hasOwn(SIGN_IN_ORIGINS, agent)) && (action === 'code') === (code !== undefined), async (action, agent, code) => {
+    if (!state) return NO_DAEMON;
     try {
       if (action === 'start') return await daemonRequest(state, 'POST', '/setup/login', { agent });
       if (action === 'code') return await daemonRequest(state, 'POST', '/setup/login/code', { agent, code });
@@ -697,11 +700,10 @@ export async function createDesktop({ state, open } = {}) {
           unsupported: result.body[name]?.unsupported === true, exit: Number.isInteger(result.body[name]?.exit) ? result.body[name].exit : null }])) };
       const open = typeof result.body[agent]?.url === 'string' ? signInUrl(agent, result.body[agent].url) : null;
       if (!open) return { status: 409, body: { error: 'no-sign-in-page' } };
-      if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [open], { shell: false, stdio: 'ignore' }).on('error', () => {});
-      else await shell.openExternal(open);
+      await openOutside(open);
       return { status: 200, body: { opened: true } };
-    } catch { return { status: 503, body: { error: 'daemon-unavailable' } }; }
-  });
+    } catch { return NO_DAEMON; }
+  }));
   // Mission Control: a fixed list of actions, each mapped to one daemon route; the daemon validates the rest.
   const id = matching(/^[a-z0-9][a-z0-9-]{0,63}$/), route = makeRoute(id), filePath = upTo(1000), inChat = { path: text, chat: maybe(uuid) };
   const missionRoutes = {
@@ -753,30 +755,22 @@ export async function createDesktop({ state, open } = {}) {
     noteAttach: route('POST /mission/notes/attach', null),
     folderArchive: route('POST /mission/folder/archive', null),
   };
-  ipcMain.handle('p9:mission', async (event, ...args) => {
-    const [action, payload = {}] = args;
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
-        || args.length > 2 || !Object.hasOwn(missionRoutes, action) || !NEXT_MISSION.includes(action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:mission', onPage([action => Object.hasOwn(missionRoutes, action) && NEXT_MISSION.includes(action), maybe(object)], async (action, payload = {}) => {
     const route = missionRoutes[action](payload);
-    if (!route) return { status: 400, body: { error: 'request-refused' } };
-    if (!state) return { status: 503, body: { error: 'daemon-unavailable' } };
-    try { return await daemonRequest(state, route[0], route[1], route[2], undefined, action === 'fix' ? AGENT_START_MS : undefined); }
-    catch { return { status: 503, body: { error: 'daemon-unavailable' } }; }
-  });
+    if (!route) return REFUSED;
+    return await askDaemon(route[0], route[1], route[2], undefined, action === 'fix' ? AGENT_START_MS : undefined) ?? NO_DAEMON;
+  }));
   // Chat: the same pattern. The renderer may name its own operation ID so a retry after a lost reply is not run twice.
   const chatRoutes = makeChatRoutes(AGENT_IDS), startsId = randomUUID();
   const peerChat = createPeerChat({ daemonRequest });
   let startsN = 0;
   // ponytail: room for the lead's minute and about 20 workers' starts, not measured; also an agent program's own update.
   const SPRINT_START_MS = 10 * 60_000;
-  ipcMain.handle('p9:chat', async (event, ...args) => {
-    const [action, payload = {}] = args;
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
-        || args.length > 2 || !Object.hasOwn(chatRoutes, action) || !NEXT_ACTIONS.includes(action) || action === 'newChatDefaults' && Object.keys(payload).some(k => k !== 'op' && k !== 'set') || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:chat', onPage((action, payload = {}) => object(payload) && Object.hasOwn(chatRoutes, action) && NEXT_ACTIONS.includes(action) && !(action === 'newChatDefaults' && Object.keys(payload).some(k => k !== 'op' && k !== 'set')), async (action, payload = {}) => {
     const { op, peer, ...rest } = payload;
-    if (!isPeerRequestAllowed(action, peer)) return { status: 400, body: { error: 'request-refused' } };
+    if (!isPeerRequestAllowed(action, peer)) return REFUSED;
     const route = (op === undefined || uuid(op)) && chatRoutes[action](rest);
-    if (!route) return { status: 400, body: { error: 'request-refused' } };
+    if (!route) return REFUSED;
     // A Default save given up on (no answer in time) frees the page's queue, but may still reach the daemon after the next
     // one: each carries this process's id and send count, and the daemon applies none older than the last it applied
     // from here. Here, not in the page, so a reload or a switch between screens keeps the count. The one-time move of
@@ -794,13 +788,12 @@ export async function createDesktop({ state, open } = {}) {
     try {
       return await sendChat(peerChat, { state, action, peer, route, rest, op, timeoutMs }, () => daemonRequest(state, route[0], route[1], route[2], op, timeoutMs));
     } catch (error) { const reply = failedReply(error); return { ...reply, body: { ...reply.body, ...where } }; }
-  });
+  }));
   // Terminal dock (a real shell in the dock; threat model row 13): one of P9's own tmux sessions, the same
   // routes and socket the phone uses, over the daemon's desktop socket with the desktop's credentials, which the page never
   // holds. One socket at a time; frames pass through as they are (the page stamps keys with the daemon's leases, like the
   // phone) and the daemon checks every one. Each socket has a serial, so the page can tell a new socket's frames from an old one's.
   // The remote connecting asks (the password windows, Try again, the window after connecting) are on both screens, so the loaded page may answer.
-  const fromPage = event => event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame && event.senderFrame.url === PAGE_URL;
   // Test-only: the UI tests' sample data (test/sample-data.mjs), never in a packaged build (GitHub issue #4). JSON drops its helpers.
   const sample = !app.isPackaged && process.env.P9_SAMPLE_DATA === '1'
     ? JSON.parse(JSON.stringify((await import(new URL('../../test/sample-data.mjs', import.meta.url).href)).M)) : null;
@@ -813,40 +806,34 @@ export async function createDesktop({ state, open } = {}) {
   const terminalRoutes = { list: route('GET /terminals'), create: route('POST /terminals'), stop: route('POST /terminals/:id/stop', { id: uuid }),
     // Settings > General: {} reads the welcome message setting, { show } changes it.
     greeting: body => (Object.keys(body).length ? route('POST /terminal-greeting', { show: flag }) : route('GET /terminal-greeting'))(body) };
-  ipcMain.handle('p9:terminal', async (event, ...args) => {
-    const [action, payload = {}] = args;
+  ipcMain.handle('p9:terminal', onPage([action => Object.hasOwn(terminalRoutes, action), maybe(object)], async (action, payload = {}) => {
     // The loaded page: Dev Focus's terminal drawer and Settings.
-    if (!fromPage(event) || args.length > 2 || !Object.hasOwn(terminalRoutes, action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     const route = terminalRoutes[action](payload);
-    if (!route) return { status: 400, body: { error: 'request-refused' } };
-    if (!state) return { status: 503, body: { error: 'daemon-unavailable' } };
-    try { return await daemonRequest(state, ...route); }
-    catch { return { status: 503, body: { error: 'daemon-unavailable' } }; }
-  });
+    if (!route) return REFUSED;
+    return await askDaemon(...route) ?? NO_DAEMON;
+  }));
   let dockSocket = null, dockSerial = 0;
   const endDock = () => { dockSerial++; dockSocket?.terminate(); dockSocket = null; };
   // Settings > Server: no argument reads the mode and the ~/.ssh/config hosts; null is Local; a host name connects there, and
   // the window reloads onto that daemon. Neither daemon is stopped.
-  ipcMain.handle('p9:server', async (event, ...args) => {
-    if (!fromPage(event) || args.length > 1 || (args.length && args[0] !== null && (typeof args[0] !== 'string' || !HOST.test(args[0])))) throw new Error('ipc-sender-refused');
-    if (!args.length) return { host: serverHost, last: serverLast, connected: !!server, slim: !!server?.slim, error: server ? null : serverError, hosts: await sshHosts(), remotes, keep: keeper.keep, noKey, openOn, self: os.hostname(), names };
+  ipcMain.handle('p9:server', onPage([maybe(orNull(isHost))], async (to) => {
+    if (to === undefined) return { host: serverHost, last: serverLast, connected: !!server, slim: !!server?.slim, error: server ? null : serverError, hosts: await sshHosts(), remotes, keep: keeper.keep, noKey, openOn, self: os.hostname(), names };
     const mine = ++intent;
     endDock(); outer.closePreview(); // the preview's relay was the old machine's
     // O8: a Connect right after Disconnect waits for that stop, then starts P9 again, unless a newer ask came meanwhile.
-    if (stopping.has(args[0])) { await stopping.get(args[0]); if (mine !== intent) return { ok: true, superseded: true }; }
-    await useServer(args[0]);
+    if (stopping.has(to)) { await stopping.get(to); if (mine !== intent) return { ok: true, superseded: true }; }
+    await useServer(to);
     // Dev Focus follows: the next show asks the new daemon (its own editor, or the server's). Open Folder's choice was this computer's.
     devFolder = null; devServing = null; devRoot = null;
     if (devView) reopenDev();
     setTimeout(() => { if (!window.isDestroyed()) window.webContents.reload(); });
     return { ok: true };
-  });
+  }));
   // O8: Disconnect turns P9 off on the remote it leaves (stopServer); Switch (p9:server with another host) leaves it running.
   // This computer first, then the stop: stopped while still in use, the dropped tunnel would reconnect, find no P9 there
   // and start it again (setUp, U6). The window reloads with the switch, so a failed stop is said in a dialog.
-  ipcMain.handle('p9:server-off', async (event, ...args) => {
+  ipcMain.handle('p9:server-off', onPage([], async () => {
     // Disconnect is on both status bars, so the loaded page may ask.
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL || args.length) throw new Error('ipc-sender-refused');
     const host = serverHost;
     if (!host) return { ok: false };
     ++intent;
@@ -868,7 +855,7 @@ export async function createDesktop({ state, open } = {}) {
         detail: 'This window is back on this computer. P9 on ' + host + ' keeps running: connect to it and press Disconnect again, or stop it there.' }).catch(() => {});
     }
     return { ok: true, stopped };
-  });
+  }));
   // D15a, since U6 run by setUp below (pressing Connect is the yes). Only this window's remote, only while it
   // answered without P9, one at a time. An unpackaged app sends its own source (sourceArchive); a packaged app has the remote
   // download its version. started: when it began, for the window's elapsed time; a throw ends it failed, never stuck running.
@@ -915,27 +902,23 @@ export async function createDesktop({ state, open } = {}) {
   };
   // Row I2: the admin password typed into the window, for the one admin step this remote is waiting on: the install's
   // (what it showed: P9_ADMIN need and command) or Keep it running's linger. One string, one line; never stored or logged.
-  ipcMain.handle('p9:remote-admin', async (event, ...args) => {
-    if (!fromPage(event) || args.length !== 1 || !PASSWORD(args[0])) throw new Error('ipc-sender-refused');
-    if (serverHost && serverError === 'server-no-p9' && remoteInstall?.phase === 'admin' && remoteInstall.command) return runInstall(args[0]);
-    if (serverHost && server && /^(refused|wrong-password)$/.test(keeper.status(serverHost, !!server.background).keeping?.phase ?? '') && keeper.admin(serverHost, !!server.background, args[0])) return { ok: true };
+  ipcMain.handle('p9:remote-admin', onPage([PASSWORD], async (password) => {
+    if (serverHost && serverError === 'server-no-p9' && remoteInstall?.phase === 'admin' && remoteInstall.command) return runInstall(password);
+    if (serverHost && server && /^(refused|wrong-password)$/.test(keeper.status(serverHost, !!server.background).keeping?.phase ?? '') && keeper.admin(serverHost, !!server.background, password)) return { ok: true };
     return { error: 'remote-admin-refused' };
-  });
+  }));
   // Row 78: the password window's answer for the ssh login waiting on it: a password, or null (Cancel).
   // Handed to the login once and kept nowhere.
-  ipcMain.handle('p9:ssh-answer', async (event, ...args) => {
-    if (!fromPage(event) || args.length !== 1 || (args[0] !== null && !PASSWORD(args[0]))) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:ssh-answer', onPage([orNull(PASSWORD)], async (password) => {
     if (!sshAsk) return { error: 'nothing-asked' };
     const { resolve } = sshAsk;
     sshAsk = null;
-    resolve(args[0]);
+    resolve(password);
     return { ok: true };
-  });
+  }));
   // Row 79: the answer to the key offer for this window's remote, only while main's own password login left one open. yes makes
   // P9's key (if it has none) and adds it there; never: Don't ask again for that remote. Nothing is made or sent without yes.
-  ipcMain.handle('p9:ssh-key', async (event, ...args) => {
-    const [yes, never] = args;
-    if (!fromPage(event) || args.length !== 2 || typeof yes !== 'boolean' || typeof never !== 'boolean') throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:ssh-key', onPage([flag, flag], async (yes, never) => {
     if (!keyOffer || keyOffer.host !== serverHost) return { error: 'nothing-offered' };
     const { host } = keyOffer;
     keyOffer = null;
@@ -944,74 +927,63 @@ export async function createDesktop({ state, open } = {}) {
     if (!await makeKey(sshKeyFile, sshCommand)) return { error: 'key-not-made' };
     const r = await installKey({ host, ssh: sshCommand, file: sshKeyFile });
     return r === 'ok' ? { ok: true } : { error: 'key-' + r };
-  });
+  }));
   // Settings > Remote's Offer a P9 key again: the remote's Don't ask again is gone.
-  ipcMain.handle('p9:ssh-key-setting', async (event, ...args) => {
-    if (!fromPage(event) || args.length !== 1 || typeof args[0] !== 'string' || !HOST.test(args[0])) throw new Error('ipc-sender-refused');
-    noKey = noKey.filter(h => h !== args[0]);
+  ipcMain.handle('p9:ssh-key-setting', onPage([isHost], async (name) => {
+    noKey = noKey.filter(h => h !== name);
     await keepServer();
     return { noKey };
-  });
+  }));
   // Row 61 on a remote: tmux or ssh missing on this window's remote. The check asks the remote for its own command (the
   // admin window shows it); the password then runs that remote's command, computed there again. One check, one password.
   let depsChecked = null;
-  ipcMain.handle('p9:remote-deps-check', async (event, ...args) => {
-    if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:remote-deps-check', onPage([], async () => {
     if (!serverHost || !server) return { error: 'not-connected' };
     const host = serverHost, r = await remoteDeps(host, sshCommand);
     depsChecked = r.phase === 'admin' && serverHost === host ? host : null;
     return depsChecked ? { command: r.command } : { error: r.phase === 'none' ? 'nothing-to-install' : 'remote-deps-failed' };
-  });
-  ipcMain.handle('p9:remote-deps', async (event, ...args) => {
-    if (!fromPage(event) || args.length !== 1 || !PASSWORD(args[0])) throw new Error('ipc-sender-refused');
+  }));
+  ipcMain.handle('p9:remote-deps', onPage([PASSWORD], async (password) => {
     if (!serverHost || !server || depsChecked !== serverHost) return { error: 'remote-deps-refused' };
     depsChecked = null;
-    const { phase } = await remoteDeps(serverHost, sshCommand, args[0]);
+    const { phase } = await remoteDeps(serverHost, sshCommand, password);
     return phase === 'ok' ? { ok: true } : { error: phase === 'wrong-password' ? phase : phase === 'not-allowed' ? 'remote-not-allowed' : 'admin-failed' };
-  });
+  }));
   // Row 61 (commit C): the wizard's Install for tmux or ssh on this computer, with the admin password typed there. The page
   // names the package only; the command is deps.mjs's own for a package missing now. Not in remote mode: that list is the remote's.
-  ipcMain.handle('p9:admin-install', async (event, ...args) => {
-    if (!fromPage(event) || !adminArgs(args)) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:admin-install', onPage((...args) => adminArgs(args), async (name, password) => {
     if (serverHost) return { error: 'admin-remote' };
-    const command = await adminCommand(args[0]);
-    return command ? adminLocal(command, args[1]) : { error: 'nothing-to-install' };
-  });
+    const command = await adminCommand(name);
+    return command ? adminLocal(command, password) : { error: 'nothing-to-install' };
+  }));
   // The machine menu's live state (threat model row 50, c23 adds): only a remote saved here or used last, one probe per host
   // per 30 s, shared by calls in flight. ponytail: the cache is never pruned; at most 51 hosts can be in it.
   const probes = new Map();
-  ipcMain.handle('p9:remote-state', async (event, ...args) => {
-    const [host] = args;
-    if (!fromPage(event) || args.length !== 1 || typeof host !== 'string' || !HOST.test(host) || !(remotes.includes(host) || host === serverLast)) throw new Error('ipc-sender-refused');
-    const hit = probes.get(host);
+  ipcMain.handle('p9:remote-state', onPage([name => isHost(name) && (remotes.includes(name) || name === serverLast)], async (name) => {
+    const hit = probes.get(name);
     if (hit && Date.now() - hit.at < 30000) return hit.state;
-    const state = probeServer(host, sshCommand);
-    probes.set(host, { at: Date.now(), state });
+    const state = probeServer(name, sshCommand);
+    probes.set(name, { at: Date.now(), state });
     return state;
-  });
+  }));
   // Row I1: the answer to Keep P9 running on this window's remote (yes: boolean), stored when remember is true, applied now.
-  ipcMain.handle('p9:remote-keep', async (event, ...args) => {
-    const [yes, remember] = args;
-    if (!fromPage(event) || args.length !== 2 || typeof yes !== 'boolean' || typeof remember !== 'boolean') throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:remote-keep', onPage([flag, flag], async (yes, remember) => {
     if (!serverHost || !server) return { error: 'not-connected' };
     await keeper.answer(serverHost, !!server.background, yes, remember);
     return { ok: true, keep: keeper.keep };
-  });
+  }));
   // Settings > Remote: the stored choice for one remote (true, false, or null: ask). This window's remote gets it now.
-  ipcMain.handle('p9:remote-keep-setting', async (event, ...args) => {
-    const [host, choice] = args;
-    if (!fromPage(event) || args.length !== 2 || typeof host !== 'string' || !HOST.test(host) || ![true, false, null].includes(choice)) throw new Error('ipc-sender-refused');
-    await keeper.set(host, host === serverHost && server ? !!server.background : null, choice);
+  ipcMain.handle('p9:remote-keep-setting', onPage([isHost, oneOf(true, false, null)], async (name, choice) => {
+    await keeper.set(name, name === serverHost && server ? !!server.background : null, choice);
     return { keep: keeper.keep };
-  });
+  }));
   // D3: Settings > Remote's Add remote and Remove. A name ssh would read as an option never gets in (HOST, threat model row 50).
-  ipcMain.handle('p9:remotes', async (event, ...args) => {
-    const [action, host, name] = args;
+  ipcMain.handle('p9:remotes', onPage((action, at, name) => {
     // 0.1.8: 'open-on' keeps Settings > Open P9 on: null (where it was last), '' (this computer) or a host.
     // 'name' keeps a machine's chosen name: host ('' for this computer) and the name, '' to go back to its hostname.
-    const okHost = typeof host === 'string' && HOST.test(host), ok = action === 'open-on' ? host === null || host === '' || okHost
-      : action === 'name' ? (host === '' || okHost) && (name === '' || !!machineName(name)) : ['add', 'remove'].includes(action) && okHost;
-    if (!fromPage(event) || args.length !== (action === 'name' ? 3 : 2) || !ok) throw new Error('ipc-sender-refused');
+    if (action === 'name') return (at === '' || isHost(at)) && (name === '' || !!machineName(name));
+    return name === undefined && (action === 'open-on' ? at === null || at === '' || isHost(at) : ['add', 'remove'].includes(action) && isHost(at));
+  }, async (action, host, name) => {
     if (action === 'name') {
       const { [host]: _, ...rest } = names;
       const next = name ? { ...rest, [host]: machineName(name) } : rest;
@@ -1027,17 +999,16 @@ export async function createDesktop({ state, open } = {}) {
     if (action === 'remove') { noKey = noKey.filter(h => h !== host); const { [host]: _, ...rest } = names; names = rest; } // row 79: a removed remote's Don't ask again, and its name, go with it
     await keepServer();
     return { remotes };
-  });
+  }));
   sendIpc(outer);
   // The dock's socket: the loaded page's (Dev Focus's drawer).
-  ipcMain.handle('p9:terminal-open', async (event, ...args) => {
-    if (!fromPage(event) || args.length !== 1 || !uuid(args[0])) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:terminal-open', onPage([uuid], async (id) => {
     endDock();
     const serial = dockSerial;
     const credentials = state && await readFile(path.join(state, 'desktop.json'), 'utf8').then(JSON.parse).catch(() => null);
     if (serial !== dockSerial) return null;  // a newer open came in meanwhile
     if (!credentials) return null;
-    const ws = new WebSocket('ws+unix:' + (credentials.socketPath ?? path.join(state, 'daemon.sock')) + ':/terminals/' + args[0] + '/socket',
+    const ws = new WebSocket('ws+unix:' + (credentials.socketPath ?? path.join(state, 'daemon.sock')) + ':/terminals/' + id + '/socket',
       { origin: ORIGIN, headers: { host: 'p9.local', cookie: 'p9=' + credentials.cookie, 'x-p9-csrf': credentials.csrf } });
     dockSocket = ws;
     const tell = message => { if (!window.isDestroyed()) window.webContents.send('p9:terminal', serial, message); };
@@ -1046,7 +1017,7 @@ export async function createDesktop({ state, open } = {}) {
     ws.on('close', code => { if (dockSocket === ws) dockSocket = null; tell({ close: code }); });
     ws.on('error', () => {});  // a close follows
     return serial;
-  });
+  }));
   // A key frame is a lease and at most 32 KiB (the page's paste pieces); the one text frame is a resize.
   ipcMain.on('p9:terminal-send', (event, ...args) => {
     const [serial, frame] = args;
@@ -1259,8 +1230,7 @@ export async function createDesktop({ state, open } = {}) {
     'editor-unpack-failed': 'The download could not be unpacked (tar failed). Nothing was installed.',
     'editor-host-commit-mismatch': 'The download held a different release than P9 runs. Nothing was installed.',
   };
-  ipcMain.handle('p9dev:install-editor', async (event, ...args) => {
-    if (!fromDev(event) || args.length) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9dev:install-editor', onDev([], async () => {
     if (serverHost) {
       // On the server, by its daemon (POST /dev/editor/install): the same pinned download, checked there.
       const done = await daemonRequest(state, 'POST', '/dev/editor/install', {}, undefined, 660000).catch(() => null);
@@ -1275,7 +1245,7 @@ export async function createDesktop({ state, open } = {}) {
     catch (error) { return { error: INSTALL_ERRORS[error.message] ?? 'The install failed (' + String(error.message).slice(0, 200) + ').' }; }
     setTimeout(reopenDev);
     return { ok: true };
-  });
+  }));
   // Unrestricted mode (v0.1.6 U2/U4): dev-folder.mjs. Any failure reads as off, and off drops this place's "Don't ask again".
   const looseNow = () => unrestricted(p => daemonRequest(state, 'GET', p), () => trust(false));
   // "Don't ask again" on Trust this folder? (U2, review 2 L4): per place (this computer or the server's host), honoured only
@@ -1293,24 +1263,17 @@ export async function createDesktop({ state, open } = {}) {
     get folder() { return devFolder; }, setFolder: next => { devFolder = next; }, loose: looseNow, trustAll, trust,
     platform: process.platform, sep: path.sep, reopen: () => setTimeout(reopenDev),
   };
-  ipcMain.handle('p9dev:open-folder', async (event, ...args) => {
-    if (!fromDev(event) || args.length > 1 || (args.length && (!serverHost || typeof args[0] !== 'string'))) throw new Error('ipc-sender-refused');
-    return openFolder(folderSide, args);
-  });
+  ipcMain.handle('p9dev:open-folder', onDev([maybe(folder => !!serverHost && text(folder))], (...args) => openFolder(folderSide, args)));
   // The project menu's Open in Dev Focus (F10 a): the chat's folder, as the daemon reads it, through the same checks as Open
   // Folder. Dev Focus's folder changes only on this click; the page switches to Dev Focus after the reply.
-  ipcMain.handle('p9:dev-open-chat', async (event, ...args) => {
-    if (!fromPage(event) || args.length !== 1 || !uuid(args[0])) throw new Error('ipc-sender-refused');
-    const where = await daemonRequest(state, 'GET', `/chat/${args[0]}/folder`).catch(failedReply);
+  ipcMain.handle('p9:dev-open-chat', onPage([uuid], async (chat) => {
+    const where = await daemonRequest(state, 'GET', `/chat/${chat}/folder`).catch(failedReply);
     if (where.status !== 200) return { error: where.body?.error ?? 'daemon-unavailable', server: Boolean(serverHost) };
     const { folder, workspace } = where.body, join = serverHost ? path.posix : path;
     return openFolder(folderSide, [], join.isAbsolute(folder) ? folder : join.join(workspace, folder));
-  });
+  }));
   // The loaded page places the view (Dev Focus).
-  ipcMain.handle('p9:dev-view', async (event, ...args) => {
-    const [b] = args, whole = value => Number.isSafeInteger(value) && value >= 0 && value <= 100000;
-    if (!fromPage(event) || args.length !== 1 || !b || typeof b.visible !== 'boolean' || (b.visible && !['x', 'y', 'width', 'height'].every(key => whole(b[key])))
-        || (b.only !== undefined && typeof b.only !== 'boolean') || (b.focus !== undefined && b.focus !== false)) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:dev-view', onPage([b => !!b && flag(b.visible) && (!b.visible || ['x', 'y', 'width', 'height'].every(key => pixels(b[key]))) && maybe(flag)(b.only) && maybe(oneOf(false))(b.focus)], async (b) => {
     if (!b.visible) { devView?.setVisible(false); return { ok: true }; }
     const shown = devView?.getVisible();
     // D11 (the editor side flashed white while sliding, only when not connected): a failed start
@@ -1332,41 +1295,38 @@ export async function createDesktop({ state, open } = {}) {
     // focus false: shown again after a menu, popover or dialog of the page, the keys stay with the page.
     if (!shown && b.focus !== false) devView.webContents.focus();
     return { ok: true, files: outer.devFiles }; // files: what the editor page last said, for a shell that loaded after it
-  });
+  }));
   // The view draws above the page, so a top-bar menu opened over it
   // would be under it. The shell asks for a still of the editor, shows it in the view's place, then hides the view while the menu
   // is open. Only the loaded page may ask; the still goes only to it.
-  ipcMain.handle('p9:dev-still', async (event, ...args) => {
-    if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:dev-still', onPage([], async () => {
     if (!devView?.getVisible()) return null;
     const image = await devView.webContents.capturePage().catch(() => null);
     if (!image || image.isEmpty()) return null;
     // Review item 26: at the view's own size (half the width on a 2x screen, where it is drawn at that size anyway), quality 80.
     const { width, height } = devView.getBounds(), size = image.getSize();
     return 'data:image/jpeg;base64,' + (size.width > width ? image.resize({ width, height, quality: 'good' }) : image).toJPEG(80).toString('base64');
-  });
+  }));
   previewIpc(outer);
   // Settings: no argument reads them; one argument is the whole new shape, refused unless checkSettings takes it.
-  ipcMain.handle('p9:settings', async (event, ...args) => {
+  ipcMain.handle('p9:settings', onPage([() => true], async (wanted) => {
     // The loaded page: /next's Settings (which sends the whole object back).
-    if (!fromPage(event) || args.length > 1) throw new Error('ipc-sender-refused');
-    if (!args.length) return settings;
-    const next = checkSettings(args[0]);
+    if (wanted === undefined) return settings;
+    const next = checkSettings(wanted);
     if (!next) throw new Error('settings-refused');
     await writeSettings(next);
     settings = next;
     window.webContents.setZoomFactor(settings.zoom);
     devView?.webContents.setZoomFactor(settings.zoom);
     return settings;
-  });
+  }));
   // The usage ping's switch. No argument reads it ({ address, on, asked }); a boolean sets it. A build with no address has none.
   const ping = pingStore(path.join(app.getPath('userData'), 'p9-ping.json')), pingAt = quiet(process.env, app.isPackaged) ? Promise.resolve(null) : pingUrl(app.isPackaged ? process.resourcesPath : process.env.P9_PING_RESOURCES); // a source checkout: only a test's folder. DO_NOT_TRACK: no ping and no switch
-  ipcMain.handle('p9:ping', async (event, ...args) => {
-    if (!fromPage(event) || args.length > 1 || (args.length && typeof args[0] !== 'boolean')) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:ping', onPage([maybe(flag)], async (on) => {
     if (!await pingAt) return { address: false, on: false };
-    const state = args.length ? await ping.set(args[0]) : await ping.read();
+    const state = on !== undefined ? await ping.set(on) : await ping.read();
     return { address: true, on: state.on, asked: !!state.asked };
-  });
+  }));
   pingAt.then(url => sendPing({ store: ping, url, version: ownVersion })).then(said => said === 'sent' && console.log('P9: usage ping sent'));
   petsIpc(outer);
   // New chat folder (threat model row 24): the system dialog returns an inside folder relative to the workspace,
@@ -1391,33 +1351,23 @@ export async function createDesktop({ state, open } = {}) {
     return chatFolder(root, await realpath(pick.filePaths[0]).catch(() => null), path.sep, !chatLike, looseNow);
   });
   // A folder dropped on a chat (preload droppedFolder): one path string, checked by dropped-folder.mjs; refused in Server mode.
-  ipcMain.handle('p9:dropped-folder', async (event, ...args) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
-        || args.length !== 1 || typeof args[0] !== 'string') throw new Error('ipc-sender-refused');
-    return droppedFolder(args[0], !!serverHost);
-  });
+  ipcMain.handle('p9:dropped-folder', onPage([text], folder => droppedFolder(folder, !!serverHost)));
   // Setup's Change the folder (threat model row 32): workspace-change.mjs; main passes the dialogs and the daemon calls in.
-  ipcMain.handle('p9:workspace-change', async (event, ...args) => {
+  ipcMain.handle('p9:workspace-change', onPage([], async () => {
     // /next's wizard (the loaded page).
-    if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');
     return changeWorkspace({ platform: process.platform, serverHost, state, home: os.homedir(), resources: process.resourcesPath,
       health, daemonRequest, unitFor, unitOf, windowsTask, repairWindowsTask, execFile, devToWorkspace, hold: local.hold,
       pick: async old => { const r = await dialog.showOpenDialog(window, { title: 'Choose the workspace folder', buttonLabel: 'Use this folder',
         properties: ['openDirectory', 'createDirectory'], defaultPath: old }); return r.canceled ? null : r.filePaths[0] ?? null; },
       confirm: async folder => (await dialog.showMessageBox(window, { type: 'warning', title: 'Change the workspace folder?', message: 'Use ' + folder + ' as the workspace?',
         detail: 'P9 restarts its background service. Running chats, scripts and terminals stop.', buttons: ['Cancel', 'Change folder'], defaultId: 0, cancelId: 0, noLink: true })).response === 1 });
-  });
+  }));
   // Restart and Repair (M2, MT1): local-service.mjs; main checks the sender and passes the dialog and the remote in.
-  const service = repair => async (event, ...args) => {
-    if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');
-    return local.service(repair);
-  };
-  ipcMain.handle('p9:restart-service', service(false));
-  ipcMain.handle('p9:repair-service', service(true));
+  ipcMain.handle('p9:restart-service', onPage([], () => local.service(false)));
+  ipcMain.handle('p9:repair-service', onPage([], () => local.service(true)));
   // MT1 Rebuild + reload, source checkouts only: pnpm build in this checkout, then the window loads the new build. Chats live
   // in the daemon and keep running; daemon code still needs Restart. P9_BUILD names another command (the tests' stand-in).
-  ipcMain.handle('p9:rebuild', async (event, ...args) => {
-    if (!fromPage(event) || args.length || !source) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:rebuild', onPage(() => source, async () => {
     rebuilding = true;
     try {
       const [command, more] = process.env.P9_BUILD ? [process.env.P9_BUILD, []] : ['pnpm', ['build']];
@@ -1428,37 +1378,26 @@ export async function createDesktop({ state, open } = {}) {
     } finally { rebuilding = false; }
     window.webContents.reload();
     return { rebuilt: true };
-  });
-  ipcMain.handle('p9:pet-remove', async (event, ...args) => {
-    if (!fromPage(event) || args.length !== 1 || typeof args[0] !== 'string' || !PET_NAME.test(args[0])) throw new Error('ipc-sender-refused');
-    const folder = path.join(petsFolder, args[0]), info = await lstat(folder).catch(() => null);
+  }));
+  ipcMain.handle('p9:pet-remove', onPage([matching(PET_NAME)], async (name) => {
+    const folder = path.join(petsFolder, name), info = await lstat(folder).catch(() => null);
     if (!info?.isDirectory()) throw new Error('pet-refused'); // lstat: a link is never a directory here
     await rm(folder, { recursive: true });
-    return { removed: args[0] };
-  });
-  ipcMain.handle('p9:open-docs', async (event, ...args) => {
-    if (!fromPage(event) || args.length > 1 || (args.length && !GUIDE_SECTIONS.includes(args[0]))) throw new Error('ipc-sender-refused');
-    const url = args.length ? GUIDE_URL + args[0] : DOCS_URL;
-    if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [url], { shell: false, stdio: 'ignore' }).on('error', () => {});
-    else await shell.openExternal(url);
-    return { opened: true };
-  });
+    return { removed: name };
+  }));
+  ipcMain.handle('p9:open-docs', onPage([maybe(oneOf(...GUIDE_SECTIONS))], async (section) => {
+    return openOutside(section === undefined ? DOCS_URL : GUIDE_URL + section);
+  }));
   // D13: the window (either screen) asks once at load; the answer is given once, so a reload does not show it again.
-  ipcMain.handle('p9:whats-new', async (event, ...args) => {
-    if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:whats-new', onPage([], async () => {
     const answer = whatsNew; whatsNew = null;
     // An install not yet asked in this round is asked once, here, with the box ticked: the yes is saved as it is asked,
     // so closing the window keeps it on and it is never asked again; unticking says no.
     if (!answer || !await pingAt || await ping.answered()) return answer;
     // A save that fails skips the ask (asked again at the next update) and never costs the What's new window.
     return await ping.set(true).then(() => ({ ...answer, ping: true }), () => answer);
-  });
-  ipcMain.handle('p9:open-updates', async (event, ...args) => {
-    if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');
-    if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [RELEASES_URL], { shell: false, stdio: 'ignore' }).on('error', () => {});
-    else await shell.openExternal(RELEASES_URL);
-    return { opened: true };
-  });
+  }));
+  ipcMain.handle('p9:open-updates', onPage([], () => openOutside(RELEASES_URL)));
   // Auto-update (threat model row 39): off unless this is an installed build with a feed (updater.mjs); its lines go to
   // p9-update.log. skip: the version a rollback came back from (row 40).
   // channel: the Nightly switch (O2), its own file beside update-state.json; anything but { nightly: true } is Stable.
@@ -1480,22 +1419,14 @@ export async function createDesktop({ state, open } = {}) {
         + 'Update now closes P9, installs the update and opens P9 again by itself. Later asks again the next time you open P9.'
         + ' Your workspace, chats and settings stay.',
       buttons: ['Update now', 'Later'], defaultId: 0, cancelId: 1, noLink: true })).response === 0 ? 'now' : 'later' });
-  ipcMain.handle('p9:updates', async (event, ...args) => {
-    const action = updateAction(args);
-    if (!fromPage(event) || !action) throw new Error('ipc-sender-refused');
-    return (await updater)[action](args[0]);
-  });
+  ipcMain.handle('p9:updates', onPage((...args) => updateAction(args), async (...args) => (await updater)[updateAction(args)](args[0])));
   // A link in an agent reply (threat model row 18): one plain http(s) address, checked again here, opens in the browser.
-  ipcMain.handle('p9:open-link', async (event, ...args) => {
-    const [href] = args;
-    if (!fromPage(event) || args.length !== 1 || typeof href !== 'string' || href.length > 2048 || /[\s\p{Cc}\p{Cf}]/u.test(href)) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:open-link', onPage([href => text(href) && href.length <= 2048 && !/[\s\p{Cc}\p{Cf}]/u.test(href)], async (href) => {
     let url;
     try { url = new URL(href); } catch { throw new Error('ipc-sender-refused'); }
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('ipc-sender-refused');
-    if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [url.href], { shell: false, stdio: 'ignore' }).on('error', () => {});
-    else await shell.openExternal(url.href);
-    return { opened: true };
-  });
+    return openOutside(url.href);
+  }));
   // A pdf or a file of another kind that a reply links, on either screen. The page names only the chat and the
   // words as written; the daemon finds the file again now (POST /chat/:id/paths, its access rules), never a path the page
   // gives. A pdf shows in its own window (the built-in viewer: no preload, its own session, no navigation, no new windows);
@@ -1552,9 +1483,7 @@ export async function createDesktop({ state, open } = {}) {
       return done;
     } finally { if (out) await rm(path.dirname(out), { recursive: true, force: true }).catch(() => {}); }
   }
-  ipcMain.handle('p9:open-found', async (event, ...args) => {
-    const [chat, text] = args;
-    if (!fromPage(event) || args.length !== 2 || !uuid(chat) || typeof text !== 'string' || !text || text.length > 1024) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:open-found', onPage([uuid, words => !!words && upTo(1024)(words)], async (chat, text) => {
     if (!state || serverHost && !server) return { opened: false, why: 'daemon-unavailable' };
     let f;
     if (serverHost) { f = await fromServer(chat, text); if (f.why) return { opened: false, why: f.why }; }
@@ -1574,29 +1503,22 @@ export async function createDesktop({ state, open } = {}) {
       await view.loadURL(pathToFileURL(f.real).href);
     } else { const why = await shell.openPath(f.real); if (why) return { opened: false, why: 'no-app' }; }
     return { opened: true, type: f.type };
-  });
-  ipcMain.handle('p9:open-petdex', async (event, ...args) => {
-    if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');
-    if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [PETDEX_URL], { shell: false, stdio: 'ignore' }).on('error', () => {});
-    else await shell.openExternal(PETDEX_URL);
-    return { opened: true };
-  });
+  }));
+  ipcMain.handle('p9:open-petdex', onPage([], () => openOutside(PETDEX_URL)));
   // A3 (3) Settings > General: show (true) or hide (false) the Usage tabs; the answer is { show } as the daemon keeps it.
-  ipcMain.handle('p9:telemetry-tab', async (event, ...args) => {
-    if (!fromPage(event) || args.length !== 1 || typeof args[0] !== 'boolean') throw new Error('ipc-sender-refused');
-    if (!state) return { status: 503, body: { error: 'daemon-unavailable' } };
-    try { return await daemonRequest(state, 'POST', '/telemetry-tab', { show: args[0] }); }
+  ipcMain.handle('p9:telemetry-tab', onPage([flag], async (show) => {
+    if (!state) return NO_DAEMON;
+    try { return await daemonRequest(state, 'POST', '/telemetry-tab', { show }); }
     catch (error) { return failedReply(error); }
-  });
+  }));
   // File protection (threat model row 4): no argument reads it, a boolean sets it. Turning it off asks first in a native dialog,
   // which the page can neither draw nor answer; turning it on never asks.
-  ipcMain.handle('p9:file-protection', async (event, ...args) => {
+  ipcMain.handle('p9:file-protection', onPage((on, rev) => maybe(flag)(on) && (rev === undefined || on !== undefined && upTo(64)(rev)), async (on, rev) => {
     // O267b: (on, rev): rev, the daemon's name for the change a put-back undoes (server.mjs POST /file-protection).
-    if (!fromPage(event) || args.length > 2 || (args.length && typeof args[0] !== 'boolean') || (args.length > 1 && (typeof args[1] !== 'string' || args[1].length > 64))) throw new Error('ipc-sender-refused');
-    if (!state) return { status: 503, body: { error: 'daemon-unavailable' } };
+    if (!state) return NO_DAEMON;
     try {
-      if (!args.length) return await daemonRequest(state, 'GET', '/file-protection');
-      while (!args[0]) {
+      if (on === undefined) return await daemonRequest(state, 'GET', '/file-protection');
+      while (!on) {
         const { response } = await dialog.showMessageBox(window, { type: 'warning', title: 'Turn off file protection?', message: 'Turn off file protection?',
           detail: FILE_PROTECTION_RISK, buttons: ['Keep protection on', 'Turn off protection', 'Read about the risk'], defaultId: 0, cancelId: 0, noLink: true });
         if (response === 1) break;
@@ -1604,26 +1526,21 @@ export async function createDesktop({ state, open } = {}) {
         // (security.mjs changeFree) stops there and never counts another device's change as its own.
         if (response !== 2) { const now = await daemonRequest(state, 'GET', '/file-protection').catch(() => null);
           return { status: 200, body: { cancelled: true, ...(typeof now?.body?.on === 'boolean' && { on: now.body.on }) } }; }
-        if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [FILE_PROTECTION_DOCS], { shell: false, stdio: 'ignore' }).on('error', () => {});
-        else await shell.openExternal(FILE_PROTECTION_DOCS);
+        await openOutside(FILE_PROTECTION_DOCS);
       }
-      return await daemonRequest(state, 'POST', '/file-protection', { on: args[0], ...(args.length > 1 && { rev: args[1] }) });
-    } catch { return { status: 503, body: { error: 'daemon-unavailable' } }; }
-  });
+      return await daemonRequest(state, 'POST', '/file-protection', { on, ...(rev !== undefined && { rev }) });
+    } catch { return NO_DAEMON; }
+  }));
   // The shell's DUWOP look (colours as #rrggbbaa), kept for the next Dev Focus start and passed on to a running one.
   const LOOK_TOKENS = ['background', 'foreground', 'card', 'primary', 'primary-foreground', 'muted', 'muted-foreground', 'accent', 'border', 'ring'];
-  ipcMain.handle('p9:look', (event, ...args) => {
-    const [input] = args;
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL || args.length !== 1
-        || !input || typeof input.dark !== 'boolean' || !input.colors || Object.keys(input.colors).length !== LOOK_TOKENS.length
-        || !LOOK_TOKENS.every(token => /^#[0-9a-f]{8}$/.test(input.colors[token] ?? ''))
-        || (input.theme !== undefined && (typeof input.theme !== 'string' || !/^[a-z0-9-]{0,40}$/.test(input.theme)))) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:look', onPage([input => !!input && flag(input.dark) && !!input.colors && Object.keys(input.colors).length === LOOK_TOKENS.length
+    && LOOK_TOKENS.every(token => /^#[0-9a-f]{8}$/.test(input.colors[token] ?? '')) && maybe(matching(/^[a-z0-9-]{0,40}$/))(input.theme)], (input) => {
     // theme: the shell's theme id (or ''), so Dev Focus can switch to a theme's own editor theme.
     look = { dark: input.dark, theme: input.theme ?? '', colors: Object.fromEntries(LOOK_TOKENS.map(token => [token, input.colors[token]])) };
     if (overlay) window.setTitleBarOverlay({ ...overlay, symbolColor: look.colors.foreground.slice(0, 7) });
     devView?.webContents.send('p9dev:look', look);
     return { ok: true };
-  });
+  }));
   const { request } = devIpc(outer);
   // Hot reload, source checkouts only: a new web build (pnpm build) is read again and the window reloads. Chats live in the
   // daemon and keep running; unsent composer text is lost. Daemon code still needs a daemon restart.
