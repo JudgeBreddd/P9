@@ -1,12 +1,13 @@
 // Remote mode on /next: the connecting layer, the ssh and admin password windows, the window after connecting and the
-// Keep note in the status bar, drawn from the status bar's own getStatus poll in the old screen's words (daemon-label.mjs).
+// Keep note in the status bar, drawn from the status bar's own getStatus poll in the old screen's words (daemon-label.mjs, remote-words.mjs).
 // Loaded only once getStatus says mode: 'server', so a window on this computer never loads it.
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
-import { REMOTE_WHY, keyChanged, keyNeeded, KEY_SAID, lastLine, installWhy, keepLine, elapsed } from "../daemon-label.mjs"
+import { REMOTE_WHY } from "../daemon-label.mjs"
+import { keyChanged, keyNeeded, KEY_SAID, lastLine, installWhy, keepLine, elapsed } from "../remote-words.mjs"
 import { noLocal } from "./keys.mjs"
 import hole from "../black-hole.html?raw"
 import "../styles/black-hole.css"
