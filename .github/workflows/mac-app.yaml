@@ -4,7 +4,7 @@ name: Mac app
 on:
   workflow_dispatch:
   push:
-    branches: [o600-mac-window, o600-mac-agents, o600-mac-rest] # TEMPORARY: out before the PR
+    branches: [o600-mac-rest] # TEMPORARY: out before the PR
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths: ['packages/files/**', 'apps/server/main.mjs', 'apps/server/process-tree.mjs', 'apps/server/terminals.mjs', 'apps/desktop/mac*.mjs', 'apps/desktop/updater.mjs', 'apps/desktop/start.cjs', 'apps/desktop/editor-host.mjs', 'apps/server/launchd.mjs', 'apps/web/src/next/mac-welcome.tsx',
