@@ -1,5 +1,5 @@
 /* DUWOP theme (@duwop/theme). The shared look for every app and site we build.
-   Everything is driven by attributes on <html>, set by lib/theme.ts (applyLook):
+   Everything is driven by attributes on <html>, set by next/look.ts:
      data-theme="<id>"  which theme (list and notes in lib/theme.ts)
      class="dark"       on for dark themes
      data-amoled        true-black background on any dark theme

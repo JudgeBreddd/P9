@@ -11,15 +11,15 @@
       "registry": "theme",
       "source": "_engine/registry/theme/duwop.css",
       "target": "src/lib/duwop.css",
-      "sha256": "32b21009ad8018063bde48a1ca2ce86792a6b704304eb3c4d3e0d84b93946b1e",
+      "sha256": "1ca8e7892ceb1fa13043374147dc0ee8b771becea9fcf38757c8daa475c738e8",
       "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file. Parts P9 does not use are removed."
     },
     {
       "registry": "theme",
       "source": "_engine/registry/theme/theme.ts",
       "target": "src/lib/theme.ts",
-      "sha256": "5aef3742b8c0ec6b52d4e85e4163b11c2d11d4215bcc2dbfb6c0c2ab989bc493",
-      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file. Parts P9 does not use are removed. Parts P9 does not use are removed. Parts P9 does not use are removed."
+      "sha256": "3dc4520d461f31b2d3d1ee42a7f39e528316bc11f3a228b5f45c74fdfefc49dc",
+      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file. Parts P9 does not use are removed."
     },
     {
       "registry": "command-center",
