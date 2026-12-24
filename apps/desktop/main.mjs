@@ -1366,7 +1366,7 @@ export async function createDesktop({ state, open } = {}) {
   ipcMain.handle('p9:repair-service', onPage([], () => local.service(true)));
   // MT1 Rebuild + reload, source checkouts only: pnpm build in this checkout, then the window loads the new build. Chats live
   // in the daemon and keep running; daemon code still needs Restart. P9_BUILD names another command (the tests' stand-in).
-  ipcMain.handle('p9:rebuild', onPage(() => source, async () => {
+  ipcMain.handle('p9:rebuild', onPage((...args) => source && !args.length, async () => {
     rebuilding = true;
     try {
       const [command, more] = process.env.P9_BUILD ? [process.env.P9_BUILD, []] : ['pnpm', ['build']];
