@@ -137,7 +137,7 @@ export function GithubChecks({ head, checks, call, stamp, showing, refresh, open
     }
     void load()
   }
-  const ask = (what: number | "all", many: string) => <section aria-label="Confirm Run again" className="my-1.5 flex flex-col gap-2 rounded-lg border border-border p-3">
+  const confirmAgain = (what: number | "all", many: string) => <section aria-label="Confirm Run again" className="my-1.5 flex flex-col gap-2 rounded-lg border border-border p-3">
     <p className="wrap-anywhere">Run {many} again on <b>{v?.repo}</b>? Checks that depend on {what === "all" ? "them" : "it"} run again too. This uses CI minutes.</p>
     <div className="flex gap-2 pointer-coarse:*:h-11">
       <Button type="button" size="sm" disabled={sending} onClick={() => void run(what)}>{sending ? "Starting…" : "Run again"}</Button>
@@ -168,7 +168,7 @@ export function GithubChecks({ head, checks, call, stamp, showing, refresh, open
         {c.url && <Button type="button" variant="ghost" size="xs" onClick={() => openLink(c.url!)}>Open on GitHub<ExternalLink /></Button>}
       </div>
       {notes}
-      {asking === c.job && ask(c.job!, c.name)}
+      {asking === c.job && confirmAgain(c.job!, c.name)}
       {!log ? <p role="status">Reading the log…</p> : !l ? <div className="flex flex-col items-start gap-2">
         <p role="status">{reason(log)}</p>
         {!["check-running", "check-skipped", "log-too-long"].includes(log.body?.error ?? "") && <Button type="button" variant="outline" size="sm" onClick={() => void readLog(() => up.current)}>Retry</Button>}
@@ -182,7 +182,7 @@ export function GithubChecks({ head, checks, call, stamp, showing, refresh, open
   return <div data-slot="github-checks">
     {notes}
     {!!v && !moved && bad.length > 0 && asking !== "all" && <Button type="button" variant="outline" size="sm" className="mb-1 pointer-coarse:h-11" disabled={sending} onClick={() => { setError(""); setAsking("all") }}>Run all failed ({bad.length})</Button>}
-    {asking === "all" && ask("all", bad.length === 1 ? "the failed check" : `the ${bad.length} failed checks`)}
+    {asking === "all" && confirmAgain("all", bad.length === 1 ? "the failed check" : `the ${bad.length} failed checks`)}
     {!list ? <p className="text-muted-foreground">Checks unavailable.</p> : !list.length ? <p className="text-muted-foreground">No checks.</p>
       : <ul className="flex flex-col">{list.map((c, i) => <li key={`${c.name}-${i}`} data-check={c.name} className="border-b border-border/60 py-1.5">
         <div className="flex items-center gap-2">
@@ -192,7 +192,7 @@ export function GithubChecks({ head, checks, call, stamp, showing, refresh, open
           {v && c.job ? <Button type="button" variant="ghost" size="xs" className="pointer-coarse:h-11" onClick={() => { setAsking(null); setError(""); setOpen({ check: c, whole: false }) }}>Log</Button>
             : c.url && <Button type="button" variant="ghost" size="xs" className="pointer-coarse:h-11" onClick={() => openLink(c.url!)}>Log<ExternalLink /></Button>}
         </div>
-        {asking === c.job && c.job && ask(c.job, c.name)}
+        {asking === c.job && c.job && confirmAgain(c.job, c.name)}
       </li>)}</ul>}
     {!!v?.missing && <p className="pt-2 text-xs text-muted-foreground">{v.missing} more not shown. Open on GitHub shows them.</p>}
   </div>
