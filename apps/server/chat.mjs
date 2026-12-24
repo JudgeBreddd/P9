@@ -3039,6 +3039,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // The watcher (telemetry.mjs) reads a live chat's CPU and peak memory from its systemd scope: the unit, or null.
     // A shared scope is read only while one chat uses it, so a turn's numbers are never another chat's.
     scopeOf: (id) => scopeUnit(live.get(id)),
+    // The live chats with a scope of their own, for the memory guard.
+    scopes: () => [...live].flatMap(([id, s]) => { const unit = scopeUnit(s); return unit ? [{ id, title: row(id)?.title, unit }] : []; }),
     // The chats with a turn running, for the black box's heartbeat: ids, the open tool call's kind and the scope (Linux) or
     // job status file (Windows) to read. A shared process has no status file.
     running: () => [...live].filter(([, s]) => s.turn).map(([chat, s]) => ({ chat, turn: s.turn, tool: toolNow(s), unit: scopeUnit(s),
@@ -4006,6 +4008,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       notes.set(body, noteCount += 1);
       const result = await api.prompt(id, body, undefined, from);
       return result.status === 409 && !['moving', 'moved', 'chat-archived'].includes(result.error) ? park(id, body) : result;
+    },
+    // A line from P9 about this chat itself: a running turn takes it now, an idle chat gets it with its next message. It never
+    // starts a turn, which would spend the user's plan.
+    async remark(id, text) {
+      if (live.get(id)?.turn) return api.note(id, text, 'p9');
+      const body = { text };
+      waitingFor(id);
+      notes.set(body, noteCount += 1); senders.set(body, 'p9');
+      return park(id, body);
     },
     // sprint-hooks say(): a script's note or prompt, under the script's first line (scripted, archivedFor).
     script(id, action, name, text) {

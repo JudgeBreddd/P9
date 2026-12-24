@@ -306,6 +306,14 @@ test('memory: a cap nearly full, pressure, swap, programs outside the chats\' ca
   const G = 2 ** 30, well = { current: 2 * G, high: 8 * G, max: null, some: 1.5, full: 0.2, swap: { total: 8 * G, used: 1 * G }, tmp: null, chatTmp: 0, chatTmpDir: '/s/tmp', outside: [], idle: 61 };
   assert.equal(format(memoryLines(well, false)), '✓ Memory is fine (pressure 2%, P9 uses 2.0 GB of 8.0 GB).\n');
   assert.deepEqual(memoryLines(null, true), [], 'Windows and macOS: no memory lines');
+  // Which limit applies, in the fine line and in the evidence under a ✗.
+  for (const [limit, words] of [[{ kind: 'automatic', max: '50%' }, 'automatic (50% of RAM)'], [{ kind: 'automatic', past: true, max: '33%' }, 'automatic, from an older P9 (33%; this P9 brings it up to date when it starts)'],
+    [{ kind: 'percent', percent: 60, max: '60%' }, '60% of RAM, picked in Settings'], [{ kind: 'env', max: '8G' }, '8G, from P9_MEMORY_MAX at the install'],
+    [{ kind: 'other', max: '6G' }, '6G, set by hand: P9 leaves it alone'], [{ kind: 'other', max: '6G', dropIn: '/h/x.conf' }, '6G, set by hand or in /h/x.conf: P9 leaves it alone']]) {
+    assert.equal(memoryLines({ ...well, limit }, false)[0].text, `Memory is fine (pressure 2%, P9 uses 2.0 GB of 8.0 GB, limit ${words}).`);
+    assert.ok(memoryLines({ ...well, current: 7.8 * G, limit }, false)[0].evidence[0].endsWith(` The limit is ${words}.`), words);
+  }
+  assert.equal(memoryLines({ ...well, limit: { kind: 'none' } }, false)[0].text, 'Memory is fine (pressure 2%, P9 uses 2.0 GB of 8.0 GB).');
   // #653: an agent's Bash grew inside the service's own group to its cap; the daemon stopped answering.
   const bad = memoryLines({ ...well, current: 7.8 * G, some: 23.4, full: 3, swap: { total: 8 * G, used: 7.5 * G }, outside: [{ name: 'bash', bytes: 3.7 * G }, { name: 'sleep', bytes: 1e6 }],
     tmp: { used: 4.2 * G, size: 8 * G }, idle: 0 }, false);
