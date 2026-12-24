@@ -92,7 +92,7 @@
       "source": "_engine/registry/ui/composer.tsx",
       "target": "src/components/ui/composer.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "75a602357f3801172433979dfca88bcd0b1a1e638d347e12470563a3fd655ba1",
+      "sha256": "e136fa4f3ea892b7e6568725544875fb3dab757dba891f0484081b3c9ccae9ac",
       "origin": "p9/composed/composer"
     },
     {

@@ -5,14 +5,16 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
 import { connect } from 'node:net';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, readdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
-import { connectWindows } from '../apps/desktop/remote-windows.mjs';
-import { asksPassword } from '../apps/server/link-over-ssh.mjs';
+import { remoteDeps, remoteMode, sshCall } from '../apps/desktop/remote.mjs';
+import { connectWindows, powershell, START } from '../apps/desktop/remote-windows.mjs';
+import { asksPassword, createLinkOverSsh } from '../apps/server/link-over-ssh.mjs';
 import { createMachineLinks } from '../apps/server/machine-links.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { tailnet } from '../apps/server/tailnet.mjs';
@@ -386,6 +388,66 @@ test('A connection to a Windows machine leaves no ssh and no credentials once it
     assert.ok(!existsSync(other));
   }
 });
+
+test('Link over ssh to a Windows machine: a lost connection is not a machine without P9, and one nobody is signed in to says so', { timeout: 60000, skip }, async (t) => {
+  const b = await remoteDaemon(t), ssh = await sshTo(), a = await remoteDaemon(t, { setup: () => ({ env: ssh.env }) });
+  for (const [host, error] of [['windows-git-lost', 'server-not-answering'], ['windows-signed-out', 'windows-not-running']]) {
+    const end = await link(a.desk, { ssh: host });
+    assert.deepEqual([end.phase, end.error], ['failed', error], host + ' ' + JSON.stringify(end));
+  }
+  // The read before the start, the start and the first read after it are lost once each: the link goes on.
+  await ssh.start(`ln -s '${b.state}' '${path.join(ssh.runtime, 'p9-foundation')}'\n`);
+  const done = await link(a.desk, { ssh: 'windows-dropped' });
+  assert.equal(done.phase, 'done', JSON.stringify(done));
+});
+
+test('Link over ssh to a Windows P9 that stays silent: started just now, its user may not be signed in; running before, the code can still link it', { timeout: 60000, skip }, async (t) => {
+  const ssh = await sshTo(), over = createLinkOverSsh({ root, ssh: path.join(ssh.bin, 'ssh'), windowsMs: 500 });
+  t.after(() => over.close());
+  const end = async (host) => {
+    assert.equal(over.start({ ssh: host }).status, 202);
+    for (const until = Date.now() + 25_000; over.state().phase === 'connecting' && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 50));
+    return [over.state().phase, over.state().error];
+  };
+  assert.deepEqual(await end('windows-silent'), ['failed', 'windows-not-running']);
+  assert.deepEqual(await end('windows-running'), ['failed', 'server-no-p9']);
+  // Cancel ends the wait for a P9 that was started, however long that may take.
+  const slow = createLinkOverSsh({ root, ssh: path.join(ssh.bin, 'ssh'), windowsMs: 60_000 });
+  t.after(() => slow.close());
+  const from = (await ssh.calls()).length;
+  slow.start({ ssh: 'windows-silent' });
+  for (const until = Date.now() + 20_000; Date.now() < until;) { // the start, then looks for its P9
+    const made = (await ssh.calls()).slice(from).map(({ argv }) => argv.at(-1)), at = made.indexOf(powershell(START));
+    if (at >= 0 && made.length > at + 2) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.equal(slow.state().phase, 'connecting');
+  assert.equal(slow.cancel().status, 202);
+  for (const until = Date.now() + 5000; slow.state().phase === 'connecting' && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(slow.state().phase, 'cancelled');
+  // This ssh can't be run at all, and node throws that: the job still ends, and the next one can start.
+  await rename(ssh.bin, ssh.bin + '-gone'); await writeFile(ssh.bin, '');
+  for (const host of ['windows-silent', 'machine-b']) assert.equal((await end(host))[0], 'failed');
+  for (const ask of [remoteMode, remoteDeps]) assert.equal((await ask('machine-b', path.join(ssh.bin, 'ssh'))).phase, 'failed');
+  await assert.rejects(sshCall(spawn, path.join(ssh.bin, 'ssh'), 'machine-b', []), { code: 'ENOTDIR' });
+  assert.equal(await new Promise((resolve) => sshCall(execFile, path.join(ssh.bin, 'ssh'), 'machine-b', [], {}, (error) => resolve(error.code))), 'ENOTDIR');
+  // The same with no control master, as on Windows: P9 asks that ssh for its version too. Once ssh is back, the next job reads it again.
+  process.env.P9_SSH_NO_MASTER = '1'; t.after(() => { delete process.env.P9_SSH_NO_MASTER; });
+  assert.equal((await end('machine-b'))[0], 'failed');
+  await unlink(ssh.bin); await rename(ssh.bin + '-gone', ssh.bin);
+  assert.deepEqual(await end('windows-running'), ['failed', 'server-no-p9']);
+});
+
+test('An ssh that cannot start ends the request to a Windows machine, not P9', { timeout: 30000, skip }, async (t) => {
+  const b = await remoteDaemon(t), ssh = await sshTo(b.state), program = path.join(ssh.bin, 'ssh'), folder = path.join(ssh.top, 'link', 'gone');
+  const tunnel = await connectWindows({ host: 'windows-b', ssh: program, folder });
+  t.after(() => tunnel.close());
+  await rename(program, program + '-gone');
+  // A new connection (a request may use one that is open already). An uncaught error would fail this test.
+  const client = connect(path.join(folder, 'daemon.sock')); client.on('error', () => {});
+  await new Promise((resolve) => client.once('close', resolve).resume());
+});
+
 test('Link over ssh to a Windows P9 from before private addresses says to update it there', { timeout: 60000, skip }, async (t) => {
   const state = await mkdtemp(path.join(os.tmpdir(), 'p9-old-')), socketPath = path.join(state, 'daemon.sock'), asked = [];
   const old = createServer((req, res) => {
@@ -616,6 +678,14 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Try again').click();
     await progress.waitFor();
     assert.deepEqual(asked.at(-1), { ssh: 'studio' + TAIL });
+
+    // Nobody is signed in there, or ssh logs in as someone else: the code is offered, not started.
+    job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'windows-not-running' };
+    await failed.getByText('only while its user is signed in').waitFor();
+    await button('Use a code instead').waitFor();
+    await shots('o553-windows-signed-out');
+    await button('Try again').click();
+    await progress.waitFor();
 
     job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'linked-elsewhere', address: 'https://attic' + TAIL };
     await failed.getByText('linked already, at https://attic' + TAIL).waitFor();

@@ -37,6 +37,7 @@ function Composer({
   onStop,
   running = false,
   placeholder,
+  ghost,
   textareaProps,
   marks,
   leading,
@@ -57,6 +58,8 @@ function Composer({
   onStop?: () => void
   running?: boolean
   placeholder?: string
+  /** Drawn in the placeholder's place while the box is empty; the placeholder is then only read out, so it says the same. */
+  ghost?: React.ReactNode
   /** Names and describes the input; other HTML attributes belong to the wrapper. */
   textareaProps?: Pick<React.ComponentProps<"textarea">, "id" | "aria-label" | "aria-labelledby" | "aria-describedby">
   /** The same text again with parts of it coloured, drawn over the box letter for letter: nothing that changes a width. */
@@ -155,9 +158,10 @@ function Composer({
         onScroll={(event) => { if (over.current) over.current.scrollTop = event.currentTarget.scrollTop }}
         className={cn(
           // The placeholder keeps to one line: wrapped, it makes an empty box two lines tall.
-          TEXT, "placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-muted-foreground"
+          TEXT, "placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-muted-foreground", ghost && "placeholder:text-transparent"
         )}
       />
+      {ghost && !value && <div aria-hidden data-slot="composer-ghost" className={cn(TEXT, "pointer-events-none absolute inset-0 flex items-center gap-2 text-muted-foreground")}>{ghost}</div>}
       {marks && <div ref={over} aria-hidden data-slot="composer-marks" className={cn(TEXT, "pointer-events-none absolute inset-0 overflow-y-auto break-words whitespace-pre-wrap text-transparent [scrollbar-color:transparent_transparent]")}>{marks}{"\u200b"}</div>}
       </div>
       {/* Under the text: what goes before it on the left (`leading`, `tags`); the model pick and the send mark on the

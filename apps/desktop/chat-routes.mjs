@@ -33,6 +33,7 @@ export const NEXT_ACTIONS = [
   'asksSetting',
   'front',
   'frontSetting',
+  'nextMessage',
   'events',
   'search',
   'notes',
@@ -262,6 +263,8 @@ export const chatRoutes = (AGENT_IDS) => {
     frontSetting: ({ on, wake, prompt, text }) => (typeof on === 'boolean' ? ['POST', '/front/setting', { on }]
       : typeof wake === 'boolean' ? ['POST', '/front/setting', { wake }]
       : ['front', 'lane'].includes(prompt) && (text === null || typeof text === 'string') && ['POST', '/front/setting', { prompt, text }]),
+    // Suggest my next message: {} reads it, anything else saves it (the daemon checks the shape).
+    nextMessage: body => !Object.keys(body).length ? ['GET', '/next-message'] : ['POST', '/next-message', body],
     idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],
   };
 };
