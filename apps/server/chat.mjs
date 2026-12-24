@@ -1442,8 +1442,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }
     const repo = (await workers.repoOf?.(lead)) ?? null;
     if (!pending.length || !repo) return repo; // without a repository no fetch runs, so no fetch window starts
-    if (Date.now() - (fetchedAt.get(lead) ?? 0) < FETCH_MS) return repo;
-    fetchedAt.set(lead, Date.now());
+    // The window holds only while it is young on both clocks: a wall clock set back does not stretch it, and time
+    // asleep, which performance.now() skips on Linux, still ends it.
+    const last = fetchedAt.get(lead);
+    if (last && performance.now() - last.mono < FETCH_MS && Date.now() - last.wall < FETCH_MS) return repo;
+    fetchedAt.set(lead, { mono: performance.now(), wall: Date.now() });
     const proof = await workers.merged(lead, [...new Set(pending.map((p) => p.commit))]);
     for (const p of pending) if (proof.get(p.commit) === true) {
       const reviews = sprintOf(p.chat).reviews ?? {}, r = reviews[p.item];
