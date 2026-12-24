@@ -17,11 +17,13 @@ if (!process.env.npm_execpath) throw new Error('run-with-pnpm-package-mac');
 const build = path.join(root, '.build'), out = path.join(root, 'dist', 'mac');
 // nodejs.org/dist/v26.14.0/SHASUMS256.txt, the version package-linux.mjs carries.
 const NODE = '26.14.0', NODE_SHA256 = { arm64: '1c65aaa7d4f1a86e3448f09c536ea45f6e23e2ef472390eee080e9a8deb9a1fe', x64: 'beb83702da2b17cef03a9b714ece776ccdc4cc424c21d6403e4f5d12d9a74ce8' }[process.arch];
-// tmux as bare-machine.sh builds it for Linux, here on macOS's own ncurses. What goes into it is pinned; the two libraries'
-// checksums are the ones Homebrew's formulas pin too.
+// tmux as bare-machine.sh builds it for Linux, here on macOS's own ncurses, and on jemalloc as tmux asks of a Mac
+// build (macOS's calloc does not always zero memory). What goes into it is pinned; the libraries' checksums are the ones
+// Homebrew's formulas pin too.
 const TMUX = [
   ['libevent-2.1.13-stable', 'https://github.com/libevent/libevent/releases/download/release-2.1.13-stable/libevent-2.1.13-stable.tar.gz', 'f7e9383b8c0baa81b687e5b5eecc01beefaf1b19b64151d95ed61647fe7a315c', 'LICENSE'],
   ['utf8proc-2.12.0', 'https://github.com/JuliaStrings/utf8proc/archive/refs/tags/v2.12.0.tar.gz', 'f564011d38b2888d583d510b08e69ffa15aa117155db1b9b49ef1dfe1fa25111', 'LICENSE.md'],
+  ['jemalloc-5.4.0', 'https://github.com/jemalloc/jemalloc/releases/download/5.4.0/jemalloc-5.4.0.tar.bz2', '200776fac271093e7c2f21edd6d62657ecd2be578d9328633f2a86bfa6ef4f1d', 'COPYING'],
   ['tmux-3.8', 'https://github.com/tmux/tmux/releases/download/3.8/tmux-3.8.tar.gz', 'e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e', 'COPYING'],
 ];
 const MACOS = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).build.mac.minimumSystemVersion; // what Node's build needs
@@ -57,14 +59,22 @@ async function buildTmux() {
     } else if (name.startsWith('libevent')) {
       run('./configure', ['--prefix=' + prefix, '--disable-shared', '--disable-openssl', '--disable-samples', '--disable-libevent-regress'], at);
       run('make', ['-j4', 'install'], at);
+    } else if (name.startsWith('jemalloc')) {
+      run('./configure', ['--prefix=' + prefix, '--with-jemalloc-prefix=', '--disable-cxx', '--disable-shared'], at);
+      run('make', ['-j4', 'install_include', 'install_lib_static'], at);
     } else {
-      run('./configure', ['--enable-utf8proc', '--prefix=/usr/local'], at);
+      // force_load: nothing names the part of jemalloc that tells macOS it is the allocator, so the linker would drop it, and
+      // memory macOS's own libraries allocated would be freed by the wrong one.
+      Object.assign(env, { JEMALLOC_CFLAGS: '-I' + prefix + '/include', JEMALLOC_LIBS: '-Wl,-force_load,' + prefix + '/lib/libjemalloc.a' });
+      // macOS 13 has no tmux-256color; Homebrew sets this one there too.
+      run('./configure', ['--enable-utf8proc', '--enable-jemalloc', '--with-TERM=screen-256color', '--prefix=/usr/local'], at);
       run('make', ['-j4'], at);
     }
   }
   await mkdir(path.join(build, 'tmux'), { recursive: true });
   const file = path.join(build, 'tmux', 'tmux');
   await copyFile(path.join(work, 'tmux-3.8', 'tmux'), file); await chmod(file, 0o755);
+  run(file, ['-V']);
   const needs = spawnSync('/usr/bin/otool', ['-L', file], { encoding: 'utf8' }).stdout.split('\n').slice(1).map((line) => line.trim().split(' ')[0]).filter(Boolean);
   if (!needs.length || needs.some((lib) => !/^\/(usr\/lib|System)\//.test(lib))) throw new Error('tmux needs what a Mac does not have: ' + needs.join(', '));
   return work;
