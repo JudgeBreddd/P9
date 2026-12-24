@@ -180,8 +180,11 @@ jobs:
     secrets:
       P9_PING_URL: ${{ secrets.P9_PING_URL }}
 
+  # Asked of the feeds, not of the installers job: a Mac build that failed, or got no machine, turns that job's result red
+  # and does not hold Windows and Linux back.
   publish:
     needs: [gate, installers]
+    if: ${{ !cancelled() && needs.installers.outputs.attached == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     env:
@@ -201,7 +204,9 @@ jobs:
       - name: The draft holds every file, and its feeds name them
         run: |
           d="$RUNNER_TEMP/draft"
+          shopt -s nullglob # a nightly without its Mac files has no .dmg or .zip
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$d" -p latest.yml -p latest-linux.yml -p latest-mac.yml -p 'SHA256SUMS-*' -p '*.exe' -p '*.AppImage' -p '*.dmg' -p '*.zip'
+          touch -a "$d/latest-mac.yml" "$d/SHA256SUMS-mac-x64" "$d/SHA256SUMS-mac-arm64" # empty reads as missing; check-draft goes by the draft's own list
           (cd "$d" && sha256sum -- *.exe *.AppImage *.dmg *.zip) > "$RUNNER_TEMP/sha256"
           (cd "$d" && sha512sum -- *.exe *.AppImage *.dmg *.zip) > "$RUNNER_TEMP/sha512"
           # The list, not releases/tags/<tag>: that one answers for published releases only.
@@ -249,7 +254,9 @@ jobs:
           answers "$base.atom" newest "releases/tag/$latest"
           answers "$base/download/$TAG/latest.yml" feed_version "$VERSION"
           answers "$base/download/$TAG/latest-linux.yml" feed_version "$VERSION"
-          answers "$base/download/$TAG/latest-mac.yml" feed_version "$VERSION"
+          if [ -n "$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[] | select(.name == "latest-mac.yml") | .name')" ]; then
+            answers "$base/download/$TAG/latest-mac.yml" feed_version "$VERSION"
+          fi
           started=$(gh run view "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" --json createdAt -q .createdAt)
           echo "::notice::$TAG published $(( ($(date +%s) - $(date -d "$started" +%s)) / 60 )) minutes after the run started"
 
@@ -257,7 +264,7 @@ jobs:
   # left without one gets its tag here, and only the draft is ever offered for deleting.
   failed:
     needs: [gate, release, installers, publish]
-    if: failure()
+    if: ${{ !cancelled() && needs.publish.result != 'success' && (needs.gate.result != 'success' || needs.gate.outputs.go == 'true') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     env:

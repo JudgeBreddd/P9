@@ -76,6 +76,16 @@ test('states follow electron-updater; install runs only once a download is ready
   assert.ok(lines.includes('state ready 1.0.1'));
 });
 
+test('a Mac says in words that the newest version has no Mac download; elsewhere a missing feed keeps its own message', async () => {
+  const missing = Object.assign(new Error('Cannot find latest-mac.yml in the latest release artifacts (https://example.invalid): HttpError: 404\n  at x'), { code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' });
+  for (const [platform, reason] of [['darwin', 'the newest version has no Mac download yet'], ['win32', missing.message.split('\n')[0]]]) {
+    const fake = new EventEmitter();
+    const updates = await startUpdater({ app: { isPackaged: true }, version: '1.0.0', log() {}, resources: await feed(), platform, env: {}, place: async () => null, load: async () => fake });
+    fake.emit('error', missing);
+    assert.deepEqual([updates.read().state, updates.read().reason], ['error', reason], platform);
+  }
+});
+
 // The window is told each change of state and each new whole percent, so the sidebar's arrow can fill without asking.
 test('each change of state and of the whole percent is pushed; a lower percent never goes back; percents are not logged', async () => {
   const fake = new EventEmitter(), told = [], lines = [];
