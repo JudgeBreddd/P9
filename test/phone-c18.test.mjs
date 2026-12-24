@@ -5,6 +5,7 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { remoteDaemon, root } from './helpers.mjs';
 import { phoneNext } from './phone-c16-helpers.mjs';
+import { CLI } from '../apps/server/agents.mjs';
 
 // c18: the phone's Rebuild + reload and lock routes (threat model rows 64 and 66), signed in from /next. The build is a stand-in
 // (P9_BUILD): the real pnpm build would rewrite apps/web/dist, which the other tests in this copy are serving.
@@ -118,10 +119,14 @@ test('c18 row 66: the phone turns the agent lock and File protection on and off 
   await mkdir(bin, { recursive: true });
   await writeFile(path.join(bin, 'codex'), '#!/bin/sh\nif [ "$1" = update ]; then echo "updated at $0"; exit 0; fi\necho "codex-cli 0.170.0"\n', { mode: 0o755 });
   const codexOf = (body) => body.programs.find((p) => p.id === 'codex');
-  assert.ok(codexOf((await server.desk('/setup/programs')).body).message.includes(bin), 'the desktop is told where it is');
+  await writeFile(path.join(bin, 'claude'), '#!/bin/sh\necho "1.0.0 (Claude Code)"\n', { mode: 0o755 });
+  // Too old: the version and what P9 needs, no path and no terminal command, since the row has an Update button.
+  for (const p of (await server.desk('/setup/programs')).body.programs) {
+    assert.equal(p.message, `${p.name} ${p.version} is too old for P9, which needs ${CLI[p.id].min} or newer.`);
+  }
   const listed = await server.remote('/setup/programs', { session });
   assert.deepEqual([listed.status, codexOf(listed.body).version, codexOf(listed.body).error], [200, '0.170.0', 'too-old']);
-  assert.match(codexOf(listed.body).message, /^Codex 0\.170\.0 is too old for P9/);
+  assert.equal(codexOf(listed.body).message, `Codex 0.170.0 is too old for P9, which needs ${CLI.codex.min} or newer.`);
   const updated = await post('/setup/programs/update', { agent: 'codex' });
   assert.deepEqual([updated.status, updated.body.before, updated.body.after, updated.body.output], [200, '0.170.0', '0.170.0', undefined]);
   assert.ok(!JSON.stringify([listed.body, updated.body]).includes(server.directory), 'no path reaches the phone');
