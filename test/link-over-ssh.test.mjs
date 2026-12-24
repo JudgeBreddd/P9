@@ -402,7 +402,7 @@ test('Link over ssh to a Windows machine: a lost connection is not a machine wit
 test('An ssh that cannot start ends the request to a Windows machine, not P9', { timeout: 30000, skip }, async (t) => {
   const b = await remoteDaemon(t), ssh = await sshTo(b.state), program = path.join(ssh.bin, 'ssh'), folder = path.join(ssh.top, 'link', 'gone');
   const tunnel = await connectWindows({ host: 'windows-b', ssh: program, folder });
-  t.after(() => tunnel.close());
+  t.after(() => { void tunnel.close(); }); // not awaited: it waits for every ssh, also one that never ran
   await rename(program, program + '-gone');
   // A new connection (a request may use one that is open already). An uncaught error would fail this test.
   const client = connect(path.join(folder, 'daemon.sock')); client.on('error', () => {});
