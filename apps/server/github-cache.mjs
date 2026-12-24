@@ -142,8 +142,8 @@ export function createGithubCache({ db, gh, why, changed = () => {}, now = () =>
   // A read, unless the newest one is younger than maxAge or GitHub's limits say to wait.
   const read = (maxAge = STALE_MS) => reading ?? (until > now() || now() - startedAt < (low ? Math.max(maxAge, SLOW_MS) : maxAge) || !linked().size ? Promise.resolve() : start());
   // After P9 changed something on GitHub: a read that starts after it. settled() waits for that one, so nothing shows the
-  // state from before the change as the answer to it.
-  const wrote = () => { const mine = after = (reading ?? Promise.resolve()).then(() => until > now() ? undefined : start()).finally(() => { if (after === mine) after = null; }); return mine; };
+  // state from before the change as the answer to it. wide: the repository whose labels or people changed, which only a wide read has.
+  const wrote = (wide) => { const mine = after = ((wide ? wides.get(lc(wide)) : reading) ?? Promise.resolve()).then(() => until > now() ? undefined : wide ? readWide(wide, 0) : start()).finally(() => { if (after === mine) after = null; }); return mine; };
 
   function readWide(repo, maxAge = WIDE_MS) {
     const key = lc(repo);

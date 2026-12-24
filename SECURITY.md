@@ -2415,7 +2415,7 @@ answers whichever screen the window loaded (https or http only).
     branch: the method, the base and how far behind too), and any change asks again. The rest can be undone and do not ask.
   - *Update branch* names the commit the view showed, to GitHub too: moved since, nothing happens. Not offered with
     conflicts. A rebase is refused while a chat on that branch is working, or was handed off to a terminal, where P9 cannot
-    see. The chats on the branch are then told it moved, in P9's own words.
+    see; one outside the project counts too when its folder is a checkout of the repository. The chats on the branch are then told it moved, in P9's own words.
   - *Continue* sends your message to the chat the pull request belongs to and to no other; you see the words first and can
     change them. P9's draft holds the number, link, check result, how far behind, and who commented; never the title, the
     text or a comment, which anyone can write.

@@ -120,15 +120,15 @@ test('the GitHub page\'s rows: one repository once, Needs me, ready first then o
 });
 
 test('the GitHub page\'s stalled PRs: quiet for as long as a chat may sit idle, no check running, and its chat at rest or none', () => {
-  const now = Date.parse('2026-12-01T12:00:00Z'), chats = ['running', 'stopped', 'idle', 'needs-review'].map((state) => ({ id: state, title: state, state })).concat({ id: 'asks', title: 'asks', state: 'stopped', asks: 1 });
+  const now = Date.parse('2026-12-01T12:00:00Z'), chats = ['running', 'stopped', 'idle', 'needs-review'].map((state) => ({ id: state, title: state, state })).concat({ id: 'asks', title: 'asks', state: 'stopped', asks: 1 }, { id: 'task', title: 'task', state: 'idle', running: true });
   const row = (over, more = {}) => rowsOf([{ repo: 'example/shop', projects: [], labels: [] }], { 'example/shop': { data: { me: 'me', stopAfter: 61, ...more,
     pulls: [{ number: 1, author: 'me', bot: false, checks: 'SUCCESS', labels: [], quietAt: '2026-12-01T10:00:00Z', chat: { id: 'stopped' }, ...over }] } } }, 'pulls', chats, now)[0];
   assert.equal(row({}).stalled, 'Nothing for 2 h: its chat is stopped, checks passed');
   assert.equal(row({ chat: { id: 'idle' }, checks: null }).stalled, 'Nothing for 2 h: its chat is idle, no checks');
   assert.equal(row({ chat: { id: 'gone', archived: true } }).stalled, 'Nothing for 2 h: its chat is archived, checks passed');
   assert.equal(row({ chat: null, author: 'renovate', bot: true }).stalled, 'Nothing for 2 h: no chat found, checks passed');
-  // Working, touched since, a check running, a chat on another machine, or a P9 too old to say: not stalled.
-  for (const over of [{ chat: { id: 'running' } }, { quietAt: '2026-12-01T11:00:00Z' }, { checks: 'PENDING' }, { chat: { id: 'elsewhere' } }, { quietAt: undefined }]) assert.equal(row(over).stalled, null, JSON.stringify(over));
+  // Working, its background task running, touched since, a check running, a chat on another machine, or a P9 too old to say: not stalled.
+  for (const over of [{ chat: { id: 'running' } }, { chat: { id: 'task' } }, { quietAt: '2026-12-01T11:00:00Z' }, { checks: 'PENDING' }, { chat: { id: 'elsewhere' } }, { quietAt: undefined }]) assert.equal(row(over).stalled, null, JSON.stringify(over));
   assert.equal(row({}, { stopAfter: undefined }).stalled, null);
   assert.equal(row({ quietAt: '2026-12-01T10:58:00Z' }, { stopAfter: 120 }).stalled, null);
   // Its chat waits on the user: Needs me, not stalled. So is anything else that needs them.

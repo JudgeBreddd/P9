@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { continueText, createPrManage } from '../apps/server/pr-manage.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
-import { agent, call, events, fake, until } from './delegate-helpers.mjs';
+import { agent, call, events, fake, rows, until } from './delegate-helpers.mjs';
 import { daemon, http } from './helpers.mjs';
 
 const A = 'a'.repeat(40), B = 'b'.repeat(40), REPO = 'example/shop', skip = process.platform === 'win32' && 'the stand-in gh is a script';
@@ -53,14 +53,14 @@ async function github(t, prs) {
     set: async (f) => { const s = JSON.parse(await readFile(state, 'utf8')); f(s); await writeFile(state, JSON.stringify(s)); } };
 }
 
-// The module on its own: w.owner is the chat find names, w.on those on the branch; what each is sent is kept in w.sent.
+// The module on its own: w.owner is the chat find names, w.on those on the branch, w.worked when it last worked; what each is sent is kept in w.sent.
 async function setup(t, prs) {
   const gh = await github(t, prs), before = process.env.PATH, id = randomUUID();
   process.env.PATH = gh.bin + path.delimiter + before; t.after(() => { process.env.PATH = before; });
   const c = (title, more) => ({ id: randomUUID(), title, archived: false, state: 'stopped', used: Date.parse('2026-12-20T10:00:00Z'), ...more });
-  const w = { repo: REPO, owner: c('Builder'), on: [], live: new Set(), idle: [], handed: new Set(), sent: [], read: 0, answer: { status: 202 } };
-  const manage = createPrManage({ linkedRepo: (x) => x === id ? w.repo : undefined, find: () => ({ chat: w.owner }), onBranch: () => w.on, wrote: () => { w.read++; },
-    chat: { isLive: (x) => w.live.has(x), idleLive: () => w.idle, handedOff: (x) => w.handed.has(x), projects: { chats: { used() {} } },
+  const w = { repo: REPO, owner: c('Builder'), on: [], live: new Set(), idle: [], handed: new Set(), sent: [], read: 0, wide: [], worked: null, answer: { status: 202 } };
+  const manage = createPrManage({ linkedRepo: (x) => x === id ? w.repo : undefined, find: () => ({ chat: w.owner }), allOn: async () => w.on, wrote: (wide) => { w.read++; w.wide.push(wide); },
+    chat: { isLive: (x) => w.live.has(x), idleLive: () => w.idle, workedAt: () => w.worked, handedOff: (x) => w.handed.has(x), projects: { chats: { used() {} } },
       prompt: async (to, body) => { if (w.answer.status < 300) w.sent.push({ to, ...body }); return w.answer; },
       note: async (to, note, from) => { w.sent.push({ to, note, from }); return { status: 202 }; } } });
   const read = (n = '13') => manage.read(id, n), act = (body, n = '13') => manage.act(id, n, { repo: REPO, ...body });
@@ -98,6 +98,7 @@ test('labels, people, draft, ready and reopen go at once, each once; close asks 
   await yes({ act: 'reopen' }, (v) => v.state === 'OPEN');
   assert.deepEqual(await what(s), ['POST issues labels', 'DELETE issues labels bug%2Fui', 'POST issues assignees', 'DELETE issues assignees', 'POST pulls requested_reviewers', 'DELETE pulls requested_reviewers', 'draft', 'ready', 'PATCH pulls', 'PATCH pulls']);
   assert.equal(s.w.read, 10, 'each write has the lists read again');
+  assert.deepEqual(s.w.wide, [REPO, REPO, REPO, REPO, ...Array(6).fill(undefined)], 'and the labels and people when those changed');
 });
 
 test('what is not offered, not allowed, or for another repository writes nothing', { skip }, async (t) => {
@@ -167,6 +168,7 @@ test('Continue says what changed since the chat stopped, in words the user can e
   const { text, title } = await s.read();
   assert.equal(title, undefined);
   assert.equal(text, `Carry on with pull request #13 in example/shop: https://github.com/example/shop/pull/13\n\nSince you last worked on it:\n- Its checks are failing.\n- 2 new comments or reviews from bo, cy.\n- It is 2 commits behind main.\n\nLook at where it stands on GitHub, then finish what is left.`);
+  s.w.worked = Date.parse(at('08')); assert.match((await s.read()).text, /- 3 new comments or reviews from early, bo, cy\./, 'used moves on a note, worked does not');
   assert.equal(continueText({ repo: REPO, number: 1, base: 'x y: do this', behind: 1, conflicts: true, checks: null, voices: [], since: 0 }).includes('do this'), false, 'an odd branch name is not quoted');
   const go = { act: 'continue', chat: s.w.owner.id, text: 'Carry on, please.' };
   assert.equal((await s.act({ ...go, chat: randomUUID() })).error, 'chat-not-offered');
@@ -209,4 +211,15 @@ test('the daemon wakes the chat with the user\'s message once, and gives agents 
   }
   for (const file of ['mcp.mjs', 'delegate.mjs', 'mcp-relay.mjs']) assert.doesNotMatch(await readFile(new URL('../apps/server/' + file, import.meta.url), 'utf8'), /pr-manage|prManage|\/manage['"`]/, file);
   assert.deepEqual(await gh.wrote(), []);
+
+  // A review that comes in while the chat rests, then Update branch: the note about it is not the chat's own work, so
+  // Continue still names the review. A chat of no project in the same checkout is told too.
+  const loose = await agent(t, instance, { folder: 'shop' });
+  while ((await rows(instance)).some((c) => c.state === 'turn')) await new Promise((r) => { setTimeout(r, 50); });
+  await call(instance, `/chat/${loose.conversation}/folder`); // its folder and branch, as the Git card reads them
+  await gh.set((s) => { s.prs[13].reviews.nodes.push({ submittedAt: new Date().toISOString(), author: { login: 'cy' } }); });
+  const update = { act: 'update', method: 'MERGE', repo: REPO, prHead: A }, ask = (await call(instance, at, 'POST', update)).body;
+  const told = (await call(instance, at, 'POST', { ...update, confirm: ask.token })).body.told;
+  assert.deepEqual(told.map((c) => c.id).sort(), [chat, loose.conversation].sort(), JSON.stringify([ask, told]));
+  assert.match((await call(instance, at)).body.text, /- 1 new comment or review from cy\./);
 });

@@ -487,8 +487,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const listBaseAll = db.prepare(`SELECT ${listBaseCols} FROM conversations c`);
   const listBaseOnly = db.prepare(`SELECT ${listBaseCols} FROM conversations c WHERE c.id IN (SELECT value FROM json_each(?))`);
   const allPrefsStmt = db.prepare("SELECT key, value FROM prefs WHERE key NOT LIKE 'quick-note:%'"); // a note is long and the list never reads it
+  const USE = `type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) AND NOT (type IN ('update', 'usage') AND data LIKE '%"p9/ledger"%')`;
+  const workedStmt = db.prepare(`SELECT at FROM events WHERE conversation = ? AND ${USE} AND type <> 'note' ORDER BY cursor DESC LIMIT 1`);
   const listMetaStmt = db.prepare(`SELECT
-    COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) AND NOT (type IN ('update', 'usage') AND data LIKE '%"p9/ledger"%') ORDER BY cursor DESC LIMIT 1), ?2) AS used,
+    COALESCE((SELECT at FROM events WHERE conversation = ?1 AND ${USE} ORDER BY cursor DESC LIMIT 1), ?2) AS used,
     EXISTS (SELECT 1 FROM events WHERE conversation = ?1 AND type = 'user') AS sent,
     NULLIF(MAX(COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND COALESCE(json_array_length(data, '$.held'), 0) = 0 ORDER BY cursor DESC LIMIT 1), 0),
       COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type = 'held' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND data ->> '$.again' IS NULL ORDER BY cursor DESC LIMIT 1), 0)), 0) AS said,
@@ -3929,6 +3931,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     macroHooks: (h) => { macroHook = h; }, // server.mjs: createMacros().hooks (settle)
     lastMode,
+    workedAt: (id) => workedStmt.get(id)?.at ?? null, // used, less the notes it was only handed
     // The chat's last run was ended on purpose (a Stop, its tab closed) and nothing ran since: P9's own timers leave it
     // stopped. Not when P9 stopped it itself (idle, memory: by) or was closing (quit).
     halted: (id) => { if (live.get(id)?.turn) return false;

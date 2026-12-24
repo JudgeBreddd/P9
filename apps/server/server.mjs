@@ -261,7 +261,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const git = createGit({ link: chat.macroLink, cache: github, chatOf: (...pr) => prReview.find(...pr).chat, stopAfter: () => chat.stopAfter() || STOP_AFTER, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
   const prComments = createPrComments({ linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request comments
   const prReview = createPrReview({ db: ledger.db, chat, link: chat.macroLink, linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request review
-  const prManage = createPrManage({ chat, linkedRepo: git.linkedRepo, find: prReview.find, onBranch: prReview.onBranch, wrote: github.wrote }); // SECURITY.md § Managing a pull request
+  const prManage = createPrManage({ chat, linkedRepo: git.linkedRepo, find: prReview.find, allOn: prReview.allOn, wrote: github.wrote }); // SECURITY.md § Managing a pull request
   const machine = createMachine({ db: ledger.db, version: VERSION });
   let links = null;
   const makeAuth = () => {

@@ -80,6 +80,7 @@ async function remoteUrl(cwd, remote) {
   return r.code === 0 ? r.stdout.replace(/\n$/, '') : '';
 }
 const sameRepo = (url, repo) => githubRepo(url)?.toLowerCase() === repo.toLowerCase();
+export const isCheckout = async (cwd, repo) => sameRepo(await remoteUrl(cwd, 'origin'), repo);
 
 export async function githubCheckout(folder, cwd) {
   if (!cwd) return { error: 'folder-unavailable' };

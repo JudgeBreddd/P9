@@ -4,7 +4,7 @@
 // none of its text goes into a message.
 import { createHash } from 'node:crypto';
 import { stillAuthorized } from './authority.mjs';
-import { ghApi, ghWhy, LIMITS } from './git-actions.mjs';
+import { ghApi, ghWhy, LIMITS, isCheckout } from './git-actions.mjs';
 import { MERGES } from './projects.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, OID = /^[0-9a-f]{40,64}$/;
@@ -80,22 +80,30 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
     try { return Object.entries(JSON.parse(value)?.workers ?? {}).flatMap(([id, w]) => { const m = PR_URL.exec(w?.pr ?? ''); return m ? [{ id, repo: m[1], number: Number(m[2]) }] : []; }); } catch { return []; }
   })).filter((w) => w.number === number && same(w.repo, repo)).map((w) => w.id);
   // A front chat's back lane is hidden from the user, so it is never a PR's chat.
-  const rows = (ids) => { const known = ids.filter((id) => UUID.test(id) && link.row(id) && !chat.laneOf(id)); return known.length ? chat.list(new Map(), known) : []; }; // last used first
+  const rows = (ids) => { const own = new Set(ids.filter((id) => UUID.test(id) && !chat.laneOf(id))); return own.size ? once('list', () => chat.list()).filter((c) => own.has(c.id)) : []; }; // last used first
 
   // The chats last seen on a branch, in a project linked to the repository, last used first.
   const onBranch = (repo, branch, archived = false) => rows(once(`${repo} ${archived}`, () => { const ids = new Set(chatsOf(repo, archived)); return ids.size ? link.chatsAt((id) => ids.has(id), archived) : []; }).filter((c) => c.branch === branch).map((c) => c.id));
 
+  // Every open chat on a branch, for a change that moves it under them: one of no linked project too, when its folder is
+  // a checkout of the repository.
+  async function allOn(repo, branch) {
+    const linked = new Set(chatsOf(repo, false)), at = link.chatsAt().filter((c) => c.branch === branch);
+    const here = await Promise.all(at.map((c) => linked.has(c.id) || isCheckout(c.folder, repo).catch(() => false)));
+    return rows(at.filter((_, i) => here[i]).map((c) => c.id));
+  }
+
   // The chat a PR belongs to: the user's own pick, a worker's PR link, the chat that opened it through P9 or was found
   // before, then a chat last seen on its branch. A fork's branch names nothing here. What is found is kept, so it
-  // outlives the branch and the folder. quick (a whole list): the archived chats' branches are not looked through, since
-  // the first look at each walks its events.
+  // outlives the branch and the folder. quick (a whole list): nothing is kept, as nobody opened the PR, and the archived
+  // chats' branches are not looked through, since the first look at each walks its events.
   function find(repo, number, branch, quick = false) {
     const key = 'pr-chat:' + at(repo, number), kept = get(key), had = kept?.chat && rows([kept.chat])[0];
     if (kept?.by === 'you' && (kept.chat === null || had)) return { chat: had || null, how: 'you' };
     const on = (archived) => branch && !(archived && quick) ? onBranch(repo, branch, archived)[0] : null;
     const worker = rows(workersOn(repo, number)).sort((a, b) => a.archived - b.archived)[0];
     const [found, how] = worker ? [worker, 'worker'] : had && (kept.by === 'opened' || !had.archived) ? [had, kept.by] : [on(false) ?? had ?? on(true) ?? null, 'branch'];
-    if (found && found.id !== kept?.chat) put(key, { chat: found.id, by: how });
+    if (found && !quick && found.id !== kept?.chat) put(key, { chat: found.id, by: how });
     return { chat: found, how: found ? how : null };
   }
   const brief = (c) => ({ id: c.id, title: c.title, archived: c.archived });
@@ -277,7 +285,7 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
 
   return {
     read: async (id, number) => { const s = await look(id, number); return s.view ?? s; },
-    act, watch, find, onBranch,
+    act, watch, find, allOn,
     // A pull request P9 opened from this chat (Open PR). The user's own pick stands.
     opened(id, repo, number) { const key = 'pr-chat:' + at(repo, number); if (get(key)?.by !== 'you') put(key, { chat: id, by: 'opened' }); },
   };

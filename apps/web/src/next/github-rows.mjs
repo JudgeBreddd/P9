@@ -72,11 +72,12 @@ export function mainWords(main, now) {
 }
 
 const WAITS = 'waiting on you';
-// The PR's chat, as the daemon names it, with its state as a word: '' when this page does not have the chat.
+// The PR's chat, as the daemon names it, with its state as a word: '' when this page does not have the chat. One whose
+// turn is over but whose background task runs is working.
 export function chatOf(mine, chats) {
   if (!mine) return null;
   const c = chats.find((x) => x.id === mine.id);
-  return { id: mine.id, title: c?.title ?? mine.title, state: (c ?? mine).archived ? 'archived' : !c ? '' : c.state === 'needs-review' || c.asks ? WAITS : c.state === 'running' ? 'working' : c.state === 'stopped' ? 'stopped' : 'idle' };
+  return { id: mine.id, title: c?.title ?? mine.title, state: (c ?? mine).archived ? 'archived' : !c ? '' : c.state === 'needs-review' || c.asks ? WAITS : c.state === 'running' || c.running ? 'working' : c.state === 'stopped' ? 'stopped' : 'idle' };
 }
 // Nobody is on a PR: no commit, comment or review for as long as an idle chat may sit (stopAfter, minutes; a P9 too old to
 // say it has none), no check running, and its chat at rest or not found.

@@ -41,8 +41,8 @@ export function continueText({ repo, number, base, behind, conflicts, checks, vo
 // What the chats on the branch are told after Update branch.
 export const movedText = ({ repo, number, method, base, head }) => `The branch of pull request #${number} in ${repo} was updated on GitHub: ${method === 'REBASE' ? `it was rebased onto ${branchWord(base)}, so its commits have new IDs` : `${branchWord(base)} was merged into it`}${head ? `. It is now at commit ${head}` : ''}. Fetch it and bring your local branch up to it before you commit or push again.`;
 
-// linkedRepo: git-actions' (a chat's or a project's ID). find, onBranch: pr-review.mjs's. wrote(): GitHub changed, read it again.
-export function createPrManage({ chat, linkedRepo, find, onBranch, wrote = () => {} }) {
+// linkedRepo: git-actions' (a chat's or a project's ID). find, allOn: pr-review.mjs's. wrote(wide): GitHub changed, read it again (github-cache.mjs).
+export function createPrManage({ chat, linkedRepo, find, allOn, wrote = () => {} }) {
   const busy = new Set(); // one act per PR at a time
   const api = (args, body) => ghApi(body === undefined ? args : [...args, '--input', '-'], { input: body === undefined ? undefined : JSON.stringify(body), timeout: LIMITS.prMs });
   const graphql = (query, vars) => api(['graphql', '-f', 'query=' + query, ...Object.entries(vars).flatMap(([k, v]) => ['-f', `${k}=${v}`])]);
@@ -79,13 +79,13 @@ export function createPrManage({ chat, linkedRepo, find, onBranch, wrote = () =>
     const s = await look(id, number); if (s.error) return s;
     const { id: _, voices, title, branch, checks, ...p } = s.p;
     return { status: 200, repo: s.repo, number: s.n, ...p, chat: s.owner ? brief(s.owner) : null,
-      text: continueText({ ...s.p, repo: s.repo, number: s.n, since: s.owner?.used ?? Infinity }) };
+      text: continueText({ ...s.p, repo: s.repo, number: s.n, since: s.owner ? chat.workedAt(s.owner.id) ?? s.owner.used : Infinity }) };
   }
 
   // A chat whose work a rewritten branch would break: anything P9 sees in flight (a turn, a background task, a message
   // waiting), or handed off to a terminal, where P9 cannot see. ponytail: a job left running by a finished shell is not seen.
   const working = (c) => !c.archived && (['turn', 'stopping', 'moving'].includes(c.state) || (chat.isLive(c.id) && !chat.idleLive().includes(c.id)) || chat.handedOff(c.id));
-  const chatsOn = (repo, n, branch) => { const own = find(repo, n, branch).chat, on = branch ? onBranch(repo, branch) : []; return [...(own && !own.archived && !on.some((c) => c.id === own.id) ? [own] : []), ...on]; };
+  const chatsOn = async (repo, n, branch) => { const on = branch ? await allOn(repo, branch) : [], own = find(repo, n, branch).chat; return [...(own && !own.archived && !on.some((c) => c.id === own.id) ? [own] : []), ...on]; };
 
   const ACTS = {
     // A label must be one the repository has: GitHub would make an unknown one.
@@ -101,14 +101,14 @@ export function createPrManage({ chat, linkedRepo, find, onBranch, wrote = () =>
     ready: ({ p }) => p.state !== 'OPEN' ? refuse(409, 'pr-closed') : !p.can.edit ? refuse(409, 'not-allowed') : !p.draft ? null : { query: READY, vars: { i: p.id } },
     close: ({ p, pr }) => p.state !== 'OPEN' ? null : !p.can.close ? refuse(409, 'not-allowed') : { args: ['--method', 'PATCH', pr], body: { state: 'closed' }, ask: {} },
     reopen: ({ p, pr }) => p.state === 'OPEN' ? null : p.state !== 'CLOSED' || !p.can.reopen ? refuse(409, 'not-allowed') : { args: ['--method', 'PATCH', pr], body: { state: 'open' } },
-    update: ({ repo, n, p }, b) => {
+    update: async ({ repo, n, p }, b) => {
       if (p.state !== 'OPEN') return refuse(409, 'pr-closed');
       if (p.head !== b.prHead) return refuse(409, 'pr-moved');
       if (p.conflicts) return refuse(409, 'pr-conflicts');
       if (!p.behind) return refuse(409, 'not-behind');
       if (!p.can.branch) return refuse(409, 'not-allowed');
-      const busyChat = () => { const c = b.method === 'REBASE' && chatsOn(repo, n, p.branch).find(working); return c ? refuse(409, 'chat-working', { chat: brief(c) }) : null; };
-      return busyChat() ?? { query: UPDATE, vars: { i: p.id, h: p.head, m: b.method }, ask: { method: b.method, base: p.base, behind: p.behind }, last: busyChat };
+      const c = b.method === 'REBASE' && (await chatsOn(repo, n, p.branch)).find(working);
+      return c ? refuse(409, 'chat-working', { chat: brief(c) }) : { query: UPDATE, vars: { i: p.id, h: p.head, m: b.method }, ask: { method: b.method, base: p.base, behind: p.behind } };
     },
   };
   function people(p, now, b, route, field) {
@@ -139,7 +139,7 @@ export function createPrManage({ chat, linkedRepo, find, onBranch, wrote = () =>
 
   async function change(id, s, b) {
     const { repo, n, p } = s;
-    const todo = ACTS[b.act]({ ...s, at: `repos/${repo}/issues/${n}`, pr: `repos/${repo}/pulls/${n}` }, b);
+    const todo = await ACTS[b.act]({ ...s, at: `repos/${repo}/issues/${n}`, pr: `repos/${repo}/pulls/${n}` }, b);
     if (!todo) return { status: 200, done: b.act, already: true };
     if (todo.error) return todo;
     if (todo.ask) {
@@ -149,18 +149,17 @@ export function createPrManage({ chat, linkedRepo, find, onBranch, wrote = () =>
     }
     stillAuthorized();
     if (linkedRepo(id) !== repo) return refuse(409, 'github-link-changed');
-    const late = todo.last?.(); if (late) return late; // a chat that started since the read
     const x = todo.query ? await graphql(todo.query, todo.vars) : await api(todo.args, todo.body);
-    let head = null;
+    let head = null; const changed = () => void wrote(['label', 'assignee'].includes(b.act) ? repo : undefined);
     if (x.code !== 0) {
       if (['missing', 'signed-out'].includes(ghWhy(x))) return refuse(502, 'gh-' + ghWhy(x));
-      void wrote();
+      changed();
       const no = refusedOutright(x), now = b.act === 'update' ? await pull(repo, n) : null;
       if (no) return refuse(409, now?.head && now.head !== p.head ? 'pr-moved' : 'step-failed', { output: said(x) });
       // Cut off: it may have landed. An update shows in the head commit; the rest shows in the view, read again.
       if (!now?.head || now.head === p.head || now.behind) return refuse(502, 'manage-unknown', { output: said(x) });
       head = now.head;
-    } else void wrote();
+    } else changed();
     if (b.act === 'assignee' && b.on && x.code === 0) {
       let got = []; try { got = JSON.parse(x.stdout).assignees.map((a) => lc(a.login)); } catch {}
       if (!got.includes(lc(b.name))) return refuse(409, 'not-assigned'); // GitHub leaves out one it cannot assign and says nothing
@@ -169,7 +168,7 @@ export function createPrManage({ chat, linkedRepo, find, onBranch, wrote = () =>
     try { head ??= JSON.parse(x.stdout).data.updatePullRequestBranch.pullRequest.headRefOid; } catch {}
     const text = movedText({ repo, number: n, method: b.method, base: p.base, head: OID.test(head) && head !== p.head ? head : null });
     const told = [];
-    for (const c of chatsOn(repo, n, p.branch)) {
+    for (const c of await chatsOn(repo, n, p.branch)) {
       const r = await Promise.resolve(chat.note(c.id, text, 'user', 'You, from the pull request')).catch(() => null);
       if (r?.status < 300) told.push(brief(c));
     }
