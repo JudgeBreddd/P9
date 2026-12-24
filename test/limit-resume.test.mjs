@@ -15,8 +15,10 @@ function fake(t, on = true) {
     CREATE TABLE events (cursor INTEGER PRIMARY KEY, conversation TEXT, type TEXT, data TEXT)`);
   const s = { db, now: 1_800_000_000_000, sent: [], limits: {}, place: null, goal: null, answer: { status: 202 }, reads: 0 };
   s.event = (id, type, data = {}) => Number(db.prepare('INSERT INTO events (conversation, type, data) VALUES (?, ?, ?)').run(id, type, JSON.stringify(data)).lastInsertRowid);
-  const take = (id, text, more) => { s.sent.push([id, text]); s.during?.(); if (s.answer.status < 300 || s.answer.saved) s.event(id, 'user', { text, from: 'p9', ...more }); return Promise.resolve(s.answer); };
-  const chat = { db, lastGoal: () => s.goal, prompt: (id, body, _, from) => { assert.equal(body.when, 'idle'); assert.equal(from, 'p9'); return take(id, body.text); }, command: (id, text) => take(id, text, { command: true }) };
+  // before: while the message is still starting; during: as it goes; stored: once it is in the chat, before the answer.
+  const take = async (id, text, still, more) => { await s.before?.(); if (!still()) return { status: 409, error: 'cancelled' };
+    s.sent.push([id, text]); s.during?.(); if (s.answer.status < 300 || s.answer.saved) s.event(id, 'user', { text, from: 'p9', ...more }); await s.stored?.(); return s.answer; };
+  const chat = { db, lastGoal: () => s.goal, resumeAfterLimit: (id, { command, text }, still) => take(id, command ?? text, still, command && { command: true }) };
   s.resume = createLimitResume({ chat, now: () => s.now, gate: () => s.place, usage: async () => { s.reads += 1; return { limits: s.limits }; } });
   if (on) s.resume.setOn(true);
   // A chat whose turn did some work and then met the limit. more.work false: the limit came before any answer.
@@ -198,7 +200,7 @@ test('P9 off past the reset sends it once; over a day late, or a reset over a we
 
 test('a paused sprint, the agent lock or an open question holds it, for days too; a failed start is tried again', async (t) => {
   const s = fake(t);
-  let released = 0;
+  let released = 0; // twice for each send: asked before the plans are read, then taken
   s.limit('a');
   s.place = { hold: 'sprint-paused' };
   for (let i = 0; i < 50; i += 1) await s.after(HOUR);
@@ -215,7 +217,102 @@ test('a paused sprint, the agent lock or an open question holds it, for days too
   assert.equal(await s.after(MIN), 2);
   s.answer = { status: 202 };
   assert.equal(await s.after(MIN), 3);
-  assert.equal(released, 3);
+  assert.equal(released, 6);
+});
+
+test('a Stop with the setting off holds once it goes on', async (t) => {
+  for (const [name, stop] of Object.entries({ Stop: (s) => assert.equal(dropWait(s.db, 'a'), false), "Don't resume": async (s) => assert.deepEqual(await s.resume.act('a', 'cancel'), { error: 'not-waiting' }) })) {
+    const s = fake(t, false);
+    s.limit('a');
+    await stop(s);
+    s.resume.setOn(true);
+    assert.equal(s.resume.view('a').waiting, false, name);
+    assert.equal(await s.after(HOUR + MARGIN), 0, name);
+  }
+});
+
+test("the user's own Resume now before the reset leaves the automatic one as it was", async (t) => {
+  for (const time of ['named again', 'not named']) {
+    const s = fake(t), resetsAt = s.now + HOUR;
+    s.limit('a', { resetsAt });
+    for (let i = 0; i < 4; i += 1) { s.now += MIN; assert.deepEqual(await s.resume.act('a', 'now'), {}); s.now += 1000; s.hitAgain('a', time === 'not named' ? null : resetsAt); }
+    assert.deepEqual([s.resume.view('a').off, s.resume.view('a').at], [null, resetsAt + MARGIN], time);
+    s.now = resetsAt;
+    assert.equal(await s.after(MARGIN - 1), 4, time);
+    assert.equal(await s.after(1), 5, time);
+  }
+  for (const answer of [{ status: 500, error: 'failed' }, { status: 500, error: 'config-failed', saved: true }]) {
+    const s = fake(t);
+    s.limit('a');
+    s.answer = answer;
+    for (let i = 0; i < 5; i += 1) assert.deepEqual(await s.resume.act('a', 'now'), { error: answer.error });
+    s.answer = { status: 202 };
+    assert.equal(await s.after(HOUR), 5, 'not before the reset');
+    assert.equal(await s.after(MARGIN), 6);
+    assert.equal(s.sent[5][1], GO_ON);
+  }
+});
+
+test('Resume at reset on a limit long past goes at the next check', async (t) => {
+  const s = fake(t, false);
+  s.limit('a');
+  s.now += HOUR + MARGIN + 2 * OVERDUE;
+  assert.deepEqual(await s.resume.act('a', 'at-reset'), {});
+  assert.equal(await s.after(MIN), 1);
+});
+
+test('plans are not read while a due chat is held, nor again for a chat nobody chose to resume', async (t) => {
+  const s = fake(t);
+  let released = 0;
+  s.limit('a');
+  s.place = { hold: 'sprint-paused' };
+  for (let i = 0; i < 5; i += 1) await s.after(HOUR);
+  s.place = { release: () => { released += 1; } };
+  const asked = s.event('a', 'approval', { request: 'r' });
+  await s.after(MIN);
+  assert.equal(s.reads, 0);
+  s.db.prepare('DELETE FROM events WHERE cursor = ?').run(asked);
+  assert.equal(await s.after(MIN), 1);
+  assert.equal(s.reads, 1);
+  assert.equal(released, 2, 'the place asked for before the read, and the one the send took');
+  const off = fake(t, false);
+  off.limit('a', { resetsAt: null });
+  off.limits = { claude: { fiveHour: { usedPercent: 40, resetsAt: off.now + HOUR }, asOf: off.now + MARGIN } };
+  for (let i = 0; i < 10; i += 1) await off.after(15 * MIN);
+  assert.equal(off.reads, 1);
+  off.resume.setOn(true);
+  assert.equal(await off.after(MIN), 1, 'the setting still resumes it');
+});
+
+test('what the user does while a resume is on its way wins', async (t) => {
+  const acts = {
+    'the setting off': (s) => s.resume.setOn(false),
+    "Don't resume": (s) => s.resume.act('a', 'cancel'),
+    'a Stop': (s) => dropWait(s.db, 'a'),
+    'the chat stopped': (s) => s.event('a', 'stopped'),
+  };
+  for (const [name, act] of Object.entries(acts)) {
+    const s = fake(t);
+    s.limit('a');
+    s.before = () => act(s);
+    assert.equal(await s.after(HOUR + MARGIN), 0, name + ' before the message is stored');
+    s.before = null;
+    assert.equal(await s.after(HOUR), 0, name + ' before the message is stored, later');
+    for (const saved of [true, false]) {
+      const r = fake(t);
+      r.limit('a');
+      r.answer = { status: 500, error: 'failed', saved };
+      r.stored = () => act(r);
+      assert.equal(await r.after(HOUR + MARGIN), 1, name);
+      r.answer = { status: 202 };
+      r.stored = null;
+      assert.equal(await r.after(HOUR), 1, `${name}, then a refusal${saved ? ' after the message was stored' : ''}`);
+    }
+  }
+  const s = fake(t, false);
+  s.limit('a');
+  s.before = () => assert.equal(dropWait(s.db, 'a'), true);
+  assert.deepEqual(await s.resume.act('a', 'now'), { error: 'cancelled' }, 'a Stop of the resume the user asked for');
 });
 
 test('a message or a Stop while the resume is refused is not undone', async (t) => {
@@ -281,4 +378,18 @@ test('a daemon keeps the wait over a restart, sends it once when due, and Stop e
   assert.equal(sent.length, 1);
   assert.match(sent[0].data.text, /^\[p9\] Your Codex usage limit has reset\. The last message got no answer\. It was from the user:\n\nlimit-error /);
   assert.equal((await events(instance, stopped)).filter((e) => e.type === 'user').length, 1);
+});
+
+test('a Stop while the resume is still starting sends nothing', { timeout: 120000 }, async (t) => {
+  const instance = await start(t, { P9_NOTE_MS: '1500' });
+  const chat = (await call(instance, '/chat', 'POST', { provider: 'codex' })).body.conversation;
+  await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'limit-error Your usage limit is reached, try again in 2 hours.' });
+  await until(instance, (e) => e.conversation === chat && e.type === 'limited');
+  const now = call(instance, `/chat/${chat}/limit`, 'POST', { action: 'now' });
+  await pause(400);
+  assert.equal((await call(instance, `/chat/${chat}/cancel`, 'POST', {})).status, 200);
+  assert.equal((await now).body.error, 'cancelled');
+  assert.equal((await events(instance, chat)).filter((e) => e.type === 'user').length, 1);
+  assert.equal((await call(instance, `/chat/${chat}/limit`)).body.limit.off, 'cancelled');
+  assert.equal((await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'hello' })).status, 202, 'the chat takes a message again');
 });
