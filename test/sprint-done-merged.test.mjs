@@ -31,7 +31,7 @@ async function attach(t, instance, conversation) {
 }
 
 test('O164 done means merged: the worker\'s ring counts a merged item only — a passed-but-unmerged item stays 0/3, a ticked box with no merge moves nothing, the merge moves it to 1/3', { timeout: 300000 }, async (t) => {
-  // O611: the daemon's wall clock, stepped from here (the ms in `clock`); its monotonic clock is left alone.
+  // The daemon's wall clock, stepped from here (the ms in `clock`); its monotonic clock is left alone.
   let clock;
   const instance = await daemon(t, undefined, false, async ({ workspace }) => {
     clock = path.join(workspace, '..', 'clock');
