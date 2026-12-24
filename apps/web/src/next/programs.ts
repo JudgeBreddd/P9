@@ -5,7 +5,7 @@ import { phoneChat } from "./phone-chat.mjs"
 // GET /setup/programs: the version here, npm's newest, and the official commands. error: not-installed, no-version, too-old.
 export type Program = { id: string; name: string; version: string | null; latest: string | null; error: string | null; message: string | null; install: string; update: string }
 export const chat = (action: string, body: object = {}): Promise<{ status: number; body: any }> => {
-  const w = (window as any).p9
+  const w = window.p9
   return (w?.chat?.bind(w) ?? phoneChat())(action, body).catch(() => ({ status: 503, body: { error: "daemon-unavailable" } }))
 }
 const newer = (a: string, b: string) => {

@@ -18,11 +18,6 @@ export type RemoteStatus = {
   knownHosts?: { file: string; line: number }; install?: Install; sshAsk?: SshAsk; keyOffer?: { id: number }; keeping?: Keeping
 }
 type Answer = { ok?: boolean; error?: string }
-type Bridge = {
-  server?: (host: string | null) => Promise<unknown>; sshAnswer?: (answer: string | null) => Promise<unknown>
-  remoteAdmin?: (password: string) => Promise<Answer>; remoteKeep?: (yes: boolean, remember: boolean) => Promise<unknown>
-  sshKey?: (yes: boolean, never: boolean) => Promise<Answer>
-}
 type AdminAsk = { title: string; lead: string; need: string[]; command: string; ok: string; error: string }
 type KeepAsk = { host: string; keep: boolean; offer: boolean }
 
@@ -31,7 +26,7 @@ const PERSON = /^ssh-(refused|cancelled|failed)$/
 const RETRY = /^ssh-(refused|cancelled|failed|host-key-changed|key-needed)$/
 
 export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus; ask: () => void }) {
-  const p9 = (window as unknown as { p9?: Bridge }).p9
+  const p9 = window.p9
   const host = r.host ?? "", ok = r.status === "ok", i = r.install, phase = i?.phase
   // The remote this window has shown connected; once shown, a slow or failed poll opens nothing (main reconnects on its own),
   // only a login that needs the person does.
@@ -54,7 +49,7 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
     setAdmin(a)
   }
   const openInstallAdmin = () => askAdmin({ title: "P9 needs a few tools on " + host, lead: "Only an admin can add them. Type your admin password and P9 adds them, then carries on:",
-    need: i?.need ?? [], command: i?.command ?? "", ok: "Install", error: i?.error === "wrong-password" ? WRONG : "" }, (pw) => p9!.remoteAdmin!(pw))
+    need: i?.need ?? [], command: i?.command ?? "", ok: "Install", error: i?.error === "wrong-password" ? WRONG : "" }, (pw) => p9.remoteAdmin(pw))
 
   React.useEffect(() => {
     // Main stopped waiting for the password (the login timed out or ended): its window goes, and the layer comes back.
@@ -124,7 +119,7 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
   const k = r.keeping
   const noteClick = (k?.phase === "refused" || k?.phase === "wrong-password") && k.command
     ? () => askAdmin({ title: "Make P9 always on for " + host, lead: "For P9 to keep running after you sign out, your account there needs one admin setting.",
-      need: [], command: k.command!, ok: "Make it always on", error: k.phase === "wrong-password" ? WRONG : "" }, (pw) => p9!.remoteAdmin!(pw))
+      need: [], command: k.command!, ok: "Make it always on", error: k.phase === "wrong-password" ? WRONG : "" }, (pw) => p9.remoteAdmin(pw))
     : () => { setNoteBusy(true); flying.current = true; void p9?.remoteKeep?.(true, false).finally(settle) }
 
   const err = r.error ?? ""

@@ -26,7 +26,7 @@ export function PhoneBento() {
 }
 
 type P9Mission = (action: string, body: object) => Promise<{ status: number; body?: { text?: string; fix?: unknown; error?: string; conversation?: string } } | null>
-const mission = (): P9Mission => (window as unknown as { p9: { mission: P9Mission } }).p9.mission
+const mission = (): P9Mission => window.p9.mission
 
 // The desktop's Bento focus: the full, editable board, as the old screen's (k9-board.mjs startBoard, window.p9 its bridge).
 // openChat shows a chat the board made; openFolder opens the Files panel on that workspace folder; a card's p9open(path)

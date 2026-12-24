@@ -30,7 +30,6 @@ const Pets = part(() => import("./pets"), "PetsGroup")
 const BentoPage = lazy(() => import("./settings-bento"))
 const Sessions = part(() => import("./session-controls"))
 const Sprints = part(() => import("./settings-delegation"))
-const p9 = () => (window as any).p9
 
 export function Row({ title, note, bad, children }: { title: string; note?: string; bad?: boolean; children: React.ReactNode }) {
   return (
@@ -59,8 +58,8 @@ export function FocusBox({ f }: { f: Focus }) {
 }
 
 // The two daemon settings General shows: the window's bridge, else a phone's own request; nothing in a page with neither.
-const greetingCall = (body?: { show: boolean }): any => p9() ? p9().terminal?.("greeting", body ?? {}) : onPhone() ? phoneRequest(body ? "POST" : "GET", "/terminal-greeting", body) : undefined
-const usageCall = (): any => p9() ? p9().usage?.() : onPhone() ? phoneRequest("GET", "/usage") : undefined
+const greetingCall = (body?: { show: boolean }): any => window.p9 ? window.p9.terminal?.("greeting", body ?? {}) : onPhone() ? phoneRequest(body ? "POST" : "GET", "/terminal-greeting", body) : undefined
+const usageCall = (): any => window.p9 ? window.p9.usage?.() : onPhone() ? phoneRequest("GET", "/usage") : undefined
 function General({ follow, runners, close, stop, show }: { follow: (on: boolean) => void; runners: () => Runners; close: () => void; stop?: () => void; show?: boolean }) {
   const s = React.useSyncExternalStore(settings.subscribe, settings.get)
   // null: P9 did not answer, so the row is off until Settings opens again (the old screen's rule).
@@ -83,19 +82,19 @@ function General({ follow, runners, close, stop, show }: { follow: (on: boolean)
   // One change at a time: the box is off until the daemon answers, so two quick changes cannot land out of order.
   const usageTabs = async (show: boolean) => {
     setTab({ on: show, busy: true, failed: false })
-    const r = await (p9() ? p9().telemetryTab(show) : phoneRequest("POST", "/telemetry-tab", { show })).catch(() => null)
+    const r = await (window.p9 ? window.p9.telemetryTab(show) : phoneRequest("POST", "/telemetry-tab", { show })).catch(() => null)
     setTab((t) => (r?.status === 200 ? { on: r.body.show, busy: false, failed: false } : { on: !t.on, busy: false, failed: true }))
   }
-  const docs = () => Promise.resolve().then(() => p9().openDocs())
+  const docs = () => Promise.resolve().then(() => window.p9.openDocs())
     .catch(() => say({ kind: "not opened", txt: "The docs did not open.", level: "warn" }, true))
   return (
     <div className="flex flex-col divide-y divide-border">
       <Row title="P9 docs" note="The P9 guide, on GitHub.">
         {/* A phone has no window bridge to open them: a plain link does. */}
-        {p9()?.openDocs ? <Button variant="outline" size="sm" onClick={docs}>P9 docs on GitHub</Button>
+        {window.p9?.openDocs ? <Button variant="outline" size="sm" onClick={docs}>P9 docs on GitHub</Button>
           : <a className={buttonVariants({ variant: "outline", size: "sm" })} href="https://github.com/JudgeBreddd/P9/blob/main/docs/guide.md" target="_blank" rel="noreferrer">P9 docs on GitHub</a>}
       </Row>
-      {p9()?.chat && (
+      {window.p9?.chat && (
         <Row title="Setup" note="The setup wizard: the workspace folder, your name and what is still to do.">
           <Button variant="outline" size="sm" onClick={() => { close(); openSetup() }}>Setup</Button>
         </Row>
@@ -119,18 +118,18 @@ function General({ follow, runners, close, stop, show }: { follow: (on: boolean)
             onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur() }} />
         </Row>
       )}
-      {(p9()?.terminal || onPhone()) && (
+      {(window.p9?.terminal || onPhone()) && (
         <Box title="Show the shell's welcome message in terminals" on={want ?? greet !== false} busy={greet == null}
           note={greet === null ? "P9 did not answer; try again in a moment." : "Off: new terminals skip the greeting and get P9_NO_GREETING=1 for your shell config. Terminals already open keep theirs."}
           change={greeting} />
       )}
-      {(p9()?.telemetryTab || onPhone()) && (
+      {(window.p9?.telemetryTab || onPhone()) && (
         <Box title="Show Tokens and Cost in Usage" on={tab.on} busy={tab.busy} change={usageTabs}
           note={tab.failed ? "P9 did not answer; try again in a moment." : "Off: Usage shows Limits alone, on every screen. P9 still records every turn."} />
       )}
       <Sprints />
       {/* Only a window that keeps pets (a phone has none, as on the old phone page). */}
-      {s && p9()?.listPets && <Pets runners={runners} />}
+      {s && window.p9?.listPets && <Pets runners={runners} />}
       <Security follow={follow} />
       <Privacy />
       <Sessions stop={stop} show={show} />
@@ -168,14 +167,14 @@ const answer = (p: Promise<any>) => p.then((r) => (r?.status === 200 ? r.body : 
 const onOf = (b: any): boolean | null => (typeof b?.on === "boolean" ? b.on : null)
 // A phone has no window bridge: the daemon's own routes, as the old phone page's Settings asks them.
 const where = (key: Key) => (key === "protect" ? "/file-protection" : "/agent-lock")
-const read = (key: Key) => answer(!p9() ? phoneRequest("GET", where(key)) : key === "protect" ? p9().fileProtection() : p9().chat("lock", {}))
-const write = (key: Key, want: boolean, rev?: string) => answer(!p9() ? phoneRequest("POST", where(key), { on: want, ...(rev && { rev }) })
-  : key === "protect" ? p9().fileProtection(want, ...(rev ? [rev] : [])) : p9().chat("setLock", { on: want, ...(rev && { rev }) }))
+const read = (key: Key) => answer(!window.p9 ? phoneRequest("GET", where(key)) : key === "protect" ? window.p9.fileProtection() : window.p9.chat("lock", {}))
+const write = (key: Key, want: boolean, rev?: string) => answer(!window.p9 ? phoneRequest("POST", where(key), { on: want, ...(rev && { rev }) })
+  : key === "protect" ? window.p9.fileProtection(want, ...(rev ? [rev] : [])) : window.p9.chat("setLock", { on: want, ...(rev && { rev }) }))
 function Security({ follow }: { follow: (on: boolean) => void }) {
   const [state, setState] = React.useState<{ lock: OnOff; protect: OnOff }>({ lock: undefined, protect: undefined })
   const [busy, setBusy] = React.useState(false)
   const [, redraw] = React.useReducer((n: number) => n + 1, 0)
-  const phone = onPhone(), hasLock = phone || !!p9()?.chat, hasProtect = phone || !!p9()?.fileProtection
+  const phone = onPhone(), hasLock = phone || !!window.p9?.chat, hasProtect = phone || !!window.p9?.fileProtection
   React.useEffect(() => {
     if (hasLock) read("lock").then((b) => setState((s) => ({ ...s, lock: onOf(b) })))
     if (hasProtect) read("protect").then((b) => setState((s) => ({ ...s, protect: onOf(b) })))
@@ -217,7 +216,7 @@ function Security({ follow }: { follow: (on: boolean) => void }) {
       )}
       <Box title={SECURITY.warn[0]} on={warnsLoose()} busy={busy || !known} change={(v) => { setWarnsLoose(v); redraw() }}
         note={known ? SECURITY.warn[1] : modesNote()} />
-      {p9()?.openLink && (
+      {window.p9?.openLink && (
         <Box title={SECURITY.links[0]} on={!localStorage.getItem("p9-link-ok")} busy={busy} note={SECURITY.links[1]}
           change={(v) => { if (v) localStorage.removeItem("p9-link-ok"); else localStorage.setItem("p9-link-ok", "1"); redraw() }} />
       )}
@@ -232,12 +231,12 @@ function Security({ follow }: { follow: (on: boolean) => void }) {
 // The old screen's Privacy group: the usage ping's switch, only in a build with an address (SECURITY.md § Usage ping).
 function Privacy() {
   const [ping, setPing] = React.useState<{ address: boolean; on: boolean } | null>(null)
-  React.useEffect(() => { p9()?.ping?.().then(setPing, () => {}) }, [])
+  React.useEffect(() => { window.p9?.ping?.().then(setPing, () => {}) }, [])
   if (!ping?.address) return null
   return (
     <div data-slot="settings-privacy" className="flex flex-col divide-y divide-border">
       <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Privacy</span>
-      <Box title="Send a usage ping" on={ping.on} busy={false} note={PING_NOTE} change={(on) => p9().ping(on).then(setPing, () => {})} />
+      <Box title="Send a usage ping" on={ping.on} busy={false} note={PING_NOTE} change={(on) => window.p9.ping(on).then(setPing, () => {})} />
     </div>
   )
 }
@@ -247,7 +246,7 @@ function Privacy() {
 type Busy = (id: string | null) => void
 const service = async (repair: boolean, setBusy: Busy) => {
   setBusy(repair ? "mtRepair" : "mtRestart")
-  const r = await (repair ? p9().repairService() : p9().restartService()).catch(() => ({ error: (repair ? "repair" : "restart") + "-failed" }))
+  const r = await (repair ? window.p9.repairService() : window.p9.restartService()).catch(() => ({ error: (repair ? "repair" : "restart") + "-failed" }))
   setBusy(null)
   const note = serviceNote(r, repair)
   if (note) say(note, true)
@@ -255,8 +254,8 @@ const service = async (repair: boolean, setBusy: Busy) => {
 const rebuild = async (setBusy: Busy) => {
   setBusy("mtRebuild")
   // A phone asks the daemon (POST /rebuild); built, the page loads again with the new build. A window's rebuild reloads it.
-  const r = await (p9() ? p9().rebuild() : phoneRequest("POST", "/rebuild", {}).then((x) => x.body)).catch(() => ({ error: "build-failed" }))
-  if (r.rebuilt && !p9()) return location.reload()
+  const r = await (window.p9 ? window.p9.rebuild() : phoneRequest("POST", "/rebuild", {}).then((x) => x.body)).catch(() => ({ error: "build-failed" }))
+  if (r.rebuilt && !window.p9) return location.reload()
   setBusy(null)
   if (r.error) say({ kind: "not rebuilt", txt: "Could not rebuild P9 (" + r.error + (r.detail ? ": " + r.detail : "") + ")", level: "bad" }, true)
 }
@@ -324,19 +323,19 @@ export function PhoneUpdate() {
 // The desktop's P9 row in the Updates popover: main's updater (p9:updates), as the old Settings row read it.
 export function DesktopUpdate() {
   const [u, setU] = React.useState<Updates | null>(null)
-  const ask = React.useCallback((a?: object) => p9().updates(...(a ? [a] : [])).then(setU, () => {}), [])
-  React.useEffect(() => { if (p9()?.updates) ask() }, [ask])
+  const ask = React.useCallback((a?: object) => window.p9.updates(...(a ? [a] : [])).then(setU, () => {}), [])
+  React.useEffect(() => { if (window.p9?.updates) ask() }, [ask])
   React.useEffect(() => {
     if (!u || !["checking", "downloading"].includes(u.state)) return
     const t = setTimeout(() => ask(), 2000)
     return () => clearTimeout(t)
   }, [u, ask])
-  const shown = u ?? (p9()?.openUpdates ? { state: "off" } : null)
+  const shown = u ?? (window.p9?.openUpdates ? { state: "off" } : null)
   if (!shown) return null
   return (
     <Row title="P9" note={updateLine(shown)} bad={shown.state === "error"}>
       {shown.state === "ready" ? <Button size="sm" onClick={() => ask({ install: true })}>Restart to update</Button>
-        : opens(shown) ? <Button variant="outline" size="sm" onClick={() => p9().openUpdates()}>Check now</Button>
+        : opens(shown) ? <Button variant="outline" size="sm" onClick={() => window.p9.openUpdates()}>Check now</Button>
         : <>{shown.state === "idle" && !shown.available && <UpToDate />}
           <Button variant="outline" size="sm" disabled={["off", "checking", "downloading"].includes(shown.state)} onClick={() => ask({ check: true })}>Check now</Button></>}
     </Row>
@@ -351,8 +350,8 @@ type Updates = { state: string; nightly?: boolean } & Record<string, unknown>
 function Maintenance() {
   const [u, setU] = React.useState<Updates | null>(null)
   const [busy, setBusy] = React.useState<string | null>(null)
-  const ask = React.useCallback((a?: object) => p9().updates(...(a ? [a] : [])).then(setU, () => {}), [])
-  React.useEffect(() => { if (p9()?.updates) ask() }, [ask])
+  const ask = React.useCallback((a?: object) => window.p9.updates(...(a ? [a] : [])).then(setU, () => {}), [])
+  React.useEffect(() => { if (window.p9?.updates) ask() }, [ask])
   // A check or download in progress: its next state, while the window is open.
   React.useEffect(() => {
     if (!u || !["checking", "downloading"].includes(u.state)) return
@@ -362,7 +361,7 @@ function Maintenance() {
   // A phone: Rebuild + reload when the daemon runs from source (GET /rebuild), as the old phone page offers it.
   const phone = onPhone(), [build, setBuild] = React.useState<{ available?: boolean; running?: boolean } | null>(null)
   React.useEffect(() => { if (phone) void phoneRequest("GET", "/rebuild").then((r) => setBuild(r.status === 200 ? r.body : null)) }, [phone])
-  const shown = u ?? (p9()?.openUpdates ? { state: "off" } : null)
+  const shown = u ?? (window.p9?.openUpdates ? { state: "off" } : null)
   const run = Object.fromEntries(Object.entries(MAINTAIN).map(([id, go]) => [id, () => go(setBusy)]))
   return (
     <div data-slot="settings-maintenance" className="flex flex-col divide-y divide-border">
@@ -385,7 +384,7 @@ export function SettingsWindow({ open, close, follow, runners, at, reloadProfile
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
   React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
   // A phone has every page but Dev Focus, which holds only this computer's own switches; a page with no daemon has General alone.
-  const pages = p9()?.chat ? PAGES : onPhone() ? PAGES.filter((n) => n !== "Dev Focus") : []
+  const pages = window.p9?.chat ? PAGES : onPhone() ? PAGES.filter((n) => n !== "Dev Focus") : []
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) close() }}>
       {open && (

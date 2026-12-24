@@ -16,8 +16,7 @@ export type Job = {
 }
 type Start = { ssh: string; password?: string; update?: true }
 
-const p9 = () => (window as { p9?: { chat?: (action: string, body?: unknown) => Promise<{ status: number; body?: any }>; openLink?: (href: string) => Promise<unknown> } }).p9
-const ask = (body: unknown) => Promise.resolve(p9()?.chat?.("machineLink", body)).catch(() => null)
+const ask = (body: unknown) => Promise.resolve(window.p9?.chat?.("machineLink", body)).catch(() => null)
 const RUNNING = new Set(["connecting", "installing", "updating", "address", "linking"])
 const RECENT_MS = 10 * 60_000
 const SYSTEM = { linux: "Linux", windows: "Windows", macos: "macOS" }

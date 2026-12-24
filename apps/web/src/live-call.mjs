@@ -37,3 +37,5 @@ export async function liveCall(chat, action, payload = {}, sendCap = 600000) {
   } finally { clearTimeout(timer); }
   return { r, body, start };
 }
+// A sprint page's call through the window's bridge: the answer, or an empty one.
+export const bridgeCall = (action, body) => liveCall(window.p9?.chat, action, body).then(x => x.r, () => ({}));

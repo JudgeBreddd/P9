@@ -14,10 +14,6 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { machineLine, machineName, type Machine } from "./machine"
 
-type Bridge = {
-  server: (host?: string | null) => Promise<unknown>; serverOff?: () => Promise<unknown>
-  remoteState?: (host: string) => Promise<string>; getStatus?: () => Promise<{ status?: string; error?: string }>
-}
 // Each machine's row says how it stands, as the old menu: a saved or last-used
 // remote is asked whether P9 runs there; the remote in use, whether this window still reaches its P9.
 type Said = [dot: "off" | "ok" | "warn" | "bad" | "wait", say: string]
@@ -31,7 +27,7 @@ const DOT = { off: "bg-muted-foreground/30", ok: "bg-success", warn: "bg-status-
 export default function ServerMenu({ line, machine, reread, addMachine }: {
   line: string; machine: Machine | null; reread: () => void; addMachine: () => void
 }) {
-  const p9 = (window as unknown as { p9: Bridge }).p9
+  const p9 = window.p9
   const { host = null, last = null, remotes = [], hosts = [] } = machine ?? {}
   // The remote in use and the last one used first, as the old menu.
   const all = [...new Set([host, last, ...remotes, ...hosts])].filter((h): h is string => !!h)
@@ -44,8 +40,8 @@ export default function ServerMenu({ line, machine, reread, addMachine }: {
     const probed = all.filter((h) => h === host || remotes.includes(h) || h === last)
     setSaid(Object.fromEntries(probed.map((h) => [h, ["wait", "Checking…"] as Said])))
     for (const h of probed) {
-      if (h === host) p9.getStatus?.().then((s) => put(h)(own(IN_USE, s.status === "ok" ? "ok" : s.error ?? "") ?? PROBE.unreachable), () => {})
-      else p9.remoteState?.(h).then((st) => put(h)(own(PROBE, st) ?? PROBE.unreachable), () => {})
+      if (h === host) p9.getStatus?.().then((s: { status?: string; error?: string }) => put(h)(own(IN_USE, s.status === "ok" ? "ok" : s.error ?? "") ?? PROBE.unreachable), () => {})
+      else p9.remoteState?.(h).then((st: string) => put(h)(own(PROBE, st) ?? PROBE.unreachable), () => {})
     }
   }
   // A row: its dot, its name, how it stands. A machine not asked about (only saved or last-used ones are) has a grey dot.

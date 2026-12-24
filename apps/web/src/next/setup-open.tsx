@@ -10,7 +10,6 @@ export function setupDone(s: any): Record<string, boolean> { return { workspace:
 export const STEP_NAMES: Record<string, string> = { workspace: 'workspace folder', agents: 'agent sign-in', mission: 'Bento files', terminal: 'terminal' };
 
 export type Setup = Record<string, any> | null
-const p9 = () => (window as any).p9
 let setup: Setup = null, open = false, startAt: string | null = null, expired: string | null = null
 const listeners = new Set<() => void>()
 const tell = () => listeners.forEach((fn) => fn())
@@ -26,10 +25,10 @@ const failing = (s: Setup) => !!s && rowsOf(s).some((r) => !r.done)
 
 // /setup through the chat bridge; null when the daemon does not answer, or this window runs on a remote that does not.
 export async function loadSetup(): Promise<Setup> {
-  if (!p9()?.chat) return null
-  const st = await p9().getStatus?.().catch(() => null)
+  if (!window.p9?.chat) return null
+  const st = await window.p9.getStatus?.().catch(() => null)
   if (st?.mode === "server" && st.status !== "ok") return null
-  const r = await p9().chat("setup", {}).catch(() => null)
+  const r = await window.p9.chat("setup", {}).catch(() => null)
   return r?.status === 200 ? r.body : null
 }
 export const setupStore = {
@@ -62,9 +61,9 @@ export const skipSetup = () => { try { localStorage.setItem("p9-welcome-skipped"
 // The first start (the same mark the old screen keeps, so a computer already set up there is not asked again): the
 // wizard opens itself while a check fails and setup was not skipped. Every start reads /setup once for the bell's row.
 export async function firstStart() {
-  if (!p9()?.chat) return
+  if (!window.p9?.chat) return
   let walked = true
-  if (p9().firstRun !== false) try { walked = !!localStorage.getItem("p9-walked"); localStorage.setItem("p9-walked", "1") } catch { /* private window */ }
+  if (window.p9.firstRun !== false) try { walked = !!localStorage.getItem("p9-walked"); localStorage.setItem("p9-walked", "1") } catch { /* private window */ }
   await checkSetup()
   if (!walked && !skipped() && failing(setup)) openSetup()
 }

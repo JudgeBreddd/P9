@@ -13,7 +13,7 @@ type Answer = { status?: number; body?: any }
 type Copy = { id: string; source: string; applied: boolean }
 // A call that throws answers like a refusal, so every caller has one shape to read.
 const mission = (action: string, body: object = {}): Promise<Answer> =>
-  Promise.resolve().then(() => (window as any).p9.mission(action, body)).catch((e: Error) => ({ status: 0, body: { error: e?.message || String(e) } }))
+  Promise.resolve().then(() => window.p9.mission(action, body)).catch((e: Error) => ({ status: 0, body: { error: e?.message || String(e) } }))
 const WHERE = "this computer"
 
 const heading = (text: string) => <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{text}</h3>

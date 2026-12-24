@@ -10,7 +10,7 @@ import { ChevronLeftIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
-import { liveCall } from "../live-call.mjs"
+import { bridgeCall as call } from "../live-call.mjs"
 import { copy } from "../helpers.mjs"
 import { lastModels, lastPickers, pickerKind } from "../model-lists.mjs"
 import { Pick } from "./settings"
@@ -21,10 +21,6 @@ import { Ring } from "./workers"
 type Answer = { status?: number; body?: any }
 type Item = { id: string; text: string; role?: string; ticked?: boolean; phase?: number; review?: { state: string; fixes?: number } }
 
-const p9 = () => (window as any).p9
-// Writes carry an operation ID and are asked again under it when unsure (live-call.mjs); the read is a plain call.
-const call = (action: string, body: object): Promise<Answer> =>
-  liveCall((a: string, b: object) => p9().chat(a, b), action, body).then((x: { r: Answer }) => x.r, () => ({}))
 const READ_MS = 5000
 
 // done of total as a ring; none drawn while there is nothing to count.
@@ -46,7 +42,7 @@ function ChatRow({ w, s, end, doneWord, onOpenChat }: { w: any; s: any; end: boo
   const [st, word] = stands(w), q = w.work, pct = ctxPct(w.context), L = w.look, mine = lookItems(w, s) as string[][]
   const name = w.key ?? w.title ?? "this chat"
   // The chat's own call (the old screen's too); a throw answers as a refusal with its message.
-  const go = (a: string, b: object): Promise<Answer> => p9().chat(a, { id: w.chat, ...b }).catch((e: Error) => ({ status: 0, body: { error: e?.message || String(e) } }))
+  const go = (a: string, b: object): Promise<Answer> => window.p9.chat(a, { id: w.chat, ...b }).catch((e: Error) => ({ status: 0, body: { error: e?.message || String(e) } }))
   // While one press is out the others wait, so two answers never cross in the line beside them.
   const act = async (a: string) => {
     if (busy) return
@@ -151,7 +147,7 @@ export default function SprintPage({ lead, project, onBack, onOpenChat, onSetup,
 
   const read = React.useCallback(async () => {
     const mine = ++n.current
-    const r: Answer = await p9().chat("sprintStatus", { sprint: lead }).catch(() => ({}))
+    const r: Answer = await window.p9.chat("sprintStatus", { sprint: lead }).catch(() => ({}))
     if (mine !== n.current) return
     if (r.status === 200) { setS(r.body); setErr("") } else setErr(r.body?.detail || r.body?.error || "P9 did not answer")
   }, [lead])
@@ -181,7 +177,7 @@ export default function SprintPage({ lead, project, onBack, onOpenChat, onSetup,
     setCleaned(cleanText(await call("cleanSprint", { lead })))
     setCleaning(false)
   }
-  const apply = (shown: string) => press(async () => applySaid(await Promise.resolve().then(() => p9().mission("sprintApply", { id: lead, shown })).catch((e: Error) => ({ body: { error: e?.message } }))))
+  const apply = (shown: string) => press(async () => applySaid(await Promise.resolve().then(() => window.p9.mission("sprintApply", { id: lead, shown })).catch((e: Error) => ({ body: { error: e?.message } }))))
 
   const t = s && tally(s), end = s?.closed, c = end && s.copy
   const row: Sprint | null = s && { lead, title: "", prep: false, paused: !!s.paused, merge: !!s.standing_merge, closed: end, files: [] }

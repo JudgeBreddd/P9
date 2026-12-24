@@ -8,8 +8,7 @@ export type Saved = { zoom: number; name: string } & Record<string, unknown>
 export type Focus = "chat" | "dev" | "bento"
 export type Runners = { agents: { id: string; name: string }[]; profiles: { id: string; name: string; models: string[]; baseUrl: string; secret?: "key" | "command" | "none" }[] }
 
-const p9 = () => (window as any).p9
-export const onPhone = () => !p9() && !!document.querySelector('meta[name="p9-remote"]')
+export const onPhone = () => !window.p9 && !!document.querySelector('meta[name="p9-remote"]')
 
 let saved: Saved | null = null
 const listeners = new Set<() => void>()
@@ -18,7 +17,7 @@ let loading = false
 export const settings = {
   get: () => saved,
   subscribe: (fn: () => void) => {
-    if (!loading && p9()?.getSettings) { loading = true; p9().getSettings().then(set, () => { loading = false }) }
+    if (!loading && window.p9?.getSettings) { loading = true; window.p9.getSettings().then(set, () => { loading = false }) }
     listeners.add(fn)
     return () => void listeners.delete(fn)
   },
@@ -28,7 +27,7 @@ let want: Saved | null = null, asks = 0
 export const save = (patch: Partial<Saved> | ((now: Saved) => Partial<Saved>)) => {
   const mine = ++asks, now = want ?? saved!
   want = { ...now, ...(typeof patch === "function" ? patch(now) : patch) }
-  return p9().setSettings(want).then(set, () => say({ kind: "not saved", txt: "P9 did not save that setting; try again in a moment.", level: "warn" }, true))
+  return window.p9.setSettings(want).then(set, () => say({ kind: "not saved", txt: "P9 did not save that setting; try again in a moment.", level: "warn" }, true))
     .finally(() => { if (mine === asks) want = null })
 }
 export const zoomNow = () => (want ?? saved!).zoom

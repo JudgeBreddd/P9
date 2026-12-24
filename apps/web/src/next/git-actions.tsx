@@ -97,7 +97,7 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
   }
   const view = async () => {
     const failed = () => tell({ txt: "The pull request did not open.", level: "warn" }, true)
-    const openLink = (window as any).p9?.openLink
+    const openLink = window.p9?.openLink
     // A browser opens a tab only inside the tap, so it opens the address the card already has, asking nothing first.
     if (!openLink && !github) {
       const known = (menuItems(st, pr) as { action: string; url?: string }[]).find((i) => i.action === "view-pr")?.url

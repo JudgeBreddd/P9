@@ -17,7 +17,6 @@ import type { MacroOut } from "./macro-form"
 
 const MacroOutput = part(() => import("./macro-form"), "MacroOutput")
 
-const p9 = () => (window as any).p9
 // The terminal step only where P9 uses tmux (null: not on this system).
 const stepsOf = (s: Setup) => ["welcome", "workspace", "pick", "agents", ...(s?.tmux === null ? [] : ["terminal"]), "you", "done"]
 const ADMIN_NAMES: Record<string, string> = { tmux: "tmux", ssh: "SSH client" }
@@ -26,7 +25,7 @@ type Note = { error?: string; detail?: string; info?: string }
 type Agent = SignInAgent & { pick: string }
 const refused = { status: 503, body: { error: "daemon-unavailable" } }
 // GET /agents, once it answers (an older remote's has no short: its name then).
-const readAgents = () => p9().chat("agents", {}).then((r: any) => r?.status === 200 ? r.body.agents.map((a: any) => ({ short: a.name, ...a })) as Agent[] : null, () => null)
+const readAgents = () => window.p9.chat("agents", {}).then((r: any) => r?.status === 200 ? r.body.agents.map((a: any) => ({ short: a.name, ...a })) as Agent[] : null, () => null)
 
 export function SetupWizard({ open, close }: { open: boolean; close: () => void }) {
   const [s, setS] = React.useState<Setup>(setupStore.get())
@@ -50,7 +49,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   const known = React.useRef<Agent[] | null>(null)
   const started = React.useRef<Record<string, boolean>>({}), termFor = React.useRef("")
   const refresh = React.useCallback(async () => {
-    const [r, l, a] = await Promise.all([loadSetup(), p9().agentLogin?.("state").catch(() => null), known.current ?? readAgents()])
+    const [r, l, a] = await Promise.all([loadSetup(), window.p9.agentLogin?.("state").catch(() => null), known.current ?? readAgents()])
     known.current = a; setAgents(a); setLogin(l?.status === 200 ? l.body : {})
     // Only a sign-in started in this open counts: the daemon keeps its last login's exit, and a terminal sign-in never sets one.
     const e = setupStore.expired()
@@ -61,8 +60,8 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   React.useEffect(() => {
     if (!open) return
     setNotes({}); setName(null); setPicked(null); setCode(""); setPw({}); setRemoteCommand(null); started.current = {}; setI(0); moved.current = false
-    void p9().getStatus?.().then((st: any) => setMode(st?.mode ?? ""), () => {})
-    void p9().ping?.().then(setPing, () => {})
+    void window.p9.getStatus?.().then((st: any) => setMode(st?.mode ?? ""), () => {})
+    void window.p9.ping?.().then(setPing, () => {})
     const at = setupStore.startAt()
     // The read picks the step the wizard opens on, unless the user has already moved on (a slow read must not take them
     // back) or this open has closed (a late read from an earlier open must not pick the next open's step).
@@ -83,7 +82,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   // never before (a Skip on an earlier step saves nothing), so leaving it ticked is yes and unticking is no. An answer
   // from this round is left as it is.
   React.useEffect(() => {
-    if (open && key === "you" && ping?.address && !ping.asked) p9().ping(true).then(setPing, () => {})
+    if (open && key === "you" && ping?.address && !ping.asked) window.p9.ping(true).then(setPing, () => {})
   }, [open, key, ping])
   const fail = (error: string, detail = "", retry = !PW_ERR.includes(error)) => {
     const [cause, fix] = (WIZ_ERR as Record<string, string[]>)[error] || ["That did not work (" + error + ").", "Retry."]
@@ -98,7 +97,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   }
   const change = async () => {
     setBusy(true)
-    const r = await p9().workspaceChange().catch(() => ({ error: "daemon-unavailable" }))
+    const r = await window.p9.workspaceChange().catch(() => ({ error: "daemon-unavailable" }))
     setBusy(false)
     note("workspace", r?.error ? r : null)
     void refresh()
@@ -111,7 +110,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   const install = async () => {
     if (notes.pick?.error) { note("pick", null); return go(i + 1) }
     setBusy(true)
-    const r = await p9().chat("installAgents", Object.fromEntries(all.map(({ id }) => [id, on.includes(id)]))).catch(() => refused)
+    const r = await window.p9.chat("installAgents", Object.fromEntries(all.map(({ id }) => [id, on.includes(id)]))).catch(() => refused)
     setBusy(false); setPicked(on)
     note("pick", r.status === 200 ? null : { error: r.body?.error || String(r.status), detail: r.body?.detail })
     if (r.status === 200) go(i + 1)
@@ -120,7 +119,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   // The agent's own sign-in, run by the daemon: start, open its page, send the pasted code, or stop it.
   const signIn = async (act: "start" | "open" | "code" | "stop", a: string) => {
     setBusy(true)
-    const r = await (act === "code" ? p9().agentLogin("code", a, code.trim()) : p9().agentLogin(act, a)).catch(() => refused)
+    const r = await (act === "code" ? window.p9.agentLogin("code", a, code.trim()) : window.p9.agentLogin(act, a)).catch(() => refused)
     setBusy(false)
     // The window says a page opened only when main opened it.
     note(a, r.status >= 400 ? { error: r.body?.error || String(r.status), detail: r.body?.detail } : act === "open" && r.body?.opened ? { info: "Opened the sign-in page in your browser. Sign in there, then enter the code." } : null)
@@ -139,14 +138,14 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     if (r.body?.terminal) { note(k, null); termFor.current = k; return setTerm({ name, terminal: r.body.terminal, say }) }
     note(k, { error: r.body?.error || String(r.status), detail: r.body?.command ? "Run it yourself in a terminal: " + r.body.command : "" })
   }
-  const desk = !!p9()?.adminInstall // the desktop app: a phone's daemon routes have no terminal ones
+  const desk = !!window.p9?.adminInstall // the desktop app: a phone's daemon routes have no terminal ones
   const notInstalled = (name: string) => <p className="text-sm text-status-interrupted" data-slot="wiz-not-installed">{name} is not installed. It does not come with P9: install it, then sign in once in a terminal.</p>
   // tmux or ssh on this computer: the password goes to desktop main once, and the field is emptied first.
   const adminInstall = async (id: string) => {
     const password = pw[id] ?? ""
     setPw((o) => ({ ...o, [id]: "" }))
     setBusy(true)
-    const r = password ? await p9().adminInstall(id, password).catch(() => ({ error: "admin-failed" })) : { error: "password-empty" }
+    const r = password ? await window.p9.adminInstall(id, password).catch(() => ({ error: "admin-failed" })) : { error: "password-empty" }
     setBusy(false)
     note(id, r?.ok ? null : { error: r?.error || "admin-failed" })
     void refresh()
@@ -154,7 +153,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   // On a remote: the remote computes its own command (shown here), then the password runs it there; one check per password.
   const remoteCheck = async () => {
     setBusy(true)
-    const r = await p9().remoteDepsCheck().catch(() => ({ error: "remote-deps-failed" }))
+    const r = await window.p9.remoteDepsCheck().catch(() => ({ error: "remote-deps-failed" }))
     setBusy(false)
     setRemoteCommand(r?.command ?? null)
     note("rdeps", r?.command ? null : { error: r?.error || "remote-deps-failed" })
@@ -164,7 +163,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     setPw((o) => ({ ...o, rdeps: "" }))
     if (!password) return note("rdeps", { error: "password-empty" })
     setBusy(true)
-    const r = await p9().remoteDeps(password).catch(() => ({ error: "admin-failed" }))
+    const r = await window.p9.remoteDeps(password).catch(() => ({ error: "admin-failed" }))
     setBusy(false)
     setRemoteCommand(null)
     if (r?.error === "wrong-password") await remoteCheck()
@@ -188,7 +187,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     body = <>
       <p className="text-sm">A few checks make P9 yours: a workspace folder it can write to{s?.tmux === null ? " and" : ","} an agent you are signed in to{s?.tmux === null ? "" : " and the terminal"}. About five minutes.</p>
       <p className="text-xs text-muted-foreground">Skip any time. The Set up card then waits in the Notification Center until every check passes.</p>
-      {p9()?.server && <Row name="Work on a remote over ssh?" note="This window can use P9 on another machine. Once connected, you choose how P9 runs there: kept running, so your phone and this desktop reach it any time, or only while you are connected. A remote with no P9 yet gets it installed when you say so.">
+      {window.p9?.server && <Row name="Work on a remote over ssh?" note="This window can use P9 on another machine. Once connected, you choose how P9 runs there: kept running, so your phone and this desktop reach it any time, or only while you are connected. A remote with no P9 yet gets it installed when you say so.">
         <Button variant="outline" size="sm" onClick={() => setRemote((v) => !v)}>{remote ? "Hide" : "Connect to a remote"}</Button>
       </Row>}
       {remote && <Remote />}
@@ -198,7 +197,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     body = <>
       <Row name="Folder" note={<span className="font-mono" data-slot="wiz-workspace">{s!.workspace}</span>}><Yes ok={!!s!.writable} good="P9 can write here" bad="P9 cannot write here" /></Row>
       <p className="text-xs text-muted-foreground">This is your main working folder while you use P9. You can change it any time in Settings. If you have no workspace or project folder you prefer, P9 makes one for you. Changing it restarts P9's background service: running chats, scripts and terminals stop.</p>
-      {p9()?.workspaceChange && <div className="py-2"><Button variant="outline" size="sm" disabled={busy} onClick={change}>Change the folder</Button></div>}
+      {window.p9?.workspaceChange && <div className="py-2"><Button variant="outline" size="sm" disabled={busy} onClick={change}>Change the folder</Button></div>}
       {!s!.writable && fail("workspace-unwritable")}
       {notes.workspace?.error && fail(notes.workspace.error, notes.workspace.detail)}
     </>
@@ -233,7 +232,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
             {desk && s![a + "Cli"] && !signedIn && !login[a]?.running && agent.signIn !== "external" && <div className="flex items-center gap-2">
               <span className="flex-1 text-xs text-muted-foreground">Or sign in with {agent.short}'s own command in a P9 terminal.</span>
               <Button size="sm" variant="outline" aria-label={"Run " + agent.short + "'s sign-in in a terminal"} disabled={busy}
-                onClick={() => inTerminal(a, () => p9().chat("agentTerminal", { agent: a, action: "login" }), "Sign in to " + agent.short, "Follow what " + agent.short + " prints, then close this and Retry:")}>Sign in in a terminal</Button>
+                onClick={() => inTerminal(a, () => window.p9.chat("agentTerminal", { agent: a, action: "login" }), "Sign in to " + agent.short, "Follow what " + agent.short + " prints, then close this and Retry:")}>Sign in in a terminal</Button>
             </div>}
             {info?.error && fail(info.error, info.detail)}
           </AgentSignIn>
@@ -244,7 +243,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     // What P9 cannot carry: the reason first, then why it needs the admin password, then the command. In the desktop app on
     // its own computer the password field and Install run it; on a remote, the remote shows its command and asks there.
     const admin = (s!.dependencies || []).filter((x: any) => x.admin), ours = (id: string) => ["tmux", "ssh"].includes(id)
-    const here = !!p9()?.adminInstall && mode !== "server", there = !!p9()?.remoteDeps && mode === "server"
+    const here = !!window.p9?.adminInstall && mode !== "server", there = !!window.p9?.remoteDeps && mode === "server"
     title = admin.length ? "Admin password required" : "Terminal"
     body = admin.length ? <>
       {admin.map((x: any) => {
@@ -262,7 +261,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
                 {/* The desktop types only ssh's command into a P9 terminal; any other is copied. */}
                 <code className="flex-1 font-mono text-xs" data-slot="wiz-command">{x.command}</code>
                 {desk && x.id === "ssh" ? <Button size="sm" variant="outline" aria-label={"Run the " + n + " command in a terminal"} disabled={busy}
-                  onClick={() => inTerminal(x.id, () => p9().chat("adminTerminal", { id: x.id }), "Install " + n, "Read it, press Enter, then type your password there:")}>Run in a terminal</Button>
+                  onClick={() => inTerminal(x.id, () => window.p9.chat("adminTerminal", { id: x.id }), "Install " + n, "Read it, press Enter, then type your password there:")}>Run in a terminal</Button>
                   : <Button size="sm" variant="outline" aria-label={"Copy the " + n + " command"} onClick={() => navigator.clipboard?.writeText(x.command).then(() => note(x.id, { info: "Copied." }), () => {})}>Copy</Button>}
               </div>
               <p className="text-xs text-muted-foreground">{x.id === "tmux" ? "P9's terminals need tmux, so run it in your own terminal app, then Retry." : desk && x.id === "ssh" ? "Types it into a P9 terminal. Read it, press Enter, then type your password there." : "Run it in your own terminal app and type your password there, then Retry."}</p>
@@ -293,7 +292,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
         <Input aria-label="Your name" className="w-48" maxLength={40} autoComplete="off" spellCheck={false} disabled={!saved}
           value={name ?? saved?.name ?? ""} onChange={(e) => setName(e.target.value)} onBlur={keepName} />
       </Row>
-      {ping?.address && <Box title="Send a usage ping" on={ping.on} busy={false} note={PING_NOTE} change={(on) => p9().ping(on).then(setPing, () => {})} />}
+      {ping?.address && <Box title="Send a usage ping" on={ping.on} busy={false} note={PING_NOTE} change={(on) => window.p9.ping(on).then(setPing, () => {})} />}
     </>
     )
   } else {
@@ -323,7 +322,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
           </> : key === "agents" && !(s && (setupDone(s) as Record<string, boolean>).agents) ? <>
             <span className="text-xs text-muted-foreground">Sign in to one to go on, or Skip.</span>
             <Button disabled>Next</Button>
-          </> : !last && <Button onClick={() => { keepName(); go(i + 1) }}>{key !== "welcome" ? "Next" : p9()?.server ? "Set up this computer" : "Start"}</Button>}
+          </> : !last && <Button onClick={() => { keepName(); go(i + 1) }}>{key !== "welcome" ? "Next" : window.p9?.server ? "Set up this computer" : "Start"}</Button>}
         </DialogFooter>
       </DialogContent>
       {term && <MacroOutput out={term} phone={false} close={() => { setTerm(null); if (termFor.current === setupStore.expired()) clearExpired(); void refresh() }} />}

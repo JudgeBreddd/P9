@@ -27,13 +27,12 @@ function onUpdate(u: any) {
   if (n.a.steps) alertWindow.show(notices.get().at(-1)!)
   if (typeof u.host === "string" && AFTER_CHECK.has(u.phase) && Array.isArray(u.missing)) setupApply(u.host, { type: "update", phase: u.phase, missing: u.missing })
 }
-const p9 = () => (window as any).p9
 let wired = false
 export function wireRemoteNotices() {
-  if (wired || !p9()?.onServerUpdate) return
+  if (wired || !window.p9?.onServerUpdate) return
   wired = true
   for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith("eh-setup:")) draw(k.slice(9), read(k.slice(9)), false) }
-  p9()?.onServerUpdate?.(onUpdate)
+  window.p9?.onServerUpdate?.(onUpdate)
   // The last event, for a window that loads after it (a saved remote reconnecting at launch, a reload mid-update).
-  p9()?.serverUpdate?.().then(onUpdate, () => {})
+  window.p9?.serverUpdate?.().then(onUpdate, () => {})
 }

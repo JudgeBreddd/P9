@@ -27,5 +27,5 @@ export function applyTheme(id: string, save = true) {
   // dark rule builds the colours from a theme's own --nc and --nh, so under an unknown id they come out empty.
   if (id && set()) { html.dataset.theme = id; if (!set()) { delete html.dataset.theme; id = "" } }
   if (save) try { localStorage.setItem(KEY, id) } catch { /* a private window: this visit only */ }
-  ;(window as any).p9?.look?.(editorLook()).catch(() => {})
+  window.p9?.look?.(editorLook()).catch(() => {})
 }

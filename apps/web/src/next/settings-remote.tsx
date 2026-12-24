@@ -10,7 +10,6 @@ import { chosenName, machineName } from "./machine"
 import { ownChat, toLogin } from "./phone-chat.mjs"
 import { LINKED_WINDOW, YourMachines } from "./your-machines"
 
-const p9 = () => (window as any).p9
 // The Send files limits (label, unit, most).
 // The most of each is desktop/xfer.mjs XFER_LIMITS, which refuses past it whatever is saved.
 const LIMITS: Record<string, [string, string, number]> = { fileMiB: ["Largest file to send", "MiB", 65536], files: ["Most files in one send", "files", 200000], sendGiB: ["Most data in one send", "GiB", 1024] }
@@ -29,7 +28,7 @@ function NameBox({ host, s, saved }: { host: string; s: Server; saved: (names: R
   const commit = async (el: HTMLInputElement) => {
     const v = el.value.trim()
     if (v === now) { el.value = now; return }
-    const r = await p9().remotes("name", host, v).catch(() => null)
+    const r = await window.p9.remotes("name", host, v).catch(() => null)
     saved(r?.names ?? null)
     if (r) dispatchEvent(new Event("p9:machine-names")); else el.value = now
   }
@@ -45,14 +44,14 @@ export function Remote() {
   const [err, setErr] = React.useState("")
   // The remote whose key offer was just armed: its row says what happens next, as nothing else changes until then.
   const [keyArmed, setKeyArmed] = React.useState("")
-  React.useEffect(() => { p9()?.server?.().then(setS, () => {}) }, [])
-  if (!s || !p9()?.remotes) return null
+  React.useEffect(() => { window.p9?.server?.().then(setS, () => {}) }, [])
+  if (!s || !window.p9?.remotes) return null
   const { host, connected, error, hosts = [], remotes = [], keep = {}, noKey = [] } = s, all = [...new Set([...remotes, ...hosts])]
   const named = (h: string) => machineName(s, h)
   const note = host ? (connected ? "This window works on " + named(host) + ". Chats there keep running when you switch or quit." : "Connecting to " + named(host) + (error ? " (" + error + ")" : "") + ".")
     : all.length ? "This window works on this computer. Connect to a remote to work on its P9 over ssh." : "No remotes yet. Add one below."
   const remotesNow = async (action: string, h: string) => {
-    const r = await p9().remotes(action, h).catch(() => null)
+    const r = await window.p9.remotes(action, h).catch(() => null)
     if (r) { setS(x => x && { ...x, remotes: r.remotes }); setErr("") } else setErr("Not saved: P9 did not take it. Try again in a moment.")
     return !!r
   }
@@ -63,18 +62,18 @@ export function Remote() {
     if (await remotesNow("add", h)) setName("")
   }
   const keepNow = async (h: string, v: string) => {
-    const r = await p9().remoteKeepSetting(h, v === "keep" ? true : v === "stop" ? false : null).catch(() => null)
+    const r = await window.p9.remoteKeepSetting(h, v === "keep" ? true : v === "stop" ? false : null).catch(() => null)
     if (r) setS(x => x && { ...x, keep: r.keep })
   }
   const keyAgain = async (h: string) => {
-    const r = await p9().sshKeySetting(h).catch(() => null)
+    const r = await window.p9.sshKeySetting(h).catch(() => null)
     if (r) { setS(x => x && { ...x, noKey: r.noKey }); setKeyArmed(h); setErr("") } else setErr("Not saved: P9 did not take it. Try again in a moment.")
   }
   // Open P9 on: kept by main (p9-server.json openOn), read the next time P9 starts. null: where it was last; "": this computer.
   const openOn = s.openOn ?? null, at = openOn == null ? "last" : openOn === "" ? "local" : openOn
   const places = [...new Set([...all, ...(openOn ? [openOn] : [])])]
   const openOnNow = async (v: string) => {
-    const r = await p9().remotes("open-on", v === "last" ? null : v === "local" ? "" : v).catch(() => null)
+    const r = await window.p9.remotes("open-on", v === "last" ? null : v === "local" ? "" : v).catch(() => null)
     if (r) { setS(x => x && { ...x, openOn: r.openOn }); setErr("") } else setErr("Not saved. P9 will open where it did before.")
   }
   const nameSaved = (names: Record<string, string> | null) => { if (names) { setS(x => x && { ...x, names }); setErr("") } else setErr("Not saved: P9 did not take the name. Try again in a moment.") }
@@ -89,10 +88,10 @@ export function Remote() {
       {all.map(h => (
         <Row key={h} title={named(h)} note={(named(h) !== h ? h + " · " : "") + (remotes.includes(h) ? "Added here" : "From ~/.ssh/config") + (keyArmed === h && !noKey.includes(h) ? " · P9 offers its key at your next password login" : "")}>
           <NameBox host={h} s={s} saved={nameSaved} />
-          {p9().remoteKeepSetting && <Pick label={"P9 on " + h + " when you disconnect"} value={keep[h] === true ? "keep" : keep[h] === false ? "stop" : ""} choices={KEEP} off={false} change={v => keepNow(h, v)} />}
-          {noKey.includes(h) && p9().sshKeySetting && <Button variant="ghost" size="sm" title={"After the next password login to " + h + ", P9 asks again whether to add its own key"} onClick={() => keyAgain(h)}>Offer a P9 key again</Button>}
+          {window.p9.remoteKeepSetting && <Pick label={"P9 on " + h + " when you disconnect"} value={keep[h] === true ? "keep" : keep[h] === false ? "stop" : ""} choices={KEEP} off={false} change={v => keepNow(h, v)} />}
+          {noKey.includes(h) && window.p9.sshKeySetting && <Button variant="ghost" size="sm" title={"After the next password login to " + h + ", P9 asks again whether to add its own key"} onClick={() => keyAgain(h)}>Offer a P9 key again</Button>}
           {h === host ? <span className="text-xs text-muted-foreground">{connected ? "Connected" : "Connecting…"}</span>
-            : <Button variant="outline" size="sm" aria-label={"Connect to " + h} onClick={() => p9().server(h)}>Connect</Button>}
+            : <Button variant="outline" size="sm" aria-label={"Connect to " + h} onClick={() => window.p9.server(h)}>Connect</Button>}
           {remotes.includes(h) && h !== host && <Button variant="ghost" size="sm" aria-label={"Remove " + h} onClick={() => remotesNow("remove", h)}>Remove</Button>}
         </Row>
       ))}
@@ -104,7 +103,7 @@ export function Remote() {
         <Button type="submit">Add remote</Button>
       </form>
       {err && <p role="alert" className="text-xs text-destructive">{err}</p>}
-      {host && <div className="flex justify-end py-2"><Button variant="outline" onClick={() => p9().server(null)}>Use this computer</Button></div>}
+      {host && <div className="flex justify-end py-2"><Button variant="outline" onClick={() => window.p9.server(null)}>Use this computer</Button></div>}
     </div>
   )
 }
@@ -128,7 +127,7 @@ export function Devices({ turned }: { turned?: number }) {
     chat?.("devices", {}).catch(() => null).then((x: any) => { if (mine === seq.current) setR(x) })
   }, [chat])
   React.useEffect(() => {
-    p9()?.server?.().then((x: Server) => { if (x?.host) setWhere("P9 on " + x.host) }, () => {})
+    window.p9?.server?.().then((x: Server) => { if (x?.host) setWhere("P9 on " + x.host) }, () => {})
     load(); const t = setInterval(load, 5000)
     return () => { clearInterval(t); seq.current++ }
   }, [load, turned])
@@ -184,7 +183,7 @@ function SendFiles({ at }: { at?: SettingsAt | null }) {
   const xfer = s?.xfer as Record<string, number> | undefined
   // Settings opened from a send's limit: that limit's box, focused once the page has drawn it.
   React.useEffect(() => { if (at && xfer) { const el = document.getElementById(at.id); el?.scrollIntoView({ block: "center" }); el?.focus() } }, [at, !!xfer])
-  if (!p9()?.xferPlan || !xfer) return null
+  if (!window.p9?.xferPlan || !xfer) return null
   // A typed value counts once it is left or Enter is pressed (the old screen's change event); out of range goes to the
   // nearest limit, and what is not a number puts the saved value back.
   const commit = (k: string, el: HTMLInputElement) => {
@@ -210,6 +209,6 @@ function SendFiles({ at }: { at?: SettingsAt | null }) {
 
 export default function RemotePage({ at }: { at?: SettingsAt | null }) {
   const [turned, setTurned] = React.useState(0)
-  if (!p9()?.xferPlan && !p9()?.remotes && !ownChat()) return <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>
+  if (!window.p9?.xferPlan && !window.p9?.remotes && !ownChat()) return <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>
   return <div className="flex flex-col"><YourMachines turned={() => setTurned((n) => n + 1)} /><Remote /><Devices turned={turned} /><SendFiles at={at} /></div>
 }

@@ -95,7 +95,7 @@ const scratchFiles = (send: (body: { type?: string; folder?: string }) => Promis
 // host: the remote P9's name, for the save words.
 export function desktopFiles(mission: Mission, host?: string): Files {
   const ask = (a: string, b: Record<string, unknown>) => mission(a, b).catch((): Answer => ({ status: 503, body: { error: "daemon-unavailable" } }))
-  const terminal = (a: string, b: Record<string, unknown> = {}) => Promise.resolve().then(() => (window as unknown as { p9: { terminal: Mission } }).p9.terminal(a, b)).catch((): Answer => ({ status: 503, body: { error: "daemon-unavailable" } }))
+  const terminal = (a: string, b: Record<string, unknown> = {}) => Promise.resolve().then(() => window.p9.terminal(a, b)).catch((): Answer => ({ status: 503, body: { error: "daemon-unavailable" } }))
   const at = (action: string, name: string) => {
     const m = PROJECT.exec(name), c = CHAT.exec(name)
     return m ? ask("project" + action[0].toUpperCase() + action.slice(1), { project: m[1], path: m[2] || "" }) : c ? ask(action, { path: c[2], chat: c[1] }) : ask(action, { path: name })
@@ -697,7 +697,7 @@ export async function openReplyPath(chat: string, text: string, project: string 
   // The phone reads only the workspace: a project's own file or an outside one says where it opens.
   const away = () => say({ kind: "chat", txt: text + (f.project ? " is one of the project's own files" : " is outside the workspace") + "; it opens in the P9 desktop app.", level: "warn" }, true)
   // No main (the phone, a browser): a workspace file comes here in pieces and opens here.
-  if ((f.type === "pdf" || f.type === "other") && !(window as { p9?: { openFound?: unknown } }).p9?.openFound) {
+  if ((f.type === "pdf" || f.type === "other") && !window.p9?.openFound) {
     if (f.rel === undefined || f.project) return away(), null
     const why = await openHere(chat, text, f.type === "pdf")
     if (why) say({ kind: "chat", txt: why, level: "warn" }, true)
@@ -712,7 +712,7 @@ export async function openReplyPath(chat: string, text: string, project: string 
 
 // The editor for a path opened from a reply: the desktop's files or the phone's workspace, as their Files panels read them.
 export function ReplyFile({ name, line, host, phone, onClose, ask }: { name: string | null; line?: number; host?: string; phone: boolean; onClose: () => void; ask?: Ask }) {
-  const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
+  const mission = window.p9?.mission
   const files = React.useMemo(() => phone ? phoneFiles(null, () => {}) : mission ? desktopFiles(mission, host) : null, [phone, mission, host])
   return files && <FileEditor files={files} name={name} line={line} onClose={onClose} readMd={phone && !line} ask={ask} />
 }
@@ -744,7 +744,7 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt, fi
   at: { root: string; label: string }; host?: string; send?: (folder: string) => Promise<boolean | null>; last?: string; onClose: () => void; className?: string; openAt?: OpenAt | null; find?: boolean; found?: () => void; ask?: Ask
 }) {
   const findRef = useFind(find, found)
-  const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
+  const mission = window.p9?.mission
   const files = React.useMemo(() => mission && desktopFiles(mission, host), [mission, host])
   const [scope, setScope] = React.useState<Scope>(() => openAt ? "workspace" : readScope())
   const [shown, show] = useShown(openAt)

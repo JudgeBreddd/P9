@@ -10,13 +10,12 @@ import { reachedOver, shown, underDialog } from "./over-view"
 
 export type PreviewAt = { url: string; name: string }
 type Ask = { url: string | null } | { visible: boolean; url?: string; x?: number; y?: number; width?: number; height?: number; reload?: boolean }
-const bridge = () => (window as unknown as { p9?: { preview?: (p: Ask) => Promise<{ error?: string } | undefined> } }).p9?.preview
 
 export function PreviewPanel({ at, onClose, className }: { at: PreviewAt; onClose: () => void; className?: string }) {
   const area = React.useRef<HTMLDivElement>(null)
   const [error, setError] = React.useState<string | null>(null)
   const [reloads, setReloads] = React.useState(0)
-  const ask = bridge()
+  const ask = window.p9?.preview
   React.useEffect(() => {
     const el = area.current
     if (!ask || !el || error) return
@@ -31,7 +30,7 @@ export function PreviewPanel({ at, onClose, className }: { at: PreviewAt; onClos
       if (key === sent) return // a redraw that moved nothing asks nothing
       sent = reload ? "" : key
       if (visible) reload = false
-      ask(p).then((a) => a, () => ({ error: "preview-url-refused" })).then((a) => { if (live && a?.error) setError(a.error) })
+      ask(p).catch(() => ({ error: "preview-url-refused" })).then((a?: { error?: string }) => { if (live && a?.error) setError(a.error) })
     }
     const soon = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(place) }
     const size = new ResizeObserver(soon), page = new MutationObserver(soon)
@@ -51,7 +50,7 @@ export function PreviewPanel({ at, onClose, className }: { at: PreviewAt; onClos
     }
   }, [ask, at.url, error, reloads])
   // Closing the panel (or leaving the page) ends the view, its storage and its connections.
-  React.useEffect(() => () => void bridge()?.({ url: null }).catch(() => {}), [])
+  React.useEffect(() => () => void window.p9?.preview?.({ url: null }).catch(() => {}), [])
   return (
     <Panel
       data-slot="preview-panel"

@@ -20,7 +20,7 @@ export default function SessionControls({ stop, show }: { stop?: () => void; sho
   const [asking, setAsking] = React.useState(false)
   const at = React.useRef<HTMLDivElement>(null)
   React.useEffect(() => { if (show) at.current?.scrollIntoView({ block: "start" }) }, [show])
-  const lifecycle = !!(window as { p9?: { lifecycle?: unknown } }).p9?.lifecycle
+  const lifecycle = !!window.p9?.lifecycle
   return (
     <div ref={at} data-slot="session-controls" className="flex flex-col gap-2.5 py-3">
       <span className="text-xs font-medium text-muted-foreground">Sessions</span>

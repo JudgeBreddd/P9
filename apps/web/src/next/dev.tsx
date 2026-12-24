@@ -20,7 +20,6 @@ import { openTab, phoneRequest } from "./phone-chat.mjs"
 // What the editor page shows: open tabs, its file list's width (0 hidden) and the rest beside it (the icon strip).
 type Shows = { tabs: number; list: number; rest: number } | null
 type Ask = { visible: false } | { visible: true; x: number; y: number; width: number; height: number; only: boolean; focus?: false }
-const p9 = () => (window as any).p9
 // helpers.mjs is plain JS: its min and max take a number or a function, which its defaults do not say.
 const dragBar = drag as unknown as (el: HTMLElement, o: Record<string, unknown>) => void
 // The phone's key row: terminal.mjs's KEYS, in the old phone page's order, then Paste.
@@ -33,16 +32,16 @@ const keptSplit = () => { try { const v = Number(localStorage.getItem(SPLIT_KEY)
 // The preload's listeners have no off: each is added once, and hands on to the pane while it is open.
 let shows: Shows = null, onShows: (s: Shows) => void = () => {}, wired = false
 function wire() {
-  if (wired || !p9()) return
+  if (wired || !window.p9) return
   wired = true
-  p9().onDevFiles?.((s: Shows) => { shows = s; onShows(s) })
+  window.p9.onDevFiles?.((s: Shows) => { shows = s; onShows(s) })
 }
 
 // clear: how far the floating cards reach in from the stage's right edge. They float only with the chat off (beside the chat
 // they are the drawer), and the pane (its header, the view and the terminal) keeps that clear, as the chat's own header does.
 export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }: { chat: boolean; setChat: (on: boolean) => void; left: boolean; setLeft: (left: boolean) => void; clear: number; term: boolean; setTerm: (on: boolean) => void }) {
   const root = React.useRef<HTMLDivElement>(null), area = React.useRef<HTMLDivElement>(null), grip = React.useRef<HTMLDivElement>(null)
-  const ask = p9()?.devView as ((a: Ask) => Promise<{ files?: Shows } | undefined>) | undefined
+  const ask = window.p9?.devView as ((a: Ask) => Promise<{ files?: Shows } | undefined>) | undefined
   const [files, setFiles] = React.useState<Shows>(shows)
   const [stage, setStage] = React.useState(0)
   const [still, setStill] = React.useState<{ src: string; r: DOMRect } | null>(null)
@@ -135,7 +134,7 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
       if (reached && !frozen) {
         if (waiting === turn) return
         const mine = waiting = turn
-        const src = await p9().devStill?.().catch(() => null)
+        const src = await window.p9.devStill?.().catch(() => null)
         if (waiting === mine) waiting = -1
         if (!live || mine !== turn) return
         if (src) setStill({ src, r })
@@ -201,7 +200,7 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
           </Button>
         )}
         <Button variant="ghost" size="icon-sm" aria-label="Terminal" aria-pressed={term} title="Terminal (it keeps running when hidden)"
-          disabled={!p9()?.terminalOpen} onClick={() => setTerm(!term)} className={cn("text-muted-foreground hover:text-foreground", term && "text-foreground")}>
+          disabled={!window.p9?.terminalOpen} onClick={() => setTerm(!term)} className={cn("text-muted-foreground hover:text-foreground", term && "text-foreground")}>
           <SquareTerminalIcon className="size-4" />
         </Button>
       </div>
@@ -264,10 +263,10 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
     const ro = new ResizeObserver(() => t?.fit())
     void import("../terminal.mjs").then(({ createTerminal, desktopSocket, phoneSocket, pickShell, makeShell, pasteClipboard, terminalNames, touchScreen, KEYS, TMUX_MISSING, TMUX_MISSING_HERE, unavailableText }) => {
       if (!live || !screen.current) return
-      const ask = phone ? (a: string) => a === "list" ? phoneRequest("GET", "/terminals") : phoneRequest("POST", "/terminals", {}) : p9().terminal
-      t = (createTerminal as unknown as (o: Record<string, unknown>) => any)({ screen: screen.current, connect: phone ? phoneSocket : desktopSocket(p9()),
+      const ask = phone ? (a: string) => a === "list" ? phoneRequest("GET", "/terminals") : phoneRequest("POST", "/terminals", {}) : window.p9.terminal
+      t = (createTerminal as unknown as (o: Record<string, unknown>) => any)({ screen: screen.current, connect: phone ? phoneSocket : desktopSocket(window.p9),
         state: (text: string, on: boolean) => setState({ text, on }),
-        open: phone ? openTab : (url: string) => p9().openLink(url).catch(() => {}) })
+        open: phone ? openTab : (url: string) => window.p9.openLink(url).catch(() => {}) })
       ro.observe(screen.current)
       // A phone: a tap brings the keyboard up; a press and hold or a double tap opens the copy sheet.
       if (phone) touchScreen(screen.current, { tap: () => t.focus(), copy: () => setCopyText(t.text()) })

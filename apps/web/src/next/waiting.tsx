@@ -14,9 +14,8 @@ type State = { queue: Item[]; dir: string | null; quiet: Set<string>; seen: bool
 let state: State = { queue: [], dir: null, quiet: new Set(), seen: false }
 const listeners = new Set<() => void>()
 const set = (s: Partial<State>) => { state = { ...state, ...s }; listeners.forEach((fn) => fn()) }
-const p9 = () => (window as any).p9
 // A phone's /next has no desktop bridge: it reads and answers through the daemon's phone routes (k9-board PHONE_ROUTES).
-const mission = (action: "overview" | "answer", body?: object): Promise<any> => p9()?.mission ? p9().mission(action, body)
+const mission = (action: "overview" | "answer", body?: object): Promise<any> => window.p9?.mission ? window.p9.mission(action, body)
   : !document.querySelector('meta[name="p9-remote"]') ? Promise.resolve(null)
   : action === "overview" ? phoneRequest("GET", "/mission") : phoneRequest("POST", "/mission/answer", body)
 

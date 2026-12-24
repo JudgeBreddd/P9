@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input"
 import { Pick, type Runners } from "./settings"
 import { FileEditor, drafted, type Files } from "./files"
 import { say } from "./say"
-import { liveCall } from "../live-call.mjs"
+import { bridgeCall as call } from "../live-call.mjs"
 import { modes, LOOSE, profileModel, runnerChoices } from "../helpers.mjs"
 import { lastModels, lastPickers, pickerKind } from "../model-lists.mjs"
 import { APPROVED, HOOKS_MOVED, KEY_SAID, ROLES_CHANGED, SETUP_ABOUT, UNREAD, fileNote, pauseWords, readOnlyFile, rolesOf, scriptLine, scriptsAsk, setupFiles, startLabel, startText, startTitle, startedLine, workerKey } from "../sprint-scripts-rules.mjs"
@@ -25,10 +25,6 @@ type Script = { name: string; command: string; point: string; blocking?: boolean
 type Role = { key: string; provider?: string; model?: string; effort?: string; mode?: string; owns?: string }
 type Answer = { status?: number; body?: any }
 
-const p9 = () => (window as any).p9
-// Writes carry an operation ID and are asked again under it when unsure (live-call.mjs), as the old screen's calls.
-const call = (action: string, body: object): Promise<Answer> =>
-  liveCall((a: string, b: object) => p9().chat(a, b), action, body).then((x: { r: Answer }) => x.r, () => ({}))
 const why = (r: Answer) => r.body?.detail || r.body?.error || r.status || "no answer"
 const heading = (text: string) => <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{text}</h3>
 const READ_MS = 5000

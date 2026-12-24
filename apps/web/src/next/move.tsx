@@ -8,7 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { createSky } from "../landing-sky.mjs"
 import mark from "../move-mark.html?raw"
-import RemoteFolders, { type FolderAsk, type FolderPick } from "./remote-folders"
+import RemoteFolders, { type FolderPick } from "./remote-folders"
 import "../styles/move-fx.css"
 
 export type MoveEvent = { id: string; phase: string; host: string; percent?: number; bytes?: { sent: number; total: number }; message?: string }
@@ -31,15 +31,6 @@ type Answer = { status?: number; body?: { error?: string; message?: string; sett
 type Refused = { message?: string; error?: string; setting?: string }
 type Ran = Refused & { sent?: number; received?: number; deletedOnServer?: number; deletedHere?: number; kept?: number }
 type Progress = { id: string; sent: number; total: number }
-type Bridge = {
-  xferPlan?: (folder: string, to?: string) => Promise<Plan>
-  xferRun?: (id: string, choice: string | null, deleteToo: boolean) => Promise<Ran>
-  onXfer?: (fn: (p: Progress) => void) => void
-  xferFolders?: FolderAsk
-  sendToServer: (id: string, ...files: (string | boolean | null)[]) => Promise<Answer>
-  cancelMove: (id: string) => Promise<unknown>
-  server: (host: string) => Promise<{ ok?: boolean } | null>
-}
 type Ask = { title: string; text: string; yes: string; no: string; never?: boolean; done: (a: { yes: boolean; never: boolean }) => void }
 type Fx = { id: string; host: string; pct: number; what: string; bytes: string; cancel: boolean; wait: boolean }
 
@@ -63,7 +54,7 @@ let xferHeard = false, onProgress: ((p: Progress) => void) | null = null
 export default function Move({ store, press, files, last, active, ids, bus, openSetting }: {
   store: MoveStore; press: { id: string; n: number } | null; files?: { folder: string; done: (ran: boolean) => void } | null; last: string; active: string | undefined; ids: string[]; bus: MoveBus; openSetting: (k: string) => void
 }) {
-  const p9 = (window as unknown as { p9: Bridge }).p9
+  const p9 = window.p9
   const [fx, setFx] = React.useState<Fx | null>(null)
   const [ask, setAsk] = React.useState<Ask | null>(null)
   const [never, setNever] = React.useState(false)
@@ -97,13 +88,13 @@ export default function Move({ store, press, files, last, active, ids, bus, open
   // Main's plan for a folder. U4: a folder outside the workspace that the remote does not have (or may not use): pick where
   // it lands there, then plan again (again: what shows while it does). null: the pick was cancelled, nothing frozen, nothing sent.
   const plan = async (folder: string, title: string, again?: () => void): Promise<Plan | null> => {
-    const p = await p9.xferPlan!(folder).catch(failed)
+    const p = await p9.xferPlan(folder).catch(failed)
     if (p.error !== "pick-folder" || !p9.xferFolders) return p
     setXfer(null)
     const to = await pickRemote({ ask: p9.xferFolders, title, note: p.message, verb: "Lands in" })
     if (to === undefined) return null
     again?.()
-    return p9.xferPlan!(folder, to).catch(failed)
+    return p9.xferPlan(folder, to).catch(failed)
   }
   const sendAway = async (id: string, folder: string) => {
     let files: [string, string | null, boolean] | [] = []
@@ -139,7 +130,7 @@ export default function Move({ store, press, files, last, active, ids, bus, open
     if (!answer) return false // Cancel
     setProgress(null)
     setXfer({ said: { title: "Sending to " + p.host, text: (p.folder || "The workspace") + ". Closing this leaves the send running.", sending: p.id } })
-    const r = await p9.xferRun!(p.id, ...answer).catch((): Ran => ({ error: "no-answer", message: "P9 did not answer." }))
+    const r = await p9.xferRun(p.id, ...answer).catch((): Ran => ({ error: "no-answer", message: "P9 did not answer." }))
     if (r.error === "limit" || r.error && !r.sent && !r.received && !r.deletedOnServer && !r.deletedHere) return setXfer({ refused: r }), false
     const done = [r.sent && n(r.sent) + " sent", r.received && n(r.received) + " taken from the remote", r.deletedOnServer && n(r.deletedOnServer) + " deleted on the remote",
       r.deletedHere && n(r.deletedHere) + " deleted here", r.kept && n(r.kept) + " old cop" + (r.kept === 1 ? "y" : "ies") + " kept in recovery"].filter(Boolean)
@@ -201,7 +192,7 @@ export default function Move({ store, press, files, last, active, ids, bus, open
     bus.take = onMove
     for (const m of bus.q.splice(0)) onMove(m)
     onProgress = setProgress
-    if (!xferHeard && p9.onXfer) { xferHeard = true; p9.onXfer((e) => onProgress?.(e)) }
+    if (!xferHeard && p9.onXfer) { xferHeard = true; p9.onXfer((e: Progress) => onProgress?.(e)) }
     // Three missed heartbeats (5 s each): the move is not touched, the label says so.
     const tick = setInterval(() => {
       openAfter()

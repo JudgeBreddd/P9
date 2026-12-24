@@ -19,7 +19,7 @@ const TABS = [["limits", "Limits"], ["tokens", "Tokens"], ["cost", "Cost"]] as c
 type Tab = (typeof TABS)[number][0]
 
 function usageApi(): Api | null {
-  const p9 = (window as { p9?: { usage?: () => Promise<Answer>; usageTurns?: (days: number) => Promise<Answer> } }).p9
+  const p9 = window.p9
   if (p9?.usage) return { usage: p9.usage, turns: p9.usageTurns ?? null }
   if (!document.querySelector('meta[name="p9-remote"]')) return null
   // A body that is not JSON (cut short) reads as {}, which the page treats as a failed read.
@@ -38,7 +38,7 @@ type Entry = SignInAgent & { signedIn: boolean; login: Login }
 type SignApi = { read: () => Promise<Entry[] | null>; act: (what: SignAct, agent: string, code: string) => Promise<Answer> }
 const named = (agents: any[]) => agents.map((a) => ({ short: a.name, ...a })) as SignInAgent[] // an older daemon's has no short
 function signInApi(): SignApi | null {
-  const p9 = (window as { p9?: any }).p9
+  const p9 = window.p9
   if (p9?.agentLogin && p9.chat) return {
     read: async () => {
       const [agents, setup, state] = await Promise.all([p9.chat("agents", {}).catch(() => null), loadSetup(), p9.agentLogin("state").catch(() => null)])

@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 
-const p9 = () => (window as any).p9
 const MAX = 50000 // the daemon's limit (anymouse.mjs MAX_NOTE); a longer note stays in the box, marked, and does not send
 const en = (n: number) => n.toLocaleString("en-US")
 const KINDS: [string, string][] = [["idea", "Idea"], ["bug", "Bug"], ["gripe", "Gripe"]]
@@ -31,9 +30,9 @@ export default function Anymouse({ open, close, page }: { open: boolean; close: 
   const send = async (browser: boolean) => {
     setBusy(true); setNote("")
     try {
-      if (!p9()?.anymouse) throw new Error("Anymouse needs the desktop app")
+      if (!window.p9?.anymouse) throw new Error("Anymouse needs the desktop app")
       const sent = text
-      const r = await p9().anymouse({ kind, text: sent.trim(), page, ...(browser ? { browser } : {}) })
+      const r = await window.p9.anymouse({ kind, text: sent.trim(), page, ...(browser ? { browser } : {}) })
       setWeb(r.body?.refused === true)
       if (r.status !== 200) throw new Error(r.body?.error ?? "couldn't send (" + r.status + ")")
       // Filed by the token: the box empties, unless the note changed while it went.

@@ -11,7 +11,6 @@ import { liveCall } from "../live-call.mjs"
 import { ownCall, ownChat } from "./phone-chat.mjs"
 
 type Profile = { id: string; name: string; baseUrl: string; models: string[]; secret?: "key" | "command" | "none" }
-const p9 = () => (window as any).p9
 const SECRET = { key: "Key saved", command: "Key from a command", none: "No key yet" }
 // ponytail: the old screen's own list and words, copied; the old screen goes when /next replaces it.
 const PROVIDERS: [string, string, boolean][] = [["ollama.com", "https://ollama.com", true], ["openrouter.ai", "https://openrouter.ai", false]]
@@ -54,7 +53,7 @@ function Form({ was, done, again }: { was: Profile | null; done: (saved: boolean
     if (r.status !== 200) return setNote(NOT_SAVED)
     done(true)
   }
-  const open = (e: React.MouseEvent<HTMLAnchorElement>) => { if (!p9()?.openLink) return; e.preventDefault(); p9().openLink(e.currentTarget.href) } // a phone has no bridge: the link itself
+  const open = (e: React.MouseEvent<HTMLAnchorElement>) => { if (!window.p9?.openLink) return; e.preventDefault(); window.p9.openLink(e.currentTarget.href) } // a phone has no bridge: the link itself
   return (
     <div data-slot="profile-form" className="flex flex-col rounded-lg border p-3">
       <Field label="Name" hint="What the New chat menu calls it.">

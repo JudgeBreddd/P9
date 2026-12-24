@@ -11,7 +11,6 @@ import { say } from "./say"
 import { missionKeys, missionShown, missionValue } from "../mission-files.mjs"
 import { WIZ_ERR } from "../wiz-err.mjs"
 
-const p9 = () => (window as any).p9
 // mission-files.mjs's tips name Mission Control, which /next does not have; the same tips for Bento.
 const TIPS: Record<string, string> = {
   primary: "Folder of your main project, or a file that names it (for Bento's Main Project card and the Chat Focus Files pane).",
@@ -38,7 +37,7 @@ export default function BentoPage() {
     if (r.status === 200) { setFiles(r.body?.settings ?? {}); setErrs((e) => ({ ...e, [k]: "" })) } else setErrs((e) => ({ ...e, [k]: why(r) }))
   }
   const pick = async (k: string, kind: string) => {
-    const got = await p9().pickFolder(kind).catch(() => undefined)
+    const got = await window.p9.pickFolder(kind).catch(() => undefined)
     if (got === undefined) return
     if (got === null || got === "") return say({ kind: "bento-files", txt: WIZ_ERR[got === "" ? "pick-root" : "pick-outside"].join(" "), level: "warn" }, true)
     put(k, got)
@@ -57,7 +56,7 @@ export default function BentoPage() {
                   defaultValue={shown} onBlur={(e) => leave(e.target.value)} />
               : <Input key={shown} aria-label={name} aria-invalid={!!errs[k] || undefined} title={shown} maxLength={400} autoComplete="off" spellCheck={false} className="w-72 font-mono text-xs"
                   defaultValue={shown} onBlur={(e) => leave(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur() }} />}
-            {p9()?.pickFolder && (kind ? <Button variant="outline" size="sm" aria-label={"Pick " + name} onClick={() => pick(k, kind)}>Pick</Button>
+            {window.p9?.pickFolder && (kind ? <Button variant="outline" size="sm" aria-label={"Pick " + name} onClick={() => pick(k, kind)}>Pick</Button>
               : <Button variant="outline" size="sm" aria-hidden tabIndex={-1} className="invisible">Pick</Button>) /* an unseen Pick keeps the boxes in one column */}
           </Row>
         )
