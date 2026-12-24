@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
 import { NEAR_CAP, workingSet } from './heartbeat.mjs';
+import { AUTOMATIC } from './memory-limit.mjs';
 
 const run = promisify(execFile);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -19,6 +20,15 @@ const host = hostScript(import.meta.url);
 // One name, so the host's last-resort cgroup kill looks where the host was started (v0.1.6 moved the start to p9.slice and
 // left the kill path on app.slice, so it never found the scope).
 export const SLICE = 'p9.slice';
+// This user's systemd manager in the cgroup tree, and p9.slice under it.
+export const managerDir = (uid = process.getuid?.(), root = '/sys/fs/cgroup') => path.join(root, 'user.slice', `user-${uid}.slice`, `user@${uid}.service`);
+export const sliceDir = () => (process.env.P9_TEST_HOME ? process.env.P9_TEST_SLICE : path.join(managerDir(), SLICE));
+// All of P9's hard cap now, in bytes: what the kernel holds the slice to, or all RAM with no cap on it. A slice that is not
+// there yet is taken at the automatic share.
+export function hardCap(dir = sliceDir(), total = os.totalmem()) {
+  try { const cap = readFileSync(path.join(dir, 'memory.max'), 'utf8').trim(); return cap === 'max' ? total : Math.min(total, Number(cap) || total); }
+  catch { return total * AUTOMATIC / 100; }
+}
 // A scope needs only this user's systemd manager, not the session bus: systemd-run --user and systemctl --user reach the
 // manager on its own socket first, so a machine without dbus-user-session (a Proxmox container, say) still gets scopes.
 export const hasUserManager = (runtime = process.env.XDG_RUNTIME_DIR) => process.platform === 'linux' && !!runtime
@@ -26,7 +36,7 @@ export const hasUserManager = (runtime = process.env.XDG_RUNTIME_DIR) => process
 // The 4 GB cap holds only when the user manager has the memory controller, which a container may not pass on to it. A
 // layout other than systemd's usual one is assumed to have it, so P9 never warns on a guess.
 export const memoryDelegated = (uid = process.getuid?.(), root = '/sys/fs/cgroup') => {
-  try { return readFileSync(path.join(root, 'user.slice', `user-${uid}.slice`, `user@${uid}.service`, 'cgroup.controllers'), 'utf8').split(/\s+/).includes('memory'); }
+  try { return readFileSync(path.join(managerDir(uid, root), 'cgroup.controllers'), 'utf8').split(/\s+/).includes('memory'); }
   catch { return true; }
 };
 
@@ -90,9 +100,13 @@ export function windowsJobCommand(argv, environment = childEnv(), mode = 'Job', 
     '-File', host, '-Mode', mode, '-Payload', payload];
 }
 
-// ponytail: each agent tree is capped at 4 GiB; raise it if a real session ever needs more. P9_AGENT_MEM_MAX (bytes) is
-// for tests.
-export const agentCap = () => Number(process.env.P9_AGENT_MEM_MAX) || 4 * 1024 ** 3;
+// ponytail: each agent tree is capped at 4 GiB; raise it if a real session ever needs more. On a small machine it is less:
+// one chat never fills all of P9's own cap, so the kernel ends that chat's command and not the daemon. Windows has no cap
+// on P9 as a whole. P9_AGENT_MEM_MAX (bytes) is for tests.
+export const chatCap = (hard) => Math.floor(Math.min(4 * 1024 ** 3, 0.75 * hard));
+export const agentCap = () => Number(process.env.P9_AGENT_MEM_MAX) || (process.platform === 'linux' ? chatCap(hardCap()) : 4 * 1024 ** 3);
+// One process that holds many chats: most of P9's cap, slowed from three quarters of its own, with room left for the daemon.
+export const poolCaps = (hard) => ({ max: Math.floor(0.8 * hard), high: Math.floor(0.6 * hard) });
 // A tree's end counts as capped when the kernel killed it for memory (oom), a process in its job failed to allocate past
 // the cap just before it ended (hit), or its memory when it was stopped (now: working set plus swap, workingSet)
 // was where the heartbeat calls it near its cap (NEAR_CAP, 90%). Not 95%: a chat held at its MemoryHigh is reclaimed
@@ -122,10 +136,11 @@ export function launchTree(argv, cwd, { instance = 'run', prefix = 'p9-chat', sc
     unit = `${prefix}-${instance}-${randomUUID()}`;
     // shared: an OOM kill of one chat's command leaves the scope (and every other chat in it) running instead of stopping it.
     // MemoryHigh at 3/4 of the cap, for a chat only: a chat whose file reads fill its cache is slowed while the kernel drops
-    // that cache, in its own scope; the slice has no throttle of its own, so the daemon is not (teh.mjs sliceLimits). A
+    // that cache, in its own scope; the slice has no throttle of its own, so the daemon is not (install-service.mjs). A
     // Mission run (a button's build) keeps only its hard cap.
-    const high = prefix === 'p9-chat' ? ['-p', `MemoryHigh=${Math.floor(agentCap() * 0.75)}`] : [];
-    const limits = shared ? ['-p', 'MemoryMax=60%', '-p', 'MemoryHigh=45%', '-p', 'OOMPolicy=continue'] : ['-p', `MemoryMax=${agentCap()}`, ...high];
+    const cap = agentCap(), pool = shared && poolCaps(hardCap());
+    const high = prefix === 'p9-chat' ? ['-p', `MemoryHigh=${Math.floor(cap * 0.75)}`] : [];
+    const limits = shared ? ['-p', `MemoryMax=${pool.max}`, '-p', `MemoryHigh=${pool.high}`, '-p', 'OOMPolicy=continue'] : ['-p', `MemoryMax=${cap}`, ...high];
     full = ['systemd-run', '--user', '--scope', '--quiet', ...(watch ? [] : ['--collect']), '--slice=' + SLICE, '--unit', unit, ...limits,
       '-p', 'TimeoutStopSec=2', '--', ...(hold ? hold(unit, argv) : argv)];
   }
@@ -192,7 +207,7 @@ export function descendants(root) {
   return found.map(({ pid, start }) => ({ pid, start, name: program(pid) }));
 }
 export const stillAlive = (list) => list.filter(({ pid, start }) => { const now = procStat(pid); return now && now.start === start && now.state !== 'Z'; });
-function procStat(pid, proc = '/proc') {
+export function procStat(pid, proc = '/proc') {
   try {
     const text = readFileSync(`${proc}/${pid}/stat`, 'utf8'), close = text.lastIndexOf(')');
     const rest = text.slice(close + 2).split(' ');

@@ -12,6 +12,7 @@ import { SETTINGS } from './mission-fields.mjs';
 import { ARCHIVE_HOURS } from './auto-archive.mjs';
 import { DELETE_DAYS } from './retention.mjs';
 import { STOP_MINUTES } from './idle-stop.mjs';
+import { describeLimit, setLimit } from './memory-limit.mjs';
 
 export function setupRoutes(outer) {
   // The wizard's own paths, checked as settings.json would be: only the four keys, each workspace-relative.
@@ -306,6 +307,14 @@ export function setupRoutes(outer) {
     let stopped = 0;
     try { stopped = outer.idleStop().length; } catch { /* saved all the same: the next check tries again */ }
     return c.json({ minutes, choices: STOP_MINUTES, stopped });
+  });
+  // Settings > Chats, "Memory P9 may use": { percent }, 0 for Automatic. The p9.slice file is the one record.
+  outer.api.get('/memory-limit', async (c) => c.json(await describeLimit(await outer.memoryRoom())));
+  outer.api.post('/memory-limit', async (c) => {
+    const body = await outer.json(c);
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => k !== 'percent')) return c.json({ error: 'bad-request' }, 400);
+    const room = await outer.memoryRoom(), { error } = await setLimit(body.percent, room);
+    return error ? c.json({ error }, error === 'bad-request' ? 400 : error === 'limit-not-applied' ? 500 : 409) : c.json(await describeLimit(room));
   });
   // Desktop only (SECURITY.md § Worker folders, "Who cleans up"): one sprint's worker folders, by the store's own rules
   // (worker-folders.mjs clean). Refused while a worker the lead started is not stopped, and while the lead is in a turn or
