@@ -124,6 +124,68 @@ test('a worker archived withdraws its open Ask, and one only stopped keeps it; a
   console.log('PASS O625: archived withdraws, stopped keeps, a chat above withdraws');
 });
 
+// What a lead needs for that: the Ask's id where it looks its workers up, and to hear which questions an archive took off
+// the list. Bringing the worker back brings them back. Under the agent lock it touches its own Asks only.
+test('a lead finds a worker\'s open Ask in list_chats and withdraws it, not under the agent lock; an archive names the Asks it withdrew, and bringing the worker back opens them again', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false }); // open_chat does not ask first
+  await call(instance, '/asks/setting', 'POST', { on: true });
+  const project = (await call(instance, '/projects', 'POST', { name: 'Asks', work: { kind: 'new', parent: '', name: 'asks' } })).body.project.id;
+  const lead = await agent(t, instance, { project }), other = await agent(t, instance, { project }), { chat } = await lead.tool('open_chat', { text: 'mcp', key: 'w' });
+  const w = await connect(t, instance, chat, lead.cursor);
+  await lead.done(chat);
+  const listed = async (by) => (await by.tool('list_chats')).chats.find((c) => c.id === chat).asks;
+  const open = async () => (await call(instance, '/asks')).body.asks.map((a) => a.question);
+  const settled = async (args) => { let got; for (let i = 0; i < 100 && (!got || got.error === 'chat-not-settled'); i += 1) { if (got) await pause(100); got = await lead.tool(...args); } assert.ok(!got.error, JSON.stringify(got)); return got; };
+  assert.equal(await listed(lead), undefined);
+  for (const question of ['No longer needed?', 'Which one?']) assert.ok((await w.tool('ask_user', { question, ifNoAnswer: 'wait' })).askId);
+
+  const [first, second] = await listed(lead);
+  assert.deepEqual([first.question, second.question], ['No longer needed?', 'Which one?']);
+  assert.equal(await listed(other), undefined, 'a chat that did not start it sees its Asks');
+  const own = await lead.tool('ask_user', { question: 'The lead asks?', ifNoAnswer: 'wait' });
+  await call(instance, '/agent-lock', 'POST', { on: true });
+  assert.equal((await lead.tool('withdraw_ask', { askId: first.id })).error, 'agent-lock-on');
+  assert.equal((await lead.tool('withdraw_ask', { askId: own.askId })).ask?.state, 'withdrawn', 'its own');
+  await call(instance, '/agent-lock', 'POST', { on: false });
+  assert.equal((await lead.tool('withdraw_ask', { askId: first.id })).ask?.state, 'withdrawn');
+
+  // The user archives it and presses Undo: only what the archive closed is open again.
+  assert.equal((await call(instance, `/chat/${chat}/archive`, 'POST', { archived: true })).status, 200);
+  assert.deepEqual(await open(), []);
+  assert.equal((await call(instance, `/chat/${chat}/archive`, 'POST', { archived: false })).status, 200);
+  assert.deepEqual(await open(), ['Which one?']);
+  // Its lead, with both tools.
+  const withdrawn = [{ id: second.id, chat, question: 'Which one?' }];
+  assert.deepEqual((await settled(['archive_chat', { chat }])).withdrawn, withdrawn);
+  assert.deepEqual(await open(), []);
+  assert.equal((await settled(['archive_chat', { chat, archived: false }])).withdrawn, undefined);
+  assert.deepEqual(await open(), ['Which one?']);
+  assert.deepEqual((await settled(['stop_chat', { chat, close: true }])).withdrawn, withdrawn);
+  assert.deepEqual(await open(), []);
+  console.log('PASS O625: a lead finds, withdraws and hears of a worker\'s Asks; unarchive opens them again');
+});
+
+// Undo long after the Ask was made: its agent does not go on at once, the user gets the whole time again.
+test('asks store: a chat brought back opens the Asks its archive closed, their time started over; one the agent went on from and a held one too, P9\'s own question and one withdrawn before not', async (t) => {
+  const w = choosing(); t.after(() => w.asks.stop());
+  const ask = (question, held) => w.asks.ask('c1', { question, recommended: 'Yes', ifNoAnswer: { minutes: 5 } }, undefined, held).askId;
+  const timed = ask('Timed'), chose = ask('Chose'), held = ask('Held', true), before = ask('Before');
+  w.asks.chose('c1', { askId: chose, choice: 'No' });
+  w.asks.withdraw(before, 'agent', 'c1');
+  const own = w.asks.raise('c1', { question: 'Go on?', options: ['Yes'], act: { kind: 'none' } });
+  w.asks.closeAll('c1', w.clock);
+  assert.deepEqual(w.asks.list().asks, []);
+  w.clock += 60 * 60_000;
+  w.asks.reopen('c1');
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(w.sent, [], 'the timer ran at once');
+  const due = { choice: 'Yes', at: new Date(w.clock + 5 * 60_000).toISOString() };
+  assert.deepEqual([w.one(timed).ifNoAnswer, w.one(held).ifNoAnswer, w.one(chose).ifNoAnswer, w.one(chose).chose.choice], [due, due, undefined, 'No']);
+  assert.deepEqual([timed, chose, held, before, own].map((id) => w.one(id).state), ['open', 'open', 'open', 'withdrawn', 'withdrawn']);
+  assert.equal(w.one(timed).withdrawnBy, undefined);
+});
+
 // The user can go on writing to a worker they archived. What it asks then is a new question, and P9 runs the archive's
 // hooks again at that turn's end.
 test('a worker the user writes to after archiving it keeps the Ask it makes then', { timeout: 60000 }, async (t) => {

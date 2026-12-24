@@ -126,6 +126,7 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
     const r = get(id);
     if (!r) return { status: 404, error: 'ask-not-found' };
     if (by === 'agent' && (r.act !== null || (r.chat !== caller && !leads(caller, r.chat)))) return { status: 403, error: 'not-your-ask', detail: 'Only the chat that asked, or a chat above it, withdraws it.' };
+    if (by === 'agent' && r.chat !== caller && chat.lock?.(caller).on) return { status: 409, error: 'agent-lock-on' };
     if (!close(id, "state = 'withdrawn', withdrawnBy = ?", [by])) return taken(id);
     push(id);
     told('changed', get(id));
@@ -277,9 +278,16 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   // Every Ask a chat had open or held at before, withdrawn by P9 (another chat started it, and it was archived: nobody is left to need the answer).
   const closeAll = (one, before) => { for (const { id } of db.prepare("SELECT id FROM asks WHERE chat = ? AND at <= ? AND state IN ('open', 'held')").all(one, before)) if (close(id, "state = 'withdrawn', withdrawnBy = 'p9'", [])) push(id); };
   const openOf = (one) => db.prepare("SELECT id, question FROM asks WHERE chat = ? AND state = 'open' ORDER BY at LIMIT 1").get(one) ?? null;
+  // That chat brought back: what closeAll took is open again, its time started over. A held one too, now shown to the user, as
+  // no lane is told of it again. Not P9's own questions (act): lower took those back for good.
+  const reopen = (one) => { for (const { id } of db.prepare("SELECT id FROM asks WHERE chat = ? AND act IS NULL AND state = 'withdrawn' AND withdrawnBy = 'p9'").all(one)) {
+    db.prepare("UPDATE asks SET state = 'open', withdrawnBy = NULL, closed = NULL, due = CASE WHEN chosen IS NULL THEN ? + minutes * ? END WHERE id = ?").run(now(), MINUTE, id);
+    push(id); told('changed', get(id)); arm(); } };
+  // What an agent may withdraw (withdraw_ask) on these chats: list_chats shows a lead its workers' ones, and an archive says which it took.
+  const openIn = (chats) => db.prepare("SELECT id, chat, question FROM asks WHERE act IS NULL AND state IN ('open', 'held') ORDER BY at").all().filter((r) => chats.includes(r.chat));
   // The Asks that wait on the user: one its agent already went on from waits for nothing.
   const waiting = () => db.prepare("SELECT id, chat FROM asks WHERE state = 'open' AND chosen IS NULL").all();
   const perms = (key) => JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('perms:' + key)?.value ?? '[]');
   arm();
-  return { ask, raise, raised, lower, chose, withdraw, answer, list, setOn, perms, held, release, closeAll, openOf, waiting, opened: (hook) => { openedHooks.add(hook); }, warm, stop: () => clearTimeout(timer) };
+  return { ask, raise, raised, lower, chose, withdraw, answer, list, setOn, perms, held, release, closeAll, reopen, openIn, openOf, waiting, opened: (hook) => { openedHooks.add(hook); }, warm, stop: () => clearTimeout(timer) };
 }
