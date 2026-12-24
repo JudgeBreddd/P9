@@ -699,6 +699,7 @@ test('the PR view draws what P9 kept, then GitHub\'s answer: no merge from the k
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) for (const theme of ['light', 'dark']) {
       await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+      await page.waitForTimeout(500); // the colours fade
       console.log(`P9_SHOT ${name}-${width}-${theme} ` + (await page.screenshot()).toString('base64'));
     } };
     const asked = () => page.waitForFunction(() => window.waits.length === 1);
@@ -785,6 +786,7 @@ test('the # list and the PR list draw their last answer at once, and again when 
   await prs.getByText(/^Read 3 min ago\. GitHub’s limit for this login/).waitFor();
   if (!process.env.GITHUB_ACTIONS) for (const theme of ['light', 'dark']) {
     await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+    await page.waitForTimeout(500); // the colours fade
     console.log(`P9_SHOT github-pulls-kept-1440-${theme} ` + (await page.screenshot()).toString('base64'));
   }
   await page.close();
