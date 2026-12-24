@@ -12,6 +12,7 @@ import { SETTINGS } from './mission-fields.mjs';
 import { ARCHIVE_HOURS } from './auto-archive.mjs';
 import { DELETE_DAYS } from './retention.mjs';
 import { STOP_MINUTES } from './idle-stop.mjs';
+import { describeLimit, setLimit } from './memory-limit.mjs';
 import { call, fits, id, json, refused, reply, send, sendTo, soft, takes } from './routes.mjs';
 import { digest, flag, listOf, maybe, object, oneOf, text, upTo, yes } from '../desktop/route.mjs';
 
@@ -28,7 +29,7 @@ const answered = (c, result, statuses, other) => c.json(result, result.error ? s
 
 export function setupRoutes(outer) {
   // Made once, before these routes; what changes while P9 runs (settings, mission, remote) is read from outer each time.
-  const { app, api, autoArchive, chat, deleteArchived, existing, greeting, idleStop, mcp, planFor, prefs, present, reloadSettings, replaceSettings,
+  const { app, api, autoArchive, chat, deleteArchived, existing, greeting, idleStop, mcp, memoryRoom, planFor, prefs, present, reloadSettings, replaceSettings,
     settingsFile, settingsOnDisk, telemetryTab, terminals, workspace } = outer;
   // The wizard's own paths, checked as settings.json would be: only the four keys, each workspace-relative.
   const wizardPaths = (input) => {
@@ -279,6 +280,14 @@ export function setupRoutes(outer) {
     chat.setStopAfter(body.minutes);
     const stopped = ran(idleStop);
     return c.json({ ...stopping(), stopped });
+  });
+  // Settings > Chats, "Memory P9 may use": { percent }, 0 for Automatic. The p9.slice file is the one record.
+  api.get('/memory-limit', async (c) => c.json(await describeLimit(await memoryRoom())));
+  api.post('/memory-limit', async (c) => {
+    const body = await json(c);
+    if (!fits(body, { percent: any })) return refused(c, 'bad-request');
+    const room = await memoryRoom(), { error } = await setLimit(body.percent, room);
+    return error ? refused(c, error, { 'bad-request': 400, 'limit-not-applied': 500 }[error] ?? 409) : c.json(await describeLimit(room));
   });
   // Every sprint route is the user's own, on a signed-in phone as on the desktop; no agent tool calls any of them.
   // Cleaning and applying are refused while a worker the lead started is not stopped, and while the lead is in a turn or has a

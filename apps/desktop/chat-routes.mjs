@@ -117,6 +117,8 @@ export const chatRoutes = (AGENT_IDS) => {
     autoArchive: readOrSave('/auto-archive'),
     nextMessage: readOrSave('/next-message'),
     idleStop: readOrSave('/idle-stop'),
+    memoryLimit: readOrSave('/memory-limit'),
+    stopCommand: route('POST /chat/:id/stop-command', { pid: Number.isSafeInteger, start: text }),
     // Asks (asks.mjs): the open ones (one chat's with chat; answered and withdrawn too with all), an answer, a dismiss, the switch.
     asks: ({ all, ...rest }) => route('GET /asks', { chat: maybe(uuid), state: maybe(text) })({ ...rest, ...(all && { state: 'all' }) }),
     answerAsk: route('POST /asks/:id/answer', null),

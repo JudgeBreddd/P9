@@ -162,6 +162,8 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
             <div className="flex items-center gap-2">
               {win.back && <Button variant="outline" size="sm" onClick={() => leave(true)}>Back</Button>}
               <span className="flex-1" />
+              {win.a.chat && chats.some((c) => c.id === win.a.chat) && <Button variant="outline" size="sm" onClick={() => { alertWindow.close(); openChat(win.a.chat!) }}>Open chat</Button>}
+              {win.a.command && <Button variant="outline" size="sm" onClick={() => { alertWindow.close(); void import("./stop-command").then((m) => m.stopCommand(win.a)) }}>Stop command</Button>}
               {win.a.restart && window.p9?.restartService && <Button variant="outline" size="sm" onClick={() => { alertWindow.close(); restart() }}>Restart P9</Button>}
               <Button variant="outline" size="sm" onClick={() => { drop(win.a); leave(win.back) }}>Dismiss</Button>
             </div>

@@ -24,9 +24,9 @@ import { createCommunity } from './community.mjs';
 import { createChat } from './chat.mjs';
 import { autoArchive as archiveUnused } from './auto-archive.mjs';
 import { deleteOld } from './retention.mjs';
-import { idleStop as stopUnused, subagentAtWork } from './idle-stop.mjs';
-import { startMemoryGuard } from './memory-guard.mjs';
-import { findCgroup } from './telemetry.mjs';
+import { chatSlice, idleStop as stopUnused, subagentAtWork } from './idle-stop.mjs';
+import { readMachine, readSlice, startMemoryGuard } from './memory-guard.mjs';
+import { biggestCommand, stopCommand } from './chat-command.mjs';
 // How often three checks run; the tests run them sooner.
 const P9_IDLE_CHECK_MS = testMs('P9_IDLE_CHECK_MS', 300_000), P9_LINK_SYNC_MS = testMs('P9_LINK_SYNC_MS', 300_000), P9_KEEP_WARM_MS = testMs('P9_KEEP_WARM_MS', 60_000);
 import { createMcp } from './mcp.mjs';
@@ -56,7 +56,7 @@ import pkg from '../../package.json' with { type: 'json' };
 import { setupRoutes } from './setup-routes.mjs';
 import { fileRunRoutes } from './file-runs.mjs';
 import { askFor, call, fits, id, json, param, query, refused, reply, send, sendTo, soft, takes } from './routes.mjs';
-import { flag, maybe, object, oneOf, orNull, text, yes } from '../desktop/route.mjs';
+import { flag, matching, maybe, object, oneOf, orNull, text, yes } from '../desktop/route.mjs';
 import { linkPreviews } from './link-preview.mjs';
 import { webLink } from '../../packages/protocol/web-link.mjs';
 import { createMachine } from './machine.mjs';
@@ -213,16 +213,27 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const idleStop = (only) => stopUnused({ chat, db: ledger.db, only, kept: (id) => mcp.ownerAsks?.warm.kept(id) });
   // Near P9's memory cap, the oldest quiet chat stops. Tests name a fake slice folder.
   const testing = process.env.P9_TEST_HOME;
-  const memory = startMemoryGuard({ dir: testing ? process.env.P9_TEST_SLICE : findCgroup().slice,
+  const slice = testing ? process.env.P9_TEST_SLICE : chatSlice(), fake = process.env.P9_TEST_MACHINE;
+  const machineNow = async () => (!testing ? readMachine() : fake ? readMachine({ proc: fake, cgroup: fake }) : null);
+  // What a memory limit is judged by: this machine's RAM and what P9 holds that the kernel cannot drop.
+  const memoryRoom = async () => {
+    const [m, r] = await Promise.all([machineNow(), slice ? readSlice(slice) : null]);
+    return { ...(m && { total: m.total }), used: r?.held ?? 0 };
+  };
+  const memory = startMemoryGuard({ dir: slice, machine: machineNow, scopes: chat.scopes,
+    // The chats that could stop now, by the idle stop's own rules, none stopped.
+    idle: () => { const ids = []; stopUnused({ chat, db: ledger.db, oldest: Infinity, stop: (id) => ids.push(id) }); return ids; },
+    command: async (folder) => biggestCommand(folder),
+    tell: (id, text) => { chat.remark(id, text).catch(() => {}); },
     // The tests' daemon checks only when asked, so a slow machine says nothing on other tests' screens.
     everyMs: testing ? Number(process.env.P9_MEMORY_CHECK_MS) || 0 : undefined,
     // With the setting at Never, no chat stops until the cap is at its limit, where P9 itself slows down. There, a job an
     // agent left running holds no chat.
-    act: (level) => {
+    act: (level, except) => {
       const list = chat.list(undefined, chat.liveFamily()), byId = new Map(list.map((c) => [c.id, c]));
       const live = list.filter((c) => chat.isLive(c.id)).map((c) => ({ id: c.id, state: c.state }));
       if (level !== 'at' && !chat.stopAfter()) return { live, stopped: [] };
-      return { live, stopped: stopUnused({ chat, db: ledger.db, oldest: 1, list, ...(level === 'at' ? { job: () => false } : {}) }).map((id) => ({ id, title: byId.get(id)?.title })) };
+      return { live, stopped: stopUnused({ chat, db: ledger.db, oldest: 1, list, except, ...(level === 'at' ? { job: () => false } : {}) }).map((id) => ({ id, title: byId.get(id)?.title })) };
     } });
   // An archived chat stops once idle. Many archived in one turn share one pass.
   let archivedNow = null;
@@ -801,6 +812,12 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat/:id/stop', call(chat.stop, id, (c) => (c.req.header('content-type') ? json(c) : {})));
   // Hand off: the chat stops, and a new terminal opens in its folder with the claude command typed in. The user presses
   // Enter, so nothing reaches claude.ai before they do.
+  // Stop command (memory-guard.mjs): ends the one command a memory notice named, never the chat.
+  api.post('/chat/:id/stop-command', async (c) => {
+    const body = await json(c), unit = chat.scopeOf(id(c));
+    if (!fits(body, { pid: Number.isSafeInteger, start: matching(/^\d{1,20}$/) })) return refused(c, 'bad-request');
+    return reply(c, unit && slice ? await stopCommand(path.join(slice, unit + '.scope'), body) : { status: 409, error: 'command-gone' });
+  });
   api.post('/chat/:id/handoff', async (c) => {
     const { cwd, command, ...result } = await chat.handoff(id(c));
     if (result.status !== 200) return reply(c, result);
@@ -1104,7 +1121,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     ...(empty && !(await isFolder('_ideas')) ? ['_ideas/'] : [])];
   // The names setup-routes.mjs shares with this function. Those that change while P9 runs, or are made below, are read live.
   const { signedIn } = setupRoutes({ STARTER_AGENTS, STARTER_SETTINGS, STARTER_WAITING, WIZARD_KEYS, allowed, api, app, autoArchive, chat, deleteArchived, drafts,
-    existing, greeting, idleStop, inTurn, instance, lastRuns, lifecycle, loose, mcp, planFor, prefs, present, recovery, reloadSettings, replaceSettings,
+    existing, greeting, idleStop, inTurn, instance, lastRuns, lifecycle, loose, mcp, memoryRoom, planFor, prefs, present, recovery, reloadSettings, replaceSettings,
     settingsFile, settingsOnDisk, telemetryTab, terminals, workspace,
     get mission() { return mission; }, set mission(v) { mission = v; }, get remote() { return remote; }, get server() { return server; },
     get settings() { return settings; }, set settings(v) { settings = v; }, get settingsInvalid() { return settingsInvalid; }, set settingsInvalid(v) { settingsInvalid = v; } });
