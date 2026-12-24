@@ -87,6 +87,8 @@ function pnpm(args, options) {
   if (result.status !== 0) throw new Error('pnpm-' + args[0] + '-failed');
 }
 
+if (process.argv.includes('--tmux')) { await buildTmux(); process.exit(); } // mac-app.yaml's file tests: the app's tmux alone
+
 const runtime = path.join(build, 'node-mac'), nodeName = `node-v${NODE}-darwin-${process.arch}`;
 await mkdir(runtime, { recursive: true });
 // As nodejs.org signed it, never stripped: package.json's signIgnore keeps that signature, so macOS sees the same program

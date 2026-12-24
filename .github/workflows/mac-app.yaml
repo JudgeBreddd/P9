@@ -71,7 +71,8 @@ jobs:
       - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
       - run: pnpm build
       - run: pnpm exec playwright install --only-shell chromium
-      - run: brew install tmux
+      # The tmux the app carries. Homebrew builds its own from source on an Intel Mac, 25 minutes and more.
+      - run: pnpm package:mac --tmux && echo "$PWD/.build/tmux" >> "$GITHUB_PATH"
       # The file guard opens a workspace by its real path, and /tmp is a link on a Mac.
       - run: mkdir -p /private/tmp/p9 && echo "TMPDIR=/private/tmp/p9" >> "$GITHUB_ENV"
       - name: The Mac's own file calls
