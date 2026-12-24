@@ -47,6 +47,7 @@ import {
 import { cn } from "@/lib/utils"
 import { AskCard } from "@/components/ui/ask-card"
 import type { QuestionField } from "./question-form"
+import type { ArtNotes, Artifact } from "./artifact-view"
 const QuestionForm = lazy(() => import("./question-form"), "QuestionForm")
 const QUEUED_HINT = "A message sent now waits on this phone and goes once you answer this."
 import { Button } from "@/components/ui/button"
@@ -58,7 +59,7 @@ import {
 import { FocusSwitcher, type FocusItem, type FocusMode } from "@/components/ui/focus-switcher"
 import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
-import { MacroCard } from "@/components/ui/macro-card"
+import { MacroCard, type MacroItem } from "@/components/ui/macro-card"
 import {
   ModelMenu,
   type ModelAgent,
@@ -117,7 +118,8 @@ import { machineLine, machineName, type Machine } from "./machine"
 import { keyText, noLocal } from "./keys.mjs"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { pastedFiles, quoted, sentParts, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
-import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
+import { referenceParts } from "./github-reference.mjs"
+import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes, msSince, stamp } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
 import { artSig, changeDiff, turnEnded } from "./live-card.mjs"
@@ -195,7 +197,10 @@ const DevFocus = lazy(() => import("./dev"), "DevFocus")
 const loadFiles = () => import("./files")
 const LiveFiles = lazy(() => loadFiles(), "LiveFiles")
 const PhoneFiles = lazy(() => loadFiles(), "PhoneFiles")
+const ArtifactView = lazy(() => import("./artifact-view"), "ArtifactView")
 const Terminal = lazy(() => import("./dev"), "TerminalDrawer")
+// Draws nothing, so a load that failed shows nothing either: the next opening tries again.
+const Alerts = React.lazy(() => import("./alerts").then((m) => ({ default: m.Alerts }), () => ({ default: () => null })))
 const PhoneBento = lazy(() => import("./phone-board"), "PhoneBento")
 const DeskBento = lazy(() => import("./phone-board"), "DeskBento")
 const ReplyFile = lazy(() => loadFiles(), "ReplyFile")
@@ -233,88 +238,8 @@ type FileNode = {
   children?: FileNode[]
 }
 
-type Artifact = { kind: string; lang: string; mode: string; title: string; src: string }
 // A file this chat changed (live-card.mjs changesOf): one row per file, at its newest write.
 type Change = { id: string; path: string; name: string; kind: string; add: number; del: number; line: number; deleted: boolean; from?: string; diffs: unknown[] }
-
-// An artifact in the old screen's sandboxed frame, with P9's theme put in (artifact-frame.mjs mountVisual, loaded when one first opens: scripts only, no same-origin, its own page:
-// p9://frame/ in the window, the server's /frame/ in a browser). It runs nothing in this page; an error it reports shows below it.
-function ArtifactFrame({ artifact, onSelection }: { artifact: Artifact; onSelection: (text: string) => void }) {
-  const box = React.useRef<HTMLDivElement>(null)
-  const pick = React.useRef(onSelection)
-  pick.current = onSelection
-  const [error, setError] = React.useState("")
-  React.useEffect(() => {
-    const el = box.current
-    if (!el) return
-    setError("")
-    const page = location.protocol === "p9:" ? "p9://frame/" : "/frame/"
-    let frame: HTMLIFrameElement | undefined, gone = false
-    import("../artifact-frame.mjs").then(({ mountVisual }) => {
-      if (gone) return
-      frame = mountVisual(el, artifact, { page, base: new URL("/frame/", location.href).href, onSelection: (text: string) => pick.current(text), onHeight: undefined, onOpen: undefined, onState: (kind: string, text: string) => setError(kind === "error" ? text || "The artifact could not be drawn." : "") })
-      frame.className = "h-full w-full rounded-md border border-border bg-background"
-    }, () => setError("The artifact could not be drawn."))
-    return () => { gone = true; frame?.remove() }
-  }, [artifact])
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2">
-      <div ref={box} className="min-h-0 flex-1" />
-      {error && <p role="alert" className="text-[12px] text-destructive">{error}</p>}
-    </div>
-  )
-}
-
-// Comments on an artifact, as the old screen's artifact view takes them: select text in the frame, write a comment, Add;
-// collect several; Send comments sends them as one ordinary message to the artifact's chat, each under its quote. Cancel
-// clears them. They stay while the dialog is closed and opened again, until sent or cancelled, or another artifact opens.
-type ArtNotes = { key: string; comments: { quote: string; text: string }[]; sel: string; draft: string; say: string; sent?: boolean }
-function ArtifactNotes({ notes, set, onSend }: { notes: ArtNotes; set: (f: (n: ArtNotes) => ArtNotes) => void; onSend: () => void }) {
-  const field = React.useRef<HTMLTextAreaElement>(null)
-  const add = () => {
-    const text = notes.draft.trim()
-    if (!text) return field.current?.focus()
-    set((n) => ({ ...n, comments: [...n.comments, { quote: n.sel, text }], sel: "", draft: "", say: "" }))
-  }
-  const count = notes.comments.length
-  return (
-    <form data-slot="artifact-notes" className="flex shrink-0 flex-col gap-2" onSubmit={(e) => { e.preventDefault(); add() }}>
-      {notes.sel && <blockquote data-slot="artifact-pick" className="max-h-16 overflow-auto border-l-2 border-ring pl-2 text-[12px] whitespace-pre-wrap text-muted-foreground">{notes.sel}</blockquote>}
-      <Textarea
-        ref={field}
-        rows={2}
-        value={notes.draft}
-        aria-label="Comment"
-        placeholder="Select text above, then comment on it"
-        onChange={(e) => { const draft = e.target.value; set((n) => ({ ...n, draft })) }}
-        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); add() } }}
-        className="min-h-0 resize-none text-[13px]"
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" variant="secondary" size="sm">Add comment</Button>
-        {notes.say && <p role={notes.sent ? "status" : "alert"} className={cn("min-w-0 truncate text-[12px]", notes.sent ? "text-muted-foreground" : "text-destructive")}>{notes.say}</p>}
-        <span className="flex-1" />
-        <Button type="button" variant="ghost" size="sm" disabled={!count} onClick={() => set((n) => ({ ...n, comments: [], sel: "", draft: "", say: "" }))}>Cancel</Button>
-        <Button type="button" size="sm" disabled={!count} onClick={onSend}>{count > 1 ? `Send ${count} comments` : "Send comments"}</Button>
-      </div>
-      {count > 0 && (
-        <ol className="flex max-h-32 flex-col gap-1 overflow-auto">
-          {notes.comments.map((c, i) => (
-            <li key={i} className="flex items-start gap-2 rounded-md border border-border px-2 py-1 text-[12.5px]">
-              <div className="min-w-0 flex-1">
-                {c.quote && <blockquote className="truncate border-l-2 border-ring pl-2 text-muted-foreground">{c.quote}</blockquote>}
-                <p className="whitespace-pre-wrap">{c.text}</p>
-              </div>
-              <Button type="button" variant="ghost" size="icon-xs" aria-label="Remove this comment" title="Remove this comment" onClick={() => set((n) => ({ ...n, comments: n.comments.filter((_, k) => k !== i) }))}>
-                <XIcon />
-              </Button>
-            </li>
-          ))}
-        </ol>
-      )}
-    </form>
-  )
-}
 
 type ChatMessage = {
   id: string
@@ -396,6 +321,11 @@ const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
 const named = (text: string, names: { title: string; agent?: string }[], box?: boolean, github?: boolean) => nameParts(text, names).map((p, k) =>
   typeof p !== "string" ? <span key={k} data-slot="at-name" className={box ? undefined : "font-semibold"} style={{ color: agentColour(p.agent), WebkitTextStroke: box ? "0.5px" : undefined }}>@{p.title}</span>
     : github ? <GitHubText key={k} text={p} /> : p)
+const markBox = (text: string, names: { title: string; agent?: string }[], prTones?: Record<number, string>) =>
+  prTones ? referenceParts(text).map((p, k) => typeof p === "number" && prTones[p]
+    ? <span key={k} data-slot="pr-mark" data-mark-click={String(p)} data-pr-tone={prTones[p]} className="underline">#{p}</span>
+    : <React.Fragment key={k}>{named(typeof p === "number" ? `#${p}` : p, names, true)}</React.Fragment>)
+    : named(text, names, true)
 // The words beside a quote's pick, on one line and cut at a word, so a quote stays a line or two long.
 const NEAR = 40
 const nearBefore = (t: string) => { const s = t.replace(/\s+/g, " "); return s.length > NEAR ? "…" + s.slice(-NEAR).replace(/^\S*\s(?=\S)/, "") : s }
@@ -1091,6 +1021,19 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const devOn = !!(window as { p9?: { openInDev?: unknown } }).p9?.openInDev && focusOn(savedSettings, "dev")
   const inWs = (p: string) => !!ws && /^(\/|[A-Za-z]:[\\/])/.test(p) && wsPath({ ws }, p, "") !== null
   const [showAsks, setShowAsks] = React.useState(false)
+  // The Asks list opens under the card, which many workers make taller than the window: once its first Ask is drawn
+  // (AskBlock may still be loading), or its empty line, the list scrolls into view, once for each time it is opened.
+  const asksDue = React.useRef(false)
+  const asksIn = React.useCallback((el: HTMLElement | null) => {
+    if (!el || !asksDue.current) return
+    asksDue.current = false
+    el.closest('[data-slot="asks-panel"]')?.scrollIntoView({ block: "nearest" })
+  }, [])
+  const openAsksList = () => {
+    asksDue.current = true
+    setShowAsks(true)
+    asksIn(document.querySelector<HTMLElement>("[data-asks-first]"))
+  }
   // This chat's open Asks, oldest first (a live store only), and an answer to one: from its block ('chat') or the list ('list').
   const openAsks = ((snap as { openAsks?: UserAsk[] }).openAsks ?? [])
   const answerAsk = (id: string, text: string, via: "chat" | "list") => (store as { answerAsk?: (id: string, text: string, via: string) => boolean }).answerAsk?.(id, text, via)
@@ -1395,9 +1338,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // A sidebar row's PR number or Ask jump: its chat opens, then the PR view (GithubReferences takes it on mount, as that
   // chat's repository reads it) or the chat scrolls to its oldest open Ask, else its newest open approval or question.
   // A target not on screen within 5 s is dropped, checked first, so a chat left before then and opened again later does
-  // not jump. A front chat's open Asks list its workers' first: the target is one of its own.
+  // not jump. A front chat's open Asks list its workers' first: the target is one of its own, or, with only workers' open,
+  // the Asks list itself.
   const [rowGo, setRowGo] = React.useState<{ id: string; pr?: number; at: number } | null>(null)
   const githubOf = (t: ChatThread) => (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === t.projectId)?.github
+  // A chat opened from a notice (the bell, an alert), whatever page is shown. Answers false for one the list does not have yet.
+  const openNoticed = (id: string) => { store.setFocus("chat"); setPage(null); setProjectPage(null); return store.selectChat(id) as unknown as boolean }
   const goRow = (t: ChatThread, pr?: number) => {
     if (pr && t.id === activeId) return void window.dispatchEvent(new CustomEvent("p9-github", { detail: pr }))
     handleSelectThread(t.id); setRowGo({ id: t.id, pr, at: Date.now() })
@@ -1406,10 +1352,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (!rowGo) return
     if (Date.now() - rowGo.at > 5000) return void setRowGo(null)
     if (rowGo.pr || rowGo.id !== activeId) return
-    const ask = openAsks.find((a) => !a.from)?.id, m = activeChat?.messages.findLast((x: ChatMessage) => x.ask && !x.ask.chosen && !x.ask.sending)
+    const ask = openAsks.find((a) => !a.from)?.id
+    const m = activeChat?.messages.findLast((x: ChatMessage) => x.ask && !x.ask.chosen && !x.ask.sending)
     const el = ask ? document.querySelector(`[data-ask-block="${CSS.escape(ask)}"]`) : m && document.querySelector(`[data-msg="${CSS.escape(m.id)}"]`)
     if (el) requestAnimationFrame(() => el.scrollIntoView({ block: "center" }))
-    if (el) setRowGo(null)
+    else if (!ask && !m && activeChat?.front && activeChat.asks && !activeChat.loading) { openCards(); openAsksList() }
+    else return
+    setRowGo(null)
   })
   const rowPr = rowGo?.id === activeId && Date.now() - rowGo.at <= 5000 ? rowGo.pr : undefined
   // An Ask's #N is the PR of the asking chat's repository. The open chat's view reads that same repository: it opens here.
@@ -1430,8 +1379,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // it, so one shown is newer than the chat's sendError and is said first.
   const [attachSay, setAttachSay] = React.useState<string | null>(null)
   // When this window last sent (the Stop guard, STOP_GUARD): another chat opened starts clean.
-  const sentAt = React.useRef(0)
-  React.useEffect(() => { setAttachSay(null); sentAt.current = 0 }, [activeId])
+  const sentAt = React.useRef<ReturnType<typeof stamp> | null>(null)
+  React.useEffect(() => { setAttachSay(null); sentAt.current = null }, [activeId])
   // A reply's link opens outside P9 through main (p9:open-link checks the address again), after the old screen's question
   // showing the whole address (an agent wrote it); "don't ask again" is the same p9-link-ok on this computer. A browser with
   // no preload follows it. A code block's Copy copies the block and says so on the button.
@@ -2478,7 +2427,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const atWord = isLive ? /(?:^|\s)@([^\s@]*)$/.exec(draft)?.[1] : undefined
   const atFor = atWord !== undefined && names.some((n) => n.title === atWord) ? undefined : atWord
   const inBox = namesIn(draft, names)
-  const boxMarks = inBox.length ? named(draft, inBox, true) : undefined
+  const [prRefs, setPrRefs] = React.useState<{ chat: string; tones: Record<number, string> }>({ chat: "", tones: {} })
+  const onPrRefs = React.useCallback((tones: Record<number, string>) => setPrRefs({ chat: activeId, tones }), [activeId])
+  const activePrTones = githubRepo && draft.includes("#") && prRefs.chat === activeId ? prRefs.tones : undefined
+  const hasPrMarks = !!activePrTones && Object.keys(activePrTones).length > 0
+  const boxMarks = inBox.length || hasPrMarks ? markBox(draft, inBox, hasPrMarks ? activePrTones : undefined) : undefined
   const linked = (activeChat?.links ?? []).flatMap((id) => chats.find((c) => c.id === id) ?? [])
   const onSlashKey = (e: React.KeyboardEvent) => {
     const first = slashList[0]
@@ -2527,27 +2480,27 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
   // Esc in the box stops a running turn. Pressed with nobody acting in this window lately (a key sent from elsewhere), it
   // first asks for a second press. With the slash list showing, Esc is left to it.
-  const acted = React.useRef(0)
+  const acted = React.useRef<ReturnType<typeof stamp> | null>(null)
   React.useEffect(() => {
-    const on = (e: Event) => { if ((e as KeyboardEvent).key !== "Escape") acted.current = Date.now() }
+    const on = (e: Event) => { if ((e as KeyboardEvent).key !== "Escape") acted.current = stamp() }
     window.addEventListener("keydown", on, true); window.addEventListener("pointerdown", on, true)
     return () => { window.removeEventListener("keydown", on, true); window.removeEventListener("pointerdown", on, true) }
   }, [])
   const escKey = (e: React.KeyboardEvent) => {
     if (e.key !== "Escape" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || !activeChat || e.target !== composerBox()) return
     if (!(isLive ? activeChat.canStop && !activeChat.stopping : activeChat.state === "running")) return
-    const does = escapeDoes(e.nativeEvent, { popup: slashList.length > 0 || !!hashKey.current, acted: acted.current, now: Date.now() })
+    const does = escapeDoes(e.nativeEvent, { popup: slashList.length > 0 || !!hashKey.current, idle: msSince(acted.current) })
     if (does === "pass") return
     e.preventDefault(); e.stopPropagation()
     if (does === "stop") { setAttachSay((s) => (s === ESC_AGAIN || s === STOP_AGAIN ? null : s)); store.toggleThreadState(activeChat.id, "escape-key"); return }
-    acted.current = Date.now(); setAttachSay(ESC_AGAIN) // this press is the act, so a second one stops
+    acted.current = stamp(); setAttachSay(ESC_AGAIN) // this press is the act, so a second one stops
   }
   // The turn the hint was about is over.
   const stoppable = !!activeChat && (isLive ? !!activeChat.canStop : activeChat.state === "running")
   React.useEffect(() => { if (!stoppable) setAttachSay((s) => (s === ESC_AGAIN || s === STOP_AGAIN ? null : s)) }, [stoppable])
   // The composer's Stop: a tap just after this window sent was meant for Send (STOP_GUARD).
   const guarded = (stop: () => void) => () => {
-    if (Date.now() - sentAt.current < STOP_GUARD) { setAttachSay(STOP_AGAIN); return }
+    if (msSince(sentAt.current) < STOP_GUARD) { setAttachSay(STOP_AGAIN); return }
     setAttachSay((s) => (s === STOP_AGAIN || s === ESC_AGAIN ? null : s)); stop()
   }
   const onBoxKeyCapture = (e: React.KeyboardEvent) => {
@@ -2576,7 +2529,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && (going.length || linking.length) && { keep: { ...(going.length && { typed: trimmed, quotes: going }), ...(linking.length && { names: linking }) } }), ...(how && { when: how }), links: linking.map((n) => n.id), ...(isPhone && { phone: true }) })
     if (!sent) return
     followRef.current = true // the reader's own message: the thread follows it down, as on the old screen
-    sentAt.current = Date.now()
+    sentAt.current = stamp()
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
     setAttachSay(null)
     // The hand-backs waiting come in now, as many as fit together; the rest wait for the next send.
@@ -2880,14 +2833,17 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       : "rounded-[20px] border border-glass-rim bg-panel shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     const live = "live" in snap
     const on = (id: CardSection) => cardHidden.includes(id) === offAtFirst(id) && !(isPhone && PHONE_OFF.includes(id))
-    // A part switched off still shows while it is in use (a running macro, an unanswered Ask), until that ends.
+    // A part switched off still shows while it is in use (a running macro, an unanswered Ask), until that ends. A list
+    // switched off keeps only its rows in use (rowsOf): one busy worker of thirty does not bring the other 29 back.
     const shows = (id: CardSection, inUse: boolean) => on(id) || (inUse && !(isPhone && PHONE_OFF.includes(id)))
+    const rowsOf = <T,>(id: CardSection, all: T[], inUse: (row: T) => boolean) => all.filter((r) => shows(id, inUse(r)))
     // The chats this one started, under it in the list: the card's Workers.
     const allWorkers = snap.chats.filter((c: ChatThread) => c.parentId && c.parentId === snap.activeChatId && !c.archived)
-    const workers = shows("workers", allWorkers.some((c: ChatThread) => c.state === "running" || c.state === "needs-review")) ? allWorkers : []
+    const workers = rowsOf("workers", allWorkers, (c: ChatThread) => c.state === "running" || c.state === "needs-review" || !!c.asks)
     const askOpen = openAsks.filter((a) => a.state === "open").length
     const asksShown = shows("asks", askOpen > 0)
-    const macrosShown = shows("macros", snap.macros.some((m: { running?: boolean }) => m.running))
+    const macroRows = rowsOf("macros", snap.macros as MacroItem[], (m) => !!m.running)
+    const macrosShown = on("macros") || macroRows.length > 0
     const showUsage = on("usage") || on("context")
     const noteStamp = (snap as { noteStamp?: number }).noteStamp ?? 0
     const noteCall = (chatId: string) => (args: { text?: string; rev?: number }) => (store as unknown as { quickNote: (id: string, a: typeof args) => Promise<unknown> }).quickNote(chatId, args)
@@ -2953,8 +2909,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           <div className={wrapClass}>
             <Panel data-slot="artifact-pinned" title={artifact.a.title} actions={artifactModes(true)} onClose={() => setArtifact({ ...artifact, open: false, pinned: false })} className={panelClass}>
               <div className="flex h-[60svh] flex-col gap-2 px-3 pb-3">
-                <ArtifactFrame artifact={artifact.a} onSelection={(text) => { if (text.trim()) setNote((n) => ({ ...n, sel: text.trim() })) }} />
-                {notes && <ArtifactNotes notes={notes} set={setNote} onSend={sendNotes} />}
+                <React.Suspense fallback={null}><ArtifactView artifact={artifact.a} notes={notes} set={setNote} onSend={sendNotes} /></React.Suspense>
               </div>
             </Panel>
           </div>
@@ -3041,7 +2996,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 {(macrosShown || on("artifacts") || asksShown) && (
                   <MacroCard
                     className="border-t border-border pt-3 pointer-coarse:[&_[data-slot=macro-edit]]:opacity-100"
-                    macros={macrosShown ? snap.macros : undefined}
+                    macros={macrosShown ? macroRows : undefined}
                     onRun={(id) => store.toggleMacro(id, "run")}
                     onStop={(id) => store.toggleMacro(id, "stop")}
                     onEdit={live ? (id) => openMacro(id) : undefined}
@@ -3057,7 +3012,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     artifactCount={on("artifacts") ? snap.artifacts.length : undefined}
                     onOpenArtifacts={() => setShowArtifacts((v) => !v)}
                     askCount={asksShown ? askOpen : undefined}
-                    onOpenAsks={() => setShowAsks((v) => !v)}
+                    onOpenAsks={() => showAsks ? setShowAsks(false) : openAsksList()}
                   />
                 )}
                 {live && on("macros") && activeChat && (((snap as { macroNotes?: string[] }).macroNotes ?? []).length > 0 || !activeChat.archived) && (
@@ -3134,7 +3089,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           <div className={wrapClass}>
             <Panel data-slot="asks-panel" title="Asks" onClose={() => setShowAsks(false)} className={panelClass}>
               <div className="flex flex-col gap-2 px-3 pt-1 pb-3">
-                {openAsks.length ? openAsks.map((ask) => {
+                {openAsks.length ? openAsks.map((ask, i) => {
                   // Its block in the chat, when the chat's loaded page holds it (Show earlier may not have reached it).
                   const inChat = activeChat?.messages.some((m) => m.userAsk?.id === ask.id)
                   const otherChat = !inChat && ask.chat && ask.chat !== activeChat?.id ? ask.chat : null
@@ -3142,6 +3097,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     <div key={ask.id} className="flex flex-col gap-1">
                     {ask.from && <p data-slot="ask-from" className="truncate text-xs text-muted-foreground">From {ask.from}</p>}
                     <React.Suspense fallback={null}>
+                    <div ref={i ? undefined : asksIn} data-asks-first={i ? undefined : ""}>
                     <AskBlock ask={ask} prose={askProse(ask)} onAnswer={(text) => answerAsk(ask.id, text, "list")}
                       onJump={inChat ? () => {
                         if (!floatStack) closeCards()
@@ -3150,10 +3106,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         if (!floatStack) closeCards()
                         store.selectChat(otherChat)
                       } : undefined} />
+                    </div>
                     </React.Suspense>
                     </div>
                   )
-                }) : <p className="text-xs text-muted-foreground">No open Asks in this chat.</p>}
+                }) : <p ref={asksIn} data-asks-first="" className="text-xs text-muted-foreground">No open Asks in this chat.</p>}
               </div>
             </Panel>
           </div>
@@ -3996,6 +3953,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 }
                 textareaProps={{ "aria-label": "Message composer" }}
                 marks={boxMarks}
+                onMarkClick={hasPrMarks ? (v) => window.dispatchEvent(new CustomEvent(pane ? "p9-github-pane" : "p9-github", { detail: Number(v) })) : undefined}
                 className="border border-transparent focus-within:border-ring/50"
                 trailing={
                   <>
@@ -4114,7 +4072,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               />
               {(linked.length > 0 || (githubRepo && draft.includes("#"))) && activeChat && <React.Suspense fallback={null}>
                 <LinkRow links={linked} compact={isPhone} onOpen={handleSelectThread}
-                  pr={githubRepo && draft.includes("#") ? { chat: activeChat.id, draft, onRemove: setDraft } : undefined}
+                  pr={githubRepo && draft.includes("#") ? { chat: activeChat.id, draft, pane: !!pane, onRemove: setDraft, onRefs: onPrRefs } : undefined}
                   onUnlink={(c) => {
                   patchDraft((d) => ({ ...d, names: d.names?.filter((n) => n.id !== c.id) })) // still in the box: words now, no link
                   void chatAct(activeChat, "unlink", c.id)
@@ -4229,7 +4187,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </span>
           )
         })()}
-        <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setPage(null); setProjectPage(null) }} />
+        <Bell chats={snap.chats} cmds={cmds} open={openNoticed} />
+        {isPhone && <React.Suspense fallback={null}><Alerts chats={snap.chats}
+          open={(id) => { setSettingsOpen(false); setSettingsAt(null); setMobileDrawer(null); setRowGo({ id, at: Date.now() }); return openNoticed(id) }} /></React.Suspense>}
         {githubView}
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} ask={askFromReply} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
@@ -4379,8 +4339,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               {artifactModes(false)}
             </div>
             <DialogDescription className="sr-only">The artifact, drawn in its own sandboxed frame. Select text in it to comment on it.</DialogDescription>
-            {artifact && <ArtifactFrame artifact={artifact.a} onSelection={(text) => { if (text.trim()) setNote((n) => ({ ...n, sel: text.trim() })) }} />}
-            {artifact && notes && <ArtifactNotes notes={notes} set={setNote} onSend={sendNotes} />}
+            {artifact && <React.Suspense fallback={null}><ArtifactView artifact={artifact.a} notes={notes} set={setNote} onSend={sendNotes} /></React.Suspense>}
           </DialogContent>
         </Dialog>
         {carried && <React.Suspense fallback={null}><CarryDialog store={store as never} chat={carried} onClose={(sent) => { setCarried(null); if (sent) handleSelectThread(carried.id) }} /></React.Suspense>}

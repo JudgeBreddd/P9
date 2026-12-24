@@ -464,6 +464,11 @@ test('two real daemons: link approval, pair once with real passkey, silent cross
   assert.equal((await b.desk('/machines/links')).body.outbound.length, 1);
   assert.deepEqual((await b.remote('/machines/links', { session: deskSessB })).body.outbound, []);
   assert.equal((await b.remote('/skills', { ...addSkill, session: deskSessB })).status, deskSkill.status);
+  // Alerts belong to a paired device; a linked machine's window is none.
+  for (const [route, method, body] of [['/push', 'GET'], ['/push/save', 'POST', { asks: false }], ['/push/off', 'POST', {}], ['/push/test', 'POST', {}]]) {
+    const refused = await b.remote(route, { method, body, session: deskSessB });
+    assert.deepEqual([refused.status, refused.body], [403, { error: 'device-required' }], route);
+  }
 
   // A revoke that never reached a linked machine (it was off, or the push failed) arrives with the next timed sync.
   // The direct ledger write stands in for that missed push: it changes A without telling B.

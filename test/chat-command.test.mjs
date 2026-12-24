@@ -50,9 +50,12 @@ test('a command whose shell became its program is named and can be stopped; an M
 
 test('Stop command ends the named command and all it started, SIGKILL for one that ignores it, and nothing else', { skip: process.platform !== 'linux', timeout: 30000 }, async (t) => {
   const dir = temp(t), run = (script) => { const child = spawn('bash', ['-c', script], { stdio: 'ignore' }); t.after(() => child.kill('SIGKILL')); return child; };
-  const first = run('while :; do sleep 0.1; done'), hard = run("trap '' TERM; while :; do sleep 0.1; done");
-  await Promise.all([once(first, 'spawn'), once(hard, 'spawn')]);
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  // The oldest program of a scope is the agent's own, and start times count in 10 ms: the second starts clearly later.
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 300));
+  const first = run('while :; do sleep 0.1; done');
+  await pause();
+  const hard = run("trap '' TERM; while :; do sleep 0.1; done");
+  await pause();
   fs.writeFileSync(path.join(dir, 'cgroup.procs'), [first.pid, hard.pid].join('\n') + '\n');
   const start = (child) => procStat(child.pid).start;
   assert.deepEqual(await stopCommand(dir, { pid: hard.pid, start: '1' }), { status: 409, error: 'command-gone' }, 'the pid is another program now');

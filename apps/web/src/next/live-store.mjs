@@ -396,7 +396,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // off screen (the bell's "<agent> finished"); failed, it errored. A chat on screen in a focused window is seen (emit).
   const unseen = (() => { try { return JSON.parse(localStorage.getItem('p9-unseen') || '{}') || {}; } catch { return {}; } })();
   const keepUnseen = () => { try { localStorage.setItem('p9-unseen', JSON.stringify(unseen)); } catch {} };
-  const onScreen = id => (id === active || panes.has(id)) && base.getState().focus === 'chat' && (globalThis.document?.hasFocus?.() ?? true);
+  // isDrawn: whether this store's open chat is the one drawn (multi-store.mjs draws one machine's at a time).
+  let isDrawn = () => true;
+  const onScreen = id => (id === active && isDrawn() || panes.has(id)) && base.getState().focus === 'chat' && !globalThis.document?.hidden && (globalThis.document?.hasFocus?.() ?? true);
   const seen = id => { if (id && unseen[id] && onScreen(id)) { delete unseen[id]; keepUnseen(); } };
   // A turn that ends with no held message that starts the next one, off screen, leaves its mark; with the window in the
   // background, also a desktop notice that opens the chat. A note and a message waiting for a paused sprint start no turn
@@ -442,6 +444,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // the worker's title: the worker's own ask, so answering here answers it there. A worker whose ask came before this
   // page loaded is read first (load does nothing while it reads or once it has).
   const kin = (id, seen = new Set([id])) => [...chats.values()].filter(k => k.parent === id && !seen.has(k.id)).flatMap(k => (seen.add(k.id), [k, ...kin(k.id, seen)]));
+  // The open Asks a chat stands for, for its row's count and its Asks list alike: a front chat's are its workers' (theirs
+  // too, however deep) and then its own; any other chat's, its own.
+  const asksFor = s => [...(s?.front ? kin(s.id).flatMap(k => openAsks(k.id)) : []), ...openAsks(s?.id)];
   const workerAsks = s => kin(s.id).filter(k => k.pending && k.state !== 'stopped' && !k.archived).flatMap(k => {
     const own = toMessages(k).filter(m => m.ask);
     if (!own.length && !k.loaded) load(k);
@@ -459,7 +464,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const thread = (s, held) => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.findLast(e => e.t !== 'lane')?.t ?? null, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
-    updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, asks: openAsks(s.id).filter(a => a.state === 'open').length, state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
+    updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
     ...(s.sprintClosed && { sprintClosed: true }), // a closed sprint's lead: its Workers keep Clear this chat
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
@@ -514,7 +519,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const taskRows = s => (s?.state === 'stopped' ? [] : s?.taskList ?? []).map(t => ({ id: t.id, title: t.title, kind: t.kind, status: 'running',
     elapsed: Number.isFinite(t.at) ? 'since ' + new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'running' }));
   // openAsks: a front chat lists its workers' Asks too, each with the worker's title (from).
-  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), activeChatId: active, noteStamp, openAsks: (chats.get(active)?.front ? [...chats.values()].filter(c => c.parent === active).flatMap(c => openAsks(c.id)).concat(openAsks(active)) : openAsks(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), activeChatId: active, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -1044,7 +1049,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // The daemon holds it up to 8 s: one with no answer after 20 (a link a phone's sleep cut) is dropped and asked again, and
       // the page shown again or back online asks again at once. One that answers after a catch-up (era) is from the old cursor.
       const was0 = era;
-      let late; const r = await Promise.race([call('events', { after: cursor, wait: 8000, ...(!globalThis.document?.hidden && { github: githubSeen }) }), new Promise(res => { wake = res; late = setTimeout(res, 20000, {}); })]);
+      // look: the chats being looked at, so a phone gets no alert about one.
+      let late; const r = await Promise.race([call('events', { after: cursor, wait: 8000, ...(!globalThis.document?.hidden && { github: githubSeen }), look: [active, ...panes.keys()].filter(onScreen) }), new Promise(res => { wake = res; late = setTimeout(res, 20000, {}); })]);
       wake = null; clearTimeout(late);
       if (stopped) return;
       if (r === WOKE || was0 !== era || catching) { await catching; continue; }
@@ -1238,6 +1244,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The chat's quick note: args {} reads it, { text, rev } saves it (quick-note-state.mjs holds the box's state).
     quickNote: (id, args) => call('quickNote', { id, ...args }),
     selectChat(chatId) { if (!chats.has(chatId)) return false; openChat(chatId); return true; },
+    setDrawn(fn) { isDrawn = fn; },
     // A chat in split view's right pane: the store as that pane sees it, its history read. A chat it opens (pick) replaces
     // the pane's, not the open chat. Its state leaves the Workspace card out: the card is the open chat's.
     view(id, pick) {

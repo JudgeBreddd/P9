@@ -29,6 +29,7 @@ import hole from '../black-hole.html?raw';
       import { createRoot } from 'react-dom/client';
       import NextApp from '../next/NextApp';
       import { applyTheme, savedTheme } from '../next/look';
+      import { onIOS } from '../next/settings-core';
       applyTheme(savedTheme(), false);
       const remote = !!document.querySelector('meta[name="p9-remote"]');
       const mount = (demo?: any) => createRoot(document.getElementById('next-root')!).render(createElement<{ demo?: any }>(NextApp, { demo }));
@@ -47,8 +48,8 @@ import hole from '../black-hole.html?raw';
       // rule): the phone's bottom nav hides then.
       // iOS Safari zooms the page into a text field under 16px when it gets focus; a maximum scale stops that, and iOS
       // ignores it for pinch zoom (every iOS browser is WebKit), so the composer keeps the chat's size. iOS only: Android would block pinch zoom with it
-      // (and never zooms on focus). An iPad asking for the desktop site says Macintosh, with touch.
-      if (/iP(hone|ad|od)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1))
+      // (and never zooms on focus).
+      if (onIOS())
         { const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]'); if (viewport) viewport.content += ', maximum-scale=1'; }
       let tallest = innerHeight;
       const fit = () => {

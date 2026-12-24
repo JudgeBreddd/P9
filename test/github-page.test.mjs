@@ -120,6 +120,26 @@ test('the GitHub page\'s rows: one repository once, Needs me, ready first then o
   assert.equal(chatOf(['z'], []), null);
 });
 
+test('the GitHub page: a front chat\'s row on a pull request waits on the user for its own Ask, not for one of its workers\'', async (t) => {
+  const { createLiveStore } = await import('../apps/web/src/next/live-store.mjs');
+  const { createSeededFakeStore } = await import('../apps/web/src/next/demo-store.mjs');
+  const { swapBridge, ev, until, T0 } = await import('./next-live-shared.mjs');
+  const F = 'front-1', W = 'worker-1', chat = (id, more) => ({ id, provider: 'codex', title: id, folder: '/w', created: T0, used: T0, state: 'idle', ...more });
+  const b = swapBridge({ list: [chat(F, { front: true }), chat(W, { parent: F })] });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, (s) => s.chats.some((c) => c.id === W));
+  const ask = (n, id) => ev(n, id, 'ask', { id: `ask-${n}`, chat: id, question: 'Yes?', options: [], at: new Date(T0).toISOString(), state: 'open' });
+  const front = (s) => s.chats.find((c) => c.id === F);
+  b.push(ask(50, W));
+  let s = await until(store, (s) => front(s).asks === 1);
+  assert.equal(chatOf([F], s.chats).state, 'idle', 'its worker\'s Ask');
+  assert.equal(chatOf([W], s.chats).state, 'waiting on you');
+  b.push(ask(51, F));
+  s = await until(store, (s) => front(s).asks === 2);
+  assert.equal(chatOf([F], s.chats).state, 'waiting on you', 'its own Ask');
+});
+
 test('the GitHub page: Needs me first over every linked repository, main\'s line, filters, the PR view and the row\'s chat, on a desktop and a phone', { timeout: 120000 }, async (t) => {
   const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
   const { server, browser } = await openDist(t);

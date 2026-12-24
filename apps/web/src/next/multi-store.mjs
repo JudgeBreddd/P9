@@ -64,6 +64,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
   };
 
   const ownerStore = () => storeFor(activeOwner) ?? primaryStore;
+  primaryStore.setDrawn?.(() => ownerStore() === primaryStore);
   const rank = (st, id) => ({ moving: 2, moved: 0 })[st?.moveOf?.(id)?.state] ?? 1;
 
   const clearEntryHooks = (hookUnsubs) => {
@@ -85,6 +86,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
           const transport = catalog.transportOf(m.id);
           if (transport) {
             const st = createStore(createFakeStore(), transport, sendCap, preload, usage, pickFolder, true).start();
+            st.setDrawn?.(() => ownerStore() === st);
             const unsub = st.subscribe(() => emit());
             const hookUnsubs = makeHookMap();
             for (const name of STORE_HOOKS) {

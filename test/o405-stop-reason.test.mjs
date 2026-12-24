@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { start, call, until, events } from './delegate-helpers.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
-import { escapeDoes, ESC_FRESH } from '../apps/web/src/composer.mjs';
+import { escapeDoes, ESC_FRESH, msSince, stamp } from '../apps/web/src/composer.mjs';
 import { recalled } from '../apps/web/src/next/prompt-recall.mjs';
 import { stopSaid } from '../apps/web/src/helpers.mjs';
 
@@ -48,10 +48,10 @@ test('O405: the window route passes a cancel reason on and refuses a bad one', (
 });
 
 test('O405: Escape stops after a recent act, asks again after none, and leaves a composition or popup alone', () => {
-  const now = 100000, fresh = { popup: false, acted: now - 500, now }, key = { isComposing: false };
+  const fresh = { popup: false, idle: 500 }, key = { isComposing: false };
   assert.equal(escapeDoes(key, fresh), 'stop', 'a meant Escape did not stop');
-  assert.equal(escapeDoes(key, { ...fresh, acted: now - ESC_FRESH - 1 }), 'again', 'Escape with no recent key or pointer press did not ask again');
-  assert.equal(escapeDoes(key, { ...fresh, acted: 0 }), 'again', 'Escape with no act in this window did not ask again');
+  assert.equal(escapeDoes(key, { ...fresh, idle: ESC_FRESH + 1 }), 'again', 'Escape with no recent key or pointer press did not ask again');
+  assert.equal(escapeDoes(key, { ...fresh, idle: msSince(null) }), 'again', 'Escape with no act in this window did not ask again');
   assert.equal(escapeDoes({ isComposing: true }, fresh), 'pass', 'Escape while composing was taken from the input method');
   assert.equal(escapeDoes(key, { ...fresh, popup: true }), 'pass', 'Escape with a popup open was taken from the popup');
 });
@@ -72,4 +72,16 @@ test('Up and Down in the box: the prompt brought back stays found when Show earl
   assert.equal(recalled([zero, one, ...sent], 'two', two), 2, 'older prompts in front: still on it');
   assert.equal(recalled([...sent, four], 'two', two), 0, 'a queued message sent meanwhile: still on it');
   assert.equal(recalled(sent, 'my own words', two), -1, 'other words in the box: no recall');
+});
+
+test('O612: the time since a moment holds through a wall clock set back, and counts time asleep', (t) => {
+  const wall = Date.now.bind(Date), steady = performance.now.bind(performance);
+  let wallAhead = 0, steadyAhead = 0;
+  t.mock.method(Date, 'now', () => wall() + wallAhead);
+  t.mock.method(performance, 'now', () => steady() + steadyAhead);
+  const at = stamp();
+  steadyAhead = 5000; wallAhead = -10000;
+  assert.ok(msSince(at) >= 5000, 'a wall clock set back made the moment recent again');
+  steadyAhead = 0; wallAhead = 5000; // asleep: the monotonic clock stood still
+  assert.ok(msSince(at) >= 5000, 'time asleep did not count');
 });
