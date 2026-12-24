@@ -55,7 +55,6 @@ import {
   Composer,
 } from "@/components/ui/composer"
 import { FocusSwitcher, type FocusItem, type FocusMode } from "@/components/ui/focus-switcher"
-import { GoalBar } from "@/components/ui/goal-bar"
 import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
 import { MacroCard } from "@/components/ui/macro-card"
@@ -128,6 +127,7 @@ const CodeView = lazy(() => import("@/components/ui/code-view").then((m) => ({ d
 import { KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
 import { commands } from "../commands.mjs"
+const GoalBar = lazy(() => import("@/components/ui/goal-bar").then((m) => ({ default: m.GoalBar })))
 const AgentGoal = lazy(() => import("./goal-line").then((m) => ({ default: m.AgentGoal })))
 const GoalLine = lazy(() => import("./goal-line").then((m) => ({ default: m.GoalLine })))
 const QuickNote = lazy(() => import("./quick-note").then((m) => ({ default: m.QuickNote })))
@@ -3850,8 +3850,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 <div className="group/goal flex flex-wrap items-start justify-end gap-1">
                   {/* Open, the bar takes the whole line on a phone, and the agent's goal buttons move into its Open plan row, small. */}
                   <div className="min-w-0 flex-1 basis-60 max-md:has-[[data-slot=goal-bar-open]]:basis-full">
-                    <GoalBar title={activeChat.goal.title} label={activeChat.goal.label} steps={activeChat.goal.steps} onOpenPlan={activeChat.goal.plan ? () => openArtifact(planView(activeChat.goal!.plan!)) : undefined}
-                      actions={activeChat.goal.agent && <React.Suspense fallback={null}><AgentGoal key={activeChat.id} small className="md:hidden" chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} /></React.Suspense>} />
+                    <React.Suspense fallback={null}><GoalBar title={activeChat.goal.title} label={activeChat.goal.label} steps={activeChat.goal.steps} onOpenPlan={activeChat.goal.plan ? () => openArtifact(planView(activeChat.goal!.plan!)) : undefined}
+                      actions={activeChat.goal.agent && <React.Suspense fallback={null}><AgentGoal key={activeChat.id} small className="md:hidden" chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} /></React.Suspense>} /></React.Suspense>
                   </div>
                   {activeChat.goal.agent && <React.Suspense fallback={null}><AgentGoal key={activeChat.id} className="max-md:group-has-[[data-slot=goal-bar-open]]/goal:hidden" chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} /></React.Suspense>}
                 </div>

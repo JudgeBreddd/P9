@@ -184,10 +184,13 @@ export function setupRoutes(outer) {
   // and its official install and update commands. Update runs the program's own update command (one at a time per agent)
   // and answers the version it reads afterwards. On api, so the phone has them too (unlike the rest of /setup; SECURITY.md).
   // The phone gets no file paths (as /setup/settings): its messages drop " at <path>" and an update's output is left out.
+  // A too-old program's message is only its version and what P9 needs: the row's Update button does the rest.
   // ?latest=0 (the sidebar arrow, read on every page load): npm is not asked and latest is null.
   const program = async (agent, phone, ask) => {
     const [cli, latest] = await Promise.all([agentCli(agent), ask ? latestCli(agent) : null]);
-    return { id: agent, name: CATALOG.find((a) => a.id === agent).name, version: cli.version ?? null, latest, error: cli.error ?? null, message: phone ? pathless(cli) : cli.message ?? null,
+    const name = CATALOG.find((a) => a.id === agent).name;
+    const message = cli.short ?? (phone ? pathless(cli) : cli.message ?? null);
+    return { id: agent, name, version: cli.version ?? null, latest, error: cli.error ?? null, message,
       install: process.platform === 'win32' ? CLI_OF[agent].installWindows : CLI_OF[agent].install, update: CLI_OF[agent].update };
   };
   outer.api.get('/setup/programs', async (c) => outer.reply(c, { status: 200, programs: await Promise.all(AGENTS.filter((agent) => CLI_OF[agent]).map((agent) => program(agent, !!c.get('device'), c.req.query('latest') !== '0'))) }));
@@ -202,7 +205,7 @@ export function setupRoutes(outer) {
       const phone = !!c.get('device'), program_ = await program(body.agent, phone, true);
       if (done.error === 'not-installed' || done.error === 'no-version') return outer.reply(c, { status: 409, error: 'agent-not-installed', detail: phone ? pathless(done) : done.message });
       const { path: _, ...answer } = done;
-      return outer.reply(c, { status: 200, ...answer, message: phone ? pathless(done) : done.message ?? null, ...(phone ? { output: undefined } : {}), program: program_ });
+      return outer.reply(c, { status: 200, ...answer, message: program_.message, ...(phone ? { output: undefined } : {}), program: program_ });
     } finally { updating.delete(body.agent); }
   });
   // Item 15 (threat model row 61): a system package P9 cannot carry, installed with the admin password. The command comes

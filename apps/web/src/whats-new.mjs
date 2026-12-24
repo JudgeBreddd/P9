@@ -26,5 +26,6 @@ export const WHATS_NEW = {
     "Claude's guess at your next message shows in grey in the empty box: Tab, or a tap on the phone, puts it in.",
     "Blue is running, amber waits on you, a chat's Stop reddens when pointed at, and the Updates arrow fills as P9 downloads.",
     "Codex can guess your next message too. Turn it on in Settings > Chat Focus; it uses a bit more of your Codex plan.",
+    "Updates: an old Claude Code or Codex no longer asks for a terminal command unless its Update button did not work.",
   ],
 };

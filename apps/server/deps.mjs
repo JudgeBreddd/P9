@@ -99,7 +99,9 @@ export async function agentCli(agent, options = {}) {
   const version = await versionOf(file, { platform, run: options.run });
   if (!version) return { error: 'no-version', path: file, message: `${NAME[agent]} at ${file} did not say its version. Check that it runs (${BINARY[agent]} --version in a terminal), or reinstall it: ${platform === 'win32' ? cli.installWindows : cli.install}` };
   // Not kept when too old: npm extracts with a fixed mtime, so an update can keep the file's mtime and size.
-  if (older(version, cli.min)) { versions.delete(file); return { error: 'too-old', version, path: file, message: `${NAME[agent]} ${version} at ${file} is too old for P9, which needs ${cli.min} or newer. Update it in a terminal: ${cli.update} Then try again.` }; }
+  // short: for the Updates popover, whose row has an Update button.
+  const tooOld = (where) => `${NAME[agent]} ${version}${where} is too old for P9, which needs ${cli.min} or newer.`;
+  if (older(version, cli.min)) { versions.delete(file); return { error: 'too-old', version, path: file, short: tooOld(''), message: `${tooOld(` at ${file}`)} Update it in a terminal: ${cli.update} Then try again.` }; }
   return { path: file, version };
 }
 
@@ -134,7 +136,7 @@ export async function updateCli(agent, { run = execFile, platform = process.plat
   return { before: before.version, after: after.version ?? null, failed: output.failed, output: output.text, error: after.error, path: after.path, message: after.message };
 }
 // agentCli's message without the program's path, for what can reach a phone (a chat's error, the phone's sign-in):
-// the phone gets no file paths. The desktop's p9 doctor and Settings show the path.
+// the phone gets no file paths. The desktop's chat errors show the path.
 export const pathless = (cli) => (cli.path && cli.message ? cli.message.replaceAll(` at ${cli.path}`, '') : cli.message ?? null);
 
 // The system packages P9 uses, by what each package manager calls them. ssh: Server mode and Send to server only.
