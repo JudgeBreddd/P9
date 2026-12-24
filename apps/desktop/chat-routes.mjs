@@ -164,7 +164,7 @@ export const chatRoutes = (AGENT_IDS) => {
     list: () => ['GET', '/chat?lists=fresh'], // with each agent's model lists
     // Machine identity and hold switch: {} reads it, anything else updates it (the daemon checks the shape).
     machine: body => !Object.keys(body).length ? ['GET', '/machine'] : ['POST', '/machine', body],
-    // Linked machines (address is the desktop's alone): list, request, complete, approve, refuse, unlink, sync, the tailnet's suffix, or this machine's own
+    // Linked machines (address is the desktop's alone): list, request, complete, cancel, approve, refuse, unlink, sync, the tailnet's suffix, or this machine's own
     // private https address: address: null reads it, true and false turn it on and off.
     machineLink: b => {
       const k = Object.keys(b);
@@ -178,6 +178,7 @@ export const chatRoutes = (AGENT_IDS) => {
       if (uuid(b.complete)) return ['POST', '/machines/links/complete', { requestId: b.complete }];
       if (uuid(b.approve)) return ['POST', `/machines/links/requests/${b.approve}/approve`, {}];
       if (uuid(b.refuse)) return ['POST', `/machines/links/requests/${b.refuse}/refuse`, {}];
+      if (uuid(b.cancel)) return ['POST', `/machines/links/requests/${b.cancel}/cancel`, {}];
       if (uuid(b.unlink)) return ['POST', `/machines/links/${b.unlink}/unlink`, {}];
       if (b.tailnet === true) return ['GET', '/machines/tailnet'];
       if (b.address === null) return ['GET', '/machines/address'];

@@ -304,7 +304,7 @@ process.on('uncaughtException', (error) => {
 });
 process.on('unhandledRejection', (reason) => console.error('P9_UNHANDLED_REJECTION ' + String(reason?.stack ?? reason).slice(0, 1000)));
 server.stopsUnused = Boolean(idleSeconds);
-if (idleSeconds) watchIdle({ seconds: idleSeconds, servers: () => [server, server.remote].filter(Boolean), turns: () => server.chat.turning() > 0, stop });
+if (idleSeconds) watchIdle({ seconds: idleSeconds, servers: () => [server, server.remote].filter(Boolean), turns: () => server.chat.turning() > 0 || server.linksWaiting(), stop });
 // On Windows the task's host waits on the daemon and writes gone; ending the task (restart, update, logoff) ends both.
 events.open(blackBox, { proc: 'daemon', version: pkg.version, hosted: windows });
 // The chats' scopes sit in p9.slice under the user manager. A daemon started outside it (an ssh or tty login, a CI runner)
