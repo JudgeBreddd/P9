@@ -111,7 +111,7 @@ import type { UserAsk } from "./ask-block"
 const AskBlock = lazy(() => import("./ask-block").then((m) => ({ default: m.AskBlock })))
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
-import { atEnd, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop } from "./stick.mjs"
+import { atEnd, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, refit, restTop } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { askingChat } from "../phone-projects.mjs"
@@ -1940,8 +1940,21 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const line = el.querySelector<HTMLElement>('[data-slot="lane-line"]'), column = el.querySelector('[data-slot="thread-column"]')
     return line && column ? line.offsetHeight + (parseFloat(getComputedStyle(column).rowGap) || 0) : 0
   }
+  // The chat's text: the column without the back lane's line (an older page can add to it) and without a kept blank.
+  const textHeight = (el: HTMLElement) => (threadColRef.current ? columnHeight(el, threadColRef.current) : 0) - laneHeight(el)
+  const textRef = React.useRef(0) // its height when the blank was last fitted
   // Show earlier pressed: how far the view's top was from the chat's last line, kept until the older page is drawn.
-  const earlierRef = React.useRef<{ below: number; line: number; pages?: number } | null>(null)
+  const earlierRef = React.useRef<{ below: number; pages?: number } | null>(null)
+  // Show earlier's page went in above (the store counted one more page): the reader stays where they were (the old screen's
+  // rule), not at the top. A live event or a failed read meanwhile leaves it waiting for the page.
+  const landEarlier = (el: HTMLElement) => {
+    const pressed = earlierRef.current, column = threadColRef.current
+    if (!column || !pressed || activeChat?.pages === pressed.pages) return false
+    earlierRef.current = null
+    textRef.current = textHeight(el)
+    readTopRef.current = readAt(el, column, Math.max(0, textRef.current - pressed.below))
+    return true
+  }
   // Where the scroller was last seen at rest: set by the reader's scroll (onScroll) and by each scroll made here, so a scroll
   // made here is never read later as the reader's own. movedUp: the reader scrolled up since then, and its scroll event has
   // not come yet (a new line drawn in the same frame as the wheel); a view at the bottom (a shorter page clamped it) did not.
@@ -1958,25 +1971,23 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (threadColRef.current) threadColRef.current.style.minHeight = "" // nor does the blank kept under it
   }, [activeChat?.id])
   React.useLayoutEffect(() => {
-    const el = threadScrollRef.current
-    // Show earlier's page went in above (the store counted one more page): the reader stays where they were (the old screen's
-    // rule), not at the top. A live event or a failed read meanwhile leaves it waiting for the page.
-    const pressed = earlierRef.current, column = threadColRef.current
-    if (el && column && pressed && activeChat?.pages !== pressed.pages) { readTopRef.current = readAt(el, column, columnHeight(el, column) - pressed.below - (laneHeight(el) - pressed.line)); earlierRef.current = null }
-    else if (el && followRef.current && !page && !projectPage && chatShown) { // a page drawn in this scroller keeps its own place
+    const el = threadScrollRef.current, column = threadColRef.current
+    if (!el || page || projectPage || !chatShown || landEarlier(el)) return // a page drawn in this scroller keeps its own place
+    if (followRef.current) {
       if (movedUp(el)) followRef.current = false
-      else readTopRef.current = follow(el)
+      else {
+        if (column?.style.minHeight) { const text = textHeight(el); refit(el, column, Math.max(0, textRef.current - text)); textRef.current = text }
+        readTopRef.current = follow(el)
+      }
     }
+    if (earlierRef.current) earlierRef.current.below = textHeight(el) - el.scrollTop // lines new below while the page loads
   }, [activeChat?.id, activeChat?.messages, messageCount, chatShown, shortDraw])
   // A footer page (Usage, Terminal, Split view), Mission or a hidden chat clamps the scroll to the top; showing the chat
   // again puts the reader back where they were, or at the bottom when they were following.
   React.useLayoutEffect(() => {
     const el = threadScrollRef.current
-    if (page || projectPage || !chatShown) { // a page drawn here has no blank under it, and an older page still loading does not move it
-      earlierRef.current = null
-      if (threadColRef.current) threadColRef.current.style.minHeight = ""
-    }
-    if (el && !page && !projectPage && chatShown) { if (followRef.current) readTopRef.current = follow(el); else { el.scrollTop = readTopRef.current; readTopRef.current = restTop(el) } }
+    if ((page || projectPage || !chatShown) && threadColRef.current) threadColRef.current.style.minHeight = "" // a page drawn here has no blank under it
+    if (el && !page && !projectPage && chatShown && !landEarlier(el)) { if (followRef.current) readTopRef.current = follow(el); else { el.scrollTop = readTopRef.current; readTopRef.current = restTop(el) } }
   }, [page, projectPage, chatShown])
   // The scroller itself got shorter (a phone's pinned cards opened above the box, the box grew): no redraw runs the follow
   // above, so a reader at the end would sit short of the last line until the next event.
@@ -3366,6 +3377,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               // The reader wins over the follow: any move up stops it (else the next line pulls the view back down mid-scroll and
               // it jumps), and only the end itself starts it again: a redraw that shifts a view short of the end down a little
               // is not the reader going back. A move up that only shrinking content made sits at the bottom, so it does not count.
+              if (threadColRef.current && restTop(el) < readTopRef.current) refit(el, threadColRef.current)
               if (movedUp(el)) followRef.current = false
               else if (atEnd(el)) followRef.current = true
               readTopRef.current = restTop(el)
@@ -3495,8 +3507,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   size="xs"
                   data-slot="show-earlier"
                   onClick={() => {
-                    const el = threadScrollRef.current, column = threadColRef.current
-                    if (el && column) earlierRef.current = { below: columnHeight(el, column) - el.scrollTop, line: laneHeight(el), pages: activeChat.pages }
+                    const el = threadScrollRef.current
+                    if (el) earlierRef.current = { below: textHeight(el) - el.scrollTop, pages: activeChat.pages }
                     ;(store as { showEarlier?: (id: string) => void }).showEarlier?.(activeChat.id)
                   }}
                   className="self-center text-muted-foreground"

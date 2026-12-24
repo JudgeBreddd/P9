@@ -34,6 +34,9 @@ export function columnHeight(el, column) {
 export function readAt(el, column, top) {
   column.style.minHeight = ""
   if (top > end(el)) column.style.minHeight = `calc(100% + ${top}px)`
-  el.scrollTop = top
+  if (el.scrollTop !== top) el.scrollTop = top
   return restTop(el)
 }
+// The blank never outlasts the place it keeps: text shorter by less (a reload, steps hidden) brings the view up with its last
+// line, and a reader's scroll up (less 0) leaves only the blank still in view, so the end stays where the last line shows.
+export const refit = (el, column, less = 0) => column.style.minHeight ? readAt(el, column, Math.max(0, restTop(el) - less)) : restTop(el)
