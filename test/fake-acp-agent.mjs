@@ -806,12 +806,28 @@ const connection = acp.connectAgent(stream, {
     // Review round 8 (O249): a turn that fails after a while, with no end of its own (the daemon's prompt-error path).
     // "limit-error <message>" fails the turn with that message; "limit-reply <message>" ends it normally with the message as
     // its reply; "limit-later <message>" says it in a run nobody prompted; "limit-told <message>" reports the plan's
-    // rejected window (resets in 2 h) first, says it and fails with it, then makes a tool call nobody prompted.
-    const limit = /^limit-(error|reply|later|told) ([^]+)$/.exec(text);
+    // rejected window (resets in 2 h) first, says it and fails with it, then makes a tool call nobody prompted;
+    // "limit-full <message>" fails as Claude's adapter does with the weekly window full too (resets in 3 days);
+    // "limit-compact <message>" ends the turn, compacts, then says the message in the run after it.
+    const limit = /^limit-(error|reply|later|told|full|compact) ([^]+)$/.exec(text);
     if (limit) {
       const [, how, message] = limit;
       if (how === 'reply') { await say('Working on it.\n'); await say('\n' + message + '\n'); return { stopReason: 'end_turn' }; }
       if (how === 'later') { setTimeout(() => say(message), 300); await say('waiting'); return { stopReason: 'end_turn' }; }
+      if (how === 'compact') {
+        const cost = (amount) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 10, size: 1000, cost: { amount, currency: 'USD' } } });
+        setTimeout(async () => {
+          await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'compact-limit', title: 'Compact conversation', kind: 'think', status: 'completed' } });
+          await cost(1); await say(message); await cost(2);
+        }, 300);
+        await say('waiting');
+        return { stopReason: 'end_turn' };
+      }
+      if (how === 'full') {
+        const rateLimit = { status: 'rejected', rateLimitType: 'five_hour', resetsAt: Math.round(Date.now() / 1000) + 7200, isUsingOverage: false };
+        await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 10, size: 1000, _meta: { '_claude/rateLimit': rateLimit } } });
+        throw new acp.RequestError(-32003, message, { poolId: 'plan', meterId: 'seven_day', resetsAt: new Date(Date.now() + 3 * 86400000).toISOString(), errorKind: 'rate_limit', rateLimit });
+      }
       if (how === 'told') await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 10, size: 1000, _meta: { '_claude/rateLimit': { status: 'rejected', rateLimitType: 'five_hour', resetsAt: Math.round(Date.now() / 1000) + 7200, isUsingOverage: false } } } });
       if (how === 'told') {
         await say(message);

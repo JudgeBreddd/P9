@@ -32,7 +32,7 @@ import { createProjects, IN_P9 } from './projects.mjs';
 import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { reportFailure, short } from './failures.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
-import { limitLine, readLimit } from './usage-limit.mjs';
+import { limitLine, onlyBusy, ownLimit, readLimit } from './usage-limit.mjs';
 import { NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { defaultEffort } from '../../packages/protocol/effort.mjs';
 import { readPiece } from './pieces.mjs';
@@ -1265,25 +1265,25 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }
     recordAccountLimitHit(session.account);
   };
-  // A turn that ended on a plan limit leaves a 'limited' event after its end: { provider, window, resetsAt, source }. The
-  // agent's own figures (source 'agent') go before its words ('message'); resetsAt and source are null when neither says.
-  const sayLimited = (id, session, text, at = Date.now()) => {
-    const told = readLimit(text, at), own = Number.isFinite(session.rejected?.resetsAt) && session.rejected.resetsAt * 1000 > at ? session.rejected : null;
-    const resetsAt = own ? own.resetsAt * 1000 : told.resetsAt;
-    session.limitSaid = said.get(id)?.cursor;
-    emit(id, 'limited', { provider: session.provider, window: own?.rateLimitType ?? told.window, resetsAt, source: own ? 'agent' : resetsAt === null ? null : 'message' });
+  // A turn that ended on a plan limit leaves a 'limited' event after its end: { provider, window, resetsAt, source, busy }.
+  // The agent's own figures (source 'agent') go before its words ('message'); resetsAt and source are null when neither says.
+  // busy: the agent said only that requests come too fast, so the plan's usage may not have run out.
+  const sayLimited = (id, session, text, error, at = Date.now()) => {
+    const told = readLimit(text, at), own = ownLimit(session.rejected, error, at), resetsAt = (own ?? told).resetsAt;
+    emit(id, 'limited', { provider: session.provider, window: own?.window ?? told.window, resetsAt, source: own ? 'agent' : resetsAt === null ? null : 'message', busy: !own && Boolean(error) && onlyBusy(error) });
   };
   // The same for a turn, or a run nobody prompted, that ended normally with the limit as its reply. One reply is told once.
   // Read from the newest piece of the reply: the agents send the limit whole, and a run nobody prompted has no break
   // between the reply before it and its own.
+  const limitedSince = db.prepare("SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type = 'limited' LIMIT 1");
   const replyLimited = (id, session) => {
     flushChunks(id);
     const last = said.get(id);
-    if (last?.type !== 'update' || last.cursor === session.limitSaid) return;
+    if (last?.type !== 'update') return;
     const line = limitLine(JSON.parse(last.data).content.text);
-    if (!line) return;
+    if (!line || limitedSince.get(id, last.cursor)) return;
     recordLimitHit(session, { data: { errorKind: 'rate_limit' } });
-    sayLimited(id, session, line, last.at);
+    sayLimited(id, session, line, null, last.at);
   };
   const limitHits = () => Object.fromEntries(db.prepare("SELECT key, value FROM prefs WHERE key LIKE 'limit-hit:%'").all()
     .map((r) => [r.key.slice('limit-hit:'.length), Number(r.value)]).filter(([, v]) => Number.isFinite(v)));
@@ -1628,6 +1628,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!run) return;
     clearTimeout(run.timer);
     session.compacting = null;
+    if (ran && live.get(id) === session && !session.turn && !session.stopping) replyLimited(id, session);
     if (ran && live.get(id) === session && !session.turn && !session.stopping && session.held.length + session.queued.length === 0) for (const hook of settledHooks) { try { hook(id, true); } catch {} }
   };
   // O171 (framing): a Setup file's text the user approved by pressing Start sprint (the Start record holds each sent
@@ -3725,7 +3726,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, cutLine); // not read: the next prompt says it
           if (session.turn === turn) for (const hook of turnFailedHooks) { try { hook(id, turn, Boolean(solo)); } catch {} }
           if (tmpNoteSent && !session.tmpNote) session.tmpNote = tmpNoteSent; // #633: not read, so the next prompt carries it
-          if (rules?.started) startLost(id); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session, id); emit(id, 'error', { message: profileError(error, session), ends: true }); if (isRateLimitError(error)) sayLimited(id, session, error.message); } }, // the error line ends every open ask on every screen, so the agent's waits end too
+          if (rules?.started) startLost(id); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session, id); emit(id, 'error', { message: profileError(error, session), ends: true }); if (isRateLimitError(error)) sayLimited(id, session, error.message, error); } }, // the error line ends every open ask on every screen, so the agent's waits end too
       ).finally(() => {
         if (session.turn !== turn) return;
         session.lastTurn = { turn, tool: toolNow(session), at: Date.now() }; // onExit's, for a death that ends the turn first
