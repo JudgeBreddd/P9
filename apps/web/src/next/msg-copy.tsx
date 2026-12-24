@@ -10,7 +10,7 @@ export default function MsgCopy({ text }: { text: string }) {
   const say = (s: string) => { setSaid(s); clearTimeout(timer.current); timer.current = window.setTimeout(() => setSaid(""), 2000) }
   return (<>
     <Button type="button" variant="ghost" size="icon-xs" aria-label="Copy this message" title={said || "Copy"}
-      onClick={() => void navigator.clipboard.writeText(text).then(() => say("Copied"), (e) => say(`Copy failed: ${e?.message || e}`))}>
+      onClick={() => void Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(() => say("Copied"), (e) => say(`Copy failed: ${e?.message || e}`))}>
       {said === "Copied" ? <CheckIcon data-slot="copied" /> : said ? <XIcon data-slot="copy-failed" className="text-destructive" /> : <CopyIcon />}
     </Button>
     <span className="sr-only" aria-live="polite">{said}</span>

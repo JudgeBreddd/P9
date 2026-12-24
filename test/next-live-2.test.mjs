@@ -852,7 +852,7 @@ test('/next shows Copy and Quote under a reply when the pointer or keyboard is o
     const page = await ctx.newPage();
     const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
     await page.addInitScript(({ list, events }) => {
-      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { if (window.__noCopy) throw new Error('denied'); window.__copied = text; } } });
+      Object.defineProperty(navigator, 'clipboard', { get: () => window.__noClipboard ? undefined : { writeText: async (text) => { if (window.__noCopy) throw new Error('denied'); window.__copied = text; } } });
       let queue = [], wake = null;
       window.push = (...e) => { queue.push(...e); wake?.(); };
       window.p9 = { chat: async (action, body) => {
@@ -917,7 +917,11 @@ test('/next shows Copy and Quote under a reply when the pointer or keyboard is o
   await row.getByRole('button', { name: 'Copy this message' }).click();
   await row.locator('[data-slot="copy-failed"]').waitFor();
   assert.deepEqual([await row.getByRole('button', { name: 'Copy this message' }).getAttribute('title'), await row.locator(':scope > [aria-live]').textContent()], ['Copy failed: denied', 'Copy failed: denied'], 'said beside the button, where a screen reader hears it');
-  await page.evaluate(() => { window.__noCopy = false; });
+  // A browser with no clipboard (a page opened over plain http) is a failed copy too, said the same way.
+  await page.evaluate(() => { window.__noCopy = false; window.__noClipboard = true; });
+  await row.getByRole('button', { name: 'Copy this message' }).click();
+  await row.locator('button[title^="Copy failed: Cannot read"]').waitFor();
+  await page.evaluate(() => { window.__noClipboard = false; });
   // The sent message has Copy.
   const mine = rows.first();
   await mine.getByRole('button', { name: 'Copy this message' }).click();
