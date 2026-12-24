@@ -255,6 +255,34 @@ test('chat-events: /next marks a repeat, a command\'s exit and a not-signed-in e
   assert.equal(toMessages(plain)[0].author, undefined, 'a first send names no one: the row says You');
 });
 
+// The reply a working agent may still add to is marked, so the screen keeps its Copy and Quote back until it is whole.
+test('chat-events: the reply still being written is the working agent\'s newest one with nothing of the turn after it', () => {
+  const s = chat(), text = (t, messageId) => applyEvent(s, up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t }, messageId }));
+  const written = () => toMessages(s).filter((m) => m.writing).map((m) => m.text);
+  applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'hi' }, at: 1 });
+  text('One', 'm1');
+  assert.deepEqual(written(), ['One'], 'the agent\'s output marks the chat working');
+  // An approval a subagent opened leaves the agent writing, and so does a subagent's row: later text joins the reply.
+  s.pending = 'approval';
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 's1', title: 'Run ls', kind: 'execute', status: 'in_progress', _meta: { claudeCode: { parentToolUseId: 'a1' } } }));
+  assert.deepEqual(written(), ['One']);
+  text(' more', 'm1');
+  assert.deepEqual(written(), ['One more']);
+  s.pending = null;
+  // A worker report ends the block: text after it is a new reply, and the report is never the one being written.
+  s.events.push({ t: 'report', text: 'A worker is done.' });
+  assert.deepEqual(written(), [], 'nothing more can join the reply before the report');
+  text('Next', 'm1');
+  assert.deepEqual(written(), ['Next']);
+  assert.equal(toMessages(s).find((m) => m.author === 'Worker report').writing, undefined);
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Run ls', kind: 'execute', status: 'in_progress' }));
+  assert.deepEqual(written(), [], 'the agent\'s own tool call after it: that reply is whole');
+  text('Two', 'm2');
+  assert.deepEqual(written(), ['Two']);
+  s.working = false;
+  assert.deepEqual(written(), [], 'the turn ended');
+});
+
 test('chat-events: a whole output text replaces the streamed pieces before it, and an empty one clears the output', () => {
   const s = chat(), piece = (id, text) => up({ sessionUpdate: 'tool_call_update', toolCallId: id, content: [{ type: 'content', content: { type: 'text', text } }], _meta: { 'p9/append': true } });
   const whole = (id, text) => up({ sessionUpdate: 'tool_call_update', toolCallId: id, content: text === null ? [] : [{ type: 'content', content: { type: 'text', text } }] });
