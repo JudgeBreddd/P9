@@ -719,6 +719,16 @@ test('Ctrl or Alt 1-3 switch focus and Ctrl Tab goes back to the chat before; ma
     await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: focus }).waitFor({ timeout: 5000 });
   }
   assert.match(await page.locator('[data-slot="focus-switcher"] button', { hasText: 'Bento' }).getAttribute('title'), /Ctrl 3/, 'Bento says its key');
+  // The switch is one Tab stop: an arrow only moves the keyboard, so passing over Dev does not open it; Enter switches.
+  await page.locator('[data-slot="focus-switcher"] button', { hasText: 'Chat' }).focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Dev', 'ArrowRight moves the keyboard to Dev');
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]').innerText(), 'Chat', 'an arrow alone does not switch');
+  await page.keyboard.press('Enter');
+  await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: 'Dev' }).waitFor({ timeout: 5000 });
+  await page.keyboard.press('Control+Digit1');
+  await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: 'Chat' }).waitFor({ timeout: 5000 });
   // Windows sends AltGr as Ctrl+Alt: AltGr+2 types a character (² on a German layout) and leaves the focus alone.
   await page.keyboard.press('Control+Alt+Digit2');
   await page.waitForTimeout(150);
