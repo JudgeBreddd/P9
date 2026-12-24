@@ -377,12 +377,13 @@ test('O578: Codex is asked for guesses only with its switch on; no other agent\'
     return (await got).value.params.capabilities;
   };
   const elicitation = { form: {} };
-  assert.deepEqual(await declared(helloCapabilities('codex', false)), { elicitation });
-  assert.deepEqual(await declared(helloCapabilities('codex', true)), { elicitation, _meta: { jetbrains: { air: { version: 1, capabilities: [] } } } });
-  assert.equal(helloCapabilities('codex', false)._meta, undefined, 'nor on ACP 1');
+  assert.deepEqual(await declared(helloCapabilities('codex', false, 2)), { elicitation });
+  assert.deepEqual(await declared(helloCapabilities('codex', true, 2)), { elicitation, _meta: { jetbrains: { air: { version: 1, capabilities: [] } } } });
+  assert.equal(helloCapabilities('codex', false, 1)._meta, undefined, 'nor on ACP 1');
+  assert.equal(helloCapabilities('codex', true, 1)._meta, undefined, 'on ACP 1 nothing puts back what guesses change, so none are asked for');
   for (const id of ['claude', 'agy']) {
-    assert.deepEqual(helloCapabilities(id, true), helloCapabilities(id, false));
-    assert.deepEqual(await declared(helloCapabilities(id, true)), { elicitation }, id + ' on ACP 2 is told nothing more');
+    assert.deepEqual(helloCapabilities(id, true, 2), helloCapabilities(id, false, 2));
+    assert.deepEqual(await declared(helloCapabilities(id, true, 2)), { elicitation }, id + ' on ACP 2 is told nothing more');
   }
 });
 

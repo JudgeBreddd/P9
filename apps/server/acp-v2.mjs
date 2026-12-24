@@ -20,7 +20,8 @@
 //   questions        a Codex question that takes another answer     -> its "None of the above" choice, which Codex leaves
 //                                                                     out for a client that asks for guesses
 //   the guess at the next message (session_info_update _meta.promptSuggestions) -> passed on, with nothing beside it
-//   _meta.jetbrains (a goal, a message's phase, a skill's file), sent to a client that asks for guesses: dropped
+//   a goal, a message's phase, a skill's file (_meta.jetbrains on an update or a listed command), sent to a client that
+//   asks for guesses: dropped. On an approval it stays: chat.mjs askReason reads the reason there
 //   the prompt's echo, Codex's cursor_update (a fork anchor no reader uses), running/requires_action states, session_info_update with only _meta (Codex's thread status,
 //   about eight a turn), sign-in status: dropped. P9 writes the user's message itself, and the sign-in notices
 //   carry the account's email, which must not reach the ledger or a log.

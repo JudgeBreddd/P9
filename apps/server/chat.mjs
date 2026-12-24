@@ -172,7 +172,8 @@ export const clientCapabilities = { fs: { readTextFile: false, writeTextFile: fa
 // its optional parts. With its switch off it is told of no extension at all, so it makes none.
 const { _meta: _asyncTasks, ...plainCapabilities } = clientCapabilities;
 const GUESSES = { ...plainCapabilities, _meta: { jetbrains: { air: { version: 1, capabilities: [] } } } };
-export const helloCapabilities = (provider, guesses) => (!GUESS_ASK[provider] ? clientCapabilities : guesses ? GUESSES : plainCapabilities);
+// Only on ACP 2, where acp-v2.mjs takes out what else the extension turns on.
+export const helloCapabilities = (provider, guesses, protocolVersion) => (!GUESS_ASK[provider] ? clientCapabilities : guesses && protocolVersion === 2 ? GUESSES : plainCapabilities);
 // The P9 MCP server's stdio end (mcp.mjs); bundled, it sits beside main.mjs like adapterEntry's lookup expects.
 // O190: claude-agent-acp 0.106.0 leaves a result Claude Code started itself out of the turn's usage and sends only its cost
 // (usage_update), so those runs' tokens were never counted. Asked at session/new and session/resume
@@ -2518,7 +2519,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       session.window = await bounded(Promise.resolve(sizing));
       // O52: P9 asks for the ACP version in ACP_ASK; the agent answers the one it speaks, and acp-v2.mjs translates a 2.
       // An agent that errors on the ask instead of answering lower is asked once more for 1.
-      const hello = (protocolVersion) => session.agent.initialize({ protocolVersion, clientCapabilities: helloCapabilities(conversation.provider, api.nextMessage().codex), clientInfo: { name: 'p9', version: '0' } });
+      const hello = (protocolVersion) => session.agent.initialize({ protocolVersion, clientCapabilities: helloCapabilities(conversation.provider, api.nextMessage().codex, protocolVersion), clientInfo: { name: 'p9', version: '0' } });
       const ask = acpAsk(conversation.provider);
       const start = () => (ask > 1 ? hello(ask).catch(() => hello(1)) : hello(1));
       const init = await bounded(pool ? (pool.init ??= start()) : start());
