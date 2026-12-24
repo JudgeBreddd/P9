@@ -32,10 +32,11 @@ test('the phone chat names the shared routes, with the CSRF token and operation 
   assert.equal(f.calls[0].url, '/chat?lists=fresh');
   assert.equal(f.calls[0].method, 'GET');
   assert.deepEqual(f.calls[0].headers, {}, 'a read carries no token');
-  // Provider profiles: only their names and models, from the phone's own route (New chat on a profile).
+  // Provider profiles: the desktop's list; from a linked machine whose older P9 answers a phone 404, their names alone.
   await chat('profiles', {});
-  assert.equal(f.calls.at(-1).url, '/profiles/names');
-  f.calls.pop();
+  assert.equal(f.calls.pop().url, '/profiles');
+  const asked = [], older = phoneChat({ csrf: () => 'tok', fetch: async (url) => { asked.push(url); return new Response(JSON.stringify({ profiles: [] }), { status: url === '/profiles' ? 404 : 200 }); } });
+  assert.deepEqual([await older('profiles', {}), asked], [{ status: 200, body: { profiles: [] } }, ['/profiles', '/profiles/names']]);
   const id = '99999999-8888-4777-8666-555555555555';
   await chat('cancel', { op: OP, id });
   const write = f.calls[1];
@@ -279,7 +280,7 @@ test('a phone\'s /next hides what only the desktop can do, and its message box k
   await item('Open to questions').waitFor();
 });
 
-test('a phone\'s Settings shows only General, with what a phone can use (Who may start workers, no Pets), and asks the daemon nothing it refuses', { timeout: 120000 }, async (t) => {
+test('a phone\'s Settings has every page but Dev Focus, with what a phone can use (Who may start workers, no Pets), and asks the daemon nothing it refuses', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
@@ -299,22 +300,25 @@ test('a phone\'s Settings shows only General, with what a phone can use (Who may
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const win = page.locator('[data-slot="settings-window"]');
   await win.getByText('Reload window').waitFor();
-  // Only General: no list of pages that would each say there is nothing to set.
-  assert.equal(await win.getByRole('navigation', { name: 'Settings pages' }).count(), 0);
+  // Every page but Dev Focus, which holds only a computer's own switches.
+  const go = (name) => win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name, exact: true }).click();
+  assert.deepEqual(await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button').allTextContents(), ['General', 'Chat Focus', 'Git', 'Bento', 'Remote Connect']);
   assert.equal(await win.getByText('Nothing to set here in this window.').count(), 0);
   // The docs are a plain link (no window bridge to open them); there is no old screen to go back to.
   const docs = win.getByRole('link', { name: 'P9 docs on GitHub' });
   assert.equal(await docs.getAttribute('href'), 'https://github.com/JudgeBreddd/P9/blob/main/docs/guide.md');
   assert.equal(await docs.getAttribute('target'), '_blank');
   assert.equal(await win.getByRole('button', { name: 'Back to the old screen' }).count(), 0);
+  // The section has the window's width, not half of it beside the page list.
+  assert.ok((await win.locator('section[aria-label="General"]').boundingBox()).width >= 280, 'General has the width');
+  await shot(page, 'phone-next-settings');
   // Your machines links to its part of the guide the same way.
+  await go('Remote Connect');
   const linking = win.getByRole('link', { name: 'How to link a machine' });
   await linking.waitFor();
   assert.equal(await linking.getAttribute('href'), 'https://github.com/JudgeBreddd/P9/blob/main/docs/guide.md#your-machines');
   assert.equal(await linking.getAttribute('target'), '_blank');
-  // The section has the window's width, not half of it beside a page list.
-  assert.ok((await win.locator('section[aria-label="General"]').boundingBox()).width >= 280, 'General has the width');
-  await shot(page, 'phone-next-settings');
+  await go('Chat Focus');
   // Who may start workers: read from the daemon and saved to it from the phone. No Pets: a phone keeps none.
   const deleg = win.locator('[data-slot="settings-workers"]');
   const who = deleg.getByRole('button', { name: 'Who may start workers' });
@@ -367,6 +371,7 @@ test('a phone shows the front chat\'s headset on its row, its header and the but
   await page.waitForFunction((name) => document.querySelector('[data-slot="front-button"]')?.getAttribute('aria-label') === 'Open ' + name, FRONT_NAME, { timeout: 10000 });
   await shot(page, 'phone-front-row');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Chat Focus', exact: true }).click();
   const box = page.locator('[data-slot="settings-window"]').getByRole('checkbox', { name: FRONT_NAME, exact: true });
   await box.waitFor({ timeout: 10000 });
   await box.scrollIntoViewIfNeeded();
@@ -2782,13 +2787,12 @@ test('a phone\'s /next starts a chat on a provider profile from an empty chat\'s
   const { server, page, errors, session } = await phoneWithChat(t, 'next-profile-chat');
   const saved = await server.desk('/profiles', 'POST', { name: 'Far Cloud', baseUrl: 'https://models.example.test/api/', models: ['glm-5.3', 'kimi-k3:cloud'], key: 'sk-profile-test-phone-0001' });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
-  // A phone reads a profile's id, name and model names only, with a session; the full list is not on its routes, and a
-  // model the profile does not list makes no chat.
+  // /profiles/names holds a profile's id, name and model names only, with a session; a model the profile does not list
+  // makes no chat.
   const id = saved.body.profile.id, names = await server.remote('/profiles/names', { session });
   assert.deepEqual(names.body, { profiles: [{ id, name: 'Far Cloud', models: ['glm-5.3', 'kimi-k3:cloud'] }] });
   for (const never of ['models.example.test', 'sk-profile-test-phone-0001', 'baseUrl', 'secret', 'command']) assert.ok(!names.text.includes(never), 'the phone\'s read holds ' + never);
   assert.equal((await server.remote('/profiles/names')).status, 401);
-  assert.equal((await server.remote('/profiles', { session })).status, 404);
   const before = (await server.desk('/chat')).body.conversations.length;
   assert.equal((await server.remote('/chat', { method: 'POST', session, body: { provider: 'claude', profile: id, model: 'not-a-listed-model' }, headers: { 'x-p9-op': crypto.randomUUID() } })).status, 400);
   assert.equal((await server.desk('/chat')).body.conversations.length, before, 'a refused profile chat was made');

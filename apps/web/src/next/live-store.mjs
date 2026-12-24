@@ -211,7 +211,7 @@ const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Upda
 
 // sendCap: how long a send keeps asking under its one ID (liveCall); a source checkout's test run can shorten it.
 // usage: the plan windows' read (window.p9.usage) for the card (live-card.mjs). pickFolder: the window's folder picker.
-export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCap = globalThis.window?.p9?.sendCap || 600000, preload = globalThis.window?.p9?.agents, usage = globalThis.window?.p9?.usage, pickFolder = globalThis.window?.p9?.pickFolder) {
+export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCap = globalThis.window?.p9?.sendCap || 600000, preload = globalThis.window?.p9?.agents, usage = globalThis.window?.p9?.usage, pickFolder = globalThis.window?.p9?.pickFolder, peer = false) {
   const chats = new Map(), listeners = new Set();
   const cachedTails = new Map();
   let cachedConvs = null, cacheTimer = null, prefetching = false, userPicked = false;
@@ -318,8 +318,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const tell = n => { import('./say').then(({ say }) => say(n), () => {}); };
   // The unused-chats check's quiet line in the bell (archive-notice.ts).
   const archive = fn => { import('./archive-notice').then(fn, () => {}); };
-  // Its read goes straight through the desktop bridge with an empty body (an op would make it a save); a phone is refused it.
-  const readArchived = () => { const raw = globalThis.window?.p9?.chat; if (raw) archive(m => m.readArchived((a, b) => raw(a, b).catch(() => ({})))); };
+  // Its read goes straight through the desktop bridge, or a phone's own calls, with an empty body (an op would make it a save).
+  const readArchived = () => { const raw = globalThis.window?.p9?.chat ?? chat; if (raw) archive(m => m.readArchived((a, b) => raw(a, b).catch(() => ({})))); };
   // newSay: why the last New chat was not made, or that it waits for the daemon (shown where the daemon's word goes, until a
   // chat is opened or New chat is pressed again); newBusy: one out; newWait: a press made before the daemon answered and the
   // agents are known, kept and made then (the old screen's waitingNew; the newest press wins); ready: the first list is in;
@@ -349,7 +349,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   globalThis.document?.addEventListener?.('visibilitychange', onWake); globalThis.addEventListener?.('online', onWake);
   // Settings' New chats save says what it kept, so the menus' "(Default)" marks follow at once, as on the old screen.
   const onStarts = e => { if (e?.detail && typeof e.detail === 'object') { starts = e.detail; emit(); } };
-  globalThis.addEventListener?.('p9-new-chat-defaults', onStarts);
+  if (!peer) globalThis.addEventListener?.('p9-new-chat-defaults', onStarts); // Settings saves to this page's own P9, not a linked machine's
   const onFocus = () => { for (const c of chats.values()) c.folderAsked = false; card.refresh(); emit(); };
   globalThis.addEventListener?.('focus', onFocus);
   globalThis.addEventListener?.('p9:front', readFront);
@@ -542,7 +542,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const val = p => pick[p.id] ?? (s.pickers ? p.current : p === eff && runner?.effortDefaultFrom && fresh(s) ? startEffort || '' : '');
     // "(Default)" marks what a new chat starts on (the old screen's isDefault): the saved New chats default while the agent
     // still offers it, else the agent's own start value. A save in this window's Settings (starts) counts at once; else the
-    // daemon's list says it (listMark), which a phone, with no New chats page, has only from there. Once this window has
+    // daemon's list says it (listMark). Once this window has
     // Settings' answer, a cleared default is the agent's own value, not the list's older mark.
     // Not on a profile chat, nor on a row the agent already calls default.
     const startOn = (g, p) => { const mine = p ? p === eff && startEffort : starts?.[g]?.model, m = starts ? listDef[g] : listMark[g] ?? listDef[g];

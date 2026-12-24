@@ -75,7 +75,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         if (!secondaries.has(m.id)) {
           const transport = catalog.transportOf(m.id);
           if (transport) {
-            const st = createStore(createFakeStore(), transport, sendCap, preload, usage, pickFolder).start();
+            const st = createStore(createFakeStore(), transport, sendCap, preload, usage, pickFolder, true).start();
             const unsub = st.subscribe(() => emit());
             const hookUnsubs = makeHookMap();
             for (const name of STORE_HOOKS) {
@@ -328,6 +328,8 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         ? { status: 200, body: { hits, ...(more && { more }), ...(partial && { partial }) } }
         : (results[0]?.r ?? { status: 503, body: { error: 'daemon-unavailable' } });
     },
+    // Settings changes this page's own profiles, whichever machine the open chat is on.
+    reloadProfiles: () => primaryStore.reloadProfiles?.(),
     async reload() {
       await Promise.all(allStores().map(([, st]) => st.reload?.().catch(() => null)));
     },
