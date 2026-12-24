@@ -17,7 +17,7 @@ const TALK = { repo: 'example/shop', number: 13, account: 'sam', locked: false, 
 const still = (page) => page.evaluate(async () => { await new Promise(r => setTimeout(r, 400)); await Promise.race([Promise.allSettled(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished)), new Promise(r => setTimeout(r, 3000))]); });
 
 // window.files and window.notes: the two reads' answers; window.replies: the answers to the next ticks, in order.
-async function openPull(t, { server, browser }, { phone = false, files = { status: 200, body: FILES }, notes = { status: 200, body: NOTES } } = {}) {
+async function openPull(t, { server, browser }, { phone = false, head = HEAD, truncated = false, files = { status: 200, body: FILES }, notes = { status: 200, body: NOTES } } = {}) {
   const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1440, height: 900 } });
   t.after(() => context.close());
   const page = await context.newPage(), errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -28,18 +28,18 @@ async function openPull(t, { server, browser }, { phone = false, files = { statu
       if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }] } };
       if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
-      if (action === 'githubReference') return { status: 200, body: body.diff ? { diff: window.diff, truncated: false } : structuredClone(window.pull) };
+      if (action === 'githubReference') return { status: 200, body: body.diff ? { diff: window.diff, truncated: window.truncated } : structuredClone(window.pull) };
       if (action === 'githubComments' && !body.act) return structuredClone(window.talk);
       if (action === 'prWords') return { status: 200, body: { words: '' } };
       if (action === 'githubChecks' && !body.act) return body.job ? { status: 200, body: { job: body.job, step: 'Lint', text: 'one\ntwo', errors: [], left: 0 } }
         : { status: 200, body: { repo: 'example/shop', number: 13, head: window.pull.head, missing: 0, checks: [{ ...window.pull.checks[0], job: 91, run: 9 }] } };
-      if (action === 'githubFiles' && !body.act) { const k = body.notes ? 'notes' : 'files'; window.reads[k]++; return structuredClone(window[k]); }
-      if (action === 'githubFiles') { window.acts.push(body.act); await new Promise(r => setTimeout(r, 100)); const r = window.replies.shift() ?? { status: 200, body: { ok: true } };
+      if (action === 'githubFiles' && !body.act) { const k = body.notes ? 'notes' : 'files'; window.reads[k]++; const r = structuredClone(window[k]); if (window.holdRead) await new Promise(r => { window.freeRead = r; }); return r; }
+      if (action === 'githubFiles') { window.acts.push(body.act); if (window.hold) await new Promise(r => { window.free = r; }); else await new Promise(r => setTimeout(r, 100)); const r = window.replies.shift() ?? { status: 200, body: { ok: true } };
         if (r.status === 200) window.files.body.files.find(f => f.path === body.act.path).state = body.act.on ? 'VIEWED' : 'UNVIEWED'; return r; }
       if (action === 'prompt' || body.act) window.others.push(action);
       return new Promise(() => {});
     } };
-  }, { list: LIST, history, pull: PULL, talk: TALK, diff: DIFF, files, notes });
+  }, { list: LIST, history, pull: { ...PULL, head }, talk: TALK, diff: DIFF, truncated, files, notes });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: '#13', exact: true }).first();
   for (let left = 6; ; left--) {
@@ -87,6 +87,50 @@ test('a refused tick goes back and says why; after a push the boxes stop; a fail
   await old.tab('Checks'); await old.dialog.locator('[data-check="Lint"]').waitFor(); await old.page.waitForFunction(() => window.reads.files && window.reads.notes);
   await old.page.waitForTimeout(300); assert.deepEqual([await old.line.count(), await old.notes.count(), await old.dialog.getByRole('checkbox').count()], [0, 0, 0]);
   assert.deepEqual([...p.errors, ...failed.errors, ...old.errors], []);
+});
+
+test('a read never overlaps a tick, and one a tick stopped is made again once the last tick settles', { timeout: 90000 }, async (t) => {
+  const p = await openPull(t, await openDist(t)); await p.tab('Diff'); await p.box('cart.mjs').waitFor(); const reads = async () => (await p.get('reads')).files;
+  const state = async (name) => [await p.box(name).getAttribute('aria-checked'), await p.box(name).isDisabled()];
+  // The tab left and opened again while a tick is on its way: GitHub still has the old state, and is asked only after.
+  await p.set(() => { window.hold = true; }); await p.box('cart.mjs').click(); await p.page.waitForFunction(() => window.free);
+  await p.tab('Checks'); await p.tab('Diff'); await p.page.waitForTimeout(300);
+  assert.deepEqual([await reads(), ...await state('cart.mjs')], [1, 'true', true]);
+  await p.set(() => { window.hold = false; window.free(); }); await p.page.waitForFunction(() => window.reads.files === 2); await p.page.waitForTimeout(300);
+  assert.deepEqual(await state('cart.mjs'), ['true', false]); await p.line.getByText('2 / 4 viewed', { exact: true }).waitFor();
+  // A tick GitHub took without saying so, and another file ticked while that is being read again.
+  await p.set(() => { window.holdRead = true; }); await p.replies({ status: 502, body: { error: 'viewed-unknown' } });
+  await p.box('café.mjs').click(); await p.line.getByText('café.mjs: GitHub did not say whether it took the tick.').waitFor(); await p.page.waitForFunction(() => window.freeRead);
+  await p.set(() => { window.files.body.files[1].state = 'VIEWED'; window.holdRead = false; }); await p.box('price.mjs').click(); await p.page.waitForFunction(() => window.reads.files === 4);
+  await p.line.getByText('2 / 4 viewed', { exact: true }).waitFor(); await p.set(() => window.freeRead()); await p.page.waitForTimeout(300);
+  assert.deepEqual([await state('café.mjs'), await state('price.mjs'), p.errors], [['true', false], ['false', false], []]);
+});
+
+test('a tick\'s error goes once a read shows it was taken, and on Refresh; one left on an unseen commit is said', { timeout: 90000 }, async (t) => {
+  const p = await openPull(t, await openDist(t)); await p.tab('Diff'); await p.box('cart.mjs').waitFor(); const said = p.line.getByText('GitHub did not say whether it took the tick.');
+  await p.set(() => { window.holdRead = true; }); await p.replies({ status: 502, body: { error: 'viewed-unknown' } }); await p.box('cart.mjs').click(); await said.waitFor();
+  await p.page.waitForFunction(() => window.freeRead); await p.set(() => { window.files.body.files[0].state = 'VIEWED'; });
+  await p.set(() => { window.holdRead = false; window.freeRead(); }); await p.page.waitForTimeout(300); assert.equal(await said.count(), 1, 'that read still had it unticked');
+  await p.tab('Checks'); await p.tab('Diff'); await said.waitFor({ state: 'detached' }); assert.equal(await p.box('cart.mjs').getAttribute('aria-checked'), 'true');
+  await p.replies({ status: 409, body: { error: 'pr-moved', left: true } }); await p.set(() => { window.files.body.head = 'b'.repeat(40); window.files.body.files[1].state = 'VIEWED'; });
+  await p.box('café.mjs').click(); const left = p.line.getByText('café.mjs is now ticked Viewed at the newer commit, which you have not seen, and P9 could not take that back. Refresh, then untick it.');
+  await left.waitFor(); await p.page.waitForFunction(() => window.reads.files === 4); await p.page.waitForTimeout(300); assert.equal(await left.count(), 1); await p.shot('viewed-left-desktop');
+  await p.set(() => { window.pull.head = 'b'.repeat(40); }); await button(p.line, 'Refresh').click(); await p.box('café.mjs').waitFor(); assert.equal(await left.count(), 0); assert.deepEqual(p.errors, []);
+});
+
+test('with no newest commit to compare, both tabs say so and offer to read again', { timeout: 90000 }, async (t) => {
+  const p = await openPull(t, await openDist(t), { head: null, files: { status: 502, body: { error: 'gh-error' } }, notes: { status: 502, body: { error: 'gh-error' } } });
+  await p.tab('Checks'); await p.notes.getByText('GitHub did not answer.').waitFor(); assert.equal(await button(p.notes, 'Read again').count(), 1);
+  await p.set((body) => { window.notes = { status: 200, body }; }, NOTES); await button(p.notes, 'Read again').click(); await p.notes.locator('[data-note="4"]').waitFor(); assert.equal(await p.notes.getByText('has not finished').count(), 0);
+  await p.tab('Diff'); await p.line.getByText('GitHub did not give this pull request’s newest commit, so there are no Viewed boxes here.').waitFor();
+  assert.equal(await p.dialog.getByRole('checkbox').count(), 0); await p.shot('viewed-no-commit-desktop');
+  await p.set(([files, head]) => { window.files = { status: 200, body: files }; window.pull.head = head; }, [FILES, HEAD]); await button(p.line, 'Refresh').click(); await p.box('cart.mjs').waitFor(); assert.deepEqual(p.errors, []);
+});
+
+test('a diff that was cut says so on its last file, where the box is', { timeout: 90000 }, async (t) => {
+  const p = await openPull(t, await openDist(t), { truncated: true }), cut = p.dialog.locator('[data-slot="diff-cut"]'); await p.tab('Diff'); await p.box('price.mjs').waitFor();
+  assert.equal(await cut.count(), 0, 'the last file is viewed, so folded'); await button(p.file('price.mjs'), 'Open price.mjs').click();
+  await p.file('price.mjs').getByText('The diff was cut in this file, so the rest of it is not shown. Open on GitHub shows it.').waitFor(); assert.equal(await cut.count(), 1); await cut.scrollIntoViewIfNeeded(); await p.shot('viewed-cut-desktop'); assert.deepEqual(p.errors, []);
 });
 
 test('a CodeQL note is plain text and opens its line, in a folded file too; so does the personal info check', { timeout: 90000 }, async (t) => {

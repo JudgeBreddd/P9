@@ -260,7 +260,7 @@ const ROW = { add: "bg-success/10", del: "bg-destructive/10", ctx: "", hunk: "bg
 const SIGN = { add: "+", del: "−", ctx: " ", hunk: "" }
 /** bare: the lines alone, edge to edge, long ones wrapped (the phone's Changes view, which names the file itself).
  *  viewed: GitHub's own box for the file; fold: folds it or opens it again. */
-export function FileDiff({ file, target = null, bare, viewed, folded = false, fold }: { file: FilePatch; target?: number | null; bare?: boolean; viewed?: ViewedBox; folded?: boolean; fold?: () => void }) {
+export function FileDiff({ file, target = null, bare, cut, viewed, folded = false, fold }: { file: FilePatch; target?: number | null; bare?: boolean; cut?: boolean; viewed?: ViewedBox; folded?: boolean; fold?: () => void }) {
   const hit = target != null && file.rows.some((r) => r.line === target)
   // Each file in its own language (the chat's highlighter); a hunk header is drawn as it is.
   const code = folded ? "" : file.rows.map((r) => r.kind === "hunk" ? "" : r.text).join("\n")
@@ -275,6 +275,7 @@ export function FileDiff({ file, target = null, bare, viewed, folded = false, fo
         {viewed.changed && <span className="text-muted-foreground max-sm:sr-only">Changed since you viewed it</span>}
         <Checkbox aria-label={`Viewed ${file.path}`} checked={viewed.on} disabled={viewed.busy} onCheckedChange={(on) => viewed.set(on === true)} />Viewed</label>}
     </h3>}
+    {cut && !folded && <p data-slot="diff-cut" className="px-3 pt-1.5 text-xs text-muted-foreground">The diff was cut in this file, so the rest of it is not shown. Open on GitHub shows it.</p>}
     {!folded && <div className="overflow-x-auto py-1 font-mono text-xs leading-relaxed"><div className={bare ? undefined : "w-max min-w-full"}>{file.rows.map((r, i) =>
       <div key={i} data-kind={r.kind} data-line={r.line} data-target={r.line != null && r.line === target ? "" : undefined}
         className={cn("flex", bare ? "whitespace-pre-wrap wrap-anywhere" : "whitespace-pre", ROW[r.kind], r.line != null && r.line === target && "ring-1 ring-link ring-inset")}>
@@ -417,7 +418,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments
   }
   React.useEffect(() => { if (artFor !== null) { setPatch(null); void loadDiff() } }, [artFor]) // eslint-disable-line react-hooks/exhaustive-deps
   const files = React.useMemo(() => patch?.status === 200 ? filesOf(patch.body?.diff ?? "") : null, [patch])
-  const ticks = useViewed({ call: viewed, repo: item?.repo ?? "", head: pull ? item?.head ?? "" : "", showing: tab === "diff", stamp: attempt })
+  const ticks = useViewed({ call: viewed, repo: item?.repo ?? "", head: pull ? item?.head ?? "" : "", showing: pull && tab === "diff", stamp: attempt })
   // A viewed file is folded until its own arrow, a finding or a mark opens it; a new tick folds or opens it again.
   const [folds, setFolds] = React.useState<Record<string, boolean>>({})
   const fold = (path: string, on?: boolean) => setFolds(({ [path]: _, ...rest }) => on === undefined ? rest : { ...rest, [path]: on })
@@ -638,9 +639,9 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments
             </div>}
             {tab === "diff" && (patch?.status === 200 ? <div data-slot="pr-diff" className="flex flex-col gap-3">
               {target && !files?.some((f) => f.path === target.file) && <p role="status" className="text-xs text-muted-foreground wrap-anywhere">{target.file} is not in the diff shown here. Open on GitHub shows it.</p>}
-              {files?.length ? files.map((f) => {
+              {files?.length ? files.map((f, i) => {
                 const box = ticks.box(f.path), folded = folds[f.path] ?? !!box?.on
-                return <FileDiff key={f.path} file={f} target={target?.file === f.path ? target.line : null} folded={folded} fold={() => fold(f.path, !folded)} viewed={box && { ...box, set: (on) => { fold(f.path); box.set(on) } }} />
+                return <FileDiff key={f.path} file={f} cut={!!patch.body?.truncated && i === files.length - 1} target={target?.file === f.path ? target.line : null} folded={folded} fold={() => fold(f.path, !folded)} viewed={box && { ...box, set: (on) => { fold(f.path); box.set(on) } }} />
               }) : <p className="text-muted-foreground">No diff.</p>}
               {patch.body?.truncated && <p className="text-xs text-muted-foreground">Showing the first part of the diff.</p>}
             </div> : patch ? <div className="flex flex-col items-start gap-2">

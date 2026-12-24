@@ -6,7 +6,7 @@ import { ghApi, ghWhy, LIMITS } from './git-actions.mjs';
 import { refusedOutright, said } from './pr-review.mjs';
 
 const PAGES = 10, NOTES = 100; // ponytail: the first 1,000 files; more are counted, never shown as viewed
-const read = (files) => `query($o:String!,$n:String!,$k:Int!${files ? ',$a:String' : ''}){repository(owner:$o,name:$n){pullRequest(number:$k){id headRefOid ${files}}}}`;
+const read = (files) => `query($o:String!,$n:String!,$k:Int!${files ? ',$a:String' : ''}){repository(owner:$o,name:$n){defaultBranchRef{name} pullRequest(number:$k){id headRefOid ${files}}}}`;
 const HEAD = read(''), FILES = read('files(first:100,after:$a){totalCount pageInfo{hasNextPage endCursor} nodes{path viewerViewedState}}');
 const tick = (field) => `mutation($i:ID!,$p:String!){${field}(input:{pullRequestId:$i,path:$p}){pullRequest{headRefOid}}}`;
 const VIEWED = tick('markFileAsViewed'), UNVIEWED = tick('unmarkFileAsViewed');
@@ -35,8 +35,8 @@ export function createPrFiles({ linkedRepo }) {
     if (linkedRepo(id) !== repo) return refuse(409, 'github-link-changed');
     if (x.code !== 0) return /Could not resolve to an? /i.test(x.out) ? refuse(404, 'github-reference-unavailable') : refuse(502, 'gh-' + ghWhy(x));
     try {
-      const pull = JSON.parse(x.stdout).data.repository.pullRequest;
-      return /^[0-9a-f]{40,64}$/.test(pull.headRefOid) ? { repo, head: pull.headRefOid, pull } : refuse(502, 'gh-error');
+      const { pullRequest: pull, defaultBranchRef } = JSON.parse(x.stdout).data.repository;
+      return /^[0-9a-f]{40,64}$/.test(pull.headRefOid) ? { repo, head: pull.headRefOid, main: defaultBranchRef?.name, pull } : refuse(502, 'gh-error');
     } catch { return refuse(502, 'gh-error'); }
   }
 
@@ -58,27 +58,32 @@ export function createPrFiles({ linkedRepo }) {
   }
 
   // checked: 'now' (every language CodeQL reads was read at the newest commit), 'older' (not yet, or it failed there) or
-  // 'never'. GitHub answers an empty list in all three, so only 'now' may be shown as no notes.
+  // 'never'. GitHub answers an empty list in all three, so only 'now' may be shown as no notes. It does not say which
+  // languages are still to come, so those of the default branch's newest commits are waited for too.
+  // ponytail: with no scan on the default branch, one still to come on a pull request's first commit is not missed.
   async function notes(id, n) {
     const at = await look(id, n, HEAD); if (at.error) return at;
     const get = (route) => ghApi([`repos/${at.repo}/${route}`], { timeout: LIMITS.prMs }), q = `tool_name=CodeQL&pr=${n}&per_page=${NOTES}`;
-    const [a, b] = await Promise.all([get(`code-scanning/alerts?${q}&state=open`), get(`code-scanning/analyses?${q}`)]);
+    const [a, b, c] = await Promise.all([get(`code-scanning/alerts?${q}&state=open`), get(`code-scanning/analyses?${q}`),
+      at.main ? get(`code-scanning/analyses?tool_name=CodeQL&ref=${encodeURIComponent('refs/heads/' + at.main)}&per_page=${NOTES}`) : { code: 0, stdout: '[]' }]);
     if (linkedRepo(id) !== at.repo) return refuse(409, 'github-link-changed');
-    for (const x of [a, b]) if (x.code !== 0) return ['missing', 'signed-out'].includes(ghWhy(x)) ? refuse(502, 'gh-' + ghWhy(x)) : /HTTP 40[34]\b/.test(x.out) && !/rate limit/i.test(x.out) ? refuse(409, 'no-code-scanning') : refuse(502, 'gh-' + ghWhy(x));
+    for (const x of [a, b, c]) if (x.code !== 0) return ['missing', 'signed-out'].includes(ghWhy(x)) ? refuse(502, 'gh-' + ghWhy(x)) : /HTTP 40[34]\b/.test(x.out) && !/rate limit/i.test(x.out) ? refuse(409, 'no-code-scanning') : refuse(502, 'gh-' + ghWhy(x));
     try {
-      const list = JSON.parse(a.stdout), runs = JSON.parse(b.stdout), commits = new Set([at.head]), newest = runs[0]?.commit_sha;
+      const list = JSON.parse(a.stdout), runs = JSON.parse(b.stdout), main = JSON.parse(c.stdout), commits = new Set([at.head]), newest = runs[0]?.commit_sha;
       // A workflow of the repository's own can check GitHub's test merge of the pull request instead of its head.
       if (newest !== at.head && /^[0-9a-f]{40,64}$/.test(newest)) {
         const m = await get(`commits/${newest}`), parents = m.code === 0 ? JSON.parse(m.stdout).parents : [];
         if (parents.length > 1 && parents.some((p) => p.sha === at.head)) commits.add(newest);
       }
       const done = new Set(runs.filter((r) => !r.error && commits.has(r.commit_sha)).map((r) => r.category));
-      return { status: 200, repo: at.repo, number: Number(n), head: at.head, checked: !runs.length ? 'never' : runs.every((r) => done.has(r.category)) ? 'now' : 'older', notes: list.map(note), more: list.length === NOTES };
+      // Its newest three commits: the newest may be half read itself, and an old one can name a language since dropped.
+      const three = [...new Set(main.map((r) => r.commit_sha))].slice(0, 3), wanted = [...runs, ...main.filter((r) => three.includes(r.commit_sha))];
+      return { status: 200, repo: at.repo, number: Number(n), head: at.head, checked: !runs.length ? 'never' : wanted.every((r) => done.has(r.category)) ? 'now' : 'older', notes: list.map(note), more: list.length === NOTES };
     } catch { return refuse(502, 'gh-error'); }
   }
 
   // { act: 'viewed', path, on, repo, head }: head is the commit the view showed. GitHub ticks whatever is newest, so a
-  // file the user has not seen is never ticked for them.
+  // tick that met a push is taken back: a version the user has not seen is not left ticked (left: it could not be).
   async function act(id, n, body) {
     const b = Object(body);
     if (b.act !== 'viewed' || typeof b.on !== 'boolean' || typeof b.path !== 'string' || !b.path || b.path.length > 4096 || typeof b.repo !== 'string' || typeof b.head !== 'string') return refuse(400, 'request-refused');
@@ -87,9 +92,14 @@ export function createPrFiles({ linkedRepo }) {
     if (at.head !== b.head) return refuse(409, 'pr-moved');
     stillAuthorized();
     const x = await graphql(b.on ? VIEWED : UNVIEWED, { i: at.pull.id, p: b.path });
-    if (x.code === 0) { try { const now = Object.values(JSON.parse(x.stdout).data)[0].pullRequest.headRefOid; return now === b.head ? { status: 200, ok: true } : refuse(409, 'pr-moved'); } catch { return refuse(502, 'viewed-unknown'); } }
-    if (refusedOutright(x)) return refuse(409, 'github-refused', { output: said(x) });
-    return refuse(502, ['missing', 'signed-out'].includes(ghWhy(x)) ? 'gh-' + ghWhy(x) : 'viewed-unknown');
+    if (x.code !== 0 && refusedOutright(x)) return refuse(409, 'github-refused', { output: said(x) });
+    if (x.code !== 0 && ['missing', 'signed-out'].includes(ghWhy(x))) return refuse(502, 'gh-' + ghWhy(x));
+    let took = null;
+    if (x.code === 0) { try { took = Object.values(JSON.parse(x.stdout).data)[0].pullRequest.headRefOid; } catch {} }
+    const now = took ?? (await look(id, n, HEAD)).head; // no answer: it may have been taken, and met a push too
+    if (!now || now === b.head) return took ? { status: 200, ok: true } : refuse(502, 'viewed-unknown');
+    const back = b.on ? await graphql(UNVIEWED, { i: at.pull.id, p: b.path }) : x;
+    return refuse(409, 'pr-moved', b.on && back.code !== 0 ? { left: true } : {});
   }
 
   return { files, notes, act };

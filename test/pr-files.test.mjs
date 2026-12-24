@@ -9,8 +9,8 @@ import { createPrFiles } from '../apps/server/pr-files.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 
 const REPO = 'example/shop', HEAD = 'a'.repeat(40), OLD = 'b'.repeat(40), MERGE = 'c'.repeat(40), skip = process.platform === 'win32' && 'the stand-in gh is a script';
-// state.json: { head, files: [[path, state]], alerts, runs, parents: { sha: [sha] }, down: 'HTTP words' for code scanning, fail, push }.
-// Every tick is logged. fail: 'refuse' or 'lost'. push: the head a page or a tick leaves behind.
+// state.json: { head, files: [[path, state]], alerts, runs, main: the default branch's runs, parents: { sha: [sha] }, down: 'HTTP words' for code scanning, fail, push }.
+// Every tick is logged. fail: 'refuse', 'lost' or 'undo' (an untick only). push: the head a page or a tick leaves behind.
 const GH = `#!/usr/bin/env node
 const fs = require('node:fs'), file = __dirname + '/state.json', s = JSON.parse(fs.readFileSync(file, 'utf8')), args = process.argv.slice(2);
 const die = (out, err) => { if (out) fs.writeSync(1, out); fs.writeSync(2, err); process.exit(1); };
@@ -21,18 +21,20 @@ if (args[0] === 'graphql') {
   if (field) {
     fs.appendFileSync(__dirname + '/log', field[0] + ' ' + v.i + ' ' + v.p + '\\n');
     if (s.fail === 'refuse') die('{"errors":[{"type":"NOT_FOUND","message":"Could not find that file"}]}', 'gh: Could not find that file');
+    if (s.fail === 'undo' && field[1]) die('', 'gh: HTTP 502');
     if (s.push) { s.head = s.push; save(); }
     if (s.fail === 'lost') die('', 'gh: HTTP 502');
     console.log(JSON.stringify({ data: { [field[0]]: { pullRequest: { headRefOid: s.head } } } }));
   } else {
     if (v.o + '/' + v.n !== 'example/shop' || v.k !== 13) die('', 'gh: Could not resolve to a PullRequest with the number of ' + v.k + '.');
     const from = Number(v.a ?? 0), nodes = s.files.slice(from, from + 100).map(([path, viewerViewedState]) => ({ path, viewerViewedState }));
-    console.log(JSON.stringify({ data: { repository: { pullRequest: { id: 'PR_13', headRefOid: s.head, ...(/files\\(/.test(query) && { files: { totalCount: s.files.length, pageInfo: { hasNextPage: from + 100 < s.files.length, endCursor: String(from + 100) }, nodes } }) } } } }));
+    console.log(JSON.stringify({ data: { repository: { defaultBranchRef: { name: 'main' }, pullRequest: { id: 'PR_13', headRefOid: s.head, ...(/files\\(/.test(query) && { files: { totalCount: s.files.length, pageInfo: { hasNextPage: from + 100 < s.files.length, endCursor: String(from + 100) }, nodes } }) } } } }));
     if (s.push && /files\\(/.test(query)) { s.head = s.push; save(); }
   }
 } else {
   const commit = /^repos\\/example\\/shop\\/commits\\/(\\w+)$/.exec(args.at(-1)), scan = /^repos\\/example\\/shop\\/code-scanning\\/(alerts|analyses)\\?tool_name=CodeQL&pr=13&per_page=100(&state=open)?$/.exec(args.at(-1));
-  if (commit) console.log(JSON.stringify({ parents: (s.parents[commit[1]] ?? []).map((sha) => ({ sha })) }));
+  if (args.at(-1) === 'repos/example/shop/code-scanning/analyses?tool_name=CodeQL&ref=refs%2Fheads%2Fmain&per_page=100') { if (s.mainDown) die('', 'gh: ' + s.mainDown); console.log(JSON.stringify(s.main)); }
+  else if (commit) console.log(JSON.stringify({ parents: (s.parents[commit[1]] ?? []).map((sha) => ({ sha })) }));
   else if (!scan || (scan[1] === 'alerts') !== !!scan[2]) die('{"message":"Not Found"}', 'gh: Not Found (HTTP 404)');
   else if (s.down) die('{"message":"no"}', 'gh: ' + s.down);
   else console.log(JSON.stringify(scan[1] === 'alerts' ? s.alerts : s.runs));
@@ -40,7 +42,7 @@ if (args[0] === 'graphql') {
 const alert = (number, more = {}, rule = {}) => ({ number, html_url: `https://github.com/example/shop/security/code-scanning/${number}`, rule: { id: 'js/x', description: 'Unsafe <b>path</b>', severity: 'error', security_severity_level: 'high', ...rule },
   most_recent_instance: { commit_sha: HEAD, message: { text: 'This path depends on a user-provided value.\nThis path depends on a user-provided value.' }, location: { path: 'cart.mjs', start_line: 12 }, ...more } });
 const run = (category, commit_sha = HEAD, error = '') => ({ category, commit_sha, error, tool: { name: 'CodeQL' } });
-const state = () => ({ head: HEAD, files: [['cart.mjs', 'VIEWED'], ['café.mjs', 'DISMISSED'], ['price.mjs', 'UNVIEWED']], alerts: [], runs: [run('/language:js'), run('/language:actions')], parents: {} });
+const state = () => ({ head: HEAD, files: [['cart.mjs', 'VIEWED'], ['café.mjs', 'DISMISSED'], ['price.mjs', 'UNVIEWED']], alerts: [], runs: [run('/language:js'), run('/language:actions')], main: [], parents: {} });
 
 async function setup(t) {
   const bin = await mkdtemp(path.join(tmpdir(), 'p9-pr-files-')), file = path.join(bin, 'state.json'), before = process.env.PATH;
@@ -77,7 +79,15 @@ test('a tick and an untick go to GitHub for that file, and only for the commit t
   assert.deepEqual(await s.wrote(), []);
   assert.deepEqual([await s.act({ path: 'café.mjs' }), await s.act({ on: false })], [{ status: 200, ok: true }, { status: 200, ok: true }]);
   assert.deepEqual(await s.wrote(), ['markFileAsViewed PR_13 café.mjs', 'unmarkFileAsViewed PR_13 cart.mjs']);
-  await s.set((x) => { x.push = OLD; }); await no({}, 'pr-moved'); // pushed while the tick was on its way
+});
+
+test('a tick that met a push is taken back, one with no answer too; if that fails, the answer says so', { skip }, async (t) => {
+  const s = await setup(t), on = 'markFileAsViewed PR_13 cart.mjs', off = 'unmarkFileAsViewed PR_13 cart.mjs', moved = { status: 409, error: 'pr-moved' };
+  const pushed = async (fail, body) => { const before = (await s.wrote()).length; await s.set((x) => Object.assign(x, { head: HEAD, push: OLD, fail })); const r = await s.act(body); return [r, (await s.wrote()).slice(before)]; };
+  assert.deepEqual(await pushed(null), [moved, [on, off]]);
+  assert.deepEqual(await pushed('undo'), [{ ...moved, left: true }, [on, off]]);
+  assert.deepEqual(await pushed('lost'), [{ ...moved, left: true }, [on, off]], 'no answer to either');
+  assert.deepEqual(await pushed(null, { on: false }), [moved, [off]], 'an untick has nothing to take back');
 });
 
 test('a refused tick is GitHub\'s own words; one whose answer never came says it is not known', { skip }, async (t) => {
@@ -104,6 +114,13 @@ test('an empty list counts as none only once every language was read at the newe
   assert.equal(await checked([run('js', MERGE)], { [MERGE]: [OLD, HEAD] }), 'now', 'GitHub\'s test merge of this very commit');
   assert.equal(await checked([run('js', MERGE)], { [MERGE]: [OLD, OLD] }), 'older');
   assert.equal(await checked([run('js', MERGE)], { [MERGE]: [HEAD] }), 'older', 'a commit after it is not a merge of it');
+  // A pull request's first commit: a language still to come is known only from the default branch.
+  const main = async (list, runs) => { await s.set((x) => { x.main = list; }); return checked(runs); };
+  assert.equal(await main([run('js', OLD), run('actions', OLD)], [run('js')]), 'older', 'actions has not reported yet');
+  assert.equal(await main([run('js', OLD), run('actions', OLD)], [run('js'), run('actions')]), 'now');
+  assert.equal(await main([run('js', OLD), run('js', MERGE), run('actions', MERGE)], [run('js')]), 'older', 'the default branch\'s newest commit is half read too');
+  assert.equal(await main([...['1', '2', '3'].map((c) => run('js', c.repeat(40))), run('ruby', '4'.repeat(40))], [run('js')]), 'now', 'a language since dropped is not waited for');
+  await s.set((x) => { x.mainDown = 'HTTP 502'; }); assert.match((await s.notes()).error, /^gh-/, 'the default branch could not be read: not known, so never none');
 });
 
 test('not set up, no access and a rate limit are told apart, and none reads as no notes', { skip }, async (t) => {
