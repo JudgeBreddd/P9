@@ -84,8 +84,9 @@
       "source": "_engine/registry/ui/ask-card.tsx",
       "target": "src/components/ui/ask-card.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "3ab165cfa2c8b8b695658a031d97a5bb58dc100e5518ae8a4896d1f9f386ec7f",
-      "origin": "deeplethe/solid-glass/ask-card"
+      "sha256": "b0b48fcbf01d9a4c05acecc43b770ecff1ec9390b71c6d1b25955d6fa87a4bd0",
+      "origin": "deeplethe/solid-glass/ask-card",
+      "customizations": "No longer matches source at commit: the answers are Button parts. Not in DUWOP yet; carry over."
     },
     {
       "registry": "composer",
@@ -149,8 +150,9 @@
       "source": "_engine/registry/ui/tool-steps.tsx",
       "target": "src/components/ui/tool-steps.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "c8488fa8c91d8252ce4d05dea00eb61bfcac7c360e9d4de564fa7ed2b5aad30e",
-      "origin": "deeplethe/solid-glass/tool-steps"
+      "sha256": "542a1ea4604287f5e94b357b23553c4c1a60a54da1fb6f1de39b27ca4e3f5909",
+      "origin": "deeplethe/solid-glass/tool-steps",
+      "customizations": "No longer matches source at commit: the two folds are the Collapsible part. Not in DUWOP yet; carry over."
     },
     {
       "registry": "turn-status",
@@ -213,8 +215,9 @@
       "source": "_engine/registry/ui/focus-switcher.tsx",
       "target": "src/components/ui/focus-switcher.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "5d7d32d948058a5e5990ec0d679f43389bce0d47b4233425c96f066b32cc3150",
-      "origin": "p9/composed/focus-switcher"
+      "sha256": "74f47729bd7259c2f4c7ebca8b8ec0aa648af44b95974e75ef7ed5a48990a297",
+      "origin": "p9/composed/focus-switcher",
+      "customizations": "No longer matches source at commit: the switch is the ToggleGroup part. Not in DUWOP yet; carry over."
     },
     {
       "registry": "goal-bar",

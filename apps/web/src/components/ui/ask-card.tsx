@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
 
 import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
 
 /**
  * A decision the agent has put to the user: the question, and its choices as
@@ -32,15 +33,15 @@ function AskCard({
       {options.length > 0 && (
         <div className="mt-2.5 flex flex-wrap gap-1.5">
           {options.map((option) => (
-            <button
+            <Button
               key={option}
-              type="button"
+              variant="ghost"
               disabled={!onAnswer}
               onClick={() => onAnswer?.(option)}
-              className="glass-chosen h-7 rounded-sm px-2.5 text-[12.5px] text-foreground/90 transition-colors outline-none hover:bg-foreground/[0.12] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50"
+              className="glass-chosen h-7 shrink rounded-sm border-0 px-2.5 text-[12.5px] font-normal whitespace-normal text-foreground/90 transition-colors hover:bg-foreground/[0.12] focus-visible:ring-2 focus-visible:ring-ring/60 dark:hover:bg-foreground/[0.12]"
             >
               {option}
-            </button>
+            </Button>
           ))}
         </div>
       )}
