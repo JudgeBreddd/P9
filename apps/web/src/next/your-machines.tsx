@@ -24,6 +24,7 @@ type PendingOutbound = { requestId: string; code: string; peerName: string; peer
 const p9 = () => (window as { p9?: { chat?: (action: string, body?: unknown) => Promise<{ status: number; body?: any }>; openDocs?: (section: string) => Promise<unknown>; server?: () => Promise<{ host?: string } | null> } }).p9
 const GUIDE = "https://github.com/JudgeBreddd/P9/blob/main/docs/guide.md#your-machines"
 const HELP = "How to link a machine"
+const HOLD_SOON = "Keeps this machine out of new-chat choices."
 const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 
 // Said in place of the buttons in a window that another machine opened here through a link: this machine refuses it those.
@@ -304,13 +305,16 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
               <MachineIcon icon={m.icon} kind={m.kind} className="size-4" />
               <span data-slot="machine-status" className={"text-xs font-medium " + statusClass}>{statusText}</span>
               {m.status === "connected" && (
-                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  {/* Nothing reads Hold yet, so a click says so: the box stays unticked and a saved value stays as it is. */}
-                  <Checkbox aria-label={"Hold " + m.name} checked={false} onCheckedChange={() => setSoon(m.id)} />
-                  <span>Hold</span>
-                </label>
+                // From md up the message hangs under the box, so the right-aligned controls stay where they are.
+                <div className="contents md:relative md:block">
+                  <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    {/* Nothing reads Hold yet, so a click says so: the box stays unticked and a saved value stays as it is. */}
+                    <Checkbox aria-label={"Hold " + m.name} checked={false} onCheckedChange={() => setSoon(m.id)} />
+                    <span>Hold</span>
+                  </label>
+                  {soon === m.id && <span data-slot="machine-hold-soon" role="status" title={HOLD_SOON} className="relative text-xs whitespace-nowrap text-muted-foreground md:absolute md:top-full md:right-0">Coming soon<span className="sr-only">. {HOLD_SOON}</span></span>}
+                </div>
               )}
-              {m.status === "connected" && soon === m.id && <span data-slot="machine-hold-soon" role="status" className="text-xs text-muted-foreground">Coming soon: keeps this machine out of new-chat choices.</span>}
               {(m.status === "outdated" || m.status === "offline") && (
                 <Button variant="outline" size="sm" disabled={!!busy[m.id]} onClick={() => void recheck(m)}>Recheck</Button>
               )}

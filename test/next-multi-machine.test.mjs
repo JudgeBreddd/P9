@@ -429,14 +429,29 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   const soon = (name) => machinesSection.locator('[data-slot="machine-row"]', { has: page.getByRole('checkbox', { name: `Hold ${name}` }) }).locator('[data-slot="machine-hold-soon"]');
   assert.equal((await tB('machine', { hold: true })).body.hold, true); // saved before, by an older P9
   assert.equal(await machinesSection.locator('[data-slot="machine-hold-soon"]').count(), 0, 'no message before a click');
+  // Where each control sits in its machine's row, and that row's size: a click must change none of it.
+  const places = (name) => machinesSection.locator('[data-slot="machine-row"]', { has: page.getByRole('checkbox', { name: `Hold ${name}` }) }).evaluate((row) => {
+    const whole = row.parentElement.getBoundingClientRect();
+    const at = (el) => { const r = el.getBoundingClientRect(); return [el.tagName, ...[r.x - whole.x, r.y - whole.y, r.width, r.height].map(Math.round)].join(' '); };
+    return [at(row.parentElement), at(row), ...[...row.querySelectorAll('button, label, [role="checkbox"], [data-slot="machine-status"]')].map(at)];
+  });
+  const before = { home: await places('Home Server'), laptop: await places('Work Laptop') };
   await holdBox('Home Server').press('Space');
   await soon('Home Server').waitFor();
   assert.equal(await holdBox('Home Server').getAttribute('aria-checked'), 'false');
+  assert.deepEqual(await places('Home Server'), before.home, 'the row and its controls stay where they were');
   await holdBox('Work Laptop').click();
   await soon('Work Laptop').waitFor();
-  assert.match(await soon('Work Laptop').textContent(), /^Coming soon/);
+  assert.equal(await soon('Work Laptop').evaluate((el) => el.firstChild.data), 'Coming soon');
+  assert.equal(await soon('Work Laptop').locator('.sr-only').textContent(), '. Keeps this machine out of new-chat choices.');
+  assert.equal(await soon('Work Laptop').getAttribute('title'), 'Keeps this machine out of new-chat choices.');
+  assert.deepEqual(await places('Work Laptop'), before.laptop, 'the row and its controls stay where they were');
   assert.equal(await holdBox('Work Laptop').getAttribute('aria-checked'), 'false');
   assert.deepEqual(saves, [], 'a click on Hold saves nothing');
+  assert.ok(await soon('Work Laptop').evaluate((el) => {
+    const said = el.getBoundingClientRect(), box = el.closest('[data-slot="machine-row"]').parentElement.getBoundingClientRect();
+    return said.bottom <= box.bottom && said.right <= box.right;
+  }), 'the message stays inside its own row');
   // A value saved before stays saved.
   assert.equal((await tB('machine', {})).body.hold, true);
 
