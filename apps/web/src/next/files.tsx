@@ -70,6 +70,24 @@ const PROJECT = /^:project-files\/([0-9a-f-]{36})(?:\/(.*))?$/
 // chat's id; it opens read-only, in any mode.
 const CHAT = /^:chat-files\/([0-9a-f-]{36})\/(.+)$/
 const why = (r: Answer) => r.body?.error || String(r.status)
+const DOWN = (): Answer => ({ status: 503, body: { error: "daemon-unavailable" } })
+const TOP = "the top folder"
+const baseOf = (p: string) => p.split("/").pop()!
+const parentOf = (p: string) => p.split("/").slice(0, -1).join("/")
+const inDir = (dir: string, name: string) => (dir && dir + "/") + name
+const tell = (txt: string, level = "bad", kind = "files") => say({ kind, txt, level }, true)
+const miss = (txt: string) => tell(txt, "warn", "chat")
+// A save refused because the file on disk is another one now.
+const clash = (r: Answer) => ({ conflict: { diskContent: r.body?.diskContent as string, diskHash: r.body?.diskHash as string | undefined } })
+// The reads of a place: a folder, a text file and a picture.
+const readsOf = (get: (action: "list" | "read" | "image", name: string) => Promise<Answer>): Pick<Files, "list" | "read" | "image"> => ({
+  list: async (dir) => { const r = await get("list", dir); return r.status === 200 ? { entries: [...(r.body?.entries as Entry[])].sort((a, b) => Number(b.dir) - Number(a.dir)) } : { error: why(r) } },
+  read: async (name) => { const r = await get("read", name); return r.status === 200 ? { content: r.body?.content as string, hash: r.body?.hash as string } : { error: why(r) } },
+  image: async (name) => {
+    const r = await get("image", name), src = r.status === 200 && fileImageSrc(r.body)
+    return src ? { src } : { error: r.status === 200 ? "not-an-image" : why(r) }
+  },
+})
 // A save's hash, and the text the daemon wrote when it wrote another than the one sent.
 const saved = (r: Answer) => ({ hash: r.body?.hash as string, ...(typeof r.body?.content === "string" && { content: r.body.content }) })
 // A guarded route's answer: a refusal by its error, or a delete's by its kind (changed, gone, too-big).
@@ -95,22 +113,17 @@ const scratchFiles = (send: (body: { type?: string; folder?: string }) => Promis
 // The desktop's Files: the window's mission calls, which main lets through from this page (the daemon's checks decide).
 // host: the remote P9's name, for the save words.
 export function desktopFiles(mission: Mission, host?: string): Files {
-  const ask = (a: string, b: Record<string, unknown>) => mission(a, b).catch((): Answer => ({ status: 503, body: { error: "daemon-unavailable" } }))
-  const terminal = (a: string, b: Record<string, unknown> = {}) => Promise.resolve().then(() => window.p9.terminal(a, b)).catch((): Answer => ({ status: 503, body: { error: "daemon-unavailable" } }))
+  const ask = (a: string, b: Record<string, unknown>) => mission(a, b).catch(DOWN)
+  const terminal = (a: string, b: Record<string, unknown> = {}) => Promise.resolve().then(() => window.p9.terminal(a, b)).catch(DOWN)
   const at = (action: string, name: string) => {
     const m = PROJECT.exec(name), c = CHAT.exec(name)
     return m ? ask("project" + action[0].toUpperCase() + action.slice(1), { project: m[1], path: m[2] || "" }) : c ? ask(action, { path: c[2], chat: c[1] }) : ask(action, { path: name })
   }
   return {
-    list: async (dir) => { const r = await at("list", dir); return r.status === 200 ? { entries: [...(r.body?.entries as Entry[])].sort((a, b) => Number(b.dir) - Number(a.dir)) } : { error: why(r) } },
-    read: async (name) => { const r = await at("read", name); return r.status === 200 ? { content: r.body?.content as string, hash: r.body?.hash as string } : { error: why(r) } },
-    image: async (name) => {
-      const r = await at("image", name), src = r.status === 200 && fileImageSrc(r.body)
-      return src ? { src } : { error: r.status === 200 ? "not-an-image" : why(r) }
-    },
+    ...readsOf(at),
     save: async (path, hash, content) => {
       const r = await ask("save", { path, hash, content })
-      return r.status === 200 ? saved(r) : r.status === 409 ? { conflict: { diskContent: r.body?.diskContent as string, diskHash: r.body?.diskHash as string | undefined } } : { error: saveWords(r, host) }
+      return r.status === 200 ? saved(r) : r.status === 409 ? clash(r) : { error: saveWords(r, host) }
     },
     edit: {
       make: async (path, folder) => done(await ask("fileMake", { path, folder })),
@@ -157,8 +170,7 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
   const [asking, setAsking] = React.useState<{ kind: "make"; dir: string; folder: boolean } | { kind: "rename" | "remove"; path: string; dir?: boolean } | { kind: "scratch" } | { kind: "move"; path: string; to: string } | null>(null)
   const [typed, setTyped] = React.useState(""), [note, setNote] = React.useState(""), [busy, setBusy] = React.useState(false)
   const going = React.useRef(false) // one request per click, a double click included
-  const ask = (a: NonNullable<typeof asking>) => { setAsking(a); setNote(""); setTyped(a.kind === "rename" ? a.path.split("/").pop()! : "") }
-  const parentOf = (p: string) => p.split("/").slice(0, -1).join("/")
+  const ask = (a: NonNullable<typeof asking>) => { setAsking(a); setNote(""); setTyped(a.kind === "rename" ? baseOf(a.path) : "") }
   const relist = (dir: string) => { asked.current.delete(dir); want(dir) }
   const keyOf = (p: string) => (files.place ?? "") + "\0" + p
   // What the page keeps by a file's name, which follows a rename: its draft and its run.
@@ -184,13 +196,12 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
     const bad = explorerName(typed)
     if (bad) return setNote(bad)
     if (asking.kind === "make") {
-      const { dir, folder } = asking, p = dir ? dir + "/" + typed : typed
+      const { dir, folder } = asking, p = inDir(dir, typed)
       return void run(() => edit.make(p, folder), "Not made: ", () => { relist(dir); if (dir !== root) setOpen((s) => new Set(s).add(dir)) })
     }
-    const from = asking.path, dir = parentOf(from), to = dir ? dir + "/" + typed : typed
+    const from = asking.path, dir = parentOf(from), to = inDir(dir, typed), by = (asking.dir && edit.folder) || edit
     if (to === from) return setAsking(null)
-    if (asking.dir && edit.folder) return void run(() => edit.folder!.move(from, to), "Not renamed: ", () => { under(from, to); relist(dir) })
-    void run(() => edit.move(from, to), "Not renamed: ", () => { renamed(from, to); relist(dir) })
+    void run(() => by.move(from, to), "Not renamed: ", () => { (by === edit ? renamed : under)(from, to); relist(dir) })
   }
   const renamed = (from: string, to: string) => { for (const m of kept) { const d = m.get(keyOf(from)); m.delete(keyOf(from)); if (d) m.set(keyOf(to), d) } }
   // Move to: the folder shown in its picker, one press a level, each read again: a folder made since the tree was drawn is there too. The list keeps the focus the pressed row had.
@@ -198,23 +209,23 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
   const browse = (path: string, to: string) => { relist(to); setNote(""); setAsking({ kind: "move", path, to }); picker.current?.focus() }
   const move = () => {
     if (!edit || !moving) return
-    const from = moving.path, dir = moving.to, to = (dir && dir + "/") + from.split("/").pop()
+    const from = moving.path, dir = moving.to, to = inDir(dir, baseOf(from))
     void run(() => edit.move(from, to), "Not moved: ", () => { renamed(from, to); relist(parentOf(from)); relist(dir); toast.add({ title: "Moved", description: to, type: "success" }) })
   }
   // The scratch folder open in the tree; before the first scratch file there may be none.
-  const showScratch = async () => {
-    const r = await files.scratch!.folder(), got = "error" in r ? r : await files.list(r.folder)
-    if ("error" in r) return say({ kind: "files", txt: "The scratch folder could not be read: " + r.error + ".", level: "bad" }, true)
-    if ("error" in got) return say({ kind: "files", txt: got.error === "not-found" ? "There is no " + r.folder + " folder yet. A new scratch file makes it." : r.folder + " could not be opened: " + got.error + ".", level: "warn" }, true)
-    show!(r.folder)
+  const showScratch = async (folder: string) => {
+    const got = await files.list(folder)
+    if ("error" in got) return tell(got.error === "not-found" ? "There is no " + folder + " folder yet. A new scratch file makes it." : folder + " could not be opened: " + got.error + ".", "warn")
+    show!(folder)
   }
+  const withScratch = (then: (folder: string) => void) => () => void files.scratch!.folder().then((r) => "error" in r ? tell("The scratch folder could not be read: " + r.error + ".") : then(r.folder))
   // A new scratch file opens at once; the shown folders on its way are read again, so it is in the tree too.
   const scratch = async (type: string) => {
     if (going.current) return
     going.current = true
     try {
       const r = await files.scratch!.make(type)
-      if ("error" in r) return say({ kind: "files", txt: "No scratch file: " + r.error + ".", level: "bad" }, true)
+      if ("error" in r) return tell("No scratch file: " + r.error + ".")
       for (let p = r.path; p;) { p = parentOf(p); if (asked.current.has(p)) relist(p) }
       onOpen(r.path)
     } finally { going.current = false }
@@ -241,55 +252,45 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
     if (asking.dir && edit.folder) return void run(() => edit.folder!.remove(p, permanent), "Not deleted: ", (r) => { under(p); relist(parentOf(p)); went(p, r.where) })
     void run(async () => { const h = await hashNow(p); return "error" in h ? h : edit.remove(p, h.hash, permanent) }, "Not deleted: ", (r) => { docs.delete(keyOf(p)); relist(parentOf(p)); went(p, r.where) })
   }
-  const removing = asking?.kind === "remove" ? asking.path : null, draft = removing ? docs.get(keyOf(removing)) : undefined
+  const removing = asking?.kind === "remove" ? asking.path : "", whole = asking?.kind === "remove" && asking.dir
+  const unsaved = !removing ? "" : whole ? [...docs].some(([k, d]) => k.startsWith(keyOf(removing) + "/") && edited(d)) && " Unsaved changes inside go too." : edited(docs.get(keyOf(removing))) && " Its unsaved changes go too."
+  const item = (a: NonNullable<typeof asking>, Icon: typeof PencilIcon, words: string, variant?: "destructive") => <DropdownMenuItem variant={variant} onClick={() => ask(a)}><Icon />{words}</DropdownMenuItem>
+  const shut = (o: boolean) => { if (!o && !busy) setAsking(null) }
+  const cancel = <Button variant="outline" disabled={busy} onClick={() => setAsking(null)}>Cancel</Button>
+  const [title, label, hint, act] = asking?.kind === "scratch" ? ["Scratch folder", "Folder", "New scratch files go in this folder of the workspace. P9 makes it if it is not there.", "Use this folder"]
+    : asking?.kind === "rename" ? ["Rename " + baseOf(asking.path), "Name", "In " + (parentOf(asking.path) || TOP) + ".", "Rename"]
+    : asking?.kind === "make" ? [asking.folder ? "New folder" : "New file", "Name", "In " + (asking.dir || TOP) + ".", "Create"] : ["New file", "Name", "", "Create"]
   const more = (p: string, dir: boolean) => edit && (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <Button variant="ghost" size="icon-xs" aria-label={"More for " + p.split("/").pop()} data-slot="file-more"
+          <Button variant="ghost" size="icon-xs" aria-label={"More for " + baseOf(p)} data-slot="file-more"
             className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/file:opacity-100 data-[popup-open]:opacity-100 [@media(hover:none)]:opacity-100" />
         }
       >
         <MoreHorizontalIcon className="size-3.5" />
       </DropdownMenuTrigger>
       <DropdownMenuContent data-slot="file-menu" align="end" className="w-44">
-        {dir ? (
-          <>
-            <DropdownMenuItem onClick={() => ask({ kind: "make", dir: p, folder: false })}><FilePlusIcon />New file…</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => ask({ kind: "make", dir: p, folder: true })}><FolderPlusIcon />New folder…</DropdownMenuItem>
-            {edit.folder && (
-              <>
-                <DropdownMenuItem onClick={() => ask({ kind: "rename", path: p, dir: true })}><PencilIcon />Rename…</DropdownMenuItem>
-                <DropdownMenuItem variant="destructive" onClick={() => ask({ kind: "remove", path: p, dir: true })}><Trash2Icon />Delete…</DropdownMenuItem>
-              </>
-            )}
-          </>
-        ) : (
-          <>
-            <DropdownMenuItem onClick={() => ask({ kind: "rename", path: p })}><PencilIcon />Rename…</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => browse(p, parentOf(p))}><FolderInputIcon />Move to…</DropdownMenuItem>
-            <DropdownMenuItem variant="destructive" onClick={() => ask({ kind: "remove", path: p })}><Trash2Icon />Delete…</DropdownMenuItem>
-          </>
-        )}
+        {dir && item({ kind: "make", dir: p, folder: false }, FilePlusIcon, "New file…")}
+        {dir && item({ kind: "make", dir: p, folder: true }, FolderPlusIcon, "New folder…")}
+        {(!dir || edit.folder) && item({ kind: "rename", path: p, dir }, PencilIcon, "Rename…")}
+        {!dir && <DropdownMenuItem onClick={() => browse(p, parentOf(p))}><FolderInputIcon />Move to…</DropdownMenuItem>}
+        {(!dir || edit.folder) && item({ kind: "remove", path: p, dir }, Trash2Icon, "Delete…", "destructive")}
       </DropdownMenuContent>
     </DropdownMenu>
   )
-  // The folders in one folder, for Move to.
-  const inside = (dir: string) => {
-    const got = dirs[dir]
-    if (!got || got === "loading") return <Note depth={0}>Loading…</Note>
-    if ("error" in got) return <Note depth={0}>Not readable: {got.error}</Note>
-    const all = got.entries.filter((e) => e.dir)
-    if (!all.length) return <Note depth={0}>No folders in it</Note>
-    return all.map((e) => <PanelRow key={e.name} data-into={e.name} disabled={busy} onClick={() => browse(moving!.path, (dir && dir + "/") + e.name)} className="gap-2 text-xs max-sm:h-10"><FolderIcon className="size-3.5 shrink-0 text-ring/80" /><span className="truncate">{e.name}</span></PanelRow>)
-  }
-  const level = (dir: string, depth: number): React.ReactNode => {
+  // A folder's rows from draw, or why it cannot be shown yet.
+  const rows = (dir: string, depth: number, draw: (entries: Entry[]) => React.ReactNode) => {
     const got = dirs[dir]
     if (!got || got === "loading") return <Note depth={depth}>Loading…</Note>
     if ("error" in got) return <Note depth={depth}>Not readable: {got.error}</Note>
-    if (!got.entries.length) return <Note depth={depth}>Empty</Note>
-    return got.entries.filter((e) => e.dir || !q || e.name.toLowerCase().includes(q)).map((e) => {
-      const p = dir ? dir + "/" + e.name : e.name
+    return draw(got.entries)
+  }
+  // The folders in one folder, for Move to.
+  const inside = (dir: string) => rows(dir, 0, (all) => !all.some((e) => e.dir) ? <Note depth={0}>No folders in it</Note> : all.filter((e) => e.dir).map((e) => <PanelRow key={e.name} data-into={e.name} disabled={busy} onClick={() => browse(moving!.path, inDir(dir, e.name))} className="gap-2 text-xs max-sm:h-10"><FolderIcon className="size-3.5 shrink-0 text-ring/80" /><span className="truncate">{e.name}</span></PanelRow>))
+  const level = (dir: string, depth: number): React.ReactNode => rows(dir, depth, (all) => !all.length ? <Note depth={depth}>Empty</Note>
+    : all.filter((e) => e.dir || !q || e.name.toLowerCase().includes(q)).map((e) => {
+      const p = inDir(dir, e.name)
       if (!e.dir) return (
         <div key={p} className="group/file relative">
           <PanelRow data-file={p} chosen={p === current} aria-current={p === current || undefined} onClick={() => onOpen(p)} style={indent(depth, true)} className={"gap-2 py-1 text-xs" + (edit ? " pr-7" : "")}>
@@ -298,13 +299,13 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
           {more(p, false)}
         </div>
       )
-      const on = open.has(p)
+      const on = open.has(p), Arrow = on ? ChevronDownIcon : ChevronRightIcon
       return (
         <div key={p} className="flex flex-col">
           <div className="group/file relative">
             <PanelRow data-dir={p} aria-expanded={on} style={indent(depth)} className={"gap-1.5 py-1 text-xs" + (edit ? " pr-7" : "")}
               onClick={() => { if (!on) want(p); setOpen((s) => { const n = new Set(s); on ? n.delete(p) : n.add(p); return n }) }}>
-              {on ? <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" /> : <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />}
+              <Arrow className="size-3.5 shrink-0 text-muted-foreground" />
               <FolderIcon className="size-3.5 shrink-0 text-ring/80" /><span className="truncate">{e.name}</span>
             </PanelRow>
             {more(p, true)}
@@ -312,8 +313,7 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
           {on && level(p, depth + 1)}
         </div>
       )
-    })
-  }
+    }))
   return (
     <div ref={box} data-slot="file-tree" className="flex flex-col">
       {(edit || files.scratch) && (
@@ -324,56 +324,52 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="ghost" size="xs" aria-label="New scratch file" title="New scratch file" />}><NotebookPenIcon />Scratch</DropdownMenuTrigger>
               <DropdownMenuContent data-slot="scratch-menu" align="start" className="w-52">
-                <DropdownMenuItem onClick={() => void scratch("py")}>Python</DropdownMenuItem>
-                <DropdownMenuItem onClick={() => void scratch("ts")}>TypeScript</DropdownMenuItem>
-                <DropdownMenuItem onClick={() => void scratch("md")}>Markdown</DropdownMenuItem>
+                {[["py", "Python"], ["ts", "TypeScript"], ["md", "Markdown"]].map(([type, words]) => <DropdownMenuItem key={type} onClick={() => void scratch(type)}>{words}</DropdownMenuItem>)}
                 <DropdownMenuSeparator />
-                {show && <DropdownMenuItem onClick={() => void showScratch()}><FolderOpenIcon />Open scratch folder</DropdownMenuItem>}
-                <DropdownMenuItem onClick={() => void files.scratch!.folder().then((r) => { if ("error" in r) return say({ kind: "files", txt: "The scratch folder could not be read: " + r.error + ".", level: "bad" }, true); ask({ kind: "scratch" }); setTyped(r.folder) })}><FolderIcon />Change scratch folder…</DropdownMenuItem>
+                {show && <DropdownMenuItem onClick={withScratch(showScratch)}><FolderOpenIcon />Open scratch folder</DropdownMenuItem>}
+                <DropdownMenuItem onClick={withScratch((folder) => { ask({ kind: "scratch" }); setTyped(folder) })}><FolderIcon />Change scratch folder…</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           )}
         </div>
       )}
       {level(root, 0)}
-      <Dialog open={!!asking && asking.kind !== "remove" && asking.kind !== "move"} onOpenChange={(o) => { if (!o && !busy) setAsking(null) }}>
+      <Dialog open={!!asking && asking.kind !== "remove" && asking.kind !== "move"} onOpenChange={shut}>
         <DialogContent data-slot="file-name-ask" className="max-sm:z-[60] sm:max-w-md">
-          <DialogTitle>{asking?.kind === "scratch" ? "Scratch folder" : asking?.kind === "rename" ? "Rename " + asking.path.split("/").pop() : asking?.kind === "make" && asking.folder ? "New folder" : "New file"}</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
           <form className="flex flex-col gap-3" onSubmit={submitName}>
-            <Input aria-label={asking?.kind === "scratch" ? "Folder" : "Name"} autoFocus value={typed} onChange={(e) => { setTyped(e.target.value); setNote("") }} />
-            <DialogDescription data-slot="file-ask-note" role="status">
-              {note || (asking?.kind === "scratch" ? "New scratch files go in this folder of the workspace. P9 makes it if it is not there." : asking?.kind === "make" ? "In " + (asking.dir || "the top folder") + "." : asking?.kind === "rename" ? "In " + (parentOf(asking.path) || "the top folder") + "." : "")}
-            </DialogDescription>
+            <Input aria-label={label} autoFocus value={typed} onChange={(e) => { setTyped(e.target.value); setNote("") }} />
+            <DialogDescription data-slot="file-ask-note" role="status">{note || hint}</DialogDescription>
             <DialogFooter>
-              <Button variant="outline" disabled={busy} onClick={() => setAsking(null)}>Cancel</Button>
-              <Button type="submit" disabled={busy}>{asking?.kind === "scratch" ? "Use this folder" : asking?.kind === "rename" ? "Rename" : "Create"}</Button>
+              {cancel}
+              <Button type="submit" disabled={busy}>{act}</Button>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
-      <Dialog open={!!moving} onOpenChange={(o) => { if (!o && !busy) setAsking(null) }}>
+      <Dialog open={!!moving} onOpenChange={shut}>
         <DialogContent data-slot="file-move" className="max-sm:z-[60] sm:max-w-md">
           {moving && (
             <>
-              <DialogTitle className="truncate pr-8">Move {moving.path.split("/").pop()}</DialogTitle>
-              <DialogDescription role="status" className="break-words">{note || "To " + (moving.to || "the top folder") + "."}</DialogDescription>
+              <DialogTitle className="truncate pr-8">Move {baseOf(moving.path)}</DialogTitle>
+              <DialogDescription role="status" className="break-words">{note || "To " + (moving.to || TOP) + "."}</DialogDescription>
               <div ref={picker} tabIndex={-1} aria-label="Folders" role="group" className="next-scroll flex h-64 flex-col overflow-y-auto rounded-lg border border-border bg-card p-1 outline-none">
-                {moving.to && <PanelRow data-up disabled={busy} onClick={() => browse(moving.path, parentOf(moving.to))} className="gap-2 text-xs max-sm:h-10"><CornerLeftUpIcon className="size-3.5 shrink-0 text-muted-foreground" />Up to {parentOf(moving.to).split("/").pop() || "the top folder"}</PanelRow>}
+                {moving.to && <PanelRow data-up disabled={busy} onClick={() => browse(moving.path, parentOf(moving.to))} className="gap-2 text-xs max-sm:h-10"><CornerLeftUpIcon className="size-3.5 shrink-0 text-muted-foreground" />Up to {baseOf(parentOf(moving.to)) || TOP}</PanelRow>}
                 {inside(moving.to)}
               </div>
               <DialogFooter>
-                <Button variant="outline" disabled={busy} onClick={() => setAsking(null)}>Cancel</Button>
+                {cancel}
                 <Button disabled={busy || moving.to === parentOf(moving.path)} onClick={move}>Move here</Button>
               </DialogFooter>
             </>
           )}
         </DialogContent>
       </Dialog>
-      <Dialog open={!!removing} onOpenChange={(o) => { if (!o && !busy) setAsking(null) }}>
+      <Dialog open={!!removing} onOpenChange={shut}>
         <DialogContent data-slot="file-delete-ask" showCloseButton={false} className="max-sm:z-[60] sm:max-w-md">
-          <DialogTitle>Delete “{removing?.split("/").pop()}”?</DialogTitle>
+          <DialogTitle>Delete “{baseOf(removing)}”?</DialogTitle>
           <DialogDescription role="status">
-            {note || (asking?.kind === "remove" && asking.dir ? <>Moves {removing} and everything in it to the trash (where there is none, P9's recovery folder keeps it for 2 hours). Delete permanently frees the space now.{[...docs].some(([k, d]) => k.startsWith(keyOf(removing!) + "/") && d.text !== d.saved) ? " Unsaved changes inside go too." : ""}</> : <>Moves {removing} to the trash (where there is none, P9's recovery folder keeps a copy for 2 hours). Delete permanently frees the space now.{draft && draft.text !== draft.saved ? " Its unsaved changes go too." : ""}</>)}
+            {note || <>Moves {removing}{whole && " and everything in it"} to the trash (where there is none, P9's recovery folder keeps {whole ? "it" : "a copy"} for 2 hours). Delete permanently frees the space now.{unsaved}</>}
           </DialogDescription>
           <DialogFooter>
             <Button variant="outline" autoFocus disabled={busy} onClick={() => setAsking(null)}>Cancel</Button>
@@ -390,6 +386,7 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
 // place and name, so a draft never shows on a file of the same name in another folder.
 type Doc = { text: string; saved: string; hash: string }
 const docs = new Map<string, Doc>()
+const edited = (d?: Doc) => !!d && d.text !== d.saved
 const saving = new Set<string>()
 // Each file's run terminal, by the same key, so closing the editor leaves the program going and opening the file shows it again.
 const runs = new Map<string, { id: string; ended: boolean; hidden: boolean }>()
@@ -398,9 +395,9 @@ const runs = new Map<string, { id: string; ended: boolean; hidden: boolean }>()
 const KEPT = "p9-next-file-drafts" // NextApp reads it too (the Files tab opens on it)
 let shown: string | null = null
 // A draft typed in place and not saved yet, for a list that marks it.
-export const drafted = (place: string, name: string) => { const d = docs.get(place + "\0" + name); return !!d && d.text !== d.saved }
+export const drafted = (place: string, name: string) => edited(docs.get(place + "\0" + name))
 beforeLogin.add(() => {
-  const drafts = [...docs].filter(([, d]) => d.text !== d.saved)
+  const drafts = [...docs].filter(([, d]) => edited(d))
   if (drafts.length) localStorage.setItem(KEPT, JSON.stringify({ drafts, shown }))
 })
 function takeKept(): string | null {
@@ -469,6 +466,7 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
   const shownName = project ? project[2] ?? "" : own ? own[2] : name ?? ""
   const isImage = !!name && FILE_IMAGE.test(name)
   const fixed = !!project || !!own || (!!name && !!files.readOnly?.(name))
+  const locked = fixed || isImage
   const mdFile = !!name && /\.md$/i.test(name), isMd = !!readMd && mdFile
   const lang = name && !isImage ? codeLanguage(name.match(/\.([^./]+)$/)?.[1]) : "text"
   const canRead = mdFile || lang !== "text"
@@ -500,7 +498,8 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
   }, [files, name, key, isImage, reads])
   const d = key ? docs.get(key) : undefined
   const conflict = answer?.name === name ? answer : null
-  const dirty = !!d && d.text !== d.saved
+  const dirty = edited(d)
+  const flip = canRead && d && <Button variant="outline" size="sm" onClick={() => setReading((r) => !r)}>{!reading ? "Preview" : locked ? "Text" : "Edit"}</Button>
   const busy = !!key && saving.has(key)
   // Whether the text was saved; it says why when it was not.
   const save = async (over?: string) => {
@@ -508,9 +507,9 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
     saving.add(key); redraw()
     const text = d.text, r = await files.save(name, over ?? d.hash, text), clear = () => setConflict((c) => c?.name === name ? null : c)
     saving.delete(key)
-    if ("hash" in r) { const got = r.content ?? text; if (d.text === text) d.text = got; d.saved = got; d.hash = r.hash; clear(); say({ kind: "saved", txt: "Saved " + name, level: "ok" }, true) }
-    else if ("conflict" in r) { setConflict({ name, ...r.conflict }); say({ kind: "not saved", txt: name + " changed on disk since you opened it. Your text is still here.", level: "warn" }, true) }
-    else say({ kind: "not saved", txt: "Could not save " + name + ": " + r.error + ". Your text is still here.", level: "bad" }, true)
+    if ("hash" in r) { const got = r.content ?? text; if (d.text === text) d.text = got; d.saved = got; d.hash = r.hash; clear(); tell("Saved " + name, "ok", "saved") }
+    else if ("conflict" in r) { setConflict({ name, ...r.conflict }); tell(name + " changed on disk since you opened it. Your text is still here.", "warn", "not saved") }
+    else tell("Could not save " + name + ": " + r.error + ". Your text is still here.", "bad", "not saved")
     redraw()
     return "hash" in r
   }
@@ -531,14 +530,14 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
       if (dirty && !(await save())) return
       const r = await files.run!.start(name, d.hash)
       if ("terminal" in r) { pressed.current = r.terminal; runs.set(key, { id: r.terminal, ended: false, hidden: false }); setReading(false) }
-      else if (r.error === CHANGED) { setReads((n) => n + 1); say({ kind: "not run", txt: name + " changed on disk since you opened it. " + (d.text === d.saved ? "It is read again: look it over, then press Run." : "What you typed is kept: press Save to choose between the two."), level: "warn" }, true) }
-      else say({ kind: "not run", txt: "Could not run " + name + ": " + r.error + ".", level: "bad" }, true)
+      else if (r.error === CHANGED) { setReads((n) => n + 1); tell(name + " changed on disk since you opened it. " + (edited(d) ? "What you typed is kept: press Save to choose between the two." : "It is read again: look it over, then press Run."), "warn", "not run") }
+      else tell("Could not run " + name + ": " + r.error + ".", "bad", "not run")
     } finally { setStarting(false) }
   }
   const end = async () => {
     if (!shownRun) return
     const r = await files.run!.stop(shownRun.id)
-    if ("error" in r) say({ kind: "not stopped", txt: "Could not stop " + name + ": " + r.error + ".", level: "bad" }, true)
+    if ("error" in r) tell("Could not stop " + name + ": " + r.error + ".", "bad", "not stopped")
     else { shownRun.ended = true; redraw() }
   }
   const hide = (hidden: boolean) => { if (shownRun) { shownRun.hidden = hidden; pressed.current = shownRun.id; redraw() } }
@@ -546,9 +545,9 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
   return (
     <Dialog open={!!name} onOpenChange={(o) => { if (!o) onClose() }}>
       {/* On a phone it is the whole visible screen, above the keyboard (as on any touch screen while its keyboard is up), and the text runs edge to edge: only the rows around it keep a margin. Ctrl S saves from anywhere in the editor, its title and buttons too (the old modal's own keys). */}
-      <DialogContent data-slot="file-editor" onKeyDown={(e) => { if (undoesBehind(e)) e.preventDefault(); if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className={cn("max-sm:z-[60]", EDITOR_FRAME)}>
+      <DialogContent data-slot="file-editor" onKeyDown={(e) => { if (undoesBehind(e)) e.preventDefault(); if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!locked) void save() } }} className={cn("max-sm:z-[60]", EDITOR_FRAME)}>
         <DialogTitle className="truncate pr-8 pl-1 font-mono text-sm max-sm:py-2 max-sm:pr-10 max-sm:pl-2">{shownName}</DialogTitle>
-        <DialogDescription className="sr-only">{fixed || isImage ? "Read-only" : "Edit, then Ctrl S to save." + (canRun && !files.run!.phone ? " F6 leaves a run's terminal for its buttons." : "")}</DialogDescription>
+        <DialogDescription className="sr-only">{locked ? "Read-only" : "Edit, then Ctrl S to save." + (canRun && !files.run!.phone ? " F6 leaves a run's terminal for its buttons." : "")}</DialogDescription>
         {conflict && (
           <div data-slot="file-conflict" className="flex flex-col gap-2 rounded-md border border-border bg-muted/50 p-3 text-xs max-sm:rounded-none max-sm:border-x-0 max-sm:border-b-0 max-sm:p-2">
             {conflict.diskHash !== undefined ? (
@@ -610,13 +609,13 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
             const place = files.place?.startsWith("/") ? files.place + "/" : ""
             if (picked.current) { ask(askText(place + shownName, picked.current(), lang, project ? "a file of this project" : dirty ? "with changes not saved yet" : "")); onClose() }
           }}>Ask the agent</Button>}
-          {canRead && d && (fixed || isImage) && <Button variant="outline" size="sm" onClick={() => setReading((r) => !r)}>{reading ? "Text" : "Preview"}</Button>}
-          {fixed || isImage ? <span>Read-only</span> : d && (
+          {locked && flip}
+          {locked ? <span>Read-only</span> : d && (
             <>
               <span className="max-sm:hidden">Ctrl S</span>
               {canRun && (!shownRun ? <Button variant="outline" size="sm" disabled={starting || busy || offline} title={offline ? "Offline: runs once online" : "Saves the file, then runs it in a terminal here"} onClick={() => void start()}><PlayIcon />Run</Button>
                 : shownRun.hidden && <Button variant="outline" size="sm" onClick={() => hide(false)}>Show run</Button>)}
-              {canRead && <Button variant="outline" size="sm" onClick={() => setReading((r) => !r)}>{reading ? "Edit" : "Preview"}</Button>}
+              {flip}
               {dirty && <Button variant="outline" size="sm" disabled={busy} onClick={() => { if (key) docs.delete(key); setConflict(null); setReads((n) => n + 1) }}>Discard</Button>}
               {dirty ? <><span className="rounded-md bg-muted px-1.5 py-0.5 text-foreground">draft</span><Button size="sm" disabled={busy || offline} title={offline ? "Offline: saves once online" : undefined} onClick={() => void save()}>Save</Button></> : <span>saved</span>}
             </>
@@ -646,7 +645,7 @@ type Piece = { data?: unknown; size?: unknown; mtimeMs?: unknown; ctimeMs?: unkn
 async function openHere(chat: string, text: string, pdf: boolean): Promise<string | null> {
   const began = Date.now(), parts: Uint8Array[] = []
   let size = 0, offset = 0, was = "", name = ""
-  const slow = setTimeout(() => say({ kind: "chat", txt: text + " is opening.", level: "ok" }, true), 1500)
+  const slow = setTimeout(() => tell(text + " is opening.", "ok", "chat"), 1500)
   try {
     do {
       const r = await phoneRequest("POST", "/chat/" + chat + "/found-piece", { text, offset }), b = (r.body ?? {}) as Piece
@@ -668,7 +667,7 @@ async function openHere(chat: string, text: string, pdf: boolean): Promise<strin
   // A fetch over a second has used up the tap (a share, or a pdf's new tab, which a browser blocks then): the toast's
   // button is the fresh one.
   const ready = () => void toast.add({ title: name + " is ready.", type: "success", timeout: 20000,
-    actionProps: { children: "Open " + name, onClick: () => void hand(file, pdf).then((again) => again && say({ kind: "chat", txt: text + " did not open.", level: "warn" }, true)) } })
+    actionProps: { children: "Open " + name, onClick: () => void hand(file, pdf).then((again) => again && miss(text + " did not open.")) } })
   if (Date.now() - began > 1000 && (pdf || navigator.canShare?.({ files: [file] }))) return ready(), null
   if (await hand(file, pdf)) ready()
   return null
@@ -692,20 +691,21 @@ async function hand(file: File, pdf: boolean): Promise<boolean> {
 export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean): Promise<{ name: string; line?: number } | { dir: string } | null> {
   const { askAgain, missWords, openFound } = await import("../chat-paths.mjs")
   const f = await askAgain(chat, text) as Found | "gone" | null
-  if (!f || f === "gone") return say({ kind: "chat", txt: missWords(text, f), level: "warn" }, true), null
+  if (!f || f === "gone") return miss(missWords(text, f)), null
   if (f.type === "dir") return { dir: f.rel! }
   // The phone reads only the workspace: a project's own file or an outside one says where it opens.
-  const away = () => say({ kind: "chat", txt: text + (f.project ? " is one of the project's own files" : " is outside the workspace") + "; it opens in the P9 desktop app.", level: "warn" }, true)
-  // No main (the phone, a browser): a workspace file comes here in pieces and opens here.
-  if ((f.type === "pdf" || f.type === "other") && !window.p9?.openFound) {
-    if (f.rel === undefined || f.project) return away(), null
-    const why = await openHere(chat, text, f.type === "pdf")
-    if (why) say({ kind: "chat", txt: why, level: "warn" }, true)
+  const away = () => miss(text + (f.project ? " is one of the project's own files" : " is outside the workspace") + "; it opens in the P9 desktop app.")
+  const outside = f.rel === undefined || f.project
+  if (f.type === "pdf" || f.type === "other") {
+    // No main (the phone, a browser): a workspace file comes here in pieces and opens here.
+    const here = !window.p9?.openFound
+    if (here && outside) return away(), null
+    const why = await (here ? openHere(chat, text, f.type === "pdf") : openFound(chat, text, say))
+    if (why) miss(why)
     return null
   }
-  if (f.type === "pdf" || f.type === "other") { const why = await openFound(chat, text, say); if (why) say({ kind: "chat", txt: why, level: "warn" }, true); return null }
-  if (phone && (f.rel === undefined || f.project)) return away(), null
-  if (f.project && !project) return say({ kind: "chat", txt: text + " is a project's own file, and this chat is not in a project any more.", level: "warn" }, true), null
+  if (phone && outside) return away(), null
+  if (f.project && !project) return miss(text + " is a project's own file, and this chat is not in a project any more."), null
   const name = f.chat ? ":chat-files/" + chat + "/" + f.real : f.rel === undefined ? f.real : f.project ? ":project-files/" + project + "/" + f.rel : f.rel
   return name ? { name, line: f.line } : null
 }
@@ -761,7 +761,7 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt, fi
         setSending(true)
         // After a send the tree reads again: files may have come from the remote, or gone with a delete.
         void send(root).then((ran) => {
-          if (ran === null) say({ kind: "files", txt: "Send files did not load. Reload P9 (Ctrl R) to finish loading it.", level: "warn" }, true)
+          if (ran === null) tell("Send files did not load. Reload P9 (Ctrl R) to finish loading it.", "warn")
           if (ran) setReads((n) => n + 1)
         }).finally(() => setSending(false))
       }}>Send files</Button>
@@ -795,10 +795,10 @@ const LOST = /^dev-root-(unset|changed)$/
 // wrote: called after each save, new file or folder, rename and delete that went through.
 export function phoneFiles(place: string | null, onLost: () => void, net?: Net, wrote: () => void = () => {}): Files {
   const q = (p: string) => "path=" + encodeURIComponent(p) + (place ? "&root=" + encodeURIComponent(place) : "")
-  const get = async (route: string, p: string) => { const r = await phoneRequest("GET", route + "?" + q(p), undefined, net); if (place && LOST.test(r.body?.error ?? "")) onLost(); return r }
+  const here = place && { root: place }, lost = (r: Answer) => !!place && LOST.test(r.body?.error ?? "")
   const change = async (method: string, route: string, body: Record<string, unknown>) => {
-    const r = await phoneRequest(method, route, { ...body, ...(place && { root: place }) }, net)
-    if (place && LOST.test(r.body?.error ?? "")) onLost()
+    const r = await phoneRequest(method, route, { ...body, ...here }, net)
+    if (lost(r)) onLost()
     // Refused in front of the route (the session or its CSRF token ended): the route itself answers a locked name with a 400.
     if (r.status === 401 || (r.status === 403 && r.body?.error === "request-refused")) return { error: "this phone's sign-in ended; reload the page to sign in again" }
     if (r.status < 300) wrote()
@@ -806,24 +806,23 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net, 
   }
   return {
     place: place ?? "",
-    list: async (dir) => { const r = await get("/files/list", dir); return r.status === 200 ? { entries: [...(r.body?.entries as Entry[])].sort((a, b) => Number(b.dir) - Number(a.dir)) } : { error: why(r) } },
-    read: async (name) => { const r = await get("/files", name); return r.status === 200 ? { content: r.body?.content as string, hash: r.body?.hash as string } : { error: why(r) } },
-    image: async (name) => {
-      const r = await get("/files/image", name), src = r.status === 200 && fileImageSrc(r.body)
-      return src ? { src } : { error: r.status === 200 ? "not-an-image" : why(r) }
-    },
+    ...readsOf(async (action, p) => {
+      const r = await phoneRequest("GET", "/files" + (action === "read" ? "" : "/" + action) + "?" + q(p), undefined, net)
+      if (lost(r)) onLost()
+      return r
+    }),
     save: async (path, hash, content) => {
       // A save with no answer (lost, outcome-unknown, or a 5xx not the daemon's) keeps its ID: saving the same again is the
       // same operation, so the daemon replays one that did land instead of calling it a changed file (the old phone page's rule).
-      const body = { path, hash, content, ...(place && { root: place }) }, key = JSON.stringify(body)
+      const body = { path, hash, content, ...here }, key = JSON.stringify(body)
       const op = unsureSaves.get(key) ?? crypto.randomUUID()
       const r = await phoneRequest("PUT", "/files", body, { ...net, op })
       if (r.body?.unsure || r.body?.error === "outcome-unknown" || (r.status >= 500 && typeof r.body?.error !== "string")) unsureSaves.set(key, op)
       else unsureSaves.delete(key)
       // A 409 is a changed file only with its kind; the daemon's lost outside folder is a 409 too.
-      if (r.status === 409 && r.body?.kind === "conflict") return { conflict: { diskContent: r.body.diskContent as string, diskHash: r.body.diskHash as string | undefined } }
+      if (r.status === 409 && r.body?.kind === "conflict") return clash(r)
       // Not onLost: the editor stays open with the text, and opening the folder again brings it back under the same place.
-      if (place && LOST.test(r.body?.error ?? "")) return { error: "the outside folder closed (P9 restarted, or this phone was locked); open it again with Change folder, then save" }
+      if (lost(r)) return { error: "the outside folder closed (P9 restarted, or this phone was locked); open it again with Change folder, then save" }
       if (r.status !== 200) return { error: saveWords(r) }
       wrote()
       return saved(r)
@@ -836,7 +835,7 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net, 
     },
     run: {
       phone: true,
-      start: async (path, hash) => ran(await phoneRequest("POST", "/files/run", { path, hash, ...(place && { root: place }) }, net)),
+      start: async (path, hash) => ran(await phoneRequest("POST", "/files/run", { path, hash, ...here }, net)),
       live: async (file) => liveIn(await phoneRequest("GET", "/terminals", undefined, net), file),
       stop: async (id) => stopped(await phoneRequest("POST", "/terminals/" + encodeURIComponent(id) + "/stop", {}, net)),
     },
@@ -882,7 +881,7 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
       if (open?.startsWith((at ?? "") + "\0")) setOpenName(open.slice((at ?? "").length + 1))
     })
   }, [net])
-  const lost = React.useCallback(() => { setPlace(null); setOpenName(null); say({ kind: "files", txt: "Outside folder closed: back in the workspace.", level: "warn" }, true) }, [])
+  const lost = React.useCallback(() => { setPlace(null); setOpenName(null); tell("Outside folder closed: back in the workspace.", "warn") }, [])
   const files = React.useMemo(() => place === undefined ? null : phoneFiles(place, lost, net, () => recount.current?.()), [place, lost, net])
   const change = async (path: string | null) => {
     const r = await phoneRequest("POST", "/files/root", { path }, net)
