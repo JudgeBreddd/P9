@@ -65,19 +65,50 @@ function Notices() {
   )
 }
 
-const asksCall = (on?: boolean): Promise<any> => ownCall(on === undefined ? "asks" : "asksSetting", on === undefined ? {} : { on })
+// under it, whether a long chat waiting on one has its cache kept warm (the daemon leaves warm out while it is on).
+const WARM = {
+  title: "Keep long chats warm while they wait on you",
+  note: "Claude chats only. About once an hour, for up to 8 hours, P9 sends a waiting chat a tiny message so your answer doesn't cost a full re-read. Each one is a small turn on your usage.",
+}
+const asksCall = (body?: { on?: boolean; warm?: boolean }): Promise<any> => ownCall(body ? "asksSetting" : "asks", body ?? {})
 function Asks() {
   const [asks, setAsks] = React.useState<boolean | null>(null)
+  const [warm, setWarm] = React.useState(true)
   const [note, setNote] = React.useState("")
   React.useEffect(() => {
-    asksCall().then((r: any) => { if (r?.status === 200) setAsks(r.body.on === true); else setNote(r?.status === 404 ? CHATS.asksNone : CHATS.asksFailed) }, () => setNote(CHATS.asksFailed))
+    asksCall().then((r: any) => { if (r?.status === 200) { setAsks(r.body.on === true); setWarm(r.body.warm !== false) } else setNote(r?.status === 404 ? CHATS.asksNone : CHATS.asksFailed) }, () => setNote(CHATS.asksFailed))
   }, [])
   const asking = async (on: boolean) => {
-    const r = await asksCall(on).catch(() => null)
+    const r = await asksCall({ on }).catch(() => null)
     if (r?.status === 200) { setAsks(r.body.on); setNote(""); dispatchEvent(new Event("p9:asks")) } else setNote(CHATS.notSaved)
+  }
+  const warming = async (on: boolean) => {
+    const r = await asksCall({ warm: on }).catch(() => null)
+    if (r?.status === 200) { setWarm(r.body.warm); setNote("") } else setNote(CHATS.notSaved)
   }
   return <>
     <Box title="Agents can ask without stopping" note={CHATS.asks} on={asks === true} busy={asks === null} change={asking} />
+    <div className={asks ? undefined : "opacity-50"}>
+      <Box title={WARM.title} note={WARM.note} on={warm} busy={!asks} change={warming} />
+    </div>
+    {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
+  </>
+}
+
+// The agent's guess at the next message in the empty box.
+const guessCall = (on?: boolean): Promise<any> => ownCall("nextMessage", on === undefined ? {} : { on })
+function NextMessage() {
+  const [on, setOn] = React.useState<boolean | null>(null)
+  const [note, setNote] = React.useState("")
+  React.useEffect(() => {
+    guessCall().then((r: any) => { if (r?.status === 200) setOn(r.body.on === true); else setNote(r?.status === 404 ? CHATS.guessNone : CHATS.guessFailed) }, () => setNote(CHATS.guessFailed))
+  }, [])
+  const change = async (want: boolean) => {
+    const r = await guessCall(want).catch(() => null)
+    if (r?.status === 200) { setOn(r.body.on); setNote(""); dispatchEvent(new Event("p9:next-message")) } else setNote(CHATS.notSaved)
+  }
+  return <>
+    <Box title="Suggest my next message" note={CHATS.guess} on={on === true} busy={on === null} change={change} />
     {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
   </>
 }
@@ -203,6 +234,7 @@ function Chats() {
         <Pick label="Stop idle chats after" value={String(idle?.minutes ?? 61)} off={!idle}
           choices={(idle?.choices ?? [61]).map((m) => [String(m), minutesText(m)] as [string, string])} change={(v) => minutes(Number(v))} />
       </Row>
+      <NextMessage />
       <Asks />
       <Workers />
       <Front />

@@ -36,7 +36,7 @@ export const CATALOG = Object.freeze([
     signIn: { kind: 'browser', dir: 'claudeDir', file: '.credentials.json' },
     modes: { Auto: { value: 'auto', tier: 3 }, Manual: { value: 'default', tier: 1 }, Plan: { value: 'plan', tier: 0 },
       'Accept edits': { value: 'acceptEdits', tier: 2 }, 'Bypass permissions': { value: 'bypassPermissions', tier: 4 } },
-    acp: 1, tellStart: false, handOff: true, resultCopy: true, bypassAsks: true, taskMarks: true, goals: true, subagentFiles: true, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }, ladder: ['haiku', 'sonnet', 'opus', 'fable'],
+    acp: 1, tellStart: false, handOff: true, resultCopy: true, bypassAsks: true, taskMarks: true, goals: true, subagentFiles: true, hourCache: true, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }, ladder: ['haiku', 'sonnet', 'opus', 'fable'],
     start: 'default', auto: 'Auto', narrow: 'plan', models: 'session', usage: { reader: 'claude-json', poll: 'claude-sdk', staleMs: STALE, pool: 'claude', hideSignedOut: false, apiPrice: true },
     signedOut: 'Claude Code is not signed in on this computer. Sign in from Settings → Setup in the desktop app, or open a terminal, run claude and log in. Then start a new chat.',
     why: "Claude Code is Anthropic's agent program, not part of P9. P9 runs it for Claude chats and a terminal; without it, Claude chats cannot start.",
@@ -86,6 +86,7 @@ export const FRONT_NAME = 'Capcom';
 // that compacted, still has it in front of it).
 export const PROVIDER_RULE = FRONT_NAME + ' provider rule: name each worker\'s provider by its work left (plan_usage workLeft; by % left only where a size is not known) and the task\'s size. Plans differ in size, so a lower % left can hold more work. A quick task can run on a plan with little left; a long one needs much more. Any signed-in provider may be named; one signed out or at 0% left is refused.';
 export const GOALS = each((a) => a.goals === true); // keeps a /goal until it finds it met (the front chat's workers, delegate.mjs)
+export const HOUR_CACHE = each((a) => a.hourCache === true); // its prompt cache lasts an hour, restarted by each read (keep-warm.mjs)
 export const API_PRICED = each((a) => a.usage.apiPrice === true);
 export const LOGIN = each((a) => Object.freeze([...a.login.args]));
 export const COMMANDS = each((a) => Object.freeze({ login: a.login.command }));

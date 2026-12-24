@@ -7950,6 +7950,9 @@ test('/next in the desktop app says what is new after an update, once', { timeou
   await page.evaluate(() => Promise.allSettled(document.getAnimations().map(a => a.finished)));
   const png = await page.screenshot();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT whats-new ' + png.toString('base64'));
+  // A long list scrolls inside the window: its title and buttons stay on the screen.
+  const box = await dlg.boundingBox(), high = await page.evaluate(() => innerHeight);
+  assert.ok(box.y >= 0 && box.y + box.height <= high, `the window is ${JSON.stringify(box)} on a screen ${high} tall`);
   await dlg.getByRole('button', { name: 'Full list of changes' }).click();
   for (const end = Date.now() + 10000; Date.now() < end && !existsSync(opened); await new Promise(r => setTimeout(r, 100)));
   assert.equal((await readFile(opened, 'utf8')).trim(), 'https://github.com/JudgeBreddd/p9/releases/tag/v' + version);

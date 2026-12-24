@@ -625,6 +625,7 @@ type ChatThread = {
   loading?: boolean
   loadError?: string | null
   prompts?: { text: string }[] // live: the user's own prompts in this chat, oldest first (Up and Down in the box)
+  guess?: string | null // live: the agent's guess at the user's next message
   more?: boolean
   earlierError?: string | null
   pages?: number
@@ -2447,6 +2448,20 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (e.key === "Tab" && !mod) { e.preventDefault(); e.stopPropagation(); handleSend(draft) }
     else if (e.key === "Enter" && mod) { e.preventDefault(); e.stopPropagation(); handleSend(draft, "now") }
   }
+  // The agent's guess at the next message, grey in the empty box: Tab (on a phone, a tap on its line above the box) puts it
+  // in the box and never sends it, since a guess can be an approval. Esc drops it.
+  const guess = activeChat?.guess && !draft && !files.length && !quotes.length && !chips.length && !activeChat.canStop && !activeChat.handedOff && !awayLine ? activeChat.guess : null
+  const tapGuess = isPhone || touchRef.current
+  const takeGuess = () => {
+    if (!guess) return
+    flushSync(() => setDraft(guess))
+    const ta = composerBox(); ta?.focus(); ta?.setSelectionRange(guess.length, guess.length) // in the tap itself: iOS opens the keyboard for nothing later
+  }
+  const guessKey = (e: React.KeyboardEvent) => {
+    if (!guess || (e.key !== "Tab" && e.key !== "Escape") || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing || e.target !== composerBox()) return
+    e.preventDefault(); e.stopPropagation()
+    if (e.key === "Tab") takeGuess(); else (store as unknown as { dropGuess: (id: string) => void }).dropGuess(activeId)
+  }
   // Up in an empty box (or on a prompt it brought back) brings back your earlier prompts, Down the later ones: Up only with
   // the caret at the very start and Down at the very end, so the caret still moves through a long prompt. Typing ends it.
   const recall = React.useRef<{ chat: string; ev: { text: string } } | null>(null)
@@ -2491,7 +2506,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const onBoxKeyCapture = (e: React.KeyboardEvent) => {
     if (e.target === composerBox()) hashKey.current?.(e)
     if (!e.isPropagationStopped()) onSlashKey(e)
-    for (const f of [midTurnKey, escKey, recallKey]) if (!e.isPropagationStopped()) f(e)
+    for (const f of [midTurnKey, guessKey, escKey, recallKey]) if (!e.isPropagationStopped()) f(e)
     // A touch screen's return adds a new line; its Send button sends. Stopped here, the box's own Enter-sends never sees it
     // and the key does what a text box does. Before this it sent unless the keyboard was mid-word (a suggestion showing:
     // keyCode 229, which the box leaves alone), so it sent only sometimes. A mouse screen keeps Enter sends.
@@ -3897,8 +3912,15 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   </div>
                 </div>
               )}
+              {guess && tapGuess && (
+                <Button type="button" variant="ghost" data-slot="next-guess" aria-label={"Put in the box: " + guess} onClick={takeGuess}
+                  className="mb-1 h-10 w-full min-w-0 justify-start gap-2 px-3 text-sm font-normal text-muted-foreground">
+                  <PencilIcon className="size-3.5 shrink-0" /><span className="truncate">{guess}</span>
+                </Button>
+              )}
               <Composer
                 value={draft}
+                ghost={guess && !tapGuess ? <><span className="truncate">{guess}</span><Kbd className="shrink-0">Tab</Kbd></> : undefined}
                 // Typing clears what the box said (a refused add or send), as the old screen's box did.
                 onValueChange={(t) => { setAttachSay(null); setDraft(t) }}
                 onSubmit={(text) => handleSend(text, midTurn ? "steer" : undefined)}
@@ -3915,6 +3937,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 placeholder={
                   away?.state === "moved" ? "This chat carries on at " + (away.movedTo || "the remote") + (away.carried ? ": open it from the chats list" : ": open it there (the title-bar badge switches to it)")
                   : awayLine ? awayLine
+                  : guess && !tapGuess ? guess + " (Tab to use)"
                   : isDesktop
                     ? isLive ? "Message agent… (/ for commands, @ for chats)" : "Message agent… (/ for commands)"
                     : "Message agent…"
@@ -4258,11 +4281,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </Dialog>
           ) })()}
         <Dialog open={!!news} onOpenChange={(open) => { if (!open) setNews(null) }}>
-          <DialogContent data-slot="whats-new" showCloseButton={false} className="sm:max-w-md">
+          <DialogContent data-slot="whats-new" showCloseButton={false} className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-md">
             <DialogTitle>Updated to {news?.version}</DialogTitle>
-            {news && ((changes) => <DialogDescription render={<div />} className="text-sm text-foreground">
+            {news && ((changes) => <DialogDescription render={<div />} className="min-h-0 overflow-y-auto text-sm text-foreground">
               <p>P9 went from {news.from || "an earlier version"} to {news.version}.{changes.length ? " What changed:" : ""}</p>
-              {changes.length > 0 && <ul className="mt-2 max-h-[45vh] list-disc space-y-1 overflow-y-auto pl-5">{changes.map((c, i) => <li key={i}>{c}</li>)}</ul>}
+              {changes.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5">{changes.map((c, i) => <li key={i}>{c}</li>)}</ul>}
             </DialogDescription>)(WHATS_NEW.version === news.version ? WHATS_NEW.changes : [])}
             {news?.ping && <p data-slot="ping-ask" className="text-sm">The usage ping is on. Untick it to turn it off; Settings → Privacy changes it later.{" "}
               <Button variant="link" className="h-auto p-0" onClick={() => openLink("https://github.com/JudgeBreddd/P9/blob/main/SECURITY.md#usage-ping")}>What is sent</Button></p>}

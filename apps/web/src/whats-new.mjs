@@ -21,6 +21,8 @@ export const WHATS_NEW = {
     "On the phone, Files shows what the open chat changed: read each file's changes, then Commit and Push from there.",
     "Move to… in a file's menu puts it in another folder. Open scratch folder, in the Scratch menu, shows your scratch files.",
     "A chat's menu has Send to another machine: a phone can move a chat between two linked machines.",
+    "A long Claude chat waiting on your answer keeps its cache warm. Turn it off in Settings > Chat Focus.",
     "A #number in an Ask now opens that pull request or issue in P9, on the phone too.",
+    "Claude's guess at your next message shows in grey in the empty box: Tab, or a tap on the phone, puts it in.",
   ],
 };

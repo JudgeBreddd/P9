@@ -142,6 +142,8 @@ export function applyEvent(s, ev, into, on = {}) {
   if (raises(ev.type, d)) s.raised = Math.max(s.raised || 0, ev.at);
   const last = s.events[s.events.length - 1], notice = text => s.events.push({ t: 'notice', text });
   const settle = () => { s.working = s.prompted = false; s.turnAt = s.pending = null; if (s.events.some(e => e.t === 'approval' || e.t === 'question')) s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); };
+  // The guess at the user's next message (session_info_update below) is spent once anything newer is said here.
+  if (s.guess && (['user', 'note', 'uncapped'].includes(ev.type) || (ev.type === 'update' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(d.sessionUpdate)))) s.guess = null;
   switch (ev.type) {
     case 'user': if (mine(d) && !d.held?.length) s.said = Math.max(s.said || 0, ev.at); if (typeof d.note === 'string') notice('P9 told the agent: ' + d.note.trim()); s.events.push({ t: 'user', text: d.text, images: d.images, files: d.files, at: ev.at, ...(ev.cursor != null && { cur: ev.cursor }), ...(d.ask && { ask: d.from ?? true }), ...(d.info && { info: d.from ?? true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }), ...(d.repeat === true && { repeat: true }) }); if (!s.profile?.gone) s.state = 'running'; s.turnAt = s.prompted && s.turnAt || ev.at; s.working = s.prompted = s.sent = true; if (!into) on.turn?.(s);
       if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); if (typeof d.macro === 'string') on.macroList?.(s, d.macroProject); break; // a macro's message recorded marks the last run
@@ -150,6 +152,13 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'held': if (mine(d) && !d.again) s.said = Math.max(s.said || 0, ev.at); (s.held ||= []).push({ id: d.id, text: d.text, when: d.when, at: ev.at, ...(d.info && { info: true }), ...(d.fixed && { fixed: true }), ...(d.from && { from: d.from }) }); break;
     case 'macro': if (d?.run?.id) { mergeRun(s, d.run); if (d.run.state === 'running') on.macroList?.(s); } break; // a macro run's start and its end (the card's rows); running marks the last run
     case 'held-text': for (const h of s.held || []) if (h.id === d.id) { h.text = d.text; if (d.when) h.when = d.when; } break;
+    // P9's keep-warm message restarted the cache's hour; one line, updated in place.
+    case 'warm': {
+      s.lastEnd = ev.at;
+      const line = { t: 'notice', warm: true, text: 'Kept warm ' + (d.n === 1 ? 'once' : d.n + ' times') + ' while waiting' };
+      if (last?.warm) s.events[s.events.length - 1] = line; else s.events.push(line);
+      break;
+    }
     // A front chat's back-lane turn: the worker events it took and its reply, a row of the back lane's line.
     case 'lane': s.events.push({ t: 'lane', events: Array.isArray(d.events) ? d.events : [], reply: d.reply ?? '', at: ev.at }); break;
     // A note from another chat that waits for this chat's next message: shown where it arrived; it started nothing.
@@ -186,7 +195,7 @@ export function applyEvent(s, ev, into, on = {}) {
       // already going when the list came by the list's turnAt; only a real end clears it (settle, this costed usage, a no-turn Stop).
       // A prompt sent into a running unprompted run starts the count again from the prompt (case 'user').
       // The list's server turnAt (chat.mjs, list) follows this same rule. Change both together.
-      if (s.state === 'running' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(d.sessionUpdate)) { s.turnAt ??= ev.at; s.working = true; }
+      if (s.state === 'running' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(d.sessionUpdate) && !d._meta?.['p9/ledger']) { s.turnAt ??= ev.at; s.working = true; }
       else if (d.sessionUpdate === 'usage_update' && d.cost && !s.prompted) s.working = false, s.turnAt = null;
       // Every agent request reads and re-warms the prompt cache, so the cache clock starts again from any agent output: a
       // turn nobody prompted (a background task's wake-up left the clock at 57 min) and a long prompted
@@ -213,6 +222,10 @@ export function applyEvent(s, ev, into, on = {}) {
       // The agent's own title only on a chat the user never named, nor on a sprint chat's role name (the list's named, sprintFields),
       // nor on the front chat, which keeps its name (the daemon keeps it too, chat.mjs session_info_update).
       else if (d.sessionUpdate === 'session_info_update') { if (!s.named && !s.front && typeof d.title === 'string' && d.title.trim()) s.title = d.title.replace(/\s+/g, ' ').trim().slice(0, 120);
+        // The agent's guess at the user's next message (claude-agent-acp sends it after a turn, an empty list to clear it): one
+        // line of plain text. One over 500 characters is left out; cur tells it from the next guess with the same words.
+        const guesses = d._meta?.promptSuggestions?.suggestions;
+        if (Array.isArray(guesses)) { const text = typeof guesses[0]?.text === 'string' ? guesses[0].text.replace(/\s+/g, ' ').trim() : ''; s.guess = text && text.length <= 500 ? { text, cur: ev.cursor } : null; }
         // The agent's goal, as the daemon reads it (chat.mjs goalOf): null clears it, junk leaves the last one. Its
         // status shows when not active (the Claude adapter sends only active, and a met goal comes as a clear).
         const air = d._meta?.jetbrains?.air, g = air && typeof air === 'object' && Object.hasOwn(air, 'goal') ? air.goal : undefined;

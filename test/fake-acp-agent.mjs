@@ -121,6 +121,7 @@ const provider = (what, params) => {
     names: Object.keys(process.env).filter((name) => name.startsWith('ANTHROPIC_')).sort(), baseUrl: env?.ANTHROPIC_BASE_URL ?? null,
     keyHash: key ? createHash('sha256').update(key).digest('hex') : null,
     keyOutside: !!key && [...Object.values(process.env), ...process.argv].some((value) => String(value).includes(key)),
+    guesses: params._meta?.claudeCode?.options?.promptSuggestions ?? null,
     todo: process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS ?? null }) + '\n'); // O311
   if (custom && !key) throw acp.RequestError.authRequired();
   if (key === 'wrong-key') throw acp.RequestError.authRequired();
@@ -318,6 +319,23 @@ const connection = acp.connectAgent(stream, {
       await say('wrote ' + JSON.stringify({ mode, model, effort: picked.effort, mcp: mcpServers?.length ?? null, files, template: text.includes('PR-TEMPLATE-MARK'),
         style: /^The person's own instructions for how to write it: (.*)$/m.exec(text)?.[1] ?? null, log: text.includes('LOG-MARK') }) + '\n\nwritten body');
       return { stopReason: 'end_turn' };
+    }
+    // Keep-warm: a chat with a long context ('over': on extra usage), and its reply to P9's keep-warm message.
+    // A file in the chat's folder picks what that reply does: warm-tool, warm-cold, or warm-slow (held until 'go').
+    if (text === 'long context' || text === 'long context over') {
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 150000, size: 200000, ...(text.endsWith('over') && { _meta: { '_claude/rateLimit': { status: 'allowed', isUsingOverage: true } } }) } });
+      await say('long');
+      return { stopReason: 'end_turn' };
+    }
+    if (text.startsWith("[p9] Keeping this chat's cache warm")) {
+      const has = (name) => existsSync(path.join(folder, name));
+      appendFileSync(path.join(folder, 'warm.log'), sessionId + '\n');
+      if (has('warm-tool')) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'warm-1', title: 'Terminal', kind: 'execute', status: 'pending' } });
+      while (has('warm-slow') && !has('go')) await new Promise((resolve) => setTimeout(resolve, 20));
+      await say('ok');
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 150010, size: 200000, ...(!has('warm-slow') && { _meta: { '_claude/rateLimit': { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.1 } } } } }) } });
+      const cold = has('warm-cold');
+      return { stopReason: 'end_turn', usage: { inputTokens: 200, outputTokens: 2, cachedReadTokens: cold ? 0 : 149000, cachedWriteTokens: cold ? 149000 : 0, totalTokens: 149202 } };
     }
     if (text === 'auth-required') throw acp.RequestError.authRequired();
     // A2 step 1: the agent edits a file sent with the message, in place, as its own Edit tool would (the file's link is its real path).
@@ -517,6 +535,8 @@ const connection = acp.connectAgent(stream, {
     // '/goal slow': a goal run is one long turn, so it waits for a cancel as "slow" does.
     if (goalReply && firstText(params.prompt) === '/goal slow') { cancelled.delete(sessionId); await say(goalReply); while (!cancelled.has(sessionId)) await new Promise((resolve) => setTimeout(resolve, 20)); return { stopReason: 'cancelled' }; }
     if (goalReply) { await say(goalReply); return { stopReason: 'end_turn' }; }
+    // 'guess <text>' replies, then sends its guess at the user's next message, as claude-agent-acp does ('guess ' alone: the empty list).
+    if (text.startsWith('guess ')) { const g = text.slice(6); await say('guess sent'); await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'session_info_update', _meta: { promptSuggestions: { suggestions: g ? [{ text: g }] : [] } } } }); return { stopReason: 'end_turn' }; }
     if (text.startsWith('goal ') || text.startsWith('goal-raw ') || text.startsWith('goal-pad ')) {
       const raw = text.startsWith('goal-raw '), pad = text.startsWith('goal-pad '), value = JSON.parse(text.slice(text.indexOf(' ') + 1));
       const meta = raw ? value : { jetbrains: { air: { version: 1, goal: value } }, ...(pad ? { pad: 'x'.repeat(70000) } : {}) };
