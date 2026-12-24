@@ -74,7 +74,7 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
-import { CHAT_DRAG, SidebarFooter, SidebarNav, type SidebarFooterAction, type UpdateArrow } from "@/components/ui/sidebar-nav"
+import { CHAT_DRAG, SidebarFooter, SidebarNav, UpdateIcon, type SidebarFooterAction, type UpdateArrow } from "@/components/ui/sidebar-nav"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Tag } from "@/components/ui/tag"
 import { Textarea } from "@/components/ui/textarea"
@@ -958,6 +958,16 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     : p9Update?.state === "downloading" ? { tone: "downloading", label: `Downloading P9 ${p9Update.available}`, percent: p9Update.percent }
     : p9Update?.state === "ready" ? { tone: "ready", label: `P9 ${p9Update.available} is ready. Click to update` }
     : oldProgram ? { tone: "waiting", label: `${oldProgram} needs an update` } : null
+  // A phone or browser shows the server's own update on it (server-update.ts, loaded after the page); that wins over a
+  // too-old program.
+  const [serverArrow, setServerArrow] = React.useState<UpdateArrow | null>(null)
+  React.useEffect(() => {
+    if (!isPhone || pane) return
+    let off: (() => void) | undefined, gone = false
+    import("./server-update").then((m) => { if (!gone) off = m.watchArrow((a) => setServerArrow((was) => was?.label === a?.label ? was : a)) }, () => {})
+    return () => { gone = true; off?.() }
+  }, [])
+  const phoneArrow = serverArrow ?? update
   // The Workspace card's machine line: main's p9:server on the desktop, read again when its menu opens, a name changes in
   // Settings > Remote Connect, or the remote comes up (remote-connect.tsx); a phone or browser on the daemon has its hostname in the page.
   const [machine, setMachine] = React.useState<Machine | null>(null)
@@ -2757,7 +2767,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           </Button>
           <Button variant="ghost" size="sm" data-slot="sidebar-footer-github" onClick={() => { setPage("github"); showChat(); setMobileDrawer(null) }} className="text-muted-foreground">GitHub</Button>
           <Button variant="ghost" size="sm" data-slot="sidebar-footer-jobs" onClick={() => setJobsOpen(!jobsOpen)} className="text-muted-foreground">Scheduled jobs</Button>
-          <Button variant="ghost" size="sm" data-slot="sidebar-footer-updates" aria-pressed={updatesOpen} onClick={() => setUpdatesOpen(!updatesOpen)} className="text-muted-foreground">Updates</Button>
+          <Button variant="ghost" size="sm" data-slot="sidebar-footer-updates" data-update={phoneArrow?.tone} aria-label={phoneArrow?.label} aria-pressed={updatesOpen} onClick={() => setUpdatesOpen(!updatesOpen)} className="text-muted-foreground">
+            <UpdateIcon update={phoneArrow} />Updates
+          </Button>
         </div>
       ) : <SidebarFooter
         update={update}

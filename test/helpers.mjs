@@ -191,7 +191,8 @@ export async function remoteDaemon(t, extra = {}) {
     try {
       instance = await daemon(t, undefined, false, async (paths) => {
         const configured = extra.setup ? await extra.setup(paths) : {};
-        return { ...configured, args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux,
+        // A phone's page asks for the newest release on open (the Updates arrow): a test daemon asks a dead local port, not GitHub.
+        return { ...configured, args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux, '--update-releases', 'http://127.0.0.1:9/releases',
           ...(configured.args ?? []), ...(extra.args ?? [])] };
       });
       break;

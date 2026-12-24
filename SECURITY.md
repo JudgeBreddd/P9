@@ -2617,10 +2617,11 @@ in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28,
   nothing and P9 asks again the next time it opens); see Auto-update
   below (threat model row 39). A source checkout never does. On Windows, a rollback (threat model row 40) can download the
   installer of the version you had from that release on GitHub, when it was not kept.
-- **Server update check.** The phone's Updates popover and `p9 doctor` have the daemon ask `https://api.github.com` for P9's
+- **Server update check.** The phone's Updates arrow and popover (and a signed-in browser's) and `p9 doctor` have the daemon ask `https://api.github.com` for P9's
   release list (no token, one call kept 5 minutes), then download the chosen release's source archive from
-  `https://github.com` (see "Update P9 from the phone" above). Only when the phone's Updates popover opens or `p9 doctor`
-  runs; never at startup or on a timer. GitHub learns the server's IP address and when.
+  `https://github.com` (see "Update P9 from the phone" above). The list is asked while such a page is shown (when it
+  opens, when it is shown again, every 30 minutes, and when the popover opens) and when `p9 doctor` runs; never by the
+  server on its own, and nothing is downloaded until you press Update. GitHub learns the server's IP address and when.
 - **Agent program versions.** The Updates popover (desktop or phone) and `p9 doctor` have the daemon ask
   `https://registry.npmjs.org` for the newest `@anthropic-ai/claude-code` and `@openai/codex` version (no token, kept
   30 minutes). Only when the popover opens or `p9 doctor` runs; the sidebar arrow's read asks with `?latest=0`, which skips npm. npm learns the server's IP address and when.
