@@ -1300,12 +1300,15 @@ export function createDelegate({ chat, allowed, usage, github = null, prState = 
     if (onHold(id)) return { hold: 'sprint-paused' };
     const place = mayStart(id);
     return place?.error ? { hold: place.error } : place;
-  }, news: (id, words, gone) => {
+  }, news: (id, words, how) => {
     const child = chat.info(id), parent = child?.parent && chat.info(child.parent), line = `[p9] ${child?.title} ${words}`;
     if (!parent || shelved(parent.id) || !up(parent.id) || asleep(id)) return; // asleep: its sprint is closed, or closing
+    // Stopped along with its parent: only the front chat's status for it changes, so its lane does not start again.
+    if (how === 'stopped' && !['running', 'turn'].includes(parent.state)) return void (chat.front(parent.id) && chat.ledger(parent.id, (l) => { if (l.workers[id]) Object.assign(l.workers[id], { status: words, at: Date.now() }); }));
+    limitSaid.set(id, endGen.get(id));
     // A worker that waits has no late wake, so a wait P9 gave up starts the parent's turn. What the user changes is a line
     // only, however soon after the limit. A front chat's lane is started by any line.
-    if (gone && !chat.front(parent.id)) wake(parent, id, line); else notify(parent.id, 'ended', line, id);
+    if (how === 'gone' && !chat.front(parent.id)) wake(parent, id, line); else notify(parent.id, 'ended', line, id);
   } }) : null;
   function askUser(caller, args) {
     if (!userAsks) return NO_ASKS;
@@ -2031,6 +2034,7 @@ export function createDelegate({ chat, allowed, usage, github = null, prState = 
   // keeps its own text (read at the end, not 3 s later) and goes, and only a prompted turn still running at 3 s drops it.
   const endGen = new Map(); // chat -> number of its latest end
   const limitTold = new Map(); // worker -> when the limit its parent was last told of came
+  const limitSaid = new Map(); // worker -> its endGen when its parent was last told of a change to its wait
   const briefing = new Map(); // The front chat worker -> { goal, caller } while its brief turn runs (openChat): that end sends the /goal
   const dropAim = (id) => { briefing.delete(id); limitResume?.dropGoal(id); }; // one held over a usage limit is on the wait's row
   // O84: a worker that starts waiting on an approval or a question tells its parent at once (O197: by default a message that
@@ -2107,17 +2111,18 @@ export function createDelegate({ chat, allowed, usage, github = null, prState = 
     // O188: by default the end is a note (starts no turn) and the parent is prompted only if the worker is still stopped
     // WAKE_AFTER_MS later. O197: set to message, the end line prompts the parent now; the late wake then replaces it if still waiting.
     // A usage limit has its own line in the end line's place, and a worker that resumes by itself never prompts its parent.
-    if (limited) { if (child.state === 'turn') return; limitTold.set(id, since); }
+    if (limited) { if (child.state === 'turn') return; limitTold.set(id, since); if (limitSaid.get(id) === gen) return; } // the user's change inside the hold has told it all
     notify(parent.id, 'ended', '[p9] ' + child.title + (limited ? ' ' : ' ended its turn: ') + last, id); // its key is the late wake's: a newer one replaces it while it waits
+    if (limited) limitResume.heard(id);
     // Its back lane took the end now; a second turn 10 min later would only repeat it. A worker that waits for its reset is
-    // stopped on purpose, and news (above) wakes the parent if P9 gives that wait up.
-    if (chat.front(parent.id) || view?.waiting) return;
+    // stopped on purpose, and news (above) wakes the parent if P9 gives that wait up. One the user stopped inside the hold is no different.
+    if (chat.front(parent.id) || view?.waiting || atLimit?.waiting) return;
     setTimeout(() => {
       const child = chat.info(id), parent = child?.parent && chat.info(child.parent), stands = limitResume?.view(id);
       if (endGen.get(id) !== gen || !child || child.state === 'turn' || child.compacting || chat.acts(id) !== acts || chat.sprint(id).ready || chat.activeTaskTurn(id) || stands?.waiting) return;
       if (!parent || shelved(parent.id) || waiting.has(parent.id + ':' + id) || !up(parent.id)) return;
       // At a limit the lead hears it whatever the worker sent before: carry's idle rule would skip one that wrote to its lead.
-      if (inSprint(parent.id) && !stands) return void carry(parent.id, { type: 'idle', chat: id, ended, sentToLead }).catch(() => {}); // O193
+      if (inSprint(parent.id) && !stands) return void carry(parent.id, { type: 'idle', chat: id, ended, sentToLead }).catch(() => {});
       wake(parent, id, '[p9] ' + child.title + ' has been stopped 10 min: ' + (stands || limited ? limitWords() : last));
     }, WAKE_AFTER_MS).unref?.();
   }, END_HOLD_MS); });

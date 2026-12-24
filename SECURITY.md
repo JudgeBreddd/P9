@@ -1234,7 +1234,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   reported in the end line's place (`[p9] <title> hit its Codex limit; it resumes at 1:08 AM.`), and again when it resumes,
   when its reset time is found and when its wait ends without a resume. These lines are P9's own words and notes like the end
   line; only a wait P9 gives up, or a worker that does not wait and is still stopped 10 minutes later, starts the parent's
-  turn, and never while the parent is at a usage limit of its own. A worker that starts waiting on an approval or a
+  turn, and never while the parent waits for its own usage to reset or knows that time is still ahead. A worker that starts waiting on an approval or a
   question gives its parent one notice at once (O84), `[p9] <title> is waiting on an approval: <what it asks>. answer_chat request
   "<id>" with ...`, naming the option ids or the form's fields; by default (O197) it is a message that starts the parent's
   turn, or a note that starts none when Settings > Notices says so, and it is not sent while the parent is in

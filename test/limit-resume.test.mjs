@@ -21,7 +21,7 @@ function fake(t, on = true) {
   const take = async (id, text, still, more) => { await s.before?.(); if (!still()) return { status: 409, error: 'cancelled' };
     s.sent.push([id, text]); s.during?.(); if (s.answer.status < 300 || s.answer.saved) s.event(id, 'user', { text, from: 'p9', ...more }); await s.stored?.(); return s.answer; };
   const chat = { db, tellLimit: (id) => s.told.push([id, s.resume.view(id)]), lastGoal: () => s.goal, resumeAfterLimit: (id, { command, text }, still) => take(id, command ?? text, still, command && { command: true }) };
-  s.resume = createLimitResume({ chat, now: () => s.now, gate: () => s.place, usage: async () => { s.reads += 1; return { limits: s.limits }; }, news: (id, words, gone) => s.news.push([id, words.replace(/ (at|\w{3}) \d+:\d\d [AP]M/g, ' TIME'), gone]) });
+  s.resume = createLimitResume({ chat, now: () => s.now, gate: () => s.place, usage: async () => { s.reads += 1; return { limits: s.limits }; }, news: (id, words, how) => s.news.push([id, words.replace(/ (at|\w{3}) \d+:\d\d [AP]M/g, ' TIME'), how === 'gone']) });
   if (on) s.resume.setOn(true);
   // A chat whose turn did some work and then met the limit. more.work false: the limit came before any answer.
   s.limit = (id, { resetsAt = s.now + HOUR, work = true, text = 'build it', user = {}, account = 'claude', provider = 'claude', busy = false } = {}) => {
@@ -408,7 +408,7 @@ test('a parent hears once of a resume, a time found, a wait given up and what th
   await s.after(MIN);
   assert.deepEqual(s.news, [], 'the limit itself is told at the end of the turn');
   await s.after(HOUR + MARGIN);
-  assert.deepEqual(s.news, [['a', 'resumed after its Claude limit reset.', undefined]]);
+  assert.deepEqual(s.news, [['a', 'resumed after its Claude limit reset.', false]]);
 
   const read = fake(t);
   read.limit('a', { resetsAt: null });

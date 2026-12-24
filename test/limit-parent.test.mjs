@@ -62,6 +62,22 @@ test("a waiting worker's parent hears each change once, and is started only when
   assert.deepEqual(await fromP9(instance, a.conversation, 'user'), ["[p9] Unknown hit its Codex limit; P9 can't tell when it resets, so it won't resume by itself."]);
 });
 
+test('a change in the first seconds after a limit is told once, with no late wake', { timeout: 120000 }, async (t) => {
+  const WAKE = 5000, instance = await start(t, { P9_WAKE_AFTER_MS: String(WAKE), P9_LIMIT_CHECK_MS: '12000' }); // a check well past the end hold
+  await call(instance, '/file-protection', 'POST', { on: false });
+  await call(instance, '/limit-resume', 'POST', { on: true });
+  const a = await agent(t, instance);
+  for (const [title, route, body] of [['Left', 'limit', { action: 'cancel' }], ['Ended', 'cancel', {}]]) {
+    const kid = await open(instance, a, title);
+    await pause(300); // its turn has ended; the end hold runs
+    assert.equal((await call(instance, `/chat/${kid}/${route}`, 'POST', body)).status, 200);
+  }
+  await pause(3000 + 12_000 + 2000);
+  const line = (title) => `[p9] ${title} hit its Codex limit; it resets TIME. It won't resume by itself.`;
+  assert.deepEqual((await fromP9(instance, a.conversation, 'note')).sort(), [line('Ended'), line('Left')]);
+  assert.deepEqual(await fromP9(instance, a.conversation, 'user'), []);
+});
+
 test('with the setting off the note says when it resets, and the late wake says it once more unless the user chose to resume', { timeout: 180000 }, async (t) => {
   const WAKE = 9000, instance = await start(t, { P9_WAKE_AFTER_MS: String(WAKE), P9_LIMIT_CHECK_MS: '200' });
   await call(instance, '/file-protection', 'POST', { on: false });
@@ -134,6 +150,20 @@ test("a front chat's worker cut short in its brief gets its /goal once it has re
   const texts = await said();
   assert.match(texts[1], /^\[p9\] Your Claude usage limit has reset\. The last message got no answer\./);
   assert.deepEqual(texts.slice(2), ['/goal Build the thing']);
+});
+
+test('stopping a front chat does not start its back lane for a worker that waited on a limit', { timeout: 120000 }, async (t) => {
+  const instance = await start(t, { P9_LIMIT_CHECK_MS: '200' });
+  await call(instance, '/limit-resume', 'POST', { on: true });
+  const p = await agent(t, instance, { front: true });
+  const { chat } = await p.tool('open_chat', { text: LIMIT, title: 'W' });
+  await until(instance, (e) => e.conversation === p.conversation && e.type === 'lane');
+  const lanes = async () => (await events(instance, p.conversation)).filter((e) => e.type === 'lane').length, before = await lanes();
+  assert.equal((await call(instance, `/chat/${p.conversation}/stop`, 'POST', {})).status, 200);
+  await pause(5000);
+  assert.equal(await lanes(), before);
+  const db = new DatabaseSync(ledgerPath(instance), { readOnly: true, timeout: 5000 });
+  try { assert.match(JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('ledger:' + p.conversation).value).workers[chat].status, /It won't resume by itself\.$/); } finally { db.close(); }
 });
 
 test("a /goal held over a limit is kept over a restart, and is not sent once cleared or once its worker was stopped", { timeout: 180000 }, async (t) => {
