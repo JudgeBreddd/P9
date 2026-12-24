@@ -3,14 +3,12 @@
 // it obeys every hold a turn P9 starts obeys (gate, from asks.mjs), says it is not the user's approval, carries no text
 // written on GitHub but quoted check and account names, and runs in the chat's own mode. No agent tool reaches this file.
 import { ghApi, LIMITS } from './git-actions.mjs';
-import { FAILED } from './github-cache.mjs';
 
 const HOUR = 3600_000;
 export const MAX_WAKES = 6, WAKE_WINDOW = 24 * HOUR;
 const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/, DEFAULT_BRANCH = /^(main|master)$/;
 const STATE_KEY = /^pr-wake:([\w.-]+\/[\w.-]+)#(\d+)$/, CHAT_KEY = /^pr-chat:([\w.-]+\/[\w.-]+)#(\d+)$/;
-// Runs that decided nothing: a newer one replaced them, or GitHub gave up on them.
-const SKIPPED = ['SKIPPED', 'NEUTRAL', 'CANCELLED', 'STALE'];
+const BAD = ['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE', 'ERROR'];
 // Whose comment counts where GitHub will not say who can push (a repository the user cannot push to).
 const TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 const SINCE = 'pr-wake-since'; // when waking was last turned on: nothing older is ever news
@@ -27,9 +25,9 @@ export const query = (numbers) => `query($o:String!,$n:String!){viewer{login} re
 const time = (x) => Date.parse(x) || 0;
 const who = (author) => ({ login: String(author?.login ?? ''), bot: author?.__typename !== 'User' });
 const check = (c) => {
-  if (c.__typename !== 'CheckRun') return { id: String(c.context), name: String(c.context), done: !['PENDING', 'EXPECTED'].includes(c.state), bad: FAILED.has(c.state), skip: false, at: time(c.createdAt) };
+  if (c.__typename !== 'CheckRun') return { id: String(c.context), name: String(c.context), done: !['PENDING', 'EXPECTED'].includes(c.state), bad: BAD.includes(c.state), skip: false, at: time(c.createdAt) };
   const of = c.checkSuite?.workflowRun;
-  return { id: JSON.stringify([c.name, of?.workflow?.name, of?.event]), name: String(c.name), done: c.status === 'COMPLETED', bad: FAILED.has(c.conclusion), skip: SKIPPED.includes(c.conclusion), at: time(c.completedAt) };
+  return { id: JSON.stringify([c.name, of?.workflow?.name, of?.event]), name: String(c.name), done: c.status === 'COMPLETED', bad: BAD.includes(c.conclusion), skip: ['SKIPPED', 'NEUTRAL'].includes(c.conclusion), at: time(c.completedAt) };
 };
 // A check run again on the same commit keeps its old runs there: only its newest finished one counts.
 function newest(checks) {

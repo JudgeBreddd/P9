@@ -397,7 +397,7 @@ test('news that left with an answer while GitHub was being asked is not queued a
   assert.equal(s.sent.filter((x) => /Checks finished/.test(x.text)).length, 1);
 });
 
-test('the reader keeps the newest run of a check, leaves out cancelled and stale ones, and says when it has not seen all', async () => {
+test('the reader keeps the newest run of a check, counts an unreplaced cancelled or stale one as failed, and says when it has not seen all', async () => {
   const run = (name, conclusion, minute, workflow = 'ci') => ({ __typename: 'CheckRun', name, status: 'COMPLETED', conclusion, completedAt: `2026-01-01T00:0${minute}:00Z`,
     checkSuite: { workflowRun: { event: 'pull_request', workflow: { name: workflow } } } });
   const nodes = [run('unit', 'FAILURE', 1), run('unit', 'SUCCESS', 2), run('lint', 'SUCCESS', 1), run('lint', 'CANCELLED', 2), run('old', 'STALE', 1), run('unit', 'FAILURE', 1, 'other')];
@@ -405,12 +405,24 @@ test('the reader keeps the newest run of a check, leaves out cancelled and stale
     reviews: { nodes: [] }, comments: { nodes: [{ id: 'C', createdAt: '2026-01-01T00:00:00Z', authorAssociation: 'MEMBER', author: { __typename: 'User', login: 'max' } }] } };
   const github = githubReader({ api: async () => ({ code: 0, out: '', stdout: JSON.stringify({ data: { viewer: { login: 'sam' }, repository: { pullRequests: { pageInfo: {}, nodes: [pr] } } } }) }) });
   const [p] = (await github.read(REPO, [])).open;
-  assert.deepEqual(p.checks.filter((c) => !c.skip).map((c) => [c.name, c.bad]), [['unit', false], ['lint', false], ['unit', true]]);
+  assert.deepEqual(p.checks.filter((c) => !c.skip).map((c) => [c.name, c.bad]), [['unit', false], ['lint', true], ['old', true], ['unit', true]]);
   assert.deepEqual([p.partial, p.comments[0].association], [true, 'MEMBER']);
   let calls = 0;
   const hidden = githubReader({ api: async () => { calls += 1; return { code: 1, out: 'gh: Must have push access to view collaborator permission. (HTTP 403)', stdout: '' }; } });
   for (let i = 0; i < 20; i += 1) assert.equal(await hidden.canPush(REPO, 'max'), 'hidden');
   assert.equal(calls, 1);
+});
+
+test('a check that was cancelled and never ran again is not called passed', async (t) => {
+  const node = (name, conclusion) => ({ __typename: 'CheckRun', name, status: 'COMPLETED', conclusion, completedAt: '2026-01-01T00:01:00Z' });
+  const pr = { number: 13, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { totalCount: 2, nodes: [node('lint', 'SUCCESS'), node('unit', 'CANCELLED')] } } } }] } };
+  const github = githubReader({ api: async () => ({ code: 0, out: '', stdout: JSON.stringify({ data: { viewer: { login: 'sam' }, repository: { pullRequests: { pageInfo: {}, nodes: [pr] } } } }) }) });
+  const s = stand(t);
+  await s.read(); // first sight
+  s.done(...(await github.read(REPO, [])).open[0].checks);
+  await s.read(); await s.read();
+  assert.equal(s.sent.length, 1);
+  assert.match(s.sent[0].text, /these failed: "unit"\./);
 });
 
 // The daemon's stand-in: GitHub's one open pull request is pr.json, and every call is counted.

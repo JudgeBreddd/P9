@@ -1874,7 +1874,8 @@ P9 can start a turn in a chat with nobody there, when the chat's pull request ha
   review or comment by an account with write access that is not the one P9 reads with. Never a bot's or a stranger's.
   GitHub tells who has write access only to people who have it. On a repository you cannot push to, a comment counts
   when GitHub marks its author as the owner, a member or a collaborator, which can include an account with read access.
-  Of a check run more than once on a commit, the newest finished run counts; cancelled and stale runs are not failures.
+  Of a check run more than once on a commit, the newest finished run counts; if that one was cancelled or went stale,
+  it counts as failed.
   With more than 100 checks, P9 reports failures and never that all passed. Merged or closed adds a note and starts no
   turn.
 - **Nothing old.** Only what happened after waking was switched on, and after the last message the chat was sent.
