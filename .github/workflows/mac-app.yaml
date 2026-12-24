@@ -59,6 +59,8 @@ jobs:
         os: [macos-15-intel, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      P9_FIRST_RUN: 'off' # as scripts/with-tmp.mjs sets it: no setup wizard over the page a test clicks
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
