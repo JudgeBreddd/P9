@@ -3251,7 +3251,7 @@ test('live store: the branch PR is read with the status and again when asked, Vi
   let s = await until(store, s => s.git?.pr?.pr?.number === 7);
   assert.deepEqual(b.calls.filter(([a]) => a === 'gitPr').map(([, x]) => x.id), [A], 'one PR read, for the open chat');
   s = await until(store, s => s.chats.find(c => c.id === A)?.pr);
-  assert.deepEqual(s.chats.find(c => c.id === A).pr, { number: 7, url: U, state: 'OPEN', draft: false, checks: 'SUCCESS', title: '#7 T' }, 'the sidebar row\'s mark');
+  assert.deepEqual(s.chats.find(c => c.id === A).pr, { number: 7, url: U, state: 'OPEN', draft: false, checks: 'SUCCESS', tone: 'green', title: '#7 T' }, 'the sidebar row\'s mark');
   const n = reads(); store.gitPr();
   await waitFor(() => reads() > n, 'the menu opening reads the PR again');
   assert.deepEqual(await store.viewPr(), { url: U });
