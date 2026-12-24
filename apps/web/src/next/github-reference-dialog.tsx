@@ -29,6 +29,11 @@ export type ReferenceResult = {
   canMerge?: boolean
   head?: string
   checks: Check[] | null
+  checksState?: string | null
+  mergeable?: string | null
+  mergeState?: string | null
+  aheadBy?: number | null
+  behindBy?: number | null
   comments: { id: number; body: string; author: string; path?: string; at?: string | null; association?: string | null }[]
   commentsIncomplete: boolean
   author?: string
@@ -394,6 +399,54 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
     }
   }
   const pull = item?.kind === "pull"
+  // Front-view status summary for pull requests: checks rollup, merge readiness, and ahead/behind base.
+  const FAIL_CHECK = new Set(["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"])
+  const RUN_CHECK = new Set(["PENDING", "EXPECTED", "IN_PROGRESS", "QUEUED", "WAITING", "REQUESTED"])
+  const frontStatus = React.useMemo(() => {
+    if (!item || !pull) return null
+    const list = item.checks ?? []
+    let passed = 0, failed = 0, running = 0
+    for (const c of list) {
+      if (FAIL_CHECK.has(c.state)) failed++
+      else if (RUN_CHECK.has(c.state)) running++
+      else passed++
+    }
+    const total = list.length
+    const checksText = failed > 0 ? `${failed} ${failed === 1 ? "check" : "checks"} failing${total > failed ? ` (${passed}/${total} passing)` : ""}`
+      : running > 0 ? `${running} ${running === 1 ? "check" : "checks"} running${passed > 0 ? ` (${passed}/${total} passing)` : ""}`
+      : total > 0 ? `Checks passing (${total}/${total})`
+      : item.checksState === "SUCCESS" ? "Checks passing"
+      : item.checksState === "FAILURE" || item.checksState === "ERROR" ? "Checks failing"
+      : item.checksState === "PENDING" || item.checksState === "EXPECTED" ? "Checks running"
+      : "No checks"
+    const checksTone = failed > 0 || item.checksState === "FAILURE" || item.checksState === "ERROR" ? "text-(--status-red)"
+      : running > 0 || item.checksState === "PENDING" || item.checksState === "EXPECTED" ? "text-(--status-amber)"
+      : total > 0 || item.checksState === "SUCCESS" ? "text-(--status-green)" : "text-muted-foreground"
+    let readyText = "", readyTone = "text-muted-foreground"
+    if (item.state === "OPEN") {
+      if (item.draft) { readyText = "Draft"; readyTone = "text-muted-foreground" }
+      else if (item.mergeable === "CONFLICTING" || item.mergeState === "DIRTY") { readyText = "Has conflicts"; readyTone = "text-(--status-red)" }
+      else if (failed > 0 || item.checksState === "FAILURE" || item.checksState === "ERROR") { readyText = "Not ready: checks failing"; readyTone = "text-(--status-red)" }
+      else if (item.mergeState === "CLEAN" || item.mergeState === "HAS_HOOKS" || (item.mergeable === "MERGEABLE" && (item.checksState === "SUCCESS" || (total > 0 && failed === 0 && running === 0)))) { readyText = "Ready to merge"; readyTone = "text-(--status-green)" }
+      else if (item.mergeState === "BEHIND") { readyText = "Behind base"; readyTone = "text-(--status-amber)" }
+      else if (item.mergeState === "BLOCKED") { readyText = "Blocked"; readyTone = "text-(--status-amber)" }
+      else if (running > 0 || item.checksState === "PENDING" || item.checksState === "EXPECTED") { readyText = "Waiting on checks"; readyTone = "text-(--status-amber)" }
+    }
+    const base = item.base ?? "base"
+    const ahead = item.aheadBy, behind = item.behindBy
+    let branchText = "", branchTone = "text-muted-foreground"
+    if (item.state === "OPEN" && (ahead != null || behind != null)) {
+      if (behind != null && behind > 0) {
+        branchText = `${ahead != null ? `${ahead} ahead, ` : ""}${behind} behind ${base}`
+        branchTone = "text-(--status-amber)"
+      } else if (behind === 0) {
+        branchText = ahead != null ? `${ahead} ahead · up to date with ${base}` : `Up to date with ${base}`
+      } else if (ahead != null) {
+        branchText = `${ahead} ahead of ${base}`
+      }
+    }
+    return { checksText, checksTone, readyText, readyTone, branchText, branchTone }
+  }, [item, pull])
   // The state chip: blue open, green merged, plain draft or closed.
   const [stateWord, stateTone] = !item ? ["", ""] : item.state === "MERGED" ? ["Merged", "border-success/40 text-success"]
     : item.draft ? ["Draft", "border-border text-muted-foreground"] : item.state === "OPEN" ? ["Open", "border-link/40 text-link"] : ["Closed", "border-border text-muted-foreground"]
@@ -421,6 +474,12 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
               <span className="text-muted-foreground">{item.repo}</span>
             </>}
           </DialogDescription>
+          {frontStatus && <div data-slot="pr-status" className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs">
+            <Button type="button" variant="ghost" size="xs" data-slot="pr-status-checks" className={cn("h-auto px-0 py-0 font-medium hover:bg-transparent hover:underline", frontStatus.checksTone)}
+              onClick={() => { setTab("checks"); setRan(true) }}>{frontStatus.checksText}</Button>
+            {frontStatus.readyText && <span data-slot="pr-status-ready" className={cn("font-medium", frontStatus.readyTone)}>{frontStatus.readyText}</span>}
+            {frontStatus.branchText && <span data-slot="pr-status-branch" className={frontStatus.branchTone}>{frontStatus.branchText}</span>}
+          </div>}
         </DialogHeader>
         {!answer && <p role="status">Reading GitHub…</p>}
         {answer && !item && <div>

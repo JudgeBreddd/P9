@@ -893,9 +893,12 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
   // base, methods (the repository's allowed merge methods, squash first) }, or null when GitHub did not answer as expected.
   const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
   const DETAIL = 'query($o:String!,$n:String!,$k:Int!){repository(owner:$o,name:$n){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed pullRequest(number:$k){id state isDraft mergeable reviewDecision headRefOid baseRefName commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt completedAt} ... on StatusContext{context state targetUrl}}}}}}}}}}';
+  const DETAIL_FULL = 'query($o:String!,$n:String!,$k:Int!,$h:String!){repository(owner:$o,name:$n){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed pullRequest(number:$k){id state isDraft mergeable mergeStateStatus reviewDecision headRefOid baseRefName baseRef{compare(headRef:$h){aheadBy behindBy}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt completedAt} ... on StatusContext{context state targetUrl}}}}}}}}}}';
   async function detail(r, allChecks = false) {
     const [o, n] = r.pr.repo.split('/');
-    const x = await r.api(['graphql', '-f', 'query=' + DETAIL, '-f', `o=${o}`, '-f', `n=${n}`, '-F', `k=${r.pr.number}`]);
+    const args = ['graphql', '-f', 'query=' + (allChecks ? DETAIL_FULL : DETAIL), '-f', `o=${o}`, '-f', `n=${n}`, '-F', `k=${r.pr.number}`];
+    if (allChecks) args.push('-f', `h=refs/pull/${r.pr.number}/head`);
+    const x = await r.api(args);
     if (x.code !== 0) return null;
     try {
       const repo = JSON.parse(x.stdout).data.repository, p = repo.pullRequest, roll = p.commits?.nodes?.[0]?.commit?.statusCheckRollup ?? null;
@@ -911,9 +914,10 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
         state: word(c?.conclusion ?? c?.state ?? c?.status, /^[A-Z_]+$/) ?? 'PENDING',
         url: url(c?.detailsUrl ?? c?.targetUrl), seconds: ran(c),
       }));
+      const cmp = p.baseRef?.compare;
       const methods = [repo.squashMergeAllowed && 'squash', repo.mergeCommitAllowed && 'merge', repo.rebaseMergeAllowed && 'rebase'].filter(Boolean);
       return { id: p.id, state: p.state, isDraft: !!p.isDraft, mergeable: word(p.mergeable, /^[A-Z_]+$/), review: word(p.reviewDecision, /^[A-Z_]+$/),
-        checks: word(roll?.state, /^[A-Z_]+$/), ...(allChecks && { checkList }), failing, headOid: p.headRefOid, base: String(p.baseRefName ?? ''), methods };
+        checks: word(roll?.state, /^[A-Z_]+$/), ...(allChecks && { checkList, mergeState: word(p.mergeStateStatus, /^[A-Z_]+$/), aheadBy: count(cmp?.aheadBy), behindBy: count(cmp?.behindBy) }), failing, headOid: p.headRefOid, base: String(p.baseRefName ?? ''), methods };
     } catch { return null; }
   }
 
@@ -1030,7 +1034,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
         repo, number: Number(number), kind, url: `https://github.com/${repo}/${kind === 'pull' ? 'pull' : 'issues'}/${number}`,
         title: value.title.slice(0, 500), state: det?.state ?? (value.state === 'open' ? 'OPEN' : 'CLOSED'),
         body: String(value.body ?? '').slice(0, 60_000), draft: det?.isDraft ?? value.draft === true,
-        canMerge: byChat && !!det?.methods.length && det.state === 'OPEN' && !det.isDraft, checks: det?.checkList ?? null, head: det?.headOid ?? null, base: det?.base ?? null,
+        canMerge: byChat && !!det?.methods.length && det.state === 'OPEN' && !det.isDraft, checks: det?.checkList ?? null, checksState: det?.checks ?? null, mergeable: det?.mergeable ?? null, mergeState: det?.mergeState ?? null, aheadBy: det?.aheadBy ?? null, behindBy: det?.behindBy ?? null, head: det?.headOid ?? null, base: det?.base ?? null,
         // By time, both kinds together: what a later comment says of a finding counts, an earlier one's does not.
         comments: [...(comments ?? []), ...(inline ?? [])].sort((a, b) => (a.at ?? '~') < (b.at ?? '~') ? -1 : (a.at ?? '~') > (b.at ?? '~') ? 1 : 0), commentsIncomplete: comments === null || inline === null || pages > 1 || inline.length === 30,
         author: String(value.user?.login ?? '').slice(0, 100), opened: when(value.created_at), updated: when(value.updated_at), closed: when(value.closed_at),

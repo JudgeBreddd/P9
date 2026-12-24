@@ -967,3 +967,67 @@ test('#N row under the box, hover card, state colours in list and messages, live
     await page.close();
   }
 });
+
+test('PR view: front-view status line shows checks summary, merge readiness, and ahead/behind', { timeout: 120000 }, async (t) => {
+  const { openDist, LIST, HISTORY, chunk } = await import('./next-live-shared.mjs');
+  const { server, browser } = await openDist(t);
+  const history = [...HISTORY, chunk(9, LIST[0].id, 'Inspect #41 #42 #43.')];
+  const HEAD = 'a'.repeat(40);
+  const PRS = {
+    41: { title: 'Ready PR', state: 'OPEN', draft: false, checksState: 'SUCCESS', mergeable: 'MERGEABLE', mergeState: 'CLEAN', aheadBy: 3, behindBy: 0, checks: [{ name: 'linux', state: 'SUCCESS', url: null, seconds: 12 }, { name: 'quick', state: 'SUCCESS', url: null, seconds: 4 }] },
+    42: { title: 'Failing behind PR', state: 'OPEN', draft: false, checksState: 'FAILURE', mergeable: 'MERGEABLE', mergeState: 'BEHIND', aheadBy: 2, behindBy: 5, checks: [{ name: 'linux', state: 'FAILURE', url: null, seconds: 10 }, { name: 'quick', state: 'SUCCESS', url: null, seconds: 3 }] },
+    43: { title: 'Conflicting PR', state: 'OPEN', draft: false, checksState: 'PENDING', mergeable: 'CONFLICTING', mergeState: 'DIRTY', aheadBy: 1, behindBy: 4, checks: [{ name: 'linux', state: 'IN_PROGRESS', url: null, seconds: null }] },
+  };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript(({ LIST, history, HEAD, PRS }) => {
+    window.p9 = { version: '0.1.10', chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }] } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: history.filter((e) => body.only.includes(e.conversation)), cursor: 10 } };
+      if (action === 'githubArtifacts') return { status: 200, body: { repo: 'example/shop', artifacts: [] } };
+      if (action === 'githubReview') return { status: 200, body: { repo: 'example/shop', number: body.number, account: 'sam', author: 'ann', mine: false, state: 'OPEN', draft: false, head: HEAD, chat: null, how: null, choices: [], reviewed: null, merge: 'me', auto: { on: false, stale: false, offered: false, why: 'repo', ended: false } } };
+      if (action === 'githubChecks') return { status: 200, body: { repo: 'example/shop', head: HEAD, checks: PRS[body.number]?.checks ?? [], total: PRS[body.number]?.checks?.length ?? 0, canRerun: false } };
+      if (action === 'githubReference' && !body.kept && PRS[body.number]) {
+        const p = PRS[body.number];
+        return { status: 200, body: { repo: 'example/shop', number: body.number, kind: 'pull', url: `https://github.com/example/shop/pull/${body.number}`, branch: 'feat', base: 'main', body: 'Front view details.', head: HEAD, author: 'ann', comments: [], commentsIncomplete: false, ...p } };
+      }
+      if (action === 'githubReference' && body.kept) return { status: 404, body: { error: 'not-kept' } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, history, HEAD, PRS });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  // #41: passing, ready to merge, 3 ahead · up to date with main; clicking checks jumps to Checks tab.
+  await page.getByRole('button', { name: '#41', exact: true }).first().click({ timeout: 15000 });
+  let dialog = page.getByRole('dialog', { name: '#41 Ready PR' });
+  await dialog.locator('[data-slot="pr-status"]').waitFor();
+  assert.equal(await dialog.locator('[data-slot="pr-status-checks"]').textContent(), 'Checks passing (2/2)');
+  assert.equal(await dialog.locator('[data-slot="pr-status-ready"]').textContent(), 'Ready to merge');
+  assert.equal(await dialog.locator('[data-slot="pr-status-branch"]').textContent(), '3 ahead · up to date with main');
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log('P9_SHOT pr-front-status-ready-dark ' + (await page.screenshot()).toString('base64')); }
+  await dialog.locator('[data-slot="pr-status-checks"]').click();
+  assert.equal(await dialog.getByRole('tab', { name: /^Checks/ }).getAttribute('aria-selected'), 'true');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  // #42: 1 check failing, not ready, 2 ahead, 5 behind main.
+  await page.getByRole('button', { name: '#42', exact: true }).first().click();
+  dialog = page.getByRole('dialog', { name: '#42 Failing behind PR' });
+  await dialog.locator('[data-slot="pr-status"]').waitFor();
+  assert.equal(await dialog.locator('[data-slot="pr-status-checks"]').textContent(), '1 check failing (1/2 passing)');
+  assert.equal(await dialog.locator('[data-slot="pr-status-ready"]').textContent(), 'Not ready: checks failing');
+  assert.equal(await dialog.locator('[data-slot="pr-status-branch"]').textContent(), '2 ahead, 5 behind main');
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log('P9_SHOT pr-front-status-failing-dark ' + (await page.screenshot()).toString('base64')); }
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  // #43: 1 check running, Has conflicts, 1 ahead, 4 behind main.
+  await page.getByRole('button', { name: '#43', exact: true }).first().click();
+  dialog = page.getByRole('dialog', { name: '#43 Conflicting PR' });
+  await dialog.locator('[data-slot="pr-status"]').waitFor();
+  assert.equal(await dialog.locator('[data-slot="pr-status-checks"]').textContent(), '1 check running');
+  assert.equal(await dialog.locator('[data-slot="pr-status-ready"]').textContent(), 'Has conflicts');
+  assert.equal(await dialog.locator('[data-slot="pr-status-branch"]').textContent(), '1 ahead, 4 behind main');
+  assert.deepEqual(errors, []);
+  await page.close();
+});
