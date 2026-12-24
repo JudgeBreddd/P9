@@ -3039,8 +3039,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // The watcher (telemetry.mjs) reads a live chat's CPU and peak memory from its systemd scope: the unit, or null.
     // A shared scope is read only while one chat uses it, so a turn's numbers are never another chat's.
     scopeOf: (id) => scopeUnit(live.get(id)),
-    // The live chats with a scope of their own, for the memory guard.
-    scopes: () => [...live].flatMap(([id, s]) => { const unit = scopeUnit(s); return unit ? [{ id, title: row(id)?.title, unit }] : []; }),
+    // The live chats with programs of their own, for the memory guard. unit: the scope, or where there are none the pid of
+    // the first program of the chat's tree (own-programs.mjs).
+    scopes: () => [...live].flatMap(([id, s]) => { const unit = process.platform === 'linux' ? scopeUnit(s) : s.shared && s.shared.users.size !== 1 ? null : s.proc.child.pid && String(s.proc.child.pid); return unit ? [{ id, title: row(id)?.title, unit }] : []; }),
     // The chats with a turn running, for the black box's heartbeat: ids, the open tool call's kind and the scope (Linux) or
     // job status file (Windows) to read. A shared process has no status file.
     running: () => [...live].filter(([, s]) => s.turn).map(([chat, s]) => ({ chat, turn: s.turn, tool: toolNow(s), unit: scopeUnit(s),
