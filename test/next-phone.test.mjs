@@ -539,8 +539,8 @@ test('a phone\'s /next draws the server\'s update on the Updates arrow: green wh
   const FROM = '0.1.10', TO = '0.2.0';
   const none = { version: FROM, supported: true, latest: FROM, newer: false }, offer = { ...none, latest: TO, newer: true };
   const job = (phase, turns = 0) => ({ ...offer, job: { id: 'u1', phase, version: TO, turns } });
-  let answer = none, status = 200, programs = [], reads = 0;
-  await page.route('**/update', (r) => (reads++, r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(status === 200 ? answer : { error: 'daemon-unavailable' }) })));
+  let answer = none, status = 200, programs = [], reads = 0, hang = 0;
+  await page.route('**/update', (r) => (reads++, hang-- > 0 ? undefined : r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(status === 200 ? answer : { error: 'daemon-unavailable' }) })));
   await page.route('**/setup/programs*', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ programs }) }));
   const foot = page.locator('[data-slot="sidebar-footer-updates"]');
   const open = async () => { await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click(); await foot.waitFor(); };
@@ -548,14 +548,16 @@ test('a phone\'s /next draws the server\'s update on the Updates arrow: green wh
   const hide = (hidden) => page.evaluate((hidden) => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden }); document.dispatchEvent(new Event('visibilitychange')); }, hidden);
   const next = async (body) => { answer = body; await hide(false); };
   // The arrow's state, the button's name and how much of the arrow is filled.
+  // A state is read out after the word on the button, so voice control still finds it.
+  const named = (label) => (label === 'Updates' ? label : `Updates: ${label}`);
   const shows = async (tone, label, fill = null) => {
     let now;
     for (let i = 0; i < 100; i++) {
       now = await foot.evaluate((e) => { const f = e.querySelector('[data-slot="update-fill"]'); return [e.dataset.update ?? null, e.getAttribute('aria-label') ?? e.textContent.trim(), f ? f.style.clipPath : null]; });
-      if (JSON.stringify(now) === JSON.stringify([tone, label, fill])) return;
+      if (JSON.stringify(now) === JSON.stringify([tone, named(label), fill])) return;
       await page.waitForTimeout(100);
     }
-    assert.deepEqual(now, [tone, label, fill]);
+    assert.deepEqual(now, [tone, named(label), fill]);
   };
   const colour = () => foot.locator('svg').last().evaluate((e) => getComputedStyle(e).color);
   const token = (name) => page.evaluate((name) => { const e = document.body.appendChild(document.createElement('i')); e.style.color = `var(${name})`; const c = getComputedStyle(e).color; e.remove(); return c; }, name);
@@ -609,6 +611,14 @@ test('a phone\'s /next draws the server\'s update on the Updates arrow: green wh
   answer = job('failed');
   await shows(null, 'Updates');
 
+  // The old version answers and says nothing of the update: the swap has not written its result yet, or never will.
+  await next(job('restarting'));
+  await shows('downloading', `Restarting on P9 ${TO}`, 'inset(0% 0px 0px)');
+  await next(offer); await next(offer); await page.waitForTimeout(300);
+  await shows('downloading', `Restarting on P9 ${TO}`, 'inset(0% 0px 0px)');
+  for (let i = 0; i < 5; i++) { await next(offer); await page.waitForTimeout(100); }
+  await shows('ready', `P9 ${TO} is out. Tap to update`);
+
   // A too-old agent program is amber, as on the desktop; a newer P9 wins. Read every 30 minutes with no update running.
   programs = [{ id: 'claude', name: 'Claude Code', version: '1.0.0', latest: null, error: 'too-old', message: 'too old', install: 'i', update: 'u' }];
   answer = none;
@@ -617,6 +627,17 @@ test('a phone\'s /next draws the server\'s update on the Updates arrow: green wh
   await shows('waiting', 'Claude Code needs an update');
   answer = offer;
   await page.clock.fastForward('31:00');
+  await shows('ready', `P9 ${TO} is out. Tap to update`);
+  // A failed read is tried again soon, not in half an hour.
+  status = 503; await hide(false);
+  await shows('waiting', 'Claude Code needs an update');
+  status = 200; await page.clock.fastForward('00:31');
+  await shows('ready', `P9 ${TO} is out. Tap to update`);
+  // A request nothing answers is not the last one.
+  hang = 1; await hide(false);
+  answer = job('building'); await page.clock.fastForward('00:21');
+  await shows('downloading', `Building P9 ${TO}`, 'inset(50% 0px 0px)');
+  await next(job('failed')); await next(offer);
   await shows('ready', `P9 ${TO} is out. Tap to update`);
   await page.evaluate(() => localStorage.setItem('p9-next-theme', 'night-drive'));
   await page.reload(); await open();
