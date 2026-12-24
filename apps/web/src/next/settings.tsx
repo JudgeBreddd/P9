@@ -381,7 +381,21 @@ function Maintenance() {
   )
 }
 
-export function SettingsWindow({ open, close, follow, runners, at, reloadProfiles, stop, skills }: { open: boolean; close: () => void; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi }) {
+// Skills for every chat, or for one project: the same list a project's page shows for its own.
+function SkillsPage({ api, projects }: { api?: SkillsApi; projects: { id: string; name: string }[] }) {
+  const [scope, setScope] = React.useState("") // a project's id; "" every project
+  if (!api) return null
+  return (
+    <>
+      <Row title="Skills for" note="A project's agents get its own skills and the ones for all projects.">
+        <Pick label="Skills for" value={scope} choices={[["", "All projects"], ...projects.map((p) => [p.id, p.name] as [string, string])]} off={false} change={setScope} />
+      </Row>
+      <div className="mt-2"><React.Suspense fallback={null}><Skills key={scope} id={scope || null} api={api} scope={scope ? "this project" : "every chat"} /></React.Suspense></div>
+    </>
+  )
+}
+
+export function SettingsWindow({ open, close, follow, runners, at, reloadProfiles, stop, skills, projects }: { open: boolean; close: () => void; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi; projects: { id: string; name: string }[] }) {
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
   React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
   // A phone has every page but Dev Focus, which holds only this computer's own switches; a page with no daemon has General alone.
@@ -401,7 +415,8 @@ export function SettingsWindow({ open, close, follow, runners, at, reloadProfile
             </nav>}
             <section aria-label={page} className="next-scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
               {page === "General" ? <General follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} />
-                : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles reload={reloadProfiles} />{skills && <div className="mt-6"><Skills id={null} api={skills} scope="every chat" /></div>}</React.Suspense>
+                : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles reload={reloadProfiles} /></React.Suspense>
+                : page === "Skills" ? <SkillsPage api={skills} projects={projects} />
                 : page === "Dev Focus" ? <FocusBox f="dev" />
                 : page === "Git" ? <React.Suspense fallback={null}><GitPage /></React.Suspense>
                 : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>

@@ -411,6 +411,8 @@ test('at 390 px a phone commits, edits a macro, links a checkout and adds a skil
   const macro = randomUUID();
   assert.equal((await server.desk(`/projects/${project}/macros/${macro}`, 'PUT', { name: 'Lint', kind: 'command', command: 'true' })).status, 200);
   assert.equal((await server.desk(`/chat/${chat}/prompt`, 'POST', { text: 'hello' })).status, 202);
+  const tidy = path.join(path.dirname(site), 'tidy');
+  await mkdir(tidy); await writeFile(path.join(tidy, 'SKILL.md'), '---\ndescription: Tidies the notes.\n---\nTidy.\n');
   for (let i = 10; i < 40; i++) await writeFile(path.join(site, `page-${i}.txt`), 'new\n');
   const context = await phoneBrowser(browser, server, session);
   // GitHub's answer for the branch, and its page: there is no network here. slow: the read after the first never answers.
@@ -491,6 +493,31 @@ test('at 390 px a phone commits, edits a macro, links a checkout and adds a skil
   await both(page, 'phone-skill-added');
   await added.getByRole('button', { name: 'Switch on', exact: true }).click();
   await skills.locator('[data-slot="project-skill"][data-on]').waitFor();
+
+  // Settings, Skills: one for all projects, browsed to on P9's computer; the folder picker opens over Settings and closes back to it.
+  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await settingsPage(page, 'Skills');
+  const win = page.locator('[data-slot="settings-window"]'), all = win.locator('[data-slot="project-skills"]');
+  await all.getByText('No skills yet.').waitFor();
+  assert.deepEqual(await sticksOut(page, '[data-slot="settings-window"]'), [], 'the Skills page fits 390 px');
+  await both(page, 'phone-settings-skills');
+  await all.getByRole('button', { name: 'Browse…' }).click();
+  await folders.locator('[data-fdir="tidy"]').click();
+  await both(page, 'phone-skills-browse');
+  await folders.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByRole('dialog', { name: 'tidy' }).getByRole('button', { name: 'Remove', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await all.locator('[data-slot="project-skill"]', { hasText: 'Tidies the notes.' }).waitFor();
+  await both(page, 'phone-settings-skills-added');
+  assert.deepEqual((await server.desk('/skills')).body.skills.map((s) => [s.name, s.on]), [['tidy', false]]);
+  // One project's, from the picker: the one added on its page, and removed here.
+  await win.getByRole('button', { name: 'Skills for' }).click();
+  await page.getByRole('menuitemradio').nth(1).click();
+  await all.locator('[data-slot="project-skill"][data-on]', { hasText: 'phone-project' }).click();
+  await page.getByRole('dialog', { name: 'phone-project' }).getByRole('button', { name: 'Remove', exact: true }).click();
+  await all.getByText('No skills yet.').waitFor();
+  assert.deepEqual((await server.desk(`/projects/${project}/skills`)).body.skills, []);
   assert.deepEqual(errors, []);
 });
 

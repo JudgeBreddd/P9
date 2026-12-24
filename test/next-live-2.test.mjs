@@ -5686,7 +5686,7 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
   const win = page.locator('[data-slot="settings-window"]');
   await win.waitFor({ timeout: 15000 });
   assert.deepEqual(await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button').allInnerTexts(),
-    ['General', 'Chat Focus', 'Dev Focus', 'Git', 'Bento', 'Remote Connect']);
+    ['General', 'Chat Focus', 'Skills', 'Dev Focus', 'Git', 'Bento', 'Remote Connect']);
   await win.locator('[data-slot="zoom-value"]').filter({ hasText: '100%' }).waitFor();
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT settings ' + (await page.screenshot()).toString('base64')); }
   // One size on every page, and the body scrolls only up and down with the shared pill, its bar beside the words.

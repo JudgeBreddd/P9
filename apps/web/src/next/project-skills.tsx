@@ -7,13 +7,15 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 
 // Skills (SECURITY.md § Skills): a project's, on its page beside Instructions and Files, or the all-chats ones in
 // Settings (id null). Each is off until the user reads its SKILL.md here and switches it on; a skill whose files changed
-// since then is flagged and not handed to agents until it is switched on again. Adding takes a path on the computer P9
-// runs on.
+// since then is flagged and not handed to agents until it is switched on again. Adding takes a folder on the computer P9
+// runs on, browsed to or typed.
 export type Skill = { name: string; description: string; on: boolean; changed?: boolean; problem?: string }
 type Reply = { status?: number; body?: { skills?: Skill[]; text?: string; files?: { path: string; size: number }[]; digest?: string; changedFiles?: string[]; error?: string; reason?: string; added?: string } }
 export type SkillsApi = {
   list: (id: string | null) => Promise<Reply>
   add?: (id: string | null, folder: string) => Promise<Reply>
+  // The window's or the page's folder picker: a folder, null when the window's folder rules refuse it, undefined on Cancel.
+  pick?: () => Promise<string | null | undefined>
   text: (id: string | null, name: string) => Promise<Reply>
   set: (id: string | null, name: string, on: boolean, digest?: string) => Promise<Reply>
   remove: (id: string | null, name: string) => Promise<Reply>
@@ -49,15 +51,20 @@ export default function ProjectSkills({ id, api, initial, scope }: { id: string 
     const r = await api.text(id, skill.name)
     setOpen((o) => (o?.skill.name !== skill.name ? o : r.status === 200 ? { skill, text: r.body?.text ?? "", files: r.body?.files?.map((f) => f.path), changed: r.body?.changedFiles, digest: r.body?.digest } : { skill, failed: why(r) }))
   }
-  const add = async () => {
-    if (!api.add || !folder.trim() || busy) return
+  const add = async (from: string) => {
+    if (!api.add || !from || busy) return
     setBusy(true)
-    const r = await api.add(id, folder.trim())
+    const r = await api.add(id, from)
     setBusy(false)
     if (r.status !== 200) { setNote(`Not added: ${why(r)}.`); return }
     take(r); setFolder(""); setNote("")
     const added = r.body?.skills?.find((s) => s.name === r.body?.added)
     if (added) void show(added) // read it before switching it on
+  }
+  const browse = async () => {
+    const f = await api.pick?.()
+    if (f === null) setNote("Not added: P9 may browse only the workspace here. Type the folder's full path instead.")
+    else if (f !== undefined) void add(f || ".") // "" is the workspace itself
   }
   const act = async (name: string, on: boolean | "remove") => {
     setBusy(true)
@@ -88,10 +95,10 @@ export default function ProjectSkills({ id, api, initial, scope }: { id: string 
         <p className="text-sm text-muted-foreground">No skills yet. A skill is a folder holding SKILL.md; agents in {scope} read the ones you switch on.</p>
       )}
       {api.add && (
-        <form className="flex items-center gap-2 px-2 pt-1" onSubmit={(e) => { e.preventDefault(); void add() }}>
+        <form className="flex flex-wrap items-center gap-2 px-2 pt-1" onSubmit={(e) => { e.preventDefault(); void add(folder.trim()) }}>
           <Input aria-label="Skill folder" value={folder} onChange={(e) => setFolder(e.currentTarget.value)}
-            placeholder="A folder holding SKILL.md, or one .md file (full path)" className="h-8 flex-1 text-sm" />
-          {/* ponytail: a typed path; the window's folder picker answers workspace-relative paths for chats, not this. */}
+            placeholder="A folder holding SKILL.md, or one .md file (full path)" className="h-8 flex-1 basis-48 text-sm" />
+          {api.pick && <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => void browse()}>Browse…</Button>}
           <Button type="submit" variant="ghost" size="xs" className="text-muted-foreground" disabled={!folder.trim() || busy}><PlusIcon /> Add skill</Button>
         </form>
       )}
