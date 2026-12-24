@@ -9,7 +9,7 @@ import os from 'node:os';
 import net from 'node:net';
 import events from '../server/events.cjs';
 import { startHeartbeat } from '../server/heartbeat.mjs';
-import { health, daemonRequest, windowsTask, repairWindowsTask, restartWindowsTask, restartLinuxService, repairLinuxService, unitFor, appImageService, useInstalledDaemon, answered, AGENT_START_MS, failedReply } from '../../scripts/teh.mjs';
+import { ran, health, daemonRequest, windowsTask, repairWindowsTask, restartWindowsTask, restartLinuxService, repairLinuxService, unitFor, appImageService, useInstalledDaemon, answered, AGENT_START_MS, failedReply } from '../../scripts/teh.mjs';
 import { sshLogin, makeKey, installKey } from './ssh-login.mjs';
 import { offerInstalled } from './installed-offer.mjs';
 import { versionNote } from './use-installed.mjs';
@@ -147,7 +147,7 @@ export function upgradeSettings(file, name = '') {
 export async function accountName() {
   const { username, uid } = os.userInfo();
   const full = process.platform === 'linux' ? (await readFile('/etc/passwd', 'utf8').catch(() => '')).split('\n').map(l => l.split(':')).find(f => f[2] === String(uid))?.[4]
-    : process.platform === 'win32' ? windowsFullName(await new Promise(resolve => execFile('net', ['user', username], { windowsHide: true, timeout: 5000 }, (_error, out) => resolve(out ?? '')))) : '';
+    : process.platform === 'win32' ? windowsFullName((await ran('net', ['user', username], { timeout: 5000 })).stdout ?? '') : '';
   const word = (full?.split(',')[0].trim().split(/\s+/)[0] || username || '').slice(0, 40);
   return NAME.test(word) ? word.charAt(0).toUpperCase() + word.slice(1) : '';
 }
@@ -535,7 +535,7 @@ export async function createDesktop({ state, open } = {}) {
       if (start.pending !== version) return; // quit first: not counted (timedOut checks the same)
       // The daemon's own log: daemon.log beside the state folder on Windows (install-windows.ps1), the journal on Linux.
       const daemonLog = process.platform === 'win32' ? await readFile(path.join(localState, '..', 'daemon.log'), 'utf8').catch(() => '')
-        : await new Promise(resolve => execFile('journalctl', ['--user', '-u', unitFor(localState), '-n', '40', '-o', 'cat', '--no-pager'], { timeout: 10000 }, (error, out) => resolve(error ? '' : out)));
+        : await ran('journalctl', ['--user', '-u', unitFor(localState), '-n', '40', '-o', 'cat', '--no-pager'], { timeout: 10000 }).then(done => done.ok ? done.stdout : '');
       const installLog = process.platform === 'win32' ? await readFile(path.join(process.resourcesPath, '..', 'service-install.log'), 'utf8').catch(() => '') : '';
       await failedStart({ share, version, seen, daemonLog, installLog });
       const to = timedOut(start, version);
@@ -1371,9 +1371,8 @@ export async function createDesktop({ state, open } = {}) {
     rebuilding = true;
     try {
       const [command, more] = process.env.P9_BUILD ? [process.env.P9_BUILD, []] : ['pnpm', ['build']];
-      const built = await new Promise(resolve => execFile(command, more, { cwd: checkoutRoot, timeout: 600_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
-        (error, _stdout, stderr) => resolve(error ? { error: 'build-failed', detail: String(stderr).trim().split('\n').slice(-3).join('\n').slice(0, 300) } : null)));
-      if (built) return built;
+      const built = await ran(command, more, { cwd: checkoutRoot, timeout: 600_000, maxBuffer: 16 * 1024 * 1024 });
+      if (!built.ok) return { error: 'build-failed', detail: String(built.stderr).trim().split('\n').slice(-3).join('\n').slice(0, 300) };
       sites.app = await appSite();
     } finally { rebuilding = false; }
     window.webContents.reload();

@@ -2,13 +2,13 @@
 // It reads the service (systemd unit or scheduled task), the logs and the update record directly, so it works with no
 // server running. The fixes it can make (restart, repair, go back to the last version that started) it asks about one
 // by one; the rest name the log to read and the issue to file. The app's bug reports carry the same text.
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { access, mkdir, mkdtemp, readFile, readdir, readlink, rename, stat, statfs, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { health, daemonRequest, windowsTask, restartLinuxService, repairLinuxService, restartWindowsTask, repairWindowsTask, watchLimit, missingLibrary, unitFor } from './teh.mjs';
+import { ran, powershell, health, daemonRequest, windowsTask, restartLinuxService, repairLinuxService, restartWindowsTask, repairWindowsTask, watchLimit, missingLibrary, unitFor } from './teh.mjs';
 import { shareRoot, readState, writeState, rolledBack, launcherCommand, sanitize } from '../apps/desktop/rollback.mjs';
 import { issueLink } from '../apps/server/anymouse.mjs';
 import { unitOf, windowsTaskName, windowsStateRoot } from '../apps/server/windows.mjs';
@@ -25,7 +25,8 @@ export const VERSION = JSON.parse(await readFile(new URL('../package.json', impo
 const read = (file) => readFile(file, 'utf8').catch(() => '');
 const exists = (file) => access(file).then(() => true, () => false);
 // A program's output; '' when it fails.
-const sh = (file, args, options) => new Promise((resolve) => execFile(file, args, { timeout: 10000, windowsHide: true, ...options }, (error, stdout) => resolve(error ? '' : stdout)));
+const printed = (done) => done.ok ? done.stdout : '';
+const sh = (file, args, options) => ran(file, args, { timeout: 10000, ...options }).then(printed);
 // systemd's properties of a unit, by name.
 const showUnit = async (name, props) => Object.fromEntries((await sh('systemctl', ['--user', 'show', name, '-p', props])).split('\n')
   .filter((line) => line.includes('=')).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
@@ -50,9 +51,8 @@ const arg = (line, name) => { const m = new RegExp(`--${name} (?:"([^"]*)"|(\\S+
 function installedUnits(platform, env) {
   const run = (file, args) => sh(file, args, { timeout: 15000 });
   if (platform === 'win32') {
-    const powershell = path.join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    return run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', "Get-ScheduledTask -TaskName 'P9*' -ErrorAction SilentlyContinue | ForEach-Object { $_.TaskName }"])
-      .then((out) => out.split(/\r?\n/).map((name) => name.trim()).filter(Boolean).map((unit) => ({ unit })));
+    return powershell(['-Command', "Get-ScheduledTask -TaskName 'P9*' -ErrorAction SilentlyContinue | ForEach-Object { $_.TaskName }"], { timeout: 15000 }, env)
+      .then((done) => printed(done).split(/\r?\n/).map((name) => name.trim()).filter(Boolean).map((unit) => ({ unit })));
   }
   return run('systemctl', ['--user', 'list-unit-files', 'p9-*.service', '--no-legend']).then(async (list) => {
     const names = list.split('\n').map((line) => line.split(/\s+/)[0]).filter((name) => /^p9-[a-z0-9-]+\.service$/.test(name));
@@ -302,10 +302,10 @@ export async function writeWhole(file, text) {
 // A folder's size by du, bounded: 5 s at most, one file system. A folder that is not there holds 0; one not measured is
 // null, with why (out of time, or du failed).
 export async function folderSize(dir, { du = 'du', timeout = 5000 } = {}) {
-  const run = await new Promise((resolve) => execFile(du, ['-sxb', dir], { timeout }, (error, stdout) => resolve({ out: error ? '' : stdout, killed: !!error?.killed })));
-  if (run.out) return { bytes: Number(run.out.split('\t')[0]) || 0 };
+  const run = await ran(du, ['-sxb', dir], { timeout });
+  if (run.ok && run.stdout) return { bytes: Number(run.stdout.split('\t')[0]) || 0 };
   if (!await exists(dir)) return { bytes: 0 };
-  return { bytes: null, why: run.killed ? 'not measured within 5 s' : 'not measured (du failed)' };
+  return { bytes: null, why: run.error?.killed ? 'not measured within 5 s' : 'not measured (du failed)' };
 }
 
 // What the kernel says p9.slice holds (its cgroup folder dir) and who holds it: real use against cache, swap, the cap's
