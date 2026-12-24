@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { A, LIST, chunk, ev, openDist } from './next-live-shared.mjs';
+import { A, C, LIST, chunk, ev, openDist } from './next-live-shared.mjs';
 
 // Fork under a reply: on each reply the agent gave a fork point for and on the newest reply of a chat at rest, and
 // only where the daemon says the chat can be forked. It opens the new chat, whose first line leads back.
@@ -31,7 +31,7 @@ test('/next Fork: under the replies a fork can be cut at, opens the new chat wit
       window.p9 = { chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
-        if (action === 'fork') { window.__forks.push(body); const a = window.__answers.shift(); window.push(...(a.events ?? [])); return a.r; }
+        if (action === 'fork') { window.__forks.push(body); const a = window.__answers.shift(); if (a.held) await new Promise(r => { window.__letGo = r; }); window.push(...(a.events ?? [])); return a.r; }
         if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 19 } };
         if (action === 'events' && body.only) return { status: 200, body: { events: events.filter(e => body.only.includes(e.conversation)), cursor: 19 } };
         if (action === 'events') {
@@ -50,10 +50,11 @@ test('/next Fork: under the replies a fork can be cut at, opens the new chat wit
   const reply = (page, words) => page.locator('[data-msg]').filter({ hasText: words });
   const forkIn = (page, words) => reply(page, words).getByRole('button', { name: 'Fork from this reply' });
   // What the daemon sends for a made fork: the first line, then the copied history.
-  const made = (id, cursor, working) => ({ r: { status: 201, body: { conversation: id } }, events: [
+  const made = (id, cursor, working, from = A) => ({ r: { status: 201, body: { conversation: id, title: 'Fork of Deploy check' } }, events: [
     ev(cursor, id, 'created', { provider: 'claude', title: 'Fork of Deploy check', folder: '/w', project: 'p1' }),
-    ev(cursor + 1, id, 'forked', { from: A, title: 'Deploy check', ...(working && { working: true }) }),
-    ev(cursor + 2, id, 'user', { text: 'Which commit is live?' }), chunk(cursor + 3, id, 'It is 4b33af2a.')] });
+    ev(cursor + 1, id, 'forked', { from, title: 'Deploy check', ...(working && { working: true }) }),
+    ev(cursor + 2, id, 'user', { text: 'Which commit is live?', _meta: { 'p9/fork': true } }), chunk(cursor + 3, id, 'It is 4b33af2a.')] });
+  const shown = (page, words) => reply(page, words).locator('[data-slot="msg-controls"]').evaluate(e => getComputedStyle(e).opacity);
 
   const { page, errors } = await open(false, LIST, history(true));
   // The reply with a point and the newest reply have Fork, between Copy and Quote; the reply a tool call follows has none.
@@ -63,15 +64,31 @@ test('/next Fork: under the replies a fork can be cut at, opens the new chat wit
   assert.deepEqual([await forkIn(page, 'Let me look.').count(), await forkIn(page, 'Before it: 91c0de17.').count()], [0, 1]);
   await reply(page, 'It is 4b33af2a.').hover();
   await shot(page, 'msg-fork-desktop');
-  // A refused fork: a cross and the reason beside it (read out too). The chat stays.
-  await page.evaluate(() => window.__answers.push({ r: { status: 409, body: { error: 'fork-unavailable' } } }));
+  // A refused fork. While it is being made the row stays shown with a spinner, though the pointer has gone elsewhere;
+  // then a cross and the reason beside it (read out too), still shown. The chat stays.
+  await page.evaluate(() => window.__answers.push({ held: true, r: { status: 409, body: { error: 'fork-unavailable' } } }));
   await forkIn(page, 'It is 4b33af2a.').click();
+  await page.mouse.move(700, 700);
+  await reply(page, 'It is 4b33af2a.').locator('[data-slot="msg-fork"] [data-slot="spinner"]').waitFor();
+  assert.equal(await shown(page, 'It is 4b33af2a.'), '1', 'shown while the fork is being made');
+  assert.equal(await shown(page, 'Before it: 91c0de17.'), '0', 'the other rows stay hidden');
+  await shot(page, 'msg-fork-making');
+  await page.evaluate(() => window.__letGo());
   await reply(page, 'It is 4b33af2a.').locator('[data-slot="fork-failed"]').waitFor();
   assert.equal(await forkIn(page, 'It is 4b33af2a.').getAttribute('title'), 'This reply cannot be forked now.');
   const said = reply(page, 'It is 4b33af2a.').locator('[data-slot="fork-said"][aria-live]');
   assert.equal(await said.textContent(), 'This reply cannot be forked now.');
-  assert.ok(await said.isVisible(), 'in words on the page: a touch screen has no tooltip');
+  assert.equal(await shown(page, 'It is 4b33af2a.'), '1', 'in words on the page with the pointer elsewhere: a touch screen has no tooltip');
   await shot(page, 'msg-fork-refused');
+  // A fork that was made but never reaches this window: said in plain words, not as a failure, so it is not made twice.
+  await page.evaluate(() => window.__answers.push({ r: { status: 201, body: { conversation: '66666666-6666-4666-8666-666666666666', title: 'Fork of Deploy check' } } }));
+  await forkIn(page, 'It is 4b33af2a.').click();
+  await page.mouse.move(700, 700);
+  await said.filter({ hasText: 'The fork was made. Look for "Fork of Deploy check" in the chat list.' }).waitFor({ timeout: 15000 });
+  assert.equal(await reply(page, 'It is 4b33af2a.').locator('[data-slot="fork-failed"]').count(), 0, 'no cross');
+  assert.ok(!(await said.getAttribute('class')).includes('destructive'), 'not in the failure colour');
+  assert.equal(await shown(page, 'It is 4b33af2a.'), '1');
+  await shot(page, 'msg-fork-made-elsewhere');
   // A fork that works names the reply by its first event, opens the new chat, and its first line says the files are shared.
   await page.evaluate((a) => window.__answers.push(a), made(F, 20, false));
   await forkIn(page, 'It is 4b33af2a.').click();
@@ -80,6 +97,7 @@ test('/next Fork: under the replies a fork can be cut at, opens the new chat wit
   assert.deepEqual(await page.evaluate(() => (({ id, at }) => ({ id, at }))(window.__forks.at(-1))), { id: A, at: 3 });
   assert.equal((await line.textContent()).replace('Open the original', ''), 'Forked from "Deploy check". The files are not copied: both chats work in the same folder.');
   assert.equal(await page.getByText('Before it: 91c0de17.').count(), 0, 'the new chat is the one shown, cut at that reply');
+  assert.equal(await page.getByRole('button', { name: 'Stop', exact: true }).count(), 0, 'a new fork is at rest: nothing to stop');
   await shot(page, 'msg-fork-first-line');
   // The first line leads back to the original.
   await line.getByRole('button', { name: 'Open the original' }).click();
@@ -90,6 +108,13 @@ test('/next Fork: under the replies a fork can be cut at, opens the new chat wit
   await page.locator('[data-slot="chat-notice"]').filter({ hasText: 'The original chat is still working in this folder, so both could change the same files.' }).waitFor();
   assert.deepEqual(await page.evaluate(() => (({ id, at }) => ({ id, at }))(window.__forks.at(-1))), { id: A, at: 10 });
   await shot(page, 'msg-fork-first-line-working');
+  // An archived original still opens.
+  await page.evaluate((a) => window.__answers.push(a), made('77777777-7777-4777-8777-777777777777', 40, false, C));
+  await forkIn(page, 'It is 4b33af2a.').click();
+  const third = page.locator('[data-slot="chat-notice"]').filter({ hasText: 'Forked from' });
+  await third.getByRole('button', { name: 'Open the original' }).click();
+  await third.waitFor({ state: 'detached' });
+  assert.equal(await page.getByText('That chat is gone.').count(), 0);
   assert.deepEqual(errors, []);
 
   // While the chat works its newest reply has no Fork (the agent could still add to the turn); a reply with a point keeps it.

@@ -4016,7 +4016,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       } catch (error) { db.exec('ROLLBACK'); await projects.chats.delete(fork); throw error; }
       indexLater();
       wakeAll('update', fork);
-      return { status: 201, conversation: fork };
+      return { status: 201, conversation: fork, title: row(fork)?.title };
     },
     // A7 Delegate (delegate.mjs). info: one chat as the tools need it; mode is the name in MODES, null until its agent runs.
     // A2 step 5: the chat's goal as its agent last said it, or null (none, or cleared).

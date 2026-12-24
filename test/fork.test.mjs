@@ -32,6 +32,7 @@ test('fork at an earlier reply: the new chat shows the history up to it, its age
   const before = await events(instance, id), usage = await spent(instance);
   const made = await call(instance, `/chat/${id}/fork`, 'POST', { at: first.cursor });
   assert.equal(made.status, 201, JSON.stringify(made.body));
+  assert.match(made.body.title, /^Fork of /, 'the answer names the new chat, for a window that cannot open it');
   const fork = made.body.conversation, copied = await events(instance, fork);
   assert.deepEqual(copied.filter((e) => e.type === 'user').map((e) => e.data.text), ['plum'], 'the message after the reply is not there');
   assert.deepEqual(copied.map(text).filter(Boolean), ['echo:plum']);
