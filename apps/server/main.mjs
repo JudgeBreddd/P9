@@ -10,10 +10,10 @@ import { fileURLToPath } from 'node:url';
 import { createListener } from './server.mjs';
 import { remoteOptions } from './address.mjs';
 import { openLedger } from './ledger.mjs';
-import { findCgroup, startTelemetry } from './telemetry.mjs';
+import { startTelemetry } from './telemetry.mjs';
 import events from './events.cjs';
 import { serviceSample, startHeartbeat } from './heartbeat.mjs';
-import { hasUserManager, SLICE } from './process-tree.mjs';
+import { chatSlice } from './idle-stop.mjs';
 import pkg from '../../package.json' with { type: 'json' };
 import { startMemory } from './memory.mjs';
 import { createCommunity } from './community.mjs';
@@ -31,6 +31,7 @@ import { createAgyUsage } from './agy-usage.mjs';
 import { CATALOG } from './agents.mjs';
 import { watchIdle } from './idle.mjs';
 import { reportFailure } from './failures.mjs';
+import { AUTOMATIC, updateLimit } from './memory-limit.mjs';
 
 const windowsHost = fileURLToPath(new URL('../../scripts/windows-host.ps1', import.meta.url));
 
@@ -307,9 +308,8 @@ server.stopsUnused = Boolean(idleSeconds);
 if (idleSeconds) watchIdle({ seconds: idleSeconds, servers: () => [server, server.remote].filter(Boolean), turns: () => server.chat.turning() > 0 || server.linksWaiting(), stop });
 // On Windows the task's host waits on the daemon and writes gone; ending the task (restart, update, logoff) ends both.
 events.open(blackBox, { proc: 'daemon', version: pkg.version, hosted: windows });
-// The chats' scopes sit in p9.slice under the user manager. A daemon started outside it (an ssh or tty login, a CI runner)
-// still has that manager start them there, so the slice is found from the uid when not from the daemon's own cgroup.
-const uid = process.getuid?.();
-const chatSlice = findCgroup().slice ?? (hasUserManager() ? path.join('/sys/fs/cgroup/user.slice', `user-${uid}.slice`, `user@${uid}.service`, SLICE) : null);
-startHeartbeat({ record: (event) => events.record(blackBox, event), sample: serviceSample({ running: () => server.chat.running(), slice: chatSlice }) });
+startHeartbeat({ record: (event) => events.record(blackBox, event), sample: serviceSample({ running: () => server.chat.running(), slice: chatSlice() }) });
 console.log('P9_READY');
+// After the start, so a slow systemd never delays it. A daemon with no slice file has nothing to update.
+updateLimit().then((was) => { if (was) console.error(JSON.stringify({ event: 'P9_LIMIT', was, now: AUTOMATIC + '%' })); },
+  (error) => console.error(JSON.stringify({ event: 'P9_LIMIT', error: String(error?.message ?? error).slice(0, 300) })));
