@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { atEnd, columnHeight, follow, gap, movedUp, readAt, refit, restTop } from '../apps/web/src/next/stick.mjs';
+import { atEnd, columnHeight, follow, gap, movedUp, readAt, refit, restTop, trim } from '../apps/web/src/next/stick.mjs';
 
 // A scroller as a browser keeps it: a write clamps to the end, and a touch screen's bounce can report scrollTop past it.
 function scroller(scrollTop, scrollHeight = 2000, clientHeight = 800) {
@@ -58,10 +58,11 @@ test('stick to the bottom: the blank kept under a short chat is not its height, 
   assert.equal(el.scrollTop, 700, 'measuring leaves the view');
   assert.equal(refit(el, col, 100), 600, 'text 100 shorter brings the view up with its last line');
   el.top = 400;
-  assert.equal(refit(el, col), 400);
+  el.writes = 0; trim(el, col);
   assert.equal(gap(el), 0, 'a scroll up leaves only the blank in view');
   el.top = 150;
-  assert.equal(refit(el, col), 150);
+  trim(el, col);
+  assert.deepEqual([el.top, el.writes], [150, 0], 'a scroll up is never written over');
   assert.equal(col.style.minHeight, '', 'no blank in view, none kept');
   assert.equal(gap(el), 50, 'the end is the last line');
   readAt(el, col, 700); col.text = 100;

@@ -111,7 +111,7 @@ import type { UserAsk } from "./ask-block"
 const AskBlock = lazy(() => import("./ask-block").then((m) => ({ default: m.AskBlock })))
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
-import { atEnd, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, refit, restTop } from "./stick.mjs"
+import { atEnd, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, refit, restTop, trim } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { askingChat } from "../phone-projects.mjs"
@@ -1922,6 +1922,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     for (const g of got) if (g.dir && g.file) void queueAdd((id) => addFolder(id, g.file!).then(() => true))
   }
 
+  // Hide steps, kept on this computer under the old screen's key (both screens share it).
+  const [hideSteps, setHideSteps] = React.useState(() => { try { return localStorage.getItem("p9-hide-steps") === "1" } catch { return false } })
   // The transcript follows its newest line only while the reader is at the bottom (a new row or a reply growing in
   // place); scrolled up to read, it stays put. Opening a chat starts at the bottom.
   const followRef = React.useRef(true)
@@ -1942,7 +1944,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
   // The chat's text: the column without the back lane's line (an older page can add to it) and without a kept blank.
   const textHeight = (el: HTMLElement) => (threadColRef.current ? columnHeight(el, threadColRef.current) : 0) - laneHeight(el)
-  const textRef = React.useRef(0) // its height when the blank was last fitted
+  const textRef = React.useRef(0) // its height when the view was last placed on a blank
   // Show earlier pressed: how far the view's top was from the chat's last line, kept until the older page is drawn.
   const earlierRef = React.useRef<{ below: number; pages?: number } | null>(null)
   // Show earlier's page went in above (the store counted one more page): the reader stays where they were (the old screen's
@@ -1976,12 +1978,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (followRef.current) {
       if (movedUp(el)) followRef.current = false
       else {
-        if (column?.style.minHeight) { const text = textHeight(el); refit(el, column, Math.max(0, textRef.current - text)); textRef.current = text }
+        if (column?.style.minHeight) { const text = textHeight(el); refit(el, column, Math.max(0, textRef.current - text)); textRef.current = Math.min(textRef.current, text) }
         readTopRef.current = follow(el)
       }
     }
     if (earlierRef.current) earlierRef.current.below = textHeight(el) - el.scrollTop // lines new below while the page loads
-  }, [activeChat?.id, activeChat?.messages, messageCount, chatShown, shortDraw])
+  }, [activeChat?.id, activeChat?.messages, messageCount, chatShown, shortDraw, hideSteps])
   // A footer page (Usage, Terminal, Split view), Mission or a hidden chat clamps the scroll to the top; showing the chat
   // again puts the reader back where they were, or at the bottom when they were following.
   React.useLayoutEffect(() => {
@@ -2130,8 +2132,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [renaming, setRenaming] = React.useState<{ id: string; title: string } | null>(null)
   // A picture shown full size, with the chat's others to step through; it stays while the dialog fades out.
   const [picture, setPicture] = React.useState<PictureAt | null>(null)
-  // Hide steps, kept on this computer under the old screen's key (both screens share it).
-  const [hideSteps, setHideSteps] = React.useState(() => { try { return localStorage.getItem("p9-hide-steps") === "1" } catch { return false } })
   // Its comments (the old screen's one comment state): the same chat and text keep them, as a Plan and its Markdown copy do.
   const [notes, setNotes] = React.useState<ArtNotes | null>(null)
   const openArtifact = (a: Artifact, list?: boolean) => {
@@ -3377,7 +3377,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               // The reader wins over the follow: any move up stops it (else the next line pulls the view back down mid-scroll and
               // it jumps), and only the end itself starts it again: a redraw that shifts a view short of the end down a little
               // is not the reader going back. A move up that only shrinking content made sits at the bottom, so it does not count.
-              if (threadColRef.current && restTop(el) < readTopRef.current) refit(el, threadColRef.current)
+              if (threadColRef.current && restTop(el) < readTopRef.current) trim(el, threadColRef.current)
               if (movedUp(el)) followRef.current = false
               else if (atEnd(el)) followRef.current = true
               readTopRef.current = restTop(el)

@@ -1867,7 +1867,8 @@ async function shortChat(t) {
   // 250 short messages, then two questions whose replies are a page of events each and one line on the screen.
   const turn = (from, ask) => [ev(from, A, 'user', { text: ask }), ...Array.from({ length: 199 }, (_, i) => ev(from + 1 + i, A, 'update',
     { sessionUpdate: 'agent_message_chunk', messageId: 'r' + from, content: { type: 'text', text: '.' } }))];
-  const HISTORY = [...Array.from({ length: 250 }, (_, i) => ev(i + 1, A, 'user', { text: 'm' + (i + 1) })), ...turn(251, 'ask one'), ...turn(451, 'ask two')];
+  const HISTORY = [...Array.from({ length: 250 }, (_, i) => i === 239 ? ev(240, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 's', title: 'Run the build', kind: 'execute', status: 'completed' })
+    : ev(i + 1, A, 'user', { text: 'm' + (i + 1) })), ...turn(251, 'ask one'), ...turn(451, 'ask two')];
   await page.addInitScript(({ LIST, HISTORY, A }) => {
     const later = []; let cur = 650;
     window.push = text => { cur++; later.push({ conversation: A, type: 'user', at: Date.now(), data: { text }, cursor: cur }); };
@@ -1936,6 +1937,10 @@ test('/next: the blank Show earlier keeps under a short chat fills with new mess
   await near('ask two', start, 'a new message goes into the blank');
   await reload();
   await oldest();
+  const read = await y('ask two'), tall = () => scroller.evaluate(e => [...e.querySelector('[data-slot="thread-column"]').children].reduce((n, c) => n + c.offsetHeight, 0)), whole = await tall();
+  await page.locator('[data-slot="steps-button"]').click(); await drawn();
+  assert.ok(await tall() < whole, 'the steps are hidden');
+  await near('ask two', read, 'steps hidden above leave the text read where it was');
   await reload();
   await near('ask two', start, 'a reload shows the chat as it opened, not the blank');
   await oldest();
