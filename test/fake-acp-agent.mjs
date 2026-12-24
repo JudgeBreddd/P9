@@ -326,6 +326,7 @@ const connection = acp.connectAgent(stream, {
     const say = (reply) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } } });
     for (const block of params.prompt) if (block.type === 'text' && block.text.startsWith(NOTE) && block.text.includes(']\n\n')) await say('note:' + block.text.slice(block.text.indexOf(']\n\n') + 3).trim());
     if (text === 'crash') process.exit(3);
+    if (text.startsWith('title ')) { await say('named'); await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'session_info_update', title: text.slice(6) } }); return { stopReason: 'end_turn' }; } // names the chat, as the adapters do after a first turn
     if (text === 'in two') { await say('one '); await new Promise((resolve) => setTimeout(resolve, 600)); await say('two'); return { stopReason: 'end_turn' }; } // a reply stored as two events
     if (text === 'recall') { await say('recall:' + forkHistory(sessionId).join(',')); return { stopReason: 'end_turn' }; }
     // Git text (git-actions.mjs write): answers with what the writer session was started on and what the prompt held, so a

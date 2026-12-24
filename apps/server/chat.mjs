@@ -127,7 +127,7 @@ export async function keepOldPhotos(state, ownership) {
 const START_MS = 45_000;
 const PING_MS = 60_000; // how long a keep-warm message may take before it is cancelled
 // What the agent says back to it: not kept in the chat. Its settings, mode, commands and a compaction still arrive.
-const WARM_SAID = new Set(['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan', 'usage_update', 'session_info_update']);
+const WARM_SAID = new Set(['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan', 'usage_update', 'session_info_update', 'cursor_update']);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // contracts.md rule 1: without elicitation.form both adapters silently skip questions. fs and terminal stay off:
 // agents read, write and run under their own permission checks.
@@ -488,8 +488,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const listBaseAll = db.prepare(`SELECT ${listBaseCols} FROM conversations c`);
   const listBaseOnly = db.prepare(`SELECT ${listBaseCols} FROM conversations c WHERE c.id IN (SELECT value FROM json_each(?))`);
   const allPrefsStmt = db.prepare("SELECT key, value FROM prefs WHERE key NOT LIKE 'quick-note:%'"); // a note is long and the list never reads it
+  // used is never before the chat was made: a fork's copied events keep the times of the original's.
   const listMetaStmt = db.prepare(`SELECT
-    COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) AND NOT (type IN ('update', 'usage') AND data LIKE '%"p9/ledger"%') ORDER BY cursor DESC LIMIT 1), ?2) AS used,
+    MAX(COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) AND NOT (type IN ('update', 'usage') AND data LIKE '%"p9/ledger"%') ORDER BY cursor DESC LIMIT 1), ?2), ?2) AS used,
     EXISTS (SELECT 1 FROM events WHERE conversation = ?1 AND type = 'user') AS sent,
     NULLIF(MAX(COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND COALESCE(json_array_length(data, '$.held'), 0) = 0 ORDER BY cursor DESC LIMIT 1), 0),
       COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type = 'held' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND data ->> '$.again' IS NULL ORDER BY cursor DESC LIMIT 1), 0)), 0) AS said,
@@ -1962,6 +1963,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const lastPicks = (id) => ({ config: lastOf(id, 'config'), mode: lastOf(id, 'mode')?.mode });
   // A chat made by Fork that has not started yet: { from, session, cursorId? }, the original's session and the point to cut at.
   const forkOf = (id) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('fork:' + id)?.value ?? 'null'); } catch { return null; } };
+  // Whether a chat got a message, a reply or a tool call after event `through`.
+  const wentOn = (id, through) => !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND (type = 'user' OR (type = 'update' AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'tool_call'))) LIMIT 1").get(id, through ?? 0);
   // Where a chat can be forked at the reply holding event `at` (any piece of it; a long reply is stored in several): the
   // agent's fork point that follows it with no tool call and no message between, and the last event that still belongs
   // to that reply (through). A reply with no point forks only when it is the newest and no turn runs: the agent then
@@ -2511,13 +2514,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           tellMode(session, conversation.provider);
         }
         // Both adapters name the chat after its first turn (session_info_update.title); kept so the tab and list show it.
+        // A fork keeps "Fork of ...": the agent would name it as it named the original.
         if (update?.sessionUpdate === 'session_info_update' && typeof update.title === 'string') {
           const title = update.title.replace(/\s+/g, ' ').trim().slice(0, 120);
           // A name the user gave (N1, the rename route's 'renamed' event) is kept. O172: so is a sprint chat's role name
           // (a worker started under a roles.json key, titled by it; a lead, titled by its sprint): the rows and the Sprint
           // panel say which chat is which role. So do a front chat and its back lane: they outlive their first task.
           // The user's rename still names any chat.
-          if (title && !conversation.key && !sprintFiles.exists(conversation.id) && !api.front(conversation.id) && !api.laneOf(conversation.id)) db.prepare("UPDATE conversations SET title = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM events WHERE conversation = ? AND type = 'renamed')").run(title, conversation.id, conversation.id);
+          if (title && !conversation.key && !sprintFiles.exists(conversation.id) && !api.front(conversation.id) && !api.laneOf(conversation.id)) db.prepare("UPDATE conversations SET title = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM events WHERE conversation = ? AND type IN ('renamed', 'forked'))").run(title, conversation.id, conversation.id);
         }
         compacted.seen(session, conversation.id, update);
         compacted(session, conversation.id, update);
@@ -2655,6 +2659,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const fork = forkOf(conversation.id), was = fork && lastPicks(conversation.id);
           session.forking = !!fork;
           if (fork && !init.agentCapabilities?.sessionCapabilities?.fork) throw new Error(SHORT[conversation.provider] + ' cannot fork a chat.');
+          // With no point from the agent the cut is the end of the original's session, which is only this fork's history while
+          // the original has not gone on.
+          if (fork && !fork.cursorId && wentOn(fork.from, fork.through)) throw new Error('The original chat has gone on since, and ' + SHORT[conversation.provider] + ' gave no point to cut it at. Delete this chat and fork the original again.');
           const start = { cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) };
           const created = await bounded(fork ? session.agent.forkSession({ sessionId: fork.session, ...(fork.cursorId && { cursorId: fork.cursorId }), ...start }) : session.agent.newSession(start));
           session.sessionId = created.sessionId;
@@ -3989,12 +3996,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         ...(conversation.project && { project: conversation.project }), ...(profile && { profile: profile.id, model: profile.model }) });
       if (made.status !== 201) return made;
       const fork = made.conversation;
-      emit(fork, 'forked', { from: id, title: conversation.title });
+      // Read again: a turn may have started while the chat was made.
       flushChunks(id);
+      const cut = forkPoint(row(id), body.at);
+      if (!cut) { await projects.chats.delete(fork); return refused(409, 'fork-unavailable'); }
+      const repo = repoOf(id);
+      emit(fork, 'forked', { from: id, title: conversation.title });
       db.exec('BEGIN');
       try {
-        ledger.copy(id, fork, point.through);
-        db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('fork:' + fork, JSON.stringify({ from: id, session: conversation.session, ...(point.cursorId && { cursorId: point.cursorId }) }));
+        ledger.copy(id, fork, cut.through);
+        db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('fork:' + fork, JSON.stringify({ from: id, session: conversation.session, through: cut.through, ...(cut.cursorId && { cursorId: cut.cursorId }) }));
+        if (repo) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('repo:' + fork, repo);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); await projects.chats.delete(fork); throw error; }
       indexLater();
