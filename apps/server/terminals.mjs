@@ -36,6 +36,38 @@ export function createTerminals({ ledger, workspace, lifecycle, socket, platform
     : `P9 has no terminal for ${platform === 'darwin' ? 'macOS' : platform} yet.`);
 }
 
+// The ledger's terminals, and the steps every start takes: make(id) opens the shell (or answers why it cannot), undo(id)
+// ends one that was made but whose line was not typed.
+function terminalRows({ ledger, lifecycle }) {
+  const db = ledger.db;
+  db.exec(`CREATE TABLE IF NOT EXISTS terminals
+    (id TEXT PRIMARY KEY, state TEXT NOT NULL, created INTEGER NOT NULL);`);
+  const set = (id, state) => db.prepare('UPDATE terminals SET state = ? WHERE id = ?').run(state, id);
+  return {
+    db, set,
+    known: (id) => ID.test(id) && db.prepare('SELECT state FROM terminals WHERE id = ?').get(id),
+    list: async () => db.prepare('SELECT id, state, created FROM terminals ORDER BY created').all(),
+    async create(body, make, undo) {
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) return { status: 400, error: 'request-refused' };
+      const release = lifecycle.begin();
+      if (!release) return { status: 503, error: lifecycle.refusal() };
+      const id = randomUUID();
+      try {
+        stillAuthorized();
+        db.prepare("INSERT INTO terminals VALUES (?, 'starting', ?)").run(id, Date.now());
+        const refused = await make(id);
+        set(id, refused ? 'stopped' : 'running');
+        return refused ?? { status: 201, terminal: id };
+      } catch (error) {
+        if (error.message === 'session-ended') { set(id, 'stopped'); throw error; }
+        await undo?.(id);
+        set(id, 'cleanup-failed');
+        return { status: 500, error: 'terminal-start-failed' };
+      } finally { release(); }
+    },
+  };
+}
+
 function unavailable(reason) {
   const refused = { status: 503, error: 'terminal-unavailable', reason };
   return {
@@ -49,9 +81,7 @@ function unavailable(reason) {
 
 function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
   if (!SOCKET.test(socket)) throw new Error('invalid-tmux-socket');
-  const db = ledger.db;
-  db.exec(`CREATE TABLE IF NOT EXISTS terminals
-    (id TEXT PRIMARY KEY, state TEXT NOT NULL, created INTEGER NOT NULL);`);
+  const rows = terminalRows({ ledger, lifecycle }), { db, set } = rows;
   // A missing tmux binary is its own error, so the clients can say "tmux not found" instead of a bare "unavailable".
   const tmux = (args, timeout = 3000) => run('tmux', ['-L', socket, ...args], { env: childEnv(), timeout })
     .catch((error) => { throw error.code === 'ENOENT' && error.syscall === 'spawn tmux' ? new Error('tmux-not-found') : error; });
@@ -103,16 +133,16 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
     }
     throw new Error('tmux-server-start-failed');
   })().finally(() => { starting = null; });
-  const name = (id) => `p9-${id}`;
+  const name = (id) => `p9-${id}`, pane = (id) => '=' + name(id) + ':';
+  const kill = (session) => tmux(['kill-session', '-t', '=' + session]).catch(() => {});
   const idFrom = (session) => session.slice(3);
 
   const recover = async () => {
     const real = await sessions();
-    const rows = new Map(db.prepare('SELECT id, state FROM terminals').all().map((row) => [row.id, row.state]));
+    const known = db.prepare('SELECT id FROM terminals').all().map((row) => row.id);
     // Only IDs already in the ledger come back; a stray p9- session on the socket is never adopted (Stop All still ends it).
-    for (const session of real) if (rows.has(idFrom(session))) db.prepare("UPDATE terminals SET state = 'running' WHERE id = ?").run(idFrom(session));
     const present = new Set(real.map(idFrom));
-    for (const id of rows.keys()) if (!present.has(id)) db.prepare("UPDATE terminals SET state = 'stopped' WHERE id = ?").run(id);
+    for (const id of known) set(id, present.has(id) ? 'running' : 'stopped');
   };
   let recovered = recover();
   // A failed tmux query must not end the daemon as an unhandled rejection; every route still awaits it and fails.
@@ -126,13 +156,7 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
   // skip a desktop-only greeting). The tmux server's shared environment is not changed.
   async function create(body, start = {}) {
     try { await ready(); } catch (error) { if (error.message === 'tmux-not-found') return { status: 503, error: 'tmux-not-found' }; throw error; }
-    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) return { status: 400, error: 'request-refused' };
-    const release = lifecycle.begin();
-    if (!release) return { status: 503, error: lifecycle.refusal() };
-    const id = randomUUID();
-    try {
-      stillAuthorized();
-      db.prepare("INSERT INTO terminals VALUES (?, 'starting', ?)").run(id, Date.now());
+    return rows.create(body, async (id) => {
       await ensureServer();
       stillAuthorized();
       // -e PATH: a tmux server an older P9 started keeps its own PATH, without P9's bin folder (item 15).
@@ -141,17 +165,9 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
       const quiet = !greeting(), shell = quiet ? await quietShell() : [];
       await tmux(['new-session', '-d', '-s', name(id), '-c', tmuxPath(start.cwd ?? workspace), '-e', 'PATH=' + childEnv().PATH, ...(start.phone ? ['-e', 'P9_PHONE=1'] : []),
         ...(quiet ? ['-e', 'P9_NO_GREETING=1'] : []), ...shell]);
-      if (start.typed) await tmux(['send-keys', '-t', '=' + name(id) + ':', '-l', start.typed]);
-      if (start.typed && start.run) await tmux(['send-keys', '-t', '=' + name(id) + ':', 'Enter']);
-      db.prepare("UPDATE terminals SET state = 'running' WHERE id = ?").run(id);
-      return { status: 201, terminal: id };
-    } catch (error) {
-      if (error.message === 'session-ended') { db.prepare("UPDATE terminals SET state = 'stopped' WHERE id = ?").run(id); throw error; }
-      // Made, but its line was not typed: nothing would know what it is, so it ends here.
-      await tmux(['kill-session', '-t', '=' + name(id)]).catch(() => {});
-      db.prepare("UPDATE terminals SET state = 'cleanup-failed' WHERE id = ?").run(id);
-      return { status: 500, error: 'terminal-start-failed' };
-    } finally { release(); }
+      if (start.typed) await tmux(['send-keys', '-t', pane(id), '-l', start.typed]);
+      if (start.typed && start.run) await tmux(['send-keys', '-t', pane(id), 'Enter']);
+    }, (id) => kill(name(id)));
   }
 
   async function quietShell() {
@@ -162,13 +178,12 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
 
   async function stop(id) {
     await recovered;
-    if (!ID.test(id) || !db.prepare('SELECT id FROM terminals WHERE id = ?').get(id)) return { status: 404, error: 'unknown-terminal' };
+    if (!rows.known(id)) return { status: 404, error: 'unknown-terminal' };
     // ponytail: Stop Session ends the terminal's panes; a job a pane detached (nohup, setsid) lives until Stop All.
     stillAuthorized();
-    await tmux(['kill-session', '-t', '=' + name(id)]).catch(() => {});
-    const left = await sessions();
-    const result = left.includes(name(id)) ? 'cleanup-failed' : 'stopped';
-    db.prepare('UPDATE terminals SET state = ? WHERE id = ?').run(result, id);
+    await kill(name(id));
+    const result = (await sessions()).includes(name(id)) ? 'cleanup-failed' : 'stopped';
+    set(id, result);
     return { status: result === 'stopped' ? 200 : 500, result };
   }
 
@@ -177,7 +192,7 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
     const running = hasUserManager() ? await owner() : {}; // before the sessions end: the server exits with its last one
     const owned = await sessions();
     stillAuthorized();
-    await Promise.all(owned.map((session) => tmux(['kill-session', '-t', '=' + session]).catch(() => {})));
+    await Promise.all(owned.map(kill));
     let server = 'inactive';
     if (hasUserManager()) {
       stillAuthorized();
@@ -186,7 +201,7 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
       server = panes ? (await Promise.all([unit, slice, ...panes].map((which) => serverState(which)))).find((state) => !gone(state)) ?? 'inactive' : 'query-failed';
     }
     const left = await sessions();
-    for (const session of owned) db.prepare('UPDATE terminals SET state = ? WHERE id = ?').run(left.includes(session) ? 'cleanup-failed' : 'stopped', idFrom(session));
+    for (const session of owned) set(idFrom(session), left.includes(session) ? 'cleanup-failed' : 'stopped');
     return left.length || !gone(server) ? 'cleanup-failed' : 'stopped';
   }
 
@@ -194,11 +209,11 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
   // input goes back as send-keys -H, so no byte is ever parsed as a tmux command.
   const attach = (id, ws, raw) => serve(ws, raw, uptime, async ({ end, usable, send }) => {
     await recovered.catch(() => {});
-    const row = ID.test(id) && db.prepare("SELECT state FROM terminals WHERE id = ?").get(id);
-    let live = row?.state === 'running';
+    const was = rows.known(id)?.state === 'running';
+    let live = was;
     // A shell that exited by itself leaves its row 'running'; the ledger learns it here and the ID reads as stopped.
     if (live) try { live = (await sessions()).includes(name(id)); } catch { return end(1011, 'terminal-query-failed'); }
-    if (row?.state === 'running' && !live) db.prepare("UPDATE terminals SET state = 'stopped' WHERE id = ?").run(id);
+    if (was && !live) set(id, 'stopped');
     if (!usable()) return end(1000, 'closed');
     if (!live) return end(4404, 'unknown-terminal');
     const client = spawn('tmux', ['-L', socket, '-C', 'attach-session', '-t', '=' + name(id)], { env: childEnv(), stdio: ['pipe', 'pipe', 'ignore'] });
@@ -221,7 +236,7 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
     const snapshot = () => {
       if (waiting) return;
       waiting = true; snapping++; held ??= [];
-      drawn = drawn.then(() => { waiting = false; return Promise.all([tmux(['capture-pane', '-p', '-e', '-S', '-2000', '-t', '=' + name(id) + ':']), tmux(['display-message', '-p', '-t', '=' + name(id) + ':', '#{cursor_x} #{cursor_y}'])]); })
+      drawn = drawn.then(() => { waiting = false; return Promise.all([tmux(['capture-pane', '-p', '-e', '-S', '-2000', '-t', pane(id)]), tmux(['display-message', '-p', '-t', pane(id), '#{cursor_x} #{cursor_y}'])]); })
         .then(([screen, cursor]) => {
           const [x, y] = cursor.stdout.trim().split(' ').map(Number);
           send(Buffer.from('\x1b[3J\x1b[2J\x1b[H' + screen.stdout.replace(/\n$/, '').split('\n').join('\x1b[0m\r\n') + '\x1b[0m\x1b[' + (y + 1) + ';' + (x + 1) + 'H'));
@@ -249,18 +264,18 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
     client.once('exit', () => {
       if (killed) return;
       // The shell can exit between the lookup and attach-session; the ledger learns it here, not at the next attach.
-      sessions().then((list) => { if (!list.includes(name(id))) db.prepare("UPDATE terminals SET state = 'stopped' WHERE id = ?").run(id); }, () => {})
+      sessions().then((list) => { if (!list.includes(name(id))) set(id, 'stopped'); }, () => {})
         .finally(() => end(1000, 'terminal-ended'));
     });
     return {
-      keys: (bytes) => write('send-keys -t =' + name(id) + ': -H ' + [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join(' ') + '\n'),
+      keys: (bytes) => write('send-keys -t ' + pane(id) + ' -H ' + [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join(' ') + '\n'),
       resize: (size) => write('refresh-client -C ' + size + '\n'),
       kill: () => { killed = true; client.kill(); },
     };
   });
 
   return {
-    list: async () => { await ready(); return db.prepare('SELECT id, state, created FROM terminals ORDER BY created').all(); },
+    list: async () => { await ready(); return rows.list(); },
     create,
     stop,
     stopAll,
@@ -278,58 +293,41 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
 // and the ledger marks them stopped at start. A closed window or dock only detaches: the shell keeps running, and the
 // next attach gets its recent output replayed.
 function conptyTerminals({ ledger, workspace, lifecycle, greeting }) {
-  const db = ledger.db;
-  db.exec(`CREATE TABLE IF NOT EXISTS terminals
-    (id TEXT PRIMARY KEY, state TEXT NOT NULL, created INTEGER NOT NULL);`);
+  const { db, set, known, list, create: made } = terminalRows({ ledger, lifecycle });
   db.prepare("UPDATE terminals SET state = 'stopped' WHERE state != 'stopped'").run();
   const live = new Map();
   // ponytail: replay is the last 256 KiB of raw output, which can start mid escape sequence; a redraw (cls) clears it.
   const REPLAY = 256 * 1024;
 
-  async function create(body, start = {}) {
-    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) return { status: 400, error: 'request-refused' };
-    const release = lifecycle.begin();
-    if (!release) return { status: 503, error: lifecycle.refusal() };
-    const id = randomUUID();
-    try {
-      stillAuthorized();
-      db.prepare("INSERT INTO terminals VALUES (?, 'starting', ?)").run(id, Date.now());
-      let pty;
-      // PowerShell always starts with -NoLogo (conpty.mjs); a hidden welcome message adds P9_NO_GREETING=1 for a profile to check.
-      try { pty = await conpty.spawnPty({ cwd: start.cwd ?? workspace, env: { ...childEnv(), ...(start.phone ? { P9_PHONE: '1' } : {}), ...(greeting() ? {} : { P9_NO_GREETING: '1' }) } }); } catch (error) {
-        // spawnPty undoes its own partial start, so nothing is left running.
-        db.prepare("UPDATE terminals SET state = 'stopped' WHERE id = ?").run(id);
-        return { status: 503, error: 'terminal-unavailable', reason: 'The Windows terminal did not start: ' + String(error.message).slice(0, 200) };
-      }
-      const terminal = { pty, attached: new Set(), replay: [], replayBytes: 0 };
-      live.set(id, terminal);
-      pty.output.on('data', (bytes) => {
-        terminal.replay.push(bytes);
-        terminal.replayBytes += bytes.length;
-        while (terminal.replayBytes > REPLAY && terminal.replay.length > 1) terminal.replayBytes -= terminal.replay.shift().length;
-        for (const { send } of terminal.attached) send(bytes);
-      });
-      pty.exited.then(() => {
-        live.delete(id);
-        db.prepare("UPDATE terminals SET state = 'stopped' WHERE id = ?").run(id);
-        for (const { end } of terminal.attached) end(1000, 'terminal-ended');
-      });
-      if (start.typed) pty.write(Buffer.from(start.typed + (start.run ? '\r' : '')));
-      db.prepare("UPDATE terminals SET state = 'running' WHERE id = ?").run(id);
-      return { status: 201, terminal: id };
-    } catch (error) {
-      if (error.message === 'session-ended') { db.prepare("UPDATE terminals SET state = 'stopped' WHERE id = ?").run(id); throw error; }
-      db.prepare("UPDATE terminals SET state = 'cleanup-failed' WHERE id = ?").run(id);
-      return { status: 500, error: 'terminal-start-failed' };
-    } finally { release(); }
-  }
+  const create = (body, start = {}) => made(body, async (id) => {
+    let pty;
+    // PowerShell always starts with -NoLogo (conpty.mjs); a hidden welcome message adds P9_NO_GREETING=1 for a profile to check.
+    try { pty = await conpty.spawnPty({ cwd: start.cwd ?? workspace, env: { ...childEnv(), ...(start.phone ? { P9_PHONE: '1' } : {}), ...(greeting() ? {} : { P9_NO_GREETING: '1' }) } }); } catch (error) {
+      // spawnPty undoes its own partial start, so nothing is left running.
+      return { status: 503, error: 'terminal-unavailable', reason: 'The Windows terminal did not start: ' + String(error.message).slice(0, 200) };
+    }
+    const terminal = { pty, attached: new Set(), replay: [], replayBytes: 0 };
+    live.set(id, terminal);
+    pty.output.on('data', (bytes) => {
+      terminal.replay.push(bytes);
+      terminal.replayBytes += bytes.length;
+      while (terminal.replayBytes > REPLAY && terminal.replay.length > 1) terminal.replayBytes -= terminal.replay.shift().length;
+      for (const { send } of terminal.attached) send(bytes);
+    });
+    pty.exited.then(() => {
+      live.delete(id);
+      set(id, 'stopped');
+      for (const { end } of terminal.attached) end(1000, 'terminal-ended');
+    });
+    if (start.typed) pty.write(Buffer.from(start.typed + (start.run ? '\r' : '')));
+  });
 
   async function stop(id) {
-    if (!ID.test(id) || !db.prepare('SELECT id FROM terminals WHERE id = ?').get(id)) return { status: 404, error: 'unknown-terminal' };
+    if (!known(id)) return { status: 404, error: 'unknown-terminal' };
     stillAuthorized();
     // The job ends the shell and everything it started, detached jobs included.
     await live.get(id)?.pty.kill();
-    db.prepare("UPDATE terminals SET state = 'stopped' WHERE id = ?").run(id);
+    set(id, 'stopped');
     return { status: 200, result: 'stopped' };
   }
 
@@ -356,13 +354,7 @@ function conptyTerminals({ ledger, workspace, lifecycle, greeting }) {
     };
   });
 
-  return {
-    list: async () => db.prepare('SELECT id, state, created FROM terminals ORDER BY created').all(),
-    create,
-    stop,
-    stopAll,
-    attach,
-  };
+  return { list, create, stop, stopAll, attach };
 }
 
 // The lease clock on Linux: CLOCK_BOOTTIME in milliseconds.
