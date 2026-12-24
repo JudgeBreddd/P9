@@ -329,7 +329,7 @@ body {
 
 ::highlight(p9-personal-one) {
   background-color: var(--status-amber);
-  color: var(--status-amber-bg);
+  color: var(--background);
 }
 
 /* A reply drawn as Markdown (NextApp Markdown): spacing, lists, quotes, code, tables and links come from @duwop/typeset

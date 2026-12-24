@@ -16,12 +16,12 @@ const PULL = { repo: 'example/shop', number: 13, kind: 'pull', url: 'https://git
   head: 'a'.repeat(40), body: `Built in ${HOME}/shop. The placeholder /ho${'me'}/user/shop is fine.\n\n[Notes](https://files.example.com/kestrel)`, checks: [], commits: [], comments: [{ id: 1, body: `Call ${PHONE} first.`, author: 'ann', at: '2026-12-01T08:00:00Z' }], commentsIncomplete: false, canMerge: true };
 const still = (page) => page.evaluate(async () => { await new Promise(r => setTimeout(r, 400)); await Promise.race([Promise.allSettled(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished)), new Promise(r => setTimeout(r, 3000))]); });
 
-async function openPull(t, { server, browser }, { phone = false, pull = {}, talk = { status: 200, body: TALK }, diff = { status: 200, body: { diff: DIFF, truncated: false } }, words = { status: 200, body: { words: 'Kestrel' } } } = {}) {
+async function openPull(t, { server, browser }, { phone = false, pull = {}, talk = { status: 200, body: TALK }, hold = false, diff = { status: 200, body: { diff: DIFF, truncated: false } }, words = { status: 200, body: { words: 'Kestrel' } } } = {}) {
   const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1440, height: 900 } });
   t.after(() => context.close());
   const page = await context.newPage(), errors = []; page.on('pageerror', e => errors.push(e.message));
   const history = HISTORY.map(e => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: 'Look at #13.' } } } : e);
-  await page.addInitScript(({ list, history, ...given }) => {
+  await page.addInitScript(({ hold, list, history, ...given }) => {
     Object.assign(window, given, { diffs: 0, others: [] });
     window.p9 = { chat: async (action, body) => {
       if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
@@ -29,12 +29,13 @@ async function openPull(t, { server, browser }, { phone = false, pull = {}, talk
       if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
       if (action === 'githubReference' && body.diff) { window.diffs++; return structuredClone(window.diff); }
       if (action === 'githubReference') return { status: 200, body: structuredClone(window.pull) };
-      if (action === 'githubComments' && !body.act) return structuredClone(window.talk);
+      if (action === 'githubComments' && !body.act) { await window.held; return structuredClone(window.talk); }
       if (action === 'prWords') { if ('words' in body) window.others.push(action); return window.words; }
       if (action === 'prompt' || body.act) window.others.push(action);
       return new Promise(() => {});
     } };
-  }, { list: LIST, history, pull: { ...PULL, ...pull }, talk, diff, words });
+    if (hold) window.held = new Promise(r => { window.release = r; });
+  }, { hold, list: LIST, history, pull: { ...PULL, ...pull }, talk, diff, words });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: '#13', exact: true }).first();
   for (let left = 6; ; left--) {
@@ -76,7 +77,7 @@ test('it counts what is there and steps through it across the tabs, each one mar
 test('nothing found never says clean, and what was not read is named', { timeout: 90000 }, async (t) => {
   const dist = await openDist(t), none = { pull: { body: 'Cards keep their cents.', comments: [] }, talk: { status: 200, body: { ...TALK, comments: [], reviews: [], threads: [] } }, diff: { status: 200, body: { diff: 'diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n+ok\n', truncated: true } } };
   const cut = await openPull(t, dist, none);
-  await cut.strip.getByText('Nothing found by the check. It can miss things.').waitFor(); await cut.strip.getByText('The diff is longer than P9 reads, so the rest of it was not checked.').waitFor();
+  await cut.strip.getByText('Nothing found in the description, comments or added lines. It can miss things.').waitFor(); await cut.strip.getByText('The diff is longer than P9 reads, so the rest of it was not checked.').waitFor();
   assert.doesNotMatch(await cut.strip.innerText(), /clean|safe/i); assert.equal(await cut.next.count(), 0); await cut.shot('marks-none-desktop');
   const bad = await openPull(t, dist, { ...none, diff: { status: 502, body: { error: 'gh-error' } }, talk: { status: 404, body: {} }, words: { status: 503, body: {} } });
   await bad.strip.getByText('The diff could not be read, so it was not checked. Some comments, or the end of a long text, were not read, so they were not checked. Your own words could not be read, so they were not checked.').waitFor();
@@ -84,6 +85,34 @@ test('nothing found never says clean, and what was not read is named', { timeout
   await bad.strip.getByRole('button', { name: 'Read the diff again' }).click(); await bad.strip.getByText('1 thing to check', { exact: true }).waitFor();
   assert.equal(await bad.strip.getByText('The diff could not be read').count(), 0);
   assert.deepEqual([...cut.errors, ...bad.errors], []);
+});
+
+test('a step stays on what it named while the comments arrive, and comments that could not be read again are named', { timeout: 90000 }, async (t) => {
+  const p = await openPull(t, await openDist(t), { hold: true, pull: { body: 'Cards.', comments: [], failed: 'gh-error' } });
+  await p.strip.getByText('2 things to check so far', { exact: true }).waitFor(); await p.next.click(); await p.at(KEY); await p.strip.getByText('1 of 2. Key in cart.mjs:122').waitFor();
+  await p.page.evaluate(() => window.release()); await p.strip.getByText('5 of 6. Key in cart.mjs:122').waitFor(); await p.at(KEY);
+  // Another open view's marks are in the same list: this one leaves them there.
+  await p.page.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.body.appendChild(Object.assign(document.createElement('p'), { textContent: 'another view' }))); CSS.highlights.get('p9-personal').add(r); });
+  await p.next.click(); await p.at('kestrel'); assert.deepEqual((await p.marked()).sort(), ['another view', KEY, 'kestrel'].sort());
+  await p.page.evaluate(() => { window.talk = { status: 502, body: { error: 'gh-error' } }; });
+  await p.dialog.locator('[data-slot="pr-kept"]').getByRole('button', { name: 'Retry', exact: true }).click(); // reads the pull request and its comments again
+  await p.strip.getByText('Newer comments could not be read, so they were not checked.').waitFor(); await p.strip.getByText('6 of 6.').waitFor();
+  assert.deepEqual(p.errors, []);
+});
+
+test('a copy the page does not show is said, and the one stepped to can be read in the light theme too', { timeout: 90000 }, async (t) => {
+  const p = await openPull(t, await openDist(t), { pull: { body: '[Notes](https://files.example.com/kestrel) by kestrel', comments: [] } });
+  await p.strip.getByText('8 things to check', { exact: true }).waitFor(); await p.next.click(); await p.at('kestrel');
+  await p.strip.getByText('1 of 8. Your word in the description: kestrel The page does not show every copy of it, so the one marked may be another.').waitFor();
+  await p.next.click(); await p.at('kestrel'); await p.strip.getByText('2 of 8.').waitFor();
+  const contrast = () => p.page.evaluate(() => {
+    const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), of = getComputedStyle(document.querySelector('[data-pr-text] p'), '::highlight(p9-personal-one)');
+    const light = (x) => { c.clearRect(0, 0, 1, 1); c.fillStyle = x; c.fillRect(0, 0, 1, 1); const [r, g, b, a] = [...c.getImageData(0, 0, 1, 1).data].map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return a < 1 ? NaN : 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const [a, b] = [light(of.color), light(of.backgroundColor)].sort((x, y) => y - x); return (a + 0.05) / (b + 0.05);
+  });
+  const dark = await contrast(); await p.page.evaluate(() => document.documentElement.classList.remove('dark')); const light = await contrast();
+  assert.ok(dark >= 4.5 && light >= 4.5, `letters on amber: dark ${dark}, light ${light}`); await p.shot('marks-light-desktop');
+  assert.deepEqual(p.errors, []);
 });
 
 test('on a phone the count and the steps fit and are big enough to press', { timeout: 90000 }, async (t) => {
@@ -109,7 +138,7 @@ test('Settings → Git keeps his own words on leaving the box, and says when the
         if (action === 'agents') return { status: 200, body: { agents: [] } };
         if (action === 'profiles') return { status: 200, body: { profiles: [] } };
         if (action === 'gitWriter') return { status: 200, body: { provider: null, model: null, effort: null, style: '' } };
-        if (action === 'prWords' && 'words' in body) { window.calls.push(body); if (window.refuse) return { status: 400, body: { error: 'request-refused' } }; words = body.words; }
+        if (action === 'prWords' && 'words' in body) { window.calls.push(body); if (window.refuse) return { status: 400, body: { error: 'request-refused' } }; words = body.words; return { status: 200, body: { ok: true } }; }
         if (action === 'prWords') return { status: 200, body: { words } };
         if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
         return new Promise(() => {});
@@ -125,5 +154,8 @@ test('Settings → Git keeps his own words on leaving the box, and says when the
   await box.scrollIntoViewIfNeeded(); await still(page); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT settings-words ' + (await page.screenshot()).toString('base64'));
   await page.evaluate(() => { window.refuse = true; }); await box.fill('Other'); await box.blur();
   await g.getByText('Not saved: P9 did not take it. Try again in a moment.').waitFor(); assert.equal(await box.inputValue(), 'Other', 'his words stay in the box');
+  await page.evaluate(() => { window.refuse = false; window.calls = []; }); await box.focus(); await box.blur(); await page.waitForFunction(() => window.calls.length); await g.getByText('Not saved').waitFor({ state: 'detached' });
+  await box.fill('Typed last'); await page.keyboard.press('Escape'); await g.waitFor({ state: 'detached' });
+  assert.deepEqual((await page.evaluate(() => window.calls)).map((c) => c.words), ['Other', 'Typed last'], 'tried again on leaving it again, and saved when Settings closes');
   assert.deepEqual(errors, []);
 });

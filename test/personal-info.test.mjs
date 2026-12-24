@@ -17,15 +17,17 @@ test('each shape is found, whole and at its place', () => {
   for (const [kind, text, want] of [
     ['Home folder', `See ${HOME}sam/shop/a.txt.`, `${HOME}sam/shop/a.txt`], ['Home folder', `cd ${HOME}sam.`, `${HOME}sam`], ['Home folder', 'at file://' + HOME + 'sam', HOME + 'sam'],
     ['Home folder', 'open /Us' + 'ers/sam/shop now', '/Us' + 'ers/sam/shop'], ['Home folder', 'C:\\Us' + 'ers\\sam\\shop', 'C:\\Us' + 'ers\\sam\\shop'], ['Home folder', '"C:\\\\Us' + 'ers\\\\sam"', 'C:\\\\Us' + 'ers\\\\sam'],
+    ...['/mnt/c/Us' + 'ers/sam/shop', '/mnt/c/us' + 'ers/sam/shop', '/c/Us' + 'ers/sam/shop', '/var' + HOME + 'sam/shop', 'c:\\us' + 'ers\\sam\\shop', HOME + 'zoë/café', HOME + 'éric'].map((x) => ['Home folder', `in ${x}.`, x]),
     ['Email address', `Ask ${MAIL}.`, MAIL], ['Private network address', 'http://192.168.1.20:3000', '192.168.1.20'], ['Private network address', 'on 100.101.2.3', '100.101.2.3'],
     ['Private network address', 'at fd7a:115c:a1e0::5', 'fd7a:115c:a1e0::5'], ['Private network address', 'box.tail12.ts.net', 'box.tail12.ts.net'],
     ['Phone number', 'Call (312) 867-5309.', '(312) 867-5309'], ['Phone number', 'or +44 20 7946 0958', '+44 20 7946 0958'],
+    ...['+44 7700 900' + '123', '+447700900' + '123', '+1312867' + '5309', '+1 (312) 867-' + '5309', '+33 6 12 34 ' + '56 78', '+49 30 1234' + '5678', '+44 (0)20 7946 ' + '0958'].map((x) => ['Phone number', `or ${x}.`, x]),
     ['Key', `x ${KEY}`, KEY], ['Key', `api_key = "${VALUE}"`, VALUE], ['Key', '-----BEGIN OPENSSH ' + 'PRIVATE KEY-----', '-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'],
   ]) assert.deepEqual(found(text), [[kind, want]], text);
 });
 
 test('placeholders and look-alikes are not marked', () => {
-  for (const text of [HOME + 'user/shop', HOME + 'user.', '/Us' + 'ers/you/x', `site.com${HOME}products`, 'a@example.com, b@mail.example.org, git@github.com:o/r.git, 1+sam@users.noreply.github.com', 'icon@2x.png',
+  for (const text of [HOME + 'user/shop', HOME + 'user.', '/Us' + 'ers/you/x', `site.com${HOME}products`, 'site.com/c/Us' + 'ers/list', HOME + 'pi/x', HOME + 'vagrant', 'a@example.co.uk', '+2026-12-23 10:00', '+1 312-555-0123', '+12345678', 'a@example.com, b@mail.example.org, git@github.com:o/r.git, 1+sam@users.noreply.github.com', 'icon@2x.png',
     '10.0.0.0/8', 'v1.10.0.1.2', '8.8.8.8', '127.0.0.1', '312-555-0123', '2026-12-23', '1234567890', 'token: "your_token_here_123456"', 'const token = getToken1234567890abcd(x)', 'a'.repeat(40), '']) assert.deepEqual(found(text), [], text);
 });
 
@@ -35,6 +37,8 @@ test('his own words match whole and in any case; nothing is marked twice', () =>
   assert.deepEqual(found('KESTREL at maple  street, Ann, annual, C++ (old)', f), [['Your word', 'KESTREL'], ['Your word', 'maple  street'], ['Your word', 'Ann'], ['Your word', 'C++ (old)']]);
   assert.deepEqual(found(`${HOME}sam/kestrel`, f), [['Home folder', `${HOME}sam/kestrel`]]);
   assert.deepEqual(found(`${MAIL} ${MAIL}`).length, 2, 'each place counts');
+  assert.deepEqual(found('kestrel_backup kestrel2 my_ann annual joann', f).map((x) => x[1]), ['kestrel', 'kestrel', 'ann'], 'a _ or a digit ends a word, a letter does not');
+  assert.deepEqual(found('在李小龙家 1234 91234', finder('李小龙\n1234')).map((x) => x[1]), ['李小龙', '1234'], 'no spaces between words there');
 });
 
 test('a diff written to be slow is still read quickly', () => {
@@ -42,12 +46,15 @@ test('a diff written to be slow is still read quickly', () => {
     const from = performance.now(); find(s.repeat(Math.ceil(250000 / s.length)) + '(');
     assert.ok(performance.now() - from < 3000, `${JSON.stringify(s)}: ${Math.round(performance.now() - from)} ms`);
   }
+  // As many words of one's own as the setting takes, none of them there, though every place starts like many of them.
+  const full = finder(Array.from({ length: 1000 }, (_, i) => 'ab' + (i + 1296).toString(36).slice(-2)).join('\n')), from = performance.now(); full('ab-ab '.repeat(42000));
+  assert.ok(performance.now() - from < 3000, `a full list: ${Math.round(performance.now() - from)} ms`);
 });
 
 test('the daemon keeps his words for the page alone: no agent tool, no log', { timeout: 120000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] })), SECRET = 'Zanzibarword';
   assert.deepEqual((await call(instance, '/pr-words')).body, { words: '' });
-  assert.deepEqual((await call(instance, '/pr-words', 'POST', { words: SECRET + '\nMaple Street' })).body, { words: SECRET + '\nMaple Street' });
+  assert.deepEqual((await call(instance, '/pr-words', 'POST', { words: SECRET + '\nMaple Street' })).body, { ok: true }, 'not the words: the ledger keeps an answer for a week');
   for (const body of [{}, { words: 1 }, { words: 'x'.repeat(5001) }, { words: 'x', more: 1 }, []]) assert.equal((await call(instance, '/pr-words', 'POST', body)).status, 400, JSON.stringify(body).slice(0, 40));
   assert.deepEqual((await call(instance, '/pr-words')).body, { words: SECRET + '\nMaple Street' }, 'a refusal keeps them');
   const names = await (await agent(t, instance, { front: true })).list();

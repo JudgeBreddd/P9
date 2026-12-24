@@ -4254,7 +4254,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     setPrWords(body) {
       if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).join() !== 'words' || typeof body.words !== 'string' || body.words.length > 5000) return refused(400, 'request-refused');
       db.prepare("INSERT INTO prefs (key, value) VALUES ('pr-words', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(body.words);
-      return { status: 200, body: api.prWords() };
+      return { status: 200, body: { ok: true } }; // not the words: the ledger keeps an answer for a week
     },
     // git-actions.mjs write: the writer for chat id now (Settings > Git, else the chat's own), with the style.
     gitWriterFor: (id) => { const g = api.gitWriter(); return g.provider ? g : ownWriter(id) && { ...ownWriter(id), style: g.style }; },

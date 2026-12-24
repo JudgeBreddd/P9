@@ -303,7 +303,7 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
   const [sameChat, setSameChat] = React.useState(false) // the review's Ask goes to this chat too: one Ask is enough
   const [tab, setTab] = React.useState<Tab>("overview")
   const [talk, setTalk] = React.useState(false) // an issue's Comments tab was opened: read then (a pull request's at once, for PersonalMarks), and kept
-  const [said, setSaid] = React.useState<{ comments: { id: string | number; body: string; author: string }[]; cut: boolean } | null>()
+  const [said, setSaid] = React.useState<{ comments: { id: string | number; body: string; author: string }[]; cut: boolean; old: boolean } | null>()
   const [ran, setRan] = React.useState(false) // the Checks tab, the same: an open log stays open
   const [target, setTarget] = React.useState<{ file: string; line: number } | null>(null)
   const panel = React.useRef<HTMLDivElement>(null)
@@ -472,7 +472,7 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
               {label}{n != null && <span className="text-xs tabular-nums text-muted-foreground">{n}</span>}
             </Button>)}
           </div>
-          {pull && <PersonalMarks body={item.body} comments={said?.comments ?? item.comments} waiting={said === undefined} textCut={said === null || !!said?.cut || item.body.length >= 60000 || (said?.comments ?? item.comments).some((c) => [12000, 65536].includes(c.body.length))} files={files} diffCut={!!patch?.body?.truncated} diffFailed={!!patch && patch.status !== 200 && !loadingDiff}
+          {pull && <PersonalMarks body={item.body} comments={said?.comments ?? item.comments} waiting={said === undefined} old={!!said?.old} textCut={said === null || !!said?.cut || item.body.length >= 60000 || (said?.comments ?? item.comments).some((c) => [12000, 65536].includes(c.body.length))} files={files} diffCut={!!patch?.body?.truncated} diffFailed={!!patch && patch.status !== 200 && !loadingDiff}
             retry={() => void loadDiff()} panel={panel} tab={tab} show={(at) => { setTarget(at.file ? { file: at.file, line: at.line ?? 0 } : null); setTab(at.tab) }} />}
           <div ref={panel} role="tabpanel" aria-label={tabs.find(([k]) => k === tab)?.[1]} className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 text-sm">
             {tab === "overview" && (item.body ? <div data-pr-text="overview"><Markdown text={item.body} github /></div> : <p className="text-muted-foreground">No description.</p>)}
