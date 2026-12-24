@@ -631,3 +631,100 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
     await page.close();
   }
 });
+
+// A Capcom (front) chat with 30 workers, most of them done, one always busy, two waiting on an Ask, and a reviewer under a
+// worker waiting on one too: what a busy day's Capcom looks like. Its events keep coming while the test runs.
+const FRONT = '10000000-0000-4000-8000-000000000000', worker = n => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`, REVIEWER = '20000000-0000-4000-8000-000000000001';
+async function capcom(t, viewport = { width: 1440, height: 900 }) {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport, colorScheme: 'dark' });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const now = Date.now();
+  // 1-3 work, 4-15 idle after their turn, 16-24 stopped, 25-30 archived.
+  const state = n => (n <= 3 ? 'turn' : n <= 15 ? 'idle' : 'stopped');
+  const LIST = [
+    { id: FRONT, provider: 'claude', title: 'Capcom', folder: '/w', project: 'p1', created: now - 9e6, used: now - 1000, state: 'idle', front: true },
+    ...Array.from({ length: 30 }, (_, i) => i + 1).map(n => ({ id: worker(n), provider: n % 3 ? 'claude' : 'codex', title: `Worker ${n}`, folder: '/w', project: 'p1', created: now - 8e6, used: now - 60000 * n, state: state(n), ...(n <= 3 && { turnAt: now - 60000 }), parent: FRONT, ...(n > 24 && { archived: true }) })),
+    { id: REVIEWER, provider: 'claude', title: 'Reviewer', folder: '/w', project: 'p1', created: now - 7e6, used: now - 5e6, state: 'idle', parent: worker(5) },
+  ];
+  const ask = (id, chat, question, ago) => ({ id, chat, folder: '/w', question, options: ['Yes', 'No'], at: new Date(now - ago).toISOString(), state: 'open' });
+  const ASKS = [ask(Q1, worker(4), 'Merge the first one?', 9e5), ask(Q2, worker(16), 'Use the new port?', 6e5), ask(Q3, REVIEWER, 'Read the whole diff?', 3e5)];
+  const HISTORY = [{ cursor: 1, conversation: FRONT, type: 'user', at: now - 60000, data: { text: 'Start the list' } }];
+  const MACROS = [1, 2, 3].map(n => ({ id: `m${n}`, name: `Macro ${n}`, kind: 'command', command: 'true' }));
+  await page.addInitScript(({ LIST, HISTORY, ASKS, MACROS, FRONT }) => {
+    window.__queue = []; window.__wake = null;
+    window.__push = (...e) => { window.__queue.push(...e); window.__wake?.(); };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9', folder: '/w' }] } };
+      if (action === 'asks') return { status: 200, body: { on: true, asks: ASKS } };
+      if (action === 'macros') return { status: 200, body: { macros: MACROS } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [{ id: 'r1', macro: 'm2', name: 'Macro 2', state: 'running', started: Date.now() - 5000, chat: FRONT }] } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 1 } };
+      if (action === 'events') {
+        if (!window.__queue.length) await new Promise(r => { window.__wake = r; });
+        const events = window.__queue.splice(0);
+        return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY, ASKS, MACROS, FRONT });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const row = name => page.locator('[data-slot="sidebar-thread"]', { has: page.locator('[data-slot="thread-title"]', { hasText: new RegExp(`^${name}$`) }) });
+  await row('Capcom').waitFor({ timeout: 15000 });
+  // The busy workers keep talking: an event every 50 ms.
+  await page.evaluate(([one]) => { let c = 100; setInterval(() => window.__push({ cursor: ++c, conversation: one, type: 'update', at: Date.now(), data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'x ' }, messageId: 'w1' } }), 50); }, [worker(1)]);
+  const shot = async name => { if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); } };
+  return { page, errors, row, shot, ASKS };
+}
+
+test('/next card: Capcom with 30 workers: right-click works on any part of it, and Workers and Macros switched off leave only the ones in use', { timeout: 90000 }, async (t) => {
+  const { page, errors, shot } = await capcom(t);
+  const card = page.locator('[data-slot="workspace-panel"]'), menu = page.locator('[data-slot="card-sections-menu"]');
+  const rows = card.locator('[data-slot="workspace-worker-row"]'), macros = card.locator('[data-macro-id]');
+  await rows.nth(23).waitFor({ timeout: 10000 });
+  assert.equal(await rows.count(), 24, 'on: every worker not archived');
+  await macros.nth(2).waitFor({ timeout: 10000 });
+  await shot('capcom-card-on');
+  // The menu from the header, from a worker's row and from a macro's, while the workers keep talking.
+  for (const [what, at] of [['the header', card.locator('[data-slot="workspace-folder-btn"]')], ['a worker', rows.nth(12)], ['a macro', macros.nth(0)]]) {
+    await at.click({ button: 'right' });
+    await menu.waitFor({ timeout: 5000 });
+    await page.waitForTimeout(500);
+    assert.equal(await menu.isVisible(), true, `the menu opened from ${what} stays open`);
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'hidden', timeout: 5000 });
+  }
+  await rows.nth(12).click({ button: 'right' });
+  const item = name => menu.getByRole('menuitemcheckbox', { name, exact: true });
+  await item('Workers').click();
+  await item('Macros').click();
+  assert.equal(await item('Workers').getAttribute('aria-checked'), 'false');
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden', timeout: 5000 });
+  await shot('capcom-card-workers-off');
+  assert.deepEqual(await rows.locator('button[title^="Open "]').evaluateAll(b => b.map(x => x.title)), ['Open Worker 1', 'Open Worker 2', 'Open Worker 3'], 'off: only the workers still working');
+  assert.deepEqual(await macros.evaluateAll(m => m.map(x => x.dataset.macroId)), ['m2'], 'off: only the macro that runs');
+  assert.deepEqual(errors, []);
+});
+
+test('/next chats list: Capcom\'s row counts every open Ask of its workers, folded or not, and goes to them', { timeout: 90000 }, async (t) => {
+  const { page, errors, row, shot, ASKS } = await capcom(t);
+  const badge = row('Capcom').locator('[data-slot="thread-asks"]');
+  await page.getByRole('button', { name: /^Asks \(\d+\)$/ }).waitFor({ timeout: 10000 });
+  await shot('capcom-row-asks');
+  assert.equal(await row('Worker 4').count(), 0, 'its workers are folded');
+  assert.deepEqual(await badge.allInnerTexts(), ['3 Asks'], 'two workers\' and a worker\'s reviewer\'s');
+  await page.getByRole('button', { name: 'Asks (3)' }).waitFor({ timeout: 5000 });
+  // From another chat the count stays, and the row's button opens Capcom at its Asks list.
+  await row('Capcom').locator('[data-slot="thread-workers"]').click();
+  await row('Worker 2').click();
+  assert.equal(await badge.innerText(), '3 Asks', 'the same with another chat open');
+  await row('Capcom').hover();
+  await row('Capcom').locator('[data-slot="thread-go-ask"]').click();
+  await page.locator('[data-slot="asks-panel"]').getByText('Use the new port?').first().waitFor({ timeout: 5000 });
+  // One answered elsewhere leaves the count.
+  await page.evaluate(e => window.__push(e), { cursor: 99999, conversation: ASKS[0].chat, type: 'ask', at: Date.now(), data: { ...ASKS[0], state: 'answered', answer: 'Yes' } });
+  await page.waitForFunction(() => document.querySelector('[data-slot="thread-asks"]')?.textContent === '2 Asks', undefined, { timeout: 5000 });
+  assert.deepEqual(errors, []);
+});
