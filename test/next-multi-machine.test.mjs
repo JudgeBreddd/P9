@@ -65,6 +65,10 @@ const until = (store, pred, ms = 15000) => new Promise((resolve, reject) => {
   hit();
 });
 
+const waitFor = async (check, what, ms = 15000) => {
+  for (const end = Date.now() + ms; !await check();) { assert.ok(Date.now() < end, 'timeout: ' + what); await new Promise((r) => setTimeout(r, 50)); }
+};
+
 const untilCatalog = (cat, pred, ms = 10000) => new Promise((resolve, reject) => {
   const hit = () => { const l = cat.list(); if (pred(l)) { off(); clearTimeout(timer); resolve(l); return true; } return false; };
   const off = cat.subscribe(() => hit());
@@ -405,6 +409,102 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   }
 });
 
+// A sprint of a linked machine's project: every call of its screens goes to that machine, none to the one that served the page.
+test('/next UI: a linked machine\'s sprint is set up, watched and closed on that machine', { timeout: 120000 }, async (t) => {
+  const dA = await startAgentDaemon(t), dB = await startAgentDaemon(t);
+  const tA = socketTransport(dA), tB = socketTransport(dB);
+  await tA('machine', { name: 'Home Server', kind: 'server' });
+  await tB('machine', { name: 'Work Laptop', kind: 'laptop' });
+  const pid = (await tB('createProject', { name: 'Rig Project', work: { kind: 'p9' } })).body.project.id;
+  const made = await tB('newSprint', { id: pid, title: 'Ship it' });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const lead = made.body.sprint;
+  const { body: { conversation: chat } } = await daemonCall(dB, '/chat', 'POST', { provider: 'claude', project: pid });
+  assert.equal((await tB('renameChat', { id: chat, title: 'Laptop work' })).status, 200);
+
+  // Once started (its work is not the point here), what the machine answers for a running sprint, then a closed one with a copy to save.
+  let started = false, closed = null, applied = false;
+  const asked = { a: [], b: [] };
+  const status = () => ({ sprint: { id: lead, title: 'Ship it' }, closed, paused: false, done: { merged: 0, ticked: 1, total: 1 }, running_ms: 1000, items: [], phases: [], scripts: { running: 0, waiting: 0 }, prs_per_hour: null, spent: null, budget: null,
+    owner: { total: 1, done: 0, items: [{ id: 'O1v', text: 'O1v: a look', done: false }] },
+    workers: [{ chat, key: 'w1', title: 'w1', provider: 'claude', state: 'idle', context: null, work: null, task: null, verdict: null, look: { git: null, notes: null, reply: null } }],
+    copy: closed && (applied ? { applied: true, lines: [], written: ['a.txt'], rolledBack: [], left: [] } : { applied: false, source: '/work/rig', changes: [{ path: 'a.txt', status: 'A' }], left: [], shown: 'd1' }) });
+  const peer = async (action, payload) => {
+    asked.b.push(action);
+    if (action === 'startSprint') { started = true; return { status: 200, body: { chats: [{ key: 'w1', id: chat }] } }; }
+    if (started && action === 'project') {
+      const r = await tB(action, payload);
+      for (const sp of r.body.project.sprints) Object.assign(sp, { prep: false, started: { at: 1, by: 'owner' }, ...(closed && { closed }) });
+      return r;
+    }
+    if (action === 'sprintStatus') return { status: 200, body: status() };
+    if (action === 'closeSprint') { closed = { at: 2, by: 'owner' }; return { status: 200, body: {} }; }
+    if (action === 'sprintApply') { applied = true; return { status: 200, body: {} }; }
+    if (['ownerDone', 'note', 'pauseSprint', 'cleanSprint'].includes(action)) return { status: 200, body: { removed: [], kept: [] } };
+    if (action === 'sprintCopies') return { status: 200, body: { copies: [{ id: lead, source: '/work/rig', applied }] } };
+    if (action === 'sprintClose') return { status: 404, body: { error: 'not-applied' } };
+    if (action === 'sprintPreview') return { status: 200, body: { changes: [{ path: 'a.txt', status: 'A' }], left: [], shown: 'd1' } };
+    return tB(action, payload);
+  };
+
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.exposeFunction('__p9Primary', (action, payload) => { asked.a.push(action); return tA(action, payload); });
+    await page.exposeFunction('__p9Peer', (_address, action, payload) => peer(action, payload));
+    await page.addInitScript((key) => {
+      localStorage.setItem(key, JSON.stringify([{ id: 'laptop', address: 'https://laptop.tailnet.ts.net', name: 'Work Laptop', kind: 'laptop', icon: 'laptop' }]));
+      window.p9 = {
+        version: '0.2.0',
+        mission: async () => ({ status: 200, body: { queue: [] } }),
+        chat: (action, payload) => window.__p9Primary(action, payload),
+        machineChat: (address, action, payload) => window.__p9Peer(address, action, payload),
+      };
+    }, MACHINES_STORAGE_KEY);
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    const slot = (name) => page.locator(`[data-slot="${name}"]`), reached = (action) => waitFor(() => asked.b.includes(action), action + ' reaches the linked machine');
+    await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Laptop work' }).click({ timeout: 20000 });
+    await page.getByTitle("Open this project's page").click();
+
+    // Folder sprints on its page, then Sprint Setup: its switch, its scripts and Start.
+    await slot('folder-sprint').click();
+    await slot('folder-sprint-review').locator('[data-slot="copy-ask"]').waitFor();
+    await slot('folder-sprint-review').getByRole('button', { name: 'No' }).click();
+    await slot('project-sprint').click();
+    await slot('sprint-merge').getByRole('checkbox').click();
+    await reached('standingMerge');
+    await waitFor(async () => (await tB('project', { id: pid })).body.project.sprints[0].merge, 'the linked machine keeps the switch');
+    await slot('sprint-setup').getByRole('button', { name: 'Sprint scripts' }).click();
+    await reached('scriptLibrary');
+    await slot('sprint-scripts').waitFor();
+    await page.keyboard.press('Escape');
+    await slot('sprint-scripts').waitFor({ state: 'detached' });
+    await slot('sprint-start').click();
+    await reached('startSprint');
+
+    // Its Sprint page: status, a chat's note, your item, Pause, Clean up, Close, and the yes for its folder.
+    const sprint = slot('sprint-page');
+    await sprint.waitFor({ timeout: 15000 });
+    await sprint.locator('[data-slot="sprint-chat"]').first().waitFor();
+    await sprint.locator('[data-slot="sprint-pause"]').click();
+    await reached('pauseSprint');
+    await sprint.getByRole('button', { name: 'Close sprint' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Close sprint' }).click();
+    await sprint.locator('[data-slot="sprint-closed"]').waitFor();
+    await sprint.getByRole('button', { name: 'Yes, save to my folder' }).click();
+    await sprint.locator('[data-copy="applied"]').waitFor();
+    for (const action of ['sprintCopies', 'sprintPreview', 'sprintClose', 'sprintStatus', 'closeSprint', 'sprintApply']) assert.ok(asked.b.includes(action), action);
+    assert.deepEqual(asked.a.filter((action) => /sprint|script|standingMerge|ownerDone|note$/i.test(action)), [], 'the machine that served the page is asked about none of it');
+    assert.deepEqual(errors, []);
+  } finally {
+    tA.close();
+    tB.close();
+    await page.close().catch(() => {});
+  }
+});
+
 test('a new chat for a named project starts on the machine that project is on and opens; one refused there says why', async () => {
   const made = [], store = (name, project) => { const chats = []; let active = null, error = null; return { start() { return this; }, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [],
     getState: () => ({ chats, activeChatId: active, projects: [{ id: project }], archivedProjects: [], openAsks: [], live: { error } }), selectChat: (id) => { active = id; return true; },
@@ -430,13 +530,16 @@ test('expandAddress: a bare MagicDNS name or a scheme-less ts.net name becomes a
   assert.equal(at('  My-Server '), 'https://my-server.tail1234.ts.net');
   assert.equal(at('other.tail9999.ts.net'), 'https://other.tail9999.ts.net');
   assert.equal(expandAddress('my-server.tail1234.ts.net./', null), 'https://my-server.tail1234.ts.net');
+  assert.equal(at('my-server:8445'), 'https://my-server.tail1234.ts.net:8445', 'a port after the name is kept');
+  assert.equal(at('other.tail9999.ts.net:8445'), 'https://other.tail9999.ts.net:8445');
   assert.equal(expandAddress('my-server', null), null, 'no suffix, no guess');
+  assert.equal(expandAddress('my-server:8445', null), null, 'no suffix, no guess');
   // Full addresses pass as before, with or without a suffix.
   for (const full of ['https://alpha.example/', 'http://127.0.0.1:4321', 'http://evil.example', 'https://a.example/path']) {
     assert.equal(at(full), normalizeAddress(full), full);
     assert.equal(expandAddress(full, null), normalizeAddress(full), full);
   }
-  for (const bad of ['', 'evil.example', 'my-server:8787', 'my-server/path', 'my_server', '-server', 'me@my-server', 'me@a.tail1234.ts.net', 'a.tail1234.ts.net/path', 'a.ts.net.evil.example', 'http:my-server']) {
+  for (const bad of ['', 'evil.example', 'my-server:', 'my-server:port', 'my-server:99999', 'my-server:8445/path', 'my-server/path', 'my_server', '-server', 'me@my-server', 'me@a.tail1234.ts.net', 'a.tail1234.ts.net/path', 'a.ts.net.evil.example', 'http:my-server']) {
     assert.equal(at(bad), null, bad);
   }
   // A suffix that is not a ts.net or DNS name never reaches the address.
@@ -486,13 +589,17 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
-    const errors = [], linked = [], docs = [];
+    const errors = [], linked = [], docs = [], cancelled = [];
+    let answers = () => ({ status: 502, body: { error: 'unreachable' } }), listed = null;
     page.on('pageerror', (e) => errors.push(e.message));
     await page.exposeFunction('__p9Docs', (section) => { docs.push(section); });
     // The link request itself stops here: no test reaches out to a tailnet.
     await page.exposeFunction('__p9Primary', (action, payload) => {
       if (action === 'machineLink' && 'ssh' in payload) return { status: 404, body: { error: 'not-found' } }; // as an older P9: straight to the code
-      if (action === 'machineLink' && payload.origin) { linked.push(payload.origin); return { status: 502, body: { error: 'unreachable' } }; }
+      if (action === 'machineLink' && payload.origin) { linked.push(payload.origin); return answers(payload.origin); }
+      if (action === 'machineLink' && payload.cancel) { cancelled.push(payload.cancel); return { status: 200, body: {} }; }
+      if (action === 'machineLink' && payload.complete) return { status: 403, body: { error: 'approval-required' } };
+      if (action === 'machineLink' && listed && !Object.keys(payload).length) return { status: 200, body: { links: [], requests: [], outbound: [listed] } };
       return desk(action, payload);
     });
     await page.addInitScript(() => {
@@ -563,6 +670,40 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
     await input.press('Enter');
     await section.getByRole('alert').filter({ hasText: 'Could not reach https://my-server.tail1234.ts.net' }).waitFor();
     assert.equal(linked.length, 2);
+
+    // A name that could not be looked up, and one that did not answer, are said apart.
+    answers = () => ({ status: 503, body: { error: 'name-not-found' } });
+    await input.press('Enter');
+    await section.getByRole('alert').filter({ hasText: 'could not look up the name my-server.tail1234.ts.net' }).waitFor();
+    await shots('o598-name-not-found');
+    answers = () => ({ status: 503, body: { error: 'peer-unreachable' } });
+    await input.press('Enter');
+    await section.getByRole('alert').filter({ hasText: 'https://my-server.tail1234.ts.net did not answer' }).waitFor();
+
+    // Linking another machine while a code waits cancels that request, not only its row here.
+    const ids = [randomUUID(), randomUUID()];
+    answers = (origin) => ({ status: 201, body: { requestId: ids[linked.length % 2], code: linked.length % 2 ? '222222' : '111111', peerName: 'Peer', peerOrigin: origin } });
+    await input.press('Enter');
+    const first = linked.length % 2 ? '222222' : '111111', firstId = ids[linked.length % 2];
+    await section.locator('[data-slot="machine-link-code"]').getByText(first).waitFor();
+    assert.deepEqual(cancelled, []);
+    await input.fill('other-server');
+    await input.press('Enter');
+    await section.locator('[data-slot="machine-link-code"]').getByText(first === '111111' ? '222222' : '111111').waitFor();
+    assert.deepEqual([...new Set(cancelled)], [firstId]);
+
+    // The list read can name a new request before the request's own answer arrives: that code stays, and is not cancelled.
+    const early = randomUUID(), code = section.locator('[data-slot="machine-link-code"]');
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    answers = async (origin) => { listed = { id: early, code: '333333', peerName: 'Peer', peerOrigin: origin }; await held; return { status: 201, body: { ...listed, requestId: early } }; };
+    await input.fill('third-server');
+    await input.press('Enter');
+    await code.getByText('333333').waitFor();
+    release();
+    await section.getByRole('button', { name: 'Link machine' }).waitFor(); // "Linking…" until the answer is handled
+    assert.ok(!cancelled.includes(early), 'the new request is not cancelled by its own answer');
+    assert.equal(await code.getByText('333333').count(), 1);
 
     assert.deepEqual(errors, []);
   } finally {

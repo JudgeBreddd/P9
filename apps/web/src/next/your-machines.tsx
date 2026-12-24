@@ -79,6 +79,19 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
     return () => { unsubList?.(); unsubCat() }
   }, [])
 
+  // Codes this page is done with: a list read before that must not bring one back.
+  const over = React.useRef(new Set<string>())
+  const endCode = (id: string) => { over.current.add(id); setOutbound((now) => (now?.requestId === id ? null : now)) }
+  // A code another request takes the place of: P9 stops waiting for it too, so approving it later links nothing.
+  const shown = React.useRef(outbound)
+  shown.current = outbound
+  // A list read can show the next request before its own answer is here: that one stays.
+  const replaceCode = (next?: string) => {
+    const id = shown.current?.requestId
+    if (!id || id === next) return
+    endCode(id)
+    void chat?.("machineLink", { cancel: id }).catch(() => {})
+  }
   const catRef = React.useRef<MachineCatalog | null>(null)
   catRef.current = cat
   const loadLinks = React.useCallback(() => {
@@ -90,6 +103,9 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       // A link approved here, or one whose address changed, shows up without a restart; one ended on either side goes.
       addLinkedPeers(catRef.current, next)
       setRequests(Array.isArray(r.body.requests) ? r.body.requests : [])
+      // P9 finishes a link with this page closed; opened again while one waits, it shows that code.
+      const last = r.body.outbound?.findLast((o: { id: string }) => !over.current.has(o.id))
+      if (last) setOutbound((now) => now ?? { ...last, requestId: last.id })
     }).catch(() => {})
   }, [chat])
 
@@ -117,16 +133,16 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       if (dead || !r) return
       if (r.status === 200 && r.body?.link) {
         const link = r.body.link as LinkRecord
-        setOutbound(null)
+        endCode(outbound.requestId)
         setPeerUrl("")
         setNote("")
         if (cat && link.origin) cat.addMachine({ id: link.machineId, address: link.origin, name: link.name })
         loadLinks()
       } else if (r.status === 404) {
-        setOutbound(null)
+        endCode(outbound.requestId)
         setNote("Link request expired or was refused. Start a new request to try again.")
       } else if (r.status === 409) {
-        setOutbound(null)
+        endCode(outbound.requestId)
         setNote(`${outbound.peerName} is already linked to this machine.`)
       }
     }
@@ -210,7 +226,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   // Over ssh first; the 6-digit code when the P9 here is older or ssh can't take that name.
   const linkTo = async (host: string, origin: string) => {
     setNote("")
-    setOutbound(null)
+    replaceCode()
     target.current = { host, origin }
     const started = await ssh.start({ ssh: host })
     if (started === "no-answer") setNote("P9 did not answer. Try again in a moment.")
@@ -220,7 +236,8 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   const askCode = async (clean: string, why?: string) => {
     const r = await chat?.("machineLink", { origin: clean }).catch(() => null)
     if (r?.status === 201 && r.body?.requestId && r.body?.code) {
-      setOutbound({ requestId: r.body.requestId, code: r.body.code, peerName: r.body.peerName || clean, peerOrigin: clean, why })
+      replaceCode(r.body.requestId)
+      setOutbound({ requestId: r.body.requestId, code: r.body.code, peerName: r.body.peerName || clean, peerOrigin: r.body.peerOrigin || clean, why })
     } else {
       const refused: Record<string, string> = {
         "already-linked": `${clean} is already linked to this machine.`,
@@ -230,9 +247,19 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
         // What a P9 from before linking answers to every call it does not know.
         "login-required": `${clean} runs a P9 that is too old to link. Update P9 there, then try again.`,
         "invalid-origin": "Enter the other machine's https address (for example https://machine.tailnet.ts.net).",
+        "name-not-found": `P9 could not look up the name ${new URL(clean).hostname}. Check the spelling, and that Tailscale is on here and lists that machine.`,
+        "peer-unreachable": `${clean} did not answer. Make sure that machine is on and Private https address is on there${new URL(clean).port ? "" : ", or add its port, for example my-server:8445"}.`,
       }
-      setNote((why ? why + ", so P9 asked for a code instead. " : "") + (refused[r?.body?.error] ?? `Could not reach ${clean} (${r?.body?.error || "no answer"}). Make sure Private https address is on there.`))
+      setNote((why ? why + ", so P9 asked for a code instead. " : "") + (refused[r?.body?.error] ?? `Could not reach ${clean} (${r?.body?.error || "no answer"}). Make sure Private https address is on there${new URL(clean).port ? "" : ", or add its port, for example my-server:8445"}.`))
     }
+  }
+
+  const cancelCode = async ({ requestId, peerName }: PendingOutbound) => {
+    endCode(requestId)
+    setNote(`Cancelled here. If ${peerName} still shows the request, refuse it there.`)
+    const r = await chat?.("machineLink", { cancel: requestId }).catch(() => null)
+    if (r?.status === 409) { setNote(`${peerName} was approved first, so it is linked. Unlink it above to undo that.`); loadLinks() }
+    else if (r?.status !== 200 && r?.status !== 404) setNote(`P9 did not answer, so approving the code on ${peerName} can still link it. Refuse it there.`)
   }
 
   const startSsh = async (body: Parameters<typeof ssh.start>[0]) => {
@@ -321,8 +348,8 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       )}
       {canLink && outbound && (
         <div data-slot="machine-link-code" className="flex items-center justify-between gap-3 py-2 text-xs">
-          <span>{outbound.why && `${outbound.why}, so link with a code instead. `}Approve code <strong className="font-mono text-sm">{outbound.code}</strong> on {outbound.peerName}, in its Settings under Your machines.</span>
-          <Button variant="ghost" size="sm" onClick={() => { setNote(`Cancelled here. If ${outbound.peerName} still shows the request, refuse it there.`); setOutbound(null) }}>Cancel</Button>
+          <span>{outbound.why && `${outbound.why}, so link with a code instead. `}Approve code <strong className="font-mono text-sm">{outbound.code}</strong> on {outbound.peerName}, in its Settings under Your machines. You can close this page: P9 links them once you approve.</span>
+          <Button variant="ghost" size="sm" onClick={() => void cancelCode(outbound)}>Cancel</Button>
         </div>
       )}
       {canLink && (
@@ -337,7 +364,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
           </form>
         </div>
       )}
-      {canLink && expanded && <p data-slot="machine-link-preview" className="py-1.5 text-xs text-muted-foreground">Will link to <span className="font-mono break-all">{expanded}</span></p>}
+      {canLink && expanded && <p data-slot="machine-link-preview" className="py-1.5 text-xs text-muted-foreground">Will link to <span className="font-mono break-all">{expanded}</span>{!new URL(expanded).port && ", on the port P9 uses there"}</p>}
       {cut.length > 0 && (
         <div data-slot="machine-reload" role="status" className="flex items-center gap-3 py-1.5 text-xs">
           <span className="flex-1">Linked. This page was opened before that, so reload P9 to use {cut.map((m) => m.name).join(" and ")} here.</span>

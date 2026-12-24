@@ -14,6 +14,7 @@ import { chromium } from '@playwright/test';
 import { askEnrollment, enrollDevice, http, ledgerPath, passkeyDevice, remoteDaemon, remoteSession, root } from './helpers.mjs';
 import { sticksOut } from './next-live-shared.mjs';
 import { openTab } from '../apps/web/src/next/phone-chat.mjs';
+import { CATALOG } from '../apps/server/agents.mjs';
 
 const g = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' } }).trim();
 const there = (file) => access(file).then(() => true, () => false);
@@ -319,7 +320,7 @@ test('a new phone cannot let itself in; one that removes itself is told so, and 
   assert.equal((await server.remote('/devices', { session: second })).status, 401);
 
   // A machine that answers "complete" only when let go: the phone is revoked while this P9 waits for it.
-  const machineId = randomUUID(), requestId = randomUUID();
+  const machineId = randomUUID(), ids = [randomUUID(), randomUUID()], [requestId, own] = ids;
   let asked, letGo;
   const reached = new Promise((r) => { asked = r; }), held = new Promise((r) => { letGo = r; });
   const slow = createServer(async (req, res) => {
@@ -327,7 +328,7 @@ test('a new phone cannot let itself in; one that removes itself is told so, and 
     const done = req.url.endsWith('/complete');
     if (done) { asked(); await held; }
     res.writeHead(done ? 200 : 201, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(done ? { machineId, name: 'Slow', tokenForPeer: 'x'.repeat(43), devices: [] } : { requestId, code: '123456', machineId, name: 'Slow' }));
+    res.end(JSON.stringify(done ? { machineId, name: 'Slow', tokenForPeer: 'x'.repeat(43), devices: [] } : { requestId: ids.shift(), code: '123456', machineId, name: 'Slow' }));
   });
   await new Promise((r) => slow.listen(0, '127.0.0.1', r));
   t.after(() => { slow.closeAllConnections(); slow.close(); });
@@ -340,8 +341,10 @@ test('a new phone cannot let itself in; one that removes itself is told so, and 
   assert.ok(['cut', 401].includes(await complete));
   await new Promise((r) => setTimeout(r, 1000)); // time for the link that would have followed the answer
   assert.deepEqual((await server.desk('/machines/links')).body.links, []);
-  // The desktop finishes the same request: the revoke stopped the link, not the machine.
-  assert.equal((await server.desk('/machines/links/complete', 'POST', { requestId })).status, 200);
+  // Nobody finishes a removed phone's request, the desktop included. Its own request to that machine links.
+  assert.equal((await server.desk('/machines/links/complete', 'POST', { requestId })).status, 404);
+  assert.equal((await server.desk('/machines/links/request', 'POST', { origin: `http://slow.p9.localhost:${slow.address().port}` })).body.requestId, own);
+  assert.equal((await server.desk('/machines/links/complete', 'POST', { requestId: own })).status, 200);
 });
 
 test('another machine that answers 401 or 423 while linking does not sign the phone out', { timeout: 120000 }, async (t) => {
@@ -393,7 +396,7 @@ test('a phone revoked while its commit runs the pre-commit hook leaves the branc
 });
 
 const shot = async (page, name) => { await page.waitForTimeout(400); const png = await page.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
-const both = async (page, name) => { for (const look of ['light', 'dark']) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), look === 'dark'); await shot(page, `${name}-${look}`); } };
+const both = async (page, name) => { for (const look of ['light', 'dark']) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), look === 'dark'); await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((one) => one.effect?.getComputedTiming().endTime !== Infinity).map((one) => one.finished))); await shot(page, `${name}-${look}`); } };
 // A phone's browser: a finger, not a mouse. No network in the dev space, so the page is told it is online.
 async function phoneBrowser(browser, server, session) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -834,5 +837,250 @@ test('at 390 px a phone has the desktop\'s Settings pages, and adds a provider p
   assert.ok(!(await page.content()).includes('sk-from-the-phone-0001'), 'the page keeps no key');
   await both(page, 'phone-profile-saved');
   assert.deepEqual(refused, [], 'Settings asked nothing the daemon refuses a phone');
+  assert.deepEqual(errors, []);
+});
+
+// A folder with no remote, for sprints to work in, with P9 knowing the models the roles name (it learns them from a chat).
+async function sprintHome(server, chat) {
+  const solo = path.join(server.workspace, 'solo');
+  await mkdir(solo); g(solo, 'init', '-q', '-b', 'main'); await writeFile(path.join(solo, 'a.txt'), 'one\n');
+  g(solo, 'add', '.'); g(solo, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'first');
+  assert.equal((await server.desk('/file-protection', 'POST', { on: false })).status, 200); // a save to the folder needs it off
+  return { solo, mcp: await mcpToken(server, chat) };
+}
+// The sprint's own files, as its Setup page or an agent writes them: a lead, one worker, and an item of the user's own.
+async function plan(folder, scripts = []) {
+  const role = { provider: 'claude', model: CATALOG.find((a) => a.id === 'claude').ladder[0], effort: 'low' };
+  await writeFile(path.join(folder, 'sprint.md'), '# Plan\n\n- [ ] A1: the piece. Role: w1.\n- [ ] O1v: a look at it. Role: owner.\n');
+  await writeFile(path.join(folder, 'roles.json'), JSON.stringify({ folder: 'solo', roles: [{ key: 'lead', ...role }, { key: 'w1', ...role }] }));
+  for (const key of ['lead', 'w1']) await writeFile(path.join(folder, `roles/${key}.work.md`), 'hello from ' + key);
+  await writeFile(path.join(folder, 'hooks.json'), JSON.stringify({ scripts }));
+}
+const sprintRow = async (server, project, id) => (await server.desk('/projects/' + project)).body.project.sprints.find((s) => s.lead === id);
+const fileHash = async (server, project, id, name) => (await sprintRow(server, project, id)).files.find((f) => f.name === name).hash;
+
+test('a signed-in phone prepares, starts, runs, closes and saves a sprint as the desktop does, and nobody else touches one', { timeout: 300000 }, async (t) => {
+  const { server, project, chat, session } = await start(t);
+  const { solo, mcp } = await sprintHome(server, chat), link = (await linkPeer(t, server)).token;
+  const check = { name: 'check', command: '/bin/true', point: 'before-start', blocking: true };
+
+  // Everyone else, on a sprint the desktop is preparing.
+  const prep = (await server.desk(`/projects/${project}/sprints`, 'POST', { title: 'Waiting' })).body;
+  await plan(prep.folder, [check]);
+  const hooks = await fileHash(server, project, prep.sprint, 'hooks.json'), at = '/sprints/' + prep.sprint;
+  const routes = [
+    ['GET', '/sprints'], ['GET', '/sprint-scripts'], ['GET', at + '/status'], ['GET', at + '/apply'], ['GET', at + '/close'],
+    ['POST', `/projects/${project}/sprint-settings`, { source: '', setup: 'echo x' }], ['POST', `/projects/${project}/sprints`, { title: 'Late' }],
+    ['POST', '/sprint-scripts', { save: check }], ['POST', '/sprint-scripts/allow', { on: true }], ['POST', at + '/merge', { on: true }],
+    ['POST', at + '/seen', { name: 'hooks.json', hash: hooks }], ['POST', at + '/start', { hooks }], ['POST', at + '/run-script', { name: 'check' }],
+    ['POST', at + '/pause', {}], ['POST', at + '/resume', {}], ['POST', at + '/approve-scripts', { hash: hooks }], ['POST', at + '/owner-done', { item: 'O1v' }],
+    ['POST', at + '/apply', { yes: true, shown: 'x' }], ['POST', at + '/close', {}], ['POST', at + '/clean', {}],
+  ];
+  const state = async () => ({ project: (await server.desk('/projects/' + project)).body.project, scripts: (await server.desk('/sprint-scripts')).body,
+    copies: (await server.desk('/sprints')).body, chats: (await server.desk('/chat')).body.conversations.length, solo: await readdir(solo) });
+  const before = await state();
+  for (const [method, route, body] of routes) await turnedAway(server, method, route, body, { session, mcp, link });
+  assert.deepEqual(await state(), before, 'a refused caller changed nothing');
+
+  // The owner, on either screen: a whole sprint each, step by step. Each step's status and the names in its answer are kept.
+  const whole = async (who, ask) => {
+    const steps = {}, step = async (name, status, method, route, body) => {
+      const r = await ask(method, route, body);
+      assert.equal(r.status, status, `${who}, ${name}: ${r.text}`);
+      steps[name] = [r.status, Object.keys(r.body).sort()];
+      return r.body;
+    };
+    await step('settings', 200, 'POST', `/projects/${project}/sprint-settings`, { source: '', setup: '' });
+    const { sprint, folder } = await step('new', 201, 'POST', `/projects/${project}/sprints`, { title: 'By ' + who }), own = '/sprints/' + sprint;
+    await plan(folder);
+    await step('merge on', 200, 'POST', own + '/merge', { on: true });
+    await step('to the library', 200, 'POST', '/sprint-scripts', { save: { ...check, name: 'check-' + who } });
+    await step('to the sprint', 200, 'POST', '/sprint-scripts', { add: 'check-' + who, sprint });
+    await step('out of the library', 200, 'POST', '/sprint-scripts', { remove: 'check-' + who });
+    const shown = await fileHash(server, project, sprint, 'hooks.json');
+    await step('seen', 200, 'POST', own + '/seen', { name: 'hooks.json', hash: shown });
+    await step('start with other scripts', 409, 'POST', own + '/start', { hooks: 'a'.repeat(64) });
+    const started = await step('start', 200, 'POST', own + '/start', { hooks: shown });
+    assert.deepEqual(started.chats.map((c) => c.key), ['lead', 'w1']);
+    assert.equal((await sprintRow(server, project, sprint)).started.by, 'owner');
+    await until(async () => (await server.desk(`/chat/events?after=0&only=${sprint}`)).body.events.some((e) => e.data?.content?.text?.startsWith('echo:')), 'the lead answers its first message');
+    await step('run a script', 200, 'POST', own + '/run-script', { name: 'check-' + who });
+    await step('a script after Start', 200, 'POST', '/sprint-scripts', { save: { ...check, name: 'late', point: 'before-merge' }, sprint });
+    const { hash, waiting } = await step('what waits', 200, 'GET', '/sprint-scripts?sprint=' + sprint);
+    assert.deepEqual(waiting.map((s) => s.name), ['late']);
+    await step('approve it', 200, 'POST', own + '/approve-scripts', { hash, names: ['late'] });
+    await step('pause', 200, 'POST', own + '/pause', {});
+    assert.equal((await sprintRow(server, project, sprint)).paused, true);
+    await step('resume', 200, 'POST', own + '/resume', {});
+    await step('own item', 200, 'POST', own + '/owner-done', { item: 'O1v' });
+    await step('not an own item', 422, 'POST', own + '/owner-done', { item: 'A1' });
+    await step('status', 200, 'GET', own + '/status');
+    // The work, as a merge leaves it in the sprint's copy.
+    const copy = path.join(folder, 'copy');
+    await writeFile(path.join(copy, who + '.txt'), who + '\n'); g(copy, 'add', '.'); g(copy, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-qm', who);
+    // Close refuses while a chat it would stop does not stop; its chats have answered by now.
+    await step('close', 200, 'POST', own + '/close', {});
+    assert.ok((await sprintRow(server, project, sprint)).closed);
+    await step('close again', 409, 'POST', own + '/close', {});
+    await step('the closed page', 200, 'GET', own + '/status');
+    const { shown: change, changes } = await step('the change', 200, 'GET', own + '/apply');
+    assert.deepEqual(changes, [{ path: who + '.txt', status: 'A' }]);
+    await step('a change not shown', 409, 'POST', own + '/apply', { yes: true, shown: 'x' });
+    assert.equal(await there(path.join(solo, who + '.txt')), false);
+    await step('save to the folder', 200, 'POST', own + '/apply', { yes: true, shown: change });
+    assert.equal(await there(path.join(solo, who + '.txt')), true, 'the file is in the folder');
+    await step('what was saved', 200, 'GET', own + '/close');
+    await step('the copies', 200, 'GET', '/sprints');
+    await step('clean up', 200, 'POST', own + '/clean', {});
+    await step('allow later scripts', 200, 'POST', '/sprint-scripts/allow', { on: true });
+    await step('ask for them again', 200, 'POST', '/sprint-scripts/allow', { on: false });
+    return steps;
+  };
+  const desk = await whole('desk', (method, route, body) => server.desk(route, method, body));
+  assert.deepEqual(await whole('phone', (method, route, body) => server.remote(route, { method, session, body })), desk, 'the phone gets the desktop\'s answers');
+
+  const last = await state();
+  await revoke(server);
+  for (const [method, route, body] of routes) assert.equal((await server.remote(route, { method, session, body })).status, 401, 'revoked: ' + method + ' ' + route);
+  assert.deepEqual(await state(), last, 'a revoked phone changed nothing');
+});
+
+test('a phone revoked while its sprint starts or closes: nothing not yet approved happens, and a start already recorded is finished', { timeout: 300000 }, async (t) => {
+  const { server, project, chat, browser, session: first } = await start(t);
+  await sprintHome(server, chat);
+  // One script for each point: it says it ran, then waits while hold-<point> is there.
+  const at = (name) => path.join(server.directory, name), wait = at('wait.mjs');
+  await writeFile(wait, `import fs from 'node:fs'; const at = (n) => ${JSON.stringify(server.directory)} + '/' + n;
+let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', async () => { const { point } = JSON.parse(s); fs.writeFileSync(at('ran-' + point), '');
+while (fs.existsSync(at('hold-' + point))) await new Promise((r) => setTimeout(r, 50)); });`);
+  const scripts = ['before-start', 'sprint-start', 'before-close'].map((point) => ({ name: point, command: `${process.execPath} ${wait}`, point, blocking: point !== 'sprint-start' }));
+  const made = async (title) => { const s = (await server.desk(`/projects/${project}/sprints`, 'POST', { title })).body; await plan(s.folder, scripts); return { ...s, hooks: await fileHash(server, project, s.sprint, 'hooks.json') }; };
+  const chats = async () => (await server.desk('/chat')).body.conversations;
+  // The press, a revoke while the script named runs, and the script let go. The revoke may cut the answer off.
+  const press = async (session, route, body, point) => {
+    await writeFile(at('hold-' + point), ''); await rm(at('ran-' + point), { force: true });
+    const sent = server.remote(route, { method: 'POST', session, body }).then((r) => r.status, () => 'cut');
+    await until(() => there(at('ran-' + point)), point + ' runs');
+    await revoke(server);
+    await rm(at('hold-' + point));
+    return sent;
+  };
+  const again = async (name) => enrollDevice(server, await passkeyDevice(browser, server, name));
+
+  // Start, revoked before it is recorded: no record, no chat, no worker folder.
+  const one = await made('One'), before = (await chats()).length;
+  assert.ok(['cut', 401].includes(await press(first, `/sprints/${one.sprint}/start`, { hooks: one.hooks }, 'before-start')));
+  await new Promise((r) => setTimeout(r, 1500)); // time for the steps that would have followed the script
+  assert.equal((await sprintRow(server, project, one.sprint)).started, undefined, 'no start is recorded');
+  assert.equal((await chats()).length, before, 'no chat was made');
+  assert.equal(await there(path.join(one.folder, 'workers')), false);
+  // The same press from the desktop goes through: the revoke stopped it, not the sprint.
+  const go = await server.desk(`/sprints/${one.sprint}/start`, 'POST', { hooks: one.hooks });
+  assert.equal(go.status, 200, go.text);
+
+  // Close, revoked before its first chat is stopped: the sprint stays open with its chats.
+  assert.ok(['cut', 401].includes(await press(await again('closer'), `/sprints/${one.sprint}/close`, {}, 'before-close')));
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal((await sprintRow(server, project, one.sprint)).closed, undefined, 'no close is recorded');
+  assert.ok((await chats()).filter((c) => c.id === one.sprint || c.parent === one.sprint).every((c) => c.state !== 'stopped'), 'its chats still run');
+
+  // Start, revoked once it is recorded: both chats are made and each gets its first message.
+  const two = await made('Two');
+  await rm(at('ran-sprint-start'), { force: true });
+  await press(await again('starter'), `/sprints/${two.sprint}/start`, { hooks: two.hooks }, 'sprint-start');
+  const told = async (id) => (await server.desk(`/chat/events?after=0&only=${id}`)).body.events.some((e) => e.data?.content?.text?.startsWith('echo:'));
+  await until(async () => { const w1 = (await chats()).find((c) => c.parent === two.sprint); return w1 && await told(two.sprint) && await told(w1.id); }, 'the lead and its worker answer', 60000);
+  assert.equal((await sprintRow(server, project, two.sprint)).started.by, 'owner');
+});
+
+test('at 390 px a phone makes a sprint, adds a script, starts it, watches it, closes it and saves its change', { timeout: 240000 }, async (t) => {
+  const { server, project, chat, browser, session } = await start(t);
+  const { solo } = await sprintHome(server, chat);
+  assert.equal((await server.desk(`/chat/${chat}/prompt`, 'POST', { text: 'hello' })).status, 202);
+  const context = await phoneBrowser(browser, server, session), page = await context.newPage(), errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(server.origin + '/next/#chat=' + chat);
+  await page.getByText('echo:hello', { exact: true }).waitFor({ timeout: 30000 });
+  const slot = (name) => page.locator(`[data-slot="${name}"]`), press = (name, within = page) => within.getByRole('button', { name, exact: true }).click();
+  const fits = async (name) => assert.deepEqual(await sticksOut(page, `[data-slot="${name}"]`), [], name + ' fits 390 px');
+
+  // The project page: the setup command every sprint uses, then a new sprint.
+  await page.getByTitle("Open this project's page").click();
+  const settings = slot('project-sprint-settings');
+  await settings.getByRole('textbox', { name: 'Setup command' }).fill('true');
+  await press('Save', settings);
+  await settings.getByText('Saved', { exact: true }).waitFor();
+  await settings.scrollIntoViewIfNeeded();
+  await both(page, 'phone-sprint-settings');
+  await press('New sprint');
+  await slot('new-sprint').getByRole('textbox', { name: 'Sprint title' }).fill('Ship it');
+  await fits('new-sprint');
+  await press('Make it');
+  await slot('sprint-setup').waitFor({ timeout: 15000 });
+  const made = (await server.desk('/projects/' + project)).body.project.sprints[0];
+  assert.equal(made.title, 'Ship it');
+  const folder = await (async () => { // the plan is written by an agent or in the page's editor; here, straight into its folder
+    for (const name of await readdir(server.directory, { recursive: true })) if (name.endsWith(path.join(made.lead, 'roles.json'))) return path.join(server.directory, path.dirname(name));
+    throw new Error('no sprint folder');
+  })();
+  await plan(folder);
+
+  // Its scripts, in their window over the Setup page.
+  await press('Sprint scripts', slot('sprint-setup'));
+  const scripts = slot('sprint-scripts');
+  await scripts.locator('[name="name"]').fill('check');
+  await scripts.locator('[name="command"]').fill('/bin/true');
+  await fits('sprint-scripts');
+  await both(page, 'phone-sprint-scripts');
+  await press('Save to sprint', scripts);
+  await scripts.locator('[data-slot="scripts-said"]', { hasText: 'In this sprint: check.' }).waitFor();
+  await press('Close', scripts.locator('[data-slot="dialog-footer"]'));
+  await scripts.waitFor({ state: 'detached' });
+
+  // Setup: the roles, the files and Start. The page is read again so it shows the plan written above.
+  await page.reload();
+  await page.getByText('echo:hello', { exact: true }).waitFor({ timeout: 30000 });
+  await page.getByTitle("Open this project's page").click();
+  await slot('project-sprint').click();
+  const setup = slot('sprint-setup');
+  await setup.locator('[data-role="w1"]').waitFor();
+  await both(page, 'phone-sprint-setup');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390, 'Setup does not scroll sideways');
+  await setup.locator('[data-slot="sprint-start"]').click();
+  await until(async () => (await sprintRow(server, project, made.lead)).started, 'the start', 30000);
+  await until(async () => (await server.desk('/chat')).body.conversations.some((c) => c.parent === made.lead), 'the worker\'s chat', 60000);
+  const said = async (id) => (await server.desk(`/chat/events?after=0&only=${id}`)).body.events.some((e) => e.data?.content?.text?.startsWith('echo:'));
+  await until(() => said(made.lead), 'the lead answers', 30000);
+
+  // Its page: the plan, the chats, and an item of the user's own to close.
+  const copy = path.join(folder, 'copy');
+  await writeFile(path.join(copy, 'shipped.txt'), 'shipped\n'); g(copy, 'add', '.'); g(copy, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'ship');
+  const sprint = slot('sprint-page');
+  if (!await sprint.count()) { await setup.getByTitle('Back to Site').click(); await slot('project-sprint').click(); }
+  await sprint.locator('[data-slot="sprint-chat"]').nth(1).waitFor({ timeout: 20000 });
+  await both(page, 'phone-sprint-page');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390, 'the sprint\'s page does not scroll sideways');
+  await press('Close', slot('owner-item'));
+  await sprint.locator('[data-slot="owner-item"][data-owner="closed"]').waitFor();
+  await press('Close sprint', sprint);
+  await press('Close sprint', page.getByRole('dialog'));
+  await sprint.locator('[data-slot="sprint-closed"]').waitFor({ timeout: 30000 });
+
+  // The change it made, shown and saved to the folder on a yes.
+  const yes = sprint.getByRole('button', { name: 'Yes, save to my folder' });
+  await yes.scrollIntoViewIfNeeded();
+  await sprint.locator('[data-slot="copy-ask"]').evaluate((n) => { n.textContent = n.textContent.replace(/\/\S*\/solo/g, 'solo'); }); // the shots are published: no path of the machine that made them
+  await both(page, 'phone-sprint-closed');
+  assert.equal(await there(path.join(solo, 'shipped.txt')), false, 'nothing is saved before the yes');
+  await yes.click();
+  await until(() => there(path.join(solo, 'shipped.txt')), 'the saved file');
+  await sprint.locator('[data-copy="applied"]').waitFor();
+
+  // Folder sprints on the project's page: what was written, read again.
+  await sprint.getByTitle("Back to the project's page").click();
+  await slot('folder-sprint').click();
+  await slot('folder-sprint-review').getByText('shipped.txt').first().waitFor();
+  await fits('folder-sprint-review');
+  await both(page, 'phone-folder-sprint');
   assert.deepEqual(errors, []);
 });

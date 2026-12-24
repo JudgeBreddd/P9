@@ -4,12 +4,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import net from 'node:net';
+import tls from 'node:tls';
+import { createServer } from 'node:https';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { chromium } from '@playwright/test';
 import { tailnetRpId, parsePeerOrigin } from '../packages/protocol/machine.mjs';
 import { createAuth, SESSION_MAX_MS, PASS_MS } from '../apps/server/auth.mjs';
 import { createMachineLinks } from '../apps/server/machine-links.mjs';
+import { authority } from '../apps/server/authority.mjs';
+import { createPeerChat } from '../apps/desktop/peer-chat.mjs';
+import { fakeTailscale, STATUS } from './fake-tailscale.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { daemon, http, authenticated, passkeyDevice, enrollDevice, remoteSession, fixture, ledgerPath, stopChild } from './helpers.mjs';
 
@@ -19,10 +26,10 @@ const freePort = () => new Promise((resolve, reject) => {
   s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
 });
 
-async function startPeer(t, label) {
+async function startPeer(t, label, fixed = null) {
   let port, origin, host, instance;
   for (let attempt = 0; ; attempt++) {
-    port = await freePort();
+    port = fixed ?? await freePort();
     origin = `http://${label}.p9.localhost:${port}`;
     host = `${label}.p9.localhost:${port}`;
     const tmux = 'p9t-' + randomUUID().slice(0, 8);
@@ -161,6 +168,13 @@ test('tailnet RP ID registers under tailnet, accepts legacy host passkey, and en
     assert.equal(directOpts.options.rpId, 'tail1234.ts.net');
     const directLogin = await authB.loginVerify({ id: 'cred-tail1234.ts.net', rpID: 'tail1234.ts.net', challenge: directOpts.options.challenge });
     assert.equal(directLogin.status, 200);
+
+    // A check outside an answer (a waiting link asks every 2 s) never moves the session's end: no cookie could carry it.
+    clock += 7 * 3600_000;
+    const looked = authB.session(directLogin.token, false);
+    assert.deepEqual([looked.status, looked.expires, looked.renewed], [0, directLogin.expires, undefined]);
+    assert.equal(authB.session(directLogin.token).renewed, true);
+    clock -= 7 * 3600_000;
 
     // Single-use pass respects 2-min TTL, 7-day cap from first login, per-device cap, reset cleanup, and unlock-sync session drop.
     const nearCap = clock - (SESSION_MAX_MS - 60_000);
@@ -443,6 +457,11 @@ test('two real daemons: link approval, pair once with real passkey, silent cross
   assert.equal(deskRedeem.status, 200);
   const deskSessB = remoteSession(deskRedeem);
   assert.equal((await b.remote('/machine', { session: deskSessB })).status, 200);
+  // A request made on Beta waits: Beta's own desktop hears of it, Alpha's window there does not.
+  const lone = await startPeer(t, 'lone');
+  assert.equal((await b.desk('/machines/links/request', 'POST', { origin: lone.origin })).status, 201);
+  assert.equal((await b.desk('/machines/links')).body.outbound.length, 1);
+  assert.deepEqual((await b.remote('/machines/links', { session: deskSessB })).body.outbound, []);
   assert.equal((await b.remote('/skills', { ...addSkill, session: deskSessB })).status, deskSkill.status);
   // Alerts belong to a paired device; a linked machine's window is none.
   for (const [route, method, body] of [['/push', 'GET'], ['/push/save', 'POST', { asks: false }], ['/push/off', 'POST', {}], ['/push/test', 'POST', {}]]) {
@@ -588,4 +607,160 @@ test('a peer that no longer knows the link ends it here, and a finished link can
   answer = () => ({ status: 401, body: { error: 'unauthorized' } });
   await links.broadcastSync();
   assert.deepEqual(db.prepare('SELECT device FROM sessions').all().map((s) => s.device), ['phone']);
+});
+
+const until = async (what, ready, ms = 20000) => {
+  for (const end = Date.now() + ms; ;) {
+    const got = await ready();
+    if (got) return got;
+    assert.ok(Date.now() < end, 'timed out: ' + what);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+};
+
+test('an approved link completes with nobody asking for it, and a name with no port finds P9 on the port it uses', { timeout: 120000 }, async (t) => {
+  const a = await startPeer(t, 'gamma');
+  const b = await startPeer(t, 'delta', 8445);
+  const idA = (await a.desk('/machine')).body.id, idB = (await b.desk('/machine')).body.id;
+
+  // The page asks by name alone, then closes: from here on nothing calls /machines/links/complete.
+  const asked = await a.desk('/machines/links/request', 'POST', { origin: 'http://delta.p9.localhost' });
+  assert.equal(asked.status, 201, JSON.stringify(asked.body));
+  assert.equal(asked.body.peerOrigin, b.origin);
+  const waiting = (await a.desk('/machines/links')).body.outbound;
+  assert.deepEqual(waiting.map((w) => [w.id, w.code, w.peerOrigin]), [[asked.body.requestId, asked.body.code, b.origin]], 'a page opened later can show the code again');
+  assert.ok(!JSON.stringify(waiting).includes('laim'), 'no secret in the list');
+
+  assert.equal((await b.desk(`/machines/links/requests/${asked.body.requestId}/approve`, 'POST')).status, 200);
+  const [link] = await until('the link here', async () => { const { links } = (await a.desk('/machines/links')).body; return links.length && links; });
+  assert.deepEqual([link.machineId, link.origin], [idB, b.origin]);
+  const there = (await b.desk('/machines/links')).body;
+  assert.deepEqual([there.links.map((l) => l.machineId), there.requests], [[idA], []]);
+  assert.deepEqual((await a.desk('/machines/links')).body.outbound, []);
+  // A page that was still open hears the same answer, however often it asks.
+  for (let i = 0; i < 2; i++) assert.equal((await a.desk('/machines/links/complete', 'POST', { requestId: asked.body.requestId })).status, 200);
+
+  // Cancelled: approving it there afterwards links nothing.
+  assert.equal((await a.desk(`/machines/links/${idB}/unlink`, 'POST')).status, 200);
+  const dropped = await a.desk('/machines/links/request', 'POST', { origin: b.origin });
+  assert.equal(dropped.status, 201, JSON.stringify(dropped.body));
+  assert.equal((await a.desk(`/machines/links/requests/${dropped.body.requestId}/cancel`, 'POST')).status, 200);
+  assert.deepEqual((await a.desk('/machines/links')).body.outbound, []);
+  assert.equal((await b.desk(`/machines/links/requests/${dropped.body.requestId}/approve`, 'POST')).status, 200);
+  await new Promise((r) => setTimeout(r, 5000)); // two of the checks that would have finished it
+  assert.deepEqual((await a.desk('/machines/links')).body.links, []);
+});
+
+test('finding the port: https on 8445 behind another site on 443, an old P9, a port as typed, and nothing there', async () => {
+  const peer = randomUUID();
+  let sites = {}, calls = [];
+  const fetch = async (url, init) => {
+    const { origin } = new URL(url);
+    calls.push(init.method + ' ' + origin);
+    const site = sites[origin];
+    if (!site) throw new TypeError('fetch failed');
+    if (init.method === 'GET') return Response.json(site.body, { status: site.status });
+    return site.status === 405
+      ? Response.json({ requestId: randomUUID(), code: '123456', name: 'Server', machineId: peer }, { status: 201 })
+      : Response.json(site.body, { status: site.status });
+  };
+  const db = new DatabaseSync(':memory:');
+  const links = createMachineLinks({ db, machine: { read: () => ({ id: randomUUID(), name: 'Laptop' }) }, remote: null, fetch });
+  const host = 'https://server.tail1234.ts.net', p9 = { status: 405, body: { error: 'request-refused' } };
+  const ask = async (origin) => { calls = []; const r = await links.askToLink(origin, 'desktop'); return [r.status, r.peerOrigin ?? r.error, calls.filter((c) => c.startsWith('POST'))]; };
+
+  sites = { [host]: { status: 200, body: { hello: 'another site' } }, [host + ':8445']: p9 };
+  assert.deepEqual(await ask(host), [201, host + ':8445', ['POST ' + host + ':8445']], 'only P9 is sent a request');
+  sites = { [host]: p9, [host + ':8445']: p9 };
+  assert.equal((await ask(host))[1], host, '443 first');
+  sites = { [host + ':8443']: { status: 401, body: { error: 'login-required' } } };
+  assert.deepEqual((await ask(host)).slice(0, 2), [502, 'login-required'], 'a P9 too old to link is found, and says so');
+  sites = { [host]: p9 };
+  assert.deepEqual(await ask(host + ':8445'), [503, 'peer-unreachable', ['POST ' + host + ':8445']]);
+  assert.deepEqual(calls, ['POST ' + host + ':8445'], 'a port that was typed is the only one asked');
+  sites = {};
+  assert.deepEqual((await ask(host)).slice(0, 2), [503, 'peer-unreachable']);
+  assert.deepEqual([(await links.askToLink('http://server.localhost', 'desktop')).error, calls.length > 0], ['invalid-origin', true]);
+});
+
+test('a phone signed out while its link request waits: no page finishes it, and one signed out during the port search sends none', async () => {
+  const peer = randomUUID(), origin = 'https://laptop.tail1.ts.net:8445', requestId = randomUUID();
+  let signedIn = true, posts = [], during = () => {};
+  const fetch = async (url, init) => {
+    const { pathname } = new URL(url);
+    if (init.method === 'GET') { during(); return Response.json({ error: 'request-refused' }, { status: 405 }); }
+    posts.push(pathname);
+    if (pathname === '/machines/link') return Response.json({ requestId, code: '123456', name: 'Laptop', machineId: peer }, { status: 201 });
+    during();
+    return Response.json({ machineId: peer, name: 'Laptop', tokenForPeer: 't'.repeat(43) });
+  };
+  const start = () => createMachineLinks({ db: new DatabaseSync(':memory:'), machine: { read: () => ({ id: randomUUID(), name: 'Server' }) }, remote: null, fetch });
+  const asPhone = (work) => authority.run(() => signedIn, work);
+
+  // The desktop's page has the code on screen and keeps asking after the phone was removed.
+  let links = start();
+  assert.equal((await asPhone(() => links.askToLink(origin, 'phone'))).status, 201);
+  assert.deepEqual([links.waiting(), links.list().outbound.map((o) => o.id)], [true, [requestId]], 'a Temporary P9 stays up for it');
+  signedIn = false;
+  assert.deepEqual([links.waiting(), links.list().outbound], [false, []]);
+  posts = [];
+  assert.equal((await links.finishRequest(requestId, 'desktop')).status, 404);
+  assert.deepEqual([posts, links.list().links], [[], []]);
+
+  // Removed while the desktop page's call is on its way.
+  links = start(); signedIn = true;
+  await asPhone(() => links.askToLink(origin, 'phone'));
+  during = () => { signedIn = false; };
+  assert.equal((await links.finishRequest(requestId, 'desktop')).status, 404);
+  assert.deepEqual(links.list().links, []);
+
+  // Removed while P9 looks for the port.
+  links = start(); signedIn = true; posts = [];
+  await assert.rejects(asPhone(() => links.askToLink('https://laptop.tail1.ts.net', 'phone')), /session-ended/);
+  assert.deepEqual(posts, []);
+});
+
+test("a name this system's DNS does not know: P9 asks tailscale for the address, and still checks the certificate against the name", { skip: process.platform === 'win32' && 'the stand-in tailscale is a shell script' }, async (t) => {
+  const fake = await fakeTailscale(), { workspace: dir } = await fixture(), before = process.env.PATH, trusted = tls.getCACertificates();
+  const name = 'server.tail1234.ts.net', pem = (file) => path.join(dir, file);
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2', '-subj', '/CN=' + name, '-addext', 'subjectAltName=DNS:' + name, '-keyout', pem('key.pem'), '-out', pem('cert.pem')], { stdio: 'ignore' });
+  const cert = readFileSync(pem('cert.pem'), 'utf8'), peer = randomUUID(), seen = [];
+  const site = createServer({ key: readFileSync(pem('key.pem')), cert }, (req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; }).on('end', () => {
+      seen.push([req.method, req.url, req.headers.host, body.length > 0]);
+      const answer = (status, value, headers = {}) => res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(JSON.stringify(value));
+      if (req.url === '/machines/link') return answer(201, { requestId: randomUUID(), code: '123456', name: 'Server', machineId: peer });
+      if (req.url === '/auth/pass') return answer(200, { csrf: 'c' }, { 'set-cookie': ['other=1', 'p9s=token; HttpOnly'] });
+      if (req.url === '/odd') return answer(999, {});
+      if (req.url === '/away') return answer(302, {}, { location: 'https://elsewhere.example' });
+      return answer(200, { cookie: req.headers.cookie });
+    });
+  });
+  await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve));
+  const { port } = site.address(), at = (host) => `https://${host}:${port}`;
+  process.env.PATH = fake.env.PATH; tls.setDefaultCACertificates([...trusted, cert]);
+  t.after(() => { process.env.PATH = before; tls.setDefaultCACertificates(trusted); site.closeAllConnections(); site.close(); });
+  const peers = (...hosts) => fake.status({ ...STATUS, Peer: Object.fromEntries(hosts.map((host, i) => ['key' + i, { DNSName: host + '.', TailscaleIPs: ['127.0.0.1'] }])) });
+  const links = createMachineLinks({ db: new DatabaseSync(':memory:'), machine: { read: () => ({ id: randomUUID(), name: 'Laptop' }) } });
+  const ask = async (origin) => { const r = await links.askToLink(origin, 'desktop'); return [r.status, r.error]; };
+
+  await peers(name, 'impostor.tail1234.ts.net', 'shared.tail9999.ts.net');
+  assert.deepEqual(await ask(at(name)), [201, undefined]);
+  assert.deepEqual(seen, [['POST', '/machines/link', name + ':' + port, true]]);
+
+  // The desktop window's own calls to a linked machine get there too, with its cookie, and follow no redirect.
+  const chat = createPeerChat({ daemonRequest: async () => ({ status: 200, body: { pass: 'p', origin: at(name) } }) });
+  assert.deepEqual(await chat.request('state', peer, 'GET', '/machine', undefined, undefined, 5000), { status: 200, body: { cookie: 'p9s=token' } });
+  assert.equal(readFileSync(path.join(fake.env.PATH.split(path.delimiter)[0], 'args'), 'utf8').split('\n').filter((call) => call.startsWith('status')).length, 1, 'three calls to one machine ask tailscale once');
+  for (const route of ['/away', '/odd']) assert.equal((await chat.request('state', peer, 'GET', route, undefined, undefined, 5000)).status, 503, route);
+
+  seen.length = 0;
+  assert.deepEqual(await ask(at('impostor.tail1234.ts.net')), [503, 'peer-unreachable'], 'the certificate is for another name');
+  assert.deepEqual(await ask(at('shared.tail9999.ts.net')), [503, 'name-not-found'], 'a machine of another tailnet');
+  assert.deepEqual(await ask(at('nobody.tail1234.ts.net')), [503, 'name-not-found']);
+  assert.deepEqual(await ask('https://nobody.tail1234.ts.net'), [503, 'name-not-found'], 'said the same with no port typed');
+  assert.deepEqual(seen, []);
+  await new Promise((resolve) => { site.closeAllConnections(); site.close(resolve); });
+  assert.deepEqual(await ask(at(name)), [503, 'peer-unreachable'], 'a known name with nothing there did not answer');
 });
