@@ -1,6 +1,6 @@
 // Settings > Remote Connect > Open P9 on (0.1.8): where P9 opens the next time it starts. Real Electron, two real daemons and
 // the stand-in ssh of remote.test.mjs (test/fake-ssh.mjs: a host named unreachable* cannot be reached). On /next (P9_NEXT=1),
-// as the window opens after flip day; main's half through window.p9, the Settings row itself in next-live-2.
+// as the window opens after flip day; main's half through window.p9, the Settings row itself in next-live-3.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readFile, rmdir, symlink, writeFile } from 'node:fs/promises';
@@ -47,7 +47,7 @@ test('Open P9 on: Where it was last (as before), This computer or a remote; kept
   };
   const saved = async () => JSON.parse(await readFile(file, 'utf8'));
   const savedOpenOn = async (want) => { for (const end = Date.now() + 5000; JSON.stringify((await saved()).openOn) !== JSON.stringify(want) && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 100)); return (await saved()).openOn; };
-  // The row itself (its choices, a refusal said in the group) is next-live-2's Settings → Remote Connect test; here main's half,
+  // The row itself (its choices, a refusal said in the group) is next-live-3's Settings → Remote Connect test; here main's half,
   // through the same bridge call the row makes: '' is this computer, null where it was last.
   const kept = (page) => within(15000, 'reading Open P9 on', page.evaluate(() => window.p9.server())).then((i) => i.openOn);
   const choose = (page, v) => within(15000, 'saving Open P9 on', page.evaluate((v) => window.p9.remotes('open-on', v).then((r) => r.openOn, (e) => 'refused: ' + e.message), v));

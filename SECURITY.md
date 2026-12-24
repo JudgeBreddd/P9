@@ -2009,6 +2009,30 @@ under the same send, the server no longer has the earlier pieces: the commit ref
 upload-mismatch`, with their names), the same answer as for a wrong piece, and they have to be sent again. A daemon restart already dropped all staging; this
 adds the same clean-up for a client that died without aborting.
 
+## Send to server
+
+A Claude or Codex chat moves between turns to another P9 (threat model row 51). Two things can carry it: the desktop, over
+ssh, to the remote it is connected to; or a page you are signed in to, between two linked machines. `apps/server/move.mjs`
+checks every field again, whoever carries.
+
+- **Who can.** The desktop window, a signed-in phone, and a linked machine's signed-in window: whoever can already read
+  and message the chat. The seven routes (`/chat/:id/move`, `/send-away`, `/move-part`, `/moved`, and `/chat-import/:id`
+  with `/part` and `/cancel`) take the session, CSRF token and operation ID as every phone write does. Agents, a link token
+  and a revoked or locked device are refused, and a revoke in the middle of a write stops it. A page needs its own sign-in
+  on both machines: neither daemon asks the other for anything.
+- **What passes through the page.** The agent's own history of the chat and P9's record of it, in pieces of at most 1 MiB
+  held in the page's memory only. No file of the folder is sent: the other machine must already have the files the chat
+  changed, by SHA-256, before the first piece goes out. A chat on a provider profile never moves; its key stays here.
+- **Never two live copies.** The chat is paused before the first piece is read. It counts as moved once the other machine
+  has it. It comes back only when the page passes on the other machine's word that it does not have the chat and will
+  refuse this move's id from then on, so a page that wakes up later cannot land a second one. With no such word the chat
+  stays paused, over restarts too, until a signed-in page continues it or keeps it here with both machines on. A move the
+  desktop started over ssh is settled by the desktop only.
+- **What that word is worth.** It comes through the page, so someone holding a signed-in device could lie and leave a live
+  copy on both. They could already message the chat on both machines; it opens nothing further.
+- **Where it may land.** The same folder inside the other workspace; outside it only while the agent lock and File
+  protection there are both off. A loosened mode does not go with it, and an id that exists there is never overwritten.
+
 ## The folder list before a send
 
 Before Send to remote, each side's daemon lists the folder with every file's size, time and sha256 (`/xfer/manifest`,
