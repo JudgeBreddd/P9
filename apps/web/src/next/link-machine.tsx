@@ -67,8 +67,8 @@ export const linkWhy = (job: Job) => {
   if (job.failedAt === "linking") return requestFailed(name)
   if (job.failedAt === "address") return said["address-failed"]
   if (job.failedAt === "updating") return said["update-failed"]
-  const step = job.failedAt === "installing" ? "installing P9 on" : "connecting to"
-  return `P9 stopped while ${step} ${name}. Check that the machine is online, then try again.`
+  if (job.failedAt === "installing") return `P9 stopped while installing on ${name}. Check that the machine is online and has room to install P9, then try again.`
+  return `P9 stopped while connecting to ${name} over SSH. Check that SSH can reach it, then try again.`
 }
 
 // The one job P9 runs. ended: it stopped or finished while this page was open; mine: it was started from here.
@@ -136,7 +136,6 @@ export function MachineList({ tailnet, linked, busy, where, pick, again }: {
         </Row>
       ))}
       {old.length > 0 && <Button size="sm" variant="ghost" className="self-start" aria-expanded={older} onClick={() => setOlder(!older)}>{older ? "Hide older" : `Show older (${old.length})`}</Button>}
-      <p className="py-1.5 text-xs text-muted-foreground">Also turns on each machine's private https address.</p>
     </div>
   )
 }
@@ -205,7 +204,7 @@ export function LinkProgress({ job, where, start, code, cancel, dismiss }: { job
     <div data-slot="machine-link-failed" data-error={job.error} role="alert" className={card}>
       <p className="text-destructive">{job.error === "stopped" ? `P9 restarted while linking ${name}. Start a new link request.` : linkWhy(job).replace(/[.]?$/, ".")}{job.unlinked && ` The link ${name} had with this machine was ended first, so they are not linked now.`}</p>
       {job.tail && <pre className="max-h-32 overflow-auto font-mono whitespace-pre-wrap text-muted-foreground">{job.tail}</pre>}
-      <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={again}>Try again</Button>{(codeCan(job) || job.error === "windows-not-running") && byCode}{close}</div>
+      <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={again}>Try again</Button>{(codeCan(job) || job.error === "windows-not-running" || job.error === "link-failed") && byCode}{close}</div>
     </div>
   )
 }

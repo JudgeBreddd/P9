@@ -110,7 +110,13 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     emit();
   };
 
-  const unsubPrimary = primaryStore.subscribe(() => emit());
+  let online = false;
+  const unsubPrimary = primaryStore.subscribe((state) => {
+    const connected = !!state?.live?.ready && !state.live.offline;
+    if (connected && !online) catalog.retryUnavailable?.();
+    online = connected;
+    emit();
+  });
   const unsubCatalog = catalog.subscribe(() => {
     if (activeOwner === 'local') activeOwner = primaryId();
     syncMachines();

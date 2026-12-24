@@ -80,6 +80,7 @@ const safeWrite = (storage, list) => {
 export function createMachineCatalog({ primaryChat, transportFor = null, storage = globalThis.localStorage } = {}) {
   const listeners = new Set();
   const transports = new Map();
+  const probes = new Map();
   let started = false;
   let stopped = false;
 
@@ -111,7 +112,7 @@ export function createMachineCatalog({ primaryChat, transportFor = null, storage
   const find = (id) => entries.find((m) => m.id === id) ?? null;
   const persist = () => safeWrite(storage, entries);
 
-  const probe = async (entry) => {
+  const check = async (entry, retry) => {
     const transport = transports.get(entry);
     if (!transport || stopped) return { ...entry };
     let r;
@@ -162,10 +163,29 @@ export function createMachineCatalog({ primaryChat, transportFor = null, storage
       return { ...entry };
     }
 
-    entry.status = 'offline';
-    entry.error = 'Cannot reach machine';
-    emit();
+    const failures = ++retry.failures;
+    retry.timer = setTimeout(() => void probe(entry), Math.min(30_000, 500 * 2 ** Math.min(failures - 1, 6)));
+    retry.timer.unref?.();
+    if (failures >= 3 && entry.error !== 'Cannot reach machine') {
+      entry.status = 'offline';
+      entry.error = 'Cannot reach machine';
+      emit();
+    }
     return { ...entry };
+  };
+
+  const probe = (entry) => {
+    if (stopped || !transports.has(entry)) return Promise.resolve({ ...entry });
+    let retry = probes.get(entry);
+    if (retry?.pending) return retry.pending;
+    if (!retry) probes.set(entry, retry = { failures: 0 });
+    clearTimeout(retry.timer);
+    retry.timer = null;
+    retry.pending = check(entry, retry).finally(() => {
+      retry.pending = null;
+      if (!retry.timer) probes.delete(entry);
+    });
+    return retry.pending;
   };
 
   const addEntry = ({ id, address, name, hostname, kind, icon, transport }, save = true) => {
@@ -219,13 +239,23 @@ export function createMachineCatalog({ primaryChat, transportFor = null, storage
       for (const m of entries) if (!m.local && transports.get(m)) void probe(m);
       return this;
     },
-    stop() { stopped = true; listeners.clear(); },
+    retryUnavailable() {
+      for (const m of entries) if (m.status === 'connecting' || m.status === 'offline') void probe(m);
+    },
+    stop() {
+      stopped = true;
+      for (const retry of probes.values()) clearTimeout(retry.timer);
+      probes.clear();
+      listeners.clear();
+    },
     addMachine: (spec) => addEntry(spec, true),
     removeMachine(id) {
       const idx = entries.findIndex((m) => m.id === id);
       if (idx < 0 || entries[idx].local) return false;
       const [removed] = entries.splice(idx, 1);
       transports.delete(removed);
+      clearTimeout(probes.get(removed)?.timer);
+      probes.delete(removed);
       persist();
       emit();
       return true;

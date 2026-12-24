@@ -76,6 +76,30 @@ const untilCatalog = (cat, pred, ms = 10000) => new Promise((resolve, reject) =>
   hit();
 });
 
+test('local and linked machines recover from missed probes without Recheck', async () => {
+  const calls = { desk: 0, peer: 0 };
+  const transport = (id, failures) => async () => ++calls[id] <= failures
+    ? { status: 503 }
+    : { status: 200, body: { id, protocol: 1 } };
+  const catalog = createMachineCatalog({
+    primaryChat: transport('desk', 1),
+    transportFor: () => transport('peer', 3),
+    storage: memStorage(),
+  });
+  catalog.addMachine({ address: 'https://peer.tailnet.ts.net' });
+  catalog.start();
+  try {
+    await waitFor(() => calls.desk === 1 && calls.peer === 1, 'both first probes');
+    assert.deepEqual(catalog.list().map((m) => m.status), ['connecting', 'connecting']);
+    const [, offline] = await untilCatalog(catalog, ([desk, peer]) => desk.status === 'connected' && peer.status === 'offline');
+    assert.equal(offline.error, 'Cannot reach machine');
+    await untilCatalog(catalog, (list) => list.every((m) => m.status === 'connected' && m.error === null));
+    assert.deepEqual(calls, { desk: 2, peer: 4 });
+  } finally {
+    catalog.stop();
+  }
+});
+
 test('two real daemons: machine list persistence, version gate, hold switch, merged chats and Asks from every machine', { timeout: 120000 }, async (t) => {
   assert.equal(normalizeAddress('https://alpha.tailnet.ts.net/'), 'https://alpha.tailnet.ts.net');
   assert.equal(normalizeAddress('http://127.0.0.1:4321'), 'http://127.0.0.1:4321');

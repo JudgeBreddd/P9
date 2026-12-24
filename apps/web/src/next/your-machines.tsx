@@ -71,6 +71,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       unsubList = null
       setCat(next)
       if (next) {
+        next.retryUnavailable()
         setList(next.list())
         unsubList = next.subscribe((items: MachineEntry[]) => setList(items))
       } else {
@@ -254,7 +255,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
         "name-not-found": `P9 could not look up the name ${new URL(clean).hostname}. Check the spelling, and that Tailscale is on here and lists that machine.`,
         "peer-unreachable": `${clean} did not answer. Make sure that machine is on and Private https address is on there${new URL(clean).port ? "" : ", or add its port, for example my-server:8445"}.`,
       }
-      setNote((why ? why + ", so P9 asked for a code instead. " : "") + (Object.hasOwn(refused, r?.body?.error) ? refused[r.body.error] : requestFailed(clean)))
+      setNote((Object.hasOwn(refused, r?.body?.error) ? refused[r.body.error] : requestFailed(clean)) + (why ? " " + why.replace(/[.]?$/, ".") : ""))
     }
   }
 
@@ -352,16 +353,21 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       )}
       {canLink && outbound && (
         <div data-slot="machine-link-code" className="flex items-center justify-between gap-3 py-2 text-xs">
-          <span>{outbound.why && `${outbound.why}, so link with a code instead. `}Approve code <strong className="font-mono text-sm">{outbound.code}</strong> on {outbound.peerName}, in its Settings under Your machines. You can close this page: P9 links them once you approve.</span>
+          <div className="space-y-1">
+            <p className="text-sm">Approve code <strong className="font-mono">{outbound.code}</strong> on {outbound.peerName} to finish.</p>
+            {outbound.why && <p className="text-muted-foreground">{outbound.why.replace(/[.]?$/, ".")}</p>}
+            <p className="text-muted-foreground">{where && "On the receiving computer, switch its P9 window to This computer first. "}Open Settings → Remote Connect → Your machines and approve the matching code.</p>
+          </div>
           <Button variant="ghost" size="sm" onClick={() => void cancelCode(outbound)}>Cancel</Button>
         </div>
       )}
       {canLink && (
         <div data-slot="machine-link" className="flex flex-col">
           <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Link a machine</span>
+          {isDesktop && <p className="py-1.5 text-xs text-muted-foreground">Linking turns on the private HTTPS address. If a Linux machine has no P9, linking over SSH installs the full app there to run all the time.</p>}
           {isDesktop && tailnet && <MachineList tailnet={tailnet} linked={linkedHosts} busy={busyLinking} where={where} again={lookAgain} pick={(m: Machine) => void linkTo(m.host, "https://" + m.address)} />}
           {ssh.job && <LinkProgress key={ssh.job.phase + ssh.job.error} job={ssh.job} where={where} start={(body) => void startSsh(body)} cancel={ssh.cancel} dismiss={ssh.clear}
-            code={originOf(ssh.job) ? () => { const origin = originOf(ssh.job!)!; ssh.clear(); void askCode(origin) } : undefined} />}
+            code={originOf(ssh.job) ? () => { const job = ssh.job!; const origin = originOf(job)!; ssh.clear(); void askCode(origin, job.phase === "failed" ? linkWhy(job) : undefined) } : undefined} />}
           <form className="flex items-center gap-2 py-2" onSubmit={(e) => void startLink(e)}>
             <Input value={peerUrl} onChange={(e) => setPeerUrl(e.currentTarget.value)} onFocus={() => void readTailnet()} placeholder="Machine name or https address" aria-label="Machine address to link" maxLength={256} autoComplete="off" spellCheck={false} className="flex-1" />
             <Button type="submit" disabled={busyLinking}>{busyLinking ? "Linking…" : "Link machine"}</Button>
