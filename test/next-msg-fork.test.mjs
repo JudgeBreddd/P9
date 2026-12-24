@@ -108,6 +108,8 @@ test('/next Fork: under the replies a fork can be cut at, opens the new chat wit
   await page.locator('[data-slot="chat-notice"]').filter({ hasText: 'The original chat is still working in this folder, so both could change the same files.' }).waitFor();
   assert.deepEqual(await page.evaluate(() => (({ id, at }) => ({ id, at }))(window.__forks.at(-1))), { id: A, at: 10 });
   await shot(page, 'msg-fork-first-line-working');
+  await page.locator('[data-slot="chat-notice"]').getByRole('button', { name: 'Open the original' }).click();
+  await page.getByText('Before it: 91c0de17.', { exact: true }).waitFor();
   // An archived original still opens.
   await page.evaluate((a) => window.__answers.push(a), made('77777777-7777-4777-8777-777777777777', 40, false, C));
   await forkIn(page, 'It is 4b33af2a.').click();
