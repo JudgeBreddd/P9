@@ -17,11 +17,11 @@ const READ = `query($o:String!,$n:String!,$k:Int!){repository(owner:$o,name:$n){
 const refuse = (status, error, more = {}) => ({ status, error, ...more });
 const number = (v) => Number.isSafeInteger(v) && v > 0 ? v : null;
 const word = (v) => typeof v === 'string' && /^[A-Z_]{1,40}$/.test(v) ? v : null;
-const link = (v) => typeof v === 'string' && /^https:\/\//.test(v) ? v : null;
+const webUrl = (v) => typeof v === 'string' && /^https:\/\//.test(v) ? v : null;
 const took = (c) => { const t = Date.parse(c.completedAt) - Date.parse(c.startedAt); return t >= 0 ? Math.round(t / 1000) : null; };
 const name200 = (v) => String(v ?? '').replace(CODES, '').slice(0, 200);
 // job and run: only a GitHub Actions job has a log and a Run again here. A report an action posted has another address.
-const check = (c) => ({ name: name200(c.name ?? c.context), state: word(c.conclusion ?? c.state ?? c.status) ?? 'PENDING', url: link(c.detailsUrl ?? c.targetUrl), seconds: took(c),
+const check = (c) => ({ name: name200(c.name ?? c.context), state: word(c.conclusion ?? c.state ?? c.status) ?? 'PENDING', url: webUrl(c.detailsUrl ?? c.targetUrl), seconds: took(c),
   ...(c.checkSuite?.app?.slug === 'github-actions' && /\/actions\/runs\/\d+\/job\/\d+/.test(c.detailsUrl) && number(c.databaseId) && number(c.checkSuite.workflowRun?.databaseId) && { job: c.databaseId, run: c.checkSuite.workflowRun.databaseId }) });
 
 // Colour codes, other terminal commands, control characters and the ones that reorder text on screen; then each line's
