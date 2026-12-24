@@ -2,7 +2,7 @@
 // No session and no model call: a temp HOME (no login), and an unknown session for the fork call.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
@@ -23,11 +23,12 @@ for (const provider of AGENT_IDS) {
     process.env.HOME = home; // launchTree passes childEnv(), which reads HOME from here
     const tree = launchTree(ADAPTER[provider] ? [program, adapterEntry(provider)] : [program, ...ACP_ARGS[provider]], home, cli.path ? { env: { [CLI[provider].env]: cli.path } } : {});
     t.after(() => endTree(tree));
+    t.after(() => { process.env.HOME = realHome; return rm(home, { recursive: true, force: true }); });
     let stderr = '';
     tree.child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-4000); });
     const agent = acp.connectClient(acp.ndJsonStream(Writable.toWeb(tree.child.stdin), Readable.toWeb(tree.child.stdout)), { sessionUpdate: async () => {}, requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }),
       createElicitation: async () => ({ action: 'cancel' }) });
-    const timeout = (what) => new Promise((resolve, reject) => setTimeout(() => reject(new Error(what + ' timed out; stderr: ' + stderr)), 30000));
+    const timeout = (what) => new Promise((resolve, reject) => setTimeout(() => reject(new Error(what + ' timed out; stderr: ' + stderr)), 30000).unref());
     // The same call as chat.mjs connect(), with the ACP version P9 asks this agent for.
     const init = await Promise.race([agent.initialize({ protocolVersion: acpAsk(provider), clientCapabilities }), timeout('initialize')]);
     console.log('REAL ' + provider + ' initialize: ' + JSON.stringify({ protocolVersion: init.protocolVersion, agent: init.agentInfo, capabilities: init.agentCapabilities }));
@@ -54,12 +55,13 @@ for (const provider of AGENT_IDS) {
     const cwd = await mkdtemp(path.join(os.tmpdir(), 'p9-fork-real-'));
     const tree = launchTree(ADAPTER[provider] ? [program, adapterEntry(provider)] : [program, ...ACP_ARGS[provider]], cwd, cli.path ? { env: { [CLI[provider].env]: cli.path } } : {});
     t.after(() => endTree(tree));
+    t.after(() => rm(cwd, { recursive: true, force: true }));
     let stderr = '';
     tree.child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-4000); });
     const updates = [];
     const agent = acp.connectClient(acp.ndJsonStream(Writable.toWeb(tree.child.stdin), Readable.toWeb(tree.child.stdout)), { sessionUpdate: async (params) => { updates.push(params); },
       requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }), createElicitation: async () => ({ action: 'cancel' }) });
-    const bounded = (what, work, ms = 180000) => Promise.race([work, new Promise((resolve, reject) => setTimeout(() => reject(new Error(what + ' timed out; stderr: ' + stderr)), ms))]);
+    const bounded = (what, work, ms = 180000) => Promise.race([work, new Promise((resolve, reject) => setTimeout(() => reject(new Error(what + ' timed out; stderr: ' + stderr)), ms).unref())]);
     const init = await bounded('initialize', agent.initialize({ protocolVersion: acpAsk(provider), clientCapabilities: { ...clientCapabilities, session: { cursors: {} } } }));
     // One turn; the reply's text is what the agent said in that session from here on.
     const say = async (sessionId, text) => {

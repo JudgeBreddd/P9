@@ -114,6 +114,7 @@ const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
+import { keyText, noLocal } from "./keys.mjs"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { pastedFiles, quoted, sentParts, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
@@ -152,6 +153,7 @@ const ThreadPeek = lazy(() => import("./thread-peek"), "ThreadPeek")
 const CarryDialog = lazy(() => import("./carry-ui"), "CarryDialog")
 const CarryStrip = lazy(() => import("./carry-ui"), "CarryStrip")
 const RemoteConnect = lazy(() => import("./remote-connect"))
+const MacWelcome = lazy(() => import("./mac-welcome"))
 const RemoteFolders = lazy(() => import("./remote-folders"))
 const ServerMenu = lazy(() => import("./server-menu"))
 const NewProject = lazy(() => import("./new-project"))
@@ -206,14 +208,14 @@ const UsagePage = lazy(() => import("./usage-page"), "UsagePage")
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
 const moveBus: MoveBus = { q: [], take: null }
 let moveHeard = false
-const NO_LOAD = "Reload P9 (Ctrl R) to finish loading it."
+const NO_LOAD = keyText("Reload P9 (Ctrl R) to finish loading it.")
 // The ways to send while a turn runs: label, how handleSend sends it, its key in the box, what it does. The old screen's
 // keys: Enter steers, as the send mark does; Tab queues; Ctrl or Cmd Enter interrupts. Steer reaches the agent between
 // its tool calls without stopping it (the daemon's steering, which Claude and Codex both take).
 const MID_TURN = [
   ["Steer", "steer", "Enter", "Send into this turn when its current step ends"],
   ["Queue", undefined, "Tab", "Send when this turn ends"],
-  ["Interrupt", "now", "Ctrl Enter", "Stop this turn and send this now"],
+  ["Interrupt", "now", keyText("Ctrl Enter"), "Stop this turn and send this now"],
 ] as const
 
 const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
@@ -693,7 +695,7 @@ const CARD_STORAGE_KEY = "p9-next-workspace-card"
 // The kept list holds the sections changed from how they start: shown, except these.
 const offAtFirst = (id: CardSection) => id === "note"
 // The switcher's own list (focus-switcher.tsx is pinned), for dropping the modes switched off in Settings.
-const FOCUS_ITEMS: FocusItem[] = [{ id: "chat", label: "Chat", shortcut: "Ctrl 1" }, { id: "dev", label: "Dev", shortcut: "Ctrl 2" }, { id: "bento", label: "Bento", shortcut: "Ctrl 3" }]
+const FOCUS_ITEMS: FocusItem[] = [{ id: "chat", label: "Chat", shortcut: keyText("Ctrl 1") }, { id: "dev", label: "Dev", shortcut: keyText("Ctrl 2") }, { id: "bento", label: "Bento", shortcut: keyText("Ctrl 3") }]
 // A phone's /next (the daemon marks the page it serves one; no desktop bridge): the daemon refuses a phone the
 // plan windows, so that section leaves its card and its checklist; Dev is the desktop's screen.
 const onPhone = () => !(window as { p9?: { chat?: unknown } }).p9?.chat && !!document.querySelector('meta[name="p9-remote"]')
@@ -989,6 +991,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     for (const e of ["p9:machine-names", "p9:remote-up"]) addEventListener(e, readMachine)
     return () => { for (const e of ["p9:machine-names", "p9:remote-up"]) removeEventListener(e, readMachine) }
   }, [readMachine])
+  // A Mac with no P9 of its own and no machine picked: the welcome covers the window, and no shortcut works behind it.
+  const noMachine = !pane && !!machine && !machine.host && noLocal()
+  const noMachineRef = React.useRef(false)
+  noMachineRef.current = noMachine
   const [amOpen, setAmOpen] = React.useState(false)
   // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.
   const [cmdsOpen, setCmdsOpen] = React.useState(false)
@@ -1046,7 +1052,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, [])
   React.useEffect(() => {
     if (pane) return
-    const onKey = (e: KeyboardEvent) => { cmds.key(e) }
+    const onKey = (e: KeyboardEvent) => { if (!noMachineRef.current) cmds.key(e) }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [cmds])
@@ -2666,7 +2672,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       {daemon && <span data-slot="daemon-status" title={daemon.title} className="truncate">{daemon.text}</span>}
       {daemon?.remote && (
         <Button type="button" variant="ghost" size="xs" disabled={leaving} onClick={disconnect}
-          title={"Back to this computer, and turns P9 off on " + daemon.remote + (daemon.background ? "." : " until you connect again or it restarts.")}>Disconnect</Button>
+          title={(noLocal() ? "Turns P9 off on " : "Back to this computer, and turns P9 off on ") + daemon.remote + (daemon.background ? "." : " until you connect again or it restarts.")}>Disconnect</Button>
       )}
     </>
   )
@@ -4086,7 +4092,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     </Button>
                   )}
                   {draftsN > 0 && (
-                    <Button type="button" variant="ghost" size="xs" data-slot="drafts-button" title="Saved drafts (Ctrl+S in the box saves one)" disabled={!activeChat || !!activeChat.loading} onClick={openDrafts} className="h-7 px-2 text-[12px] text-muted-foreground hover:text-foreground">
+                    <Button type="button" variant="ghost" size="xs" data-slot="drafts-button" title={keyText("Saved drafts (Ctrl+S in the box saves one)")} disabled={!activeChat || !!activeChat.loading} onClick={openDrafts} className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground">
                       Drafts {draftsN}
                     </Button>
                   )}
@@ -4186,7 +4192,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             onValueChange={(next) => store.setFocus(next)}
           />}
           {sidebarShut !== null && (
-            <Button type="button" variant="ghost" size="icon-sm" aria-label="Chats sidebar" aria-pressed={sidebarOn} title="Chats sidebar (Ctrl B)"
+            <Button type="button" variant="ghost" size="icon-sm" aria-label="Chats sidebar" aria-pressed={sidebarOn} title={keyText("Chats sidebar (Ctrl B)")}
               onClick={flipSidebar} className="size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground">
               <PanelLeftIcon className="size-4" />
             </Button>
@@ -4449,6 +4455,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           foot of its Chats drawer instead, so the chat screen keeps the room; the footer still holds the dialogs below. */}
       {!pane && <footer data-slot={isPhone ? undefined : "status-bar"} className={isPhone ? "contents" : "next-status"}>
         {!isPhone && statusLine}
+        {noMachine && <React.Suspense fallback={null}><MacWelcome /></React.Suspense>}
         {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} ask={() => askNow.current()} /></React.Suspense>}
         {serverFolders && <React.Suspense fallback={null}><RemoteFolders pick={serverFolders} /></React.Suspense>}
         {newProject && (

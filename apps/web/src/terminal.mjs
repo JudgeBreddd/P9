@@ -6,6 +6,7 @@
 // event happened, so a stalled page cannot stamp an old key with a newer lease. No lease yet, no keys.
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
+import { keyText } from './next/keys.mjs';
 // /next loads JetBrains Mono as "JetBrains Mono Variable" (fontsource), the old pages as "JetBrains Mono": the terminal
 // and its measuring probe name both, or /next's terminal drew in the system's monospace.
 const FONT = '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace';
@@ -120,7 +121,7 @@ export function createTerminal({ screen, state, connect, open = null }) {
       if (first > y - 1 || last < y - 1) continue;
       found.push({ text: url, range: { start: { x: m.index % cols + 1, y: first + 1 }, end: { x: (m.index + url.length - 1) % cols + 1, y: last + 1 } },
         decorations: { underline: true, pointerCursor: true },
-        hover: () => { screen.title = 'Ctrl+click to open in your browser'; }, leave: () => { screen.title = ''; },
+        hover: () => { screen.title = keyText('Ctrl+click to open in your browser'); }, leave: () => { screen.title = ''; },
         activate() {} }); // the click itself is handled in attach (O4)
     }
     done(found.length ? found : undefined);
