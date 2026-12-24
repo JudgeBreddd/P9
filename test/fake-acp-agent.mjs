@@ -179,7 +179,7 @@ const connection = acp.connectAgent(stream, {
     if (existsSync('hang-init')) await new Promise(() => {});
     if (existsSync('hold-init')) { writeFileSync('in-init', '1'); while (existsSync('hold-init')) await new Promise((resolve) => setTimeout(resolve, 25)); }
     if (existsSync('slow-init')) await new Promise((resolve) => setTimeout(resolve, 10000));
-    return { protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { promptCapabilities: { image: !existsSync('no-images') }, sessionCapabilities: { resume: {}, close: {}, ...(existsSync('forks') && !existsSync('forks/none') && { fork: {} }), ...(!existsSync('no-system-prompt') && { systemPrompt: {} }) }, ...(existsSync('mcp-http') && { mcpCapabilities: { http: true } }) }, // mcp-http: O316
+    return { protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { promptCapabilities: { image: !existsSync('no-images') }, sessionCapabilities: { resume: {}, close: {}, ...(existsSync('forks') && !existsSync('forks/none') && { fork: {} }), ...(!existsSync('no-system-prompt') && { systemPrompt: {} }) }, ...(existsSync('mcp-http') && { mcpCapabilities: { http: true } }) }, // mcp-http: this agent takes an MCP server over HTTP
       ...(steering && { _meta: { steering: { supported: true } } }) };
   },
   // Like claude-agent-acp 0.88's _session/steering with idleBehavior promptRequired.
