@@ -281,6 +281,14 @@ test("the user's own Resume now before the reset leaves the automatic one as it 
     assert.equal(await s.after(MARGIN - 1), 4, time);
     assert.equal(await s.after(1), 5, time);
   }
+  const own = fake(t, false), resetsAt = own.now + HOUR; // the setting off, this chat's Resume at reset pressed
+  own.limit('a', { resetsAt });
+  assert.deepEqual(await own.resume.act('a', 'at-reset'), {});
+  own.now += MIN;
+  assert.deepEqual(await own.resume.act('a', 'now'), {});
+  own.now += 1000;
+  own.hitAgain('a', resetsAt);
+  assert.deepEqual([own.resume.view('a').waiting, own.resume.view('a').at], [true, resetsAt + MARGIN]);
   for (const answer of [{ status: 500, error: 'failed' }, { status: 500, error: 'config-failed', saved: true }]) {
     const s = fake(t);
     s.limit('a');
