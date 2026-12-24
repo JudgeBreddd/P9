@@ -1,0 +1,215 @@
+// The PR view's chat line and its Approve, Request changes and Ask, on the built /next with a bridge answering as the
+// daemon does (pr-review.mjs; its own tests are in pr-review.test.mjs). And the project page's choice for merging.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { openDist, sticksOut, LIST, HISTORY, A, B } from './next-live-shared.mjs';
+
+const HEAD = 'a'.repeat(40), MOVED = 'b'.repeat(40);
+const PULL = { repo: 'example/shop', number: 13, kind: 'pull', url: 'https://github.com/example/shop/pull/13', title: 'Fix card checkout', state: 'OPEN', draft: false, author: 'sam',
+  branch: 'fix-cards', base: 'main', head: HEAD, body: 'Cards keep their cents.', checks: [], commits: [], comments: [], commentsIncomplete: false, canMerge: true };
+const OLD = { id: B, title: 'Old chat', archived: false }, HERE = { id: A, title: 'Deploy check', archived: false };
+const AUTO = { on: false, stale: false, offered: true, why: null, ended: false };
+const REVIEW = { repo: PULL.repo, number: 13, account: 'sam', author: 'sam', mine: true, state: 'OPEN', draft: false, head: HEAD, chat: OLD, how: 'branch', choices: [HERE, OLD], reviewed: null, merge: 'me', auto: AUTO };
+const THEIRS = { mine: false, author: 'ann' };
+
+// A picture taken once nothing fades any more.
+const still = (page) => page.evaluate(async () => { await new Promise(r => setTimeout(r, 400)); await Promise.race([Promise.allSettled(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished)), new Promise(r => setTimeout(r, 3000))]); });
+
+// window.review: what the read answers; window.replies: the answers to the next sends, in order (then: sent).
+async function openPr(t, { server, browser }, { review = {}, phone = false, pull = {} } = {}) {
+  const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1440, height: 900 } });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const history = HISTORY.map(e => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: 'Look at #13.' } } } : e);
+  await page.addInitScript(({ list, history, pull, review }) => {
+    window.acts = []; window.ops = {}; window.replies = []; window.review = review; window.pull = pull;
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }] } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'githubReference') return { status: 200, body: window.pull };
+      if (action === 'githubReview' && !body.act) return { status: 200, body: window.review };
+      // The same operation ID again gets its first answer again, as the daemon's ledger gives it.
+      if (action === 'githubReview') { if (!window.ops[body.op]) { window.acts.push(body.act); window.ops[body.op] = window.replies.shift() ?? { status: 200, body: { sent: true, done: body.act.steps, held: false } }; } return window.ops[body.op]; }
+      return new Promise(() => {});
+    } };
+  }, { list: LIST.map(c => c.id === B ? { ...c, project: 'p1' } : c), history, pull: { ...PULL, ...pull }, review: { ...REVIEW, ...review } });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: '#13', exact: true }).first();
+  // The view's code loads just after the page, and a click before that opens nothing: pressed again until it is there.
+  for (let left = 6; ; left--) {
+    if (!await dialog.count()) await link.click({ timeout: 15000 });
+    try { await dialog.locator('[data-slot="pr-chat"]').getByText(/From chat|No chat|Opened by/).waitFor({ timeout: 3000 }); break; } catch (e) { if (!left) throw e; }
+  }
+  const shot = async (name) => { await still(page); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
+  const slot = (name) => dialog.locator(`[data-slot="${name}"]`), button = (name) => slot('pr-review-box').getByRole('button', { name, exact: true }), radio = (name) => slot('pr-review-box').getByRole('radio', { name, exact: true });
+  return { page, errors, dialog, slot, button, radio, shot, start: (name) => slot('pr-verdicts').getByRole('button', { name, exact: true }).click(),
+    note: (text) => dialog.getByLabel('Your note').fill(text), acts: () => page.evaluate(() => window.acts), replies: (...r) => page.evaluate((r) => window.replies.push(...r), r) };
+}
+const confirm = (more) => ({ status: 409, body: { error: 'confirm-review', token: 'tok', account: 'sam', repo: 'example/shop', number: 13, title: PULL.title, prHead: HEAD, verdict: 'approve', note: '', merge: 'me', method: null, steps: ['github'], chatTitle: null, ...more } });
+
+test('your own pull request: its chat, what Approve will do, one send, and a link to the chat', { timeout: 90000 }, async (t) => {
+  const p = await openPr(t, await openDist(t));
+  assert.equal(await p.slot('pr-chat').innerText().then(s => s.replace(/\s+/g, ' ')), 'From chat Old chat Change chat');
+  assert.deepEqual(await p.slot('pr-verdicts').getByRole('button').allTextContents(), ['Approve', 'Request changes', 'Ask']);
+  assert.equal(await p.slot('pr-ask').count(), 1, 'the chat you are in is another one, so its own Ask stays');
+  await p.shot('pr-review-desktop');
+  await p.start('Approve');
+  assert.match(await p.slot('pr-review-to').innerText(), /Goes to the chat Old chat\. GitHub doesn’t let you approve your own PR/);
+  assert.deepEqual(await p.slot('pr-merge-choice').getByRole('radio').evaluateAll(rs => rs.map(r => [r.textContent, r.getAttribute('aria-checked')])), [['I merge', 'true'], ['The agent merges', 'false'], ['Auto-merge', 'false']]);
+  await p.slot('pr-merge-choice').getByText('The chat is told not to merge. You merge it yourself.').waitFor();
+  assert.deepEqual(await p.acts(), [], 'nothing goes before Send');
+  await p.radio('The agent merges').click();
+  await p.shot('pr-review-approve-desktop');
+  await p.button('Send').click();
+  await p.slot('pr-sent').getByText('Sent to').waitFor();
+  assert.deepEqual(await p.acts(), [{ act: 'send', repo: 'example/shop', prHead: HEAD, verdict: 'approve', note: '', merge: 'agent', steps: ['chat'], chat: B }]);
+  await p.shot('pr-review-sent-desktop');
+  await p.slot('pr-sent').getByRole('button', { name: 'Old chat' }).click();
+  await p.dialog.waitFor({ state: 'hidden' });
+  await p.page.waitForFunction(() => /Old chat/.test(document.querySelector('[data-slot="sidebar-thread-card"][data-active="true"]')?.textContent ?? ''));
+  assert.deepEqual(p.errors, []);
+});
+
+test('Request changes and Ask need a note; a moved pull request sends nothing and offers Refresh; one Ask in its own chat', { timeout: 90000 }, async (t) => {
+  const p = await openPr(t, await openDist(t), { review: { chat: HERE } });
+  await p.slot('pr-ask').waitFor({ state: 'detached' });
+  await p.start('Request changes');
+  assert.equal(await p.button('Send').isDisabled(), true);
+  await p.note('Round once.');
+  await p.replies({ status: 409, body: { error: 'pr-moved' } });
+  await p.button('Send').click();
+  await p.slot('pr-review-box').getByText('New commits came since you opened this. Nothing was sent.').waitFor();
+  assert.equal(await p.button('Send').isDisabled(), true);
+  await p.shot('pr-review-moved-desktop');
+  await p.page.evaluate((head) => { window.pull = { ...window.pull, head }; window.review = { ...window.review, head, reviewed: { verdict: 'approve', current: false } }; }, MOVED);
+  await p.button('Refresh').click();
+  await p.slot('pr-reviewed').getByText('You approved an earlier commit').waitFor();
+  assert.equal(await p.acts().then(a => a.length), 1);
+  assert.deepEqual(p.errors, []);
+});
+
+test('someone else\'s pull request: both by default, asked first with the exact words, and only the chat part is sent again', { timeout: 90000 }, async (t) => {
+  const dist = await openDist(t), p = await openPr(t, dist, { review: THEIRS, pull: { author: 'ann' } });
+  await p.start('Request changes');
+  assert.equal(await p.radio('Both').getAttribute('aria-checked'), 'true');
+  await p.note('Round once.\n<b>Then</b> test it.');
+  await p.replies(confirm({ verdict: 'changes', note: 'Round once.\n<b>Then</b> test it.', merge: null, steps: ['github', 'chat'], chatTitle: 'Old chat' }), { status: 503, body: { error: 'agent-down', step: 'chat', done: ['github'] } });
+  await p.button('Send…').click();
+  await p.button('Confirm and send').waitFor();
+  assert.equal(await p.slot('pr-review-words').innerText(), 'Round once.\n<b>Then</b> test it.');
+  assert.match((await p.slot('pr-review-box').innerText()).replace(/\s+/g, ' '), /as sam: Request changes on #13 Fix card checkout in example\/shop, commit aaaaaaa\..*Everyone who can see the pull request can read it/);
+  await p.shot('pr-review-confirm-desktop');
+  await p.button('Confirm and send').click();
+  await p.slot('pr-review-done').getByText('Your review is posted on GitHub. That will not be done twice.').waitFor();
+  await p.slot('pr-review-error').getByText('The chat did not take the message (agent-down).').waitFor();
+  await p.shot('pr-review-half-desktop');
+  await p.button('Send the rest').click();
+  await p.slot('pr-sent').getByText('Your review is posted on GitHub.').waitFor();
+  assert.deepEqual((await p.acts()).map(a => [a.steps, a.confirm ?? null]), [[['github', 'chat'], null], [['github', 'chat'], 'tok'], [['chat'], null]]);
+
+  // No chat: GitHub only, said plainly; the agent cannot be the one who merges.
+  const none = await openPr(t, dist, { review: { ...THEIRS, chat: null, how: null, merge: 'agent' }, pull: { author: 'ann' } });
+  assert.match(await none.slot('pr-chat').innerText(), /^Opened by ann/);
+  await none.start('Approve');
+  assert.deepEqual([await none.radio('The agent merges').isDisabled(), await none.radio('I merge').getAttribute('aria-checked')], [true, 'true']);
+  assert.match(await none.slot('pr-merge-choice').innerText(), /You merge it yourself\./); assert.doesNotMatch(await none.slot('pr-review-box').innerText(), /The chat is told/);
+  await none.replies(confirm({}));
+  await none.button('Send…').click();
+  await none.button('Confirm and send').waitFor(); assert.doesNotMatch(await none.slot('pr-review-box').innerText(), /The chat is told/);
+  await none.button('Confirm and send').click();
+  await none.slot('pr-sent').getByText('Your review is posted on GitHub.').waitFor();
+  assert.deepEqual((await none.acts()).map(a => [a.steps, a.chat]), [[['github'], null], [['github'], null]]);
+  assert.deepEqual([...p.errors, ...none.errors], []);
+});
+
+test('auto-merge: off with its reason, on with Turn off, and said when new commits ended it; the chat can be changed', { timeout: 90000 }, async (t) => {
+  const dist = await openDist(t), p = await openPr(t, dist, { review: { chat: { ...OLD, archived: true }, auto: { ...AUTO, offered: false, why: 'draft' }, merge: 'auto' } });
+  await p.slot('pr-chat').getByText('(archived)').waitFor();
+  await p.start('Approve');
+  await p.slot('pr-review-box').getByText('That chat is archived. Unarchive it first.').waitFor();
+  assert.deepEqual([await p.radio('Auto-merge').isDisabled(), await p.radio('I merge').getAttribute('aria-checked')], [true, 'true']);
+  await p.slot('pr-merge-choice').getByText('Auto-merge is not offered: this is a draft.').waitFor();
+  await p.replies({ status: 200, body: { ...REVIEW, chat: HERE, how: 'you' } });
+  await p.slot('pr-chat').getByRole('button', { name: 'Change chat' }).click();
+  await p.shot('pr-review-pick-desktop');
+  await p.page.getByRole('menuitemradio', { name: 'Deploy check' }).click();
+  await p.slot('pr-chat').getByRole('button', { name: 'Deploy check' }).waitFor();
+  assert.deepEqual(await p.acts(), [{ act: 'pick', chat: A }]);
+
+  const on = await openPr(t, dist, { review: { auto: { ...AUTO, on: true, offered: false } } });
+  await on.start('Approve');
+  assert.deepEqual(await on.slot('pr-merge-choice').getByRole('radio').evaluateAll(rs => rs.map(r => [r.disabled, r.getAttribute('aria-checked')])), [[true, 'false'], [true, 'false'], [false, 'true']]);
+  await on.shot('pr-review-auto-desktop');
+  await on.button('Cancel').click(); await on.start('Request changes');
+  await on.slot('pr-review-to').getByText('Auto-merge is turned off first.').waitFor();
+  // Auto-merge went off, then the chat refused the words: the line above follows.
+  await on.note('Wait.'); await on.replies({ status: 503, body: { error: 'agent-down', step: 'chat', done: [] } });
+  await on.page.evaluate(() => { window.review = { ...window.review, auto: { ...window.review.auto, on: false, offered: true } }; });
+  await on.button('Send').click();
+  await on.slot('pr-auto').waitFor({ state: 'detached' }); await on.slot('pr-review-error').getByText('(agent-down)').waitFor();
+  await on.button('Cancel').click();
+  await on.page.evaluate(() => { window.review = { ...window.review, auto: { ...window.review.auto, on: true, offered: false } }; });
+  await on.start('Ask'); await on.note('x'); await on.replies({ status: 503, body: { error: 'agent-down', step: 'chat', done: [] } }); await on.button('Send').click();
+  await on.slot('pr-auto').waitFor(); await on.button('Cancel').click();
+  await on.replies({ status: 502, body: { error: 'step-failed', step: 'auto-off', output: 'No.' } });
+  await on.slot('pr-auto').getByRole('button', { name: 'Turn off' }).click();
+  await on.page.getByText('Auto-merge could not be turned off, so it is still on: No.').waitFor();
+  await on.page.evaluate(() => { window.acts.length = 0; });
+  await on.replies({ status: 200, body: { off: true } });
+  await on.page.evaluate((auto) => { window.review = { ...window.review, auto: { ...auto, ended: true } }; }, AUTO);
+  await on.slot('pr-auto').getByRole('button', { name: 'Turn off' }).click();
+  await on.slot('pr-auto-ended').getByText('Auto-merge was turned off: new commits came after your approval.').waitFor();
+  assert.deepEqual(await on.acts(), [{ act: 'auto-off', repo: 'example/shop' }]);
+  // The message arrived and its agent did not start: said, and not offered again.
+  await on.start('Ask'); await on.note('Why?');
+  await on.replies({ status: 200, body: { sent: true, done: ['chat'], held: false, idle: true } });
+  await on.button('Send').click();
+  await on.slot('pr-sent').getByText('Its agent did not start. Open the chat to see why.').waitFor();
+  assert.deepEqual([...p.errors, ...on.errors], []);
+});
+
+test('on a phone the review fits, with full-size touch targets', { timeout: 90000 }, async (t) => {
+  const p = await openPr(t, await openDist(t), { phone: true, review: { ...THEIRS, reviewed: { verdict: 'approve', current: true } }, pull: { author: 'ann' } });
+  await p.shot('pr-review-phone');
+  await p.slot('pr-verdicts').getByRole('button', { name: 'Approve' }).tap();
+  const small = await p.slot('pr-review-box').getByRole('button').evaluateAll(bs => bs.filter(b => b.offsetHeight < 44).map(b => b.textContent));
+  const radios = await p.slot('pr-review-box').getByRole('radio').evaluateAll(bs => bs.filter(b => b.offsetHeight < 44).map(b => b.textContent));
+  assert.deepEqual([...small, ...radios], []);
+  assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
+  await p.shot('pr-review-approve-phone');
+  await p.replies(confirm({ steps: ['github', 'chat'], chatTitle: 'Old chat' }));
+  await p.button('Send…').tap();
+  await p.button('Confirm and send').waitFor();
+  assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
+  await p.shot('pr-review-confirm-phone');
+  assert.deepEqual(p.errors, []);
+});
+
+test('the project page keeps what Approve does about merging', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const project = { id: 'p1', name: 'Card shop', about: '', archived: false, github: { repo: 'example/shop', folder: 'shop' }, work: { kind: 'folder', folder: '/w' }, found: true, agentFiles: [], instructions: '', files: [], sprints: [] };
+  await page.addInitScript(({ list, project, history }) => {
+    window.saved = [];
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [project] } };
+      if (action === 'project') return { status: 200, body: { project: { ...project } } };
+      if (action === 'updateProject') { window.saved.push(body.prMerge); Object.assign(project, { prMerge: body.prMerge }); return { status: 200, body: { project: { ...project } } }; }
+      if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { list: LIST, project, history: HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByTitle("Open this project's page").click({ timeout: 15000 });
+  const group = page.getByRole('radiogroup', { name: 'When I approve a pull request' }), on = (name) => group.getByRole('radio', { name, checked: true });
+  await on('I merge').waitFor();
+  await group.getByRole('radio', { name: 'The agent merges' }).click();
+  await on('The agent merges').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.saved), ['agent']);
+  await group.scrollIntoViewIfNeeded();
+  await still(page);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT pr-review-project-desktop ' + (await page.screenshot()).toString('base64'));
+});

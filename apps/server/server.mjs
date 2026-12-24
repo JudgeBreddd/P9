@@ -36,6 +36,7 @@ import { createTerminals } from './terminals.mjs';
 import { createMacros, attachLine } from './macros.mjs';
 import { createProcessRunner } from './macro-process.mjs';
 import { createGit, githubCheckout } from './git-actions.mjs';
+import { createPrReview } from './pr-review.mjs';
 import { previewSock } from './preview-sock.mjs';
 import { createAuth, SESSION_MS } from './auth.mjs';
 import { createAddress } from './address.mjs';
@@ -252,6 +253,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     link: chat.macroLink, lifecycle, tmux: terminals.tmux, proc: process.platform !== 'linux' ? createProcessRunner() : null, ensureServer: terminals.ensureServer, serverState: terminals.serverState });
   chat.macroHooks(macros.hooks); // U11 hooks: settle
   const git = createGit({ link: chat.macroLink, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
+  const prReview = createPrReview({ db: ledger.db, chat, link: chat.macroLink, linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request review
   const machine = createMachine({ db: ledger.db, version: VERSION });
   let links = null;
   const makeAuth = () => {
@@ -736,9 +738,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Or whether it may wake stopped chats: { wake }.
   api.post('/front/setting', async (c) => { const b = await json(c).catch(() => null);
     return reply(c, { status: 200, ...(b && Object.hasOwn(b, 'prompt') ? chat.setPrompt(b.prompt, b.text) : b && Object.hasOwn(b, 'wake') ? chat.setFrontWakes(b.wake) : chat.setFrontOn(b?.on)) }); });
-  // Suggest my next message (chat.mjs nextMessage): { on }.
+  // Suggest my next message (chat.mjs nextMessage): { on }, or { codex } for Codex chats.
   api.get('/next-message', (c) => c.json(chat.nextMessage()));
-  api.post('/next-message', async (c) => reply(c, { status: 200, ...chat.setNextMessage((await json(c).catch(() => null))?.on) }));
+  api.post('/next-message', async (c) => { const b = await json(c).catch(() => null);
+    return reply(c, { status: 200, ...(b?.codex !== undefined ? chat.setCodexGuess(b.codex) : chat.setNextMessage(b?.on)) }); });
   api.post('/chat', async (c) => reply(c, await chat.create(await json(c), c.req.header('x-p9-op'))));
   api.get('/chat/events', async (c) => { const only = c.req.query('only'), until = c.req.query('until'), tail = c.req.query('tail');
     const read = await chat.events(Number(c.req.query('after') ?? 0), Number(c.req.query('wait') ?? 0), only === undefined ? undefined : only.split(',').filter(Boolean), until === undefined ? undefined : Number(until), tail === undefined ? undefined : Number(tail), c.req.query('shots') === '1');
@@ -933,6 +936,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/git/worktrees', async (c) => reply(c, await git.worktrees(c.req.param('id'))));
   api.post('/chat/:id/github/:number/merge', async (c) => reply(c,
     await git.mergeReference(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
+  // Which chat pushed the PR, and the user's Approve, Request changes and Ask (SECURITY.md § Pull request review): the
+  // desktop and a signed-in phone, no MCP tool.
+  api.get('/chat/:id/github/:number/review', async (c) => reply(c, await prReview.read(c.req.param('id'), c.req.param('number'))));
+  api.post('/chat/:id/github/:number/review', async (c) => reply(c,
+    await prReview.act(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
   api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'), c.req.query('wide') === '1')));
   api.get('/chat/:id/github/:number', async (c) => reply(c,
     await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1')));
@@ -940,7 +948,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/github/:number/artifacts/:artifact/:picture', async (c) => reply(c,
     await git.artifactPicture(c.req.param('id'), c.req.param('number'), c.req.param('artifact'), c.req.param('picture'))));
   api.get('/chat/:id/git/pr', async (c) => reply(c, await git.pr(c.req.param('id'))));
-  api.post('/chat/:id/git', async (c) => reply(c, await git.act(c.req.param('id'), await json(c).catch(() => null))));
+  api.post('/chat/:id/git', async (c) => { const id = c.req.param('id'), body = await json(c).catch(() => null), r = await git.act(id, body);
+    if (body?.action === 'open-pr' && r.status === 200 && r.pr && !r.reused) prReview.opened(id, r.pr.repo, r.pr.number);
+    return reply(c, r); });
   // Output (the card): a P9 terminal attached to the running run's own session (SECURITY.md § Macros). exec: the terminal
   // ends when the run's session does or the person detaches, so one per press does not pile up.
   api.post('/chat/:id/macros/:mid/output', async (c) => { const r = macros.output(c.req.param('id'), c.req.param('mid'), (await json(c).catch(() => null))?.run);

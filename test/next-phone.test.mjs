@@ -361,13 +361,19 @@ test('a phone\'s Settings has every page but Dev Focus, with what a phone can us
   assert.equal((await server.desk('/asks')).body.warm, undefined, 'and on again');
   if (!was) { await asks.click(); await reaches(false); }
   // Suggest my next message, the same way.
-  const guess = win.getByRole('checkbox', { name: 'Suggest my next message' });
+  const guess = win.getByRole('checkbox', { name: 'Suggest my next message', exact: true });
   assert.equal(await guess.isChecked(), true, 'on by default');
   await guess.scrollIntoViewIfNeeded();
   await guess.click();
   for (let i = 0; i < 50 && (await server.desk('/next-message')).body.on; i++) await new Promise((r) => setTimeout(r, 200));
   assert.equal((await server.desk('/next-message')).body.on, false, 'the phone turned it off');
   await win.getByText('Suggest my next message', { exact: true }).scrollIntoViewIfNeeded();
+  // Codex's own switch: off until turned on, and neither changes the other.
+  const codex = win.getByRole('checkbox', { name: 'Suggest my next message in Codex chats' });
+  assert.equal(await codex.isChecked(), false, 'off by default');
+  await codex.click();
+  for (let i = 0; i < 50 && !(await server.desk('/next-message')).body.codex; i++) await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual((await server.desk('/next-message')).body, { on: false, codex: true }, 'the phone turned it on');
   await shot(page, 'phone-next-settings-guess');
   assert.deepEqual(refused, [], 'Settings asked nothing the daemon refuses a phone');
   assert.deepEqual(errors, []);
@@ -2151,6 +2157,10 @@ test('a phone\'s /next lists, sets, changes, pauses and removes the chat\'s sche
   }
   const merge = await server.remote(`/chat/${chat}/github/12/merge`, { method: 'POST', session, body: { repo: 'example/shop', prHead: 'a'.repeat(40) }, headers: op() });
   assert.deepEqual([merge.status, merge.body?.error], [409, 'github-link-changed'], 'and its Merge (no link: not the repo it names)');
+  const review = await server.remote(`/chat/${chat}/github/12/review`, { session });
+  assert.deepEqual([review.status, review.body?.error], [409, 'github-not-linked'], 'and its review');
+  const verdict = await server.remote(`/chat/${chat}/github/12/review`, { method: 'POST', session, body: { act: 'send', repo: 'example/shop', prHead: 'a'.repeat(40), verdict: 'approve', merge: 'me', steps: ['chat'], chat }, headers: op() });
+  assert.deepEqual([verdict.status, verdict.body?.error], [409, 'github-link-changed'], 'and Approve (no link: not the repo it names)');
   const sid = (await server.desk(`/chat/${chat}/schedules`, 'POST', { text: 'Check the nightly and say what broke', at })).body.id;
   const kept = async () => (await server.desk(`/chat/${chat}/schedules`)).body.schedules.map((x) => [x.text, x.paused, x.everyMinutes ?? null]);
   const open = async () => { await page.getByRole('button', { name: 'Schedule a prompt' }).click(); await dlg.waitFor(); };
