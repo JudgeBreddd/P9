@@ -11,7 +11,8 @@ const PIECE = 1024 * 1024, SMALLEST = 128 * 1024;
 const BEAT = 5000; // other pages take a move nothing was heard of for 15 s as paused (carry-ui.tsx QUIET)
 const CANCELLED = 'You cancelled the move. The chat stays here.';
 const sleep = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const unanswered = (/** @type {any} */ r) => !r?.status || [502, 503, 504].includes(r.status) && r.body?.error !== 'move-unavailable';
+// 408: the listener cut a request that took too long to arrive. A page it serves itself can read that; to any other page it is no answer.
+const unanswered = (/** @type {any} */ r) => !r?.status || [408, 502, 503, 504].includes(r.status) && r.body?.error !== 'move-unavailable';
 
 /** @typedef {(action: string, body: object) => Promise<any>} Call */
 /** @typedef {{ moved?: true, kept?: true, paused?: true, refused?: true, ended?: true, message?: string }} Outcome */

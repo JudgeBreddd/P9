@@ -241,16 +241,18 @@ test('a slow link gets smaller pieces, other pages see the move is held, and Can
   const { here, there, move } = await pair(t);
   const id = await newChat(here, 'hello');
   await appendFile(await transcript(here, id), (JSON.stringify({ type: 'pad', text: 'x'.repeat(1000) }) + '\n').repeat(2000));
-  // A machine that cuts every request over 400 KB, as its time limit does on a slow upload; one piece takes 7 s.
-  let quiet = null, most = 0;
+  // A machine that cuts every request over 400 KB, as its time limit does on a slow upload: a page it serves reads the bare
+  // 408, another page gets no answer. One piece takes 7 s.
+  let quiet = null, most = 0, cuts = 0;
   there.call.between = async (action, send, body) => {
     if (action !== 'movePut') return send();
-    if (body.data.length > 400_000) return LOST;
+    if (body.data.length > 400_000) return cuts++ ? LOST : { status: 408, body: {} };
     most = Math.max(most, body.data.length);
     if (quiet === null) { await new Promise((r) => setTimeout(r, 7000)); quiet = (await here.call('moveState', { id })).body.quiet; }
     return send();
   };
   assert.deepEqual(await move(id), { moved: true });
+  assert.equal(cuts, 2, 'cut both ways');
   assert.ok(most > 200_000, 'no smaller than it had to be: ' + most);
   assert.ok(quiet < 5000, 'heard of while a slow piece was out: ' + quiet);
 
