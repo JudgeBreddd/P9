@@ -1035,11 +1035,22 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   message's turn on, only for the chat that started it, only while it is idle or stopped (a running turn keeps its own),
   never with a note. In a sprint it moves only to what a roles.json row other than the lead's starts; anything else is
   refused by field, never swapped. Outside a sprint any model and effort may be named. A provider profile chat refuses any model.
+- **Who reaches into a running turn.** Only you, a chat's lead and its own workers. A `send_chat`
+  from any other chat (one beside it in the project, or one you linked) waits for the turn's end
+  whatever `when` says, behind what you have waiting there, and gets a turn of its own. P9 decides
+  this where the message is delivered, not where it is sent. So an agent you did not put above
+  or below a chat cannot change what that chat is doing mid-turn. A front chat's back lane
+  counts as the front chat here, so its workers reach the lane. **Not covered:** work the agent
+  goes on with by itself after its turn ended (a background task of its own finished) is not a
+  turn, and a message from any chat that reaches this one is read at that work's next step, as
+  before.
 - **Notes (`send_chat` with `when: note`).** A note passes information on and asks for nothing: a
   result, a branch that is ready, something found. It is the one message that is not held to the
   sender's mode, and the one that reaches a worker's parent when the two share no project. What
   bounds it:
-  - **It never starts a turn.** A chat that is working reads it at its next step. Any other chat
+  - **It never starts a turn.** A chat that is working reads it at its next step when it comes
+    from its lead or one of its own workers. From any other chat a working chat keeps it for its
+    next message. Any other chat
     keeps it until its next message, yours or another chat's, and reads it with that. A stopped or
     idle chat is not woken and spends nothing. One gap: an agent that starts a turn of its own when
     a message reaches it at the moment its turn ends (Codex does this with any message sent then)
@@ -1054,7 +1065,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     works.
   - **Size and reach.** At most 20,000 characters. It reaches the chats `send_chat` reaches and the
     sender's own parent, nothing else. The agent lock refuses it like any `send_chat`.
-  - **What is kept.** A waiting note is in the chat's history at once. The copy that waits for the
+  - **What is kept.** A waiting note is in the chat's history at once, whole, as its own row. The copy that waits for the
     agent, the newest 20 for each chat, is also kept in P9's own database beside the chat (its text,
     the sender P9 recorded and whether its one resend is spent; never a field a client sent), so
     the twice-at-most bound below holds across restarts, and after P9 restarts it still goes to
