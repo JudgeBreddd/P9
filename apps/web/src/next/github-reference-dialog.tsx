@@ -249,6 +249,8 @@ export function FileDiff({ file, target = null, bare }: { file: FilePatch; targe
 
 export type MarkdownView = React.ComponentType<{ text: string; github?: boolean }>
 type Tab = "overview" | "diff" | "checks" | "comments" | "commits" | "artifacts"
+const FAIL_CHECK = new Set(["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"])
+const RUN_CHECK = new Set(["PENDING", "EXPECTED", "IN_PROGRESS", "QUEUED", "WAITING", "REQUESTED"])
 
 // Work on PR's refusals the git messages do not already say.
 const WORK_WHY: Record<string, string> = {
@@ -400,8 +402,6 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
   }
   const pull = item?.kind === "pull"
   // Front-view status summary for pull requests: checks rollup, merge readiness, and ahead/behind base.
-  const FAIL_CHECK = new Set(["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"])
-  const RUN_CHECK = new Set(["PENDING", "EXPECTED", "IN_PROGRESS", "QUEUED", "WAITING", "REQUESTED"])
   const frontStatus = React.useMemo(() => {
     if (!item || !pull) return null
     const list = item.checks ?? []
@@ -412,27 +412,29 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
       else passed++
     }
     const total = list.length
+    const rollupFailed = item.checksState === "FAILURE" || item.checksState === "ERROR"
+    const rollupRunning = item.checksState === "PENDING" || item.checksState === "EXPECTED"
     const checksText = failed > 0 ? `${failed} ${failed === 1 ? "check" : "checks"} failing${total > failed ? ` (${passed}/${total} passing)` : ""}`
+      : rollupFailed ? "Checks failing"
       : running > 0 ? `${running} ${running === 1 ? "check" : "checks"} running${passed > 0 ? ` (${passed}/${total} passing)` : ""}`
+      : rollupRunning ? "Checks running"
       : total > 0 ? `Checks passing (${total}/${total})`
       : item.checksState === "SUCCESS" ? "Checks passing"
-      : item.checksState === "FAILURE" || item.checksState === "ERROR" ? "Checks failing"
-      : item.checksState === "PENDING" || item.checksState === "EXPECTED" ? "Checks running"
       : "No checks"
-    const checksTone = failed > 0 || item.checksState === "FAILURE" || item.checksState === "ERROR" ? "text-(--status-red)"
-      : running > 0 || item.checksState === "PENDING" || item.checksState === "EXPECTED" ? "text-(--status-amber)"
+    const checksTone = failed > 0 || rollupFailed ? "text-(--status-red)"
+      : running > 0 || rollupRunning ? "text-(--status-amber)"
       : total > 0 || item.checksState === "SUCCESS" ? "text-(--status-green)" : "text-muted-foreground"
     let readyText = "", readyTone = "text-muted-foreground"
     if (item.state === "OPEN") {
       if (item.draft) { readyText = "Draft"; readyTone = "text-muted-foreground" }
       else if (item.mergeable === "CONFLICTING" || item.mergeState === "DIRTY") { readyText = "Has conflicts"; readyTone = "text-(--status-red)" }
-      else if (failed > 0 || item.checksState === "FAILURE" || item.checksState === "ERROR") { readyText = "Not ready: checks failing"; readyTone = "text-(--status-red)" }
-      else if (item.mergeState === "CLEAN" || item.mergeState === "HAS_HOOKS" || (item.mergeable === "MERGEABLE" && (item.checksState === "SUCCESS" || (total > 0 && failed === 0 && running === 0)))) { readyText = "Ready to merge"; readyTone = "text-(--status-green)" }
+      else if (failed > 0 || rollupFailed) { readyText = "Not ready: checks failing"; readyTone = "text-(--status-red)" }
       else if (item.mergeState === "BEHIND") { readyText = "Behind base"; readyTone = "text-(--status-amber)" }
       else if (item.mergeState === "BLOCKED") { readyText = "Blocked"; readyTone = "text-(--status-amber)" }
-      else if (running > 0 || item.checksState === "PENDING" || item.checksState === "EXPECTED") { readyText = "Waiting on checks"; readyTone = "text-(--status-amber)" }
+      else if (running > 0 || rollupRunning) { readyText = "Waiting on checks"; readyTone = "text-(--status-amber)" }
+      else if (item.mergeState === "CLEAN" || item.mergeState === "HAS_HOOKS" || ((!item.mergeState || item.mergeState === "UNKNOWN") && item.mergeable === "MERGEABLE" && (item.checksState === "SUCCESS" || (total > 0 && failed === 0 && running === 0)))) { readyText = "Ready to merge"; readyTone = "text-(--status-green)" }
     }
-    const base = item.base ?? "base"
+    const base = item.base || "base"
     const ahead = item.aheadBy, behind = item.behindBy
     let branchText = "", branchTone = "text-muted-foreground"
     if (item.state === "OPEN" && (ahead != null || behind != null)) {

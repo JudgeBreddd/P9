@@ -34,7 +34,7 @@ test('GitHub references read only the linked repository and expose PR checks, co
     'repos/example/shop/issues/14/comments?per_page=30&page=1': Array.from({ length: 30 }, (_, i) => ({ id: 100 + i, body: 'old ' + i, user: { login: 'bot' } })),
     'repos/example/shop/issues/14/comments?per_page=30&page=2': [{ id: 200, body: 'newest', user: { login: 'bot' } }],
     graphql: { data: { repository: { squashMergeAllowed: true, pullRequest: {
-      id: 'PR_13', state: 'OPEN', headRefOid: head, baseRefName: 'main', commits: { nodes: [{ commit: {
+      id: 'PR_13', state: 'OPEN', headRefOid: head, baseRefName: 'main', mergeable: 'MERGEABLE', mergeStateStatus: 'BEHIND', baseRef: { compare: { aheadBy: 3, behindBy: 2 } }, commits: { nodes: [{ commit: {
         statusCheckRollup: { state: 'SUCCESS', contexts: { nodes: [
           { name: 'Build', conclusion: 'SUCCESS', detailsUrl: 'https://github.com/example/shop/actions/runs/1', startedAt: '2026-12-01T10:00:00Z', completedAt: '2026-12-01T10:01:35Z' },
           { name: 'Lint', conclusion: null, status: 'IN_PROGRESS', detailsUrl: 'javascript:alert(1)', startedAt: '2026-12-01T10:00:00Z', completedAt: null },
@@ -59,6 +59,7 @@ console.log(JSON.stringify(responses[args[0]]));`;
   assert.deepEqual([issue.status, issue.kind, issue.title, issue.url], [200, 'issue', 'Issue title', 'https://github.com/example/shop/issues/12']);
   const pr = await git.reference(id, '13');
   assert.deepEqual([pr.status, pr.kind, pr.state, pr.head], [200, 'pull', 'OPEN', head]);
+  assert.deepEqual([pr.checksState, pr.mergeable, pr.mergeState, pr.aheadBy, pr.behindBy], ['SUCCESS', 'MERGEABLE', 'BEHIND', 3, 2]);
   // Each check's log link (https only) and how long it ran; a running one has no time yet.
   assert.deepEqual(pr.checks, [{ name: 'Build', state: 'SUCCESS', url: 'https://github.com/example/shop/actions/runs/1', seconds: 95 },
     { name: 'Lint', state: 'IN_PROGRESS', url: null, seconds: null }]);
@@ -971,12 +972,13 @@ test('#N row under the box, hover card, state colours in list and messages, live
 test('PR view: front-view status line shows checks summary, merge readiness, and ahead/behind', { timeout: 120000 }, async (t) => {
   const { openDist, LIST, HISTORY, chunk } = await import('./next-live-shared.mjs');
   const { server, browser } = await openDist(t);
-  const history = [...HISTORY, chunk(9, LIST[0].id, 'Inspect #41 #42 #43.')];
+  const history = [...HISTORY, chunk(9, LIST[0].id, 'Inspect #41 #42 #43 #44.')];
   const HEAD = 'a'.repeat(40);
   const PRS = {
     41: { title: 'Ready PR', state: 'OPEN', draft: false, checksState: 'SUCCESS', mergeable: 'MERGEABLE', mergeState: 'CLEAN', aheadBy: 3, behindBy: 0, checks: [{ name: 'linux', state: 'SUCCESS', url: null, seconds: 12 }, { name: 'quick', state: 'SUCCESS', url: null, seconds: 4 }] },
     42: { title: 'Failing behind PR', state: 'OPEN', draft: false, checksState: 'FAILURE', mergeable: 'MERGEABLE', mergeState: 'BEHIND', aheadBy: 2, behindBy: 5, checks: [{ name: 'linux', state: 'FAILURE', url: null, seconds: 10 }, { name: 'quick', state: 'SUCCESS', url: null, seconds: 3 }] },
     43: { title: 'Conflicting PR', state: 'OPEN', draft: false, checksState: 'PENDING', mergeable: 'CONFLICTING', mergeState: 'DIRTY', aheadBy: 1, behindBy: 4, checks: [{ name: 'linux', state: 'IN_PROGRESS', url: null, seconds: null }] },
+    44: { title: 'Blocked passing PR', state: 'OPEN', draft: false, checksState: 'SUCCESS', mergeable: 'MERGEABLE', mergeState: 'BLOCKED', aheadBy: 1, behindBy: 0, checks: [{ name: 'linux', state: 'SUCCESS', url: null, seconds: 8 }] },
   };
   const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
   const errors = [];
@@ -1028,6 +1030,14 @@ test('PR view: front-view status line shows checks summary, merge readiness, and
   assert.equal(await dialog.locator('[data-slot="pr-status-checks"]').textContent(), '1 check running');
   assert.equal(await dialog.locator('[data-slot="pr-status-ready"]').textContent(), 'Has conflicts');
   assert.equal(await dialog.locator('[data-slot="pr-status-branch"]').textContent(), '1 ahead, 4 behind main');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  // #44: checks passing + mergeable, but mergeState BLOCKED must say Blocked (never Ready to merge).
+  await page.getByRole('button', { name: '#44', exact: true }).first().click();
+  dialog = page.getByRole('dialog', { name: '#44 Blocked passing PR' });
+  await dialog.locator('[data-slot="pr-status"]').waitFor();
+  assert.equal(await dialog.locator('[data-slot="pr-status-checks"]').textContent(), 'Checks passing (1/1)');
+  assert.equal(await dialog.locator('[data-slot="pr-status-ready"]').textContent(), 'Blocked');
   assert.deepEqual(errors, []);
   await page.close();
 });
