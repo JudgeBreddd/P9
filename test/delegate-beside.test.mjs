@@ -1,10 +1,10 @@
 // A chat that neither started the target nor was started by it never reaches into the target's running turn: its message
-// waits for the turn's end, behind the user's, and its note is one entry in the target's back-lane line, read next turn.
+// waits for the turn's end, behind the user's, and its note is kept for the target's next message, as a row of its own.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { start, call, pause, until, events, agent, connect } from './delegate-helpers.mjs';
 
-test('a chat beside a working chat: its message waits behind the user\'s, its note is a back-lane entry read with the next message; lead and worker are as before', { timeout: 180000 }, async (t) => {
+test('a chat beside a working chat: its message waits behind the user\'s, its note is a row of its own read with the next message; lead and worker are as before', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
@@ -30,18 +30,15 @@ test('a chat beside a working chat: its message waits behind the user\'s, its no
     const got = await a.tool('send_chat', { chat: B, text: 'from beside ' + when, when });
     assert.equal(got.sent, 'waiting for the turn to end', when + ': ' + JSON.stringify(got));
   }
-  // A note: not into the turn, not a row of its own; one back-lane entry naming the sender.
+  // A note: not into the turn; a lasting row of its own from the sender, whole, and no entry in the back-lane line.
   const news = 'the branch is pushed ' + 'x'.repeat(3000) + ' end';
   const noted = await a.tool('send_chat', { chat: B, text: news, when: 'note' });
   assert.deepEqual(noted, { chat: B, sent: 'as a note: it reads it with its next message' });
   await pause(800); // a steer would be answered within the slow turn's next step
   assert.doesNotMatch(await replies(B), /got:/, 'something from the chat beside it reached the running turn');
-  assert.equal((await of(B, 'note')).filter((e) => e.data.from === a.conversation).length, 0, 'the note is a row of its own');
-  const lane = (await of(B, 'lane')).map((e) => e.data);
-  assert.equal(lane.length, 1, JSON.stringify(lane));
-  assert.equal(lane[0].events.length, 1);
-  assert.match(lane[0].events[0], /Asker/);
-  assert.ok(lane[0].events[0].endsWith(news), 'the entry holds less than the agent will read');
+  const shown = (await of(B, 'note')).filter((e) => e.data.from === a.conversation).map((e) => e.data.text);
+  assert.deepEqual(shown, [news], 'the note is not one whole row of its own');
+  assert.equal((await of(B, 'lane')).length, 0, 'the note went to the back-lane line, which keeps few entries and hides with the steps');
 
   // A cancelled turn hands waiting messages back; the note stays for the next message.
   await call(instance, `/chat/${B}/cancel`, 'POST', {});
@@ -70,5 +67,4 @@ test('a chat beside a working chat: its message waits behind the user\'s, its no
   await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'slow', mode: 'Auto' });
   await until(instance, (e) => e.conversation === a.conversation && e.data?.content?.text === 'working', again);
   assert.equal((await kid.tool('send_chat', { chat: a.conversation, text: 'done here', when: 'note' })).sent, 'as a note: into its running turn');
-  assert.equal((await of(a.conversation, 'lane')).length, 0, 'a worker\'s note became a back-lane entry');
 });
