@@ -114,8 +114,10 @@ test('someone else\'s pull request: both by default, asked first with the exact 
   assert.match(await none.slot('pr-chat').innerText(), /^Opened by ann/);
   await none.start('Approve');
   assert.deepEqual([await none.radio('The agent merges').isDisabled(), await none.radio('I merge').getAttribute('aria-checked')], [true, 'true']);
+  assert.match(await none.slot('pr-merge-choice').innerText(), /You merge it yourself\./); assert.doesNotMatch(await none.slot('pr-review-box').innerText(), /The chat is told/);
   await none.replies(confirm({}));
   await none.button('Send…').click();
+  await none.button('Confirm and send').waitFor(); assert.doesNotMatch(await none.slot('pr-review-box').innerText(), /The chat is told/);
   await none.button('Confirm and send').click();
   await none.slot('pr-sent').getByText('Your review is posted on GitHub.').waitFor();
   assert.deepEqual((await none.acts()).map(a => [a.steps, a.chat]), [[['github'], null], [['github'], null]]);
@@ -140,11 +142,19 @@ test('auto-merge: off with its reason, on with Turn off, and said when new commi
   await on.start('Approve');
   assert.deepEqual(await on.slot('pr-merge-choice').getByRole('radio').evaluateAll(rs => rs.map(r => [r.disabled, r.getAttribute('aria-checked')])), [[true, 'false'], [true, 'false'], [false, 'true']]);
   await on.shot('pr-review-auto-desktop');
+  await on.button('Cancel').click(); await on.start('Request changes');
+  await on.slot('pr-review-to').getByText('Auto-merge is turned off first.').waitFor();
+  await on.button('Cancel').click();
   await on.replies({ status: 200, body: { off: true } });
   await on.page.evaluate((auto) => { window.review = { ...window.review, auto: { ...auto, ended: true } }; }, AUTO);
   await on.slot('pr-auto').getByRole('button', { name: 'Turn off' }).click();
   await on.slot('pr-auto-ended').getByText('Auto-merge was turned off: new commits came after your approval.').waitFor();
   assert.deepEqual(await on.acts(), [{ act: 'auto-off', repo: 'example/shop' }]);
+  // The message arrived and its agent did not start: said, and not offered again.
+  await on.start('Ask'); await on.note('Why?');
+  await on.replies({ status: 200, body: { sent: true, done: ['chat'], held: false, idle: true } });
+  await on.button('Send').click();
+  await on.slot('pr-sent').getByText('Its agent did not start. Open the chat to see why.').waitFor();
   assert.deepEqual([...p.errors, ...on.errors], []);
 });
 

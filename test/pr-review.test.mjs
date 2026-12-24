@@ -28,12 +28,13 @@ const act = (what, doIt) => { const f = s.fail && s.fail[what]; log({ what, ...d
   doIt(); save(); if (f === 'lost') die('', 'gh: HTTP 502'); console.log('{}'); process.exit(0); };
 if (args[3] === 'graphql') {
   if (v.query.startsWith('mutation')) { const p = Object.values(s.prs).find((p) => p.id === v.i), on = v.query.includes('enablePullRequestAutoMerge');
+    if (on && p.mergeStateStatus === 'CLEAN') die(JSON.stringify({ data: null, errors: [{ message: 'Pull request is in clean status' }] }), 'gh: Pull request is in clean status');
     const f = () => { p.autoMergeRequest = on ? { mergeMethod: v.m } : null; }; f.log = on ? { method: v.m, head: v.h } : {}; act(on ? 'enable' : 'disable', f); }
   const p = s.prs[v.k]; if (!p || v.o + '/' + v.n !== 'example/shop') die('', 'Could not resolve to a PullRequest');
   console.log(JSON.stringify({ data: { viewer: { login: 'sam' }, repository: { autoMergeAllowed: true, squashMergeAllowed: true, ...s.repo, pullRequest: p } } }));
 } else if (args.slice(3, 6).join(' ').startsWith('--method POST repos/example/shop/pulls/') && args[5].endsWith('/reviews')) {
   const p = s.prs[args[5].split('/')[4]], b = JSON.parse(fs.readFileSync(0, 'utf8')), state = { APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED', COMMENT: 'COMMENTED' }[b.event];
-  const f = () => { const r = { id: 'R' + (p.reviews.nodes.length + 1), state, viewerDidAuthor: true, submittedAt: new Date().toISOString(), commit: { oid: b.commit_id } }; p.reviews.nodes.push(r); if (state !== 'COMMENTED') p.latestOpinionatedReviews.nodes = [r]; };
+  const f = () => { const r = { id: 'R' + (p.reviews.nodes.length + 1), state, body: b.body ?? '', viewerDidAuthor: true, submittedAt: new Date().toISOString(), commit: { oid: b.commit_id } }; p.reviews.nodes.push(r); if (state === 'APPROVED' && s.ready) p.mergeStateStatus = 'CLEAN'; if (state !== 'COMMENTED') p.latestOpinionatedReviews.nodes = [r]; };
   f.log = b; act('review', f);
 } else die('', 'unknown');`;
 const pr = (n, more = {}) => ({ id: 'PR_' + n, title: 'Fix card checkout', state: 'OPEN', isDraft: false, headRefOid: A, headRefName: 'fix-cards', isCrossRepository: false, mergeStateStatus: 'BLOCKED',
@@ -53,12 +54,13 @@ async function setup(t, prs) {
   process.env.PATH = gh.bin + path.delimiter + before; t.after(() => { process.env.PATH = before; });
   const db = new DatabaseSync(':memory:'); t.after(() => db.close());
   db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE conversations (id TEXT PRIMARY KEY, title TEXT, project TEXT, archived INTEGER, used INTEGER, branch TEXT)');
-  const w = { repo: REPO, merge: {}, sent: [], answer: { status: 202 } }, P = randomUUID(), Q = randomUUID(); // Q: a project with no link
+  const w = { repo: REPO, merge: {}, lanes: {}, handed: new Set(), sent: [], answer: { status: 202 } }, P = randomUUID(), Q = randomUUID(); // Q: a project with no link
   let used = 0;
   const add = (title, { branch = null, project = P, archived = 0 } = {}) => { const id = randomUUID(); db.prepare('INSERT INTO conversations VALUES (?,?,?,?,?,?)').run(id, title, project, archived, used += 1, branch); return id; };
   const row = (id) => db.prepare('SELECT * FROM conversations WHERE id = ?').get(id) ?? null;
   const chat = {
     list: (_, ids) => ids.map(row).sort((a, b) => b.used - a.used).map((r) => ({ id: r.id, title: r.title, project: r.project, archived: !!r.archived })),
+    laneOf: (id) => w.lanes[id] ?? null, handedOff: (id) => w.handed.has(id),
     projects: { mergeOf: (id) => w.merge[id] ?? 'me', chats: { used() {} } },
     prompt: async (id, body) => { if (w.answer.status < 300) w.sent.push({ to: id, ...body }); return w.answer; },
     note: async (id, text, from, title) => { if (w.answer.status < 300) w.sent.push({ to: id, note: text, from, title }); return w.answer; },
@@ -95,6 +97,8 @@ test('a pull request names its chat: worker link, opened by P9, branch, remember
   assert.deepEqual(await of('13'), ['Second', 'branch'], 'of two, the one used last');
   s.edit(last, { branch: 'main' });
   assert.deepEqual(await of('13'), ['Second', 'branch'], 'remembered after its branch is gone');
+  const lane = s.add('Back lane', { branch: 'other' }); s.w.lanes[lane] = last;
+  assert.deepEqual([await of('15'), (await s.read('15')).choices.some((c) => c.id === lane)], [[null, null], false], 'a back lane is hidden, so it is never the chat');
   assert.deepEqual(await of('14'), [null, null], 'a fork\'s branch of the same name is not this chat\'s');
 
   const opener = s.add('Opener'); s.review.opened(opener, REPO, 15);
@@ -142,6 +146,7 @@ test('Approve says what happens about merging, to the right chat, once; nothing 
     { verdict: 'approve', merge: 'me', steps: ['chat', 'chat'] }, { verdict: 'approve', merge: 'me', prHead: 'main' }, { verdict: 'ask', note: 'x'.repeat(20001) }]) await refused('request-refused', bad, 400);
   s.edit(to, { archived: 1 }); s.db.prepare('INSERT OR REPLACE INTO prefs VALUES (?, ?)').run('pr-chat:example/shop#13', JSON.stringify({ chat: to, by: 'you' }));
   await refused('chat-archived', { verdict: 'approve', merge: 'me' }); s.edit(to, { archived: 0 });
+  s.w.handed.add(to); await refused('handed-off', { verdict: 'approve', merge: 'me' }); s.w.handed.clear();
   await s.gh.set((x) => { x.prs[13].headRefOid = B; });
   await refused('pr-moved', { verdict: 'approve', merge: 'me' });
   assert.deepEqual((await s.read()).reviewed, { verdict: 'changes', current: false }, 'it was an earlier commit');
@@ -232,23 +237,74 @@ test('someone else\'s pull request gets a real GitHub review, after the confirm,
 
   // GitHub refuses: the chat gets nothing.
   await s.gh.set((x) => { x.fail = { review: 'refuse' }; });
-  const no = await s.confirmed(both); assert.deepEqual([no.error, no.step, no.done], ['step-failed', 'github', []]); assert.match(no.output, /No\./);
+  const again = { ...both, note: 'Still good.' }, no = await s.confirmed(again); assert.deepEqual([no.error, no.step, no.done, no.output], ['step-failed', 'github', [], 'No.']);
   await s.gh.set((x) => { x.fail = { review: 'gateway' }; });
-  assert.equal((await s.confirmed(both)).error, 'review-unknown');
+  assert.equal((await s.confirmed(again)).error, 'review-unknown');
   assert.equal(s.w.sent.length, 1);
   // GitHub did it and the answer was lost; then the chat fails, and only the chat is tried again.
   await s.gh.set((x) => { x.fail = { review: 'lost' }; }); s.w.answer = { status: 503, error: 'agent-down' };
-  const half = await s.confirmed(both); assert.deepEqual([half.error, half.step, half.done], ['agent-down', 'chat', ['github']]);
+  const half = await s.confirmed(again); assert.deepEqual([half.error, half.step, half.done], ['agent-down', 'chat', ['github']]);
   const posted = (await wrote()).length; s.w.answer = { status: 202, held: 'h1' };
-  const rest = await s.send({ ...both, steps: ['chat'] }); assert.deepEqual([rest.done, rest.held], [['chat'], true]);
+  const rest = await s.send({ ...again, steps: ['chat'] }); assert.deepEqual([rest.done, rest.held], [['chat'], true]);
   assert.equal((await wrote()).length, posted, 'the review is not posted twice');
   // New commits: nothing is posted, even with a yes given for the old one.
-  await s.gh.set((x) => { x.fail = null; }); const late = await s.send(both); await s.gh.set((x) => { x.prs[13].headRefOid = B; });
-  assert.equal((await s.send({ ...both, confirm: late.token })).error, 'pr-moved');
+  await s.gh.set((x) => { x.fail = null; }); const late = await s.send({ ...both, note: 'Third.' }); await s.gh.set((x) => { x.prs[13].headRefOid = B; });
+  assert.equal((await s.send({ ...both, note: 'Third.', confirm: late.token })).error, 'pr-moved');
   // Two at once: one goes.
   const two = await s.send({ ...both, prHead: B }), all = await Promise.all([1, 2].map(() => s.send({ ...both, prHead: B, confirm: two.token })));
   assert.deepEqual(all.map((r) => r.error ?? 'sent').sort(), ['busy', 'sent']);
   assert.equal((await wrote()).length, posted + 1);
+});
+
+test('a verdict already on GitHub with the same words is not posted again; other words, another verdict or commit are', async (t) => {
+  const s = await setup(t, { 13: pr(13, theirs) }), to = s.add('Builder', { branch: 'fix-cards' }), count = async () => (await s.gh.wrote()).length;
+  const both = { verdict: 'changes', note: 'Round once.\nThen test.', steps: ['github', 'chat'], chat: to };
+  s.w.answer = { status: 503, error: 'agent-down' }; await s.confirmed(both); s.w.answer = { status: 202 };
+  // The view was closed and opened again: everything is asked for once more, and only the chat is left.
+  const r = await s.send({ ...both, note: 'Round once.\r\nThen test. ' });
+  assert.deepEqual([r.status, r.done, await count(), s.w.sent.length], [200, ['github', 'chat'], 1, 1]);
+  await s.confirmed({ ...both, note: 'Round twice.' }); assert.equal(await count(), 2);
+  await s.confirmed(both); assert.equal(await count(), 3, 'the newest verdict says something else now');
+  const ask = { verdict: 'ask', note: 'Why?', steps: ['github'], chat: null };
+  await s.confirmed(ask); assert.equal((await s.send(ask)).status, 200); assert.equal(await count(), 4);
+  await s.confirmed({ ...both, verdict: 'approve', merge: 'me' }); assert.equal(await count(), 5);
+  await s.gh.set((x) => { x.prs[13].headRefOid = B; });
+  await s.confirmed({ ...both, verdict: 'approve', merge: 'me', prHead: B }); assert.equal(await count(), 6);
+});
+
+test('auto-merge goes on before the approval that makes the PR ready, and off again when the review fails or asks for changes', async (t) => {
+  const s = await setup(t, { 13: pr(13, theirs) }), to = s.add('Builder', { branch: 'fix-cards' });
+  const pins = () => s.db.prepare("SELECT count(*) AS n FROM prefs WHERE key LIKE 'pr-auto:%'").get().n, what = async () => (await s.gh.wrote()).map((x) => x.what);
+  const body = { verdict: 'approve', merge: 'auto', steps: ['auto', 'github', 'chat'], chat: to };
+  await s.gh.set((x) => { x.ready = true; x.fail = { review: 'refuse' }; });
+  const no = await s.confirmed(body);
+  assert.deepEqual([no.error, no.step, no.done, await what(), pins(), (await s.read()).auto.on], ['step-failed', 'github', [], ['enable', 'review', 'disable'], 0, false]);
+  await s.gh.set((x) => { x.fail = { review: 'refuse', disable: 'gateway' }; });
+  const stuck = await s.confirmed(body);
+  assert.deepEqual([stuck.done, pins(), (await s.read()).auto.on], [['auto'], 1, true], 'still on, so it says so and stays watched');
+  // On from before: this send did not turn it on, so a failed review leaves it.
+  await s.gh.set((x) => { x.fail = { review: 'refuse' }; });
+  assert.deepEqual([(await s.confirmed(body)).done, (await s.read()).auto.on], [['auto'], true]);
+  await s.gh.set((x) => { x.fail = null; });
+  assert.deepEqual([(await s.confirmed(body)).done, s.w.sent.length], [['auto', 'github', 'chat'], 1]);
+
+  const changes = { verdict: 'changes', note: 'Wait.', steps: ['chat'], chat: to };
+  await s.gh.set((x) => { x.fail = { disable: 'gateway' }; });
+  const held = await s.send(changes);
+  assert.deepEqual([held.error, held.step, held.done, s.w.sent.length, pins()], ['step-failed', 'auto-off', [], 1, 1], 'nothing goes while GitHub could still merge it');
+  await s.gh.set((x) => { x.fail = null; });
+  assert.deepEqual([(await s.send(changes)).done, s.w.sent.length, pins(), (await s.read()).auto.on], [['chat'], 2, 0, false]);
+});
+
+test('a new approval ends the old "turned off" notice; a message whose agent did not start counts as sent', async (t) => {
+  const s = await setup(t, { 13: pr(13) }), to = s.add('Builder', { branch: 'fix-cards' });
+  await s.confirmed({ verdict: 'approve', merge: 'auto', steps: ['auto', 'chat'], chat: to });
+  await s.gh.set((x) => { x.prs[13].headRefOid = B; }); await s.review.watch();
+  assert.equal((await s.read()).auto.ended, true);
+  s.w.answer = { status: 502, error: 'adapter-start-failed', saved: true };
+  const r = await s.send({ verdict: 'approve', merge: 'me', prHead: B, steps: ['chat'], chat: to });
+  assert.deepEqual([r.status, r.done, r.idle], [200, ['chat'], true]);
+  assert.deepEqual([(await s.read()).auto.ended, (await s.read()).reviewed], [false, { verdict: 'approve', current: true }]);
 });
 
 test('the daemon delivers it as the user\'s message, keeps the project\'s choice, and gives agents no way to it', { timeout: 120000, skip: process.platform === 'win32' && 'the stand-in gh is a script' }, async (t) => {

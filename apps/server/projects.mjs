@@ -16,6 +16,9 @@ import { MAX_LISTED, NAME, card, drop, listIn, onOf, publish, stage, walk } from
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_NAME = 120, MAX_ABOUT = 4000, MAX_INSTRUCTIONS = 32000, MAX_FILE = 4 * 1024 * 1024, MAX_FILES = 200;
+// What the user's Approve on a pull request does about merging, unless they change it for that one (pr-review.mjs).
+// Nothing chosen is 'me'.
+export const MERGES = ['agent', 'auto', 'me'];
 const AGENT_FILES = ['AGENTS.md', 'CLAUDE.md'];
 const refused = (status, error) => ({ status, error });
 const text = (value, max) => typeof value === 'string' && value.length <= max && value.isWellFormed();
@@ -125,9 +128,6 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
   }
   const pref = (key) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? 'null'); } catch { return null; } };
   const githubOf = (id) => ID.test(id ?? '') ? pref('project-github:' + id) : null;
-  // What the user's Approve on a pull request does about merging, unless they change it for that one (pr-review.mjs):
-  // 'agent', 'auto' or 'me'. Nothing chosen is 'me'.
-  const MERGES = ['agent', 'auto', 'me'];
   const mergeOf = (id) => { const v = ID.test(id ?? '') ? pref('project-merge:' + id) : null; return MERGES.includes(v) ? v : 'me'; };
   const prepOf = (sprint) => (ID.test(sprint ?? '') ? pref('prep:' + sprint) : null);
   const started = (sprint) => (ID.test(sprint ?? '') ? pref('sprint-start:' + sprint) : null);

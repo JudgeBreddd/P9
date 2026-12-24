@@ -21,7 +21,7 @@ export type Review = {
   auto: { on: boolean; stale: boolean; offered: boolean; why: string | null; ended: boolean }
 }
 type Confirm = { token: string; account: string; repo: string; number: number; title: string; prHead: string; verdict: Verdict; note: string; merge: Merge | null; method: string | null; steps: Step[]; chatTitle: string | null }
-export type ReviewAnswer = { status?: number; body?: Partial<Review> & Partial<Confirm> & { error?: string; step?: Step; done?: Step[]; output?: string; held?: boolean } }
+export type ReviewAnswer = { status?: number; body?: Partial<Review> & Partial<Confirm> & { error?: string; step?: Step | "auto-off"; done?: Step[]; output?: string; held?: boolean; idle?: boolean } }
 
 const NAME: Record<Verdict, string> = { approve: "Approve", changes: "Request changes", ask: "Ask" }
 const MERGE_SAYS: Record<Merge, string> = {
@@ -49,9 +49,10 @@ const WHY: Record<string, string> = {
   "review-unknown": "GitHub did not say whether the review was posted. Look at the pull request on GitHub before you send again.",
   "auto-unknown": "GitHub did not say whether auto-merge was turned on. Look at the pull request on GitHub before you send again.",
   "outcome-unknown": "P9 did not say whether it was sent. Look at the chat and at GitHub before you send again.",
+  "handed-off": "That chat was handed off to Remote Control. Open it and take it back first.",
   busy: "Another send for this pull request is still going.",
 }
-const reason = (r: ReviewAnswer) => { const e = r.body?.error ?? ""; return e === "step-failed" ? `GitHub refused it: ${(r.body?.output ?? "").trim().slice(0, 300) || "no reason given"}` : WHY[e] ?? (r.body?.step === "chat" ? `The chat did not take the message (${e || r.status}). Try again, or open the chat.` : r.status ? `P9 could not send it (${e || r.status}).` : "P9 did not answer.") }
+const reason = (r: ReviewAnswer) => { const e = r.body?.error ?? ""; return e === "step-failed" ? `${r.body?.step === "auto-off" ? "Auto-merge could not be turned off, so nothing was sent" : "GitHub refused it"}: ${(r.body?.output ?? "").trim().slice(0, 300) || "no reason given"}` : WHY[e] ?? (r.body?.step === "chat" ? `The chat did not take the message (${e || r.status}). Try again, or open the chat.` : r.status ? `P9 could not send it (${e || r.status}).` : "P9 did not answer.") }
 const titled = (c: { title: string | null }) => c.title || "Untitled chat"
 const DONE: Record<Step, string> = { github: "Your review is posted on GitHub.", auto: "Auto-merge is on.", chat: "The message was sent." }
 
@@ -90,7 +91,7 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState("")
   const [moved, setMoved] = React.useState(false)
-  const [sent, setSent] = React.useState<{ done: Step[]; held: boolean; chat: Chat | null } | null>(null)
+  const [sent, setSent] = React.useState<{ done: Step[]; held: boolean; idle: boolean; chat: Chat | null } | null>(null)
   const callRef = React.useRef(call)
   callRef.current = call
   React.useEffect(() => {
@@ -115,8 +116,9 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
   const autoOk = v.auto.offered || v.auto.on
   const wanted = mergePick ?? v.merge
   const merge: Merge = v.auto.on ? "auto" : (wanted === "agent" && !toChat) || (wanted === "auto" && !autoOk) ? "me" : wanted
-  const steps = ([["github", toGithub], ["auto", verdict === "approve" && merge === "auto"], ["chat", toChat]] as [Step, boolean][]).filter(([k, on]) => on && !done.includes(k)).map(([k]) => k)
+  const steps = ([["auto", verdict === "approve" && merge === "auto"], ["github", toGithub], ["chat", toChat]] as [Step, boolean][]).filter(([k, on]) => on && !done.includes(k)).map(([k]) => k)
   const missing = verdict !== "approve" && !note.trim() ? "Write a note first." : to === "chat" && !chat ? "Choose a chat first." : toChat && chat!.archived ? "That chat is archived. Unarchive it first." : v.auto.stale && verdict === "approve" ? WHY["auto-stale"] : ""
+  const says = (m: Merge) => m === "me" && !toChat ? "You merge it yourself." : MERGE_SAYS[m]
   const reset = () => { setVerdict(null); setNote(""); setTo(null); setMerge(null); setAsk(null); setDone([]); setError(""); setMoved(false) }
   const start = (k: Verdict) => { if (verdict === k) return; setVerdict(k); setSent(null); setAsk(null); setError(""); setMoved(false) }
   const run = async (act: object) => { setBusy(true); setError(""); try { return await call(act) } catch { return {} as ReviewAnswer } finally { setBusy(false) } }
@@ -125,10 +127,10 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
     if (r.body?.error === "confirm-review") return setAsk(r.body as Confirm)
     setAsk(null)
     const all = [...done, ...(r.body?.done ?? [])]
-    if (r.status === 200) { reset(); setSent({ done: all, held: !!r.body?.held, chat: toChat ? chat : null }); setAttempt((n) => n + 1); return }
+    if (r.status === 200) { reset(); setSent({ done: all, held: !!r.body?.held, idle: !!r.body?.idle, chat: toChat ? chat : null }); setAttempt((n) => n + 1); return }
     setDone(all)
     if (r.body?.error === "pr-moved") setMoved(true); else setError(reason(r))
-    if (r.body?.done?.length || ["auto-on", "auto-stale", "auto-not-offered", "auto-unknown", "review-unknown", "chat-archived", "chat-not-offered"].includes(r.body?.error ?? "")) setAttempt((n) => n + 1)
+    if (r.body?.done?.length || ["step-failed", "auto-on", "auto-stale", "auto-not-offered", "auto-unknown", "review-unknown", "chat-archived", "chat-not-offered"].includes(r.body?.error ?? "")) setAttempt((n) => n + 1)
   }
   const pick = async (id: string) => {
     const r = await run({ act: "pick", chat: id || null })
@@ -162,7 +164,7 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
     </div>}
     {sent && <p role="status" data-slot="pr-sent" className="flex flex-wrap items-center gap-x-1 text-sm">
       {sent.done.filter((k) => k !== "chat").map((k) => <span key={k}>{DONE[k]}</span>)}
-      {sent.chat && <><span>Sent to</span>{goto(sent.chat)}{sent.held && <span className="text-muted-foreground">It is working, so the message waits in its queue.</span>}</>}
+      {sent.chat && <><span>Sent to</span>{goto(sent.chat)}{sent.held && <span className="text-muted-foreground">It is working, so the message waits in its queue.</span>}{sent.idle && <span className="text-destructive">Its agent did not start. Open the chat to see why.</span>}</>}
     </p>}
     {verdict && open && <section aria-label={NAME[verdict]} data-slot="pr-review-box" className="flex max-h-[60dvh] flex-col gap-3 overflow-y-auto rounded-lg border border-border p-3 text-sm">
       {ask ? <>
@@ -171,7 +173,8 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
         <ul className="flex flex-col gap-1 text-xs text-muted-foreground">
           {ask.steps.includes("github") && <li>Everyone who can see the pull request can read it.</li>}
           {ask.steps.includes("auto") && <li>GitHub will merge that commit ({(METHOD as Record<string, string>)[ask.method?.toLowerCase() ?? ""] ?? ask.method}) once checks pass. P9 turns auto-merge off if new commits come.</li>}
-          {ask.merge && ask.merge !== "auto" && <li>{MERGE_SAYS[ask.merge]}</li>}
+          {ask.merge && ask.merge !== "auto" && <li>{says(ask.merge)}</li>}
+          {ask.verdict === "changes" && v.auto.on && <li>Auto-merge is turned off first.</li>}
           {ask.steps.includes("chat") && <li>The same words go to the chat {ask.chatTitle || "Untitled chat"}.</li>}
         </ul>
         <div className="flex gap-2 pointer-coarse:*:h-11">
@@ -186,12 +189,13 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
           {toGithub && !done.includes("github") && <>Posts a review on GitHub as {v.account}. Everyone who can see the pull request can read it. </>}
           {toChat && <>Goes to the chat <span className="text-foreground">{titled(chat!)}</span>. </>}
           {v.mine && "GitHub doesn’t let you approve your own PR, so nothing is posted there."}
+          {verdict === "changes" && v.auto.on && " Auto-merge is turned off first."}
         </p>
         <Textarea aria-label="Your note" rows={3} maxLength={20000} className="max-h-60 shrink-0" autoFocus disabled={busy || locked} value={note} onChange={(e) => setNote(e.target.value)}
           placeholder={verdict === "approve" ? "A note, if you want one" : verdict === "changes" ? "What should change?" : "What do you want to know?"} />
         {verdict === "approve" && <div data-slot="pr-merge-choice" className="flex flex-col gap-1.5">
           <Options<Merge> label="Who merges" value={merge} set={setMerge} options={(MERGE_NAMES as [Merge, string][]).map(([k, name]) => ({ k, name, off: v.auto.on ? k !== "auto" : k === "agent" ? !toChat : k === "auto" ? !autoOk : false }))} />
-          <p className="text-xs text-muted-foreground">{v.auto.on ? "Auto-merge is already on: GitHub merges this once checks pass. Turn it off above to choose." : MERGE_SAYS[merge]}
+          <p className="text-xs text-muted-foreground">{v.auto.on ? "Auto-merge is already on: GitHub merges this once checks pass. Turn it off above to choose." : says(merge)}
             {!autoOk && v.auto.why && ` Auto-merge is not offered: ${NO_AUTO[v.auto.why] ?? v.auto.why}.`}</p>
         </div>}
         {moved && <div role="alert" className="flex flex-wrap items-center gap-2 text-destructive"><span>New commits came since you opened this. {locked ? "Nothing more was sent." : "Nothing was sent."}</span>
