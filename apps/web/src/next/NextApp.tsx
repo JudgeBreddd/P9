@@ -129,7 +129,6 @@ import { readDrafts } from "../draft-list.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 const CodeView = lazy(() => import("@/components/ui/code-view"), "CodeView")
 import { KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
-import { daemonLabel } from "../daemon-label.mjs"
 import { commands } from "../commands.mjs"
 const GoalBar = lazy(() => import("@/components/ui/goal-bar"), "GoalBar")
 // A switch to another agent: its divider, the handover line above the box and the question before it (switch-ui.tsx).
@@ -1196,11 +1195,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const bridge = (window as { p9?: { getStatus?: () => Promise<Status> } }).p9
     if (!bridge?.getStatus || pane) return
     let timer: ReturnType<typeof setTimeout> | undefined, gone = false, shown = ""
-    const ask = () => void bridge.getStatus!().catch(() => ({ status: "unavailable" }) as Status).then((r) => {
+    const ask = () => void bridge.getStatus!().catch(() => ({ status: "unavailable" }) as Status).then(async (r) => {
+      const words = await import("../daemon-label.mjs").catch(() => null) // its own file, so the first draw does not wait for it
       if (gone) return
       const ok = r.status === "ok", remote = r.mode === "server"
-      if (!remote || ok || shown !== r.host) {
-        const [text, title] = daemonLabel(r)
+      if (words && (!remote || ok || shown !== r.host)) {
+        const [text, title] = words.daemonLabel(r)
         setDaemon({ text, title, remote: remote && ok ? r.host : undefined, background: r.background })
       }
       if (remote && ok) shown = r.host ?? ""
