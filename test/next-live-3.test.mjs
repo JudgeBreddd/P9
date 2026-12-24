@@ -606,6 +606,64 @@ test('/next: a macro with inputs asks for them before it runs; Cancel runs nothi
   assert.deepEqual(errors, []);
 });
 
+// store-clicks.mjs loads at the first click that needs it. When it does not load, the click says so and nothing is sent; the
+// same click works once it loads.
+test('/next: a macro, the goal line and a chat row whose code did not load say so, send nothing, and work at the next try', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.sent = [];
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'macros') return { status: 200, body: { macros: [{ id: 'm-lint', rev: 'r1', name: 'Lint', kind: 'command', command: 'pnpm lint', key: 'Alt+Shift+L' }] } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [], goal: 'Ship 0.2' } };
+      if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
+      if (action === 'gitStatus') return { status: 200, body: { branch: 'main', ahead: 0, behind: 0, files: [] } };
+      if (['goalLine', 'runMacro', 'archiveChat'].includes(action)) window.sent.push(action);
+      if (action === 'goalLine') return { status: 200, body: { goal: body.text } };
+      if (action === 'runMacro') return { status: 201, body: { run: { id: 'r1', macro: body.macro, state: 'running', started: Date.now() } } };
+      if (action === 'archiveChat') return { status: 200, body: {} };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  let asked = 0;
+  await page.route(/\/store-clicks[-.][^/]*\.js(\?.*)?$/, (route) => { asked++; return route.abort(); });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.locator('[data-macro-id="m-lint"]').waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => document.querySelector('[data-slot="goal-line"] input')?.value === 'Ship 0.2');
+  assert.equal(asked, 0, 'opening the window does not ask for it');
+  const goal = page.getByRole('textbox', { name: 'Goal' }), sent = () => page.evaluate(() => window.sent);
+  const archive = async () => { await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).hover(); await page.getByRole('button', { name: 'More for Old chat' }).click(); await page.getByRole('menuitem', { name: 'Archive', exact: true }).click(); };
+
+  await page.keyboard.press('Alt+Shift+L');
+  await page.getByText('Lint did not start: this part of P9 did not load.').waitFor({ timeout: 5000 });
+  await goal.fill('Ship 0.3');
+  await goal.press('Enter');
+  await page.getByText('(this part of P9 did not load).').first().waitFor({ timeout: 5000 });
+  assert.equal(await goal.inputValue(), 'Ship 0.3', 'the text stays in the box');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT click-code-failed ' + (await page.screenshot()).toString('base64'));
+  await archive();
+  await page.locator('[data-slot="row-note"]').getByText('That did not work (this part of P9 did not load).').waitFor({ timeout: 5000 });
+  assert.deepEqual(await sent(), [], 'nothing went to the daemon');
+  assert.ok(asked > 0);
+
+  await page.unrouteAll();
+  await goal.focus();
+  await goal.press('Enter');
+  await page.waitForFunction(() => window.sent.includes('goalLine'), null, { timeout: 5000 });
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Alt+Shift+L');
+  await page.locator('[data-macro-id="m-lint"][data-running="true"]').waitFor({ timeout: 5000 });
+  await archive();
+  await page.locator('[data-slot="row-note"]').getByText('Archived Old chat').waitFor({ timeout: 5000 });
+  assert.deepEqual(await sent(), ['goalLine', 'runMacro', 'archiveChat']);
+  assert.equal(await page.getByText('this part of P9 did not load').count(), 0, 'the words are gone');
+  assert.deepEqual(errors, []);
+});
+
 // /next's macro keys and goal line (the old card's macroKeys and pcGoal): a macro's key is shown on its row and runs it
 // on the open chat as a key run; the goal line shows the saved text, Enter saves, a refused save says why and keeps the
 // text, Escape puts the saved text back.
