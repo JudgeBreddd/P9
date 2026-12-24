@@ -1,6 +1,6 @@
 // The file editor's Save is the p9:mission "save" action = the daemon's guarded PUT /files (threat model rows 23, 4, 7): the main
 // process refuses anything but {path, hash, content} before a request is made, and the daemon refuses the rest. Real Electron on /next
-// against a real daemon; how /next's editor saves, conflicts and reloads is next-live-2's Files test.
+// against a real daemon; how /next's editor saves, conflicts and reloads is next-live-3's Files test.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';

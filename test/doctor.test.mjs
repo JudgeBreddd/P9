@@ -61,6 +61,8 @@ test('doctor lines: all well is the header and two checks, no fix', async () => 
 test('doctor lines: a service not installed, stopped, or a server not answering, each with its fix in plain words', async () => {
   let lines = (await diagnose((await fake({ service: { installed: false }, health: code('ENOENT') })).c)).slice(1);
   assert.match(lines[0].text, /not installed/); assert.equal(lines[0].act, undefined, 'Linux: install-service is named, not run');
+  lines = await diagnose((await fake({ platform: 'darwin', service: { installed: false }, health: code('ECONNREFUSED') })).c);
+  assert.ok(lines.some((line) => line.act === 'repair' && /sets up its login item again/.test(line.fix)), 'a Mac');
   lines = (await diagnose((await fake({ platform: 'win32', service: { installed: false }, health: code('ECONNREFUSED') })).c)).slice(1);
   assert.equal(lines[0].act, 'repair', 'Windows: the task is registered again');
   assert.equal(lines[0].log, undefined, 'Windows: no daemon.log yet, no Log line');
@@ -261,6 +263,12 @@ test('p9 command: the AppImage and install.sh write it once, the same each time,
   assert.ok(first.split('\n')[1].startsWith(COMMAND_MARK)); assert.match(first, /daemon\/current.*\nexport P9_APP="\$s\/appimage\/\$v\.AppImage"\n.*scripts\/p9\.mjs" "\$@"/);
   await writeCommand(home);
   assert.equal(await readFile(file, 'utf8'), first);
+  // A Mac: from inside the app, wherever it is, its folder's quotes and spaces kept.
+  const macApp = path.join(home, "Bob's Apps", 'P9 Event Horizon.app'), daemon = path.join(macApp, 'Contents', 'Resources', 'daemon');
+  await mkdir(daemon, { recursive: true }); await writeFile(path.join(daemon, 'node'), '#!/bin/sh\necho "$1|$2|$P9_APP|$XDG_RUNTIME_DIR"\n', { mode: 0o755 });
+  await writeCommand(home, macApp);
+  assert.equal((await run(file, ['doctor'], { env: { HOME: home, PATH: '/usr/bin:/bin' } })).stdout.trim(),
+    [path.join(daemon, 'scripts', 'p9.mjs'), 'doctor', path.join(macApp, 'Contents', 'MacOS', 'P9 Event Horizon'), path.join(home, '.p9')].join('|'));
   // install.sh's write_command, run on its own with a fake HOME: the node and the clone's p9.mjs, quoted.
   const script = 'eval "$(sed -n \'/^q()/p; /^write_command()/,/^}/p\' scripts/install.sh)"; write_command "/opt/my node/node"';
   const env = { ...process.env, HOME: home, PATH: '/usr/bin:/bin' }; delete env.PWD; // bash then takes the real folder
@@ -306,6 +314,14 @@ test('memory: a cap nearly full, pressure, swap, programs outside the chats\' ca
   const G = 2 ** 30, well = { current: 2 * G, high: 8 * G, max: null, some: 1.5, full: 0.2, swap: { total: 8 * G, used: 1 * G }, tmp: null, chatTmp: 0, chatTmpDir: '/s/tmp', outside: [], idle: 61 };
   assert.equal(format(memoryLines(well, false)), '✓ Memory is fine (pressure 2%, P9 uses 2.0 GB of 8.0 GB).\n');
   assert.deepEqual(memoryLines(null, true), [], 'Windows and macOS: no memory lines');
+  // Which limit applies, in the fine line and in the evidence under a ✗.
+  for (const [limit, words] of [[{ kind: 'automatic', max: '50%' }, 'automatic (50% of RAM)'], [{ kind: 'automatic', past: true, max: '33%' }, 'automatic, from an older P9 (33%; this P9 brings it up to date when it starts)'],
+    [{ kind: 'percent', percent: 60, max: '60%' }, '60% of RAM, picked in Settings'], [{ kind: 'env', max: '8G' }, '8G, from P9_MEMORY_MAX at the install'],
+    [{ kind: 'other', max: '6G' }, '6G, set by hand: P9 leaves it alone'], [{ kind: 'other', max: '6G', dropIn: '/h/x.conf' }, '6G, set by hand or in /h/x.conf: P9 leaves it alone']]) {
+    assert.equal(memoryLines({ ...well, limit }, false)[0].text, `Memory is fine (pressure 2%, P9 uses 2.0 GB of 8.0 GB, limit ${words}).`);
+    assert.ok(memoryLines({ ...well, current: 7.8 * G, limit }, false)[0].evidence[0].endsWith(` The limit is ${words}.`), words);
+  }
+  assert.equal(memoryLines({ ...well, limit: { kind: 'none' } }, false)[0].text, 'Memory is fine (pressure 2%, P9 uses 2.0 GB of 8.0 GB).');
   // #653: an agent's Bash grew inside the service's own group to its cap; the daemon stopped answering.
   const bad = memoryLines({ ...well, current: 7.8 * G, some: 23.4, full: 3, swap: { total: 8 * G, used: 7.5 * G }, outside: [{ name: 'bash', bytes: 3.7 * G }, { name: 'sleep', bytes: 1e6 }],
     tmp: { used: 4.2 * G, size: 8 * G }, idle: 0 }, false);

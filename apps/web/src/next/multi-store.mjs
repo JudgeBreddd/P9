@@ -38,7 +38,15 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
 
   const emit = () => {
     if (stopped) return;
-    const state = getState();
+    let state = getState();
+    // The open chat has moved to another machine: this page goes on with it there.
+    const open = state.activeChatId, now = chatOwner.get(open);
+    if (now && now !== activeOwner && secondaries.size && rank(ownerStore(), open) === 0) {
+      const was = activeOwner;
+      activeOwner = now; // first: selecting it emits, which comes back here
+      if (!storeFor(now)?.selectChat(open)) activeOwner = was;
+      state = getState();
+    }
     for (const fn of listeners) fn(state);
   };
 
@@ -56,6 +64,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
   };
 
   const ownerStore = () => storeFor(activeOwner) ?? primaryStore;
+  const rank = (st, id) => ({ moving: 2, moved: 0 })[st?.moveOf?.(id)?.state] ?? 1;
 
   const clearEntryHooks = (hookUnsubs) => {
     for (const byFn of hookUnsubs.values()) {
@@ -143,6 +152,13 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       const m = catalog.get(mId);
       const s = st === activeSt ? activeState : st === primaryStore ? primaryState : st.getState(false);
       for (const c of s.chats ?? []) {
+        // A chat sent to another machine is on both under one id: one row, the copy that can still go on. While it moves that
+        // is the paused one, which finishes or ends the move; after it, the one that did not move away.
+        const other = chatOwner.get(c.id);
+        if (other !== undefined) {
+          if (rank(st, c.id) <= rank(storeFor(other), c.id)) continue;
+          mergedChats.splice(mergedChats.findIndex((row) => row.id === c.id), 1);
+        }
         chatOwner.set(c.id, mId);
         mergedChats.push({
           ...c,
@@ -328,6 +344,14 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         ? { status: 200, body: { hits, ...(more && { more }), ...(partial && { partial }) } }
         : (results[0]?.r ?? { status: 503, body: { error: 'daemon-unavailable' } });
     },
+    // Skills: a project's are on its machine. The ones for all projects are this page's own P9's (id null) or, with a
+    // machine's ID, that linked machine's, whichever machine the open chat is on.
+    ...Object.fromEntries(['skills', 'addSkill', 'skillText', 'setSkill', 'removeSkill'].map((k) => [k, (id, ...rest) => {
+      const far = id && secondaries.get(id)?.store;
+      return far ? far[k](null, ...rest) : (id ? resolveProjectStore(id) : primaryStore)[k](id, ...rest);
+    }])),
+    // The folder pickers show this page's own P9's folders, so they fit only the skills kept there.
+    skillsHere: (id) => !id || (!secondaries.has(id) && resolveProjectStore(id) === primaryStore),
     // Settings changes this page's own profiles, whichever machine the open chat is on.
     reloadProfiles: () => primaryStore.reloadProfiles?.(),
     async reload() {

@@ -1,12 +1,14 @@
 import * as React from "react"
 import { GIT_WHY, METHOD, failText } from "../git-state.mjs"
 import { Artifacts, usePictures, type Artifact } from "./github-artifacts"
+import { GithubChecks, type Check, type ChecksAnswer } from "./github-checks"
 import { GithubComments, type CommentsAnswer } from "./github-comments"
 import { GithubManage, type ManageAnswer } from "./github-manage"
 import { GithubReview, type ReviewAnswer } from "./github-review"
 import { shownChat } from "./phone-chat.mjs"
 import { CHECKS, span } from "./github-rows.mjs"
-import { CircleCheck, CircleMinus, CircleX, ExternalLink, LoaderCircle } from "lucide-react"
+import { refStateWord, refTone } from "./github-ref-state.mjs"
+import { RefSymbol } from "./github-refs-store"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { toast } from "@/components/ui/toast"
@@ -27,7 +29,7 @@ export type ReferenceResult = {
   draft: boolean
   canMerge?: boolean
   head?: string
-  checks: { name: string; state: string; url?: string | null; seconds?: number | null }[] | null
+  checks: Check[] | null
   comments: { id: number; body: string; author: string; path?: string; at?: string | null; association?: string | null }[]
   commentsIncomplete: boolean
   author?: string
@@ -64,7 +66,7 @@ export const messages: Record<string, string> = {
 // fn at each change P9 heard of on GitHub (live-store.mjs); the answer ends it.
 export const onGithub = (fn: () => void) => { window.addEventListener("p9-github-seen", fn); return () => window.removeEventListener("p9-github-seen", fn) }
 
-export type Pull = { number: number; title: string; draft: boolean; branch: string; author: string; checks: string | null }
+export type Pull = { number: number; title: string; state?: string; draft: boolean; branch: string; author: string; checks: string | null; mergeable?: string | null }
 // #N in P9's blue (the kit's, apps/web/src/k9/kit.mjs: the light theme's --ring is grey). The head's checks as a word and its colour: green passed, red failing, plain while running or with none.
 export { CHECKS }
 
@@ -97,10 +99,11 @@ function PullList({ read, pick, close }: { read: () => Promise<GithubAnswer>; pi
         {list && !list.pulls.length && <p className="text-sm text-muted-foreground">No open pull requests.</p>}
         {list && <ul className="flex flex-col">{list.pulls.map((p) => {
           const [word, tone] = CHECKS[p.checks ?? ""] ?? ["no checks", ""]
+          const item = { kind: "pull", state: p.state ?? "OPEN", draft: p.draft, checks: p.checks, mergeable: p.mergeable ?? null }
           return <li key={p.number}>
             <Button type="button" variant="ghost" data-pull={p.number} onClick={() => pick(p.number)}
               className="h-auto w-full min-w-0 flex-col items-stretch gap-0.5 px-2 py-1.5 text-left font-normal">
-              <span className="flex min-w-0 gap-2 text-sm"><b className="shrink-0 font-medium text-link">#{p.number}</b><span className="truncate">{p.title}</span></span>
+              <span className="flex min-w-0 items-center gap-1.5 text-sm"><RefSymbol item={item} inList /><b data-pr-tone={refTone(item, true)} aria-label={`#${p.number} (${refStateWord(item)})`} className="shrink-0 font-medium tabular-nums">#{p.number}</b><span className="truncate">{p.title}</span></span>
               <span className="flex min-w-0 font-mono text-xs text-muted-foreground">
                 <span className={tone}>{word}</span><span className="truncate">{[p.draft && "draft", p.branch, p.author].filter(Boolean).map((x) => "\u00a0· " + x).join("")}</span>
               </span>
@@ -113,16 +116,6 @@ function PullList({ read, pick, close }: { read: () => Promise<GithubAnswer>; pi
 }
 
 const day = (iso?: string | null) => iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : ""
-const took = (s?: number | null) => s == null ? "" : s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`
-const FAILED = ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"]
-// Colour by the look's rule: green passed, red failed, plain running or skipped.
-function CheckIcon({ state }: { state: string }) {
-  const c = "size-4 shrink-0"
-  if (state === "SUCCESS") return <CircleCheck aria-label="passed" className={cn(c, "text-success")} />
-  if (FAILED.includes(state)) return <CircleX aria-label="failed" className={cn(c, "text-destructive")} />
-  if (["SKIPPED", "NEUTRAL", "STALE"].includes(state)) return <CircleMinus aria-label="skipped" className={cn(c, "text-muted-foreground")} />
-  return <LoaderCircle aria-label="running" className={cn(c, "animate-spin text-muted-foreground")} />
-}
 
 type Finding = { n: number; file?: string; summary?: string; outcome?: string }
 // P9's review reply (review-pass.sh posts it): its ```json block with findings, or null for any other comment.
@@ -263,7 +256,7 @@ const WORK_WHY: Record<string, string> = {
   "github-reference-unavailable": "GitHub did not find this pull request.",
 }
 
-function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments, unarchive, openChat, read, artifacts, merge, work, say, ask, pane, close, back, openLink, Markdown }: {
+function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments, checks, unarchive, openChat, read, artifacts, merge, work, say, ask, pane, close, back, openLink, Markdown }: {
   number: number
   /** The chat (or, on the GitHub page, maybe the project) the view was opened from. */
   chat: string
@@ -289,6 +282,8 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments
   artifacts: (artifact?: number, picture?: number) => Promise<GithubAnswer>
   /** The Comments tab: its read, or one act. */
   comments: (act?: object) => Promise<CommentsAnswer>
+  /** The Checks tab: its read, one check's log, or Run again. */
+  checks: (ask?: object) => Promise<ChecksAnswer>
   merge: (action: GithubMerge) => Promise<GithubAnswer>
   /** Work on PR: makes or finds the worktree and opens a chat there; what went wrong, or null. */
   work: (anyway: boolean) => Promise<string | { note: string } | null>
@@ -317,6 +312,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments
   const [tab, setTab] = React.useState<Tab>("overview")
   const [talk, setTalk] = React.useState(false) // the Comments tab was opened: read then, and kept
   const [said, setSaid] = React.useState<number | null>(null) // how many that read found
+  const [ran, setRan] = React.useState(false) // the Checks tab, the same: an open log stays open
   const [target, setTarget] = React.useState<{ file: string; line: number } | null>(null)
   const panel = React.useRef<HTMLDivElement>(null)
   React.useEffect(() => {
@@ -479,20 +475,14 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments
           {mergeError && <p role="alert" className="text-sm text-destructive">{mergeError}</p>}
           {merged && <p role="status" className="text-sm">Merged pull request #{number}.</p>}
           <div role="tablist" aria-label={pull ? "Pull request" : "Issue"} className="flex shrink-0 gap-1 overflow-x-auto border-b border-border max-sm:gap-0">
-            {tabs.map(([k, label, n]) => <Button key={k} type="button" variant="ghost" size="sm" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); if (k === "comments") setTalk(true) }}
+            {tabs.map(([k, label, n]) => <Button key={k} type="button" variant="ghost" size="sm" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); if (k === "comments") setTalk(true); if (k === "checks") setRan(true) }}
               className="rounded-b-none border-0 border-b-2 border-transparent text-muted-foreground max-sm:px-1.5 aria-selected:border-b-link aria-selected:text-foreground">
               {label}{n != null && <span className="text-xs tabular-nums text-muted-foreground">{n}</span>}
             </Button>)}
           </div>
           <div ref={panel} role="tabpanel" aria-label={tabs.find(([k]) => k === tab)?.[1]} className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 text-sm">
             {tab === "overview" && (item.body ? <Markdown text={item.body} github /> : <p className="text-muted-foreground">No description.</p>)}
-            {tab === "checks" && (!item.checks ? <p className="text-muted-foreground">Checks unavailable.</p>
-              : !item.checks.length ? <p className="text-muted-foreground">No checks.</p>
-              : <ul className="flex flex-col">{item.checks.map((c, i) => <li key={`${c.name}-${i}`} data-check={c.name} className="flex items-center gap-2 border-b border-border/60 py-1.5">
-                <CheckIcon state={c.state} /><span className="min-w-0 flex-1 truncate">{c.name}</span>
-                <span className="font-mono text-xs tabular-nums text-muted-foreground">{took(c.seconds)}</span>
-                {c.url && <Button type="button" variant="ghost" size="xs" onClick={() => openLink(c.url!)}>Log<ExternalLink /></Button>}
-              </li>)}</ul>)}
+            {pull && ran && <div hidden={tab !== "checks"}><GithubChecks head={item.head ?? ""} checks={item.checks} call={checks} stamp={attempt} showing={tab === "checks"} refresh={() => setAttempt((n) => n + 1)} openLink={openLink} /></div>}
             {talk && <div hidden={tab !== "comments"}><GithubComments where={`${item.repo}#${number}`} count={setSaid} pull={pull} call={comments} stamp={attempt} jump={pull ? jump : undefined}
               refresh={() => void readRef.current().then((r) => { if (up.current && r.status === 200) setAnswer(r) })}
               card={(c, later, end) => <CommentCard c={c} later={later} jump={pull ? jump : undefined} Markdown={Markdown} end={end} />} flat={<div className="flex flex-col gap-2">
@@ -550,11 +540,12 @@ export default function GithubReferences({ chat, project, store, say, ask, onCha
     if (!pane) window.addEventListener("p9-github", asked)
     return () => { document.removeEventListener("click", click); window.removeEventListener("p9-github", asked) }
   }, [])
-  if (number === 0) return <PullList read={() => call("githubPulls", { id: chat })} pick={(n) => show(n, true)} close={() => show(null)} />
+  if (number === 0) return <PullList read={() => call("githubPulls", { id: chat, refs: true })} pick={(n) => show(n, true)} close={() => show(null)} />
   return number ? <GithubReferenceDialog key={number} number={number} chat={chat} openChat={onChat && ((id) => { show(null); if (id !== chat || pane === "page") onChat(id) })}
     review={(act) => call("githubReview", { id: chat, number, ...(act && { act }) }) as Promise<ReviewAnswer>}
     manage={(act) => call("githubManage", { id: chat, number, ...(act && { act }) }) as Promise<ManageAnswer>} carryOn={carryOn && number === first}
     comments={(act) => call("githubComments", { id: chat, number, ...(act && { act }) }) as Promise<CommentsAnswer>}
+    checks={(ask) => call("githubChecks", { id: chat, number, ...ask }) as Promise<ChecksAnswer>}
     // Asked of the machine this view's chat is on: the pull request's chat is there too.
     unarchive={async (id) => (await shownChat.call?.(chat, "archiveChat", { id, archived: false })) ?? {}}
     close={() => show(null)} back={fromList ? () => show(0) : undefined}

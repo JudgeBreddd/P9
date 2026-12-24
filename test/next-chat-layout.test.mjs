@@ -220,6 +220,9 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   await page.click('button[aria-label="Toggle side cards"]');
   await page.waitForTimeout(260);
 
+  // The theme's pill shadow hides a ring drawn as a shadow, so a keyboard-focused answer draws an outline.
+  { const answer = page.locator('[data-slot="ask-card"] button').first(); await page.keyboard.press('Shift'); await answer.focus(); assert.equal(await answer.evaluate((e) => getComputedStyle(e).outlineStyle), 'solid', 'a focused Ask answer shows it has the keyboard'); await answer.evaluate((e) => e.blur()); }
+
   // 7b. One Workspace card: macros and usage are sections inside it, not a card of their own; git, Initialize Git, Open in Dev
   const wsBox = await page.locator('[data-slot="workspace-panel"]').boundingBox();
   assert.ok(wsBox, 'Workspace panel must open');
@@ -242,11 +245,36 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   assert.equal(await page.locator('[data-slot="workspace-task-row"]:visible').count(), 2, 'accordion lists both running tasks');
   // A task's Stop is grey until pointed at. Only the preview has one: no live agent takes a stop for one task.
   const taskStop = page.locator('button[aria-label="Stop Index workspace search"]');
-  const redNow = () => taskStop.evaluate((el) => { const i = el.appendChild(document.createElement('i')); i.style.color = 'var(--destructive)'; const same = getComputedStyle(i).color === getComputedStyle(el).color; i.remove(); return same; });
+  const redNow = (stop = taskStop) => stop.evaluate((el) => { const i = el.appendChild(document.createElement('i')); i.style.color = 'var(--destructive)'; const same = getComputedStyle(i).color === getComputedStyle(el).color; i.remove(); return same; });
   assert.equal(await redNow(), false, 'a task\'s Stop is not red at rest');
   await taskStop.hover();
   for (let i = 0; i < 40 && !await redNow(); i++) await page.waitForTimeout(50);
   assert.equal(await redNow(), true, 'and red under the pointer');
+  // A running macro's Stop is the same: grey at rest, red under the pointer.
+  await page.locator('[data-slot="macro-card"] button', { hasText: 'Run Test Suite' }).click();
+  const macroStop = page.locator('button[aria-label="Stop Run Test Suite"]');
+  const cardShots = async (name) => {
+    if (process.env.GITHUB_ACTIONS) return;
+    for (const theme of ['dark', 'light']) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+      await page.waitForTimeout(300);
+      console.log(`P9_SHOT macro-stop-${name}-${theme} ` + (await page.locator('[data-slot="macro-card"]').screenshot()).toString('base64'));
+    }
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+  };
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(300);
+  assert.equal(await redNow(macroStop), false, 'a macro\'s Stop is not red at rest');
+  await cardShots('rest');
+  await macroStop.hover();
+  for (let i = 0; i < 40 && !await redNow(macroStop); i++) await page.waitForTimeout(50);
+  assert.equal(await redNow(macroStop), true, 'and red under the pointer');
+  // Dark mode: the backing under the pointer is the red tint, not the ghost button's grey.
+  const redBacking = () => macroStop.evaluate((el) => { const c = document.createElement('canvas').getContext('2d'); c.fillStyle = getComputedStyle(el).backgroundColor; c.fillRect(0, 0, 1, 1); const [r, g, b] = c.getImageData(0, 0, 1, 1).data; return r > g + 40 && r > b + 40; });
+  for (let i = 0; i < 40 && !await redBacking(); i++) await page.waitForTimeout(50);
+  assert.equal(await redBacking(), true, 'with a red backing in dark mode');
+  await cardShots('hover');
+  await macroStop.click();
   await page.click('button[aria-label="Stop Index workspace search"]');
   await page.waitForTimeout(100);
   assert.equal(await tasksRow.count(), 0, 'one running task drops the accordion');
@@ -691,6 +719,24 @@ test('Ctrl or Alt 1-3 switch focus and Ctrl Tab goes back to the chat before; ma
     await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: focus }).waitFor({ timeout: 5000 });
   }
   assert.match(await page.locator('[data-slot="focus-switcher"] button', { hasText: 'Bento' }).getAttribute('title'), /Ctrl 3/, 'Bento says its key');
+  // Its one Tab stop is the mode shown, also when a key switched to it and the switch was never focused.
+  const stops = () => page.locator('[data-slot="focus-switcher"] button').evaluateAll((all) => all.filter((b) => b.tabIndex === 0).map((b) => b.textContent));
+  await page.keyboard.press('Control+Digit2');
+  await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: 'Dev' }).waitFor({ timeout: 5000 });
+  assert.deepEqual(await stops(), ['Dev'], 'Tab lands on the mode shown');
+  await page.keyboard.press('Control+Digit1');
+  await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: 'Chat' }).waitFor({ timeout: 5000 });
+  assert.deepEqual(await stops(), ['Chat'], 'and follows it back');
+  // The switch is one Tab stop: an arrow only moves the keyboard, so passing over Dev does not open it; Enter switches.
+  await page.locator('[data-slot="focus-switcher"] button', { hasText: 'Chat' }).focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Dev', 'ArrowRight moves the keyboard to Dev');
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]').innerText(), 'Chat', 'an arrow alone does not switch');
+  await page.keyboard.press('Enter');
+  await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: 'Dev' }).waitFor({ timeout: 5000 });
+  await page.keyboard.press('Control+Digit1');
+  await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: 'Chat' }).waitFor({ timeout: 5000 });
   // Windows sends AltGr as Ctrl+Alt: AltGr+2 types a character (² on a German layout) and leaves the focus alone.
   await page.keyboard.press('Control+Alt+Digit2');
   await page.waitForTimeout(150);

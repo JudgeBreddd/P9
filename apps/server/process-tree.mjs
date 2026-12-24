@@ -1,4 +1,4 @@
-import { spawn, execFile } from 'node:child_process';
+import { spawn, execFile, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
 import { NEAR_CAP, workingSet } from './heartbeat.mjs';
+import { AUTOMATIC } from './memory-limit.mjs';
 
 const run = promisify(execFile);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -19,6 +20,15 @@ const host = hostScript(import.meta.url);
 // One name, so the host's last-resort cgroup kill looks where the host was started (v0.1.6 moved the start to p9.slice and
 // left the kill path on app.slice, so it never found the scope).
 export const SLICE = 'p9.slice';
+// This user's systemd manager in the cgroup tree, and p9.slice under it.
+export const managerDir = (uid = process.getuid?.(), root = '/sys/fs/cgroup') => path.join(root, 'user.slice', `user-${uid}.slice`, `user@${uid}.service`);
+export const sliceDir = () => (process.env.P9_TEST_HOME ? process.env.P9_TEST_SLICE : path.join(managerDir(), SLICE));
+// All of P9's hard cap now, in bytes: what the kernel holds the slice to, or all RAM with no cap on it. A slice that is not
+// there yet is taken at the automatic share.
+export function hardCap(dir = sliceDir(), total = os.totalmem()) {
+  try { const cap = readFileSync(path.join(dir, 'memory.max'), 'utf8').trim(); return cap === 'max' ? total : Math.min(total, Number(cap) || total); }
+  catch { return total * AUTOMATIC / 100; }
+}
 // A scope needs only this user's systemd manager, not the session bus: systemd-run --user and systemctl --user reach the
 // manager on its own socket first, so a machine without dbus-user-session (a Proxmox container, say) still gets scopes.
 export const hasUserManager = (runtime = process.env.XDG_RUNTIME_DIR) => process.platform === 'linux' && !!runtime
@@ -26,7 +36,7 @@ export const hasUserManager = (runtime = process.env.XDG_RUNTIME_DIR) => process
 // The 4 GB cap holds only when the user manager has the memory controller, which a container may not pass on to it. A
 // layout other than systemd's usual one is assumed to have it, so P9 never warns on a guess.
 export const memoryDelegated = (uid = process.getuid?.(), root = '/sys/fs/cgroup') => {
-  try { return readFileSync(path.join(root, 'user.slice', `user-${uid}.slice`, `user@${uid}.service`, 'cgroup.controllers'), 'utf8').split(/\s+/).includes('memory'); }
+  try { return readFileSync(path.join(managerDir(uid, root), 'cgroup.controllers'), 'utf8').split(/\s+/).includes('memory'); }
   catch { return true; }
 };
 
@@ -90,9 +100,13 @@ export function windowsJobCommand(argv, environment = childEnv(), mode = 'Job', 
     '-File', host, '-Mode', mode, '-Payload', payload];
 }
 
-// ponytail: each agent tree is capped at 4 GiB; raise it if a real session ever needs more. P9_AGENT_MEM_MAX (bytes) is
-// for tests.
-export const agentCap = () => Number(process.env.P9_AGENT_MEM_MAX) || 4 * 1024 ** 3;
+// ponytail: each agent tree is capped at 4 GiB; raise it if a real session ever needs more. On a small machine it is less:
+// one chat never fills all of P9's own cap, so the kernel ends that chat's command and not the daemon. Windows has no cap
+// on P9 as a whole. P9_AGENT_MEM_MAX (bytes) is for tests.
+export const chatCap = (hard) => Math.floor(Math.min(4 * 1024 ** 3, 0.75 * hard));
+export const agentCap = () => Number(process.env.P9_AGENT_MEM_MAX) || (process.platform === 'linux' ? chatCap(hardCap()) : 4 * 1024 ** 3);
+// One process that holds many chats: most of P9's cap, slowed from three quarters of its own, with room left for the daemon.
+export const poolCaps = (hard) => ({ max: Math.floor(0.8 * hard), high: Math.floor(0.6 * hard) });
 // A tree's end counts as capped when the kernel killed it for memory (oom), a process in its job failed to allocate past
 // the cap just before it ended (hit), or its memory when it was stopped (now: working set plus swap, workingSet)
 // was where the heartbeat calls it near its cap (NEAR_CAP, 90%). Not 95%: a chat held at its MemoryHigh is reclaimed
@@ -120,25 +134,37 @@ export function launchTree(argv, cwd, { instance = 'run', prefix = 'p9-chat', sc
     detached = false;
   } else if (scope && hasUserManager()) {
     unit = `${prefix}-${instance}-${randomUUID()}`;
-    // shared: an OOM kill of one chat's command leaves the scope (and every other chat in it) running instead of stopping it.
+    // OOMPolicy: a command the kernel kills for memory ends alone; systemd's default would stop the chat it ran in too, and
+    // every other chat in a shared scope.
     // MemoryHigh at 3/4 of the cap, for a chat only: a chat whose file reads fill its cache is slowed while the kernel drops
-    // that cache, in its own scope; the slice has no throttle of its own, so the daemon is not (teh.mjs sliceLimits). A
+    // that cache, in its own scope; the slice has no throttle of its own, so the daemon is not (install-service.mjs). A
     // Mission run (a button's build) keeps only its hard cap.
-    const high = prefix === 'p9-chat' ? ['-p', `MemoryHigh=${Math.floor(agentCap() * 0.75)}`] : [];
-    const limits = shared ? ['-p', 'MemoryMax=60%', '-p', 'MemoryHigh=45%', '-p', 'OOMPolicy=continue'] : ['-p', `MemoryMax=${agentCap()}`, ...high];
+    const cap = agentCap(), pool = shared && poolCaps(hardCap());
+    const high = prefix === 'p9-chat' ? ['-p', `MemoryHigh=${Math.floor(cap * 0.75)}`, '-p', 'OOMPolicy=continue'] : [];
+    const limits = shared ? ['-p', `MemoryMax=${pool.max}`, '-p', `MemoryHigh=${pool.high}`, '-p', 'OOMPolicy=continue'] : ['-p', `MemoryMax=${cap}`, ...high];
     full = ['systemd-run', '--user', '--scope', '--quiet', ...(watch ? [] : ['--collect']), '--slice=' + SLICE, '--unit', unit, ...limits,
       '-p', 'TimeoutStopSec=2', '--', ...(hold ? hold(unit, argv) : argv)];
   }
+  const kills = unit && watch ? oomKills() : null;
   const child = spawn(full[0], full.slice(1), { cwd, env: { ...childEnv(), ...env }, shell: false, detached, stdio, windowsHide: true });
-  return { child, unit, job, status, watch };
+  return { child, unit, job, status, watch, kills };
 }
+
+// How many processes the kernel has killed for memory in all of P9's scopes, ended ones included; null when unreadable.
+function oomKills() {
+  try { return Number(readFileSync(path.join(managerDir(), SLICE, 'memory.events'), 'utf8').match(/^oom_kill (\d+)$/m)[1]); } catch { return null; }
+}
+// The agent itself was killed for memory: a SIGKILL P9 did not send (137 from its holder), and the kernel's count has risen
+// since it started. Its scope goes with its last process, so nothing of its own is left to read.
+const agentKilled = ({ child, kills }) => (child.signalCode === 'SIGKILL' || child.exitCode === 137) && kills != null && oomKills() > kills;
 
 // How a watched scope is ending, read before it is stopped: a failed scope keeps Result and MemoryPeak until reset-failed.
 // now: the live cgroup's working set (workingSet) plus what it has in swap, null once the cgroup is gone. max: the lower
 // of MemoryHigh and MemoryMax, as the heartbeat reads it: a chat held at its MemoryHigh (with swap) and stopped there
 // ended at its cap. The swap counts because the kernel holds it there by swapping it out, so its working set alone dips
 // below 90% of the cap between reclaims and a Stop in such a dip read as not capped.
-async function scopeCap(unit) {
+async function scopeCap(tree) {
+  const { unit } = tree;
   try {
     const { stdout } = await run('systemctl', ['--user', 'show', '-p', 'Result,MemoryPeak,MemoryMax,MemoryHigh,ControlGroup', unit + '.scope'], { env: childEnv(), timeout: 1000 });
     const field = Object.fromEntries(stdout.split('\n').map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1).trim()]));
@@ -149,7 +175,7 @@ async function scopeCap(unit) {
       now = workingSet(readFileSync(path.join(dir, 'memory.current'), 'utf8'), readFileSync(path.join(dir, 'memory.stat'), 'utf8'), swap);
     } catch {}
     const peak = Number(field.MemoryPeak), caps = [field.MemoryMax, field.MemoryHigh].map(Number).filter((n) => Number.isFinite(n) && n > 0);
-    return { oom: field.Result === 'oom-kill', hit: false, now, max: caps.length ? Math.min(...caps) : null, peak: Number.isFinite(peak) ? peak : null };
+    return { oom: field.Result === 'oom-kill' || agentKilled(tree), hit: false, now, max: caps.length ? Math.min(...caps) : agentCap(), peak: Number.isFinite(peak) && peak > 0 ? peak : null };
   } catch { return null; }
 }
 
@@ -172,31 +198,50 @@ export function jobStatus(file) {
   try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; }
 }
 
-// The processes under root, each with its start time and program name (/proc/<pid>/stat), so stillAlive can tell a
-// leftover from a new process that reused its pid. Linux only; elsewhere an empty list.
-export function descendants(root) {
-  if (process.platform !== 'linux') return [];
-  const all = new Map();
-  for (const name of (() => { try { return readdirSync('/proc'); } catch { return []; } })()) {
-    if (!/^\d+$/.test(name)) continue;
-    const entry = procStat(Number(name));
-    if (entry) all.set(entry.pid, entry);
-  }
+// The processes under root, each with its start time and program name, so stillAlive can tell a leftover from a new
+// process that reused its pid: /proc/<pid>/stat on Linux, ps on a Mac, an empty list on Windows. null when ps could not
+// say, which endTree never reads as "none".
+export function descendants(root, platform = process.platform) {
+  if (platform === 'win32') return [];
+  const all = running(null, platform);
+  if (!all) return null;
   const found = [], queue = [root];
   while (queue.length) {
     const parent = queue.shift();
     for (const entry of all.values()) if (entry.ppid === parent && entry.state !== 'Z') { found.push(entry); queue.push(entry.pid); }
   }
+  if (platform === 'darwin') return found.map(({ pid, start, name }) => ({ pid, start, name }));
   // The program's file name, not comm: a process can set comm to any text (process.title), and a script's is its file name.
   const program = (pid) => { try { return path.basename(readlinkSync(`/proc/${pid}/exe`)).replace(/ \(deleted\)$/, ''); } catch { return 'unknown'; } };
   return found.map(({ pid, start }) => ({ pid, start, name: program(pid) }));
 }
-export const stillAlive = (list) => list.filter(({ pid, start }) => { const now = procStat(pid); return now && now.start === start && now.state !== 'Z'; });
-function procStat(pid, proc = '/proc') {
+// Those of the list that still run, or null when ps could not say.
+export function stillAlive(list, platform = process.platform) {
+  if (!list.length) return [];
+  const now = running(list.map(({ pid }) => pid), platform);
+  return now && list.filter(({ pid, start }) => now.get(pid)?.start === start && now.get(pid).state !== 'Z');
+}
+// Processes by pid: those asked for, or all of them.
+function running(pids, platform) {
+  if (platform === 'darwin') return psList(pids);
+  pids ??= (() => { try { return readdirSync('/proc'); } catch { return []; } })().filter((name) => /^\d+$/.test(name)).map(Number);
+  return new Map(pids.map((pid) => [pid, procStat(pid)]).filter(([, entry]) => entry));
+}
+// A Mac has no /proc. lstart is the start time to the second, in a fixed zone and language so two reads compare; comm is
+// the program's path there. ps ends with 1 when none of the asked pids runs; any other failure is null, never "none".
+// ponytail: one blocking ps (about 10 ms) per look, at a Stop only.
+function psList(pids) {
+  const { status, stdout, stderr } = spawnSync('/bin/ps', ['-ww', ...(pids ? ['-p', pids.join()] : ['-ax']), '-o', 'pid=,ppid=,pgid=,state=,lstart=,comm='],
+    { encoding: 'utf8', timeout: 5000, maxBuffer: 32 * 1024 * 1024, env: { ...childEnv(), LC_ALL: 'C', TZ: 'UTC' } });
+  if (status !== 0 && !(pids && status === 1 && !stdout.trim() && !stderr.trim())) return null;
+  return new Map(stdout.split('\n').map((line) => line.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S)\S*\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s+(.*\S)/)).filter(Boolean)
+    .map(([, pid, ppid, pgrp, state, start, comm]) => [Number(pid), { pid: Number(pid), ppid: Number(ppid), pgrp: Number(pgrp), state, start, name: path.basename(comm) }]));
+}
+export function procStat(pid, proc = '/proc') {
   try {
     const text = readFileSync(`${proc}/${pid}/stat`, 'utf8'), close = text.lastIndexOf(')');
     const rest = text.slice(close + 2).split(' ');
-    return { pid, name: text.slice(text.indexOf('(') + 1, close), state: rest[0], ppid: Number(rest[1]), pgrp: Number(rest[2]), start: rest[19] };
+    return { pid, name: text.slice(text.indexOf('(') + 1, close), state: rest[0], ppid: Number(rest[1]), pgrp: Number(rest[2]), session: Number(rest[3]), start: rest[19] };
   } catch { return null; }
 }
 
@@ -238,16 +283,16 @@ export function sweepJobFiles(dir = os.tmpdir(), now = Date.now()) {
 
 // A watched tree gets tree.cap = { peak, max, oom } (bytes; oom when the kernel killed it for memory), or null when
 // nothing could be read; the result is the same 'stopped' or 'cleanup-failed' as for any tree.
-// before: descendants() read before the Stop, for a tree with no scope or job. Each signal goes to the group and to every
+// before: descendants() read before the Stop, for a tree with no scope or job (null: it could not be read). Each signal goes to the group and to every
 // listed process still alive, so one that left the group (setsid) gets the same SIGTERM, then SIGKILL; those that were
 // outside the group are kept as tree.escaped, and one still alive after the SIGKILL makes the result cleanup-failed.
 // ponytail: only what descendants() saw is listed: a double-forked daemon whose parent already exited was handed to init
 // before the Stop, so it is neither listed nor signalled (that needs a subreaper). stillAlive checks the start time just
 // before each kill; a pid reused in that gap could still be signalled.
-export async function endTree(tree, before = []) {
+export async function endTree(tree, before = [], platform = process.platform) {
   const { child, unit, job } = tree;
   if (unit) {
-    if (tree.watch) tree.cap = await scopeCap(unit);
+    if (tree.watch) tree.cap = await scopeCap(tree);
     await run('systemctl', ['--user', 'stop', unit + '.scope'], { env: childEnv(), timeout: 1000 }).catch(() => {});
     for (let i = 0; i < 20 && await scopeActive(unit); i++) await wait(50);
     const result = (await scopeActive(unit)) ? 'cleanup-failed' : 'stopped';
@@ -275,11 +320,13 @@ export async function endTree(tree, before = []) {
   }
   const group = () => { try { process.kill(-child.pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
   // Read before any signal: the listed processes outside the agent's group left it.
-  tree.escaped = stillAlive(before).filter((p) => procStat(p.pid)?.pgrp !== child.pid);
-  const alive = () => group() || stillAlive(before).length > 0;
+  const left = () => before && stillAlive(before, platform), groups = before?.length ? running(before.map((p) => p.pid), platform) : null;
+  tree.escaped = (left() ?? []).filter((p) => groups?.get(p.pid)?.pgrp !== child.pid);
+  // What could not be listed counts as alive, so Stop never reports success it could not confirm; it gets no signal.
+  const alive = () => group() || left()?.length !== 0;
   for (const signal of ['SIGTERM', 'SIGKILL']) {
     try { process.kill(-child.pid, signal); } catch { /* already gone */ }
-    for (const left of stillAlive(before)) try { process.kill(left.pid, signal); } catch { /* already gone */ }
+    for (const { pid } of left() ?? []) try { process.kill(pid, signal); } catch { /* already gone */ }
     for (let i = 0; i < 20 && alive(); i++) await wait(25);
   }
   return alive() ? 'cleanup-failed' : 'stopped';

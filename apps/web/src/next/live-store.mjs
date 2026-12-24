@@ -114,6 +114,7 @@ export const same = (a, b) => a === b || (!!a && !!b && typeof a === 'object' &&
 export function toMessages(s, titleOf = () => null, skip = null) {
   const out = [], lane = [], author = NAMES[s.agent] ?? s.agent;
   let front = null; // the chat agent's newest reply, where the back lane's line goes
+  let last = null; // that reply while later text would still join it (chat-events sameReply): a working agent may still add to it
   // An Ask (apply's 'ask', above): one block, where it was first asked, in its newest state (Show earlier can put an older
   // copy of it in front).
   const asks = new Map(), open = [];
@@ -127,6 +128,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
   s.events.forEach(e => {
     if (!eventIds.has(e)) eventIds.set(e, `${s.id}:${++eventNo}`);
     const id = eventIds.get(e);
+    if (!(e.t === 'tool' && e.sub) && e.t !== 'lane') last = null;
     if (e.t === 'tool') {
       // A failed or killed command's exit (helpers.mjs exitTag) leads its line, as the old screen's red tag, so a long command cut short still shows it.
       const step = { id: String(e.id ?? id), label: e.exit ? `${e.exit} · ${e.title}` : e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }), ...(shownInput(e) && { detail: shownInput(e) }), ...(e.plan && { plan: e.plan }), ...(e.diff?.length && { patch: patchOf(e.diff) }), ...(e.diff?.length >= 200 && { partial: true }) };
@@ -161,7 +163,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
       // A message P9 sent again after a restart (repeat) says so, as the agent was told.
       const who = e.ask || e.info || e.from, by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && 'sent again after a restart, may be a repeat'].filter(Boolean).join(' · ') || null;
       out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && stamp(e.at)), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
-    } else if (e.t === 'agent') { const parts = partsOf(e); out.push(front = { id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }), ...(picsOf(e.cur) && { pics: picsOf(e.cur) }) }); }
+    } else if (e.t === 'agent') { const parts = partsOf(e); out.push(front = last = { id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }), ...(picsOf(e.cur) && { pics: picsOf(e.cur) }) }); }
     else if (e.t === 'userAsk') { if (asks.has(e.ask.id)) { out.push({ id: `${s.id}:userAsk:${e.ask.id}`, role: 'steps', userAsk: asks.get(e.ask.id) }); asks.delete(e.ask.id); } }
     else if (e === skip) return; // the open worker report: shown above the composer instead (the old screen's rule)
     // A worker report stays in the chat as a message under its own name, drawn as Markdown (the old screen's report block).
@@ -178,6 +180,8 @@ export function toMessages(s, titleOf = () => null, skip = null) {
   });
   // The back lane's line sits directly above the newest front reply (none yet: at the end) and holds the newest 10 turns.
   if (lane.length) out.splice(front ? out.indexOf(front) : out.length, 0, { id: `${s.id}:lane`, role: 'lane', events: lane.slice(-10), dropped: lane.length > 10 });
+  // The reply still being written has no controls (NextApp's row under a message).
+  if (s.working && last) last.writing = true;
   // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).
   if (s.pending) for (const m of out) if (m.steps?.some(x => x.status === 'running')) m.summary = s.pending === 'approval' ? 'Waiting for your OK' : 'Waiting for your answer';
   // What the daemon holds for the end of the run (a send while it works): shown as waiting until it runs or comes back.
@@ -724,7 +728,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A chat P9 stopped by itself (server idle-stop.mjs, for idle time or memory) says which one and why; an archived one is done with.
     const by = ev.type === 'stopped' && !s.archived && ev.data?.by, name = `${NAMES[s.agent] ?? s.agent} chat “${s.title || 'New chat'}”`;
     if (by === 'idle') tell({ kind: 'chat stopped', txt: `${name} stopped after ${ev.data.minutes} minutes unused, to free its agent. A message resumes it.` });
-    if (by === 'memory') tell({ kind: 'chat stopped', level: 'warn', txt: `${name} stopped to free memory: P9 is near its memory limit. A message resumes it.` });
+    if (by === 'memory') tell({ kind: 'chat stopped', level: 'warn', txt: `${name} stopped to free memory. A message resumes it.` });
     if (ev.type === 'macro' && ev.data?.run?.id && ev.data.run.state !== 'running') card.turnEnded(s); // a finished run may have changed files too
     // A macro's end, once, as it happens (the old screen's carry): finished is a quiet toast, failed a red one, lost a warning;
     // all stay in the bell. A Stop the user pressed says nothing.
@@ -1368,7 +1372,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // leaving: a send from this window is between the press and main's answer (one notice, the button off).
     moveOf(chatId) {
       const s = chats.get(chatId);
-      return s && { session: s.session ?? null, state: s.state, moves: !NO_MOVE.has(s.agent), movedTo: s.movedTo ?? '', profile: !!s.profile, title: s.title, folder: s.folder ?? '',
+      return s && { session: s.session ?? null, state: s.state, moves: !NO_MOVE.has(s.agent), movedTo: s.movedTo ?? '', carried: !!s.carried, profile: !!s.profile, title: s.title, folder: s.folder ?? '',
         busy: s.state === 'running' && !s.pending && !!s.working, leaving: !!s.leaving };
     },
     moveNote(chatId, text, on = true) {

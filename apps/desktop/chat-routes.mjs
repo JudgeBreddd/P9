@@ -25,6 +25,7 @@ export const NEXT_ACTIONS = [
   'machine',
   'machineLink',
   'machinePeer',
+  'moveState', 'moveAway', 'movePart', 'moveDone', 'movePut', 'moveCancel', 'moveLand',
   'handoff',
   'asks',
   'answerAsk',
@@ -97,6 +98,7 @@ export const NEXT_ACTIONS = [
   'githubReview',
   'githubManage',
   'githubComments',
+  'githubChecks',
   'githubPulls',
   'githubArtifacts',
   'lock',
@@ -105,6 +107,8 @@ export const NEXT_ACTIONS = [
   'notices',
   'autoArchive',
   'idleStop',
+  'memoryLimit',
+  'stopCommand',
   'gitWriter',
   'profileSave',
   'profileRemove',
@@ -276,5 +280,7 @@ export const chatRoutes = (AGENT_IDS) => {
     // Suggest my next message: {} reads it, anything else saves it (the daemon checks the shape).
     nextMessage: body => !Object.keys(body).length ? ['GET', '/next-message'] : ['POST', '/next-message', body],
     idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],
+    memoryLimit: body => !Object.keys(body).length ? ['GET', '/memory-limit'] : ['POST', '/memory-limit', body],
+    stopCommand: ({ id: chat, pid, start, ...rest }) => uuid(chat) && Number.isSafeInteger(pid) && typeof start === 'string' && !Object.keys(rest).length && ['POST', `/chat/${chat}/stop-command`, { pid, start }],
   };
 };

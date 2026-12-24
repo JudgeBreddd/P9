@@ -12,6 +12,7 @@ import { health, daemonRequest, windowsTask, restartLinuxService, repairLinuxSer
 import { shareRoot, readState, writeState, rolledBack, launcherCommand, sanitize } from '../apps/desktop/rollback.mjs';
 import { issueLink } from '../apps/server/anymouse.mjs';
 import { unitOf, windowsTaskName, windowsStateRoot } from '../apps/server/windows.mjs';
+import { LABEL, installedPlist, macPlaces, macStatus } from '../apps/server/launchd.mjs';
 import { CATALOG } from '../apps/server/agents.mjs';
 import { older } from '../apps/server/deps.mjs';
 import { SCHEMA } from '../apps/server/ledger.mjs';
@@ -19,6 +20,7 @@ import { probeServer } from '../apps/desktop/remote.mjs';
 import { newer, triedBefore } from '../apps/server/update.mjs';
 import { updateServer } from '../apps/desktop/server-update.mjs';
 import { SLICE } from '../apps/server/process-tree.mjs';
+import { readLimit, sliceFile } from '../apps/server/memory-limit.mjs';
 import { serverUpdateNotice } from '../packages/protocol/index.mjs';
 
 export const VERSION = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -31,7 +33,7 @@ const when = (ms) => new Date(ms).toLocaleString('sv-SE').slice(0, 16);
 const arg = (line, name) => { const m = new RegExp(`--${name} (?:"([^"]*)"|(\\S+))`).exec(line); return m ? m[1] ?? m[2] : undefined; };
 
 // The P9 daemons installed here: Linux user units whose ExecStart runs P9's server (other p9-* units on a machine are
-// timers and scripts), Windows scheduled tasks named P9*. A drop-in's ExecStart wins over the unit's, as in systemd.
+// timers and scripts), Windows scheduled tasks named P9*, a Mac's one LaunchAgent (launchd.mjs). A drop-in's ExecStart wins over the unit's, as in systemd.
 function installedUnits(platform, env) {
   const run = (file, args) => new Promise((resolve) => execFile(file, args, { encoding: 'utf8', timeout: 15000, windowsHide: true }, (error, stdout) => resolve(error ? '' : stdout)));
   if (platform === 'win32') {
@@ -39,6 +41,7 @@ function installedUnits(platform, env) {
     return run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', "Get-ScheduledTask -TaskName 'P9*' -ErrorAction SilentlyContinue | ForEach-Object { $_.TaskName }"])
       .then((out) => out.split(/\r?\n/).map((name) => name.trim()).filter(Boolean).map((unit) => ({ unit })));
   }
+  if (platform === 'darwin') return installedPlist().then((plist) => (plist ? [{ unit: LABEL, workspace: plist.workspace, state: macPlaces().state }] : []));
   return run('systemctl', ['--user', 'list-unit-files', 'p9-*.service', '--no-legend']).then(async (list) => {
     const names = list.split('\n').map((line) => line.split(/\s+/)[0]).filter((name) => /^p9-[a-z0-9-]+\.service$/.test(name));
     if (!names.length) return [];
@@ -56,7 +59,7 @@ function installedUnits(platform, env) {
 
 // The app's profile folders: the installed app's, then a source run's (Electron's own name).
 export function profiles(platform = process.platform, env = process.env, home = os.homedir()) {
-  const base = platform === 'win32' ? env.APPDATA || path.join(home, 'AppData', 'Roaming') : env.XDG_CONFIG_HOME || path.join(home, '.config');
+  const base = platform === 'win32' ? env.APPDATA || path.join(home, 'AppData', 'Roaming') : platform === 'darwin' ? path.join(home, 'Library', 'Application Support') : env.XDG_CONFIG_HOME || path.join(home, '.config');
   return [path.join(base, 'P9 Event Horizon'), path.join(base, 'Electron')];
 }
 
@@ -71,7 +74,7 @@ export function computer({ state, from = 'the default', platform = process.platf
     // The copy of P9 this doctor runs from, and its node: the server's /health names the copy it runs (from), so the two compare.
     root: fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, ''), nodeVersion: process.version,
     write: (file, text) => writeWhole(file, text),
-    unit: platform === 'win32' ? windowsTaskName(unitOf(state)) : unitFor(state),
+    unit: platform === 'win32' ? windowsTaskName(unitOf(state)) : platform === 'darwin' ? LABEL : unitFor(state),
     units: () => installedUnits(platform, env),
     // What the install fix runs: this node and the install-service.mjs beside this file (P9's copy ships both).
     node: process.execPath, installer: fileURLToPath(new URL('./install-service.mjs', import.meta.url)),
@@ -93,6 +96,7 @@ export function computer({ state, from = 'the default', platform = process.platf
         const task = await windowsTask(state);
         return { name: `the scheduled task ${windowsTaskName(unitOf(state))}`, installed: !!task, running: task?.state === 'Running', detail: task ? String(task.state).toLowerCase() : 'missing' };
       }
+      if (platform === 'darwin') return { name: 'the login item ' + LABEL, ...await macStatus() };
       const out = await new Promise((resolve) => execFile('systemctl', ['--user', 'show', unitFor(state), '-p', 'LoadState,ActiveState,SubState,Result'],
         { timeout: 10000 }, (error, stdout) => resolve(error ? '' : stdout)));
       const unit = Object.fromEntries(out.split('\n').filter((line) => line.includes('=')).map((line) => line.split('=')));
@@ -124,7 +128,7 @@ export function computer({ state, from = 'the default', platform = process.platf
         linger: /Linger=yes/.test(await sh('loginctl', ['show-user', os.userInfo().username, '-p', 'Linger'])),
         lock: holder ? { pid: holder, name: firstLine(await read(`/proc/${holder}/comm`)) || 'unknown' } : null, owners, disk, previous };
     },
-    journal: (n) => platform !== 'linux' ? Promise.resolve('') : new Promise((resolve) => execFile('journalctl', ['--user', '-u', unitFor(state), '-n', String(n), '--no-pager', '-o', 'cat'],
+    journal: (n) => platform === 'darwin' ? read(macPlaces().log).then((text) => text.trimEnd().split('\n').slice(-n).join('\n')) : platform !== 'linux' ? Promise.resolve('') : new Promise((resolve) => execFile('journalctl', ['--user', '-u', unitFor(state), '-n', String(n), '--no-pager', '-o', 'cat'],
       { timeout: 10000 }, (error, stdout) => resolve(error ? '' : stdout.trimEnd()))),
     // The server's own setup check (workspace, settings, sign-ins, programs): the doctor reads it instead of redoing it.
     setup: () => daemonRequest(state, 'GET', '/setup', undefined, undefined, 8000).then((r) => r.body?.workspace ? r.body : null, () => null),
@@ -171,10 +175,11 @@ export function computer({ state, from = 'the default', platform = process.platf
       return { current: bytes(capped.MemoryCurrent), high: bytes(capped.MemoryHigh), max: bytes(capped.MemoryMax), some: avg('some'), full: avg('full'),
         swap: { total: kb('SwapTotal'), used: kb('SwapTotal') - kb('SwapFree') }, ram: kb('MemTotal'),
         tmp: disk && { used: (disk.blocks - disk.bfree) * disk.bsize, size: disk.blocks * disk.bsize }, chatTmp, chatTmpWhy, chatTmpDir, outside, idle,
+        limit: await readLimit({ file: sliceFile(home) }).catch(() => null),
         slice: await sliceEvidence(slice.ControlGroup ? path.join('/sys/fs/cgroup', slice.ControlGroup) : null) };
     },
-    // The daemon's own log: daemon.log beside the state folder on Windows (install-windows.ps1), the journal on Linux.
-    daemonLog: platform === 'win32' ? path.join(path.dirname(state), 'daemon.log') : `journalctl --user -u ${unitFor(state)}`,
+    // The daemon's own log: daemon.log beside the state folder on Windows (install-windows.ps1) and a Mac, the journal on Linux.
+    daemonLog: platform !== 'linux' ? path.join(path.dirname(state), 'daemon.log') : `journalctl --user -u ${unitFor(state)}`,
     // An app still running would hold its files while an older installer replaces them.
     appRunning: () => platform !== 'win32' ? Promise.resolve(false) : new Promise((resolve) => execFile('tasklist', ['/FI', 'IMAGENAME eq P9 Event Horizon.exe', '/NH'],
       { windowsHide: true, timeout: 10000 }, (error, stdout) => resolve(!error && stdout.includes('P9 Event Horizon.exe')))),
@@ -334,11 +339,15 @@ export async function sliceEvidence(dir, { proc = '/proc' } = {}) {
     groups: sized.slice(0, 5).map(({ name, bytes }) => ({ name, bytes })), procs: top(procs) };
 }
 
+// Which limit applies, in words: P9's automatic one, the person's pick in Settings, or one P9 did not set and leaves alone.
+export const limitWords = (l) => ({ automatic: l?.past ? `automatic, from an older P9 (${l.max}; this P9 brings it up to date when it starts)` : `automatic (${l?.max} of RAM)`, percent: `${l?.percent}% of RAM, picked in Settings`,
+  env: `${l?.max}, from P9_MEMORY_MAX at the install`, other: `${l?.max}, set by hand${l?.dropIn ? ` or in ${l.dropIn}` : ''}: P9 leaves it alone` })[l?.kind] ?? null;
+
 // The figures behind every memory ✗, shown under the first one: the issue reader cannot ask the machine afterwards.
 export function memoryEvidence(m) {
   const s = m.slice, n = (v) => (v == null ? 'unread' : GB(v));
   const cap = m.high != null ? `cap ${GB(m.high)} (MemoryHigh: P9 is slowed down at it, not stopped)` : m.max != null ? `cap ${GB(m.max)} (MemoryMax: P9 is killed at it)` : 'no cap read';
-  const out = [`P9's memory: ${n(m.current)}, ${cap}.`];
+  const limit = limitWords(m.limit), out = [`P9's memory: ${n(m.current)}, ${cap}.${limit ? ` The limit is ${limit}.` : ''}`];
   if (s?.stat && 'anon' in s.stat) out.push(`Of that: anon ${n(s.stat.anon)} (real use), file ${n(s.stat.file)} (cache, ${n(s.stat.inactive_file)} of it inactive; shmem and tmpfs ${n(s.stat.shmem)}); in swap ${n(s.swap)}.`);
   if (s?.events && 'high' in s.events) out.push(`Since the slice started: throttled at the cap ${s.events.high} times, at the hard limit ${s.events.max ?? 0}, killed ${s.events.oom_kill ?? 0}.`);
   out.push(`Pressure: in P9's slice ${s?.pressure || 'unread'}; this computer, last minute: some ${Number.isFinite(m.some) ? m.some.toFixed(0) + '%' : 'unread'}, full ${Number.isFinite(m.full) ? m.full.toFixed(0) + '%' : 'unread'}.`);
@@ -379,7 +388,7 @@ export function memoryLines(m, headless) {
   const bad = lines.find((line) => !line.ok);
   if (bad) bad.evidence = memoryEvidence(m);
   else {
-    const figures = [Number.isFinite(m.some) && `pressure ${m.some.toFixed(0)}%`, m.current != null && `P9 uses ${GB(m.current)}${cap ? ` of ${GB(cap)}` : ''}`].filter(Boolean);
+    const figures = [Number.isFinite(m.some) && `pressure ${m.some.toFixed(0)}%`, m.current != null && `P9 uses ${GB(m.current)}${cap ? ` of ${GB(cap)}` : ''}`, limitWords(m.limit) && `limit ${limitWords(m.limit)}`].filter(Boolean);
     lines.unshift(figures.length ? { ok: true, text: `Memory is fine (${figures.join(', ')}).` }
       : { ok: true, mark: '–', text: 'Memory could not be read: neither the pressure nor P9\'s use was readable.' });
   }
@@ -408,7 +417,7 @@ function copiesLine(c, answer) {
       + (c.platform === 'win32' ? '' : ` (~/.local/bin/p9; scripts/install.sh run from ${theirs} writes it)`) + `, then remove ${ours} if nothing uses it. ${confirm}` };
   return { ok: false, key: 'copies', text: base + ' The service runs an older copy than this doctor.',
     fix: `A restart does not help: it starts ${theirs} again. If ${ours} is the copy you want, install the service from it`
-      + (c.platform === 'win32' ? ' (run its installer)' : ` (${quote(c.node)} ${quote(c.installer)} followed by your workspace folder)`) + `; otherwise check with the service's copy: ${theirDoctor}. ${confirm}` };
+      + (c.platform === 'win32' ? ' (run its installer)' : c.platform === 'darwin' ? ' (open that P9 app)' : ` (${quote(c.node)} ${quote(c.installer)} followed by your workspace folder)`) + `; otherwise check with the service's copy: ${theirDoctor}. ${confirm}` };
 }
 
 // One line per check: { ok, text, fix?, act?, log? }. act names a fix the doctor can make (restart, repair, rollback).
@@ -421,17 +430,17 @@ export async function diagnose(c) {
   const service = await c.service(), units = await c.units();
   const mine = units.find((u) => u.unit === c.unit), others = units.filter((u) => u.unit !== c.unit);
   // The daemon's log, only where there is one: the journal of an installed unit, daemon.log once written.
-  const daemonLog = c.platform === 'win32' ? ((await c.exists(c.daemonLog)) ? c.daemonLog : undefined) : service.installed ? c.daemonLog : undefined;
+  const daemonLog = c.platform !== 'linux' ? ((await c.exists(c.daemonLog)) ? c.daemonLog : undefined) : service.installed ? c.daemonLog : undefined;
   if (!service.installed && others.length) {
     // Asked about a name that is not installed while P9 is, under another: no install fix, which would make a second P9.
     const states = others.filter((u) => u.state).map((u) => `p9 doctor --state ${quote(u.state)}`);
     lines.push({ ok: false, text: `P9 is installed as ${others.map((u) => u.unit).join(' and ')}; the doctor checked ${c.unit} (${c.from}).`,
       ...(states.length ? { fix: `To check ${states.length > 1 ? 'one of them' : 'it'}: ` + states.join(' or ') } : {}) });
   } else if (!service.installed) {
-    const name = unitOf(c.state), workspace = c.platform === 'win32' ? null : await c.workspace(), here = c.platform !== 'win32' && await c.exists(c.installer);
+    const name = unitOf(c.state), workspace = c.platform === 'linux' ? await c.workspace() : null, here = c.platform === 'linux' && await c.exists(c.installer);
     const command = here && [quote(c.node), quote(c.installer), ...(name !== 'p9-foundation' ? ['--unit', name] : [])].join(' ');
-    lines.push({ ok: false, key: 'service', text: `P9's background service is not installed (${service.name}).`, ...(c.platform === 'win32'
-      ? { act: 'repair', fix: `Repair it: P9 registers its scheduled task again and starts it. Confirm: p9 doctor shows "The server answers: P9 ${c.version}."` }
+    lines.push({ ok: false, key: 'service', text: `P9's background service is not installed (${service.name}).`, ...(c.platform !== 'linux'
+      ? { act: 'repair', fix: `Repair it: P9 ${c.platform === 'win32' ? 'registers its scheduled task' : 'sets up its login item'} again and starts it. Confirm: p9 doctor shows "The server answers: P9 ${c.version}."` }
       : { fix: (!command ? 'Run P9\'s installer again.' : workspace ? `Install it: ${command} ${quote(workspace)}`
         : `P9 did not record which workspace folder this install used. Install it with ${command} followed by your workspace folder, or run P9's installer again.`),
         confirm: `p9 doctor shows "The server answers: P9 ${c.version}."` }) });

@@ -20,6 +20,7 @@ export const WHATS_NEW = {
     "Run a Python, TypeScript or JavaScript file from Files, on the phone too. Scratch makes a new file to try things in.",
     "On the phone, Files shows what the open chat changed: read each file's changes, then Commit and Push from there.",
     "Move to… in a file's menu puts it in another folder. Open scratch folder, in the Scratch menu, shows your scratch files.",
+    "A chat's menu has Send to another machine: a phone can move a chat between two linked machines.",
     "A long Claude chat waiting on your answer keeps its cache warm. Turn it off in Settings > Chat Focus.",
     "A #number in an Ask now opens that pull request or issue in P9, on the phone too.",
     "GitHub page: Stalled lists the pull requests nobody is on, with Continue. A PR's view updates its branch and labels.",
@@ -28,5 +29,6 @@ export const WHATS_NEW = {
     "Blue is running, amber waits on you, a chat's Stop reddens when pointed at, and the Updates arrow fills as P9 downloads.",
     "Codex can guess your next message too. Turn it on in Settings > Chat Focus; it uses a bit more of your Codex plan.",
     "Updates: an old Claude Code or Codex no longer asks for a terminal command unless its Update button did not work.",
+    "A dim picture of space glows slowly behind your chats. Turn it off in Settings > General, under Theme.",
   ],
 };

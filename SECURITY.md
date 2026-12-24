@@ -28,7 +28,18 @@ handle retains the kernel lock; process exit, including SIGKILL, releases it. Th
 lock file stays in place and must not be deleted to clear ownership. Replacing the
 lock file or deliberately altering the process home remains outside cooperative
 same-user ownership. This uses Linux flock on this host; no cross-machine or
-network-filesystem ownership guarantee is claimed.
+network-filesystem ownership guarantee is claimed. On a Mac the same kind of lock is
+taken as the file is opened (O_EXLOCK).
+
+On a Mac the guard walks a path one folder at a time with macOS's own openat family,
+each step relative to the folder already open and refusing a symbolic link
+(packages/files/darwin.mjs). If those calls cannot be loaded, the daemon does not start;
+P9 never falls back to plain paths.
+
+On a Mac the daemon is a LaunchAgent of the signed-in user, run from inside P9.app with
+the Node it carries. No administrator rights, nothing outside the home folder. Its socket
+and cookie are in the owner-only .p9 folder of the home folder. A Mac has no memory limit
+for chats, and P9 says so.
 
 P9 serializes its own saves per file and checks the content hash before replacement.
 It writes and syncs a temporary file in the target directory, rechecks the path and
@@ -1035,11 +1046,22 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   message's turn on, only for the chat that started it, only while it is idle or stopped (a running turn keeps its own),
   never with a note. In a sprint it moves only to what a roles.json row other than the lead's starts; anything else is
   refused by field, never swapped. Outside a sprint any model and effort may be named. A provider profile chat refuses any model.
+- **Who reaches into a running turn.** Only you, a chat's lead and its own workers. A `send_chat`
+  from any other chat (one beside it in the project, or one you linked) waits for the turn's end
+  whatever `when` says, behind what you have waiting there, and gets a turn of its own. P9 decides
+  this where the message is delivered, not where it is sent. So an agent you did not put above
+  or below a chat cannot change what that chat is doing mid-turn. A front chat's back lane
+  counts as the front chat here, so its workers reach the lane. **Not covered:** work the agent
+  goes on with by itself after its turn ended (a background task of its own finished) is not a
+  turn, and a message from any chat that reaches this one is read at that work's next step, as
+  before.
 - **Notes (`send_chat` with `when: note`).** A note passes information on and asks for nothing: a
   result, a branch that is ready, something found. It is the one message that is not held to the
   sender's mode, and the one that reaches a worker's parent when the two share no project. What
   bounds it:
-  - **It never starts a turn.** A chat that is working reads it at its next step. Any other chat
+  - **It never starts a turn.** A chat that is working reads it at its next step when it comes
+    from its lead or one of its own workers. From any other chat a working chat keeps it for its
+    next message. Any other chat
     keeps it until its next message, yours or another chat's, and reads it with that. A stopped or
     idle chat is not woken and spends nothing. One gap: an agent that starts a turn of its own when
     a message reaches it at the moment its turn ends (Codex does this with any message sent then)
@@ -1054,7 +1076,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     works.
   - **Size and reach.** At most 20,000 characters. It reaches the chats `send_chat` reaches and the
     sender's own parent, nothing else. The agent lock refuses it like any `send_chat`.
-  - **What is kept.** A waiting note is in the chat's history at once. The copy that waits for the
+  - **What is kept.** A waiting note is in the chat's history at once, whole, as its own row. The copy that waits for the
     agent, the newest 20 for each chat, is also kept in P9's own database beside the chat (its text,
     the sender P9 recorded and whether its one resend is spent; never a field a client sent), so
     the twice-at-most bound below holds across restarts, and after P9 restarts it still goes to
@@ -1092,6 +1114,16 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   that chat as the person's own queued message, unmarked, with no agent lock check and no place under Workers; an
   archived chat or a closed sprint's chat does not send it, and a closed sprint takes no new or resumed one. The card
   lists the agent's schedules beside the person's and may pause, resume or remove them, never change their text or time.
+- **Going on after a usage limit.** With the user's switch on (`POST /limit-resume`, off by default), a chat its plan's usage
+  limit stopped gets one message when that usage resets. No tool turns the switch on, and no agent can arm, move or send
+  a resume; `POST /chat/:id/limit` (now, at the reset, don't) takes the desktop's own sign-in or a paired phone's, like Send.
+  The message goes to the same chat, agent, profile, session, mode and folder, so it widens nothing: approvals still ask. It is
+  marked as P9's, not as the user's words; the message the limit came before an answer to is quoted in it with its sender
+  named, and a `[P9:` inside is quoted so it cannot pass as P9's. A `/goal` the limit cut goes as that command again.
+  P9 starts nothing while the agent lock is on, the sprint is paused, an approval or question is open, or no worker place is
+  free. A Stop, a `stop_chat`, an archive, any new message, another agent or a closed sprint ends the wait. The time comes from
+  the agent's own words or the plan's reading, so a wrong one can only send that message early or late: at most 3 repeats
+  after another limit, nothing more than 7 days ahead, and nothing over a day late (P9 was off).
 - **The agent lock.** `open_chat`, `send_chat`, `save_reply`, `set_rules`, `sprint_setup_save`, `archive_chat`, `compact_chat`, `rename_chat`, `answer_chat`, `schedule_prompt`, `pause_schedule` and `remove_schedule` are refused while it
   is on, as are `ready`, `verdict` and `close_sprint`. Reading (`list_chats`, `list_providers`, `plan_usage`, `sprint_scripts`, `sprint_status`, `sprint_setup`, `read_chat`, `wait_chat`) and `stop_chat` still work: a locked
   agent may always stop work it started. A close under the lock stops and archives nothing.
@@ -1998,6 +2030,30 @@ under the same send, the server no longer has the earlier pieces: the commit ref
 upload-mismatch`, with their names), the same answer as for a wrong piece, and they have to be sent again. A daemon restart already dropped all staging; this
 adds the same clean-up for a client that died without aborting.
 
+## Send to server
+
+A Claude or Codex chat moves between turns to another P9 (threat model row 51). Two things can carry it: the desktop, over
+ssh, to the remote it is connected to; or a page you are signed in to, between two linked machines. `apps/server/move.mjs`
+checks every field again, whoever carries.
+
+- **Who can.** The desktop window, a signed-in phone, and a linked machine's signed-in window: whoever can already read
+  and message the chat. The seven routes (`/chat/:id/move`, `/send-away`, `/move-part`, `/moved`, and `/chat-import/:id`
+  with `/part` and `/cancel`) take the session, CSRF token and operation ID as every phone write does. Agents, a link token
+  and a revoked or locked device are refused, and a revoke in the middle of a write stops it. A page needs its own sign-in
+  on both machines: neither daemon asks the other for anything.
+- **What passes through the page.** The agent's own history of the chat and P9's record of it, in pieces of at most 1 MiB
+  held in the page's memory only. No file of the folder is sent: the other machine must already have the files the chat
+  changed, by SHA-256, before the first piece goes out. A chat on a provider profile never moves; its key stays here.
+- **Never two live copies.** The chat is paused before the first piece is read. It counts as moved once the other machine
+  has it. It comes back only when the page passes on the other machine's word that it does not have the chat and will
+  refuse this move's id from then on, so a page that wakes up later cannot land a second one. With no such word the chat
+  stays paused, over restarts too, until a signed-in page continues it or keeps it here with both machines on. A move the
+  desktop started over ssh is settled by the desktop only.
+- **What that word is worth.** It comes through the page, so someone holding a signed-in device could lie and leave a live
+  copy on both. They could already message the chat on both machines; it opens nothing further.
+- **Where it may land.** The same folder inside the other workspace; outside it only while the agent lock and File
+  protection there are both off. A loosened mode does not go with it, and an id that exists there is never overwritten.
+
 ## The folder list before a send
 
 Before Send to remote, each side's daemon lists the folder with every file's size, time and sha256 (`/xfer/manifest`,
@@ -2051,8 +2107,8 @@ A skill is a folder holding `SKILL.md` (a name, a one-line description, then ins
 P9 keeps copies of them in its own folders: a project's in `projects/<id>/skills/`, the all-chats ones in `skills/`
 beside `projects/` (0700). It never runs anything in a skill and fetches nothing from the network.
 
-- **Adding.** The user adds one on the project page (or Settings, for all chats) by naming a folder, or one `.md` file
-  taken as `SKILL.md`, on the computer P9 runs on,
+- **Adding.** The user adds one on the project page or in Settings > Skills (for all projects or one), by browsing to a folder
+  or typing the path of one, or of one `.md` file taken as `SKILL.md`, on the computer P9 runs on,
   from the desktop or a signed-in phone. P9 copies it into a
   `.p9-new-*` folder in its own skills folder and checks the copy, not the source: no links or special files, no
   locked name (File protection's list, `.p9-*`) anywhere in it, at most 500 entries and 20 MB, a `SKILL.md` of at most
@@ -2439,6 +2495,16 @@ answers whichever screen the window loaded (https or http only).
     not clear; your words stay in the box until they are posted.
   - *A 👍 is not an approval.* It and Resolve reach no chat, wake no agent and change no review or merge choice.
     Agents that use this computer's `gh` post as the same account, so a 👍 on GitHub does not prove you pressed it.
+- **Pull request checks.** `GET /chat/:id/github/:number/checks` reads a pull request's checks, `?job=` one GitHub Actions
+  check's log, and `POST` carries your Run again and Run all failed (desktop and phone), as the signed-in `gh` account.
+  No agent tool reaches the route and a chat's own token does not open it.
+  - *A log is text.* Others write it. Colour codes, other terminal commands and characters that reorder text are taken
+    out on the server, and the page draws the rest as plain text: no HTML, no links, nothing sent to a chat.
+  - *Only this pull request's.* A log opens only for one of its checks or a job on one of its commits, in the linked
+    repository. Run again takes only a check GitHub lists as failed now.
+  - *Run again asks first*, since it uses CI minutes. It is pinned to the commit you were shown and stops if newer ones
+    came. A double press starts one run. An answer that never came is looked up, and said to be unknown if it still is
+    not clear.
 - **Reads run no repository code.** Every read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,
   `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, `protocol.allow=never` and an empty `GIT_ALLOW_PROTOCOL` (no transport,
   whatever per-protocol setting the repository has; a partial clone missing a blob fails the read instead of fetching),
@@ -2693,7 +2759,7 @@ in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28,
   that would leave the machine is cancelled. All extension pages share that one origin.
 - **Check for updates.** Where automatic updates are off, the sidebar's Updates popover > Check now opens P9's newest GitHub release
   (`https://github.com/JudgeBreddd/p9/releases/latest`) in your browser (threat model row 28).
-- **Auto-update.** The installed app (Windows installer, Linux AppImage) asks GitHub for P9's
+- **Auto-update.** The installed app (Windows installer, Linux AppImage, Mac app) asks GitHub for P9's
   newest release, downloads it and asks to install it (Update now installs; Later, or no answer, installs
   nothing and P9 asks again the next time it opens); see Auto-update
   below (threat model row 39). A source checkout never does. On Windows, a rollback (threat model row 40) can download the
@@ -2728,9 +2794,9 @@ except by the rollback below. Turning the switch off keeps the installed nightly
 The switch is kept in `update-channel.json` in the profile folder; anything but `{ "nightly": true }` there is Stable.
 
 - **What is downloaded.** The repository's release feed (`releases.atom`), which names the newest release and
-  holds its notes; `latest.yml` (Windows) or `latest-linux.yml` (Linux), which names the newest
+  holds its notes; `latest.yml` (Windows), `latest-linux.yml` (Linux) or `latest-mac.yml` (Mac), which names the newest
   version, its file and that file's sha512; then the Windows installer `.exe` (with its `.blockmap`, so
-  only the changed parts download) or the `.AppImage`. Nothing else.
+  only the changed parts download), the `.AppImage` or the Mac `.zip` for this chip. Nothing else.
 - **From where.** `https://github.com` and GitHub's download host, over HTTPS, for the one repository
   P9 is published from. No sign-in, no token, no account: the release is public. GitHub learns your IP
   address, that P9 checked, and when.
@@ -2749,9 +2815,13 @@ The switch is kept in `update-channel.json` in the profile folder; anything but 
   or HTML, and nothing in it runs. Whoever controls a release controls this text, as they control the release itself.
 - **How it is checked.** The downloaded file's sha512 must equal the one in `latest*.yml`, or it is
   thrown away. P9's builds are not code-signed, so there is no publisher signature to check: the
-  sha512 proves the file is the one the release names, not who made the release.
+  sha512 proves the file is the one the release names, not who made the release. On a Mac P9 also runs
+  `codesign --verify` on the unpacked app; its signature is a free one that names nobody, so that shows only that the
+  app is whole. P9 never removes the quarantine mark macOS puts on a file.
+- **On a Mac** P9 replaces its own `.app` once it has quit (`mac-swap.mjs`) and keeps the version before in its data
+  folder. If the new one cannot be placed, the old one goes back. No administrator password is asked for.
 - **When it is off.** Running from a source checkout (`!app.isPackaged`), any system other than
-  Windows and Linux, a build without `resources/app-update.yml`, and on Linux any run that is not the AppImage. Settings shows the
+  Windows, Linux and macOS, a Mac app that is not in a folder P9 may change (or runs from its disk image), a build without `resources/app-update.yml`, and on Linux any run that is not the AppImage. Settings shows the
   Updates row as off and says why.
 - **Rollback (threat model row 40).** An update that fails its first 2 starts (window not ready, or the
   service not answering as that version, within 180 s; quitting P9 or closing its window first does not
@@ -2769,6 +2839,7 @@ The switch is kept in `update-channel.json` in the profile folder; anything but 
     running version and the one before it; a copy that failed, for example on a full disk, is not there).
     With no kept copy, P9 quits, the launcher writes "no kept AppImage" to `rollback.log`, and the failed
     version starts again next time; there is no download fallback on Linux as there is on Windows.
+  - On a Mac the old version comes back only from the one kept app, and there is no download fallback either.
   - Only the first 180 s of a start are watched. A version that started healthy once is never rolled back,
     however it breaks later, and a start that takes longer than 180 s counts as a failed one.
 - **What a person who controls a release can do.** Anyone who can publish a release in P9's repository

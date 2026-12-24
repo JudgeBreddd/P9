@@ -7,6 +7,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { cn } from "@/lib/utils"
 import GithubReferences, { call, messages, onGithub } from "./github-reference-dialog"
+import { refStateWord, refTone } from "./github-ref-state.mjs"
+import { RefSymbol } from "./github-refs-store"
 import { checksWord, mainWords, NOBODY, OLD_MS, pick, reposOf, rowsOf, sorted, span } from "./github-rows.mjs"
 
 type Label = { name: string; color: string | null; needs: boolean }
@@ -57,6 +59,8 @@ function Pick({ label, value, onChange, options }: { label: string; value: strin
 
 function Row({ x, now, many, onOpen, onChat }: { x: Item; now: number; many: boolean; onOpen: (carryOn?: boolean) => void; onChat: (id: string) => void }) {
   const { chat } = x, age = now - Date.parse(x.opened), word = checksWord(x.checks), [Icon, tone] = MARK[word as keyof typeof MARK]
+  const refItem = { kind: x.checks !== undefined ? "pull" : "issue", state: "OPEN", draft: x.draft, checks: x.checks, mergeable: x.mergeable }
+  const prTone = refTone(refItem, true), prState = refStateWord(refItem)
   return (
     <li data-row={`${x.repo}#${x.number}`} className="relative flex gap-2.5 px-2 py-2.5 hover:bg-muted/40">
       {x.checks !== undefined && <Icon role="img" aria-label={`Checks: ${word}`} className={cn("mt-0.5 size-4 shrink-0", tone)} />}
@@ -72,7 +76,7 @@ function Row({ x, now, many, onOpen, onChat }: { x: Item; now: number; many: boo
           ))}
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
-          <span><span className="text-link">#{x.number}</span>{many && ` ${x.repo.split("/").pop()}`}</span>
+          <span className="inline-flex items-center gap-1"><RefSymbol item={refItem} inList className="size-3" /><span data-pr-tone={prTone} aria-label={`#${x.number} (${prState})`} className="font-medium tabular-nums">#{x.number}</span>{many && ` ${x.repo.split("/").pop()}`}</span>
           <span>{x.author || "deleted account"}</span>
           {x.draft && <span>Draft</span>}
           {x.mergeable === "CONFLICTING" && <span>Conflicts</span>}

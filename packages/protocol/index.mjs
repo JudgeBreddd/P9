@@ -52,7 +52,7 @@ export const LINK_PREVIEW_ROUTE = '/chat/link-preview';
 // The ledger's partial index events_raise2 is built from this list once per ledger: a change here needs a new index name there.
 export const RAISE = Object.freeze(['turn-end', 'question', 'approval', 'error', 'ask']);
 export const raises = (type, data) => type === 'error' ? data?.ends === true : type === 'ask' ? data?.state === 'open' : RAISE.includes(type);
-export const NOT_USE = Object.freeze('created stopped closed exited interrupted project renamed archived askable pinned repo folder ask tasks lane link warm'.split(' '));
+export const NOT_USE = Object.freeze('created stopped closed exited interrupted project renamed archived askable pinned repo folder ask tasks lane link warm limited'.split(' '));
 // CAT-2: Mission's built-in widgets, the one list the space check (mission-fields.mjs), both pages and the shipped guide read.
 // label: its name on the page and in the guide.
 export const WIDGETS = Object.freeze([

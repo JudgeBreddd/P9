@@ -41,6 +41,7 @@
     "gate:17": "node scripts/with-tmp.mjs node scripts/gate.mjs --phase17",
     "build:dev": "vite build --config apps/dev/vite.config.mjs",
     "package:linux": "node scripts/package-linux.mjs",
+    "package:mac": "node scripts/package-mac.mjs",
     "package:win": "node scripts/package-windows.mjs"
   },
   "dependencies": {
@@ -174,10 +175,12 @@
       "packages/protocol/**",
       "scripts/teh.mjs",
       "scripts/doctor.mjs",
+      "apps/server/memory-limit.mjs",
       "apps/server/process-tree.mjs",
       "apps/server/windows.mjs",
       "apps/server/events.cjs",
       "apps/server/heartbeat.mjs",
+      "apps/server/launchd.mjs",
       "apps/server/deps.mjs",
       "apps/server/agents.mjs",
       "apps/server/update.mjs",
@@ -262,6 +265,33 @@
           "to": "tmux/tmux"
         }
       ]
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "identity": "-",
+      "hardenedRuntime": false,
+      "minimumSystemVersion": "13.5.0",
+      "signIgnore": [
+        "/Contents/Resources/daemon/node$"
+      ],
+      "extraResources": [
+        {
+          "from": ".build/node-mac/bin/node",
+          "to": "daemon/node"
+        },
+        {
+          "from": ".build/tmux/tmux",
+          "to": "tmux/tmux"
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "artifactName": "p9-event-horizon-${version}-mac-${arch}.${ext}",
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "P9 connects to the machines you add, which may be on your own network."
+      }
     },
     "nsis": {
       "oneClick": false,

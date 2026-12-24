@@ -33,12 +33,12 @@ export function localService(io) {
   // Mission's "Restart P9 to apply" (M2) and Settings → Maintenance: restarts the background service on the folder it already
   // has; asks first, since running chats, scripts and terminals stop. RS1: done only once /health names a new boot (teh.mjs).
   // Repair (MT1) runs the installer again: install-windows.ps1, as the launch repair does, or the Linux unit enabled again
-  // (installed when it is missing). It is the way back for a task the installer left stale (Windows) without a reinstall.
+  // (installed when it is missing), or a Mac's LaunchAgent written again (teh.mjs macService). It is the way back for a task the installer left stale (Windows) without a reinstall.
   const service = async repair => {
     if (!io.state) return { error: 'daemon-unavailable' };
     if (io.serverHost && repair) return { error: 'server-mode-local-only' };
     const win = io.platform === 'win32';
-    if (!io.serverHost && !win && io.platform !== 'linux') return { error: (repair ? 'repair' : 'restart') + '-unsupported' };
+    if (!io.serverHost && !win && !['linux', 'darwin'].includes(io.platform)) return { error: (repair ? 'repair' : 'restart') + '-unsupported' };
     if (repair && win && !await stat(path.join(io.resources, 'daemon', 'scripts', 'install-windows.ps1')).catch(() => null)) return { error: 'service-missing' };
     // O6b: a dev window restarts or repairs its own task ('P9 p9-dev'), never 'P9 Foundation', and only once that task exists.
     const unit = win && !io.serverHost ? io.unitOf(io.state) : 'p9-foundation';

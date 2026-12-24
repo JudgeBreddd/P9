@@ -10,10 +10,10 @@ import { fileURLToPath } from 'node:url';
 import { createListener } from './server.mjs';
 import { remoteOptions } from './address.mjs';
 import { openLedger } from './ledger.mjs';
-import { findCgroup, startTelemetry } from './telemetry.mjs';
+import { startTelemetry } from './telemetry.mjs';
 import events from './events.cjs';
 import { serviceSample, startHeartbeat } from './heartbeat.mjs';
-import { hasUserManager, SLICE } from './process-tree.mjs';
+import { chatSlice } from './idle-stop.mjs';
 import pkg from '../../package.json' with { type: 'json' };
 import { startMemory } from './memory.mjs';
 import { createCommunity } from './community.mjs';
@@ -31,6 +31,7 @@ import { createAgyUsage } from './agy-usage.mjs';
 import { CATALOG } from './agents.mjs';
 import { watchIdle } from './idle.mjs';
 import { reportFailure } from './failures.mjs';
+import { AUTOMATIC, updateLimit } from './memory-limit.mjs';
 
 const windowsHost = fileURLToPath(new URL('../../scripts/windows-host.ps1', import.meta.url));
 
@@ -44,7 +45,7 @@ if (['workspace', 'state', 'recovery'].some((key) => !values[key] || !path.isAbs
   throw new Error('absolute-workspace-state-and-recovery-required');
 }
 process.umask(0o077);
-const windows = process.platform === 'win32';
+const windows = process.platform === 'win32', mac = process.platform === 'darwin';
 // A saved folder that is not there at start (an unplugged drive, a locked or offline share, a deleted folder) does not stop
 // the daemon: this run uses the installer's default folder, /health names both, and the next start tries the saved folder
 // again, which the task or unit still holds (Fable review finding 1; before, Windows replaced it for good and Linux crash-looped).
@@ -52,7 +53,7 @@ const saved = path.resolve(values.workspace);
 let workspace = await realpath(saved).then(async (real) => (await lstat(real)).isDirectory() ? real : null).catch(() => null);
 let savedWorkspace;
 if (!workspace) {
-  const fallback = path.join(os.homedir(), windows ? 'P9' : 'work');
+  const fallback = path.join(os.homedir(), process.platform === 'linux' ? 'work' : 'P9');
   await mkdir(fallback, { recursive: true });
   workspace = await realpath(fallback);
   if (workspace !== saved) savedWorkspace = saved;
@@ -79,8 +80,8 @@ const state = await realpath(values.state), recovery = await realpath(values.rec
 if (inside(state, recovery) || inside(recovery, state)) throw new Error('state-and-recovery-must-be-separate');
 guardFolders(...desktopFolders()); // review 2 M1: no file route reads the desktop's ssh key
 const socketPath = internalEndpoint(state);
-// Linux keeps a Unix socket's path in 108 bytes, ending NUL: a longer one fails at listen with no reason given.
-if (!windows && Buffer.byteLength(socketPath) > 107) throw new Error('socket-path-too-long: ' + socketPath);
+// Linux keeps a Unix socket's path in 108 bytes, a Mac in 104, ending NUL: a longer one fails at listen with no reason given.
+if (!windows && Buffer.byteLength(socketPath) > (mac ? 103 : 107)) throw new Error('socket-path-too-long: ' + socketPath);
 const idleSeconds = values['idle-exit'] === undefined ? null : Number(values['idle-exit']);
 if (idleSeconds !== null && !(Number.isInteger(idleSeconds) && idleSeconds >= 1 && idleSeconds <= 86400)) throw new Error('invalid-idle-exit');
 // ponytail: --ownership gives a second daemon (the dev build's p9-dev unit, or a second Windows task) its own ledger, lock and tmux socket;
@@ -106,13 +107,15 @@ if (windows) {
     workspaceLock.listen(windowsLockEndpoint(ownershipDirectory), resolve);
   });
 } else {
+  // A Mac has no flock command; there open itself takes the same lock (O_EXLOCK, 0x20), and O_NONBLOCK makes a held one an error.
   workspaceLock = await open(path.join(ownershipDirectory, 'daemon.lock'),
-    constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+    constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW | (mac ? 0x20 | constants.O_NONBLOCK : 0), 0o600)
+    .catch((error) => { throw mac && ['EAGAIN', 'EWOULDBLOCK'].includes(error.code) ? new Error('daemon-already-running') : error; });
   const lockStat = await workspaceLock.stat();
   if (!lockStat.isFile() || lockStat.nlink !== 1 || lockStat.uid !== process.getuid()
       || (lockStat.mode & 0o777) !== 0o600) throw new Error('unsafe-ownership-file');
   // The daemon retains this open description; process exit releases its kernel lock.
-  const ownership = spawnSync('/usr/bin/flock', ['--exclusive', '--nonblock', '3'],
+  const ownership = mac ? { status: 0 } : spawnSync('/usr/bin/flock', ['--exclusive', '--nonblock', '3'],
     { stdio: ['ignore', 'ignore', 'ignore', workspaceLock.fd], env: childEnv() });
   if (ownership.status !== 0) {
     await workspaceLock.close();
@@ -171,7 +174,7 @@ if (!/^[a-zA-Z0-9_-]{1,64}$/.test(tmuxSocket)) throw new Error('invalid-tmux-soc
 // ponytail: --terminal-platform is for tests (another platform's terminal backend, or none); it can only take terminals away.
 // BL4: honoured only under the test home (test/helpers.mjs sets P9_TEST_HOME), so a shipped unit never takes it.
 const terminalPlatform = values['terminal-platform'];
-if (terminalPlatform !== undefined && (!process.env.P9_TEST_HOME || !['darwin', process.platform].includes(terminalPlatform))) throw new Error('invalid-terminal-platform');
+if (terminalPlatform !== undefined && (!process.env.P9_TEST_HOME || !['none', process.platform].includes(terminalPlatform))) throw new Error('invalid-terminal-platform');
 // The update's stand-ins (another checkout, a loopback archive or release list, a short turn limit) are test flags too: refused the same way.
 const updateFlag = ['update-root', 'update-archive', 'update-releases', 'update-turn-ms'].find((name) => values[name] !== undefined);
 if (updateFlag && !process.env.P9_TEST_HOME) throw new Error('invalid-test-flag --' + updateFlag);
@@ -307,9 +310,8 @@ server.stopsUnused = Boolean(idleSeconds);
 if (idleSeconds) watchIdle({ seconds: idleSeconds, servers: () => [server, server.remote].filter(Boolean), turns: () => server.chat.turning() > 0 || server.linksWaiting(), stop });
 // On Windows the task's host waits on the daemon and writes gone; ending the task (restart, update, logoff) ends both.
 events.open(blackBox, { proc: 'daemon', version: pkg.version, hosted: windows });
-// The chats' scopes sit in p9.slice under the user manager. A daemon started outside it (an ssh or tty login, a CI runner)
-// still has that manager start them there, so the slice is found from the uid when not from the daemon's own cgroup.
-const uid = process.getuid?.();
-const chatSlice = findCgroup().slice ?? (hasUserManager() ? path.join('/sys/fs/cgroup/user.slice', `user-${uid}.slice`, `user@${uid}.service`, SLICE) : null);
-startHeartbeat({ record: (event) => events.record(blackBox, event), sample: serviceSample({ running: () => server.chat.running(), slice: chatSlice }) });
+startHeartbeat({ record: (event) => events.record(blackBox, event), sample: serviceSample({ running: () => server.chat.running(), slice: chatSlice() }) });
 console.log('P9_READY');
+// After the start, so a slow systemd never delays it. A daemon with no slice file has nothing to update.
+updateLimit().then((was) => { if (was) console.error(JSON.stringify({ event: 'P9_LIMIT', was, now: AUTOMATIC + '%' })); },
+  (error) => console.error(JSON.stringify({ event: 'P9_LIMIT', error: String(error?.message ?? error).slice(0, 300) })));
