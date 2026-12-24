@@ -96,7 +96,7 @@ test('threads keep their replies together; reply, resolve, unresolve and comment
 test('a failed post keeps the words and says why; 👍 adds and takes back only his, goes back when refused, and approves nothing', { timeout: 90000 }, async (t) => {
   const p = await openTalk(t, await openDist(t), { talk: { missing: { comments: 1, reviews: 2, threads: 20 } } });
   await p.dialog.getByText('1 older comment and 2 older reviews not shown.').waitFor();
-  assert.match(await p.dialog.getByRole('tab', { name: /^Comments/ }).innerText(), /7$/, 'the tab counts what it lists');
+  await p.dialog.getByRole('tab', { name: /^Comments\s*7$/ }).waitFor(); // the tab counts what it lists
   await p.dialog.getByText('20 older threads not shown, so some may still be open.').waitFor();
   await p.replies({ status: 409, body: { error: 'github-refused', output: 'Must have write access.' } }, { status: 502, body: { error: 'post-unknown' } });
   await p.at('PRRT_1').getByLabel('Reply').fill('Keep me.'); await p.at('PRRT_1').getByRole('button', { name: 'Reply' }).click();
@@ -123,9 +123,11 @@ test('words outlive a failed read and a closed view, and a reply goes once thoug
   await reply.fill('Half a thought.'); await p.box.getByLabel('Comment').fill('And one more.');
   await p.page.evaluate(() => { window.pullAnswer = { status: 502, body: { error: 'gh-error' } }; });
   await p.dialog.getByRole('button', { name: 'Merge pull request…' }).click();
-  await p.dialog.getByRole('alert').getByText('GitHub did not answer.').waitFor();
+  const notRead = p.dialog.getByText('Not read again: GitHub did not answer.');
+  await notRead.waitFor();
+  assert.deepEqual([await reply.inputValue(), await p.box.getByLabel('Comment').inputValue()], ['Half a thought.', 'And one more.']);
   await p.page.evaluate(() => { window.pullAnswer = undefined; });
-  await p.dialog.getByRole('button', { name: 'Retry' }).click(); await reply.waitFor();
+  await p.dialog.getByRole('button', { name: 'Retry' }).click(); await notRead.waitFor({ state: 'detached' });
   assert.deepEqual([await reply.inputValue(), await p.box.getByLabel('Comment').inputValue()], ['Half a thought.', 'And one more.']);
 
   // Closed while it posts, and refused: the reason is said, and the words are there when it opens again.
