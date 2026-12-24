@@ -2388,7 +2388,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // O311: ENV, the catalog's start environment per agent. An SDK run of Claude Code gets its checklist tools (TaskCreate,
     // TaskUpdate, TaskList, TaskGet) only when CLAUDE_CODE_ENABLE_TODO_TOOLS is set, so a P9 chat had no plan to show;
     // claude-agent-acp turns that checklist into the plan update the strip above the composer draws (pinned.mjs).
-    let tmp = null; try { tmp = tmpRoot ? tmpOf(chat) : null; } catch {} // #633: no folder (a link, a full disk): the agent starts on the system's own temp
+    let tmp = null; try { tmp = tmpRoot ? tmpOf(chat) : null; } catch {} // no folder (a link, a full disk): the agent starts on the system's own temp
     // A shared process has no one chat's temp folder in its environment; each chat is told its own (tmpText below).
     const shared = !profile && share[provider] === true;
     const env = { ...ENV[provider], ...cli, ...(tmp && !shared && { TMPDIR: tmp, TMP: tmp, TEMP: tmp }),
@@ -2516,7 +2516,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         compacted(session, chat, update);
         if (repeated(session, update)) return;
         const g = goalSaid(update);
-        if (g !== undefined) { goals.set(chat, g); session.goalHeld = !!g; } // O265: this run's agent has it (api.setGoal)
+        if (g !== undefined) { goals.set(chat, g); session.goalHeld = !!g; } // this run's agent has it (api.setGoal)
         // An oversized update is stored without its _meta (trim); its goal (set or cleared, already cut to size) is put
         // back alone, so the read-back after a restart finds it and does not bring back the one before.
         let stored = trim(agentImages(update));
