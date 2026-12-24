@@ -685,7 +685,7 @@ export async function createDesktop({ state, open } = {}) {
   // Wizard sign-in (threat model row 31): the daemon runs the agent's own login CLI. "Browser didn't open?" opens the
   // URL the CLI printed only after signInUrl's origin check. The page sees whether a URL exists, never the URL or any other
   // output; D8: Codex's one-time code is shown, and only when it has exactly a code's shape.
-  ipcMain.handle('p9:agent-login', onPage((action, agent, code) => (action === 'state' ? agent === undefined : ['start', 'open', 'code', 'stop'].includes(action) && text(agent) && Object.hasOwn(SIGN_IN_ORIGINS, agent)) && (action === 'code') === (code !== undefined), async (action, agent, code) => {
+  ipcMain.handle('p9:agent-login', onPage((action, agent, code, ...more) => !more.length && (action === 'state' ? agent === undefined : ['start', 'open', 'code', 'stop'].includes(action) && text(agent) && Object.hasOwn(SIGN_IN_ORIGINS, agent)) && (action === 'code') === (code !== undefined), async (action, agent, code) => {
     if (!state) return NO_DAEMON;
     try {
       const to = { start: '', code: '/code', stop: '/stop' }[action];
@@ -766,7 +766,7 @@ export async function createDesktop({ state, open } = {}) {
   let startsN = 0;
   // ponytail: room for the lead's minute and about 20 workers' starts, not measured; also an agent program's own update.
   const SPRINT_START_MS = 10 * 60_000;
-  ipcMain.handle('p9:chat', onPage((action, payload = {}) => object(payload) && Object.hasOwn(chatRoutes, action) && NEXT_ACTIONS.includes(action) && !(action === 'newChatDefaults' && Object.keys(payload).some(k => k !== 'op' && k !== 'set')), async (action, payload = {}) => {
+  ipcMain.handle('p9:chat', onPage((action, payload = {}, ...more) => !more.length && object(payload) && Object.hasOwn(chatRoutes, action) && NEXT_ACTIONS.includes(action) && !(action === 'newChatDefaults' && Object.keys(payload).some(k => k !== 'op' && k !== 'set')), async (action, payload = {}) => {
     const { op, peer, ...rest } = payload;
     if (!isPeerRequestAllowed(action, peer)) return REFUSED;
     const route = (op === undefined || uuid(op)) && chatRoutes[action](rest);
@@ -979,7 +979,8 @@ export async function createDesktop({ state, open } = {}) {
     return { keep: keeper.keep };
   }));
   // D3: Settings > Remote's Add remote and Remove. A name ssh would read as an option never gets in (HOST, threat model row 50).
-  ipcMain.handle('p9:remotes', onPage((action, at, name) => {
+  ipcMain.handle('p9:remotes', onPage((action, at, name, ...more) => {
+    if (more.length) return false;
     // 0.1.8: 'open-on' keeps Settings > Open P9 on: null (where it was last), '' (this computer) or a host.
     // 'name' keeps a machine's chosen name: host ('' for this computer) and the name, '' to go back to its hostname.
     if (action === 'name') return (at === '' || isHost(at)) && (name === '' || !!machineName(name));
@@ -1515,7 +1516,7 @@ export async function createDesktop({ state, open } = {}) {
   }));
   // File protection (threat model row 4): no argument reads it, a boolean sets it. Turning it off asks first in a native dialog,
   // which the page can neither draw nor answer; turning it on never asks.
-  ipcMain.handle('p9:file-protection', onPage((on, rev) => maybe(flag)(on) && (rev === undefined || on !== undefined && upTo(64)(rev)), async (on, rev) => {
+  ipcMain.handle('p9:file-protection', onPage((on, rev, ...more) => !more.length && maybe(flag)(on) && (rev === undefined || on !== undefined && upTo(64)(rev)), async (on, rev) => {
     // O267b: (on, rev): rev, the daemon's name for the change a put-back undoes (server.mjs POST /file-protection).
     if (!state) return NO_DAEMON;
     try {
