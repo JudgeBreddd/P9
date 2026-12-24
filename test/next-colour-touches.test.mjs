@@ -202,10 +202,14 @@ for (const theme of ['', 'night-drive']) {
     assert.equal(await page.locator('[data-slot="update-fill"]').count(), 0, 'no invented percent');
     await footerShot(page, arrow, `colour-arrow-unknown-${name}`);
 
-    await push('downloading', 0);
-    await page.locator('[data-slot="update-fill"]').waitFor();
-    assert.equal(await clip(page), 'inset(100% 0px 0px)');
+    await push('downloading', 4);
+    await arrow.hover();
+    await page.getByText('Downloading P9 0.2.0: 4%').waitFor();
+    assert.equal(await page.locator('[data-slot="update-fill"]').count(), 0, 'too little to see: the ring still pulses');
+    await pulse.waitFor();
+    await page.mouse.move(700, 5);
     await push('downloading', 45);
+    await page.locator('[data-slot="update-fill"]').waitFor();
     assert.equal(await clip(page), 'inset(55% 0px 0px)');
     await becomes(page.locator('[data-slot="update-fill"]'), 'color', blue, 'the fill');
     await says('Downloading P9 0.2.0');
@@ -257,9 +261,12 @@ test('/next Updates arrow: a too-old program is amber, P9\'s own state wins, and
 });
 
 test('/next Updates arrow: a window opened during a download reads it once and shows the fill', { timeout: 60000 }, async (t) => {
-  const { page, says, errors } = await arrowPage(t, { first: { state: 'downloading', available: '0.2.0', percent: 70 } });
+  const { page, push, says, errors } = await arrowPage(t, { tooOld: true, first: { state: 'downloading', available: '0.2.0', percent: 70 } });
   await says('Downloading P9 0.2.0');
   assert.equal(await clip(page), 'inset(30% 0px 0px)');
+  // The download fails: the too-old program, read during it, shows without waiting for the next read.
+  await push('error');
+  await says('Claude Code needs an update');
   assert.deepEqual(errors, []);
 });
 

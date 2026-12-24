@@ -948,7 +948,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     // P9's answer shows the arrow at once; a slow or unanswered programs read only colors it later.
     const read = () => p9().then((u) => {
       takeUpdate(u)
-      if (u?.state !== "downloading" && u?.state !== "ready") import("./programs").then((m) => m.programsWaiting()).then(setOldProgram, () => {})
+      import("./programs").then((m) => m.programsWaiting()).then(setOldProgram, () => {})
     })
     if (!settingsOpen && !updatesOpen) read() // read again when Settings or the Updates popover closes: a check may have run there
     const t = setInterval(read, 30 * 60_000)

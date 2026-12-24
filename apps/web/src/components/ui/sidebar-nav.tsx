@@ -331,7 +331,7 @@ const FOOTER_ITEMS: { id: SidebarFooterAction; label: string; Icon: React.Compon
 ]
 
 // What the Updates arrow says when it is not grey. downloading: the arrow fills from the bottom with percent, or its ring
-// pulses while percent is unknown. label names the state and not the number, so a screen reader hears it once.
+// pulses while percent is unknown or too small to see. label names the state and not the number, so a screen reader hears it once.
 export type UpdateArrow = { tone: "downloading" | "ready" | "waiting"; label: string; percent?: number | null }
 
 export function SidebarFooter({
@@ -383,7 +383,7 @@ export function SidebarFooter({
               {arrow?.tone === "downloading" ? (
                 <span className="relative inline-flex">
                   <Icon className="size-4" />
-                  {filled == null
+                  {filled == null || filled < 10 // under that the fill cannot be seen
                     ? <CircleIcon data-slot="update-pulse" className="absolute inset-0 size-4 animate-pulse text-ring motion-reduce:animate-none" />
                     : <CircleArrowUpIcon data-slot="update-fill" className="absolute inset-0 size-4 text-ring transition-[clip-path] duration-500 motion-reduce:transition-none"
                         style={{ clipPath: `inset(${100 - filled}% 0 0 0)` }} />}

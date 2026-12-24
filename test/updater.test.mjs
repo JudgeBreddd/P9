@@ -105,6 +105,26 @@ test('Nightly turned off mid-download: the arrow is told idle, and the dropped d
   assert.equal(updates.read().percent, null);
 });
 
+test('Nightly off mid-download with a newer stable out: the stable one is not given the dropped download\'s percent', async () => {
+  const fake = new EventEmitter();
+  let settle; const pending = new Promise(resolve => { settle = resolve; });
+  fake.checkForUpdates = async () => {};
+  fake.downloadUpdate = () => pending; // electron-updater answers a second ask with the download already running
+  let nightly = true;
+  const updates = await startUpdater({ app: { isPackaged: true }, version: '1.0.0', log() {}, resources: await feed(), platform: 'win32', env: {},
+    load: async () => fake, channel: { get: () => nightly, set: on => { nightly = on; } } });
+  const now = () => { const { state, available, percent } = updates.read(); return [state, available, percent]; };
+  fake.emit('update-available', { version: '1.0.2-nightly.1' });
+  updates.nightly({ nightly: false });
+  fake.emit('update-available', { version: '1.0.1' });
+  fake.emit('download-progress', { percent: 60 });
+  assert.deepEqual(now(), ['downloading', '1.0.1', null]);
+  settle();
+  await new Promise(setImmediate);
+  fake.emit('download-progress', { percent: 10 });
+  assert.deepEqual(now(), ['downloading', '1.0.1', 10]);
+});
+
 // O2 (0.1.8): the Nightly switch is read at start, kept through channel.set, and turns electron-updater's pre-releases
 // on and off with a new check; a download under way is kept. Downgrades stay off either way.
 test('the Nightly switch: read at start, kept, and it turns pre-releases on and off without a downgrade', async () => {

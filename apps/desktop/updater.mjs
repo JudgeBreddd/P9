@@ -85,6 +85,8 @@ export async function startUpdater({ app, version, log, resources = process.reso
   };
   updater.logger = { info: m => log(line(m)), warn: m => log(line(m)), error: m => log(line(m)), debug() {} };
   const set = (state, fields = {}) => { Object.assign(status, { state, reason: null, percent: null }, fields); log(`state ${state}${status.available ? ' ' + status.available : ''}`); onChange(read()); };
+  // The version really downloading: asked for another while one runs, electron-updater answers with the one running.
+  let running = null;
   updater.on('checking-for-update', () => set('checking'));
   updater.on('update-not-available', () => set('idle', { available: null }));
   const pre = v => String(v ?? '').includes('-');
@@ -95,11 +97,13 @@ export async function startUpdater({ app, version, log, resources = process.reso
     if (info.version === skipped) { log('skipped ' + skipped + ': P9 went back from it'); return set('idle', { available: null }); }
     if (skipped) skip.clear();
     set('downloading', { available: info.version });
-    updater.downloadUpdate().catch(() => {}); // a failure also arrives as 'error'
+    running ??= info.version;
+    updater.downloadUpdate().catch(() => {}).finally(() => { running = null; }); // a failure also arrives as 'error'
   });
   // electron-updater reports progress only while something listens. Not logged: hundreds of lines a download.
   updater.on('download-progress', progress => {
-    if (status.state !== 'downloading') return; // one dropped by Nightly off runs on
+    // One dropped by Nightly off runs on, also after another version took its place.
+    if (status.state !== 'downloading' || (running && running !== status.available)) return;
     const whole = Math.min(100, Math.floor(progress?.percent));
     if (!(whole >= 0) || (status.percent !== null && whole <= status.percent)) return;
     status.percent = whole;

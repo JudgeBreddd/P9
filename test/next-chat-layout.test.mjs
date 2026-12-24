@@ -1071,7 +1071,7 @@ test('phone: scrolling past the end of a chat moves only the thread, never the w
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT overscroll-end-390 ' + (await page.screenshot()).toString('base64'));
 });
 
-// L168: the sidebar's Updates arrow, colored while a P9 update is ready or an agent program is too old. It opens the Updates popover: a row for P9 and one for
+// The sidebar's Updates arrow, colored while a P9 update is ready or an agent program is too old. It opens the Updates popover: a row for P9 and one for
 // each agent program (Claude Code, Codex), each with its update, a green check when up to date, or the install command to
 // copy when missing. Settings no longer has an Updates row. A page with no daemon: no arrow.
 test('L168: the Updates arrow opens a popover with P9 and the agent programs, each updated or checked', { timeout: 60000 }, async (t) => {
