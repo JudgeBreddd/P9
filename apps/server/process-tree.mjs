@@ -234,7 +234,7 @@ function psList(pids) {
   const { status, stdout, stderr } = spawnSync('/bin/ps', ['-ww', ...(pids ? ['-p', pids.join()] : ['-ax']), '-o', 'pid=,ppid=,pgid=,state=,lstart=,comm='],
     { encoding: 'utf8', timeout: 5000, maxBuffer: 32 * 1024 * 1024, env: { ...childEnv(), LC_ALL: 'C', TZ: 'UTC' } });
   if (status !== 0 && !(pids && status === 1 && !stdout.trim() && !stderr.trim())) return null;
-  return new Map(stdout.split('\n').map((line) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S)\S*\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s+(.*\S)/.exec(line)).filter(Boolean)
+  return new Map(stdout.split('\n').map((line) => line.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S)\S*\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s+(.*\S)/)).filter(Boolean)
     .map(([, pid, ppid, pgrp, state, start, comm]) => [Number(pid), { pid: Number(pid), ppid: Number(ppid), pgrp: Number(pgrp), state, start, name: path.basename(comm) }]));
 }
 export function procStat(pid, proc = '/proc') {
