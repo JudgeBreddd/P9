@@ -24,12 +24,17 @@ test('updates are off for a source checkout, a build with no feed, another syste
   assert.equal(offReason({ ...on, platform: 'linux', env: { APPIMAGE: '/x/P9.AppImage' } }), null);
   assert.equal(offReason({ ...on, packaged: false }), 'source checkout');
   assert.equal(offReason({ ...on, resources: bare }), 'this build has no update feed');
-  assert.equal(offReason({ ...on, platform: 'darwin' }), 'not built for this system');
+  assert.equal(offReason({ ...on, platform: 'darwin' }), null);
+  assert.equal(offReason({ ...on, platform: 'freebsd' }), 'not built for this system');
   assert.equal(offReason({ ...on, platform: 'linux' }), 'not the AppImage');
   // Off means electron-updater is never loaded.
   let loaded = false;
   const off = await startUpdater({ app: { isPackaged: false }, version: '1.0.0', log() {}, resources, platform: 'win32', env: {}, load: () => { loaded = true; } });
   assert.deepEqual(off.check(), { state: 'off', current: '1.0.0', available: null, reason: 'source checkout', nightly: false, percent: null });
+  // A Mac's app that P9 cannot replace where it is (mac.mjs) is off too, with the reason in words.
+  const placed = await startUpdater({ app: { isPackaged: true }, version: '1.0.0', log() {}, resources, platform: 'darwin', env: {},
+    place: async () => 'P9 is not in Applications', load: () => { loaded = true; } });
+  assert.deepEqual([placed.read().state, placed.read().reason], ['off', 'P9 is not in Applications']);
   assert.equal(loaded, false);
 });
 

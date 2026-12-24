@@ -12,6 +12,7 @@ import { isFull, runPlan, tagSide } from './xfer.mjs';
 const LONG = 120_000; // a 4 MiB piece over a slow link, or the remote hashing a long transcript
 const SYNC_WAIT = 120_000, SYNC_EVERY = 2000; // Syncthing catching up with the files the chat changed
 const HEARTBEAT = 5000;
+const refusal = (error) => (error === 'moved-away' ? 'This chat came here from that remote, and a chat cannot go back. The chat stays here.' : 'The remote refused the chat (' + error + '). The chat stays here.');
 const CANCELLED = 'You cancelled the move. The chat stays here.';
 
 // onProgress (the p9:move stream, specs/move-progress-events.md): { id, seq, phase, percent, bytes: { sent, total }, host,
@@ -62,7 +63,7 @@ export async function sendToServer({ local, id, host, ssh = 'ssh', runtime = pro
     // Cancel: the server deletes what it has of the upload at once. One it took already (an answer lost before) finishes instead.
     const cancelled = async () => {
       if (!signal?.aborted) return false;
-      const answer = await server(`/chat-import/${id}/cancel`, {});
+      const answer = await server(`/chat-import/${id}/cancel`, { move: manifest.move });
       return !(answer.status === 409 && answer.body.error === 'already-here');
     };
     try {
@@ -81,11 +82,11 @@ export async function sendToServer({ local, id, host, ssh = 'ssh', runtime = pro
             if (await cancelled()) return settle(false, CANCELLED, { cancelled: true });
             const piece = await daemonRequest(local, 'GET', `/chat/${id}/move-part?kind=${kind}&offset=${offset}`, undefined, undefined, LONG);
             if (piece.status !== 200 || !piece.body.bytes) return settle(false, 'This computer could not read the chat (' + piece.body.error + '). The chat stays here.');
-            const sent = await server(`/chat-import/${id}/part`, { kind, offset, data: piece.body.data });
+            const sent = await server(`/chat-import/${id}/part`, { kind, offset, data: piece.body.data, move: manifest.move });
             if (sent.status === 200) offset = sent.body.size;
             else if (sent.status === 409 && sent.body.error === 'offset' && sent.body.size !== offset) offset = sent.body.size;
             else if (sent.status === 409 && sent.body.error === 'already-here') break;
-            else return settle(false, 'The remote refused the chat (' + sent.body.error + '). The chat stays here.');
+            else return settle(false, refusal(sent.body.error));
             const at = Math.min(fileBytes + done + offset, total);
             tell('uploading', total ? Math.floor(99 * at / total) : 0, { sent: at, total });
           }
@@ -112,7 +113,7 @@ export async function sendToServer({ local, id, host, ssh = 'ssh', runtime = pro
         }
         if (landed.body.error === 'folder-missing') return settle(false, 'The remote has no folder ' + landed.body.folder + (isFull(landed.body.folder) ? '' : ' in its workspace') + '. The chat stays here.');
         if (landed.body.error === 'outside-locked') return settle(false, 'The remote has the agent lock or File protection on, so it takes a chat only into a folder in its workspace, not ' + landed.body.folder + '. Turn both off on the remote, or send again and pick a workspace folder. The chat stays here.');
-        return settle(false, 'The remote refused the chat (' + landed.body.error + '). The chat stays here.');
+        return settle(false, refusal(landed.body.error));
       }
     } catch {
       // No answer: the server may have the chat or not. This copy stays frozen, so the two can never both run.

@@ -17,7 +17,7 @@ import { PING_NOTE } from "../helpers.mjs"
 import { FILE_PROTECTION_RISK, serverUpdateNotice } from "../../../../packages/protocol/index.mjs"
 import { phoneRequest } from "./phone-chat.mjs"
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
-import { applyTheme } from "./look"
+import { applyTheme, spaceArt } from "./look"
 import { Box, PAGES, cleanName, focusOn, onPhone, save, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
 export { Box, PAGES, cleanName, focusOn, onPhone, save, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt }
 
@@ -68,6 +68,7 @@ function General({ follow, runners, close, stop, show }: { follow: (on: boolean)
   const [want, setWant] = React.useState<boolean>() // the value being saved, shown until the daemon answers
   const [tab, setTab] = React.useState<{ on: boolean; busy: boolean; failed: boolean }>({ on: true, busy: true, failed: false })
   const [theme, setTheme] = React.useState(() => document.documentElement.dataset.theme ?? "")
+  const art = React.useSyncExternalStore(spaceArt.subscribe, spaceArt.on)
   const [themes, setThemes] = React.useState<[string, string][]>()
   React.useEffect(() => { import("./theme-choices").then((m) => setThemes(m.themeChoices)) }, [])
   React.useEffect(() => {
@@ -108,9 +109,11 @@ function General({ follow, runners, close, stop, show }: { follow: (on: boolean)
           <Button variant="ghost" size="sm" onClick={() => zoomTo(1)}>Reset</Button>
         </Row>
       )}
-      {themes && <Row title="Theme" note="The colours of P9 on this device. The Dev Focus editor takes them too.">
+      {themes && <><Row title="Theme" note="The colours of P9 on this device. The Dev Focus editor takes them too.">
         <Pick label="Theme" value={theme} choices={themes} off={false} change={(id) => { applyTheme(id); setTheme(id) }} />
-      </Row>}
+      </Row>
+      <Box title="Space art in the left bar" on={art} busy={!!theme} change={spaceArt.set}
+        note={theme ? "Works with the P9 theme." : "A dim picture of space behind your chats, on this device."} /></>}
       {s && (
         <Row title="Your name" note={'Items waiting on you put this name after "needs". Empty: no name.'}>
           <Input key={s.name} data-slot="settings-name" aria-label="Your name" className="w-44" maxLength={40} autoComplete="off" spellCheck={false}
@@ -381,7 +384,27 @@ function Maintenance() {
   )
 }
 
-export function SettingsWindow({ open, close, follow, runners, at, reloadProfiles, stop, skills }: { open: boolean; close: () => void; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi }) {
+// Skills for every chat, or for one project: the same list a project's page shows for its own.
+type SkillProject = { id: string; name: string; machineId?: string }
+export type SkillMachine = { id: string; name: string; local?: boolean; status?: string }
+function SkillsPage({ api, projects, machines = [] }: { api?: SkillsApi; projects: SkillProject[]; machines?: SkillMachine[] }) {
+  const [picked, setScope] = React.useState("") // a project's id, a linked machine's id for all of its projects, "" for all of this P9's
+  if (!api) return null
+  const far = machines.filter((m) => !m.local && m.status === "connected")
+  const on = (p: SkillProject) => { const m = far.find((x) => x.id === p.machineId); return m ? `${p.name} on ${m.name}` : p.name }
+  const choices: [string, string][] = [["", "All projects"], ...far.map((m): [string, string] => [m.id, `${m.name}: all projects`]), ...projects.map((p): [string, string] => [p.id, on(p)])]
+  const scope = choices.some(([id]) => id === picked) ? picked : "" // a project deleted elsewhere is no longer a choice
+  return (
+    <>
+      <Row title="Skills for" note="A project's agents get its own skills and the ones for all projects.">
+        <Pick label="Skills for" value={scope} choices={choices} off={false} change={setScope} />
+      </Row>
+      <div className="mt-2"><React.Suspense fallback={null}><Skills key={scope} id={scope || null} api={api} scope={projects.some((p) => p.id === scope) ? "this project" : "every chat"} /></React.Suspense></div>
+    </>
+  )
+}
+
+export function SettingsWindow({ open, close, follow, runners, at, reloadProfiles, stop, skills, projects, machines }: { open: boolean; close: () => void; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi; projects: SkillProject[]; machines?: SkillMachine[] }) {
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
   React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
   // A phone has every page but Dev Focus, which holds only this computer's own switches; a page with no daemon has General alone.
@@ -401,7 +424,8 @@ export function SettingsWindow({ open, close, follow, runners, at, reloadProfile
             </nav>}
             <section aria-label={page} className="next-scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
               {page === "General" ? <General follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} />
-                : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles reload={reloadProfiles} />{skills && <div className="mt-6"><Skills id={null} api={skills} scope="every chat" /></div>}</React.Suspense>
+                : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles reload={reloadProfiles} /></React.Suspense>
+                : page === "Skills" ? <SkillsPage api={skills} projects={projects} machines={machines} />
                 : page === "Dev Focus" ? <FocusBox f="dev" />
                 : page === "Git" ? <React.Suspense fallback={null}><GitPage /></React.Suspense>
                 : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>

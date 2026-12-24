@@ -1,0 +1,60 @@
+// Dialogs only a click opens: a worker's notes, and a chat row's Rename and Delete. NextApp draws this
+// after its first paint, so their code is not in the startup JS.
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+
+type Chat = { id: string; title: string; state?: string }
+export default function ChatDialogs<T extends Chat>({ workerNotes, setWorkerNotes, renaming, setRenaming, deleting, setDeleting, chatAct }: {
+  workerNotes: { title: string; text: string } | null
+  setWorkerNotes: (v: null) => void
+  renaming: { id: string; title: string } | null
+  setRenaming: (v: null) => void
+  deleting: T | null
+  setDeleting: (v: null) => void
+  chatAct: (t: { id: string; title: string }, what: string, v?: unknown, done?: { text: string }) => void
+}) {
+  return (
+    <>
+      <Dialog open={!!workerNotes} onOpenChange={(open) => { if (!open) setWorkerNotes(null) }}>
+        <DialogContent data-slot="worker-notes" aria-describedby={undefined} className="sm:max-w-2xl">
+          <DialogTitle className="truncate pr-6">Notes · {workerNotes?.title}</DialogTitle>
+          <pre data-notes-text className="max-h-[70vh] overflow-auto font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">{workerNotes?.text}</pre>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!renaming} onOpenChange={(open) => { if (!open) setRenaming(null) }}>
+        <DialogContent data-slot="rename-chat" className="sm:max-w-md">
+          <DialogTitle>Rename chat</DialogTitle>
+          <form
+            className="flex flex-col gap-3"
+            onSubmit={(e) => {
+              e.preventDefault()
+              const r = renaming, t = String(new FormData(e.currentTarget).get("title") ?? "").trim()
+              setRenaming(null)
+              if (r && t && t !== r.title) chatAct(r, "rename", t)
+            }}
+          >
+            <Input name="title" aria-label="Chat name" defaultValue={renaming?.title} autoFocus onFocus={(e) => e.currentTarget.select()} />
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setRenaming(null)}>Cancel</Button>
+              <Button type="submit">Rename</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!deleting} onOpenChange={(open) => { if (!open) setDeleting(null) }}>
+        <DialogContent data-slot="delete-chat" showCloseButton={false} className="sm:max-w-md">
+          <DialogTitle>Delete “{deleting?.title}”?</DialogTitle>
+          <DialogDescription>
+            Deletes the chat, what P9 remembered from it and its photos no other chat uses; its files and what it spent stay.
+            {deleting && (deleting.state === "running" || deleting.state === "needs-review") ? " It stops first." : ""} This can't be undone.
+          </DialogDescription>
+          <DialogFooter>
+            <Button variant="outline" autoFocus onClick={() => setDeleting(null)}>Cancel</Button>
+            <Button variant="destructive" onClick={() => { const t = deleting; setDeleting(null); if (t) chatAct(t, "delete", undefined, { text: `Deleted ${t.title}.` }) }}>Delete chat</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}

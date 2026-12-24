@@ -1,6 +1,6 @@
 // Workspace images (threat model rows 23/26/27 adds): main's fixed 'image' op reaches GET /files/image, with GET /files's walk
 // (no links, locked names refused) and row 27's checks (12 bytes to 6 MiB, the type from the first bytes). Real Electron on /next
-// against a real daemon; how /next's Files panel shows an image is next-live-2's Files test.
+// against a real daemon; how /next's Files panel shows an image is next-live-3's Files test.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

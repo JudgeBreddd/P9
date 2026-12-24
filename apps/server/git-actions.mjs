@@ -49,9 +49,10 @@ const look = (cwd, args, env = {}, input) => run('git', [...QUIET, ...args], { c
 
 // A URL as the card may show it: any user name, password, query or fragment in it (where a token can sit) left out.
 // scheme://[userinfo@]host[path][?query][#fragment]: the authority ends at the first / ? or #, so userinfo is never
-// looked for past it, and the query and fragment are cut wherever the path ends.
-const URL_PARTS = /([a-z][\w+.-]*:\/\/)(?:[^/?#\s]*@)?([^/?#\s]*)([^?#\s]*)(?:[?#]\S*)?/gi;
-function redact(text) { return text.replace(URL_PARTS, '$1$2$3'); }
+// looked for past it, and the query and fragment are cut wherever the path ends. It starts at the :// and looks
+// back for the scheme, so a long word that is no URL (a minified file, a log line) is read once, not once per letter.
+const URL_PARTS = /:\/\/(?<=[a-z][\w+.-]{0,30}:\/\/)(?:[^/?#\s]*@)?([^/?#\s]*)([^?#\s]*)(?:[?#]\S*)?/gi;
+function redact(text) { return text.replace(URL_PARTS, '://$1$2'); }
 export const urlLabel = (url) => redact(url);
 
 // A PR's hover lines for the side panel (git-state.mjs prMark): title, state, checks, review, merge. Written here, not in
@@ -931,7 +932,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
   // wide (the GitHub page): what its rows show too, how many there are in all, the signed-in account (me) and the default
   // branch's checks (main). A row's chats: the open ones last shown on that PR's branch, in a project linked to the same
   // repository. fresh (Refresh): GitHub is read first.
-  async function pulls(id, wide = false, fresh = false) {
+  async function pulls(id, wide = false, fresh = false, refs = false) {
     const repo = linkedRepo(id);
     if (repo === undefined) return refuse(404, 'not-found');
     if (!repo) return refuse(409, 'github-not-linked');
@@ -941,10 +942,14 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
     const chats = wide ? (link.chatsAt?.(id => linkedRepo(id)?.toLowerCase() === repo.toLowerCase()) ?? []).filter(c => c.branch) : [];
     const more = (x) => ({ opened: x.opened, updated: x.updated, bot: x.bot, labels: x.labels, assignees: x.assignees });
     const open = (kind) => k.rows.filter(x => x.state === 'OPEN' && x.kind === kind);
+    const pullOf = (p) => ({ number: p.number, title: p.title, draft: p.draft, branch: p.branch, author: p.author, checks: p.checks,
+      ...(refs && { state: p.state, mergeable: p.mergeable ?? null, opened: p.opened ?? null, updated: p.updated ?? null, ...(p.mergedAt && { mergedAt: p.mergedAt }) }) });
+    const closed = (state) => k.rows.filter(x => x.kind === 'pull' && x.state === state).map(pullOf);
     return { status: 200, body: { repo, age: k.age, ...(k.error && { problem: 'gh-' + k.error }),
-      pulls: open('pull').map(p => ({ number: p.number, title: p.title, draft: p.draft, branch: p.branch, author: p.author, checks: p.checks,
+      pulls: open('pull').map(p => ({ ...pullOf(p),
         ...(wide && { ...more(p), mergeable: p.mergeable, additions: p.additions, deletions: p.deletions, chats: p.cross ? [] : chats.filter(c => c.branch === p.branch).map(c => c.id), ...(wakeStopped?.(repo, p.number) && { wakeStopped: true }) }) })),
-      issues: open('issue').map(i => ({ number: i.number, title: i.title, ...(wide && { ...more(i), author: i.author, comments: i.comments }) })),
+      issues: open('issue').map(i => ({ number: i.number, title: i.title, ...(refs && { state: i.state, author: i.author, opened: i.opened ?? null, updated: i.updated ?? null }), ...(wide && { ...more(i), author: i.author, comments: i.comments }) })),
+      ...(refs && { merged: closed('MERGED'), closed: closed('CLOSED') }),
       ...(wide && { me: k.me, totals: k.totals, main: k.main }) } };
   }
 
@@ -953,11 +958,16 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
   const validNumber = (number) => /^[1-9][0-9]{0,9}$/.test(number) && Number(number) <= 2147483647;
   // kept: as it was last opened, at once and without asking GitHub (age: how long ago), else 404. It names no merge: the
   // fresh read that follows does. A diff is given again without a read while the PR has the head commit and base it is for.
-  async function reference(id, number, diff, kept) {
+  async function reference(id, number, diff, kept, summary) {
     if (!validNumber(number)) return refuse(400, 'bad-pr');
     const repo = linkedRepo(id);
     if (repo === undefined) return refuse(404, 'not-found');
     if (!repo) return refuse(409, 'github-not-linked');
+    if (summary) {
+      const row = cache ? await cache.lookup(repo, Number(number)) : null;
+      if (!linkedTo(id, repo)) return refuse(409, 'github-link-changed');
+      return row ? { status: 200, body: { repo, ...row } } : refuse(404, 'github-reference-unavailable');
+    }
     const byChat = !!link.row(id); // a project's own ID reads; the merge takes a chat's
     const last = cache?.kept(repo, number), diffOf = (v) => v?.head && v.base ? v.head + ' ' + v.base : null;
     if (kept) return last ? { status: 200, body: { ...last, canMerge: false, kept: true } } : refuse(404, 'not-kept');

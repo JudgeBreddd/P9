@@ -25,6 +25,7 @@ import { toast } from "@/components/ui/toast"
 
 import type { Lines } from "./code-editor"
 import type { ChangesOf } from "./changes"
+import { keyText } from "./keys.mjs"
 const loadEditor = () => import("./code-editor")
 const CodeEditor = lazy(loadEditor)
 const Changes = lazy(() => import("./changes"))
@@ -548,7 +549,7 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
       {/* On a phone it is the whole visible screen, above the keyboard (as on any touch screen while its keyboard is up), and the text runs edge to edge: only the rows around it keep a margin. Ctrl S saves from anywhere in the editor, its title and buttons too (the old modal's own keys). */}
       <DialogContent data-slot="file-editor" onKeyDown={(e) => { if (undoesBehind(e)) e.preventDefault(); if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className={cn("max-sm:z-[60]", EDITOR_FRAME)}>
         <DialogTitle className="truncate pr-8 pl-1 font-mono text-sm max-sm:py-2 max-sm:pr-10 max-sm:pl-2">{shownName}</DialogTitle>
-        <DialogDescription className="sr-only">{fixed || isImage ? "Read-only" : "Edit, then Ctrl S to save." + (canRun && !files.run!.phone ? " F6 leaves a run's terminal for its buttons." : "")}</DialogDescription>
+        <DialogDescription className="sr-only">{fixed || isImage ? "Read-only" : keyText("Edit, then Ctrl S to save.") + (canRun && !files.run!.phone ? " F6 leaves a run's terminal for its buttons." : "")}</DialogDescription>
         {conflict && (
           <div data-slot="file-conflict" className="flex flex-col gap-2 rounded-md border border-border bg-muted/50 p-3 text-xs max-sm:rounded-none max-sm:border-x-0 max-sm:border-b-0 max-sm:p-2">
             {conflict.diskHash !== undefined ? (
@@ -615,7 +616,7 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
           {canRead && d && (fixed || isImage) && <Button variant="outline" size="sm" onClick={() => setReading((r) => !r)}>{reading ? "Text" : "Preview"}</Button>}
           {fixed || isImage ? <span>Read-only</span> : d && (
             <>
-              <span className="max-sm:hidden">Ctrl S</span>
+              <span className="max-sm:hidden">{keyText("Ctrl S")}</span>
               {canRun && (!shownRun ? <Button variant="outline" size="sm" disabled={starting || busy || offline} title={offline ? "Offline: runs once online" : "Saves the file, then runs it in a terminal here"} onClick={() => void start()}><PlayIcon />Run</Button>
                 : shownRun.hidden && <Button variant="outline" size="sm" onClick={() => hide(false)}>Show run</Button>)}
               {canRead && <Button variant="outline" size="sm" onClick={() => setReading((r) => !r)}>{reading ? "Edit" : "Preview"}</Button>}
@@ -763,7 +764,7 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt, fi
         setSending(true)
         // After a send the tree reads again: files may have come from the remote, or gone with a delete.
         void send(root).then((ran) => {
-          if (ran === null) say({ kind: "files", txt: "Send files did not load. Reload P9 (Ctrl R) to finish loading it.", level: "warn" }, true)
+          if (ran === null) say({ kind: "files", txt: keyText("Send files did not load. Reload P9 (Ctrl R) to finish loading it."), level: "warn" }, true)
           if (ran) setReads((n) => n + 1)
         }).finally(() => setSending(false))
       }}>Send files</Button>

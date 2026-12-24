@@ -27,7 +27,7 @@ const queryOf = (n, wide) => `query(${Array.from({ length: n }, (_, i) => `$o${i
   + `pullRequests(${newest('OPEN', OPEN)}){totalCount nodes{${ROW(wide)} ${PULL}}} merged:pullRequests(${newest('MERGED', 20)}){nodes{${ROW()} ${PULL}}} closed:pullRequests(${newest('CLOSED', 10)}){nodes{${ROW()} ${PULL}}} `
   + `issues(${newest('OPEN', OPEN)}){totalCount nodes{${ROW(wide)} comments{totalCount}}}}`).join(' ')}}`;
 
-const rowOf = (x, kind, wide) => ({ number: x.number, kind, title: text(x.title, 300), state: kind === 'issue' ? 'OPEN' : word(x.state) ?? 'OPEN',
+const rowOf = (x, kind, wide) => ({ number: x.number, kind, title: text(x.title, 300), state: word(x.state) ?? 'OPEN',
   author: text(x.author?.login, 100), bot: x.author?.__typename === 'Bot', opened: when(x.createdAt), updated: when(x.updatedAt),
   ...(kind === 'issue' ? { comments: count(x.comments?.totalCount) } : {
     draft: !!x.isDraft, branch: text(x.headRefName, 255), base: text(x.baseRefName, 255), head: OID.test(x.headRefOid) ? x.headRefOid : null, cross: !!x.isCrossRepository,
@@ -57,6 +57,8 @@ export function createGithubCache({ db, gh, why, changed = () => {}, now = () =>
   };
   let stopped = false, changes = 0, seenUntil = 0, timer = null, reading = null, after = null, startedAt = -Infinity, gap = PACE_MS, until = 0, low = false;
   const wides = new Map(); // repository -> its wide read in flight
+  const lookups = new Map(), missing = new Map(); // repository#number -> lookup in flight / when confirmed absent
+  const MISS_MS = 10 * 60_000, MISS_MAX = 500;
   // Reads overlap (a plain one, a wide one, a PR somebody opens) and may land in another order than they began: each
   // takes a number as it begins, and an answer never replaces what a later one said.
   let asked = 0;
@@ -72,7 +74,7 @@ export function createGithubCache({ db, gh, why, changed = () => {}, now = () =>
   // One GraphQL call: { data, error }. gh exits 1 when any one repository could not be read, with the others' answers, so
   // the answer is looked for whatever the exit. The limits it names set the pace of the next.
   async function ask(query, vars) {
-    const r = await gh(['graphql', '-i', '-f', 'query=' + query, ...Object.entries(vars).flatMap(([k, v]) => ['-f', `${k}=${v}`])], { timeout: READ_TIMEOUT });
+    const r = await gh(['graphql', '-i', '-f', 'query=' + query, ...Object.entries(vars).flatMap(([k, v]) => [typeof v === 'number' ? '-F' : '-f', `${k}=${v}`])], { timeout: READ_TIMEOUT });
     const cut = /^HTTP\/\S+ /.test(r.stdout) ? /\r?\n\r?\n/.exec(r.stdout) : null, head = cut ? r.stdout.slice(0, cut.index) : '';
     const body = parse(cut ? r.stdout.slice(cut.index + cut[0].length) : r.stdout), t = now();
     const header = (name) => Number(new RegExp(`^${name}: *(\\d+)`, 'im').exec(head)?.[1] ?? NaN);
@@ -251,10 +253,54 @@ export function createGithubCache({ db, gh, why, changed = () => {}, now = () =>
     // Its diff, kept for one head commit into one base (of).
     diff(repo, number, of) { const d = parse(sql.one.get(lc(repo), Number(number))?.diff); return d && of && d.of === of ? d.body : null; },
     keepDiff(repo, number, of, body) { const d = JSON.stringify({ of, body }); if (d.length <= KEEP_MAX) sql.diff.run(d, lc(repo), Number(number)); },
+    // One cached PR or issue by number (null if absent or its state is unknown).
+    one(repo, number) {
+      const row = parse(sql.one.get(lc(repo), Number(number))?.data);
+      return row && row.state ? row : null;
+    },
+    // Look up a single PR or issue once when the cache lacks it: cached hits return at once, confirmed misses stay
+    // quiet for MISS_MS, and concurrent callers share one GraphQL read.
+    async lookup(repo, number) {
+      const n = Number(number);
+      if (!Number.isInteger(n) || n <= 0 || n > 2147483647 || !linked().has(lc(repo))) return null;
+      const hit = parse(sql.one.get(lc(repo), n)?.data);
+      if (hit && hit.state) return hit;
+      const key = lc(repo) + '#' + n, t = now();
+      if (t - (missing.get(key) ?? -Infinity) < MISS_MS) return null;
+      if (lookups.has(key)) return lookups.get(key);
+      if (until > t) return null;
+      const [o, name] = repo.split('/');
+      const q = `query($o:String!,$n:String!,$num:Int!){rateLimit{remaining resetAt} repository(owner:$o,name:$n){issueOrPullRequest(number:$num){__typename ... on PullRequest{${ROW()} ${PULL}} ... on Issue{${ROW()} state comments{totalCount}}}}}`;
+      const job = (async () => {
+        const { data } = await ask(q, { o, n: name, num: n });
+        if (!linked().has(lc(repo)) || !data) return null;
+        const item = data.repository?.issueOrPullRequest;
+        if (!item?.number) {
+          if (data.repository) {
+            missing.set(key, now());
+            if (missing.size > MISS_MAX) missing.delete(missing.keys().next().value);
+          }
+          return null;
+        }
+        const kind = item.__typename === 'PullRequest' ? 'pull' : 'issue';
+        const row = { ...rowOf(item, kind, false), labels: [], assignees: [] };
+        const old = parse(sql.one.get(lc(repo), n)?.data);
+        // Only the bulk reader lists an item as OPEN; an open item past OPEN=100 is returned without writing OPEN.
+        if (row.state !== 'OPEN' || old?.state === 'OPEN') {
+          sql.put.run(lc(repo), n, JSON.stringify(row), now());
+          tell();
+        }
+        missing.delete(key);
+        return row;
+      })().catch(() => null).finally(() => lookups.delete(key));
+      lookups.set(key, job);
+      return job;
+    },
     // The links changed: an unlinked repository's rows go now, and a new one is read.
     relinked() {
       const links = linked();
       for (const { repo } of sql.repos.all()) if (!links.has(repo)) sql.forget.run(repo);
+      missing.clear();
       if (now() < seenUntil && [...links.values()].some((r) => !factsOf(r))) void wrote();
     },
     stop() { stopped = true; clearTimeout(timer); }, // the daemon is closing: an answer still to come is dropped

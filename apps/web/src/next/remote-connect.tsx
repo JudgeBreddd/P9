@@ -1,12 +1,14 @@
 // Remote mode on /next: the connecting layer, the ssh and admin password windows, the window after connecting and the
-// Keep note in the status bar, drawn from the status bar's own getStatus poll in the old screen's words (daemon-label.mjs).
+// Keep note in the status bar, drawn from the status bar's own getStatus poll in the old screen's words (daemon-label.mjs, remote-words.mjs).
 // Loaded only once getStatus says mode: 'server', so a window on this computer never loads it.
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
-import { REMOTE_WHY, keyChanged, keyNeeded, KEY_SAID, lastLine, installWhy, keepLine, elapsed } from "../daemon-label.mjs"
+import { REMOTE_WHY } from "../daemon-label.mjs"
+import { keyChanged, keyNeeded, KEY_SAID, lastLine, installWhy, keepLine, elapsed } from "../remote-words.mjs"
+import { noLocal } from "./keys.mjs"
 import hole from "../black-hole.html?raw"
 import "../styles/black-hole.css"
 
@@ -177,7 +179,7 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
               {i.tail.split("\n").filter((l) => !l.startsWith("P9_")).join("\n")}
             </pre>
           )}
-          <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => void p9?.server?.(null)}>Use this computer instead</Button>
+          <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => void p9?.server?.(null)}>{noLocal() ? "Pick another machine" : "Use this computer instead"}</Button>
         </DialogContent>
       </Dialog>
       {/* Row 78: ssh's password for a remote with no key set up. */}

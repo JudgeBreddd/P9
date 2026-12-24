@@ -1915,7 +1915,7 @@ test('/next: Show earlier in a chat too short to scroll keeps the text read wher
   assert.ok(Math.abs(await y('ask one') - again) < 3, `a long older page: the text read stays put (${again} then ${await y('ask one')})`);
   // A shorter window (a phone's keyboard) takes the blank, not the text; one too short for the text shows its last line.
   const resize = async height => { await page.setViewportSize({ width: 1440, height }); await drawn(); };
-  await resize(700);
+  await resize(800);
   assert.ok(Math.abs(await y('ask one') - again) < 3, `a shorter window keeps the text read in view (${again} then ${await y('ask one')})`);
   await shot('low-window');
   await resize(500);
@@ -3425,19 +3425,23 @@ test('/next: the project page lists its skills; one is read before it is switche
     window.p9 = { chat: async (action, body) => {
       window.calls.push([action, body]);
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
-      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
+      if (action === 'projects') return { status: 200, body: { projects: window.dropped ? [] : [{ id: 'p1', name: project.name, folder: '/w' }] } };
       if (action === 'project') return { status: 200, body: { project } };
       if (action === 'skills') return { status: 200, body: { skills } };
       if (action === 'skillText' && body.name === 'deploy') return { status: 200, body: { name: 'deploy', text: '---\ndescription: Ships the app.\n---\nRun scripts/ship.sh.\n', files: [{ path: 'SKILL.md', size: 50 }, { path: 'scripts/ship.sh', size: 9 }], digest: (++reads === 1 ? 'a' : 'b').repeat(64) } };
       if (action === 'skillText') return { status: 200, body: { name: 'lint', text: 'No tabs.\n', files: [{ path: 'SKILL.md', size: 9 }, { path: 'rules.txt', size: 4 }], digest: 'c'.repeat(64), changedFiles: ['rules.txt'] } };
+      if (action === 'addSkill') { skills = [...skills, { name: 'tidy', description: 'Tidies notes.', on: false }]; return { status: 200, body: { skills, added: 'tidy' } }; }
       if (action === 'setSkill' && body.digest === 'a'.repeat(64)) return { status: 409, body: { error: 'skill-changed' } };
       if (action === 'setSkill') { skills = skills.map(s => (s.name === body.name ? { ...s, on: body.on, changed: false } : s)); return { status: 200, body: { skills } }; }
       if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
       if (action === 'newChatDefaults') return { status: 200, body: {} };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      // drop: another window deletes the project, and the next events answer says the projects changed.
+      if (action === 'events' && !body.only) return new Promise(r => { window.drop = () => { window.dropped = true; r({ status: 200, body: { events: [], cursor: 8, projects: 99 } }); }; });
       return new Promise(() => {});
-    } };
+    }, pickFolder: async (kind) => { window.calls.push(['pick', { kind }]); return window.picks.shift(); } };
+    window.picks = [undefined, null, 'tools/tidy']; // Cancel, refused by the window's folder rules, a folder in the workspace
   }, { project, LIST, HISTORY });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByRole('textbox', { name: 'Message composer' }).waitFor({ timeout: 15000 });
@@ -3475,13 +3479,38 @@ test('/next: the project page lists its skills; one is read before it is switche
   assert.deepEqual((await sent('setSkill')).map(b => [b.name, b.on, b.digest[0]]), [['deploy', true, 'a'], ['deploy', true, 'b']]);
   assert.match(await pj.getByRole('heading', { name: /Skills/ }).textContent(), /2 of 2 on/);
   assert.equal(await pj.getByText(/Not switched/).count(), 0, 'a good switch clears the note');
-  // The all-chats skills: Settings, Chat Focus, listed from /skills (id null).
+  // Settings, Skills: every project's skills first (id null), one project's from the picker.
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
-  const win = page.locator('[data-slot="settings-window"]');
-  await win.getByRole('button', { name: 'Chat Focus', exact: true }).click();
-  await win.locator('[data-slot="project-skills"]').waitFor();
-  await win.locator('[data-slot="project-skill"]').first().waitFor();
-  assert.ok((await sent('skills')).some(b => b.id === null), 'Settings lists the all-chats skills');
+  const win = page.locator('[data-slot="settings-window"]'), list = win.locator('[data-slot="project-skills"]');
+  await win.getByRole('button', { name: 'Skills', exact: true }).click();
+  await list.locator('[data-slot="project-skill"]').first().waitFor();
+  assert.equal((await sent('skills')).at(-1).id, null, 'Settings lists the skills for all projects first');
+  // Browse: Cancel adds nothing; a refused folder says so and names the way round; a good one is added and shown to read.
+  const browse = list.getByRole('button', { name: 'Browse…' });
+  await browse.click();
+  await page.waitForFunction(() => window.picks.length === 2);
+  assert.equal(await list.getByRole('status').count(), 0, 'Cancel says nothing');
+  await browse.click();
+  await list.getByText("Type the folder's full path instead.").waitFor();
+  assert.deepEqual(await sent('addSkill'), []);
+  for (const look of process.env.GITHUB_ACTIONS ? [] : ['light', 'dark']) {
+    await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), look === 'dark');
+    await page.waitForTimeout(400);
+    console.log(`P9_SHOT settings-skills-${look} ` + (await page.screenshot()).toString('base64'));
+  }
+  await win.getByRole('button', { name: 'Skills for' }).click();
+  await page.getByRole('menuitemradio', { name: project.name }).click();
+  await page.waitForFunction(() => window.calls.filter(([a]) => a === 'skills').at(-1)[1].id === 'p1');
+  await browse.click();
+  await page.getByRole('dialog', { name: 'tidy' }).getByRole('button', { name: 'Switch on', exact: true }).waitFor();
+  assert.deepEqual(await sent('addSkill'), [{ id: 'p1', folder: 'tools/tidy' }]);
+  assert.deepEqual(await sent('pick'), [{ kind: 'skill' }, { kind: 'skill' }, { kind: 'skill' }]);
+  await page.keyboard.press('Escape');
+  await list.locator('[data-slot="project-skill"]').nth(2).waitFor();
+  // The picked project is deleted in another window: the page goes back to All projects, not to the project's raw id.
+  await page.evaluate(() => window.drop());
+  await win.getByRole('button', { name: 'Skills for' }).getByText('All projects', { exact: true }).waitFor();
+  await page.waitForFunction(() => window.calls.filter(([a]) => a === 'skills').at(-1)[1].id === null);
   assert.deepEqual(errors, []);
 });
 

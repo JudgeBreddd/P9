@@ -164,6 +164,41 @@ test('browser /next benchmark', { timeout: 1_800_000 }, async (t) => {
   const swSorted = [...switchTimes].sort((x, y) => x - y);
   const f5 = frames(d);
   metrics.r5Switch = { chats: n, medianMs: swSorted[swSorted.length >> 1], maxMs: swSorted.at(-1), frames: f5, ...(await heap()) };
+
+  // R6: the chat list itself, every chat shown, scrolled by wheel down and back up.
+  const more = page.locator('[data-slot="sidebar-show-more"]');
+  if (await more.count()) await more.click();
+  await page.locator('[data-slot="sidebar-nav"]').hover();
+  d = await record(async () => {
+    for (let i = 0; i < 80; i += 1) { await page.mouse.wheel(0, i < 40 ? 200 : -200); await page.waitForTimeout(50); }
+  });
+  metrics.r6List = { rows: await cards.count(), frames: frames(d) };
+  log(`R6 scroll the chat list (${metrics.r6List.rows} rows): ${fmtFrames(metrics.r6List.frames)}`);
+
+  // R7: an idle window's CPU, every browser process, as a share of one core, with the space art's glow, the still picture and
+  // no picture, in turns so the machine's own load falls on all three alike. Headless Chromium draws on the CPU, so this is
+  // the worst case; a window with a GPU spends less.
+  const root7 = await browser.newBrowserCDPSession();
+  const cpu = async () => (await root7.send('SystemInfo.getProcessInfo')).processInfo.reduce((s, p) => s + p.cpuTime, 0);
+  const idle = await device.context.newPage();
+  await page.goto('about:blank');
+  await idle.setViewportSize({ width: 1440, height: 900 });
+  const share = { glow: [], still: [], off: [] };
+  for (let i = 0; i < 9; i += 1) {
+    const look = ['glow', 'still', 'off'][i % 3];
+    await idle.emulateMedia({ reducedMotion: look === 'still' ? 'reduce' : 'no-preference' });
+    await idle.goto(server.origin + '/next/');
+    await idle.evaluate((v) => { localStorage.setItem('p9-next-space-art', v); }, look === 'off' ? 'off' : 'on');
+    await idle.reload();
+    await idle.locator('[data-slot="sidebar-thread-card"]').first().waitFor({ timeout: 120000 });
+    await idle.evaluate(() => { window.__perf = null; }); // ends this bench's own frame counter, which draws every frame
+    await idle.waitForTimeout(5000);
+    const c0 = await cpu(), t0 = performance.now();
+    await idle.waitForTimeout(18000);
+    share[look].push(+((await cpu() - c0) / (performance.now() - t0) * 1e5).toFixed(2));
+  }
+  metrics.r7Idle = share;
+  log(`R7 idle window, % of a core: glow=[${share.glow}] still=[${share.still}] off=[${share.off}]`);
   metrics.errors = errors;
   log(`R5 switch ${n} chats: median=${metrics.r5Switch.medianMs}ms max=${metrics.r5Switch.maxMs}ms; ${fmtFrames(f5)}`);
   log(`errors: ${errors.length ? errors.slice(0, 3).join(' | ') : 'none'}`);

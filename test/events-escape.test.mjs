@@ -1,13 +1,13 @@
 // A process an agent started that leaves its group (setsid) outlives the group's signals at a Stop: the service ends it by
-// pid and names it in an `escaped` line (chat and the program's name, never its path). Only a Linux chat with no scope
-// can leave one; a scope or a job ends it, and then no line is written.
+// pid and names it in an `escaped` line (chat and the program's name, never its path). Only a chat with no scope
+// (Linux without a user manager, a Mac) can leave one; a scope or a job ends it, and then no line is written.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { authenticated, daemon, http, ledgerPath, root, userBus } from './helpers.mjs';
-import { descendants, stillAlive } from '../apps/server/process-tree.mjs';
+import { descendants, endTree, stillAlive } from '../apps/server/process-tree.mjs';
 
 const blackBox = (instance) => path.join(path.dirname(ledgerPath(instance)), 'p9-events.jsonl');
 const read = async (file) => (await readFile(file, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
@@ -39,7 +39,7 @@ async function detachThenStop(t, env) {
   return { chat, pid, lines: (await read(blackBox(instance))).filter((event) => event.chat === chat) };
 }
 
-test('escape: a child that left the group of a chat with no scope is ended by the Stop and named by its program, not its path', { skip: process.platform !== 'linux' && 'only a Linux chat runs without a scope or job' }, async (t) => {
+test('escape: a child that left the group of a chat with no scope is ended by the Stop and named by its program, not its path', { skip: process.platform === 'win32' && 'a job ends the tree there' }, async (t) => {
   // No user bus in the daemon's environment: the chat runs without a scope, as on a Linux with no user manager.
   const { chat, pid, lines } = await detachThenStop(t, {});
   assert.ok(!alive(pid), 'the setsid child ended with the Stop');
@@ -57,16 +57,27 @@ test('escape: a chat in a scope or a job leaves nothing behind its Stop, and no 
   console.log(`PASS escape control: child ${pid} ended with the chat; no escaped line`);
 });
 
-test('escape: descendants lists a tree with each start time and program; stillAlive drops an ended or reused pid', { skip: process.platform !== 'linux' && 'reads /proc' }, async (t) => {
+// Linux reads /proc, a Mac runs ps; Linux has a ps too, so the Mac's way is checked on both.
+for (const platform of process.platform === 'linux' ? ['linux', 'darwin'] : ['darwin']) test(`escape: descendants lists a tree with each start time and program; stillAlive drops an ended or reused pid (${platform === 'linux' ? '/proc' : 'ps'})`,
+  { skip: process.platform === 'win32' && 'a job ends the tree there' }, async (t) => {
   const shell = spawn('sh', ['-c', 'sleep 30 & wait'], { stdio: 'ignore' });
   t.after(() => shell.kill('SIGKILL'));
   let tree = [];
-  for (let i = 0; i < 40 && !tree.some((entry) => entry.name === 'sleep'); i++) { await new Promise((r) => setTimeout(r, 50)); tree = descendants(shell.pid); }
+  for (let i = 0; i < 40 && !tree.some((entry) => entry.name === 'sleep'); i++) { await new Promise((r) => setTimeout(r, 50)); tree = descendants(shell.pid, platform); }
   const sleeper = tree.find((entry) => entry.name === 'sleep');
   assert.ok(sleeper && sleeper.start, JSON.stringify(tree));
-  assert.deepEqual(descendants(process.pid).filter((entry) => entry.pid === sleeper.pid).length, 1, 'found from further up too');
-  assert.deepEqual(stillAlive([sleeper, { ...sleeper, start: '1' }]), [sleeper], 'a pid with another start time is not the one listed');
+  assert.deepEqual(descendants(process.pid, platform).filter((entry) => entry.pid === sleeper.pid).length, 1, 'found from further up too');
+  assert.deepEqual(stillAlive([sleeper, { ...sleeper, start: '1' }], platform), [sleeper], 'a pid with another start time is not the one listed');
   process.kill(sleeper.pid, 'SIGKILL');
-  for (let i = 0; i < 40 && stillAlive([sleeper]).length; i++) await new Promise((r) => setTimeout(r, 50));
-  assert.deepEqual(stillAlive([sleeper]), []);
+  for (let i = 0; i < 40 && stillAlive([sleeper], platform).length; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(stillAlive([sleeper], platform), []);
+});
+
+test('escape: a tree that could not be listed is a Stop that is not confirmed, and only its own group is signalled', { skip: process.platform === 'win32' && 'a job ends the tree there' }, async () => {
+  const child = spawn('sleep', ['30'], { stdio: 'ignore', detached: true });
+  await new Promise((resolve) => child.once('spawn', resolve));
+  const tree = { child };
+  assert.equal(await endTree(tree, null), 'cleanup-failed');
+  assert.equal(child.signalCode, 'SIGTERM');
+  assert.deepEqual(tree.escaped, []);
 });

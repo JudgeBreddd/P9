@@ -172,8 +172,9 @@ export function applyEvent(s, ev, into, on = {}) {
     // Taken as the daemon gave it, not checked against the catalog (it may not have answered yet, or a remote's
     // differs): the daemon only sets a mode from its own allowlist. Only what the user can pick comes from the catalog (modeMenu).
     case 'mode': if (!into && !d.lock && typeof d.name === 'string' && d.name) s.mode = d.name; break;
-    case 'moving': settle(); s.state = 'moving'; notice('Moving to the remote: this chat is paused here.'); break;
-    case 'moved': s.state = 'moved'; s.movedTo = d.host; notice('Moved to ' + d.host + '. It carries on there: switch to Remote mode (the title-bar badge) and open it.'); break;
+    // machine: a page carries it to a linked machine (next/carry.mjs); none: the desktop, to its remote.
+    case 'moving': settle(); s.state = 'moving'; s.carried = !!d?.machine; s.movedTo = d?.host ?? ''; notice('Moving to ' + (d?.host || 'the remote') + ': this chat is paused here.'); break;
+    case 'moved': s.state = 'moved'; s.movedTo = d.host; notice('Moved to ' + d.host + '. It carries on there: ' + (d.machine ? 'open it from the chats list.' : 'switch to Remote mode (the title-bar badge) and open it.')); break;
     case 'move-failed': s.state = 'stopped'; notice('Not moved' + (d.message ? ': ' + d.message : '.') + ' Send a message to carry on here.'); break;
     // The boundary between a moved chat's imported history and this computer: the daemon takes it in stopped, in no project
     // and not archived (move.mjs), so a project or archive from the other computer's history ends here; later events apply.
