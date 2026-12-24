@@ -39,46 +39,12 @@ export function dragBar(el, { axis = 'x', dir = 1, get, set, min = 0, max = Infi
 }
 const strokeIcon = (body) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + body + '</svg>'; // every stroke icon below shares this frame
 export const svg = {
-  pin: strokeIcon('<path d="M12 17v5"/><path d="M9 3h6l-1 6 4 4v2H6v-2l4-4Z"/>'),
-  gear: strokeIcon('<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>'),
-  search: strokeIcon('<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>'),
-  files: strokeIcon('<path d="M4 20V5a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/>'),
-  split: strokeIcon('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>'),
-  term: strokeIcon('<path d="m5 8 4 4-4 4"/><path d="M12 16h7"/><rect x="2" y="3" width="20" height="18" rx="2"/>'),
-  cmd: strokeIcon('<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>'),
   x: strokeIcon('<path d="M18 6 6 18M6 6l12 12"/>'),
-  plus: strokeIcon('<path d="M12 5v14M5 12h14"/>'),
-  stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
-  send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
-  clip: strokeIcon('<path d="m21.4 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>'),
-  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
-  chev: strokeIcon('<path d="m9 18 6-6-6-6"/>'),
-  palette: strokeIcon('<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6Z"/>'),
-  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5v14l11-7z"/></svg>',
-  history: strokeIcon('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>'),
-  float: strokeIcon('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
-  grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>',
-  rows: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>',
-  ext: strokeIcon('<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
-  copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
   edit: strokeIcon('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z"/>'),
   bolt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>',
 };
 export const bytes = n => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 export const esc = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-// The Sprint tracker's times, readable: an ISO time is the device's local time without seconds ("6:53 PM"), with
-// "tomorrow" / "yesterday" or a short date when the day is not today; anything else (such as "07:00") is shown as written.
-const ISO = /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/;
-export function sprintTime(value, now = new Date()) {
-  const raw = String(value ?? '').trim(), at = new Date(raw);
-  if (!ISO.test(raw) || Number.isNaN(at.getTime())) return raw;
-  const day = date => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-  const apart = Math.round((day(at) - day(now)) / 86400000);
-  const time = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  if (apart === 0) return time;
-  return time + ' ' + (apart === 1 ? 'tomorrow' : apart === -1 ? 'yesterday' : at.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }));
-}
-export const sprintTimes = (d, now) => `Updated ${sprintTime(d.updatedAt, now) || 'unknown'}${d.cutoff ? ' · cutoff ' + sprintTime(d.cutoff, now) : ''}`;
 // HI1: the hover "i" beside a Settings row (T-tracer's .info). Its tip says what the row does; a click opens that guide section.
 export const info = (tip, section) => `<button class="info" type="button" data-docs="${esc(section)}" aria-label="${esc(tip)}" title="${esc(tip)}">i</button>`;
 // An agent program's own warning, out of the reply. codex-acp 2.1.1 (createWarningEvent) sends one,
@@ -121,11 +87,6 @@ export const ageOf = (at, now = Date.now()) => { const m = Math.max(0, Math.floo
 // tool: the signal's name, else "exit N"; '' for exit 0 and for anything not a whole number or a short signal name.
 export const exitTag = x => typeof x?.signal === 'string' && /^[A-Za-z0-9_+-]{1,32}$/.test(x.signal) ? x.signal : Number.isSafeInteger(x?.exitCode) && x.exitCode !== 0 ? 'exit ' + x.exitCode : '';
 export const agentWarning = text => /^Warning: ([^]*\S)\n\n$/.exec(String(text ?? ''))?.[1] ?? null;
-const WARNINGS = [[/falling back from websockets to https/i, 'Connection dropped · Codex retried', 'The connection to OpenAI dropped mid-reply. Codex retried another way and the reply came through. Nothing to do; if it shows on every message, OpenAI is having trouble.']];
-export const warnHtml = (raw, attrs = '') => {
-  const [, line, say] = WARNINGS.find(([re]) => re.test(raw)) ?? [null, 'Warning: ' + raw, "The agent's program printed this warning. Your reply is not affected unless the reply itself says so."];
-  return `<details class="agent-warn"${attrs}><summary><span>${esc(line)}</span><span class="i" title="What this means">i</span></summary><p>${esc(say)}</p>${line.startsWith('Warning: ') ? `<code>${esc(raw)}</code>` : ''}</details>`;
-};
 // The pace mark (A3): paceOf is packages/protocol's, the same function the plan_usage tool and the usage history use (CAT-2).
 export { paceOf, WINDOWS, EXTRA_WINDOWS, windowState, limitLine, limitAgents, limitLines };
 export const PACE = { ahead: ['Over pace', 'Using it faster than the window passes'], on: ['On pace', 'Using it about as fast as the window passes'], headroom: ['Under pace', 'Using it slower than the window passes'] };
@@ -250,9 +211,6 @@ export const BIG_PASTE = 5000;
 // A2 step 6: what became of a quote chip, for an edit still open and a refused send's restore (desktop and phone): edited ->
 // the chip that replaced it; removed with its ✕ -> null. quoteNow: the chip as it is now, or null if removed.
 export const quoteFate = new WeakMap();
-// quoteSent (desktop): a chip -> the send or saved draft that took it from the box, so a refused send gives back only chips
-// nothing later took.
-export const quoteSent = new WeakMap();
 export const quoteNow = (q) => { while (q && quoteFate.get(q)) q = quoteFate.get(q); return q && quoteFate.get(q) === null ? null : q; };
 // A2 step 6: the quotes in the box go first in the message sent, each as a Markdown quote with its comment under it.
 // F10 C2 selection: the daemon takes a message of up to MAX_TEXT characters (server/chat.mjs), counted on what is sent, so
@@ -359,10 +317,6 @@ export function upKept(ups, d) {
   else { if (Array.isArray(d.content) && d._meta === undefined && only(d)) while (ups.length && only(ups.at(-1))) ups.pop(); ups.push(d); }
 }
 export const toolImages = content => (content || []).map(c => imgSrc(c?.type === 'content' ? c.content : c)).filter(Boolean).slice(0, 4);
-// A place (shot:) draws as an empty img[data-shot] until the window fetches it (got: its data: address once fetched).
-/** @param {string[] | undefined} list @param {string} who @param {(src: string) => string} [got] */
-export const agentImgs = (list, who, got = () => '', attrs = '') => list?.length ? `<div class="agent-imgs"${attrs}>${list.map(src => src.startsWith('shot:')
-  ? `<img data-shot="${src.slice(5)}"${got(src) ? ` src="${got(src)}"` : ''} alt="Image from ${esc(who)}">` : `<img src="${src}" alt="Image from ${esc(who)}">`).join('')}</div>` : '';
 // O191: a provider profile's chats (/usage profiles), outside the Claude totals; its cost is the adapter's estimate, never a
 // Claude bill. Drawn whatever /usage's state: state counts Claude records only. Old daemon (no profiles): nothing.
 export const profileLines = (usage, cls = 'sm') => (usage.profiles ?? []).map(p => `<p class="${cls}" data-profile>${esc(p.name)} (profile): ${p.inputTokens.toLocaleString()} input · ${p.outputTokens.toLocaleString()} output tokens · ${p.turns} turn${p.turns === 1 ? '' : 's'} · $${p.costUsd.toFixed(2)} estimated at Claude prices, not billed by Claude</p>`).join('');
@@ -392,13 +346,6 @@ export function runnerChoices(o, w) {
   const models = [['', 'Not set'], ...(prof ? prof.models.map(m => [m, m]) : (o.lastModels[a]?.options || []).map(x => [x.value, x.name]))];
   const efforts = [['', 'Not set'], ...(o.lastPickers[a]?.find(p => o.pickerKind(p) === 'effort')?.options || []).map(x => [x.value, x.name])];
   return { a, models, efforts, empty: !!a && models.length < 2 && efforts.length < 2 };
-}
-export function runnerPicks(o, w, { first, attr, aria, off = '' }) {
-  const sel = (kind, label, opts, now) => `<label class="set-pick">${label}<select data-slot="input" ${attr(kind)}${off} aria-label="${esc(aria(kind))}">${(now && !opts.some(([v]) => v === now) ? [...opts, [now, now]] : opts).map(([v, n]) => `<option value="${esc(v)}"${v === (now ?? '') ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
-  const { a, models, efforts, empty } = runnerChoices(o, w);
-  const agents = [first, ...Object.keys(modes).map(x => [x, o.names[x]]), ...o.profiles.map(p => ['profile:' + p.id, p.name])];
-  return { a, empty, html: sel('agent', 'Provider', agents, w.agent)
-    + (w.agent ? sel('model', 'Model', models, w.model) + sel('effort', 'Effort', efforts, w.effort) : '') };
 }
 
 // O301: what a remote still lacks after an update (apps/server/deps.mjs ensureDependencies), as its own notice.
@@ -438,9 +385,6 @@ export function setupStep(record, ev) {
 }
 // The items the remote's alert lists: its shown ones, in the record's order.
 export const setupShown = record => Object.entries(record).filter(([, v]) => v?.state === 'shown').map(([id, v]) => ({ id, why: v.why, command: v.command || null }));
-export const setupHtml = a => `<p>P9 never runs an admin command by itself. To add an item, paste its command in a terminal on ${esc(a.host)}; it asks for that computer's password.</p>`
-  + a.setup.map(m => `<h4>${esc(SETUP_NAMES[m.id] ?? m.id)}</h4><p>${esc(m.why ?? '')}</p>${WINDOW_ONLY.has(m.id) ? '<p class="muted sm">Nothing is broken on this connection without it.</p>' : ''}`
-    + (m.command ? copyCode(`<pre><code>${esc(m.command)}</code></pre>`) : '<p class="muted sm">P9 knows no install command for this computer.</p>')).join('');
 // O12 piece 3 (#617 r2): whether a folder answer replaces what a window shows. A read answers with a 'folder' event, so a
 // cursor newer than the shown one wins; an answer with no cursor (the transport failed, a 503) replaces only an empty line.
 export const folderTakes = (cursor, shownAt) => (typeof cursor === 'number' ? cursor > (shownAt ?? -1) : shownAt === undefined);

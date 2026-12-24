@@ -76,7 +76,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
         <DialogTitle>{pick?.title ?? "Choose a folder on the server"}</DialogTitle>
         <DialogDescription hidden={!v.why}>{v.why}</DialogDescription>
         <div className="flex items-center gap-1">
-          <Button type="button" variant="ghost" size="icon-sm" title="Up" aria-label="Up" disabled={v.up === null} onClick={() => { if (v.up !== null) void go(v.up) }}><ArrowUpIcon /></Button>
+          <Button variant="ghost" size="icon-sm" title="Up" aria-label="Up" disabled={v.up === null} onClick={() => { if (v.up !== null) void go(v.up) }}><ArrowUpIcon /></Button>
           <Input aria-label="Folder path" value={v.bar} placeholder={whole ? "" : "Workspace"}
             onChange={(e) => { const bar = e.target.value; setV((o) => ({ ...o, bar, picked: null })) }}
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void go(typed()) } }} />
@@ -85,7 +85,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
           {crumbs.map(([key, name], i) => (
             <React.Fragment key={key || "top"}>
               {(i > 1 || (i > 0 && !whole)) && <span aria-hidden="true">›</span>}
-              <Button type="button" variant="ghost" size="xs" data-fcrumb={key} aria-current={i === crumbs.length - 1 ? "location" : undefined} className="max-w-full" onClick={() => void go(key)}><span className="truncate">{name}</span></Button>
+              <Button variant="ghost" size="xs" data-fcrumb={key} aria-current={i === crumbs.length - 1 ? "location" : undefined} className="max-w-full" onClick={() => void go(key)}><span className="truncate">{name}</span></Button>
             </React.Fragment>
           ))}
         </nav>
@@ -93,7 +93,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
           {!v.drawn ? <p className="p-2 text-sm text-muted-foreground">Loading…</p>
             : v.dirs && !v.dirs.length ? <p className="p-2 text-sm text-muted-foreground">No folders here.</p>
             : v.dirs?.map(([key, name]) => (
-              <Button key={key} type="button" variant="ghost" size="sm" aria-pressed={v.picked === key} data-fdir={key}
+              <Button key={key} variant="ghost" size="sm" aria-pressed={v.picked === key} data-fdir={key}
                 className="justify-start gap-2 font-normal aria-pressed:bg-foreground/10"
                 onClick={() => setV((o) => ({ ...o, picked: key }))}
                 onDoubleClick={() => void go(key)}
@@ -105,8 +105,8 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
         <DialogFooter className="items-center sm:justify-between">
           <span data-slot="folder-at" className="min-w-0 wrap-anywhere text-sm text-muted-foreground">{v.drawn ? (pick?.verb ?? "Start in") + ": " + (f === "" ? "Workspace" : f) : ""}</span>
           <div className="flex shrink-0 gap-2">
-            <Button type="button" variant="outline" onClick={() => pick?.done(undefined)}>Cancel</Button>
-            <Button type="button" onClick={() => pick?.done(f)}>Select</Button>
+            <Button variant="outline" onClick={() => pick?.done(undefined)}>Cancel</Button>
+            <Button onClick={() => pick?.done(f)}>Select</Button>
           </div>
         </DialogFooter>
       </DialogContent>

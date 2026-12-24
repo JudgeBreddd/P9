@@ -1,5 +1,8 @@
 import { noLocal } from "./keys.mjs"
 
+// The desktop window's bridge (apps/desktop/preload.cjs); a phone or a browser has none.
+declare global { interface Window { p9?: any } }
+
 // The machine a desktop window works on, as main's p9:server answers with no arguments: host, the remote in use (null:
 // this computer); self, this computer's hostname; names, the names chosen in Settings > Remote Connect ('' for this computer).
 export type Machine = {

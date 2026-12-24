@@ -5,13 +5,12 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { Row } from "./settings"
+import { Row, Section } from "./settings"
 import { useOwnRunners } from "./own-runners"
 import { liveCall } from "../live-call.mjs"
 import { ownCall, ownChat } from "./phone-chat.mjs"
 
 type Profile = { id: string; name: string; baseUrl: string; models: string[]; secret?: "key" | "command" | "none" }
-const p9 = () => (window as any).p9
 const SECRET = { key: "Key saved", command: "Key from a command", none: "No key yet" }
 // ponytail: the old screen's own list and words, copied; the old screen goes when /next replaces it.
 const PROVIDERS: [string, string, boolean][] = [["ollama.com", "https://ollama.com", true], ["openrouter.ai", "https://openrouter.ai", false]]
@@ -54,7 +53,7 @@ function Form({ was, done, again }: { was: Profile | null; done: (saved: boolean
     if (r.status !== 200) return setNote(NOT_SAVED)
     done(true)
   }
-  const open = (e: React.MouseEvent<HTMLAnchorElement>) => { if (!p9()?.openLink) return; e.preventDefault(); p9().openLink(e.currentTarget.href) } // a phone has no bridge: the link itself
+  const open = (e: React.MouseEvent<HTMLAnchorElement>) => { if (!window.p9?.openLink) return; e.preventDefault(); window.p9.openLink(e.currentTarget.href) } // a phone has no bridge: the link itself
   return (
     <div data-slot="profile-form" className="flex flex-col rounded-lg border p-3">
       <Field label="Name" hint="What the New chat menu calls it.">
@@ -101,8 +100,7 @@ export default function Profiles({ reload }: { reload: () => unknown }) {
     await changed()
   }
   return (
-    <div data-slot="profiles" className="flex flex-col">
-      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground" title={INFO}>Provider profiles</span>
+    <Section slot="profiles" title="Provider profiles" info={INFO} flat>
       {profiles.map((p) => (
         <Row key={p.id} title={p.name} note={`${p.baseUrl}${http(p.baseUrl) ? " (not encrypted)" : ""} · ${p.models.join(", ")} · ${SECRET[p.secret ?? "none"] ?? ""}`}>
           <Button variant="outline" size="sm" onClick={() => { setForm(p.id); setNote("") }}>Edit</Button>
@@ -115,6 +113,6 @@ export default function Profiles({ reload }: { reload: () => unknown }) {
         : <Row title={profiles.length ? "" : read ? "None yet." : failed ? "P9 did not answer. Open Settings again to try once more." : "Reading from P9…"} note="Choose a profile in the chat's Agent picker.">
             <Button size="sm" onClick={() => { setForm("new"); setNote("") }}>Add a profile</Button>
           </Row>}
-    </div>
+    </Section>
   )
 }

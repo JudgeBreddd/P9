@@ -3,8 +3,9 @@
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { parsePeerOrigin, tailnetRpId } from '../../packages/protocol/machine.mjs';
-import { stillAuthorized, captureAuthority } from './authority.mjs';
+import { captureAuthority, stillAuthorized } from './authority.mjs';
 import { tailnetFetch } from './tailnet.mjs';
+import { ID } from '../../packages/protocol/index.mjs';
 
 const APPROVAL_MS = 10 * 60 * 1000;
 const WINDOW_MS = 5 * 60 * 1000;
@@ -12,6 +13,7 @@ const MAX_FAILURES = 10;
 const MAX_PENDING = 3;
 const MAX_OUTBOUND = 8;
 const MAX_PEER_RESPONSE = 256 * 1024;
+const UUID = new RegExp(ID, 'i');
 const CHECK_MS = 2000;
 const FIND_MS = 3000;
 // Where P9 may be when an address names no port and 443 is not it: the ports address.mjs takes, and the ones people
@@ -19,7 +21,6 @@ const FIND_MS = 3000;
 const OTHER_PORTS = [8443, 8444, 8445, 8446, 8447, 8448, 8449, 8450, 9443, 10443];
 // The answers that end a wait: linked, refused or expired there, already linked. Anything else is asked again.
 const FINAL = [200, 404, 409];
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEX64 = /^[0-9a-f]{64}$/;
 const NAME = /^[\p{L}\p{N} ._'-]{1,64}$/u;
 

@@ -1,4 +1,5 @@
 import * as React from "react"
+import { listen } from "../browser.mjs"
 import { GIT_WHY, METHOD, failText } from "../git-state.mjs"
 import { Artifacts, usePictures, type Artifact } from "./github-artifacts"
 import { GithubChecks, type Check, type ChecksAnswer } from "./github-checks"
@@ -63,7 +64,7 @@ export const messages: Record<string, string> = {
 }
 
 // fn at each change P9 heard of on GitHub (live-store.mjs); the answer ends it.
-export const onGithub = (fn: () => void) => { window.addEventListener("p9-github-seen", fn); return () => window.removeEventListener("p9-github-seen", fn) }
+export const onGithub = (fn: () => void) => listen(window, "p9-github-seen", fn)
 
 export type Pull = { number: number; title: string; state?: string; draft: boolean; branch: string; author: string; checks: string | null; mergeable?: string | null }
 // #N in P9's blue (the kit's, apps/web/src/k9/kit.mjs: the light theme's --ring is grey). The head's checks as a word and its colour: green passed, red failing, plain while running or with none.
@@ -92,7 +93,7 @@ function PullList({ read, pick, close }: { read: () => Promise<GithubAnswer>; pi
         {!answer && <p role="status">Reading GitHub…</p>}
         {answer && !list && <div className="flex flex-col items-start gap-2">
           <p role="alert" className="text-sm text-destructive">{messages[answer.body?.error ?? ""] ?? "GitHub did not answer."}</p>
-          <Button type="button" variant="outline" size="sm" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button>
+          <Button variant="outline" size="sm" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button>
         </div>}
         {list?.problem && <p role="status" className="text-sm text-muted-foreground">Read {span(list.age ?? 0)} ago. {messages[list.problem] ?? "GitHub did not answer."}</p>}
         {list && !list.pulls.length && <p className="text-sm text-muted-foreground">No open pull requests.</p>}
@@ -100,7 +101,7 @@ function PullList({ read, pick, close }: { read: () => Promise<GithubAnswer>; pi
           const [word, tone] = CHECKS[p.checks ?? ""] ?? ["no checks", ""]
           const item = { kind: "pull", state: p.state ?? "OPEN", draft: p.draft, checks: p.checks, mergeable: p.mergeable ?? null }
           return <li key={p.number}>
-            <Button type="button" variant="ghost" data-pull={p.number} onClick={() => pick(p.number)}
+            <Button variant="ghost" data-pull={p.number} onClick={() => pick(p.number)}
               className="h-auto w-full min-w-0 flex-col items-stretch gap-0.5 px-2 py-1.5 text-left font-normal">
               <span className="flex min-w-0 items-center gap-1.5 text-sm"><RefSymbol item={item} inList /><b data-pr-tone={refTone(item, true)} aria-label={`#${p.number} (${refStateWord(item)})`} className="shrink-0 font-medium tabular-nums">#{p.number}</b><span className="truncate">{p.title}</span></span>
               <span className="flex min-w-0 font-mono text-xs text-muted-foreground">
@@ -181,7 +182,7 @@ function CommentCard({ c, later, jump, Markdown, end }: { c: Comment; later: Com
     <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
       <b className="font-medium text-foreground">{c.author || "GitHub user"}</b>{c.at && <span>{day(c.at)}</span>}
       {c.path && <span className="truncate font-mono">{c.path}</span>}
-      <span className="ml-auto flex items-center gap-1">{findings && <Button type="button" variant="ghost" size="xs" onClick={() => setRaw(!raw)}>{raw ? "Hide raw" : "Show raw"}</Button>}{end}</span>
+      <span className="ml-auto flex items-center gap-1">{findings && <Button variant="ghost" size="xs" onClick={() => setRaw(!raw)}>{raw ? "Hide raw" : "Show raw"}</Button>}{end}</span>
     </p>
     {raw || !findings ? (raw ? <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs">{c.body}</pre> : <Markdown text={c.body} github />) : <>
       <Markdown text={c.body.split(/\n\s*\n/)[0]} github />
@@ -189,7 +190,7 @@ function CommentCard({ c, later, jump, Markdown, end }: { c: Comment; later: Com
         const done = settled(f, said) ?? "open"
         return <li key={f.n} className="flex items-baseline gap-2 border-t border-border/60 py-1.5">
           <span className="w-5 shrink-0 text-right font-mono text-xs text-muted-foreground tabular-nums">{f.n}</span>
-          {f.file && (jump ? <Button type="button" variant="ghost" size="xs" className="h-auto shrink-0 p-0 font-mono text-link" onClick={() => jump(f.file!)}>{f.file}</Button>
+          {f.file && (jump ? <Button variant="ghost" size="xs" className="h-auto shrink-0 p-0 font-mono text-link" onClick={() => jump(f.file!)}>{f.file}</Button>
             : <span className="shrink-0 font-mono text-xs text-link">{f.file}</span>)}
           <span className="min-w-0 flex-1 break-words">{f.summary}</span>
           <span className={cn("shrink-0 font-mono text-xs", done === "fixed" ? "text-success" : "text-muted-foreground")}>{done}</span>
@@ -425,29 +426,29 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
         {!answer && <p role="status">Reading GitHub…</p>}
         {answer && !item && <div>
           <p role="alert">{messages[error ?? ""] ?? "GitHub did not answer."}</p>
-          <Button type="button" variant="outline" size="sm" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button>
+          <Button variant="outline" size="sm" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button>
         </div>}
         {item && <>
           <div data-slot="pr-actions" className="flex flex-wrap gap-2 pointer-coarse:*:h-11">
-            {back && <Button type="button" variant="ghost" size="sm" onClick={back}>All pull requests</Button>}
-            <Button type="button" variant="outline" size="sm" onClick={() => openLink(item.url)}>Open on GitHub</Button>
-            {pull && item.state === "OPEN" && <Button type="button" variant="outline" size="sm" data-slot="pr-work" disabled={working}
+            {back && <Button variant="ghost" size="sm" onClick={back}>All pull requests</Button>}
+            <Button variant="outline" size="sm" onClick={() => openLink(item.url)}>Open on GitHub</Button>
+            {pull && item.state === "OPEN" && <Button variant="outline" size="sm" data-slot="pr-work" disabled={working}
               onClick={() => { setWorking(true); setWorkError(""); void work(workNote !== "").catch(() => "P9 did not answer.").then((why) => {
                 setWorking(false); setWorkError(typeof why === "string" ? why : ""); setWorkNote(typeof why === "object" && why ? why.note : "") }) }}>
               {working ? "Making the folder…" : workNote ? "Start the chat there" : "Work on PR"}</Button>}
-            {(item.canMerge || (item.kept && pull && item.state === "OPEN" && !item.draft)) && !mergeAsk && !merged && <Button type="button" variant="outline" size="sm" disabled={merging || item.kept}
+            {(item.canMerge || (item.kept && pull && item.state === "OPEN" && !item.draft)) && !mergeAsk && !merged && <Button variant="outline" size="sm" disabled={merging || item.kept}
               onClick={() => void sendMerge()}>{merging ? "Checking merge…" : "Merge pull request…"}</Button>}
             {pull && say && <>
-              <Button type="button" variant="outline" size="sm" data-slot="pr-explain" disabled={!!saying} onClick={() => send("explain", explainText(item))}>
+              <Button variant="outline" size="sm" data-slot="pr-explain" disabled={!!saying} onClick={() => send("explain", explainText(item))}>
                 {saying === "explain" ? "Sending…" : "Explain this PR"}</Button>
-              {!sameChat && <Button type="button" variant="outline" size="sm" data-slot="pr-ask" onClick={ask}>Ask a question</Button>}
-              {!!toFix?.length && <Button type="button" variant="outline" size="sm" data-slot="pr-fix" disabled={!!saying || item.kept} onClick={() => send("fix", fixText(item, toFix))}>
+              {!sameChat && <Button variant="outline" size="sm" data-slot="pr-ask" onClick={ask}>Ask a question</Button>}
+              {!!toFix?.length && <Button variant="outline" size="sm" data-slot="pr-fix" disabled={!!saying || item.kept} onClick={() => send("fix", fixText(item, toFix))}>
                 {saying === "fix" ? "Sending…" : `Fix findings (${toFix.length})`}</Button>}
             </>}
           </div>
           {(item.kept || item.failed) && <div data-slot="pr-kept" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             <p role="status">{item.kept && `As read ${span(item.age ?? 0)} ago. `}{!item.failed ? "Reading GitHub…" : `Not read again: ${messages[item.failed] ?? "GitHub did not answer."}`}</p>
-            {item.failed && <Button type="button" variant="outline" size="xs" onClick={() => { setAnswer((was) => was && { ...was, body: { ...was.body, failed: undefined } as GithubAnswer["body"] }); setAttempt((n) => n + 1) }}>Retry</Button>}
+            {item.failed && <Button variant="outline" size="xs" onClick={() => { setAnswer((was) => was && { ...was, body: { ...was.body, failed: undefined } as GithubAnswer["body"] }); setAttempt((n) => n + 1) }}>Retry</Button>}
           </div>}
           {/* As Merge: only on what GitHub says now. */}
           {pull && item.head && !item.kept && <GithubReview number={number} repo={item.repo} head={item.head} open={item.state === "OPEN"} author={item.author} chatId={chat} call={review} unarchive={unarchive}
@@ -460,14 +461,14 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
             <p className="text-sm">{METHOD[mergeAsk.method]} #{number} into <b>{mergeAsk.base}</b> on <b>{mergeAsk.repo}</b>.</p>
             <p className="text-xs text-muted-foreground">GitHub will merge commit <code>{mergeAsk.prHead.slice(0, 7)}</code> if it is still the pull request’s head.</p>
             <div className="flex gap-2">
-              <Button type="button" size="sm" disabled={merging} onClick={() => void sendMerge(mergeAsk)}>{merging ? "Merging…" : "Confirm merge"}</Button>
-              <Button type="button" variant="ghost" size="sm" disabled={merging} onClick={() => setMergeAsk(null)}>Cancel</Button>
+              <Button size="sm" disabled={merging} onClick={() => void sendMerge(mergeAsk)}>{merging ? "Merging…" : "Confirm merge"}</Button>
+              <Button variant="ghost" size="sm" disabled={merging} onClick={() => setMergeAsk(null)}>Cancel</Button>
             </div>
           </section>}
           {mergeError && <p role="alert" className="text-sm text-destructive">{mergeError}</p>}
           {merged && <p role="status" className="text-sm">Merged pull request #{number}.</p>}
           <div role="tablist" aria-label={pull ? "Pull request" : "Issue"} className="flex shrink-0 gap-1 overflow-x-auto border-b border-border max-sm:gap-0">
-            {tabs.map(([k, label, n]) => <Button key={k} type="button" variant="ghost" size="sm" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); if (k === "comments") setTalk(true); if (k === "checks") setRan(true) }}
+            {tabs.map(([k, label, n]) => <Button key={k} variant="ghost" size="sm" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); if (k === "comments") setTalk(true); if (k === "checks") setRan(true) }}
               className="rounded-b-none border-0 border-b-2 border-transparent text-muted-foreground max-sm:px-1.5 aria-selected:border-b-link aria-selected:text-foreground">
               {label}{n != null && <span className="text-xs tabular-nums text-muted-foreground">{n}</span>}
             </Button>)}
@@ -487,7 +488,7 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
               {patch.body?.truncated && <p className="text-xs text-muted-foreground">Showing the first part of the diff.</p>}
             </div> : patch ? <div className="flex flex-col items-start gap-2">
               <p role="alert">The diff could not be loaded.</p>
-              <Button type="button" variant="outline" size="sm" disabled={loadingDiff} onClick={() => void loadDiff()}>Retry</Button>
+              <Button variant="outline" size="sm" disabled={loadingDiff} onClick={() => void loadDiff()}>Retry</Button>
             </div> : <p role="status">Loading diff…</p>)}
             {tab === "commits" && (!item.commits ? <p className="text-muted-foreground">Commits unavailable.</p>
               : <ul className="flex flex-col">{item.commits.length === 100 && <li className="py-1.5 text-xs text-muted-foreground">Showing the first 100 commits.</li>}{item.commits.map((c) => <li key={c.sha} className="flex items-baseline gap-2 border-b border-border/60 py-1.5">
@@ -498,7 +499,7 @@ function GithubReferenceDialog({ number, chat, review, comments, checks, unarchi
             {tab === "artifacts" && (artList ? <Artifacts list={artList} head={item.head} url={item.url} number={artNumber} choose={setArtNumber} pictures={pictures} openLink={openLink} Markdown={Markdown} />
               : <div className="flex flex-col items-start gap-2">
                 <p role="alert">{messages[art?.body?.error ?? ""] ?? "GitHub did not answer."}</p>
-                <Button type="button" variant="outline" size="sm" disabled={readingArt} onClick={() => setArtAttempt((n) => n + 1)}>{readingArt ? "Reading GitHub…" : "Retry"}</Button>
+                <Button variant="outline" size="sm" disabled={readingArt} onClick={() => setArtAttempt((n) => n + 1)}>{readingArt ? "Reading GitHub…" : "Retry"}</Button>
               </div>)}
           </div>
         </>}
@@ -528,9 +529,8 @@ export default function GithubReferences({ chat, project, store, say, ask, onCha
       if (button && String(at?.dataset.githubPane ?? !!at) === String(pane ?? false)) show(Number(button.dataset.githubReference))
     }
     const asked = (event: Event) => show((event as CustomEvent<number>).detail)
-    document.addEventListener("click", click)
-    if (!pane) window.addEventListener("p9-github", asked)
-    return () => { document.removeEventListener("click", click); window.removeEventListener("p9-github", asked) }
+    const offClick = listen(document, "click", click), offAsked = listen(pane ? null : window, "p9-github", asked)
+    return () => { offClick(); offAsked() }
   }, [])
   if (number === 0) return <PullList read={() => call("githubPulls", { id: chat, refs: true })} pick={(n) => show(n, true)} close={() => show(null)} />
   return number ? <GithubReferenceDialog key={number} number={number} chat={chat} openChat={onChat && ((id) => { show(null); if (id !== chat || pane === "page") onChat(id) })}

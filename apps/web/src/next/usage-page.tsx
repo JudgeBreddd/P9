@@ -19,7 +19,7 @@ const TABS = [["limits", "Limits"], ["tokens", "Tokens"], ["cost", "Cost"]] as c
 type Tab = (typeof TABS)[number][0]
 
 function usageApi(): Api | null {
-  const p9 = (window as { p9?: { usage?: () => Promise<Answer>; usageTurns?: (days: number) => Promise<Answer> } }).p9
+  const p9 = window.p9
   if (p9?.usage) return { usage: p9.usage, turns: p9.usageTurns ?? null }
   if (!document.querySelector('meta[name="p9-remote"]')) return null
   // A body that is not JSON (cut short) reads as {}, which the page treats as a failed read.
@@ -38,7 +38,7 @@ type Entry = SignInAgent & { signedIn: boolean; login: Login }
 type SignApi = { read: () => Promise<Entry[] | null>; act: (what: SignAct, agent: string, code: string) => Promise<Answer> }
 const named = (agents: any[]) => agents.map((a) => ({ short: a.name, ...a })) as SignInAgent[] // an older daemon's has no short
 function signInApi(): SignApi | null {
-  const p9 = (window as { p9?: any }).p9
+  const p9 = window.p9
   if (p9?.agentLogin && p9.chat) return {
     read: async () => {
       const [agents, setup, state] = await Promise.all([p9.chat("agents", {}).catch(() => null), loadSetup(), p9.agentLogin("state").catch(() => null)])
@@ -211,8 +211,8 @@ export function UsagePage({ names, onClose }: { names: Record<string, string>; o
       <div className="flex items-center justify-between gap-2">
         <div className="text-sm font-medium text-foreground">Usage</div>
         <div className="flex items-center gap-1">
-          {api && <Button type="button" variant="ghost" size="xs" onClick={() => { void readUsage(); void signIns.read(); if (onHistory) void readTurns(hist.days) }}>Refresh</Button>}
-          <Button type="button" variant="ghost" size="xs" onClick={onClose}>Done</Button>
+          {api && <Button variant="ghost" size="xs" onClick={() => { void readUsage(); void signIns.read(); if (onHistory) void readTurns(hist.days) }}>Refresh</Button>}
+          <Button variant="ghost" size="xs" onClick={onClose}>Done</Button>
         </div>
       </div>
       {!api ? (
@@ -222,7 +222,7 @@ export function UsagePage({ names, onClose }: { names: Record<string, string>; o
           {tabsShown && (
             <div role="tablist" aria-label="Usage views" className="mt-3 flex gap-1" onKeyDown={onTabKey}>
               {TABS.map(([id, label]) => (
-                <Button key={id} id={"utab-" + id} type="button" role="tab" size="xs" variant={tab === id ? "secondary" : "ghost"}
+                <Button key={id} id={"utab-" + id} role="tab" size="xs" variant={tab === id ? "secondary" : "ghost"}
                   aria-selected={tab === id} aria-controls="upanel" tabIndex={tab === id ? 0 : -1} onClick={() => pick(id)}>{label}</Button>
               ))}
             </div>
@@ -235,7 +235,7 @@ export function UsagePage({ names, onClose }: { names: Record<string, string>; o
               <div className="next-usage" onClick={onHistoryClick} dangerouslySetInnerHTML={{ __html: draw.html({ ...hist, tab }, esc, names) }} />
             ) : draw.failed ? (
               <p className="text-xs text-muted-foreground">This view could not load. P9 may have been updated.{" "}
-                <Button type="button" variant="link" size="xs" onClick={() => location.reload()}>Reload</Button></p>
+                <Button variant="link" size="xs" onClick={() => location.reload()}>Reload</Button></p>
             ) : <p className="text-xs text-muted-foreground">Loading…</p>}
           </div>
           {!!signIns.entries?.length && (

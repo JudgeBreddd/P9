@@ -12,10 +12,11 @@ import { appendFile, chmod, copyFile, mkdir, open, readdir, readFile, realpath, 
 import os from 'node:os';
 import path from 'node:path';
 import { listDirectory } from '../../packages/files/index.mjs';
-import { NOTE_MAX } from './ledger.mjs';
+import { NOTE_MAX, together } from './ledger.mjs';
+import { ID } from '../../packages/protocol/index.mjs';
 import { stillAuthorized } from './authority.mjs';
 
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, HASH = /^[0-9a-f]{64}$/;
+const HASH = /^[0-9a-f]{64}$/;
 const KINDS = ['transcript', 'events'];
 // Raw bytes a piece: as base64 in JSON it stays well under the daemon's 12 MiB body limit.
 export const PIECE = 4 * 1024 * 1024;
@@ -396,15 +397,13 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
       }
       stillAuthorized();
       const insert = db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
-      db.exec('BEGIN');
-      try {
+      together(db, () => {
         db.prepare("INSERT INTO conversations (id, provider, title, session, state, created, folder) VALUES (?, ?, ?, ?, 'stopped', ?, ?)")
           .run(id, provider, body.title, body.session, body.created, folder);
         for (const event of events) insert.run(id, event.type, JSON.stringify(event.data), event.at);
         if (body.note) ledger.setQuickNote(id, body.note);
         if (body.move) setPref.run('move-landed:' + id, body.move);
-        db.exec('COMMIT');
-      } catch (error) { db.exec('ROLLBACK'); throw error; }
+      });
       emit(id, 'moved-in', { from: body.from, to: cwd });
       await Promise.all(KINDS.map((kind) => rm(files[kind], { force: true })));
       return { status: 200, conversation: id };

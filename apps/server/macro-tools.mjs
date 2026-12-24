@@ -6,6 +6,7 @@
 // lock, and for an add or an unasked run that the chat is still Unrestricted).
 import { randomUUID } from 'node:crypto';
 import { macroError, inputsError, LIMITS } from './macros.mjs';
+import { str } from './mission-fields.mjs';
 
 const WAIT_MS = 45_000; // as run_script's: under the agents' 60 s MCP call limit
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -15,7 +16,7 @@ const SWITCHES = { setup: 'Run on chat start', wait: 'Wait for it before the fir
   stopOnSettle: 'Stop when the chat settles', afterTurn: 'Run after each turn', openPreview: 'Open preview on run' };
 
 export const MACRO_TOOLS = (input) => {
-  const id = { type: 'string', description: 'A macro id from list_macros.' };
+  const id = str('A macro id from list_macros.');
   return [
     ['list_macros', 'The macros of this chat\'s project: each one\'s id, name, kind, command or text, preview URL, switches, rev, whether it changed outside P9 (trusted: false), and this chat\'s latest runs as metadata only (state, exit code, times; never their output).', input({})],
     ['add_macro', 'Add a macro to this chat\'s project. Refused while the agent lock or File protection is on; with both off (Unrestricted) it is added at once. Its entry records that an agent added it (by: agent). '
@@ -23,8 +24,8 @@ export const MACRO_TOOLS = (input) => {
     input({ name: { type: 'string', maxLength: 60, description: 'One line.' }, kind: { type: 'string', enum: ['command', 'prompt'] },
       command: { type: 'string', maxLength: LIMITS.text, description: 'kind command: run with the user\'s shell in the chat\'s folder; a first line "#!<interpreter>" runs it with that interpreter.' },
       text: { type: 'string', maxLength: LIMITS.text, description: 'kind prompt: sent to the chat when the user clicks it.' },
-      icon: { type: 'string', description: 'Optional: a-z 0-9 -, at most 40.' },
-      url: { type: 'string', description: 'Optional preview address, http(s) on localhost, 127.0.0.1 or [::1]. Command macros only.' },
+      icon: str('Optional: a-z 0-9 -, at most 40.'),
+      url: str('Optional preview address, http(s) on localhost, 127.0.0.1 or [::1]. Command macros only.'),
       settle: { type: 'boolean', description: SWITCHES.settle + ': when the chat is stopped, archived or deleted. One macro per project.' },
       openPreview: { type: 'boolean', description: SWITCHES.openPreview + ': the Preview panel opens when the user runs it from the card; an agent\'s run opens none. Needs url.' },
       args: { type: 'array', minItems: 1, maxItems: 4, description: 'Optional, command macros only: inputs asked for on each run, each a label or {label, choices} (a choice: no \'|\' and no space at either end). They reach the command as its own arguments ($1.. or "$@" in sh, $argv in fish, $args in PowerShell), never as shell text: write the command to use them, e.g. ./merge.sh "$@". Not with settle.',

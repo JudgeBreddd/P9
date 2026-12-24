@@ -3,7 +3,7 @@
 // change sends only what it changes (who writes it, or the style) and shows what P9 answers. Loaded with the page, so startup carries none of it.
 import * as React from "react"
 import { Textarea } from "@/components/ui/textarea"
-import { Pick, Row } from "./settings"
+import { Pick, Row, Section } from "./settings"
 import { useOwnRunners } from "./own-runners"
 import { ownCall, ownChat } from "./phone-chat.mjs"
 import { GIT_WRITER } from "../git-write.mjs"
@@ -44,8 +44,7 @@ export default function GitPage() {
   const { a, models, efforts, empty } = runnerChoices({ profiles, lastModels, lastPickers, pickerKind }, w) as { a: string; models: [string, string][]; efforts: [string, string][]; empty: boolean }
   const off = !g || busy
   return (
-    <div data-slot="settings-git" className="flex flex-col divide-y divide-border">
-      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground" title={GIT_WRITER.info}>Git</span>
+    <Section slot="settings-git" title="Git" info={GIT_WRITER.info}>
       <p className="py-2 text-xs text-muted-foreground">{GIT_WRITER.what}</p>
       {!g && <p className="py-2 text-xs text-muted-foreground">Reading from P9…</p>}
       <Row title="Who writes it" note={empty ? GIT_WRITER.empty(nameOf(a)) : g?.provider ? GIT_WRITER.every(nameOf(g.provider)) : GIT_WRITER.ownNote}>
@@ -64,6 +63,6 @@ export default function GitPage() {
           onBlur={(e) => { if (g && e.target.value !== said.current) send({ style: e.target.value }) }} />
       </label>
       {note && <p role="alert" className="py-2 text-xs text-destructive">{note}</p>}
-    </div>
+    </Section>
   )
 }

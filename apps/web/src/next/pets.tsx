@@ -4,11 +4,11 @@
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Box, Pick, Row, save, settings, type Runners } from "./settings"
+import { readJson } from "../browser.mjs"
+import { Box, Pick, Row, Section, save, settings, type Runners } from "./settings"
 import { say } from "./say"
 import { petLook, drawFrame, PET_W, PET_H, PET_WHY, PETS } from "../pets.mjs"
 
-const p9 = () => (window as any).p9
 type Look = Awaited<ReturnType<typeof petLook>>
 export type PetFocus = { on: boolean; size: number; system: string | null; top: unknown; pane: unknown } & Record<string, unknown>
 type Pets = Record<string, PetFocus>
@@ -28,7 +28,7 @@ function useLook(name: string | null) {
 
 // The old screen's spot store: a chat's pet spot in px from its message box's top-left, kept for the last 200 dragged.
 const SPOTS = "p9-pet-spots"
-const spots = (): Record<string, { box: [number, number] }> => { try { return JSON.parse(localStorage.getItem(SPOTS) || "{}") } catch { return {} } }
+const spots = (): Record<string, { box: [number, number] }> => readJson(SPOTS) ?? {}
 type Chat = { id: string; agentId?: string; state: string; lastEvent?: string | null }
 
 // A chat's pet acts out its state: waiting on you, thinking, working, failed after an error, a jump for 4 s when a turn
@@ -111,7 +111,7 @@ export function PetsGroup({ runners }: { runners: () => Runners }) {
   const [mode, setMode] = React.useState("chat")
   const [size, setSize] = React.useState<number | null>(null)
   const [installing, setInstalling] = React.useState(false)
-  const refresh = React.useCallback(() => p9().listPets().then(setLib, () => {}), [])
+  const refresh = React.useCallback(() => window.p9.listPets().then(setLib, () => {}), [])
   React.useEffect(() => { refresh() }, [refresh])
   const all = (s?.pet ?? {}) as Pets, f = all[mode]
   if (!lib) return null
@@ -126,12 +126,12 @@ export function PetsGroup({ runners }: { runners: () => Runners }) {
   }
   const install = async (cmd: FormDataEntryValue | null) => {
     setInstalling(true)
-    await add(() => p9().installPets(cmd))()
+    await add(() => window.p9.installPets(cmd))()
     setInstalling(false)
   }
   const remove = async (name: string, shown: string) => {
     if (!confirm(`Remove ${shown} from P9? Any copy in ~/.codex/pets stays.`)) return
-    if (!(await p9().removePet(name).catch(() => null))) return say({ kind: "pets", txt: shown + " not removed", level: "bad" }, true)
+    if (!(await window.p9.removePet(name).catch(() => null))) return say({ kind: "pets", txt: shown + " not removed", level: "bad" }, true)
     looks.delete(name)
     const clear = (x: PetFocus) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, v === name ? null : v]))
     await save((now) => ({ pet: Object.fromEntries(Object.entries(now.pet as Pets).map(([m, x]) => [m, clear(x)])) }))
@@ -140,12 +140,11 @@ export function PetsGroup({ runners }: { runners: () => Runners }) {
   // Copy this focus's picks (System and one per agent) to every focus; show, size and positions stay per focus.
   const picks = (x: PetFocus) => Object.fromEntries(roles.map(([r]) => [r, x[r] ?? null]))
   const same = f && Object.values(all).every((x) => roles.every(([r]) => (x[r] ?? null) === (f[r] ?? null)))
-  const docs = (e: React.MouseEvent) => { if (p9()?.openPetdex) { e.preventDefault(); p9().openPetdex() } }
+  const docs = (e: React.MouseEvent) => { if (window.p9?.openPetdex) { e.preventDefault(); window.p9.openPetdex() } }
   return (
-    <div data-slot="settings-pets" className="flex flex-col divide-y divide-border">
-      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground" title={PETS.info}>Pets</span>
+    <Section slot="settings-pets" title="Pets" info={PETS.info}>
       <p className="py-2 text-xs text-muted-foreground">{PETS.info} Find a pet at <a className="underline" href="https://petdex.dev" target="_blank" rel="noreferrer" onClick={docs}>petdex.dev</a>, copy its install command and paste it below.</p>
-      {p9().installPets && (
+      {window.p9.installPets && (
         <form className="flex gap-2 py-2" onSubmit={(e) => { e.preventDefault(); void install(new FormData(e.currentTarget).get("cmd")) }}>
           <Input name="cmd" aria-label="Pet install command" placeholder="npx petdex@latest install boba" autoComplete="off" spellCheck={false} className="flex-1" />
           <Button type="submit" size="sm" disabled={installing}>{installing ? "Installing…" : "Install"}</Button>
@@ -162,10 +161,10 @@ export function PetsGroup({ runners }: { runners: () => Runners }) {
         ))}
         {!lib.pets.length && <p className="text-xs text-muted-foreground">No pets yet.</p>}
       </div>
-      {p9().addPets && (
+      {window.p9.addPets && (
         <div className="flex gap-2 py-2">
-          {!!lib.importable && <Button size="sm" onClick={add(() => p9().importPets())}>Import {lib.importable} new petdex pet{lib.importable === 1 ? "" : "s"}</Button>}
-          <Button variant="outline" size="sm" onClick={add(() => p9().addPets())}>Add pets…</Button>
+          {!!lib.importable && <Button size="sm" onClick={add(() => window.p9.importPets())}>Import {lib.importable} new petdex pet{lib.importable === 1 ? "" : "s"}</Button>}
+          <Button variant="outline" size="sm" onClick={add(() => window.p9.addPets())}>Add pets…</Button>
         </div>
       )}
       <div role="group" aria-label="Focus mode" className="flex gap-1 py-2">
@@ -196,6 +195,6 @@ export function PetsGroup({ runners }: { runners: () => Runners }) {
           <Button variant="ghost" size="sm" onClick={() => { localStorage.removeItem(SPOTS); setPet({ top: null, pane: null }) }}>Reset positions</Button>
         </Row>
       </>}
-    </div>
+    </Section>
   )
 }

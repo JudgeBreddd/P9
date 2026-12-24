@@ -4,16 +4,14 @@
 // on a PR) reads GitHub itself and stays pinned to the head commit.
 // It reads every PACE_MS while a page is on screen (seen, from the page's live poll), never with none, and when a list or
 // a view opens on older data. Callers at the same time share one read.
+import { count, isOid, short as text, when, word } from './git-actions.mjs';
+
 export const PACE_MS = 15_000, SLOW_MS = 60_000, STALE_MS = 5000, WIDE_MS = 50_000, SEEN_MS = 12_000;
 // Points left of the account's hourly limit, shared with its agents: under low the pace drops, under stop reading waits for the reset.
 export const LEFT = { low: 1000, stop: 300 };
 const PER_CALL = 10, OPEN = 100, READ_TIMEOUT = 30_000, CARD_MS = 120_000, KEEP_DAYS = 30 * 86_400_000, KEEP_MAX = 500_000;
 
-const OID = /^[0-9a-f]{40,64}$/, FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
-const word = (v) => typeof v === 'string' && /^[A-Z_]+$/.test(v) ? v : null;
-const count = (n) => Number.isInteger(n) && n >= 0 ? n : null;
-const when = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v) ? v : null;
-const text = (v, max) => String(v ?? '').slice(0, max);
+const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
 const lc = (repo) => String(repo).toLowerCase();
 
 // wide (the GitHub page): labels, assignees and the default branch's commits too, 5 points a repository where the plain
@@ -29,7 +27,7 @@ const queryOf = (n, wide) => `query(${Array.from({ length: n }, (_, i) => `$o${i
 const rowOf = (x, kind, wide) => ({ number: x.number, kind, title: text(x.title, 300), state: word(x.state) ?? 'OPEN',
   author: text(x.author?.login, 100), bot: x.author?.__typename === 'Bot', opened: when(x.createdAt), updated: when(x.updatedAt),
   ...(kind === 'issue' ? { comments: count(x.comments?.totalCount) } : {
-    draft: !!x.isDraft, branch: text(x.headRefName, 255), base: text(x.baseRefName, 255), head: OID.test(x.headRefOid) ? x.headRefOid : null, cross: !!x.isCrossRepository,
+    draft: !!x.isDraft, branch: text(x.headRefName, 255), base: text(x.baseRefName, 255), head: isOid(x.headRefOid) ? x.headRefOid : null, cross: !!x.isCrossRepository,
     checks: word(x.statusCheckRollup?.state), mergeable: word(x.mergeable), review: word(x.reviewDecision),
     additions: count(x.additions), deletions: count(x.deletions), mergedAt: when(x.mergedAt) }),
   ...(wide && { labels: (x.labels?.nodes ?? []).map((l) => ({ name: text(l?.name, 100), color: /^[0-9a-f]{6}$/i.test(l?.color) ? l.color : null })),
@@ -163,7 +161,7 @@ export function createGithubCache({ db, gh, why, changed = () => {}, now = () =>
   // pass was in reach, so it has been red longer) }. Read along first parents: a merged PR's own commits are not the
   // branch's. A cancelled check says nothing either way (a newer push cancels the older run).
   async function mainOf(ref, vars) {
-    const nodes = (ref?.target?.history?.nodes ?? []).filter((c) => OID.test(c?.oid));
+    const nodes = (ref?.target?.history?.nodes ?? []).filter((c) => isOid(c?.oid));
     if (!nodes.length) return null;
     const by = new Map(nodes.map((c) => [c.oid, c])), recent = [];
     let at = nodes[0], passed = false;

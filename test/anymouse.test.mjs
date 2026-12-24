@@ -107,7 +107,7 @@ test('M4: 50,000 characters go through; one more is refused with its count; a to
 // D13: no GitHub token ships with P9 (the daemon reads one only from its own environment, which no installer sets), so a
 // tester's note goes out as the prefilled link: at most 7,000 characters, and the reply says how much of the note it kept.
 test('D13: the tokenless link stays within 7,000 characters, keeps the start of the note, and says how much', { timeout: 60000 }, async () => {
-  for (const name of ['scripts/install.sh', 'scripts/install-service.mjs', 'scripts/install-windows.ps1', 'scripts/installer.nsh', 'scripts/package-windows.mjs', 'scripts/package-linux.mjs', 'package.json']) {
+  for (const name of ['scripts/install.sh', 'scripts/install-service.mjs', 'scripts/install-windows.ps1', 'scripts/installer.nsh', 'scripts/package-windows.mjs', 'scripts/package-linux.mjs', 'scripts/package-steps.mjs', 'package.json']) {
     const text = await readFile(path.join(root, name), 'utf8');
     assert.doesNotMatch(text, /GITHUB_TOKEN|ghp_|github_pat_/, name + ' ships no token');
   }

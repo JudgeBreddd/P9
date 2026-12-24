@@ -1,3 +1,5 @@
+// React stays imported though no line names it: a file that needs nothing the page has not loaded gets no preload from Vite,
+// so its code is asked for only after the card is drawn and the rows come late.
 import * as React from "react"
 import { XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -71,7 +73,7 @@ export function WorkersSection({ workers, asks = [], onAsk, onOpen, onClear, onC
   // only once no worker is left after the clear.
   const self = !!closed && stopped.length === workers.length
   const clearAll = onClearAll && (closed ? stopped.length > 0 || !workers.length : stopped.length > 1) && (
-    <Button type="button" variant="ghost" size="xs" data-slot="workspace-workers-clear" onClick={() => onClearAll(stopped, self)}
+    <Button variant="ghost" size="xs" data-slot="workspace-workers-clear" onClick={() => onClearAll(stopped, self)}
       title={`Archive ${workers.length ? "every stopped worker" : "this lead chat"}${self && workers.length ? ", then this lead chat" : ""}${closed ? ": the sprint is closed" : ""}`}
       className="self-start text-xs text-muted-foreground hover:text-foreground">
       {!workers.length ? "Clear this chat" : `Clear ${stopped.length} stopped${self ? " and this chat" : ""}`}
@@ -91,7 +93,7 @@ export function WorkersSection({ workers, asks = [], onAsk, onOpen, onClear, onC
         <span>Workers · {workers.length}</span>
         <span className="flex items-center gap-2">
           {asked > 0 && <span className="normal-case tracking-normal text-foreground">{asked} need you</span>}
-          <Button type="button" variant="ghost" size="xs" data-slot="workspace-sprint-view" aria-disabled={!onSprintView || undefined} onClick={() => onSprintView?.()}
+          <Button variant="ghost" size="xs" data-slot="workspace-sprint-view" aria-disabled={!onSprintView || undefined} onClick={() => onSprintView?.()}
             title={onSprintView ? "Open this sprint's Sprint View" : "This chat has no project"}
             className="h-6 px-1.5 text-xs font-normal normal-case tracking-normal text-muted-foreground hover:text-foreground aria-disabled:opacity-50 aria-disabled:hover:text-muted-foreground">Sprint view</Button>
         </span>
@@ -99,7 +101,7 @@ export function WorkersSection({ workers, asks = [], onAsk, onOpen, onClear, onC
       {workers.map((w) => { const st = workerStatus(w), k = w.sprint, total = k?.work?.total ?? (k?.task?.item ? 1 : 0), done = k?.work ? k.work.done : st === "passed" ? 1 : 0
         return (
         <div key={w.id} data-key={w.id} data-slot="workspace-worker-row" data-state={w.state} data-status={st} className="flex items-center gap-1">
-          <Button type="button" variant="ghost" size="sm" title={`Open ${w.title}`} onClick={() => onOpen(w.id)}
+          <Button variant="ghost" size="sm" title={`Open ${w.title}`} onClick={() => onOpen(w.id)}
             className="h-auto min-h-8 min-w-0 flex-1 justify-start gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-normal">
             {k ? <Ring small done={done} total={total || 1} label={`${done} of ${total || 1} items merged`} /> : w.state === "running" ? <StatusGlyph activity="running" /> : null}
             <span className="flex min-w-0 flex-col items-start">
@@ -109,7 +111,7 @@ export function WorkersSection({ workers, asks = [], onAsk, onOpen, onClear, onC
             <span className="ml-auto shrink-0 text-xs text-muted-foreground">{w.agent} · {LABEL[st]}</span>
           </Button>
           {w.state === "stopped" && onClear && (
-            <Button type="button" variant="ghost" size="icon-xs" aria-label={`Clear ${w.title}`} title="Clear from the card (archives the chat)"
+            <Button variant="ghost" size="icon-xs" aria-label={`Clear ${w.title}`} title="Clear from the card (archives the chat)"
               onClick={() => onClear(w.id)} className="size-6 shrink-0 text-muted-foreground hover:text-foreground">
               <XIcon className="size-3" />
             </Button>
@@ -121,7 +123,7 @@ export function WorkersSection({ workers, asks = [], onAsk, onOpen, onClear, onC
         <div data-slot="workspace-worker-asks" className="mt-1 flex flex-col gap-1">
           <h5 className="px-0.5 text-xs font-medium uppercase tracking-wider text-muted-foreground">Waiting on you</h5>
           {asks.map((a) => (
-            <Button key={a.id} type="button" variant="ghost" size="sm" title="Go to this ask" onClick={() => onAsk?.(a.id)}
+            <Button key={a.id} variant="ghost" size="sm" title="Go to this ask" onClick={() => onAsk?.(a.id)}
               className="h-8 min-w-0 justify-start gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-normal">
               <span className={cn("shrink-0 font-medium", a.kind === "Approval" ? "text-warning" : "text-foreground")}>{a.kind}</span>
               <span className="truncate text-foreground">{a.text}</span>

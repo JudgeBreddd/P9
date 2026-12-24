@@ -4,13 +4,15 @@
 // Kept in prefs under link:<a>:<b>, the two IDs sorted, as { at, n, stopped, wake }. n: messages between the two since the user last
 // wrote in either (the loop guard, delegate.mjs). stopped: the user stopped them; nothing goes until the user writes again.
 // wake: the ends whose next message may start the other when it is stopped, one each, given by the user's @ (delegate.mjs, wakeFirst).
+import { prefsOf } from './ledger.mjs';
 export const LINK_ROUNDS = 6;
 const keyOf = (a, b) => 'link:' + [a, b].sort().join(':');
 
 // chatOf(id): the chat's row (parent, archived). emit: the ledger's event, one 'link' on each of the two chats.
 export function createLinks({ db, chatOf, emit }) {
-  const read = (a, b) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(keyOf(a, b))?.value ?? 'null'); } catch { return null; } };
-  const write = (a, b, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(keyOf(a, b), JSON.stringify(value));
+  const prefs = prefsOf(db);
+  const read = (a, b) => prefs.json(keyOf(a, b));
+  const write = (a, b, value) => prefs.put(keyOf(a, b), value);
   const ends = (key) => [key.slice(5, 41), key.slice(42)]; // two 36-character IDs
   const keys = () => db.prepare("SELECT key FROM prefs WHERE key >= 'link:' AND key < 'link;'").all().map((r) => r.key);
   const of = (id) => keys().map(ends).filter((pair) => pair.includes(id)).map(([a, b]) => (a === id ? b : a));
@@ -28,9 +30,9 @@ export function createLinks({ db, chatOf, emit }) {
     peer: (a, b) => read(a, b) !== null && !above(a, b) && !above(b, a),
     // true when it is new (the agent is told once).
     add(a, b) { if (read(a, b)) return false; write(a, b, { at: Date.now(), n: 0 }); told(a, b, true); return true; },
-    remove(a, b) { if (!db.prepare('DELETE FROM prefs WHERE key = ?').run(keyOf(a, b)).changes) return false; gone(a, b); return true; },
+    remove(a, b) { if (!prefs.drop(keyOf(a, b)).changes) return false; gone(a, b); return true; },
     // Archive and delete: the rows go in the caller's own write; what it returns is called after that write, and tells.
-    drop(id) { const others = of(id); for (const other of others) db.prepare('DELETE FROM prefs WHERE key = ?').run(keyOf(id, other)); return () => { for (const other of others) gone(id, other); }; },
+    drop(id) { const others = of(id); for (const other of others) prefs.drop(keyOf(id, other)); return () => { for (const other of others) gone(id, other); }; },
     gone: (hook) => goneHooks.add(hook),
     onWord: (hook) => wordHooks.add(hook),
     // The loop guard. count adds to n (-1: a message not taken after all). word: the user wrote in this chat.

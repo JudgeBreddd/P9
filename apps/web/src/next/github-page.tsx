@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { cn } from "@/lib/utils"
+import { keepKey, listen, readJson } from "../browser.mjs"
 import GithubReferences, { call, messages, onGithub } from "./github-reference-dialog"
 import { refStateWord, refTone } from "./github-ref-state.mjs"
 import { RefSymbol } from "./github-refs-store"
@@ -27,8 +28,7 @@ const SORTS: [string, string][] = [["ready", "Ready to merge"], ["age", "Oldest"
 const READ_MS = 60_000
 const KEPT = "p9-next-github" // the list, the view and the order last used
 const kept = (): { kind: Kind; all: boolean; sort: string } => {
-  let k: any = {}
-  try { k = JSON.parse(localStorage.getItem(KEPT) ?? "{}") ?? {} } catch { /* as if none */ }
+  const k = readJson(KEPT) ?? {}
   return { kind: k.kind === "issues" ? "issues" : "pulls", all: k.all === true, sort: SORTS.some(([id]) => id === k.sort) ? k.sort : "ready" }
 }
 const NONE = { author: "", label: "", assignee: "", checks: "", draft: "" }
@@ -42,7 +42,7 @@ function Pick({ label, value, onChange, options }: { label: string; value: strin
     <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-2 text-xs text-muted-foreground">
       {label}
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button type="button" variant="outline" size="sm" className="min-w-0 justify-between pointer-coarse:h-9" />}>
+        <DropdownMenuTrigger render={<Button variant="outline" size="sm" className="min-w-0 justify-between pointer-coarse:h-9" />}>
           <span className="sr-only">{label}: </span><span className="truncate">{options.find(([v]) => v === value)?.[1] ?? "Any"}</span><ChevronDown aria-hidden="true" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="max-h-72 min-w-44 overflow-y-auto">
@@ -65,7 +65,7 @@ function Row({ x, now, many, chat, onOpen, onChat }: { x: Item; now: number; man
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           {/* The whole row opens the view; the chat's button sits above it. */}
-          <Button type="button" variant="ghost" onClick={onOpen} className="h-auto min-w-0 shrink justify-start border-0 p-0 text-left break-words whitespace-normal text-foreground after:absolute after:inset-0 after:rounded-lg hover:bg-transparent focus-visible:ring-0 focus-visible:after:ring-2 focus-visible:after:ring-ring active:translate-none! dark:hover:bg-transparent">{x.title}</Button>
+          <Button variant="ghost" onClick={onOpen} className="h-auto min-w-0 shrink justify-start border-0 p-0 text-left break-words whitespace-normal text-foreground after:absolute after:inset-0 after:rounded-lg hover:bg-transparent focus-visible:ring-0 focus-visible:after:ring-2 focus-visible:after:ring-ring active:translate-none! dark:hover:bg-transparent">{x.title}</Button>
           {x.labels.map((l) => (
             <span key={l.name} className={cn("inline-flex max-w-44 items-center gap-1 rounded-full border px-1.5 text-xs", l.needs ? "border-(--status-amber-line) bg-(--status-amber-bg) text-(--status-amber)" : "border-border text-muted-foreground")}>
               <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-muted-foreground" style={l.color ? { background: `#${l.color}` } : undefined} />
@@ -82,7 +82,7 @@ function Row({ x, now, many, chat, onOpen, onChat }: { x: Item; now: number; man
           {!!x.assignees.length && <span>Assigned to {x.assignees.join(", ")}</span>}
           <span>Changed {span(now - Date.parse(x.updated))} ago</span>
           {chat && (
-            <Button type="button" variant="ghost" size="xs" onClick={() => onChat(chat.id)} title={`Open the chat: ${chat.title}`}
+            <Button variant="ghost" size="xs" onClick={() => onChat(chat.id)} title={`Open the chat: ${chat.title}`}
               className="relative z-10 -mx-1.5 h-5 max-w-full min-w-0 shrink px-1.5 font-normal text-foreground pointer-coarse:h-8">
               <MessageSquare aria-hidden="true" /><span className="truncate">{chat.title}</span><span className="shrink-0 text-muted-foreground">{chat.state}</span>
             </Button>
@@ -115,7 +115,7 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
   const [open, setOpen] = React.useState<{ n: number; chat: string; project: string | null; at: number } | null>(null)
   const change = (part: Partial<ReturnType<typeof kept>>) => setView((v) => {
     const next = { ...v, ...part }
-    try { localStorage.setItem(KEPT, JSON.stringify(next)) } catch { /* used until the page closes */ }
+    keepKey(KEPT, next)
     return next
   })
 
@@ -156,9 +156,8 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
       if (!last.current.busy && Date.now() - last.current.at >= READ_MS) void read()
     }
     const t = setInterval(tick, 10_000)
-    document.addEventListener("visibilitychange", tick)
-    const off = onGithub(() => void read())
-    return () => { seq.current++; off(); clearInterval(t); document.removeEventListener("visibilitychange", tick) }
+    const offs = [listen(document, "visibilitychange", tick), onGithub(() => void read())]
+    return () => { seq.current++; clearInterval(t); offs.forEach((off) => off()) }
   }, [read])
 
   // The view reads and works from a chat: the row's own, else the newest of the project that answered, else of
@@ -202,8 +201,8 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
       <div className="flex items-center gap-1">
         <h1 className="text-sm font-medium text-foreground">GitHub</h1>
         <span role="status" className="min-w-0 flex-1 truncate px-2 text-xs text-muted-foreground">{busy ? "Reading GitHub…" : Number.isFinite(oldest) ? `Read ${span(now - oldest)} ago` : ""}</span>
-        {!!repos.length && <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => void read(true)}>Refresh</Button>}
-        <Button type="button" variant="ghost" size="xs" onClick={onClose}>Done</Button>
+        {!!repos.length && <Button variant="ghost" size="xs" disabled={busy} onClick={() => void read(true)}>Refresh</Button>}
+        <Button variant="ghost" size="xs" onClick={onClose}>Done</Button>
       </div>
       {!repos.length ? (
         <p className="mt-2 max-w-prose text-sm text-muted-foreground">No project has a GitHub repository linked. Open a project’s page, press Link GitHub checkout, and its pull requests and issues show here.</p>
@@ -214,7 +213,7 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
               const { data, error } = reads[r.repo] ?? {}, main = mainWords(data?.main, now)
               return (
                 <li key={r.repo} data-repo={r.repo}>
-                  <Button type="button" variant="ghost" aria-pressed={only === r.repo} disabled={repos.length < 2} onClick={() => setOnly(only === r.repo ? "" : r.repo)}
+                  <Button variant="ghost" aria-pressed={only === r.repo} disabled={repos.length < 2} onClick={() => setOnly(only === r.repo ? "" : r.repo)}
                     title={repos.length < 2 ? undefined : only === r.repo ? "Show every repository" : "Show only this repository"}
                     className="h-auto w-full flex-wrap justify-start gap-x-4 gap-y-0.5 rounded-none px-2 py-2 text-left text-xs font-normal whitespace-normal text-muted-foreground disabled:opacity-100 aria-pressed:bg-muted">
                     <span className="min-w-0 text-sm break-all text-foreground md:w-64">{r.repo}</span>
@@ -244,18 +243,18 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <Input type="search" aria-label="Search" placeholder={pulls ? "Search pull requests" : "Search issues"} value={q} onChange={(e) => setQ(e.target.value)} className="h-7 w-auto min-w-0 grow basis-full sm:basis-0 pointer-coarse:h-9" />
             <Popover>
-              <PopoverTrigger render={<Button type="button" variant="outline" size="sm" />}><ListFilter aria-hidden="true" />Filter{on ? ` (${on})` : ""}</PopoverTrigger>
+              <PopoverTrigger render={<Button variant="outline" size="sm" />}><ListFilter aria-hidden="true" />Filter{on ? ` (${on})` : ""}</PopoverTrigger>
               <PopoverContent align="end" aria-label="Filters">
                 <Pick label="Author" value={author} onChange={set("author")} options={listed((x) => [x.author], author)} />
                 <Pick label="Label" value={label} onChange={set("label")} options={listed((x) => x.labels.map((l) => l.name), label)} />
                 <Pick label="Assigned to" value={assignee} onChange={set("assignee")} options={[[NOBODY, "Nobody"], ...listed((x) => x.assignees, assignee)]} />
                 {pulls && <Pick label="Checks" value={checks} onChange={set("checks")} options={[["passed", "Passed"], ["failing", "Failing"], ["running", "Running"], ["waiting", "Waiting"], ["none", "None"]]} />}
                 {pulls && <Pick label="Draft" value={draft} onChange={set("draft")} options={[["draft", "Drafts"], ["open", "Not drafts"]]} />}
-                <Button type="button" variant="ghost" size="xs" disabled={!on} className="self-end" onClick={() => setFilters(NONE)}>Clear</Button>
+                <Button variant="ghost" size="xs" disabled={!on} className="self-end" onClick={() => setFilters(NONE)}>Clear</Button>
               </PopoverContent>
             </Popover>
             <DropdownMenu>
-              <DropdownMenuTrigger render={<Button type="button" variant="outline" size="sm" />}><span className="sr-only">Sort: </span>{SORTS.find(([id]) => id === sort)?.[1]}<ChevronDown aria-hidden="true" /></DropdownMenuTrigger>
+              <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}><span className="sr-only">Sort: </span>{SORTS.find(([id]) => id === sort)?.[1]}<ChevronDown aria-hidden="true" /></DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-40">
                 <DropdownMenuRadioGroup value={sort} onValueChange={(v) => change({ sort: v as string })}>
                   {SORTS.filter(([id]) => pulls || id !== "ready").map(([id, words]) => <DropdownMenuRadioItem key={id} value={id} closeOnClick>{words}</DropdownMenuRadioItem>)}
@@ -270,9 +269,9 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
             </ul>
           ) : (
             <div className="flex flex-col items-start gap-2 px-2 py-6 text-sm text-muted-foreground">
-              {q || on ? <><p>Nothing matches.</p><Button type="button" variant="outline" size="sm" onClick={() => { setQ(""); setFilters(NONE) }}>Clear search and filters</Button></>
+              {q || on ? <><p>Nothing matches.</p><Button variant="outline" size="sm" onClick={() => { setQ(""); setFilters(NONE) }}>Clear search and filters</Button></>
                 : waiting ? <p>Reading GitHub…</p>
-                : inRepo.length ? <><p>Nothing needs you. {inRepo.length === 1 ? "1 pull request is" : `${inRepo.length} pull requests are`} open.</p><Button type="button" variant="outline" size="sm" onClick={() => change({ all: true })}>Show all</Button></>
+                : inRepo.length ? <><p>Nothing needs you. {inRepo.length === 1 ? "1 pull request is" : `${inRepo.length} pull requests are`} open.</p><Button variant="outline" size="sm" onClick={() => change({ all: true })}>Show all</Button></>
                 : repos.some((r) => (!only || r.repo === only) && !reads[r.repo]?.data) ? <p>GitHub was not read. The repository’s line above says why.</p>
                 : <p>{pulls ? "No open pull requests." : "No open issues."}</p>}
             </div>

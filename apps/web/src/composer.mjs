@@ -26,9 +26,6 @@ export const waiting = s => (s.held || []).map(h => `<div class="q" data-key="${
 // the local queue (an agent without steering, { t, at }) alike. One kept by an older build has no time and adds to the count only.
 export const strip = (s, since, local) => { const n = (s.held?.length ?? 0) + s.queue.length, at = Math.min(...[...(s.held ?? []), ...s.queue].map(h => h.at || Infinity));
   return `<details class="queue" data-queue${s.queueOpen ?? (n <= 3 || s.hedit) ? ' open' : ''}><summary>${n} queued${at < Infinity ? ', oldest waiting ' + since(at) : ''}</summary><div class="qs">${waiting(s)}${local}</div></details>`; };
-
-// What a key in the box does while a turn runs: 'steer', 'queue', 'cancel', or null (the box keeps the key).
-export const turnKey = e => e.shiftKey || e.altKey || e.ctrlKey || e.metaKey ? null : { Enter: 'steer', Tab: 'queue', Escape: 'cancel' }[e.key] ?? null;
 // What Escape in the box does while a turn runs. 'pass': an IME composition or a popup over the box owns the key, so it
 // is left alone. 'stop': the user pressed another key or the pointer in this window within ESC_FRESH ms before it.
 // 'again': nobody acted lately (a key sent to the window from elsewhere, with nobody at it, stopped turns), so it asks

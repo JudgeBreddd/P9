@@ -6,7 +6,6 @@ import { Box } from "./settings-core"
 
 type Address = { on: boolean; origin: string | null; by: "flags" | "p9" | "hand" | null; error?: string; temporary?: boolean; command?: string; link?: string; left?: string }
 
-const p9 = () => (window as { p9?: { chat?: (action: string, body?: unknown) => Promise<{ status: number; body?: any }>; openLink?: (href: string) => Promise<unknown>; server?: () => Promise<{ host?: string } | null> } }).p9
 
 // What is missing, in words; the button that opens its page; and the press that tries again.
 export const STEPS: Record<string, { text: string; open?: string; again?: string }> = {
@@ -42,7 +41,7 @@ export function StepCard({ step, text, link, command, where, again, children }: 
         </div>
       )}
       <div className="flex flex-wrap gap-2">
-        {known?.open && link && <Button size="sm" onClick={() => void p9()?.openLink?.(link).catch(() => setShut(link))}>{known.open}</Button>}
+        {known?.open && link && <Button size="sm" onClick={() => void window.p9?.openLink?.(link).catch(() => setShut(link))}>{known.open}</Button>}
         <Button size="sm" variant="outline" onClick={again}>{known?.again ?? "Check again"}</Button>
         {children}
       </div>
@@ -60,14 +59,14 @@ export function PrivateAddress({ turned }: { turned?: () => void }) {
   const ask = async (address: boolean | null) => {
     setBusy(address === null ? "" : address ? "on" : "off")
     setNote("")
-    const r = await Promise.resolve(p9()?.chat?.("machineLink", { address })).catch(() => null)
+    const r = await Promise.resolve(window.p9?.chat?.("machineLink", { address })).catch(() => null)
     setBusy("")
     if (typeof r?.body?.on === "boolean") { setNow(r.body as Address); if (address !== null) turned?.() }
     else if (address !== null) setNote("P9 did not answer, so nothing here may have changed. Try again in a moment.")
   }
   React.useEffect(() => {
     void ask(null)
-    p9()?.server?.().then((x) => setWhere(x?.host ?? ""), () => {})
+    window.p9?.server?.().then((x?: { host?: string }) => setWhere(x?.host ?? ""), () => {})
   }, [])
   // An older P9 on this machine has no such switch.
   if (!now) return null

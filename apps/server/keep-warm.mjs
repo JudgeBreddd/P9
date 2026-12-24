@@ -3,6 +3,7 @@
 // agent lock and every hold a turn P9 starts obeys (held, from asks.mjs), never starts an agent, never answers or
 // changes an Ask, and only the user's setting (POST /asks/setting, no agent tool) turns it on or off.
 import { HOUR_CACHE } from './agents.mjs';
+import { prefsOf } from './ledger.mjs';
 
 const MINUTE = 60_000;
 export const MIN_CONTEXT = 100_000, SEND_AFTER = 55 * MINUTE, COLD = 60 * MINUTE, ASK_AGE = 8 * 60 * MINUTE, DUE_SOON = 10 * MINUTE;
@@ -10,7 +11,7 @@ export const KEEP_WARM_TEXT = "[p9] Keeping this chat's cache warm while your As
 
 export function createKeepWarm({ chat, now, asksOn, held }) {
   const { db } = chat;
-  const on = () => db.prepare("SELECT value FROM prefs WHERE key = 'keep-warm'").get()?.value !== 'off';
+  const on = () => prefsOf(db).get('keep-warm') !== 'off';
   // The chats with an Ask still waiting: nothing chosen, not P9's own question (act), not held for the front chat (state).
   const waiting = db.prepare(`SELECT chat, max(at) AS newest, min(due) AS due FROM asks
     WHERE state = 'open' AND chosen IS NULL AND act IS NULL AND warmOff IS NULL AND (? IS NULL OR chat = ?) GROUP BY chat`);

@@ -4,6 +4,7 @@
 import net from 'node:net';
 import { tailnetRpId } from '../../packages/protocol/machine.mjs';
 import { tailscale, DOWNLOAD } from './tailnet.mjs';
+import { prefsOf } from './ledger.mjs';
 
 export const PHONE_PORT = 8743;
 // 443 first, then ports people rarely use. Never one that `tailscale funnel` has opened: that is the public internet.
@@ -64,10 +65,11 @@ export function readServe(config, host) {
 // db: the prefs table (machine.mjs). flags: the start-up address, or null. open(options) makes the phone listener, close()
 // ends it with every connection on it.
 export function createAddress({ db, flags = null, open, close, changed = () => {}, idles = () => false, run = tailscale, platform = process.platform }) {
+  const prefs = prefsOf(db);
   const read = () => {
-    try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(PREF)?.value ?? 'null') ?? {}; } catch { return {}; }
+    return prefs.json(PREF, {});
   };
-  const save = (value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(PREF, JSON.stringify(value));
+  const save = (value) => prefs.put(PREF, value);
   let live = null; // { port, origin } while the listener this file opened is up
 
   const json = async (args) => {

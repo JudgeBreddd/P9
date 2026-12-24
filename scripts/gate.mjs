@@ -20,12 +20,10 @@ function handsOff() {
     '--object-path', '/org/freedesktop/Notifications', '--method', 'org.freedesktop.Notifications.CloseNotification', String(id)]));
 }
 async function gate() {
-  if (['--all', '--phase4', '--phase5', '--phase6', '--phase7', '--phase8', '--phase9', '--phase10', '--phase11', '--phase12', '--phase16', '--phase17'].some((flag) => process.argv.includes(flag))) handsOff();
-  if (['--all', '--phase4', '--phase5', '--phase6', '--phase7', '--phase8', '--phase9', '--phase10', '--phase11', '--phase12', '--phase16', '--phase17'].some((flag) => process.argv.includes(flag))) await duwopPins(root);
-  if (process.argv.includes('--all')) {
-    const spike = path.resolve(root, '../spikes/gate.py');
-    run('python3', [spike, '--all']);
-  }
+  const asked = (...phases) => phases.some((phase) => process.argv.includes('--phase' + phase));
+  const all = process.argv.includes('--all');
+  if (all || asked(4, 5, 6, 7, 8, 9, 10, 11, 12, 16, 17)) { handsOff(); await duwopPins(root); }
+  if (all) run('python3', [path.resolve(root, '../spikes/gate.py'), '--all']);
   run(process.execPath, ['--test', 'test/diagnostics.test.mjs', 'test/files.test.mjs', 'test/save-faults.test.mjs', 'test/scanner.test.mjs', 'test/server.test.mjs', 'test/startup.test.mjs', 'test/inventory.test.mjs']);
   const files = await paths(root); // one walk for the scan and the inventory (licenses.mjs here writes nothing)
   await scan(root, files);
@@ -34,38 +32,32 @@ async function gate() {
   await mutationInventory(root, files);
   console.log('PASS phase3 mutation inventory: filesystem/process imports and mutation sites confined to enumerated reviewed modules; not an OS sandbox');
   console.log('PASS phase3 foundation code checks; run the project plan gate separately for review and Required threat-model acceptance');
-  const phase6 = process.argv.includes('--all') || process.argv.includes('--phase6');
-  const phase7 = process.argv.includes('--all') || process.argv.includes('--phase7');
-  const phase8 = process.argv.includes('--all') || process.argv.includes('--phase8') || process.argv.includes('--phase15');
+  const phase6 = all || asked(6);
+  const phase8 = all || asked(8, 15);
   // Phase 16 (Mission owned by P9): Mission's sections are checked by the mission (phase 5) and phone (phase 11) tests.
-  const phase11 = process.argv.includes('--all') || process.argv.includes('--phase11') || process.argv.includes('--phase16') || process.argv.includes('--phase17');
-  const phase10 = phase11 || process.argv.includes('--all') || process.argv.includes('--phase10');
-  const phase9 = process.argv.includes('--all') || process.argv.includes('--phase9');
-  const phase12 = process.argv.includes('--all') || process.argv.includes('--phase12');
-  const phase13 = process.argv.includes('--all') || process.argv.includes('--phase13');
-  const phase5 = phase6 || phase8 || phase9 || phase10 || phase12 || process.argv.includes('--phase5');
+  const phase11 = all || asked(11, 16, 17);
+  const phase10 = phase11 || asked(10);
+  const phase9 = all || asked(9);
+  const phase12 = all || asked(12);
+  const phase5 = phase6 || phase8 || phase9 || phase10 || phase12 || asked(5);
+  const tests = (options, ...files) => run(process.execPath, ['--test', '--test-concurrency=1', ...options, ...files.map((name) => 'test/' + name + '.test.mjs')]);
   if (phase5) run(process.execPath, ['--test', 'test/mission.test.mjs']);
-  if (phase6) run(process.execPath, ['--test', '--test-concurrency=1', 'test/chat.test.mjs', 'test/acp-contract.test.mjs']);
-  if (phase7) run(process.execPath, ['--test', '--test-concurrency=1', 'test/windows-process-tree.test.mjs']);
-  if (phase5 || process.argv.includes('--phase4')) {
+  if (phase6) tests([], 'chat', 'acp-contract');
+  if (all || asked(7)) tests([], 'windows-process-tree');
+  if (phase5 || asked(4)) {
     run('pnpm', ['build']);
     run('pnpm', ['check']);
-    run(process.execPath, ['--test', '--test-concurrency=1', 'test/desktop.test.mjs', 'test/duwop.test.mjs']);
+    tests([], 'desktop', 'duwop');
   }
-  if (phase8) {
-    run('pnpm', ['build:dev']);
-    // ponytail: --test-force-exit; something in the Electron/REH run keeps node's loop alive after every test passed (cause not found).
-    run(process.execPath, ['--test', '--test-concurrency=1', '--test-force-exit', '--test-timeout=200000', 'test/dev.test.mjs']);
-  }
-  if (phase9) run(process.execPath, ['--test', '--test-concurrency=1', '--test-timeout=120000', 'test/session-durability.test.mjs', 'test/terminals-recovery.test.mjs']);
-  if (phase10) run(process.execPath, ['--test', '--test-concurrency=1', '--test-timeout=180000', 'test/remote-auth.test.mjs', 'test/auth-races.test.mjs']);
-  if (phase11) run(process.execPath, ['--test', '--test-concurrency=1', '--test-timeout=180000', 'test/phone.test.mjs', 'test/surface2.test.mjs']);
-  if (phase12) {
-    if (!phase8) run('pnpm', ['build:dev']);
-    // auth-races already ran with phase 10 under --all.
-    run(process.execPath, ['--test', '--test-concurrency=1', '--test-force-exit', '--test-timeout=240000', 'test/adversarial.test.mjs', ...(phase10 ? [] : ['test/auth-races.test.mjs'])]);
-  }
-  if (phase13) run(process.execPath, ['--test', '--test-concurrency=1', '--test-timeout=120000', 'test/release-state.test.mjs', 'test/anymouse.test.mjs', 'test/teh-devices.test.mjs', 'test/release-install.test.mjs', 'test/saved-workspace-window.test.mjs']);
+  if (phase8 || phase12) run('pnpm', ['build:dev']);
+  // ponytail: --test-force-exit; something in the Electron/REH run keeps node's loop alive after every test passed (cause not found).
+  if (phase8) tests(['--test-force-exit', '--test-timeout=200000'], 'dev');
+  if (phase9) tests(['--test-timeout=120000'], 'session-durability', 'terminals-recovery');
+  if (phase10) tests(['--test-timeout=180000'], 'remote-auth', 'auth-races');
+  if (phase11) tests(['--test-timeout=180000'], 'phone', 'surface2');
+  // auth-races already ran with phase 10 under --all.
+  if (phase12) tests(['--test-force-exit', '--test-timeout=240000'], 'adversarial', ...(phase10 ? [] : ['auth-races']));
+  if (all || asked(13)) tests(['--test-timeout=120000'], 'release-state', 'anymouse', 'teh-devices', 'release-install', 'saved-workspace-window');
 }
 
 export async function duwopPins(directory) {
@@ -125,7 +117,7 @@ export async function mutationInventory(directory, files) {
   // PowerShell to stop and remove the task, and a real uninstall removes %LOCALAPPDATA%\P9\daemon and launcher (matched only by "open (" in a comment). Dev and build scripts, never in the
   // app: bundle-daemon = the daemon bundles into the packaging folder package-windows gives it; hot-reload-check = one probe file in apps/web/dist and a temp profile, both removed;
   // updater = checks that resources/app-update.yml exists (electron-updater writes only its own download cache);
-  // package-linux = the AppImage's packaging folder, as package-windows; merge-latest = the one latest.yml CI uploads (its output file); mem-guard = reads /proc/meminfo; p9 = starts Electron (reads only); with-tmp = a temp folder for the tests, removed; tmp-per-file (O77) = one temp folder per test file process, removed when it exits. launch-diag (O58 diagnostic, tests only) = loaded beside tmp-per-file; only when a test's Electron launch fails it runs ls -la /tmp/.X11-unix and xdpyinfo (fixed arguments, no shell, 5 s) and connects once to the display's X socket; it writes no file.
+  // package-linux = the AppImage's packaging folder, as package-windows (package-steps = what both do: pinned downloads, electron-builder, checksums); merge-latest = the one latest.yml CI uploads (its output file); mem-guard = reads /proc/meminfo; p9 = starts Electron (reads only); with-tmp = a temp folder for the tests, removed; tmp-per-file = one temp folder per test file process, removed when it exits. launch-diag (a diagnostic, tests only) = loaded beside tmp-per-file; only when a test's Electron launch fails it runs ls -la /tmp/.X11-unix and xdpyinfo (fixed arguments, no shell, 5 s) and connects once to the display's X socket; it writes no file.
   // bare-machine (CI and by hand, never in the app) = docker only: builds the p9-bare and p9-bare-apt-file images, starts the privileged p9-bare (or p9-bare-appimage) container, replacing one of that name, and --rm containers for the static tmux build and its check; inside them it apt-installs packages, installs P9 from a tar of the git-tracked files, calls the wizard's routes and runs each launcher's --version (node:child_process, inside the container). The image's p9 user has passwordless sudo (inside the container only). On the host it writes only /tmp/p9-bare-before.txt, -desktop.txt (Ubuntu's Desktop manifest, downloaded) and -install.log, and in the DIR it is given tmux's release tarball (SHA-256 checked before use), tmux, tmux.versions, tmux.sha256; never the checkout or the host's P9.
   // F9 split (0.1.9): setup-routes = server.mjs's setup wizard routes, moved out of createListener with the same accesses as before (wizard folders and files, agent launchers, the agents fetch).
   // F9 split (0.1.9), desktop: pet-files, served-pages, pets-ipc, dev-ipc, workspace-change = main.mjs's pet folder reads and installs, build-asset reads, pet IPCs, Dev Focus IPCs and Setup's Change the folder (reads the unit file, realpath and stat; its writes are the service scripts main passes in), moved out of main.mjs with the same accesses as before.
@@ -178,7 +170,7 @@ export async function mutationInventory(directory, files) {
   // A Mac's background service = apps/server/launchd.mjs: writes this user's com.judgebreddd.p9 LaunchAgent plist and its log, makes the .p9 and default workspace folders, and runs launchctl (print, bootout, enable, bootstrap, kickstart on that one label) and the login shell once for its PATH; uninstall-service.mjs removes the plist.
   // A Mac's file calls = packages/files/darwin.mjs, as win32.mjs: index.mjs's own opens, renames and removals, made through macOS's libc relative to an already open folder.
   // Mac packaging = scripts/package-mac.mjs, as package-linux. Mac check (GitHub's Macs only, refuses elsewhere) = scripts/mac-check.mjs: installs the .dmg in /Applications, starts an sshd on 127.0.0.1 with keys it makes, adds one host to ~/.ssh/config, runs the app with its own daemon and against a stand-in remote, and takes the service out again.
-  const allowed = new Set(['apps/server/memory-limit.mjs', 'apps/server/chat-command.mjs', 'packages/files/darwin.mjs', 'apps/server/launchd.mjs', 'apps/desktop/mac-swap.mjs', 'apps/desktop/mac.mjs', 'scripts/package-mac.mjs', 'scripts/mac-check.mjs', 'scripts/mac-proof/build.mjs', 'scripts/mac-proof/app/main.mjs', 'scripts/mac-proof/app/job.mjs', 'apps/desktop/remote-windows.mjs', 'apps/server/link-over-ssh.mjs', 'apps/server/daemon-client.mjs', 'apps/desktop/slim-source.mjs', 'scripts/bench/server.mjs', 'scripts/bench/browser.mjs', 'scripts/bench/phone-lte.mjs', 'scripts/capcom-evals.mjs', 'scripts/next-themes.mjs', 'apps/web/src/components/ui/code-block.tsx', 'apps/web/src/next/kept-drafts.mjs', 'apps/server/skills.mjs', 'apps/server/checkpoint.mjs', 'apps/server/events.cjs', 'apps/server/heartbeat.mjs', 'apps/desktop/start.cjs', 'apps/server/memory-guard.mjs', 'apps/desktop/dropped-folder.mjs', 'scripts/retry-once.mjs', 'apps/server/path-links.mjs', 'apps/server/git-actions.mjs', 'apps/server/preview-sock.mjs', 'apps/server/agy-usage.mjs', 'apps/desktop/workspace-change.mjs', 'apps/desktop/installed-offer.mjs', 'apps/desktop/local-service.mjs', 'apps/server/usage-history.mjs', 'apps/server/shell-edits.mjs', 'apps/server/sprint-hooks.mjs', 'apps/server/profiles.mjs', 'apps/server/folder-copy.mjs', 'apps/server/worker-folders.mjs', 'apps/server/sprint-files.mjs', 'apps/server/codex-usage.mjs', 'scripts/no-local-paths.mjs', 'packages/files/index.mjs', 'apps/server/projects.mjs', 'apps/server/macros.mjs', 'packages/files/win32.mjs', 'packages/files/trash.mjs', 'apps/server/windows.mjs', 'apps/server/conpty.mjs', 'scripts/installer.nsh', 'scripts/bundle-daemon.mjs', 'scripts/hot-reload-check.mjs', 'scripts/mem-guard.mjs', 'scripts/p9.mjs', 'scripts/with-tmp.mjs', 'scripts/tmp-per-file.mjs', 'scripts/launch-diag.mjs', 'scripts/bare-machine.sh','apps/web/src/terminal.mjs', 'apps/server/main.mjs', 'apps/server/server.mjs', 'apps/server/mission.mjs', 'apps/server/mcp.mjs', 'apps/server/mcp-relay.mjs', 'apps/server/limits.mjs', 'apps/server/chat.mjs', 'apps/server/process-tree.mjs', 'apps/server/terminals.mjs', 'apps/server/ledger.mjs', 'scripts/teh.mjs', 'scripts/install-service.mjs', 'scripts/install.sh', 'scripts/uninstall-service.mjs', 'scripts/rollback.mjs', 'scripts/install-windows.ps1', 'scripts/windows-host.ps1', 'scripts/extract-node-windows.ps1', 'scripts/package-windows.mjs', 'scripts/package-linux.mjs', 'scripts/merge-latest.mjs', 'scripts/scan.mjs', 'scripts/gate.mjs', 'scripts/frame-runtimes.mjs', 'scripts/licenses.mjs', 'apps/desktop/main.mjs', 'apps/desktop/updater.mjs', 'apps/desktop/rollback.mjs', 'apps/desktop/editor-host.mjs', 'scripts/install-editor.mjs', 'apps/desktop/remote.mjs', 'apps/desktop/xfer.mjs', 'apps/server/move.mjs', 'apps/server/deps.mjs', 'apps/server/xfer.mjs', 'apps/server/pieces.mjs', 'apps/server/update.mjs', 'scripts/update-swap.mjs', 'apps/server/holders.mjs', 'scripts/chat-holder.mjs', 'apps/desktop/server-update.mjs', 'apps/desktop/whats-new.mjs', 'apps/desktop/ping.mjs', 'apps/server/claude-usage.mjs', 'apps/desktop/remote-install.mjs', 'apps/desktop/ssh-login.mjs', 'apps/server/idle.mjs', 'apps/server/idle-stop.mjs', 'apps/server/mission-fields.mjs', 'apps/server/delegate.mjs', 'apps/server/memory.mjs', 'apps/server/telemetry.mjs', 'apps/dev/client.js', 'apps/web/src/helpers.mjs', 'apps/web/public/sw.js', 'apps/web/src/side.mjs', 'apps/server/setup-routes.mjs', 'apps/desktop/pet-files.mjs', 'apps/desktop/served-pages.mjs', 'apps/desktop/pets-ipc.mjs', 'apps/desktop/dev-ipc.mjs', 'scripts/shot.mjs', 'scripts/green-check.mjs', 'scripts/check-component-pins.mjs', 'scripts/check-next-drift.mjs', 'scripts/check-quick.mjs', 'scripts/refresh-timings.mjs', 'scripts/doctor.mjs', 'apps/server/tailnet.mjs', 'apps/server/address.mjs']);
+  const allowed = new Set(['apps/desktop/mac.mjs', 'scripts/package-mac.mjs', 'scripts/mac-check.mjs', 'apps/desktop/mac-swap.mjs', 'scripts/mac-proof/build.mjs', 'scripts/mac-proof/app/main.mjs', 'scripts/mac-proof/app/job.mjs', 'apps/desktop/remote-windows.mjs', 'apps/server/link-over-ssh.mjs', 'apps/server/daemon-client.mjs', 'apps/desktop/slim-source.mjs', 'scripts/bench/server.mjs', 'scripts/bench/browser.mjs', 'scripts/bench/phone-lte.mjs', 'scripts/capcom-evals.mjs', 'scripts/next-themes.mjs', 'apps/web/src/components/ui/code-block.tsx', 'apps/web/src/next/kept-drafts.mjs', 'apps/server/skills.mjs', 'apps/server/checkpoint.mjs', 'apps/server/events.cjs', 'apps/server/heartbeat.mjs', 'apps/server/memory-limit.mjs', 'apps/server/chat-command.mjs', 'apps/desktop/start.cjs', 'apps/server/memory-guard.mjs', 'apps/desktop/dropped-folder.mjs', 'scripts/retry-once.mjs', 'apps/server/path-links.mjs', 'apps/server/git-actions.mjs', 'apps/server/preview-sock.mjs', 'apps/server/agy-usage.mjs', 'apps/desktop/workspace-change.mjs', 'apps/desktop/installed-offer.mjs', 'apps/desktop/local-service.mjs', 'apps/server/usage-history.mjs', 'apps/server/shell-edits.mjs', 'apps/server/sprint-hooks.mjs', 'apps/server/profiles.mjs', 'apps/server/folder-copy.mjs', 'apps/server/worker-folders.mjs', 'apps/server/sprint-files.mjs', 'apps/server/codex-usage.mjs', 'scripts/no-local-paths.mjs', 'packages/files/index.mjs', 'apps/server/projects.mjs', 'apps/server/macros.mjs', 'packages/files/win32.mjs', 'packages/files/darwin.mjs', 'apps/server/launchd.mjs', 'packages/files/trash.mjs', 'apps/server/windows.mjs', 'apps/server/conpty.mjs', 'scripts/installer.nsh', 'scripts/bundle-daemon.mjs', 'scripts/hot-reload-check.mjs', 'scripts/mem-guard.mjs', 'scripts/p9.mjs', 'scripts/with-tmp.mjs', 'scripts/tmp-per-file.mjs', 'scripts/launch-diag.mjs', 'scripts/bare-machine.sh','apps/web/src/terminal.mjs', 'apps/server/main.mjs', 'apps/server/server.mjs', 'apps/server/mission.mjs', 'apps/server/mcp.mjs', 'apps/server/mcp-relay.mjs', 'apps/server/limits.mjs', 'apps/server/chat.mjs', 'apps/server/process-tree.mjs', 'apps/server/terminals.mjs', 'apps/server/ledger.mjs', 'scripts/teh.mjs', 'scripts/install-service.mjs', 'scripts/install.sh', 'scripts/uninstall-service.mjs', 'scripts/rollback.mjs', 'scripts/install-windows.ps1', 'scripts/windows-host.ps1', 'scripts/extract-node-windows.ps1', 'scripts/package-windows.mjs', 'scripts/package-linux.mjs', 'scripts/package-steps.mjs', 'scripts/merge-latest.mjs', 'scripts/scan.mjs', 'scripts/gate.mjs', 'scripts/frame-runtimes.mjs', 'scripts/licenses.mjs', 'apps/desktop/main.mjs', 'apps/desktop/updater.mjs', 'apps/desktop/rollback.mjs', 'apps/desktop/editor-host.mjs', 'scripts/install-editor.mjs', 'apps/desktop/remote.mjs', 'apps/desktop/xfer.mjs', 'apps/server/move.mjs', 'apps/server/deps.mjs', 'apps/server/xfer.mjs', 'apps/server/pieces.mjs', 'apps/server/update.mjs', 'scripts/update-swap.mjs', 'apps/server/holders.mjs', 'scripts/chat-holder.mjs', 'apps/desktop/server-update.mjs', 'apps/desktop/whats-new.mjs', 'apps/desktop/ping.mjs', 'apps/server/claude-usage.mjs', 'apps/desktop/remote-install.mjs', 'apps/desktop/ssh-login.mjs', 'apps/server/idle.mjs', 'apps/server/idle-stop.mjs', 'apps/server/mission-fields.mjs', 'apps/server/delegate.mjs', 'apps/server/memory.mjs', 'apps/server/telemetry.mjs', 'apps/dev/client.js', 'apps/web/src/helpers.mjs', 'apps/web/public/sw.js', 'apps/web/src/side.mjs', 'apps/server/setup-routes.mjs', 'apps/desktop/pet-files.mjs', 'apps/desktop/served-pages.mjs', 'apps/desktop/pets-ipc.mjs', 'apps/desktop/dev-ipc.mjs', 'scripts/shot.mjs', 'scripts/green-check.mjs', 'scripts/check-component-pins.mjs', 'scripts/check-next-drift.mjs', 'scripts/check-quick.mjs', 'scripts/refresh-timings.mjs', 'scripts/doctor.mjs', 'apps/server/tailnet.mjs', 'apps/server/address.mjs']);
   const sourceExtensions = new Set(['.sh', '.js', '.cjs', '.mjs', '.ps1', '.nsh', '.ts', '.tsx', '.astro', '.html']);
   const dataExtensions = new Set(['.md', '.json', '.yaml', '.yml', '.css', '.svg', '.webmanifest']);
   const specialFiles = new Set(['LICENSE', '.publish', '.publishignore', '.gitignore', '.gitattributes', '.gitleaksignore', '.githooks/pre-commit', '.githooks/pre-push']);

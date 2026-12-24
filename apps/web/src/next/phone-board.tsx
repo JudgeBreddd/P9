@@ -27,7 +27,7 @@ export function PhoneBento() {
 }
 
 type P9Mission = (action: string, body: object) => Promise<{ status: number; body?: { text?: string; fix?: unknown; error?: string; conversation?: string } } | null>
-const mission = (): P9Mission => (window as unknown as { p9: { mission: P9Mission } }).p9.mission
+const mission = (): P9Mission => window.p9.mission
 
 // The desktop's Bento focus: the full, editable board, as the old screen's (k9-board.mjs startBoard, window.p9 its bridge).
 // openChat shows a chat the board made; openFolder opens the Files panel on that workspace folder; a card's p9open(path)
@@ -72,8 +72,8 @@ export function DeskBento({ openChat, openFolder, startChat }: { openChat: (id: 
           <DialogDescription className="sr-only">A file in this card's folder</DialogDescription>
           <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-3 font-mono text-xs">{file?.text ?? "Loading…"}</pre>
           <div className="flex justify-end gap-2">
-            {file?.fix && <Button type="button" size="sm" onClick={fix}>Fix with Claude</Button>}
-            <Button type="button" size="sm" variant="outline" disabled={file?.text == null} onClick={() => void navigator.clipboard.writeText(file?.text ?? "")}>Copy</Button>
+            {file?.fix && <Button size="sm" onClick={fix}>Fix with Claude</Button>}
+            <Button size="sm" variant="outline" disabled={file?.text == null} onClick={() => void navigator.clipboard.writeText(file?.text ?? "")}>Copy</Button>
           </div>
         </DialogContent>
       </Dialog>

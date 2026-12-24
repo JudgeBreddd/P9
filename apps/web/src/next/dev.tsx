@@ -12,15 +12,15 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
+import { keepKey, readKey } from "../browser.mjs"
 import { copy, dragBar as drag } from "../helpers.mjs"
 import { SIDE_GAP, SIDE_MIN } from "../side.mjs"
-import { reachedOver, shown, underDialog } from "./over-view"
+import { box, follow, reachedOver, shown, underDialog } from "./over-view"
 import { openTab, phoneRequest } from "./phone-chat.mjs"
 
 // What the editor page shows: open tabs, its file list's width (0 hidden) and the rest beside it (the icon strip).
 type Shows = { tabs: number; list: number; rest: number } | null
 type Ask = { visible: false } | { visible: true; x: number; y: number; width: number; height: number; only: boolean; focus?: false }
-const p9 = () => (window as any).p9
 // helpers.mjs is plain JS: its min and max take a number or a function, which its defaults do not say.
 const dragBar = drag as unknown as (el: HTMLElement, o: Record<string, unknown>) => void
 // The phone's key row: terminal.mjs's KEYS, in the old phone page's order, then Paste.
@@ -28,21 +28,21 @@ const PHONE_KEYS = [["esc", "Esc", "Esc"], ["tab", "Tab", "Tab"], ["ctrlc", "Ctr
 const LIST_MIN = 170, LIST_START = 300 // the editor's narrowest file list, and its first width
 // The split beside the chat, kept as the editor's share of the stage so a closed sidebar or a wider window widens both sides.
 const SPLIT_KEY = "eh-dev-split"
-const keptSplit = () => { try { const v = Number(localStorage.getItem(SPLIT_KEY)); return v > 0 && v < 1 ? v : null } catch { return null } }
+const keptSplit = () => { const v = Number(readKey(SPLIT_KEY)); return v > 0 && v < 1 ? v : null }
 
 // The preload's listeners have no off: each is added once, and hands on to the pane while it is open.
 let shows: Shows = null, onShows: (s: Shows) => void = () => {}, wired = false
 function wire() {
-  if (wired || !p9()) return
+  if (wired || !window.p9) return
   wired = true
-  p9().onDevFiles?.((s: Shows) => { shows = s; onShows(s) })
+  window.p9.onDevFiles?.((s: Shows) => { shows = s; onShows(s) })
 }
 
 // clear: how far the floating cards reach in from the stage's right edge. They float only with the chat off (beside the chat
 // they are the drawer), and the pane (its header, the view and the terminal) keeps that clear, as the chat's own header does.
 export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }: { chat: boolean; setChat: (on: boolean) => void; left: boolean; setLeft: (left: boolean) => void; clear: number; term: boolean; setTerm: (on: boolean) => void }) {
   const root = React.useRef<HTMLDivElement>(null), area = React.useRef<HTMLDivElement>(null), grip = React.useRef<HTMLDivElement>(null)
-  const ask = p9()?.devView as ((a: Ask) => Promise<{ files?: Shows } | undefined>) | undefined
+  const ask = window.p9?.devView as ((a: Ask) => Promise<{ files?: Shows } | undefined>) | undefined
   const [files, setFiles] = React.useState<Shows>(shows)
   const [stage, setStage] = React.useState(0)
   const [still, setStill] = React.useState<{ src: string; r: DOMRect } | null>(null)
@@ -110,7 +110,7 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
     // Swapped, the grip is on the editor's left: dragging left widens it.
     dragBar(el, { axis: "x", dir: () => (leftRef.current ? -1 : 1), get: () => root.current?.offsetWidth ?? 0, min: () => spanRef.current?.least ?? 0, max: () => spanRef.current?.most ?? 0,
       set: (px: number) => { const k = spanRef.current?.key, all = root.current?.parentElement?.clientWidth; if (k === "split" && all) width.current.split = px / all; else if (k === "only") width.current.only = px; redraw() },
-      done: () => { const v = width.current.split; if (spanRef.current?.key === "split" && v !== null) try { localStorage.setItem(SPLIT_KEY, String(v)) } catch {} },
+      done: () => { const v = width.current.split; if (spanRef.current?.key === "split" && v !== null) keepKey(SPLIT_KEY, v) },
       signal: stop.signal })
     return () => stop.abort()
     // The grip comes with the stage's first width, a render after the pane: it is wired when it is there.
@@ -126,7 +126,7 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
     if (!ask || !el) return
     // turn counts each change of reached, so a still that answers after its menu closed is dropped. showed: the view was
     // up once here; shown again (after a menu, popover or dialog), it leaves the keys where the page has them.
-    let sent = "", frame = 0, live = true, frozen = false, aim = false, turn = 0, waiting = -1, showed = false
+    let sent = "", live = true, frozen = false, aim = false, turn = 0, waiting = -1, showed = false
     const place = async () => {
       const r = shown(el)
       const visible = r.width > 0 && r.height > 0 && !underDialog(el)
@@ -135,7 +135,7 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
       if (reached && !frozen) {
         if (waiting === turn) return
         const mine = waiting = turn
-        const src = await p9().devStill?.().catch(() => null)
+        const src = await window.p9.devStill?.().catch(() => null)
         if (waiting === mine) waiting = -1
         if (!live || mine !== turn) return
         if (src) setStill({ src, r })
@@ -151,7 +151,6 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
       if (up) showed = true
       if (!visible) setStill(null)
     }
-    const box = (r: DOMRect) => ({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) })
     const send = async (a: Ask) => {
       const key = JSON.stringify(a)
       if (key === sent) return
@@ -160,23 +159,9 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
       // What the editor page last said, for a pane opened after it spoke.
       if (live && answer && "files" in answer) said(answer.files ?? null)
     }
-    const soon = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => void place()) }
+    const { soon, stop } = follow(el, () => void place())
     kick.current = soon
-    const size = new ResizeObserver(soon), page = new MutationObserver(soon)
-    size.observe(el)
-    page.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "hidden", "data-state"] })
-    window.addEventListener("resize", soon)
-    window.addEventListener("scroll", soon, true)
-    // A popup or notice reaches its place as its entry animation ends, after the last change to the page.
-    window.addEventListener("transitionend", soon, true)
-    window.addEventListener("animationend", soon, true)
-    void place()
-    return () => {
-      live = false; cancelAnimationFrame(frame); size.disconnect(); page.disconnect()
-      window.removeEventListener("resize", soon); window.removeEventListener("scroll", soon, true)
-      window.removeEventListener("transitionend", soon, true); window.removeEventListener("animationend", soon, true)
-      void ask({ visible: false }).catch(() => {})
-    }
+    return () => { live = false; stop(); void ask({ visible: false }).catch(() => {}) }
   }, [ask, said])
 
   return (
@@ -190,18 +175,18 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
       <div className="flex h-9 shrink-0 items-center gap-1 px-3">
         <span data-slot="dev-tab" className="text-sm font-medium text-foreground">{only ? "Files" : "Editor"}</span>
         <span className="flex-1" />
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="Chat beside the editor" aria-pressed={chat} title="Chat beside the editor"
+        <Button variant="ghost" size="icon-sm" aria-label="Chat beside the editor" aria-pressed={chat} title="Chat beside the editor"
           onClick={() => setChat(!chat)} className={cn("text-muted-foreground hover:text-foreground", chat && "text-foreground")}>
           <MessageSquareIcon className="size-4" />
         </Button>
         {chat && (
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="Swap the editor and the chat" title="Swap the editor and the chat"
+          <Button variant="ghost" size="icon-sm" aria-label="Swap the editor and the chat" title="Swap the editor and the chat"
             onClick={() => setLeft(!left)} className="text-muted-foreground hover:text-foreground">
             <ArrowLeftRightIcon className="size-4" />
           </Button>
         )}
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="Terminal" aria-pressed={term} title="Terminal (it keeps running when hidden)"
-          disabled={!p9()?.terminalOpen} onClick={() => setTerm(!term)} className={cn("text-muted-foreground hover:text-foreground", term && "text-foreground")}>
+        <Button variant="ghost" size="icon-sm" aria-label="Terminal" aria-pressed={term} title="Terminal (it keeps running when hidden)"
+          disabled={!window.p9?.terminalOpen} onClick={() => setTerm(!term)} className={cn("text-muted-foreground hover:text-foreground", term && "text-foreground")}>
           <SquareTerminalIcon className="size-4" />
         </Button>
       </div>
@@ -264,10 +249,10 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
     const ro = new ResizeObserver(() => t?.fit())
     void import("../terminal.mjs").then(({ createTerminal, desktopSocket, phoneSocket, pickShell, makeShell, pasteClipboard, terminalNames, touchScreen, KEYS, TMUX_MISSING, TMUX_MISSING_HERE, unavailableText }) => {
       if (!live || !screen.current) return
-      const ask = phone ? (a: string) => a === "list" ? phoneRequest("GET", "/terminals") : phoneRequest("POST", "/terminals", {}) : p9().terminal
-      t = (createTerminal as unknown as (o: Record<string, unknown>) => any)({ screen: screen.current, connect: phone ? phoneSocket : desktopSocket(p9()),
+      const ask = phone ? (a: string) => a === "list" ? phoneRequest("GET", "/terminals") : phoneRequest("POST", "/terminals", {}) : window.p9.terminal
+      t = (createTerminal as unknown as (o: Record<string, unknown>) => any)({ screen: screen.current, connect: phone ? phoneSocket : desktopSocket(window.p9),
         state: (text: string, on: boolean) => setState({ text, on }),
-        open: phone ? openTab : (url: string) => p9().openLink(url).catch(() => {}) })
+        open: phone ? openTab : (url: string) => window.p9.openLink(url).catch(() => {}) })
       ro.observe(screen.current)
       // A phone: a tap brings the keyboard up; a press and hold or a double tap opens the copy sheet.
       if (phone) touchScreen(screen.current, { tap: () => t.focus(), copy: () => setCopyText(t.text()) })
@@ -347,7 +332,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
       <div onPointerDown={drag} className={cn("flex h-8 shrink-0 items-center gap-2 px-3 text-xs", float && "cursor-move touch-none select-none")}>
         {phone && !run ? (
           <DropdownMenu onOpenChange={(o) => { if (o) term.current?.list() }}>
-            <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="xs" aria-label="Choose terminal" disabled={!running.length} className="-ml-2 shrink-0 font-medium text-foreground" />}>
+            <DropdownMenuTrigger render={<Button variant="ghost" size="xs" aria-label="Choose terminal" disabled={!running.length} className="-ml-2 shrink-0 font-medium text-foreground" />}>
               {running.find((x) => x.id === at)?.short ?? "Terminal"}<ChevronDownIcon className="size-3.5 text-muted-foreground" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" data-slot="terminal-picker" className="max-h-72 min-w-44 overflow-y-auto">
@@ -358,16 +343,16 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
           </DropdownMenu>
         ) : <span className="font-medium text-foreground">{run ? "Run" : "Shell"}</span>}
         <span data-slot="dev-terminal-state" className={cn("min-w-0 flex-1 truncate", state.on || run?.ended ? "text-muted-foreground" : "text-warning")}>{run?.ended ? "Stopped" : state.text}</span>
-        {!state.on && !run?.ended && (!phone || online) && <Button type="button" variant="ghost" size="xs" onClick={() => term.current?.start()}>Refresh</Button>}
+        {!state.on && !run?.ended && (!phone || online) && <Button variant="ghost" size="xs" onClick={() => term.current?.start()}>Refresh</Button>}
         {run?.buttons}
         {phone && !run && <>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="New terminal" title="New terminal" disabled={!online} onClick={() => term.current?.make()}><PlusIcon className="size-3.5" /></Button>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="Stop terminal" title="Stop terminal" disabled={!at || !online} onClick={() => term.current?.stop()}><SquareIcon className="size-3.5" /></Button>
+          <Button variant="ghost" size="icon-sm" aria-label="New terminal" title="New terminal" disabled={!online} onClick={() => term.current?.make()}><PlusIcon className="size-3.5" /></Button>
+          <Button variant="ghost" size="icon-sm" aria-label="Stop terminal" title="Stop terminal" disabled={!at || !online} onClick={() => term.current?.stop()}><SquareIcon className="size-3.5" /></Button>
         </>}
-        {onFloat && <Button type="button" variant="ghost" size="icon-sm" aria-label={float ? "Dock the terminal" : "Float the terminal"} title={float ? "Dock the terminal" : "Float the terminal"} onClick={onFloat}>
+        {onFloat && <Button variant="ghost" size="icon-sm" aria-label={float ? "Dock the terminal" : "Float the terminal"} title={float ? "Dock the terminal" : "Float the terminal"} onClick={onFloat}>
           {float ? <PanelBottomIcon className="size-3.5" /> : <PictureInPicture2Icon className="size-3.5" />}
         </Button>}
-        {onHide && <Button type="button" variant="ghost" size="icon-sm" aria-label="Hide the terminal" title="Hide the terminal (it keeps running)" onClick={onHide}>
+        {onHide && <Button variant="ghost" size="icon-sm" aria-label="Hide the terminal" title="Hide the terminal (it keeps running)" onClick={onHide}>
           <XIcon className="size-3.5" />
         </Button>}
       </div>
@@ -376,7 +361,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
       {phone && (
         <div data-slot="terminal-keys" className="flex shrink-0 flex-wrap gap-1 border-t border-border p-1.5">
           {PHONE_KEYS.map(([k, label, name]) => (
-            <Button key={k} type="button" variant="outline" size="xs" disabled={!state.on} aria-label={name} onClick={(e) => term.current?.key(k, e.nativeEvent.timeStamp)}>{label}</Button>
+            <Button key={k} variant="outline" size="xs" disabled={!state.on} aria-label={name} onClick={(e) => term.current?.key(k, e.nativeEvent.timeStamp)}>{label}</Button>
           ))}
         </div>
       )}
@@ -387,7 +372,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
             {copyText ? <>
               <pre tabIndex={0} ref={(el) => { if (el) el.scrollTop = el.scrollHeight }}
                 className="max-h-[60dvh] min-w-0 overflow-auto rounded-md border border-border bg-background p-2 font-mono text-xs whitespace-pre select-text">{copyText}</pre>
-              <Button type="button" onClick={(e) => void copy(copyText, e.currentTarget)}>Copy all</Button>
+              <Button onClick={(e) => void copy(copyText, e.currentTarget)}>Copy all</Button>
             </> : <p className="text-sm text-muted-foreground">Nothing on the screen to copy.</p>}
           </DialogContent>
         </Dialog>

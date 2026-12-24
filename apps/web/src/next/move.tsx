@@ -6,9 +6,10 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
+import { keepKey, readJson, readKey } from "../browser.mjs"
 import { createSky } from "../landing-sky.mjs"
 import mark from "../move-mark.html?raw"
-import RemoteFolders, { type FolderAsk, type FolderPick } from "./remote-folders"
+import RemoteFolders, { type FolderPick } from "./remote-folders"
 import "../styles/move-fx.css"
 
 export type MoveEvent = { id: string; phase: string; host: string; percent?: number; bytes?: { sent: number; total: number }; message?: string }
@@ -32,15 +33,6 @@ type Answer = { status?: number; body?: { error?: string; message?: string; sett
 type Refused = { message?: string; error?: string; setting?: string }
 type Ran = Refused & { sent?: number; received?: number; deletedOnServer?: number; deletedHere?: number; kept?: number }
 type Progress = { id: string; sent: number; total: number }
-type Bridge = {
-  xferPlan?: (folder: string, to?: string) => Promise<Plan>
-  xferRun?: (id: string, choice: string | null, deleteToo: boolean) => Promise<Ran>
-  onXfer?: (fn: (p: Progress) => void) => void
-  xferFolders?: FolderAsk
-  sendToServer: (id: string, ...files: (string | boolean | null)[]) => Promise<Answer>
-  cancelMove: (id: string) => Promise<unknown>
-  server: (host: string) => Promise<{ ok?: boolean } | null>
-}
 type Ask = { title: string; text: string; yes: string; no: string; never?: boolean; done: (a: { yes: boolean; never: boolean }) => void }
 type Fx = { id: string; host: string; pct: number; what: string; bytes: string; cancel: boolean; wait: boolean }
 
@@ -54,8 +46,6 @@ const bytes = (n: number) => n >= 1024 ** 3 ? (n / 1024 ** 3).toFixed(1) + " GiB
 const n = (x: number) => x.toLocaleString()
 const failed = () => ({ error: "no-answer", message: "P9 did not answer." }) as Plan
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches // reduced motion: the bar without its sky
-// Storage off: the answer is not kept, and the move still ends on screen.
-const keep = (k: string, v: string | null) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v) } catch { /* storage off */ } }
 const pane = () => document.querySelector<HTMLElement>('[data-slot="chat-main"]')
 // main's send progress (p9:xfer) goes to the mounted Move; heard once, as preload adds a listener per call.
 let xferHeard = false, onProgress: ((p: Progress) => void) | null = null
@@ -64,7 +54,7 @@ let xferHeard = false, onProgress: ((p: Progress) => void) | null = null
 export default function Move({ store, press, files, last, active, ids, bus, openSetting }: {
   store: MoveStore; press: { id: string; n: number } | null; files?: { folder: string; done: (ran: boolean) => void } | null; last: string; active: string | undefined; ids: string[]; bus: MoveBus; openSetting: (k: string) => void
 }) {
-  const p9 = (window as unknown as { p9: Bridge }).p9
+  const p9 = window.p9
   const [fx, setFx] = React.useState<Fx | null>(null)
   const [ask, setAsk] = React.useState<Ask | null>(null)
   const [never, setNever] = React.useState(false)
@@ -98,13 +88,13 @@ export default function Move({ store, press, files, last, active, ids, bus, open
   // Main's plan for a folder. U4: a folder outside the workspace that the remote does not have (or may not use): pick where
   // it lands there, then plan again (again: what shows while it does). null: the pick was cancelled, nothing frozen, nothing sent.
   const plan = async (folder: string, title: string, again?: () => void): Promise<Plan | null> => {
-    const p = await p9.xferPlan!(folder).catch(failed)
+    const p = await p9.xferPlan(folder).catch(failed)
     if (p.error !== "pick-folder" || !p9.xferFolders) return p
     setXfer(null)
     const to = await pickRemote({ ask: p9.xferFolders, title, note: p.message, verb: "Lands in" })
     if (to === undefined) return null
     again?.()
-    return p9.xferPlan!(folder, to).catch(failed)
+    return p9.xferPlan(folder, to).catch(failed)
   }
   const sendAway = async (id: string, folder: string) => {
     let files: [string, string | null, boolean] | [] = []
@@ -140,7 +130,7 @@ export default function Move({ store, press, files, last, active, ids, bus, open
     if (!answer) return false // Cancel
     setProgress(null)
     setXfer({ said: { title: "Sending to " + p.host, text: (p.folder || "The workspace") + ". Closing this leaves the send running.", sending: p.id } })
-    const r = await p9.xferRun!(p.id, ...answer).catch((): Ran => ({ error: "no-answer", message: "P9 did not answer." }))
+    const r = await p9.xferRun(p.id, ...answer).catch((): Ran => ({ error: "no-answer", message: "P9 did not answer." }))
     if (r.error === "limit" || r.error && !r.sent && !r.received && !r.deletedOnServer && !r.deletedHere) return setXfer({ refused: r }), false
     const done = [r.sent && n(r.sent) + " sent", r.received && n(r.received) + " taken from the remote", r.deletedOnServer && n(r.deletedOnServer) + " deleted on the remote",
       r.deletedHere && n(r.deletedHere) + " deleted here", r.kept && n(r.kept) + " old cop" + (r.kept === 1 ? "y" : "ies") + " kept in recovery"].filter(Boolean)
@@ -174,14 +164,14 @@ export default function Move({ store, press, files, last, active, ids, bus, open
 
   // "Don't show again" keeps the answer it was ticked with: always open on the remote, or always stay.
   const afterMove = async (m: MoveEvent) => {
-    let kept = null; try { kept = localStorage.getItem("p9-after-move-ask") } catch { /* storage off: ask */ }
+    const kept = readKey("p9-after-move-ask")
     const pick = kept === "open" || kept === "stay" ? { yes: kept === "open", never: false } : await moveAsk({ title: "Open it on " + m.host + "?", yes: "Open it", no: "Stay here", never: true,
       text: "The chat is on " + m.host + " now. Opening it switches this window to the remote; your chats on this computer stay here for when you switch back." })
-    if (pick.never) keep("p9-after-move-ask", pick.yes ? "open" : "stay")
+    if (pick.never) keepKey("p9-after-move-ask", pick.yes ? "open" : "stay")
     if (!pick.yes) return end()
-    keep("p9-after-move", JSON.stringify({ id: m.id }))
+    keepKey("p9-after-move", JSON.stringify({ id: m.id }))
     const r = await p9.server(m.host).catch(() => null) // main reloads the window onto the remote's P9
-    if (!r?.ok) { keep("p9-after-move", null); end(); store.moveNote(m.id, "Could not switch to " + m.host + ". Settings > Remote Connect switches by hand.") }
+    if (!r?.ok) { keepKey("p9-after-move", null); end(); store.moveNote(m.id, "Could not switch to " + m.host + ". Settings > Remote Connect switches by hand.") }
   }
   const onMove = (m: MoveEvent) => {
     const L = live.current
@@ -202,7 +192,7 @@ export default function Move({ store, press, files, last, active, ids, bus, open
     bus.take = onMove
     for (const m of bus.q.splice(0)) onMove(m)
     onProgress = setProgress
-    if (!xferHeard && p9.onXfer) { xferHeard = true; p9.onXfer((e) => onProgress?.(e)) }
+    if (!xferHeard && p9.onXfer) { xferHeard = true; p9.onXfer((e: Progress) => onProgress?.(e)) }
     // Three missed heartbeats (5 s each): the move is not touched, the label says so.
     const tick = setInterval(() => {
       openAfter()
@@ -214,13 +204,13 @@ export default function Move({ store, press, files, last, active, ids, bus, open
     // After a reload: the chat a move took here opens; a chat left moving with no move event in 6 s is not being moved by
     // main, so ask to finish it.
     // The remote's chat list can come after this file loads, so the mark is kept and looked for each second, for 30 s.
-    let after: string | null = null, tries = 0; try { after = JSON.parse(localStorage.getItem("p9-after-move") ?? "null")?.id ?? null } catch { /* none */ }
+    let after: string | null = readJson("p9-after-move")?.id ?? null, tries = 0
     const openAfter = () => {
       if (!after) return
       const m = store.moveOf(after)
       if (!m && ++tries < 30) return
       if (m && m.state !== "moved") store.selectChat(after)
-      after = null; keep("p9-after-move", null)
+      after = null; keepKey("p9-after-move", null)
     }
     openAfter()
     const wait = setTimeout(async () => {
@@ -268,7 +258,7 @@ export default function Move({ store, press, files, last, active, ids, bus, open
           <p id="moveWhat" role="status">{fx?.what}</p>
           <div className="move-bar" role="progressbar" aria-labelledby="moveWhat" aria-valuemin={0} aria-valuemax={100} aria-valuenow={fx?.pct ?? 0} style={{ ["--p" as string]: (fx?.pct ?? 0) + "%" }}><i /></div>
           <p className="move-pct"><b>{fx?.pct ?? 0}%</b><span>{fx?.bytes}</span></p>
-          {fx?.cancel && <Button type="button" variant="outline" size="sm" onClick={() => void p9.cancelMove(fx.id)}>Cancel</Button>}
+          {fx?.cancel && <Button variant="outline" size="sm" onClick={() => void p9.cancelMove(fx.id)}>Cancel</Button>}
         </div>
       </div>
       {/* "Open it on <host>?" and "Finish the move?": Esc is no. */}
@@ -278,8 +268,8 @@ export default function Move({ store, press, files, last, active, ids, bus, open
           <DialogDescription>{ask?.text}</DialogDescription>
           {ask?.never && <label className="flex items-center gap-2 text-sm"><Checkbox checked={never} onCheckedChange={(v) => setNever(!!v)} /> Don't show again</label>}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => ask?.done({ yes: false, never: !!ask.never && never })}>{ask?.no}</Button>
-            <Button type="button" autoFocus onClick={() => ask?.done({ yes: true, never: !!ask.never && never })}>{ask?.yes}</Button>
+            <Button variant="outline" onClick={() => ask?.done({ yes: false, never: !!ask.never && never })}>{ask?.no}</Button>
+            <Button autoFocus onClick={() => ask?.done({ yes: true, never: !!ask.never && never })}>{ask?.yes}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -304,8 +294,8 @@ export default function Move({ store, press, files, last, active, ids, bus, open
               <p className="text-muted-foreground">Every file replaced or deleted, on either side, is kept in that computer's P9 recovery folder.</p>
             </div>
             <DialogFooter className="flex-wrap">
-              <Button type="button" variant="outline" autoFocus onClick={closeXfer}>Cancel</Button>
-              {choices.map(([v, look, label]) => <Button key={v} type="button" variant={look} data-xfer-choice={v} onClick={() => xfer && "done" in xfer && xfer.done([v === "go" ? null : v, deleteToo])}>{label}</Button>)}
+              <Button variant="outline" autoFocus onClick={closeXfer}>Cancel</Button>
+              {choices.map(([v, look, label]) => <Button key={v} variant={look} data-xfer-choice={v} onClick={() => xfer && "done" in xfer && xfer.done([v === "go" ? null : v, deleteToo])}>{label}</Button>)}
             </DialogFooter>
           </> : said ? <>
             <DialogTitle>{said.title}</DialogTitle>
@@ -315,13 +305,13 @@ export default function Move({ store, press, files, last, active, ids, bus, open
               {progress?.id === said.sending && <p className="font-mono text-xs text-muted-foreground">{bytes(progress.sent) + " of " + bytes(progress.total)}</p>}
             </div>}
             {said.more && <p className="text-sm">{said.more}</p>}
-            <DialogFooter><Button type="button" variant="outline" autoFocus onClick={closeXfer}>Close</Button></DialogFooter>
+            <DialogFooter><Button variant="outline" autoFocus onClick={closeXfer}>Close</Button></DialogFooter>
           </> : <>
             <DialogTitle>Not sent</DialogTitle>
             <DialogDescription>{xfer && "refused" in xfer ? xfer.refused.message || xfer.refused.error || "No answer." : ""}</DialogDescription>
             <DialogFooter>
-              {xfer && "refused" in xfer && xfer.refused.setting && <Button type="button" onClick={() => { const k = (xfer as { refused: { setting: string } }).refused.setting; setXfer(null); openSetting(k) }}>Open Settings</Button>}
-              <Button type="button" variant="outline" autoFocus onClick={closeXfer}>Close</Button>
+              {xfer && "refused" in xfer && xfer.refused.setting && <Button onClick={() => { const k = (xfer as { refused: { setting: string } }).refused.setting; setXfer(null); openSetting(k) }}>Open Settings</Button>}
+              <Button variant="outline" autoFocus onClick={closeXfer}>Close</Button>
             </DialogFooter>
           </>}
         </DialogContent>

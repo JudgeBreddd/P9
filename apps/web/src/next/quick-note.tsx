@@ -28,7 +28,7 @@ export function QuickNote({ chatId, stamp, call, onAttach, phone, className }: {
   React.useEffect(() => { if (!added) return; const t = setTimeout(() => setAdded(false), 2000); return () => clearTimeout(t) }, [added])
   const size = phone ? "sm" : "xs", tall = phone ? "h-9" : undefined
   const press = (label: string, act: () => unknown, variant: "ghost" | "outline" = "ghost", off = false) =>
-    <Button type="button" variant={variant} size={size} className={tall} disabled={off} onClick={() => void act()}>{label}</Button>
+    <Button variant={variant} size={size} className={tall} disabled={off} onClick={() => void act()}>{label}</Button>
   return (
     <div data-slot="quick-note" className={"flex flex-col gap-1 " + (className ?? "")}>
       <label className="flex flex-col gap-1">

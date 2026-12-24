@@ -2,13 +2,13 @@
 // It reads the service (systemd unit or scheduled task), the logs and the update record directly, so it works with no
 // server running. The fixes it can make (restart, repair, go back to the last version that started) it asks about one
 // by one; the rest name the log to read and the issue to file. The app's bug reports carry the same text.
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { access, mkdir, mkdtemp, readFile, readdir, readlink, rename, stat, statfs, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { health, daemonRequest, windowsTask, restartLinuxService, repairLinuxService, restartWindowsTask, repairWindowsTask, watchLimit, missingLibrary, unitFor } from './teh.mjs';
+import { ran, powershell, health, daemonRequest, windowsTask, restartLinuxService, repairLinuxService, restartWindowsTask, repairWindowsTask, watchLimit, missingLibrary, unitFor } from './teh.mjs';
 import { shareRoot, readState, writeState, rolledBack, launcherCommand, sanitize } from '../apps/desktop/rollback.mjs';
 import { issueLink } from '../apps/server/anymouse.mjs';
 import { unitOf, windowsTaskName, windowsStateRoot } from '../apps/server/windows.mjs';
@@ -25,6 +25,22 @@ import { serverUpdateNotice } from '../packages/protocol/index.mjs';
 
 export const VERSION = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
 const read = (file) => readFile(file, 'utf8').catch(() => '');
+const exists = (file) => access(file).then(() => true, () => false);
+// A program's output; '' when it fails.
+const printed = (done) => done.ok ? done.stdout : '';
+const sh = (file, args, options) => ran(file, args, { timeout: 10000, ...options }).then(printed);
+// systemd's properties of a unit, by name.
+const showUnit = async (name, props) => Object.fromEntries((await sh('systemctl', ['--user', 'show', name, '-p', props])).split('\n')
+  .filter((line) => line.includes('=')).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+// One line of the report: right, a note, a check that did not run, wrong.
+const good = (text, more) => ({ ok: true, text, ...more });
+const note = (text, fix, more) => ({ ok: true, mark: '!', text, fix, ...more });
+const skip = (text) => ({ ok: true, mark: '–', text });
+const bad = (text, fix, more) => ({ ok: false, text, fix, ...more });
+// How to confirm a fix.
+const GONE = ' Confirm: p9 doctor no longer shows this line.';
+const shows = (what) => ` Confirm: p9 doctor shows "${what}".`;
+const answers = (version) => ` Confirm: p9 doctor shows "The server answers: P9 ${version}."`;
 const firstLine = (text) => text.split(/\r?\n/).find(Boolean) ?? '';
 const json = (text) => { try { return JSON.parse(text); } catch { return null; } };
 // A shell word that pastes as is (sh): one single-quoted string.
@@ -35,11 +51,10 @@ const arg = (line, name) => { const m = new RegExp(`--${name} (?:"([^"]*)"|(\\S+
 // The P9 daemons installed here: Linux user units whose ExecStart runs P9's server (other p9-* units on a machine are
 // timers and scripts), Windows scheduled tasks named P9*, a Mac's one LaunchAgent (launchd.mjs). A drop-in's ExecStart wins over the unit's, as in systemd.
 function installedUnits(platform, env) {
-  const run = (file, args) => new Promise((resolve) => execFile(file, args, { encoding: 'utf8', timeout: 15000, windowsHide: true }, (error, stdout) => resolve(error ? '' : stdout)));
+  const run = (file, args) => sh(file, args, { timeout: 15000 });
   if (platform === 'win32') {
-    const powershell = path.join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    return run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', "Get-ScheduledTask -TaskName 'P9*' -ErrorAction SilentlyContinue | ForEach-Object { $_.TaskName }"])
-      .then((out) => out.split(/\r?\n/).map((name) => name.trim()).filter(Boolean).map((unit) => ({ unit })));
+    return powershell(['-Command', "Get-ScheduledTask -TaskName 'P9*' -ErrorAction SilentlyContinue | ForEach-Object { $_.TaskName }"], { timeout: 15000 }, env)
+      .then((done) => printed(done).split(/\r?\n/).map((name) => name.trim()).filter(Boolean).map((unit) => ({ unit })));
   }
   if (platform === 'darwin') return installedPlist().then((plist) => (plist ? [{ unit: LABEL, workspace: plist.workspace, state: macPlaces().state }] : []));
   return run('systemctl', ['--user', 'list-unit-files', 'p9-*.service', '--no-legend']).then(async (list) => {
@@ -68,6 +83,7 @@ export function profiles(platform = process.platform, env = process.env, home = 
 // deep: false skips the database's whole-file check, a synchronous read that would freeze the app's window (its bug note).
 export function computer({ state, from = 'the default', platform = process.platform, env = process.env, deep: full = true } = {}) {
   const share = shareRoot(platform, env), home = os.homedir();
+  const ask = (route, timeout) => daemonRequest(state, 'GET', route, undefined, undefined, timeout);
   const resources = path.join(env.LOCALAPPDATA || '', 'Programs', 'P9 Event Horizon', 'resources');
   return {
     platform, state, from, share, home, profiles: profiles(platform, env), version: VERSION, read,
@@ -85,21 +101,19 @@ export function computer({ state, from = 'the default', platform = process.platf
     },
     list: (dir) => readdir(dir).then((names) => Promise.all(names.map((name) => stat(path.join(dir, name)).then((s) => ({ name, mtime: s.mtimeMs }), () => null))), () => [])
       .then((files) => files.filter(Boolean)),
-    exists: (file) => access(file).then(() => true, () => false),
+    exists,
     health: () => health(state),
     // The update this server holds in memory (update.mjs status()): a server older than last-try.json keeps only this.
-    updateJob: () => daemonRequest(state, 'GET', '/update/status', undefined, undefined, 5000).then((r) => r.body?.job ?? null, () => null),
+    updateJob: () => ask('/update/status', 5000).then((r) => r.body?.job ?? null, () => null),
     // The newest release for this server (update.mjs check); null from a server older than the check.
-    updateCheck: () => daemonRequest(state, 'GET', '/update/latest', undefined, undefined, 20000).then((r) => (r.status === 200 ? r.body : null)),
+    updateCheck: () => ask('/update/latest', 20000).then((r) => (r.status === 200 ? r.body : null)),
     service: async () => {
       if (platform === 'win32') {
         const task = await windowsTask(state);
         return { name: `the scheduled task ${windowsTaskName(unitOf(state))}`, installed: !!task, running: task?.state === 'Running', detail: task ? String(task.state).toLowerCase() : 'missing' };
       }
       if (platform === 'darwin') return { name: 'the login item ' + LABEL, ...await macStatus() };
-      const out = await new Promise((resolve) => execFile('systemctl', ['--user', 'show', unitFor(state), '-p', 'LoadState,ActiveState,SubState,Result'],
-        { timeout: 10000 }, (error, stdout) => resolve(error ? '' : stdout)));
-      const unit = Object.fromEntries(out.split('\n').filter((line) => line.includes('=')).map((line) => line.split('=')));
+      const unit = await showUnit(unitFor(state), 'LoadState,ActiveState,SubState,Result');
       return { name: 'the user service ' + unitFor(state), installed: unit.LoadState === 'loaded', running: unit.ActiveState === 'active',
         detail: [unit.ActiveState, unit.SubState, unit.Result].filter(Boolean).join(', ') || 'unknown' };
     },
@@ -107,9 +121,7 @@ export function computer({ state, from = 'the default', platform = process.platf
     // The service and its files, Linux only: restarts, linger, who holds the daemon's lock, folder owners, free disk, and the
     // version kept beside this checkout for going back (update-swap.mjs keeps <root>.previous).
     system: platform !== 'linux' ? async () => null : async () => {
-      const sh = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 10000 }, (error, stdout) => resolve(error ? '' : stdout)));
-      const unit = Object.fromEntries((await sh('systemctl', ['--user', 'show', unitFor(state), '-p', 'NRestarts,MainPID']))
-        .split('\n').filter((line) => line.includes('=')).map((line) => line.split('=')));
+      const unit = await showUnit(unitFor(state), 'NRestarts,MainPID');
       const ownership = path.join(home, '.local', 'state', unitOf(state)), lock = path.join(ownership, 'daemon.lock');
       // Held at all: /proc/locks lists a flock by the file's inode, under the pid that took it (P9's flock helper, gone since).
       // Who holds it now: the processes with the file open. The service's own daemon among them is the healthy case.
@@ -128,20 +140,19 @@ export function computer({ state, from = 'the default', platform = process.platf
         linger: /Linger=yes/.test(await sh('loginctl', ['show-user', os.userInfo().username, '-p', 'Linger'])),
         lock: holder ? { pid: holder, name: firstLine(await read(`/proc/${holder}/comm`)) || 'unknown' } : null, owners, disk, previous };
     },
-    journal: (n) => platform === 'darwin' ? read(macPlaces().log).then((text) => text.trimEnd().split('\n').slice(-n).join('\n')) : platform !== 'linux' ? Promise.resolve('') : new Promise((resolve) => execFile('journalctl', ['--user', '-u', unitFor(state), '-n', String(n), '--no-pager', '-o', 'cat'],
-      { timeout: 10000 }, (error, stdout) => resolve(error ? '' : stdout.trimEnd()))),
+    journal: (n) => platform === 'darwin' ? read(macPlaces().log).then((text) => text.trimEnd().split('\n').slice(-n).join('\n')) : platform !== 'linux' ? Promise.resolve('') : sh('journalctl', ['--user', '-u', unitFor(state), '-n', String(n), '--no-pager', '-o', 'cat']).then((text) => text.trimEnd()),
     // The server's own setup check (workspace, settings, sign-ins, programs): the doctor reads it instead of redoing it.
-    setup: () => daemonRequest(state, 'GET', '/setup', undefined, undefined, 8000).then((r) => r.body?.workspace ? r.body : null, () => null),
+    setup: () => ask('/setup', 8000).then((r) => r.body?.workspace ? r.body : null, () => null),
     // The agents' own programs (Claude Code, Codex), as the Updates popover reads them: version, npm's newest, the commands.
-    programs: () => daemonRequest(state, 'GET', '/setup/programs', undefined, undefined, 30000).then((r) => (r.status === 200 ? r.body.programs : null), () => null),
+    programs: () => ask('/setup/programs', 30000).then((r) => (r.status === 200 ? r.body.programs : null), () => null),
     // Server mode: is a P9 on that host (ssh with keys or an agent only, 8 s at most; remote.mjs's own probe).
     probe: (host) => probeServer(host),
     // The chat database: its schema and kept copies always; the whole-file check (17 s for 2 GB) only when deep.
     database: async (deep) => {
       const dir = platform === 'win32' ? windowsStateRoot(env) : path.join(home, '.local', 'state', unitOf(state)), file = path.join(dir, 'p9.db');
-      if (!(await access(file).then(() => true, () => false))) return null;
+      if (!await exists(file)) return null;
       const backups = (await readdir(dir).catch(() => [])).filter((name) => /^p9\.db\.v\d+\.bak$/.test(name)).sort((a, b) => /\d+/.exec(a)[0] - /\d+/.exec(b)[0]);
-      const migrating = await access(file + '.migrating').then(() => true, () => false);
+      const migrating = await exists(file + '.migrating');
       try {
         const { DatabaseSync } = await import('node:sqlite');
         const db = new DatabaseSync(file, { readOnly: true });
@@ -152,10 +163,7 @@ export function computer({ state, from = 'the default', platform = process.platf
     // Memory, Linux only: P9's use against the cap on p9.slice, the kernel's pressure, swap, /tmp when it is in RAM, the chats'
     // temp folders, and programs running in the service's own group (outside the 4 GiB space each chat gets).
     memory: platform !== 'linux' ? async () => null : async () => {
-      const sh = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 10000, maxBuffer: 1 << 22 }, (error, stdout) => resolve(error ? '' : stdout)));
-      const show = async (name, props) => Object.fromEntries((await sh('systemctl', ['--user', 'show', name, '-p', props]))
-        .split('\n').filter((line) => line.includes('=')).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
-      const unit = await show(unitFor(state), 'MemoryCurrent,MemoryHigh,MemoryMax,MainPID,ControlGroup'), slice = await show(SLICE, 'MemoryCurrent,MemoryHigh,MemoryMax,ControlGroup');
+      const unit = await showUnit(unitFor(state), 'MemoryCurrent,MemoryHigh,MemoryMax,MainPID,ControlGroup'), slice = await showUnit(SLICE, 'MemoryCurrent,MemoryHigh,MemoryMax,ControlGroup');
       const bytes = (v) => (/^\d+$/.test(v ?? '') ? Number(v) : null);
       // The cap is on p9.slice (install-service.mjs), which holds the daemon and every chat; a unit with its own cap and no slice one uses that.
       const capped = bytes(slice.MemoryHigh) ?? bytes(slice.MemoryMax) ? slice : unit;
@@ -171,7 +179,7 @@ export function computer({ state, from = 'the default', platform = process.platf
         const st = await read(`/proc/${pid}/status`);
         return { name: /^Name:\s+(.+)$/m.exec(st)?.[1] ?? String(pid), bytes: Number(/^VmRSS:\s+(\d+)/m.exec(st)?.[1] ?? 0) * 1024 };
       }))).filter((p) => p.bytes);
-      const idle = await daemonRequest(state, 'GET', '/idle-stop', undefined, undefined, 5000).then((r) => r.body?.minutes ?? null, () => null);
+      const idle = await ask('/idle-stop', 5000).then((r) => r.body?.minutes ?? null, () => null);
       return { current: bytes(capped.MemoryCurrent), high: bytes(capped.MemoryHigh), max: bytes(capped.MemoryMax), some: avg('some'), full: avg('full'),
         swap: { total: kb('SwapTotal'), used: kb('SwapTotal') - kb('SwapFree') }, ram: kb('MemTotal'),
         tmp: disk && { used: (disk.blocks - disk.bfree) * disk.bsize, size: disk.blocks * disk.bsize }, chatTmp, chatTmpWhy, chatTmpDir, outside, idle,
@@ -181,8 +189,7 @@ export function computer({ state, from = 'the default', platform = process.platf
     // The daemon's own log: daemon.log beside the state folder on Windows (install-windows.ps1) and a Mac, the journal on Linux.
     daemonLog: platform !== 'linux' ? path.join(path.dirname(state), 'daemon.log') : `journalctl --user -u ${unitFor(state)}`,
     // An app still running would hold its files while an older installer replaces them.
-    appRunning: () => platform !== 'win32' ? Promise.resolve(false) : new Promise((resolve) => execFile('tasklist', ['/FI', 'IMAGENAME eq P9 Event Horizon.exe', '/NH'],
-      { windowsHide: true, timeout: 10000 }, (error, stdout) => resolve(!error && stdout.includes('P9 Event Horizon.exe')))),
+    appRunning: () => platform !== 'win32' ? Promise.resolve(false) : sh('tasklist', ['/FI', 'IMAGENAME eq P9 Event Horizon.exe', '/NH']).then((text) => text.includes('P9 Event Horizon.exe')),
     fixes: {
       // The desktop's own server update (server-update.mjs), the packaged path: this server downloads the release.
       update: (version, tell) => updateServer({ state, check: () => health(state), version, checkout: null, host: 'this server', tell }),
@@ -216,9 +223,8 @@ export function computer({ state, from = 'the default', platform = process.platf
 // A release whose files name another version is that release's fault: nothing here fixes it, so it is a note, not a ✗.
 export function updateFailure(t, running) {
   const asked = `The update to P9 ${t.version}, asked on ${when(t.at)},`, retry = 'Restart P9 on this server (it forgets the failed try), then update again: run p9 doctor, or press Update in Settings on the phone.';
-  const confirm = `Confirm: p9 doctor shows "The server answers: P9 ${t.version}."`;
-  if (t.error === 'version-mismatch') return { ok: true, mark: '!', text: `${asked} was refused: its files say they are P9 ${t.found ?? '(no readable version)'}. `
-    + `That release was built wrong; this computer is fine and keeps running P9 ${running}.`, fix: `Nothing to do here. Connect from an app newer than ${t.version} once one is out; it updates this server.` };
+  if (t.error === 'version-mismatch') return note(`${asked} was refused: its files say they are P9 ${t.found ?? '(no readable version)'}. `
+    + `That release was built wrong; this computer is fine and keeps running P9 ${running}.`, `Nothing to do here. Connect from an app newer than ${t.version} once one is out; it updates this server.`);
   const said = {
     'download-failed': `could not download that version (${t.detail ?? 'no reason given'}).`,
     incomplete: 'arrived incomplete from the app.', 'unpack-failed': 'arrived as an archive that does not unpack.',
@@ -228,25 +234,20 @@ export function updateFailure(t, running) {
     'update-failed': `stopped on an error (${t.detail ?? 'no detail'}).`,
   }[t.error] ?? (t.error ? `failed while switching to it (${t.error}).` : `stopped while ${t.phase} and said nothing more.`);
   const before = t.error === 'download-failed' ? 'Check that this server can reach github.com. ' : t.error === 'turn-never-ended' ? 'Stop the chat that is still working. ' : '';
-  return { ok: false, text: `This server runs P9 ${running}. ${asked} ${said}`, act: 'restart', fix: before + retry + ' ' + confirm };
+  return bad(`This server runs P9 ${running}. ${asked} ${said}`, before + retry + answers(t.version), { act: 'restart' });
 }
 
 // The service and its files in plain words; every ✗ says how to confirm its fix.
 export function systemLines(m, { unit, headless, user = 'you' } = {}) {
   if (!m) return [];
   const lines = [];
-  if (m.restarts >= 3) lines.push({ ok: false, text: `P9's service has restarted ${m.restarts} times on its own: it keeps crashing.`, journal: 20,
-    fix: `Its last lines are below. If they name a missing program or file, fix that; otherwise file the issue this doctor offers. Confirm: systemctl --user show ${unit} -p NRestarts stays the same for 10 minutes.` });
-  if (headless && !m.linger) lines.push({ ok: false, text: 'P9 stops when you log out of this server: your user\'s services end with your last session.',
-    fix: `Run: sudo loginctl enable-linger ${user}. Confirm: loginctl show-user ${user} -p Linger shows Linger=yes.` });
-  if (m.lock && m.lock.pid !== m.mainPid) lines.push({ ok: false, key: 'lock', text: `Another process (${m.lock.name}, PID ${m.lock.pid}) holds P9's lock, so the service cannot start its own P9.`,
-    act: 'end', pid: m.lock.pid, fix: `End it, then restart the service (kill ${m.lock.pid}; systemctl --user restart ${unit}). Confirm: p9 doctor shows "The server answers".` });
-  for (const o of m.owners.filter((o) => o.uid !== m.uid)) lines.push({ ok: false, text: `P9's folder ${o.dir} belongs to another user, so P9 cannot write to it.`,
-    fix: `Run: sudo chown -R ${user}: ${o.dir}. Confirm: ls -ld ${o.dir} shows ${user}.` });
+  if (m.restarts >= 3) lines.push(bad(`P9's service has restarted ${m.restarts} times on its own: it keeps crashing.`, `Its last lines are below. If they name a missing program or file, fix that; otherwise file the issue this doctor offers. Confirm: systemctl --user show ${unit} -p NRestarts stays the same for 10 minutes.`, { journal: 20 }));
+  if (headless && !m.linger) lines.push(bad('P9 stops when you log out of this server: your user\'s services end with your last session.', `Run: sudo loginctl enable-linger ${user}. Confirm: loginctl show-user ${user} -p Linger shows Linger=yes.`));
+  if (m.lock && m.lock.pid !== m.mainPid) lines.push(bad(`Another process (${m.lock.name}, PID ${m.lock.pid}) holds P9's lock, so the service cannot start its own P9.`, `End it, then restart the service (kill ${m.lock.pid}; systemctl --user restart ${unit}).` + shows('The server answers'), { key: 'lock', act: 'end', pid: m.lock.pid }));
+  for (const o of m.owners.filter((o) => o.uid !== m.uid)) lines.push(bad(`P9's folder ${o.dir} belongs to another user, so P9 cannot write to it.`, `Run: sudo chown -R ${user}: ${o.dir}. Confirm: ls -ld ${o.dir} shows ${user}.`));
   for (const d of m.disk.filter((d, i, all) => d.free < 2 ** 30 && all.findIndex((x) => x.size === d.size && x.free === d.free) === i))
-    lines.push({ ok: false, text: `The disk holding ${d.dir} has ${(d.free / 2 ** 20).toFixed(0)} MB free: P9 cannot save chats or update.`,
-      fix: `Free some space on it (df -h ${d.dir} shows the disk). Confirm: p9 doctor no longer shows this line.` });
-  if (m.previous) lines.push({ ok: true, text: `P9 ${m.previous} is kept here to go back to if an update goes wrong.` });
+    lines.push(bad(`The disk holding ${d.dir} has ${(d.free / 2 ** 20).toFixed(0)} MB free: P9 cannot save chats or update.`, `Free some space on it (df -h ${d.dir} shows the disk).` + GONE));
+  if (m.previous) lines.push(good(`P9 ${m.previous} is kept here to go back to if an update goes wrong.`));
   return lines;
 }
 
@@ -254,45 +255,44 @@ const GB = (n) => (n / 2 ** 30).toFixed(1) + ' GB';
 // The server's setup answer (GET /setup), in the doctor's words. null (no answer) adds nothing: the server line says why.
 export function setupLines(s) {
   if (!s) return [];
-  const lines = [], confirm = ' Confirm: p9 doctor no longer shows this line.';
-  if (!s.writable) lines.push({ ok: false, text: `P9 cannot write to its workspace folder ${s.workspace}.`, fix: 'Give your user write access to that folder, or pick another one in P9\'s setup.' + confirm });
-  if (s.settingsInvalid) lines.push({ ok: false, text: `P9's settings file ${s.settingsFile} cannot be read: ${s.settingsError}.`, fix: 'Fix that file (P9\'s setup shows the same error), or move it aside and let setup write a new one.' + confirm });
+  const lines = [];
+  if (!s.writable) lines.push(bad(`P9 cannot write to its workspace folder ${s.workspace}.`, 'Give your user write access to that folder, or pick another one in P9\'s setup.' + GONE));
+  if (s.settingsInvalid) lines.push(bad(`P9's settings file ${s.settingsFile} cannot be read: ${s.settingsError}.`, 'Fix that file (P9\'s setup shows the same error), or move it aside and let setup write a new one.' + GONE));
   // Say where it looked. Missing is a note: the person sets these paths.
   for (const [key, what] of [['agentsFile', 'primary'], ['registryFile', 'registry']]) if (s[key] === false && s.proposed?.[what])
-    lines.push({ ok: true, mark: '!', text: `P9 looked for its ${what} file at ${path.join(s.workspace, s.proposed[what])} and found nothing there.`, fix: 'If it lives somewhere else, set its path in P9\'s setup (settings.json); P9 can also create a starter one there.' });
+    lines.push(note(`P9 looked for its ${what} file at ${path.join(s.workspace, s.proposed[what])} and found nothing there.`, 'If it lives somewhere else, set its path in P9\'s setup (settings.json); P9 can also create a starter one there.'));
   const agents = CATALOG.filter((a) => s.dependencies?.some((d) => d.id === a.id) || a.id in s);
   const signed = agents.filter((a) => s[a.id]), not = agents.filter((a) => !s[a.id]);
   const how = (a) => `${a.name}: ${a.login.command}`;
   // A note, not a ✗: a chat through a provider profile brings its own key and starts with no sign-in here.
-  if (agents.length && !signed.length) lines.push({ ok: true, mark: '!', text: 'No agent is signed in on this computer: only chats through a provider profile can start.', fix: `To use an agent's own account, sign it in (P9's setup does it too): ${not.map(how).join('; ')}. Confirm: p9 doctor shows "Signed in:".` });
-  else if (signed.length) lines.push({ ok: true, text: `Signed in: ${signed.map((a) => a.name).join(', ')}.` + (not.length ? ` Not signed in: ${not.map(how).join('; ')}.` : '') });
+  if (agents.length && !signed.length) lines.push(note('No agent is signed in on this computer: only chats through a provider profile can start.', `To use an agent's own account, sign it in (P9's setup does it too): ${not.map(how).join('; ')}.` + shows('Signed in:')));
+  else if (signed.length) lines.push(good(`Signed in: ${signed.map((a) => a.name).join(', ')}.` + (not.length ? ` Not signed in: ${not.map(how).join('; ')}.` : '')));
   // Programs P9 needs that are not part of it (tmux for terminals, ssh...); an agent's own program is in programLines.
   for (const d of (s.dependencies ?? []).filter((d) => !d.ok && !CATALOG.some((a) => a.id === d.id)))
-    lines.push({ ok: false, text: `Missing: ${d.why}`, fix: (d.command ? `Run: ${d.command}.` : `Install ${d.id}.`) + confirm });
+    lines.push(bad(`Missing: ${d.why}`, (d.command ? `Run: ${d.command}.` : `Install ${d.id}.`) + GONE));
   return lines;
 }
 
 // Each agent program P9 runs (GET /setup/programs): P9 comes with none, so a missing, old or outdated one is a note with its
 // official command. A note, not a ✗: an agent nobody uses may stay uninstalled.
 export function programLines(programs) {
-  const confirm = ' Confirm: p9 doctor no longer shows this line.';
-  return (programs ?? []).map((p) => p.error === 'not-installed' ? { ok: true, mark: '!', text: `${p.name} is not installed on this computer (P9 runs your own copy).`, fix: `Install it in a terminal: ${p.install}.` + confirm }
-    : p.error === 'no-version' ? { ok: true, mark: '!', text: `${p.name} did not say its version.`, fix: `Reinstall it in a terminal: ${p.install}.` + confirm }
-    : p.error === 'too-old' ? { ok: true, mark: '!', text: `${p.name} ${p.version} is too old for P9.`, fix: `Update it in a terminal: ${p.update}.` + confirm }
-    : p.latest && older(p.version, p.latest) ? { ok: true, mark: '!', text: `${p.name} ${p.latest} is out (this computer has ${p.version}).`, fix: `Update it in a terminal: ${p.update}.` + confirm }
-    : { ok: true, text: `${p.name} ${p.version}` + (p.latest ? ', the newest.' : '.') });
+  return (programs ?? []).map((p) => p.error === 'not-installed' ? note(`${p.name} is not installed on this computer (P9 runs your own copy).`, `Install it in a terminal: ${p.install}.` + GONE)
+    : p.error === 'no-version' ? note(`${p.name} did not say its version.`, `Reinstall it in a terminal: ${p.install}.` + GONE)
+    : p.error === 'too-old' ? note(`${p.name} ${p.version} is too old for P9.`, `Update it in a terminal: ${p.update}.` + GONE)
+    : p.latest && older(p.version, p.latest) ? note(`${p.name} ${p.latest} is out (this computer has ${p.version}).`, `Update it in a terminal: ${p.update}.` + GONE)
+    : good(`${p.name} ${p.version}` + (p.latest ? ', the newest.' : '.')));
 }
 
 // The chat database (p9.db): it opens, its schema is one this P9 reads, a cut-off update, a damaged file, and the copy a rollback uses.
 export function databaseLines(d) {
   if (!d) return [];
-  const kept = d.backups.length ? ` The copy a rollback uses: ${d.backups.at(-1)}.` : '';
-  if (d.error) return [{ ok: false, text: `P9's chat database ${d.file} does not open: ${d.error}.`, fix: 'Do not delete it. File an issue with this text.' + kept + ' Confirm: p9 doctor shows "P9\'s chat database opens".' }];
+  const opens = shows('P9\'s chat database opens'), kept = d.backups.length ? ` The copy a rollback uses: ${d.backups.at(-1)}.` : '';
+  if (d.error) return [bad(`P9's chat database ${d.file} does not open: ${d.error}.`, 'Do not delete it. File an issue with this text.' + kept + opens)];
   const lines = [];
-  if (d.migrating) lines.push({ ok: true, mark: '!', text: 'A database update was cut off part way.', fix: 'Restart P9: on its next start it puts back the copy taken before the update, then updates again.' });
-  if (d.version > SCHEMA) lines.push({ ok: false, text: `P9's chat database is schema ${d.version}; this P9 reads up to ${SCHEMA}: a newer P9 wrote it.`, fix: 'Install the newer P9 again. Confirm: p9 doctor shows "P9\'s chat database opens".' });
-  else if (d.check && d.check !== 'ok') lines.push({ ok: false, text: `P9's chat database is damaged: ${d.check.slice(0, 200)}.`, fix: 'Stop P9 and copy p9.db somewhere safe before anything else; then file an issue with this text.' + kept + ' Confirm: p9 doctor shows "P9\'s chat database opens".' });
-  else lines.push({ ok: true, text: `P9's chat database opens (schema ${d.version}${d.check ? ', checked in full' : ''}).` + kept });
+  if (d.migrating) lines.push(note('A database update was cut off part way.', 'Restart P9: on its next start it puts back the copy taken before the update, then updates again.'));
+  if (d.version > SCHEMA) lines.push(bad(`P9's chat database is schema ${d.version}; this P9 reads up to ${SCHEMA}: a newer P9 wrote it.`, 'Install the newer P9 again.' + opens));
+  else if (d.check && d.check !== 'ok') lines.push(bad(`P9's chat database is damaged: ${d.check.slice(0, 200)}.`, 'Stop P9 and copy p9.db somewhere safe before anything else; then file an issue with this text.' + kept + opens));
+  else lines.push(good(`P9's chat database opens (schema ${d.version}${d.check ? ', checked in full' : ''}).` + kept));
   return lines;
 }
 
@@ -307,10 +307,10 @@ export async function writeWhole(file, text) {
 // A folder's size by du, bounded: 5 s at most, one file system. A folder that is not there holds 0; one not measured is
 // null, with why (out of time, or du failed).
 export async function folderSize(dir, { du = 'du', timeout = 5000 } = {}) {
-  const run = await new Promise((resolve) => execFile(du, ['-sxb', dir], { timeout }, (error, stdout) => resolve({ out: error ? '' : stdout, killed: !!error?.killed })));
-  if (run.out) return { bytes: Number(run.out.split('\t')[0]) || 0 };
-  if (!(await access(dir).then(() => true, () => false))) return { bytes: 0 };
-  return { bytes: null, why: run.killed ? 'not measured within 5 s' : 'not measured (du failed)' };
+  const run = await ran(du, ['-sxb', dir], { timeout });
+  if (run.ok && run.stdout) return { bytes: Number(run.stdout.split('\t')[0]) || 0 };
+  if (!await exists(dir)) return { bytes: 0 };
+  return { bytes: null, why: run.error?.killed ? 'not measured within 5 s' : 'not measured (du failed)' };
 }
 
 // What the kernel says p9.slice holds (its cgroup folder dir) and who holds it: real use against cache, swap, the cap's
@@ -362,35 +362,27 @@ export function memoryEvidence(m) {
 // One ✓ line when all is well, else a ✗ line per problem, each with its fix and how to confirm it.
 export function memoryLines(m, headless) {
   if (!m) return [];
-  const lines = [], confirm = 'Confirm: p9 doctor shows "Memory is fine".', cap = m.high ?? m.max;
+  const lines = [], confirm = shows('Memory is fine'), cap = m.high ?? m.max;
   const pressure = Number.isFinite(m.some) && m.some >= 10;
   // The working set: the cache the kernel can drop (inactive_file) does not slow P9 down, so it does not count when read.
   const dropped = Number.isFinite(m.slice?.stat?.inactive_file) ? m.slice.stat.inactive_file : 0, used = m.current == null ? null : m.current - dropped;
-  if (cap && used != null && used >= cap * 0.9) lines.push({ ok: false, key: 'memory-cap', text: `P9 (its service and chats) uses ${GB(used)}${dropped ? ' (cache it can drop left out)' : ''} of its ${GB(cap)} cap: near it, P9 slows down and stops answering.`,
-    act: 'restart', fix: `Stop chats you are not using, or restart P9 (chats resume on their next prompt). ${confirm}` });
-  if (pressure) lines.push({ ok: false, key: 'memory-pressure', text: `This computer is short of memory: programs waited for it ${m.some.toFixed(0)}% of the last minute${m.full >= 1 ? ` (all of them, ${m.full.toFixed(0)}%)` : ''}.`,
-    fix: `Stop chats you are not using, or close other programs; if it keeps coming back, add RAM. Confirm: p9 doctor shows "Memory is fine" (pressure under 10%).` });
-  if (m.swap.total && m.swap.used / m.swap.total >= 0.8) lines.push({ ok: false, key: 'swap', text: `Swap is ${Math.round(100 * m.swap.used / m.swap.total)}% full (${GB(m.swap.used)} of ${GB(m.swap.total)}): this computer is out of RAM.`,
-    fix: `Stop chats you are not using, or restart P9 to free what idle chats hold. ${confirm}` });
+  if (cap && used != null && used >= cap * 0.9) lines.push(bad(`P9 (its service and chats) uses ${GB(used)}${dropped ? ' (cache it can drop left out)' : ''} of its ${GB(cap)} cap: near it, P9 slows down and stops answering.`, 'Stop chats you are not using, or restart P9 (chats resume on their next prompt).' + confirm, { key: 'memory-cap', act: 'restart' }));
+  if (pressure) lines.push(bad(`This computer is short of memory: programs waited for it ${m.some.toFixed(0)}% of the last minute${m.full >= 1 ? ` (all of them, ${m.full.toFixed(0)}%)` : ''}.`, `Stop chats you are not using, or close other programs; if it keeps coming back, add RAM. Confirm: p9 doctor shows "Memory is fine" (pressure under 10%).`, { key: 'memory-pressure' }));
+  if (m.swap.total && m.swap.used / m.swap.total >= 0.8) lines.push(bad(`Swap is ${Math.round(100 * m.swap.used / m.swap.total)}% full (${GB(m.swap.used)} of ${GB(m.swap.total)}): this computer is out of RAM.`, 'Stop chats you are not using, or restart P9 to free what idle chats hold.' + confirm, { key: 'swap' }));
   const big = m.outside.filter((p) => p.bytes >= 256 * 2 ** 20), total = m.outside.reduce((sum, p) => sum + p.bytes, 0);
-  if (total >= 2 ** 30) lines.push({ ok: false, key: 'memory-outside', text: `Programs P9 started are using ${GB(total)} outside the capped space each chat gets (${big.map((p) => `${p.name} ${GB(p.bytes)}`).join(', ') || m.outside.length + ' programs'}).`,
-    act: 'restart', fix: `Restart P9; a program that outlives the restart is still listed here: end it (kill <pid>). ${confirm}` });
-  if (m.tmp && m.tmp.used >= m.tmp.size * 0.5 && m.tmp.used >= 2 ** 30) lines.push({ ok: false, key: 'tmp', text: `/tmp is in RAM and holds ${GB(m.tmp.used)} of ${GB(m.tmp.size)}: that memory is gone until the files are deleted.`,
-    fix: `Delete what you do not need in /tmp (ls -la /tmp shows what is there). ${confirm}` });
+  if (total >= 2 ** 30) lines.push(bad(`Programs P9 started are using ${GB(total)} outside the capped space each chat gets (${big.map((p) => `${p.name} ${GB(p.bytes)}`).join(', ') || m.outside.length + ' programs'}).`, 'Restart P9; a program that outlives the restart is still listed here: end it (kill <pid>).' + confirm, { key: 'memory-outside', act: 'restart' }));
+  if (m.tmp && m.tmp.used >= m.tmp.size * 0.5 && m.tmp.used >= 2 ** 30) lines.push(bad(`/tmp is in RAM and holds ${GB(m.tmp.used)} of ${GB(m.tmp.size)}: that memory is gone until the files are deleted.`, 'Delete what you do not need in /tmp (ls -la /tmp shows what is there).' + confirm, { key: 'tmp' }));
   const agents = m.outside.filter((p) => /^(claude|codex|agy|gemini|opencode)/.test(p.name));
-  if (agents.length && total < 2 ** 30) lines.push({ ok: true, mark: '!', text: `${agents.length} chat agent${agents.length > 1 ? 's run' : ' runs'} outside the capped space each chat gets (${agents.map((p) => `${p.name} ${GB(p.bytes)}`).join(', ')}): ${agents.length > 1 ? 'their' : 'its'} memory has no 4 GB limit.`,
-    fix: 'Nothing to do while memory is fine. If this computer runs short, restart P9.' });
+  if (agents.length && total < 2 ** 30) lines.push(note(`${agents.length} chat agent${agents.length > 1 ? 's run' : ' runs'} outside the capped space each chat gets (${agents.map((p) => `${p.name} ${GB(p.bytes)}`).join(', ')}): ${agents.length > 1 ? 'their' : 'its'} memory has no 4 GB limit.`, 'Nothing to do while memory is fine. If this computer runs short, restart P9.'));
   // On disk unless /tmp above is in RAM; a note, since it costs disk space, not memory.
-  if (m.chatTmp >= 5 * 2 ** 30) lines.push({ ok: true, mark: '!', text: `The chats' temporary folders hold ${GB(m.chatTmp)} of disk.`,
-    fix: `Archive chats you are done with: P9 deletes an archived chat's folder within an hour. They are in ${m.chatTmpDir}.` });
-  if (m.idle === 0 && (headless || lines.some((line) => !line.ok))) lines.push({ ok: false, text: `"Stop idle chats after" is Never: chats nobody uses keep their memory${headless ? ' on this server' : ''}.`,
-    fix: 'In P9, Settings > Chats > "Stop idle chats after": pick 61 minutes. Confirm: p9 doctor no longer shows this line.' });
-  const bad = lines.find((line) => !line.ok);
-  if (bad) bad.evidence = memoryEvidence(m);
+  if (m.chatTmp >= 5 * 2 ** 30) lines.push(note(`The chats' temporary folders hold ${GB(m.chatTmp)} of disk.`, `Archive chats you are done with: P9 deletes an archived chat's folder within an hour. They are in ${m.chatTmpDir}.`));
+  if (m.idle === 0 && (headless || lines.some((line) => !line.ok))) lines.push(bad(`"Stop idle chats after" is Never: chats nobody uses keep their memory${headless ? ' on this server' : ''}.`, 'In P9, Settings > Chats > "Stop idle chats after": pick 61 minutes.' + GONE));
+  const wrong = lines.find((line) => !line.ok);
+  if (wrong) wrong.evidence = memoryEvidence(m);
   else {
     const figures = [Number.isFinite(m.some) && `pressure ${m.some.toFixed(0)}%`, m.current != null && `P9 uses ${GB(m.current)}${cap ? ` of ${GB(cap)}` : ''}`, limitWords(m.limit) && `limit ${limitWords(m.limit)}`].filter(Boolean);
-    lines.unshift(figures.length ? { ok: true, text: `Memory is fine (${figures.join(', ')}).` }
-      : { ok: true, mark: '–', text: 'Memory could not be read: neither the pressure nor P9\'s use was readable.' });
+    lines.unshift(figures.length ? good(`Memory is fine (${figures.join(', ')}).`)
+      : skip('Memory could not be read: neither the pressure nor P9\'s use was readable.'));
   }
   return lines;
 }
@@ -410,14 +402,12 @@ export const sameInstall = (a, b, platform) => {
 function copiesLine(c, answer) {
   const ours = c.root, theirs = answer.from;
   const base = `Two copies of P9 here: this doctor runs P9 ${c.version} from ${ours}, the server runs P9 ${answer.version} from ${theirs}.`;
-  const theirDoctor = `node ${quote(path.join(theirs, 'scripts', 'p9.mjs'))} doctor`, confirm = 'Confirm: p9 doctor no longer shows "Two copies of P9 here".';
-  if (answer.version === c.version) return { ok: true, mark: '!', key: 'copies', text: base, fix: `Nothing to do if you meant to run this copy. The doctor of the copy the service runs: ${theirDoctor}.` };
-  if (newer(answer.version, c.version)) return { ok: false, key: 'copies', text: base + ' The p9 command runs an older copy than the service.',
-    fix: `A restart does not help: the service already runs the newer copy. Check with it: ${theirDoctor}. To make p9 run it, point the p9 command at ${path.join(theirs, 'scripts', 'p9.mjs')}`
-      + (c.platform === 'win32' ? '' : ` (~/.local/bin/p9; scripts/install.sh run from ${theirs} writes it)`) + `, then remove ${ours} if nothing uses it. ${confirm}` };
-  return { ok: false, key: 'copies', text: base + ' The service runs an older copy than this doctor.',
-    fix: `A restart does not help: it starts ${theirs} again. If ${ours} is the copy you want, install the service from it`
-      + (c.platform === 'win32' ? ' (run its installer)' : c.platform === 'darwin' ? ' (open that P9 app)' : ` (${quote(c.node)} ${quote(c.installer)} followed by your workspace folder)`) + `; otherwise check with the service's copy: ${theirDoctor}. ${confirm}` };
+  const theirDoctor = `node ${quote(path.join(theirs, 'scripts', 'p9.mjs'))} doctor`, confirm = ' Confirm: p9 doctor no longer shows "Two copies of P9 here".';
+  if (answer.version === c.version) return note(base, `Nothing to do if you meant to run this copy. The doctor of the copy the service runs: ${theirDoctor}.`, { key: 'copies' });
+  if (newer(answer.version, c.version)) return bad(base + ' The p9 command runs an older copy than the service.', `A restart does not help: the service already runs the newer copy. Check with it: ${theirDoctor}. To make p9 run it, point the p9 command at ${path.join(theirs, 'scripts', 'p9.mjs')}`
+      + (c.platform === 'win32' ? '' : ` (~/.local/bin/p9; scripts/install.sh run from ${theirs} writes it)`) + `, then remove ${ours} if nothing uses it.` + confirm, { key: 'copies' });
+  return bad(base + ' The service runs an older copy than this doctor.', `A restart does not help: it starts ${theirs} again. If ${ours} is the copy you want, install the service from it`
+      + (c.platform === 'win32' ? ' (run its installer)' : c.platform === 'darwin' ? ' (open that P9 app)' : ` (${quote(c.node)} ${quote(c.installer)} followed by your workspace folder)`) + `; otherwise check with the service's copy: ${theirDoctor}.` + confirm, { key: 'copies' });
 }
 
 // One line per check: { ok, text, fix?, act?, log? }. act names a fix the doctor can make (restart, repair, rollback).
@@ -426,7 +416,7 @@ export async function diagnose(c) {
   const kind = c.platform === 'win32' ? 'task' : 'service';
   const lines = [{ ok: true, mark: '', text: `Checking P9 at ${c.state} (${kind} ${c.unit}, ${c.from}).` }];
   // A check that throws says so: a crashed check must not read as one that found nothing.
-  const unchecked = (what) => (error) => { lines.push({ ok: true, mark: '–', text: `Could not check ${what}: ${error?.message ?? error}.` }); return null; };
+  const unchecked = (what) => (error) => { lines.push(skip(`Could not check ${what}: ${error?.message ?? error}.`)); return null; };
   const service = await c.service(), units = await c.units();
   const mine = units.find((u) => u.unit === c.unit), others = units.filter((u) => u.unit !== c.unit);
   // The daemon's log, only where there is one: the journal of an installed unit, daemon.log once written.
@@ -434,22 +424,22 @@ export async function diagnose(c) {
   if (!service.installed && others.length) {
     // Asked about a name that is not installed while P9 is, under another: no install fix, which would make a second P9.
     const states = others.filter((u) => u.state).map((u) => `p9 doctor --state ${quote(u.state)}`);
-    lines.push({ ok: false, text: `P9 is installed as ${others.map((u) => u.unit).join(' and ')}; the doctor checked ${c.unit} (${c.from}).`,
-      ...(states.length ? { fix: `To check ${states.length > 1 ? 'one of them' : 'it'}: ` + states.join(' or ') } : {}) });
+    lines.push(bad(`P9 is installed as ${others.map((u) => u.unit).join(' and ')}; the doctor checked ${c.unit} (${c.from}).`,
+      states.length && `To check ${states.length > 1 ? 'one of them' : 'it'}: ` + states.join(' or ')));
   } else if (!service.installed) {
     const name = unitOf(c.state), workspace = c.platform === 'linux' ? await c.workspace() : null, here = c.platform === 'linux' && await c.exists(c.installer);
     const command = here && [quote(c.node), quote(c.installer), ...(name !== 'p9-foundation' ? ['--unit', name] : [])].join(' ');
     lines.push({ ok: false, key: 'service', text: `P9's background service is not installed (${service.name}).`, ...(c.platform !== 'linux'
-      ? { act: 'repair', fix: `Repair it: P9 ${c.platform === 'win32' ? 'registers its scheduled task' : 'sets up its login item'} again and starts it. Confirm: p9 doctor shows "The server answers: P9 ${c.version}."` }
+      ? { act: 'repair', fix: `Repair it: P9 ${c.platform === 'win32' ? 'registers its scheduled task' : 'sets up its login item'} again and starts it.` + answers(c.version) }
       : { fix: (!command ? 'Run P9\'s installer again.' : workspace ? `Install it: ${command} ${quote(workspace)}`
         : `P9 did not record which workspace folder this install used. Install it with ${command} followed by your workspace folder, or run P9's installer again.`),
         confirm: `p9 doctor shows "The server answers: P9 ${c.version}."` }) });
   } else if (!service.running) {
     lines.push({ ok: false, key: 'service', text: `P9's background service is installed but not running (${service.detail}).`, act: 'repair',
-      fix: `Repair it: P9 starts the service again from its own settings. Confirm: p9 doctor shows "The server answers: P9 ${c.version}."`
+      fix: 'Repair it: P9 starts the service again from its own settings.' + answers(c.version)
         // An update keeps chats' agents running while P9 restarts (apps/server/holders.mjs); with P9 down they stop on their own within 20 min.
         + (c.platform === 'linux' ? ' To stop every chat agent and what it started now: systemctl --user stop p9.slice' : ''), log: daemonLog });
-  } else lines.push({ ok: true, text: `P9's background service is running (${service.name}).` });
+  } else lines.push(good(`P9's background service is running (${service.name}).`));
 
   const WORDS = { ENOENT: 'nothing is running at its address', ECONNREFUSED: 'nothing is running at its address', timeout: 'no answer in 2 s',
     unhealthy: 'it answered with an error', dropped: 'the answer broke off' };
@@ -457,25 +447,24 @@ export async function diagnose(c) {
   const memory = await c.memory?.().catch(unchecked('memory')), squeezed = memory && Number.isFinite(memory.some) && memory.some >= 10;
   // A daemon starved of memory answers late, not never; the restart is still the fix, the memory lines say why.
   if (answer.error === WORDS.timeout && squeezed) answer.error = `answering slowly: memory pressure ${memory.some.toFixed(0)}%`;
-  if (answer.error && !service.installed) lines.push({ ok: true, mark: '–', text: 'The server check is skipped: it needs the service above.' });
+  if (answer.error && !service.installed) lines.push(skip('The server check is skipped: it needs the service above.'));
   else if (answer.error) {
     lines.push({ ok: false, key: 'server', text: squeezed && answer.error.startsWith('answering slowly') ? `The server on this computer is ${answer.error}.` : `The server on this computer is not answering (${answer.error}).`, log: daemonLog,
-      ...(service.running ? { act: 'restart', fix: `Restart it. Confirm: p9 doctor shows "The server answers: P9 ${c.version}."` } : { fix: 'Fix the service above first.' }) });
+      ...(service.running ? { act: 'restart', fix: 'Restart it.' + answers(c.version) } : { fix: 'Fix the service above first.' }) });
   }
   if (answer.error) {
     const missing = c.platform === 'linux' && missingLibrary(await c.read(path.join(c.share, 'service-install.log')));
-    if (missing) lines.push({ ok: false, text: `A system library P9 needs is missing (${missing}).`, fix: `Install it: sudo apt install ${missing}, then restart P9 (systemctl --user restart ${c.unit}). Confirm: p9 doctor shows "The server answers: P9 ${c.version}."` });
+    if (missing) lines.push(bad(`A system library P9 needs is missing (${missing}).`, `Install it: sudo apt install ${missing}, then restart P9 (systemctl --user restart ${c.unit}).` + answers(c.version)));
   } else if (c.root && answer.from && !sameInstall(answer.from, c.root, c.platform)) {
     // The doctor is another copy than the one the service runs. A restart starts the same copy again (and drops
     // every chat), so the fix is which copy runs, never a restart.
-    lines.push({ ok: true, text: `The server answers: P9 ${answer.version}.` }, copiesLine(c, answer));
+    lines.push(good(`The server answers: P9 ${answer.version}.`), copiesLine(c, answer));
   } else if (answer.version !== c.version) {
-    lines.push({ ok: false, key: 'version', text: `The server runs P9 ${answer.version}, but P9 ${c.version} is installed here.`, act: 'restart',
-      fix: `Restart it, so it runs the installed version. Confirm: p9 doctor shows "The server answers: P9 ${c.version}."` });
-  } else lines.push({ ok: true, text: `The server answers: P9 ${answer.version}.` });
+    lines.push(bad(`The server runs P9 ${answer.version}, but P9 ${c.version} is installed here.`, 'Restart it, so it runs the installed version.' + answers(c.version), { key: 'version', act: 'restart' }));
+  } else lines.push(good(`The server answers: P9 ${answer.version}.`));
   // Which copy of P9 is which: the issue reader needs both folders, and the node, to tell a stale copy from a stale service.
   if (c.root && !lines.some((l) => l.key === 'copies')) lines.push({ ok: true, mark: '', text: answer.from
-    ? (path.resolve(answer.from) === path.resolve(c.root) ?`This doctor and the server run the same copy of P9: ${c.root} (doctor's node ${c.nodeVersion}).`
+    ? (path.resolve(answer.from) === path.resolve(c.root) ? `This doctor and the server run the same copy of P9: ${c.root} (doctor's node ${c.nodeVersion}).`
       : `This doctor and the server run the same install of P9: the doctor from ${c.root}, the server from ${answer.from} (doctor's node ${c.nodeVersion}).`)
     : `This doctor runs P9 ${c.version} from ${c.root} (node ${c.nodeVersion}); the server did not say which copy it runs.` });
 
@@ -490,24 +479,22 @@ export async function diagnose(c) {
     if (tried?.version && !done(tried.id) && !(running && !newer(tried.version, running))) {
       const log = path.join(folder, tried.id + '.log');
       // A live job is trusted however long it runs (its turn wait lasts up to two hours, update.mjs); the hour is for a record.
-      if (tried.phase !== 'failed' && (live?.version || Date.now() - tried.at < 60 * 60_000)) lines.push({ ok: true, text: `An update to P9 ${tried.version} is under way (${tried.phase}, since ${when(tried.at)}).` });
+      if (tried.phase !== 'failed' && (live?.version || Date.now() - tried.at < 60 * 60_000)) lines.push(good(`An update to P9 ${tried.version} is under way (${tried.phase}, since ${when(tried.at)}).`));
       else lines.push({ log, key: 'update', ...updateFailure(tried, running ?? '(version unknown)') });
     } else if (logs[0] && !tried && !done(logs[0].name.slice(0, -4)) && logs[0].mtime > (result?.at ?? 0)) {
-      lines.push({ ok: true, mark: '!', text: `An app asked this server to update on ${when(logs[0].mtime)} and the update did not finish. This server runs P9 ${running ?? '(version unknown)'}, `
-        + 'which does not record the version asked for or why it stopped, and it has restarted since, so that is lost.',
-        fix: 'Nothing to do if P9 works. To try again, connect from the app; the next update records both.', log: path.join(folder, logs[0].name) });
+      lines.push(note(`An app asked this server to update on ${when(logs[0].mtime)} and the update did not finish. This server runs P9 ${running ?? '(version unknown)'}, `
+        + 'which does not record the version asked for or why it stopped, and it has restarted since, so that is lost.', 'Nothing to do if P9 works. To try again, connect from the app; the next update records both.', { log: path.join(folder, logs[0].name) }));
     }
   }
 
   // A newer release than the server runs: a note with the update as its act, asked after the fixes (runDoctor). Not while
   // an update runs or for a version it already tried (triedBefore, as the desktop; the record above says those, with a restart as the fix), nor for a server that cannot update itself.
-  if (c.updateCheck && answer.error && service.installed) lines.push({ ok: true, mark: '–', text: 'The check for a newer P9 is skipped: it needs the server above.' });
+  if (c.updateCheck && answer.error && service.installed) lines.push(skip('The check for a newer P9 is skipped: it needs the server above.'));
   else if (c.updateCheck && !answer.error) {
     const offer = await c.updateCheck().catch(unchecked('for a newer P9'));
-    if (offer?.error) lines.push({ ok: true, mark: '–', text: `Could not check for a newer P9: ${offer.error}.` });
+    if (offer?.error) lines.push(skip(`Could not check for a newer P9: ${offer.error}.`));
     else if (offer?.newer && offer.supported && !offer.tried && !(offer.job && offer.job.phase !== 'failed') && !triedBefore({ job: offer.job }, offer.latest))
-      lines.push({ ok: true, mark: '!', key: 'release', act: 'update', update: offer.latest, text: `P9 ${offer.latest} is out; this server runs P9 ${offer.version}.`,
-        fix: 'p9 doctor updates it when run in a terminal: it asks at the end. Or press Update in Settings on the phone. The update waits for running turns to finish, then restarts.' });
+      lines.push(note(`P9 ${offer.latest} is out; this server runs P9 ${offer.version}.`, 'p9 doctor updates it when run in a terminal: it asks at the end. Or press Update in Settings on the phone. The update waits for running turns to finish, then restarts.', { key: 'release', act: 'update', update: offer.latest }));
   }
 
   for (const profile of c.profiles) {
@@ -520,23 +507,24 @@ export async function diagnose(c) {
       const why = firstLine(await c.read(path.join(c.share, 'failed-start.log')))
         || firstLine((await c.read(log)).split(/\r?\n/).filter((line) => line.includes('not healthy')).at(-1) ?? '').replace(/^\S+ /, '');
       const canGoBack = to && c.platform === 'win32' && await c.exists(path.join(c.share, 'launcher', 'p9-launch.ps1'));
-      lines.push({ ok: false, text: `The update to P9 ${from} failed ${count} of 2 starts${why ? ': ' + why : ''}.`, log,
-        ...(canGoBack ? { act: 'rollback', rollback: { from, to, profile }, fix: `Go back to P9 ${to} now (P9 does it on its own after the second failed start). Quit P9 first. Confirm: p9 doctor shows "The last update started healthy".` }
-          : { fix: to ? `P9 goes back to ${to} on its own after the second failed start. Confirm: p9 doctor shows "The last update started healthy".` : 'No earlier version started healthy here, so there is nothing to go back to: reinstall P9. Confirm: p9 doctor shows "The last update started healthy".' }) });
-    } else if (start.healthy[0]) lines.push({ ok: true, text: `The last update started healthy (P9 ${start.healthy[0]}).` });
+      lines.push(bad(`The update to P9 ${from} failed ${count} of 2 starts${why ? ': ' + why : ''}.`,
+        (canGoBack ? `Go back to P9 ${to} now (P9 does it on its own after the second failed start). Quit P9 first.`
+          : to ? `P9 goes back to ${to} on its own after the second failed start.` : 'No earlier version started healthy here, so there is nothing to go back to: reinstall P9.') + shows('The last update started healthy'),
+        { log, ...(canGoBack && { act: 'rollback', rollback: { from, to, profile } }) }));
+    } else if (start.healthy[0]) lines.push(good(`The last update started healthy (P9 ${start.healthy[0]}).`));
     // The updater's last state is an error about a release's missing update file (latest.yml and kin): GitHub's side, not this computer.
     const recent = (await c.read(log)).split(/\r?\n/).slice(-40);
     if (/ state error\b/.test(recent.findLast((l) => / state \w+/.test(l)) ?? '') && recent.some((l) => /latest[\w-]*\.yml/.test(l) && /404|Cannot find/i.test(l)))
-      lines.push({ ok: true, mark: '!', text: 'The update channel is broken on GitHub\'s side: the newest release went out without its update file.', fix: 'Nothing to do on this computer. The next release fixes it; P9 keeps running the version it has.', log });
+      lines.push(note('The update channel is broken on GitHub\'s side: the newest release went out without its update file.', 'Nothing to do on this computer. The next release fixes it; P9 keeps running the version it has.', { log }));
     const back = await c.read(path.join(c.share, 'rollback.json'));
-    try { const record = JSON.parse(back); lines.push({ ok: true, text: `P9 last went back from ${record.from} to ${record.to} (${record.at}); ${record.from} is skipped.`, log: path.join(c.share, 'rollback.log') }); } catch {}
+    try { const record = JSON.parse(back); lines.push(good(`P9 last went back from ${record.from} to ${record.to} (${record.at}); ${record.from} is skipped.`, { log: path.join(c.share, 'rollback.log') })); } catch {}
     try {
       const host = JSON.parse(await c.read(path.join(profile, 'p9-server.json')))?.host;
       if (typeof host === 'string' && host) {
         const there = await c.probe?.(host);
-        lines.push(there === 'no-p9' ? { ok: false, text: `The app uses Server mode on ${host}, but no P9 is running on ${host}.`, fix: `Run p9 doctor on ${host} (it starts or repairs the service there), or pick the right computer in Settings > Server. Confirm: p9 doctor shows "P9 is there".` }
-          : there === 'unreachable' ? { ok: true, mark: '!', text: `The app uses Server mode on ${host}, and this computer could not reach it over ssh without a password.`, fix: `If the app connects fine, ${host} needs a password or a key this check does not have. Run p9 doctor on ${host} too.` }
-          : { ok: true, text: `The app uses Server mode on ${host}${there === 'p9' ? ', and P9 is there' : ''}: these checks cover this computer only. Run p9 doctor on ${host} too.` });
+        lines.push(there === 'no-p9' ? bad(`The app uses Server mode on ${host}, but no P9 is running on ${host}.`, `Run p9 doctor on ${host} (it starts or repairs the service there), or pick the right computer in Settings > Server.` + shows('P9 is there'))
+          : there === 'unreachable' ? note(`The app uses Server mode on ${host}, and this computer could not reach it over ssh without a password.`, `If the app connects fine, ${host} needs a password or a key this check does not have. Run p9 doctor on ${host} too.`)
+          : good(`The app uses Server mode on ${host}${there === 'p9' ? ', and P9 is there' : ''}: these checks cover this computer only. Run p9 doctor on ${host} too.`));
       }
     } catch {}
     break; // the first profile with an update record is the app's
@@ -551,7 +539,7 @@ export async function diagnose(c) {
   lines.push(...databaseLines(await c.database?.(Boolean(answer.error)).catch(unchecked('the chat database'))));
 
   const watches = await c.watch();
-  if (watches?.warning) lines.push({ ok: false, text: `The file-watch limit is low (${watches.limit}): a few chats can use it up.`, fix: watches.warning.replace(/^.*?Raise it: /, 'Raise it: ') + ' Confirm: p9 doctor no longer shows this line.' });
+  if (watches?.warning) lines.push(bad(`The file-watch limit is low (${watches.limit}): a few chats can use it up.`, watches.warning.replace(/^.*?Raise it: /, 'Raise it: ') + GONE));
   return lines;
 }
 
@@ -586,11 +574,11 @@ const said = (a) => `- ${a.act} for "${a.text}": ${a.result}`;
 // Every agent P9 runs, and the arguments before the first prompt of an interactive session (agy's -i: its bare
 // prompt would be a print run that exits). agentsOnPath offers those on PATH.
 export const FIRST_PROMPT = { claude: [], codex: [], agy: ['-i'] };
-export async function agentsOnPath(env = process.env, platform = process.platform, exists = (file) => access(file).then(() => true, () => false)) {
+export async function agentsOnPath(env = process.env, platform = process.platform, here = exists) {
   const found = [];
   for (const name of Object.keys(FIRST_PROMPT)) {
     for (const dir of (env.PATH ?? env.Path ?? '').split(path.delimiter).filter(Boolean)) {
-      const hits = await Promise.all((platform === 'win32' ? ['.exe', '.cmd'] : ['']).map((ext) => exists(path.join(dir, name + ext))));
+      const hits = await Promise.all((platform === 'win32' ? ['.exe', '.cmd'] : ['']).map((ext) => here(path.join(dir, name + ext))));
       if (hits.some(Boolean)) { found.push(name); break; }
     }
   }

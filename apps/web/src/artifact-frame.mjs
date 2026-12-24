@@ -2,7 +2,6 @@
 // the app's startup JS does not carry it: NextApp's ArtifactFrame imports it when an artifact first opens, and a visual
 // reply's chunk (next/visual.tsx) carries it.
 import { esc, md } from './helpers.mjs';
-import { KIND_NAMES, commentsText } from './artifact.mjs';
 
 // What goes into the frame: one HTML document, and the names of the runtimes it needs (dist/frame/<name>.js, fetched by
 // this page and handed over as text). Markdown goes through md (row 18: raw HTML shows as text, links are not links).
@@ -102,51 +101,3 @@ export const mountCard = (box, title, html, opts) => { const kit = opts?.kit ?? 
 export const mountVisual = (box, a, opts) => { const kit = import('./k9/kit.mjs');
   const frame = mountFrame(box, a, { ...opts, after: kit.then(m => () => m.kitTag() + m.VISUAL, () => { throw new Error('The style kit did not load'); }) });
   kit.then(m => m.kitFollow(frame), () => {}); return frame; };
-
-// modes (desktop): [{ label, on, go }], the panel's Pin and Full screen toggles.
-// Highlight and comment: select text in the frame, write a comment, Add; collect several; Send comments sends them as
-// one ordinary user message (send: the host's composer path), each under its quote. Cancel clears them. Comments live in
-// the state the host keeps, so a re-render or a reopen keeps them until they are sent or cancelled.
-export function artifactView(box, state, { page, base, send, modes }) {
-  const a = state.art;
-  state.comments ??= []; state.sel ??= '';
-  box.classList.add('art');
-  box.innerHTML = `<div class="art-bar"><span class="art-kind">${esc(KIND_NAMES[a.kind])}</span><span class="art-title">${esc(a.title)}</span><span class="art-state" role="status"></span><span class="spacer"></span>${(modes ?? []).map((m, i) =>
-    `<button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-art-mode="${i}" aria-pressed="${!!m.on?.()}">${esc(m.label)}</button>`).join('')}</div>
-    <div class="art-body"></div>
-    <form class="art-notes"><blockquote class="art-quote" hidden></blockquote><textarea rows="2" placeholder="Select text above, then comment on it" aria-label="Comment"></textarea>
-    <div class="art-acts"><button type="submit" data-slot="button" data-variant="secondary" data-size="sm" data-art-add>Add comment</button><span class="spacer"></span>
-    <button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-art-cancel>Cancel</button><button type="button" data-slot="button" data-size="sm" data-art-send>Send comments</button></div>
-    <ol class="art-list"></ol></form>`;
-  const $ = s => box.querySelector(s), quote = $('.art-quote'), ta = $('textarea'), list = $('.art-list'), status = $('.art-state');
-  const show = () => {
-    quote.hidden = !state.sel; quote.textContent = state.sel;
-    list.replaceChildren(...state.comments.map((c, i) => {
-      const li = document.createElement('li'), q = document.createElement('blockquote'), p = document.createElement('p'), x = document.createElement('button');
-      q.textContent = c.quote; q.hidden = !c.quote; p.textContent = c.text;
-      x.type = 'button'; x.textContent = '×'; x.title = 'Remove this comment'; x.setAttribute('aria-label', 'Remove this comment'); x.onclick = () => { state.comments.splice(i, 1); show(); };
-      li.append(q, p, x); return li;
-    }));
-    $('[data-art-send]').disabled = $('[data-art-cancel]').disabled = !state.comments.length;
-    $('[data-art-send]').textContent = state.comments.length > 1 ? `Send ${state.comments.length} comments` : 'Send comments';
-  };
-  const pressed = () => box.querySelectorAll('[data-art-mode]').forEach(b => b.setAttribute('aria-pressed', String(!!modes[b.dataset.artMode].on?.())));
-  box.querySelectorAll('[data-art-mode]').forEach(b => b.onclick = () => { modes[b.dataset.artMode].go(); pressed(); });
-  state.refresh = () => { pressed(); show(); }; // also the list: the phone clears comments sent from its retry card
-  ta.value = state.draft ?? ''; ta.oninput = () => { state.draft = ta.value; };
-  $('form').onsubmit = e => {
-    e.preventDefault(); const text = ta.value.trim(); if (!text) return ta.focus();
-    state.comments.push({ quote: state.sel, text }); state.sel = ''; state.draft = ta.value = ''; show();
-  };
-  ta.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('form').requestSubmit(); } };
-  $('[data-art-cancel]').onclick = () => { state.comments = []; state.sel = ''; state.draft = ta.value = ''; show(); };
-  $('[data-art-send]').onclick = async () => {
-    if (!state.comments.length) return;
-    const b = $('[data-art-send]'); b.disabled = true;
-    if (await send(commentsText(a.title, state.comments))) { state.comments = []; state.sel = ''; }
-    show();
-  };
-  mountFrame($('.art-body'), a, { page, base, onSelection: text => { if (text.trim()) { state.sel = text.trim(); show(); } },
-    onState: (kind, text) => { status.textContent = kind === 'error' ? 'Error: ' + text : ''; status.dataset.kind = kind; box.dataset.rendered = kind; } });
-  show();
-}

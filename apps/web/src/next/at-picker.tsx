@@ -40,7 +40,6 @@ export default function AtPicker({ me, chats, draft, word, patch, keys }: {
         {rows.map((c, k) => (
           <Button
             key={c.id}
-            type="button"
             variant="ghost"
             size="sm"
             data-chat={c.id}

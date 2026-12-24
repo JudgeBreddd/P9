@@ -66,12 +66,12 @@ function ChatRow({ call, w, s, end, doneWord, onOpenChat }: { call: ReturnType<t
     setBusy(false); setRsaid(r.said)
   }
   const toggle = (on: boolean, set: (v: boolean) => void, label: string, title: string, slot: string) => (
-    <Button type="button" variant="ghost" size="xs" data-slot={slot} aria-expanded={on} title={title} onClick={() => set(!on)}>{label}</Button>
+    <Button variant="ghost" size="xs" data-slot={slot} aria-expanded={on} title={title} onClick={() => set(!on)}>{label}</Button>
   )
   return (
     <div data-slot="sprint-chat-row" data-chat={w.chat} className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-1">
-        <Button type="button" variant="ghost" data-slot="sprint-chat" data-status={st} title="Open this chat" className="h-auto min-w-0 flex-1 basis-64 justify-start gap-3 px-2 py-1.5 text-left font-normal" onClick={() => onOpenChat(w.chat)}>
+        <Button variant="ghost" data-slot="sprint-chat" data-status={st} title="Open this chat" className="h-auto min-w-0 flex-1 basis-64 justify-start gap-3 px-2 py-1.5 text-left font-normal" onClick={() => onOpenChat(w.chat)}>
           {q?.total ? <Ring done={q.done} total={q.total} label={`${q.done} of ${q.total} of its items ${doneWord}`} /> : <span aria-hidden="true" className="size-10 shrink-0" />}
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-sm text-foreground">{w.key ?? w.title ?? ""}</span>
@@ -89,7 +89,7 @@ function ChatRow({ call, w, s, end, doneWord, onOpenChat }: { call: ReturnType<t
           {lists.models.length || lists.effort ? <>
             {lists.models.length > 0 && <Pick label={`${name} model`} value={model} choices={orNone(model, lists.models)} off={busy} change={(v) => setPick((p) => ({ ...p, model: v }))} />}
             {lists.effort && <Pick label={`${name} effort`} value={effort} choices={orNone(effort, lists.effort.choices)} off={busy} change={(v) => setPick((p) => ({ ...p, effort: v }))} />}
-            <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => void repick()}>Send with a message</Button>
+            <Button variant="outline" size="xs" disabled={busy} onClick={() => void repick()}>Send with a message</Button>
           </> : <span className="text-muted-foreground">Start one chat of its agent first: its models and efforts are listed here after that.</span>}
           {rsaid && <span role="status" data-slot="repick-said" className="text-muted-foreground">{rsaid}</span>}
         </div>
@@ -112,9 +112,9 @@ function ChatRow({ call, w, s, end, doneWord, onOpenChat }: { call: ReturnType<t
               {w.state === "stopped" ? muted(STOPPED, "acts-stopped")
                 : <Textarea data-acts-text rows={2} maxLength={20000} disabled={busy} value={text} onChange={(e) => setText(e.target.value)} aria-label={`Message or note to ${name}`} placeholder="A message or a note for this chat" />}
               <div className="flex flex-wrap gap-1">
-                <Button type="button" variant="outline" size="xs" title="Opens this chat, as a press on its row does" onClick={() => onOpenChat(w.chat)}>Open chat</Button>
-                {w.state !== "stopped" && (ACTS as string[][]).map(([a, label, title]) => <Button key={a} type="button" variant="outline" size="xs" data-act={a} disabled={busy} title={title} onClick={() => void act(a)}>{label}</Button>)}
-                {w.folder && <Button type="button" variant="outline" size="xs" title="Copies its folder's path, to open it in your editor" onClick={(e) => void copy(w.folder, e.currentTarget)}>Copy path</Button>}
+                <Button variant="outline" size="xs" title="Opens this chat, as a press on its row does" onClick={() => onOpenChat(w.chat)}>Open chat</Button>
+                {w.state !== "stopped" && (ACTS as string[][]).map(([a, label, title]) => <Button key={a} variant="outline" size="xs" data-act={a} disabled={busy} title={title} onClick={() => void act(a)}>{label}</Button>)}
+                {w.folder && <Button variant="outline" size="xs" title="Copies its folder's path, to open it in your editor" onClick={(e) => void copy(w.folder, e.currentTarget)}>Copy path</Button>}
               </div>
               {w.folder && muted(NO_EDITOR)}
               {muted(NO_MOVE)}
@@ -197,15 +197,15 @@ export default function SprintPage({ lead, projectId, project, onBack, onOpenCha
     <div data-slot="sprint-page" className="mt-6 flex flex-col gap-6">
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1 basis-64">
-          <Button type="button" variant="ghost" size="xs" className="-ml-2 text-muted-foreground" title="Back to the project's page" onClick={onBack}><ChevronLeftIcon /> {project}</Button>
+          <Button variant="ghost" size="xs" className="-ml-2 text-muted-foreground" title="Back to the project's page" onClick={onBack}><ChevronLeftIcon /> {project}</Button>
           <h1 className="truncate text-lg font-medium text-foreground">{end ? "Closed sprint" : "Sprint View"}{s?.sprint?.title ? ": " + s.sprint.title : ""}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{end
             ? "This sprint is closed. Its record is first: what it built and its numbers, as they stood at Close; an agent reads the same with sprint_status."
             : "Where this sprint stands, read again every few seconds; an agent reads the same with sprint_status."}</p>
         </div>
-        {!end && onScripts && <Button type="button" variant="ghost" size="sm" title="This sprint's scripts and your library: make one, remove one, keep one for other sprints, run an approved one." onClick={onScripts}>Sprint scripts</Button>}
-        <Button type="button" variant="ghost" size="sm" title={end ? "Its files, read only." : "Its roles and files, and Start again."} onClick={onSetup}>{end ? "Files" : "Setup"}</Button>
-        <Button type="button" variant="ghost" size="sm" disabled={cleaning} title="Removes this sprint's worker folders with nothing unsaved whose work is merged; the rest stay, each said with why." onClick={() => void clean()}>{cleaning ? "Cleaning…" : "Clean up worker folders"}</Button>
+        {!end && onScripts && <Button variant="ghost" size="sm" title="This sprint's scripts and your library: make one, remove one, keep one for other sprints, run an approved one." onClick={onScripts}>Sprint scripts</Button>}
+        <Button variant="ghost" size="sm" title={end ? "Its files, read only." : "Its roles and files, and Start again."} onClick={onSetup}>{end ? "Files" : "Setup"}</Button>
+        <Button variant="ghost" size="sm" disabled={cleaning} title="Removes this sprint's worker folders with nothing unsaved whose work is merged; the rest stay, each said with why." onClick={() => void clean()}>{cleaning ? "Cleaning…" : "Clean up worker folders"}</Button>
       </div>
       <div className="-mt-4 flex flex-col gap-1 text-xs text-muted-foreground">
         <p data-slot="sprint-ignored">Clean up removes a finished worker's whole folder, including files git ignores, such as build output or a local .env.</p>
@@ -228,7 +228,7 @@ export default function SprintPage({ lead, projectId, project, onBack, onOpenCha
 
         {end ? <p data-slot="sprint-closed" className="text-sm text-muted-foreground">{closedLine(end)}</p> : (
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" variant="outline" size="sm" disabled={busy} title={CLOSE_TITLE} onClick={() => setAsking(true)}>{busy ? "Working…" : "Close sprint"}</Button>
+            <Button variant="outline" size="sm" disabled={busy} title={CLOSE_TITLE} onClick={() => setAsking(true)}>{busy ? "Working…" : "Close sprint"}</Button>
             {row && <SprintControls call={call} sp={row} after={read} />}
             {said && <span role="status" data-slot="sprint-said" className="text-xs text-muted-foreground">{said}</span>}
           </div>
@@ -252,7 +252,7 @@ export default function SprintPage({ lead, projectId, project, onBack, onOpenCha
               {c.changes.length > 0 && <>
                 <p className="text-xs text-muted-foreground">A file changed since this was shown is refused.</p>
                 <div className="flex items-center gap-2">
-                  <Button type="button" size="sm" disabled={busy} onClick={() => apply(c.shown)}>{busy ? "Saving…" : "Yes, save to my folder"}</Button>
+                  <Button size="sm" disabled={busy} onClick={() => apply(c.shown)}>{busy ? "Saving…" : "Yes, save to my folder"}</Button>
                   {said && <span role="status" data-slot="sprint-said" className="text-xs text-muted-foreground">{said}</span>}
                 </div>
               </>}
@@ -272,7 +272,7 @@ export default function SprintPage({ lead, projectId, project, onBack, onOpenCha
               <li key={i.id} data-slot="owner-item" data-owner={i.done ? "closed" : "open"} className="flex items-center gap-2 px-2 py-1 text-sm">
                 <span className="min-w-0 flex-1 break-words">{i.text}</span>
                 {i.done ? pill("Closed by you") : end ? pill("Open at Close")
-                  : <Button type="button" variant="ghost" size="xs" disabled={busy} title="Closes this item. It is yours: no review and no merge is involved, and the plan's box stays as it is." onClick={() => ownerDone(i.id)}>Close</Button>}
+                  : <Button variant="ghost" size="xs" disabled={busy} title="Closes this item. It is yours: no review and no merge is involved, and the plan's box stays as it is." onClick={() => ownerDone(i.id)}>Close</Button>}
               </li>
             ))}</ul>
           </section>
@@ -306,8 +306,8 @@ export default function SprintPage({ lead, projectId, project, onBack, onOpenCha
           <DialogTitle>Close this sprint?</DialogTitle>
           <DialogDescription>{CLOSE_ASK}</DialogDescription>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setAsking(false)}>Cancel</Button>
-            <Button type="button" variant="destructive" onClick={close}>Close sprint</Button>
+            <Button variant="outline" onClick={() => setAsking(false)}>Cancel</Button>
+            <Button variant="destructive" onClick={close}>Close sprint</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

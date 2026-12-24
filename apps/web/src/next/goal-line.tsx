@@ -46,8 +46,8 @@ export function AgentGoal({ chatId, goal, running, act, small, className }: { ch
   return (
     <div data-slot="agent-goal" className={"flex shrink-0 items-center gap-1 text-xs text-muted-foreground " + (className ?? "")}>
       {st && <span data-slot="goal-state" title={goal.lastCheck ? "Last check: " + goal.lastCheck : undefined}>{st}</span>}
-      {!goal.fixed && active && <Button type="button" variant="outline" size={small ? "xs" : "sm"} className={small ? undefined : "h-9"} disabled={running || busy} title={wait ?? "A restart drops the agent's goal: send it to the agent again"} onClick={() => press("set")}>Set again</Button>}
-      {!goal.fixed && <Button type="button" variant="ghost" size={small ? "icon-xs" : "icon"} className={small ? undefined : "size-9"} disabled={running || busy} title={wait ?? "Clear the goal, here and in the agent"} aria-label="Clear the goal" onClick={() => press("clear")}><XIcon /></Button>}
+      {!goal.fixed && active && <Button variant="outline" size={small ? "xs" : "sm"} className={small ? undefined : "h-9"} disabled={running || busy} title={wait ?? "A restart drops the agent's goal: send it to the agent again"} onClick={() => press("set")}>Set again</Button>}
+      {!goal.fixed && <Button variant="ghost" size={small ? "icon-xs" : "icon"} className={small ? undefined : "size-9"} disabled={running || busy} title={wait ?? "Clear the goal, here and in the agent"} aria-label="Clear the goal" onClick={() => press("clear")}><XIcon /></Button>}
     </div>
   )
 }

@@ -5,11 +5,12 @@ import * as React from "react"
 import { createPortal } from "react-dom"
 import { ExternalLink } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { part } from "./lazy"
 import { imgSrc, webLink } from "../helpers.mjs"
 import type { GithubAnswer, MarkdownView } from "./github-reference-dialog"
 import type { PictureAt } from "./picture-view"
 
-const PictureView = React.lazy(() => import("./picture-view").then((m) => ({ default: m.PictureView })))
+const PictureView = part(() => import("./picture-view"), "PictureView")
 
 /** pictures: the ids of the GitHub pictures in body, in order; commit: the one it was published for. */
 export type Artifact = { number: number; name: string; markdown: boolean; body: string; cut: boolean; commit: string | null; pictures: string[] }
@@ -59,14 +60,14 @@ export function Artifacts({ list, head, number, choose, ...shared }: { list: Art
   if (!a) return <p className="text-muted-foreground">No artifacts.</p>
   return <div data-slot="pr-artifacts" className="flex flex-col gap-3">
     {order.length > 1 && <div role="group" aria-label="Artifacts" className="flex flex-wrap gap-1 pointer-coarse:*:h-11">
-      {order.map((x) => <Button key={x.number} type="button" variant={x === a ? "secondary" : "ghost"} size="sm" aria-pressed={x === a} className="max-w-full" onClick={() => choose(x.number)}>
+      {order.map((x) => <Button key={x.number} variant={x === a ? "secondary" : "ghost"} size="sm" aria-pressed={x === a} className="max-w-full" onClick={() => choose(x.number)}>
         <span className="truncate">{x.name}</span></Button>)}
     </div>}
     {a.commit && head && a.commit !== head && <p className="text-xs text-muted-foreground">From an older commit, <code>{a.commit.slice(0, 7)}</code></p>}
     {/* body in the key: a changed artifact starts over, so no picture of the old one stays under the new text. */}
     {a.markdown ? <Page key={a.number + a.body} a={a} {...shared} /> : <div className="flex flex-wrap items-center gap-2">
       <span className="min-w-0 break-words">{a.name}</span>
-      <Button type="button" variant="outline" size="sm" onClick={() => shared.openLink(`${shared.url}/artifacts/${a.number}`)}>Open on GitHub<ExternalLink /></Button>
+      <Button variant="outline" size="sm" onClick={() => shared.openLink(`${shared.url}/artifacts/${a.number}`)}>Open on GitHub<ExternalLink /></Button>
     </div>}
   </div>
 }
@@ -105,7 +106,7 @@ function Page({ a, pictures, openLink, Markdown }: { a: Artifact } & Shared) {
       return createPortal(n < 0 ? <Elsewhere linked={!!s.closest("a")} href={s.dataset.mdImage ?? ""} alt={alt} openLink={openLink} />
         : <Picture slot={s} alt={alt || "Picture " + (n + 1)} pic={pic(n)} load={(pressed) => load(n, pressed)} view={() => go(shown.indexOf(n))} />, s, String(i))
     })}
-    {open && <React.Suspense fallback={null}><PictureView label="Picture" over at={open} srcOf={(k) => pic(Number(k))?.src ?? ""} onAt={go} onClose={() => setOpen((p) => p && { ...p, open: false })} /></React.Suspense>}
+    {open && <PictureView label="Picture" over at={open} srcOf={(k) => pic(Number(k))?.src ?? ""} onAt={go} onClose={() => setOpen((p) => p && { ...p, open: false })} />}
   </div>
 }
 
@@ -117,7 +118,7 @@ const only = (e: React.MouseEvent, act: () => void) => { e.preventDefault(); e.s
 function Elsewhere({ href, alt, linked, openLink }: { linked: boolean; href: string; alt: string; openLink: (url: string) => void }) {
   const u = webLink(href)
   if (linked) return <>{alt || u?.href}</>
-  return u ? <><Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => openLink(u.href)}>{alt || u.href}</Button>{alt && <span className="link-host"> ({u.host})</span>}</> : <>{alt}</>
+  return u ? <><Button variant="link" size="sm" className="h-auto p-0" onClick={() => openLink(u.href)}>{alt || u.href}</Button>{alt && <span className="link-host"> ({u.host})</span>}</> : <>{alt}</>
 }
 
 function Picture({ slot, alt, pic, load, view }: { slot: HTMLElement; alt: string; pic?: Pic; load: (pressed?: boolean) => void; view: () => void }) {
@@ -130,10 +131,10 @@ function Picture({ slot, alt, pic, load, view }: { slot: HTMLElement; alt: strin
     o.observe(slot)
     return () => o.disconnect()
   }, [slot, !pic]) // eslint-disable-line react-hooks/exhaustive-deps
-  if (pic?.src) return <Button type="button" variant="ghost" data-slot="pr-picture" className="my-1 block h-auto max-w-full cursor-zoom-in p-0 pointer-coarse:h-auto"
+  if (pic?.src) return <Button variant="ghost" data-slot="pr-picture" className="my-1 block h-auto max-w-full cursor-zoom-in p-0 pointer-coarse:h-auto"
     onClick={(e) => only(e, view)}><img src={pic.src} alt={alt} className="max-w-full rounded-md border border-border" /></Button>
   return <span className="my-1 flex min-h-40 flex-col items-start justify-center gap-2 rounded-md border border-border p-3 text-xs text-muted-foreground">
     <span>{alt}</span>
-    {pic?.why ? <><span role="alert" className="text-destructive">{pic.why}</span><Button type="button" variant="outline" size="sm" onClick={(e) => only(e, () => load(true))}>Retry</Button></> : <span role="status">Reading the picture…</span>}
+    {pic?.why ? <><span role="alert" className="text-destructive">{pic.why}</span><Button variant="outline" size="sm" onClick={(e) => only(e, () => load(true))}>Retry</Button></> : <span role="status">Reading the picture…</span>}
   </span>
 }

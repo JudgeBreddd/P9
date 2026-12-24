@@ -90,6 +90,8 @@ CREATE TABLE IF NOT EXISTS turns (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS turns_end_at ON turns (end_at);`;
 
+const isCount = (n) => Number.isSafeInteger(n) && n >= 0;
+
 // The privacy gate: one ledger event (data as the object chat.mjs emitted, or the stored JSON) to the few fields derive()
 // reads, or null when the watcher has no use for it.
 export function project(event) {
@@ -124,18 +126,18 @@ export function project(event) {
       const counted = data.counted && typeof data.counted === 'object' ? data.counted : null;
       const four = counted && COUNTED.map((field) => counted[field]);
       const raw = !counted ? data.usage : { ...data.usage, ...counted,
-        totalTokens: four.every((n) => Number.isSafeInteger(n) && n >= 0) ? four.reduce((sum, n) => sum + n, 0) : null };
+        totalTokens: four.every(isCount) ? four.reduce((sum, n) => sum + n, 0) : null };
       const usage = raw && typeof raw === 'object' ? Object.fromEntries(USAGE.map(([field]) =>
-        [field, Number.isSafeInteger(raw[field]) && raw[field] >= 0 ? raw[field] : null])) : null;
+        [field, isCount(raw[field]) ? raw[field] : null])) : null;
       // sideCalls: counted is more than the reply's own usage, so the turn's counts include calls outside its main loop
       // (a compaction, a subagent, a side call), which may have run on another model than the chat's.
       const sideCalls = Boolean(counted) && COUNTED.some((field) => counted[field] !== (data.usage?.[field] ?? 0));
       // origin: where a profile chat's turn ran, the account pool (provider-usage.mjs ACCOUNTS, null for any other address)
       // and the model id the profile sent; the Cost view prices the turn by these, not by the profile as it is later.
-      const pool = typeof data.origin?.pool === 'string' && POOL.test(data.origin.pool) ? data.origin.pool : null;
-      const poolModel = typeof data.origin?.model === 'string' && POOL_MODEL.test(data.origin.model) ? data.origin.model : null;
+      const named = (word, shape) => typeof word === 'string' && shape.test(word) ? word : null;
       return { ...base, stop: data.stopReason == null ? null : STOPS.includes(data.stopReason) ? data.stopReason : 'other',
-        unprompted: data.unprompted === true, usage: usage && Object.values(usage).some((n) => n !== null) ? usage : null, sideCalls, pool, poolModel };
+        unprompted: data.unprompted === true, usage: usage && Object.values(usage).some((n) => n !== null) ? usage : null, sideCalls,
+        pool: named(data.origin?.pool, POOL), poolModel: named(data.origin?.model, POOL_MODEL) };
     }
     case 'error': {
       const message = String(data.message ?? '');
@@ -199,25 +201,23 @@ export function derive(state, event) {
 function close(chat, turn, event, outcome, end, unprompted = event.unprompted === true) {
   chat.open = null;
   chat.turns += 1;
-  const usage = event.type === 'turn-end' ? event.usage : null;
+  const reply = event.type === 'turn-end' ? event : null, usage = reply?.usage;
   const tokens = Object.fromEntries(USAGE.map(([field, column]) => [column, usage?.[field] ?? null]));
   const share = tokens.input_tokens === null || tokens.cached_read_tokens === null ? null
     : tokens.cached_read_tokens / (tokens.input_tokens + tokens.cached_read_tokens + (tokens.cached_write_tokens ?? 0));
   const kinds = Object.fromEntries(KINDS.map((kind) => ['tools_' + kind, 0]));
-  let toolMs = 0;
-  for (const tool of turn.tools.values()) { kinds['tools_' + tool.kind] += 1; toolMs += Math.max(0, (tool.end ?? end) - tool.start); }
-  let waitMs = 0;
-  for (const wait of turn.waits.values()) waitMs += Math.max(0, (wait.end ?? end) - wait.start);
+  for (const tool of turn.tools.values()) kinds['tools_' + tool.kind] += 1;
+  const spent = (spans) => [...spans.values()].reduce((sum, span) => sum + Math.max(0, (span.end ?? end) - span.start), 0);
   return {
     key: turn.key, conversation: event.conversation, end_cursor: event.cursor, deriver: DERIVER, outcome, unprompted: unprompted ? 1 : 0,
-    steers: turn.steers, stop_reason: event.type === 'turn-end' ? event.stop : null,
+    steers: turn.steers, stop_reason: reply?.stop ?? null,
     error_code: event.type === 'error' ? event.code : event.type === 'exited' ? 'exited' : null,
     provider: chat.provider, model: turn.model, model_source: turn.set ? 'set' : turn.model === null ? 'missing' : 'carried', profile: chat.profile ? 1 : 0,
-    pool: event.type === 'turn-end' ? event.pool ?? null : null, pool_model: event.type === 'turn-end' ? event.poolModel ?? null : null,
+    pool: reply?.pool ?? null, pool_model: reply?.poolModel ?? null,
     folder_id: chat.folder, turn_number: chat.turns, start_at: turn.start, end_at: end,
     first_output_ms: turn.output === null ? null : turn.output - turn.start, total_ms: end - turn.start,
-    tool_count: turn.tools.size, tool_ms: toolMs, approval_wait_ms: waitMs, ...kinds,
-    usage: usage ? 1 : 0, side_calls: event.type === 'turn-end' && event.sideCalls ? 1 : 0, ...tokens,
+    tool_count: turn.tools.size, tool_ms: spent(turn.tools), approval_wait_ms: spent(turn.waits), ...kinds,
+    usage: usage ? 1 : 0, side_calls: reply?.sideCalls ? 1 : 0, ...tokens,
     // Rounded to 6 places so a hand-worked fixture can state it exactly.
     cache_read_share: share === null || !Number.isFinite(share) ? null : Math.round(share * 1e6) / 1e6,
     layers: 'baseline',
@@ -272,10 +272,11 @@ export function findCgroup(root = '/sys/fs/cgroup') {
   } catch { return { reason: 'no-cgroup-v2' }; }
 }
 
-const usageOf = (text) => { const match = /^usage_usec (\d+)$/m.exec(text); if (!match) throw Object.assign(new Error('no usage_usec'), { code: 'EBADMSG' }); return Number(match[1]); };
-const numberOf = (text) => { const value = Number(String(text).trim()); if (!Number.isSafeInteger(value) || value < 0) throw Object.assign(new Error('not a count'), { code: 'EBADMSG' }); return value; };
+const numberOf = (text) => { const value = Number(text?.trim() ?? NaN); if (!isCount(value)) throw Object.assign(new Error('not a count'), { code: 'EBADMSG' }); return value; };
+const usageOf = (text) => numberOf(/^usage_usec (\d+)$/m.exec(text)?.[1]);
 const readCpu = async (dir) => usageOf(await readFile(path.join(dir, 'cpu.stat'), 'utf8'));
 // memory.peak through a kept handle: pread at 0, so the value is the one this handle's reset started (kernel 6.12+).
+const peakFile = (dir, flags) => openFile(path.join(dir, 'memory.peak'), flags);
 const readPeak = async (handle) => { const buffer = Buffer.alloc(32); const { bytesRead } = await handle.read(buffer, 0, 32, 0); return numberOf(buffer.toString('utf8', 0, bytesRead)); };
 
 // Main thread: start the writer. ledgerFile is the ledger's path (the worker reads it read-only to replay), file is
@@ -333,11 +334,11 @@ export function startTelemetry({ ledgerFile, file, samplesFile = path.join(path.
       const dir = scopeDir(measure.unit);
       try { measure.cpu = await readCpu(dir); } catch (error) { measure.cpuReason = reasonOf(error, 'start'); }
       try {
-        measure.peak = await openFile(path.join(dir, 'memory.peak'), 'r+');
+        measure.peak = await peakFile(dir, 'r+');
         try { await measure.peak.write('reset\n'); measure.basis = 'turn'; } catch { measure.basis = 'scope-start'; counts.readFailures += 1; }
       } catch {
         // No reset (a kernel before 6.12 refuses the write, or the file is read-only): the peak since the scope began.
-        try { measure.peak = await openFile(path.join(dir, 'memory.peak'), 'r'); measure.basis = 'scope-start'; } catch (error) { measure.peakReason = reasonOf(error, 'start'); }
+        try { measure.peak = await peakFile(dir, 'r'); measure.basis = 'scope-start'; } catch (error) { measure.peakReason = reasonOf(error, 'start'); }
       }
     })().catch(() => { counts.resourceErrors += 1; });
     track(measure.ready);
@@ -360,7 +361,7 @@ export function startTelemetry({ ledgerFile, file, samplesFile = path.join(path.
           const dir = scopeDir(endUnit);
           try { row.cpu_usec = await readCpu(dir); } catch (error) { cpuReason = reasonOf(error, 'end'); }
           let handle = null;
-          try { handle = await openFile(path.join(dir, 'memory.peak'), 'r'); row.mem_peak_bytes = await readPeak(handle); row.peak_basis = 'turn'; }
+          try { handle = await peakFile(dir, 'r'); row.mem_peak_bytes = await readPeak(handle); row.peak_basis = 'turn'; }
           catch (error) { peakReason = reasonOf(error, 'end'); } finally { await handle?.close().catch(() => {}); }
         } else {
           if (measure.cpuReason) cpuReason = measure.cpuReason;
@@ -435,6 +436,7 @@ export function startTelemetry({ ledgerFile, file, samplesFile = path.join(path.
 }
 
 const CORRUPT = new Set([11, 26]); // SQLITE_CORRUPT, SQLITE_NOTADB
+const words = (error) => error.errstr ?? error.message;
 
 // One SQLite file the worker writes: WAL, busy_timeout and user_version. An unknown version, a failed quick_check or a
 // corrupt error renames it (with its -wal and -shm) aside under a timestamped name, at most 5 times per start, and a new
@@ -453,7 +455,16 @@ function sqliteFile(file, version, tables, aside, stats, errorKey, onOpen, ready
   // ready() false: a new file stays at user_version 0 until stamp() (the turns file, after its first full replay).
   store.stamp = () => {
     try { if (store.db?.prepare('PRAGMA user_version').get().user_version === 0) store.db.exec('PRAGMA user_version = ' + version); }
-    catch (error) { stats[errorKey] = error.errstr ?? error.message; }
+    catch (error) { stats[errorKey] = words(error); }
+  };
+  // work in one transaction; what stopped it, or undefined.
+  store.write = (work) => {
+    try { store.db.exec('BEGIN IMMEDIATE'); work(); store.db.exec('COMMIT'); }
+    catch (error) {
+      stats[errorKey] = words(error);
+      try { if (store.db?.isTransaction) store.db.exec('ROLLBACK'); } catch {}
+      return error;
+    }
   };
   store.opened = () => {
     if (store.db) return true;
@@ -467,7 +478,7 @@ function sqliteFile(file, version, tables, aside, stats, errorKey, onOpen, ready
       onOpen(store.db);
       return true;
     } catch (error) {
-      stats[errorKey] = error.errstr ?? error.message;
+      stats[errorKey] = words(error);
       if (store.corrupt(error) && aside.length < 5) { store.setAside(); return store.opened(); }
       try { store.db?.close(); } catch {}
       store.db = null;
@@ -503,24 +514,17 @@ function runWorker({ ledgerFile, file, samplesFile, delayMs, cgroup, sampleMs, c
       if (keys.length && !inSamples(keys.length, 'droppedResources', () => statements.unresource.run(JSON.stringify(keys)))) return;
       stats.rowsForgotten += Number(turns.db.prepare('DELETE FROM turns WHERE conversation IN (SELECT value FROM json_each(?))').run(list).changes);
       owed = new Set();
-    } catch (error) { stats.lastError = error.errstr ?? error.message; }
+    } catch (error) { stats.lastError = words(error); }
   };
   const write = (rows) => {
     if (!rows.length) return;
     if (!turns.opened()) { stats.droppedRows += rows.length; return; }
     if (delayMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
-    try {
-      turns.db.exec('BEGIN IMMEDIATE');
-      let written = 0;
-      for (const row of rows) written += Number(insert.run(...COLUMNS.map((column) => row[column])).changes);
-      turns.db.exec('COMMIT');
-      stats.rowsWritten += written;
-    } catch (error) {
-      stats.lastError = error.errstr ?? error.message;
-      try { if (turns.db?.isTransaction) turns.db.exec('ROLLBACK'); } catch {}
-      if (turns.corrupt(error) && stats.setAside.length < 5) { turns.setAside(); state = freshState(); catchUp(); return; }
-      stats.droppedRows += rows.length; // replay at the next start writes them
-    }
+    let written = 0;
+    const error = turns.write(() => { for (const row of rows) written += Number(insert.run(...COLUMNS.map((column) => row[column])).changes); });
+    if (!error) stats.rowsWritten += written;
+    else if (turns.corrupt(error) && stats.setAside.length < 5) { turns.setAside(); state = freshState(); catchUp(); }
+    else stats.droppedRows += rows.length; // replay at the next start writes them
   };
   // Replay: every ledger event after state.cursor through derive(). From the start each time the worker starts, so a turn's
   // number and carried model never depend on an earlier run; INSERT OR IGNORE on the start cursor keeps rows single.
@@ -540,12 +544,11 @@ function runWorker({ ledgerFile, file, samplesFile, delayMs, cgroup, sampleMs, c
         FROM events WHERE cursor > ? AND (type IN ('turn-end', 'error', 'exited', 'interrupted', 'user', 'config', 'created', 'approval', 'question', 'answered', 'deleted')
           OR (type = 'update' AND (instr(data, '"tool_call"') > 0 OR (instr(data, '"tool_call_update"') > 0 AND (instr(data, '"completed"') > 0 OR instr(data, '"failed"') > 0)))))
         ORDER BY cursor LIMIT 5000`);
-      const firstChunk = ledger.prepare(`SELECT at FROM events WHERE conversation = ? AND cursor > ? AND cursor < ? AND type = 'update'
+      // When a chat's reply first (or last) wrote words between two cursors.
+      const chunk = (order) => ledger.prepare(`SELECT at FROM events WHERE conversation = ? AND cursor > ? AND cursor < ? AND type = 'update'
         AND (instr(data, '"agent_message_chunk"') > 0 OR instr(data, '"agent_thought_chunk"') > 0)
-        AND json_valid(data) AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'agent_thought_chunk') ORDER BY cursor LIMIT 1`);
-      const lastChunk = ledger.prepare(`SELECT at FROM events WHERE conversation = ? AND cursor > ? AND cursor < ? AND type = 'update'
-        AND (instr(data, '"agent_message_chunk"') > 0 OR instr(data, '"agent_thought_chunk"') > 0)
-        AND json_valid(data) AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'agent_thought_chunk') ORDER BY cursor DESC LIMIT 1`);
+        AND json_valid(data) AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'agent_thought_chunk') ORDER BY cursor ${order} LIMIT 1`);
+      const firstChunk = chunk('ASC'), lastChunk = chunk('DESC');
       const maxCur = ledger.prepare('SELECT COALESCE(MAX(cursor), 0) AS n FROM events');
       for (;;) {
         const events = page.all(state.cursor);
@@ -554,19 +557,11 @@ function runWorker({ ledgerFile, file, samplesFile, delayMs, cgroup, sampleMs, c
         for (const event of events) {
           const derived = derive(state, project(event));
           for (const r of derived) {
-            if (!r.unprompted && r.end_cursor > r.key) {
-              const first = firstChunk.get(r.conversation, r.key, r.end_cursor);
-              if (first && (r.first_output_ms === null || Number(first.at) - r.start_at < r.first_output_ms)) {
-                r.first_output_ms = Number(first.at) - r.start_at;
-              }
-              if (r.outcome === 'cut-off') {
-                const last = lastChunk.get(r.conversation, r.key, r.end_cursor);
-                if (last && Number(last.at) > r.end_at) {
-                  r.end_at = Number(last.at);
-                  r.total_ms = r.end_at - r.start_at;
-                }
-              }
-            }
+            if (r.unprompted || r.end_cursor <= r.key) continue;
+            const span = [r.conversation, r.key, r.end_cursor], first = firstChunk.get(...span);
+            if (first) r.first_output_ms = Math.min(r.first_output_ms ?? Infinity, Number(first.at) - r.start_at);
+            const last = r.outcome === 'cut-off' && lastChunk.get(...span);
+            if (last) { r.end_at = Math.max(r.end_at, Number(last.at)); r.total_ms = r.end_at - r.start_at; }
           }
           rows.push(...derived);
           state.cursor = Math.max(state.cursor, Number(event.cursor));
@@ -578,14 +573,13 @@ function runWorker({ ledgerFile, file, samplesFile, delayMs, cgroup, sampleMs, c
       // Backfill chunk timestamps for turns still open at the end of catchUp so a later live turn-end keeps first_output_ms and last.
       for (const [conv, chat] of state.conversations) {
         if (!chat.open) continue;
-        const first = firstChunk.get(conv, chat.open.key, state.cursor + 1);
-        if (first && (chat.open.output === null || Number(first.at) < chat.open.output)) chat.open.output = Number(first.at);
-        const last = lastChunk.get(conv, chat.open.key, state.cursor + 1);
-        if (last && Number(last.at) > chat.open.last) chat.open.last = Number(last.at);
+        const { open } = chat, span = [conv, open.key, state.cursor + 1], first = firstChunk.get(...span), last = lastChunk.get(...span);
+        if (first) open.output = Math.min(open.output ?? Infinity, Number(first.at));
+        if (last) open.last = Math.max(open.last, Number(last.at));
       }
       if (fromStart && stats.droppedRows === dropped) whole = dropped;
       if (isWhole()) turns.stamp();
-    } catch (error) { stats.lastError = error.errstr ?? error.message; }
+    } catch (error) { stats.lastError = words(error); }
   };
 
   // The samples file. Its failures are counted in stats and never reach the turns file or the chat.
@@ -603,15 +597,11 @@ function runWorker({ ledgerFile, file, samplesFile, delayMs, cgroup, sampleMs, c
     };
   });
   const inSamples = (count, drop, work) => {
-    if (!samples.opened()) { stats[drop] += count; return false; }
-    try { samples.db.exec('BEGIN IMMEDIATE'); work(); samples.db.exec('COMMIT'); return true; }
-    catch (error) {
-      stats.samplesError = error.errstr ?? error.message;
-      try { if (samples.db?.isTransaction) samples.db.exec('ROLLBACK'); } catch {}
-      if (samples.corrupt(error) && stats.samplesSetAside.length < 5) samples.setAside();
-      stats[drop] += count;
-      return false;
-    }
+    const opened = samples.opened(), error = opened && samples.write(work);
+    if (opened && !error) return true;
+    if (error && samples.corrupt(error) && stats.samplesSetAside.length < 5) samples.setAside();
+    stats[drop] += count;
+    return false;
   };
   const writeResources = (rows) => {
     if (!rows?.length) return;

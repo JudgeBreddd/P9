@@ -5,10 +5,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { RAISE, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
+import { ID as UUID, RAISE, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
 import { checkpoint } from './checkpoint.mjs';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const WEEK = 7 * 24 * 3600 * 1000;
 // Rows are kept forever, so a remote device gets a rate: 600 new operation IDs an hour (10 a minute sustained).
 // ponytail: an hourly cap per device bounds growth to ~0.8 GB a device a year at worst; add pruning if that ever matters.
@@ -144,10 +143,27 @@ function compact(db, file) {
 // The longest quick note, in UTF-16 units, as a textarea's maxLength counts them.
 export const NOTE_MAX = 20000;
 
+// The ledger's prefs table: one text per key. json and put read and save a value as JSON; json gives the fallback for a
+// key that is missing or cannot be read.
+export function prefsOf(db) {
+  const get = (key) => db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value;
+  const set = (key, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+  const json = (key, fallback = null) => { try { return JSON.parse(get(key) ?? 'null') ?? fallback; } catch { return fallback; } };
+  const put = (key, value) => set(key, JSON.stringify(value));
+  const drop = (key) => db.prepare('DELETE FROM prefs WHERE key = ?').run(key);
+  return { get, set, json, put, drop };
+}
+
+// Writes that belong together: all of them are kept, or none.
+export function together(db, write) {
+  db.exec('BEGIN');
+  try { write(); db.exec('COMMIT'); } catch (error) { try { db.exec('ROLLBACK'); } catch {} throw error; }
+}
+
 export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   const marker = file + '.migrating';
   if (file !== ':memory:' && existsSync(marker)) { replaceWith(file, readFileSync(marker, 'utf8')); rmSync(marker); }
-  const db = new DatabaseSync(file);
+  const db = new DatabaseSync(file), prefs = prefsOf(db);
   const version = db.prepare('PRAGMA user_version').get().user_version;
   if (version > steps.length) { db.close(); throw new Error(`state-schema-newer: ${file} is schema ${version}; this build reads up to ${steps.length}. Install the newer P9, or roll back its state (scripts/rollback.mjs).`); }
   // WAL with synchronous = NORMAL: every commit survives a process crash or SIGKILL (the WAL is appended before the commit
@@ -430,13 +446,13 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     },
     // One quick note per chat, { text, rev }. Not an event: history, search and memory never read it.
     quickNote(id) {
-      const value = db.prepare('SELECT value FROM prefs WHERE key = ?').get('quick-note:' + id)?.value;
+      const value = prefs.get('quick-note:' + id);
       return value ? JSON.parse(value) : { text: '', rev: 0 };
     },
     // The rev stays on an emptied note, so a device still holding the old text is told it changed.
     setQuickNote(id, text) {
       const note = { text, rev: this.quickNote(id).rev + 1 };
-      db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('quick-note:' + id, JSON.stringify(note));
+      prefs.put('quick-note:' + id, note);
       return note;
     },
     // O35: a chat's events and row go in one transaction. Returned: what it had spent (its own fold, for the 'deleted'
@@ -451,22 +467,20 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       const hashes = statements.photos.all(id).map((row) => row.hash).filter((hash) => typeof hash === 'string');
       // O191: the 'deleted' event carries the chat's profile, so its spend stays on the profile's row (chat.mjs drops its prefs next).
       let profile = null;
-      try { const p = JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('profile:' + id)?.value ?? 'null'); if (typeof p?.id === 'string') profile = { id: p.id, name: String(p.name) }; } catch {}
+      try { const p = JSON.parse(prefs.get('profile:' + id) ?? 'null'); if (typeof p?.id === 'string') profile = { id: p.id, name: String(p.name) }; } catch {}
       // The running fold reads up to now first, so every row of this chat is in it when it gives them back below.
       foldUsage();
       let unused;
-      db.exec('BEGIN');
-      try {
+      together(db, () => {
         // Keep anonymous cursor placeholders so readers can distinguish deletion from lost history.
         db.prepare("UPDATE events SET conversation = '', type = 'deleted-cursor', data = '{}', at = 0 WHERE conversation = ?").run(id);
         db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
-        db.prepare('DELETE FROM prefs WHERE key = ?').run('quick-note:' + id);
+        prefs.drop('quick-note:' + id);
         forgetSearch(id); // a deleted chat's words leave the search index with it
         // Only a chat that named photos asks which are still named, and only rows that name any are parsed.
         const still = new Set(hashes.length ? statements.named.all(JSON.stringify(hashes)).map((row) => row.hash) : []);
         unused = hashes.filter((hash) => !still.has(hash));
-        db.exec('COMMIT');
-      } catch (error) { db.exec('ROLLBACK'); throw error; }
+      });
       const from = profile ? fold.profiles.get(profile.id) ?? fold : fold;
       from.totals.inputTokens -= totals.inputTokens; from.totals.outputTokens -= totals.outputTokens; from.totals.cachedTokens -= totals.cachedTokens;
       from.samples -= samples; fold.discarded -= discarded; from.costs.delete(id); fold.contexts.delete(id);

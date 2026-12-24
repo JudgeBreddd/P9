@@ -5,13 +5,12 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { Row } from "./settings"
+import { Row, Section } from "./settings"
 import { ownCall } from "./phone-chat.mjs"
 import { say } from "./say"
 import { missionKeys, missionShown, missionValue } from "../mission-files.mjs"
 import { WIZ_ERR } from "../wiz-err.mjs"
 
-const p9 = () => (window as any).p9
 // mission-files.mjs's tips name Mission Control, which /next does not have; the same tips for Bento.
 const TIPS: Record<string, string> = {
   primary: "Folder of your main project, or a file that names it (for Bento's Main Project card and the Chat Focus Files pane).",
@@ -38,7 +37,7 @@ export default function BentoPage() {
     if (r.status === 200) { setFiles(r.body?.settings ?? {}); setErrs((e) => ({ ...e, [k]: "" })) } else setErrs((e) => ({ ...e, [k]: why(r) }))
   }
   const pick = async (k: string, kind: string) => {
-    const got = await p9().pickFolder(kind).catch(() => undefined)
+    const got = await window.p9.pickFolder(kind).catch(() => undefined)
     if (got === undefined) return
     if (got === null || got === "") return say({ kind: "bento-files", txt: WIZ_ERR[got === "" ? "pick-root" : "pick-outside"].join(" "), level: "warn" }, true)
     put(k, got)
@@ -46,8 +45,7 @@ export default function BentoPage() {
   if (files === undefined) return null
   if (files === null) return <p className="py-2 text-xs text-muted-foreground">P9 did not answer, so Bento's files are not shown. Open Settings again in a moment.</p>
   return (
-    <div data-slot="bento-files" className="flex flex-col divide-y divide-border">
-      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Bento files</span>
+    <Section slot="bento-files" title="Bento files">
       {(missionKeys() as [string, string, string][]).map(([k, name, kind]) => {
         const shown = missionShown(k, files[k]), leave = (text: string) => { if (text !== shown) put(k, missionValue(k, text)); else if (errs[k]) setErrs((e) => ({ ...e, [k]: "" })) }
         return (
@@ -57,12 +55,12 @@ export default function BentoPage() {
                   defaultValue={shown} onBlur={(e) => leave(e.target.value)} />
               : <Input key={shown} aria-label={name} aria-invalid={!!errs[k] || undefined} title={shown} maxLength={400} autoComplete="off" spellCheck={false} className="w-72 font-mono text-xs"
                   defaultValue={shown} onBlur={(e) => leave(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur() }} />}
-            {p9()?.pickFolder && (kind ? <Button variant="outline" size="sm" aria-label={"Pick " + name} onClick={() => pick(k, kind)}>Pick</Button>
+            {window.p9?.pickFolder && (kind ? <Button variant="outline" size="sm" aria-label={"Pick " + name} onClick={() => pick(k, kind)}>Pick</Button>
               : <Button variant="outline" size="sm" aria-hidden tabIndex={-1} className="invisible">Pick</Button>) /* an unseen Pick keeps the boxes in one column */}
           </Row>
         )
       })}
       <p className="py-2 text-xs text-muted-foreground">The old file is kept as settings.json.bak.</p>
-    </div>
+    </Section>
   )
 }

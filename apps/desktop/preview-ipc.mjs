@@ -12,12 +12,15 @@ import { previewUrl } from '../../packages/protocol/index.mjs';
 import { health } from '../../scripts/teh.mjs';
 import { forwardPath } from './remote.mjs';
 import { askPreview, previewProxy } from '../server/preview-sock.mjs';
+import { LOCKED, noPopups } from './native.mjs';
+import { flag, isPlace, object, placed, text } from './route.mjs';
 
 // Every host straight, except loopback (<-loopback> drops Chromium's own loopback bypass), which goes to the proxy;
 // link-local stays straight.
 const BYPASS = '*,<-loopback>,169.254.0.0/16,fe80::/10';
 
 export function previewIpc(outer) {
+  const { onPage } = outer;
   // asked: the address the shell last opened; origin: what the view is held to; proxy: the remote page's (previewProxy);
   // cancel: the open's signal, aborted by its close.
   // shut: one more on each close from outside (the panel, the window's page, a machine switch), so an ask made before it
@@ -38,13 +41,11 @@ export function previewIpc(outer) {
     s.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     s.setPermissionCheckHandler(() => false);
     s.on('will-download', (event) => event.preventDefault());
-    const v = view = new WebContentsView({ webPreferences: { session: s, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
-      allowRunningInsecureContent: false, webviewTag: false } });
+    const v = view = new WebContentsView({ webPreferences: { session: s, ...LOCKED } });
     const stay = (event, url) => { try { if (new URL(url).origin === origin) return; } catch {} event.preventDefault(); };
-    view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    noPopups(view.webContents);
     view.webContents.on('will-navigate', (event) => stay(event, event.url));
     view.webContents.on('will-redirect', (event) => { if (event.isMainFrame) stay(event, event.url); });
-    view.webContents.on('will-attach-webview', (event) => event.preventDefault());
     // Open preview on run opens it as the command starts, often before its server listens: refused or empty, the page is
     // asked again each second for 30 s. On a remote, nothing listening there yet is the proxy's refusal (-120).
     view.webContents.on('did-fail-load', (_event, code, _text, url, main) => {
@@ -72,16 +73,11 @@ export function previewIpc(outer) {
   // One ask at a time: a resize landing while an open still waits on the tunnel must not start a second open or load
   // twice. A close skips the line: it fires the waiting open's signal at once.
   let queue = Promise.resolve();
-  ipcMain.handle('p9:preview', (event, ...args) => {
-    const [p] = args, whole = (v) => Number.isSafeInteger(v) && v >= 0 && v <= 100000;
-    // From the page the window shows (fromPage): /next.
-    if (!outer.fromPage(event)
-        || args.length !== 1 || !p || typeof p !== 'object'
-        || !(p.url === null || (typeof p.visible === 'boolean' && (!p.visible || (typeof p.url === 'string' && ['x', 'y', 'width', 'height'].every((k) => whole(p[k]))))))) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:preview', onPage([(p) => object(p) && (p.url === null || flag(p.visible) && (!p.visible || text(p.url) && isPlace(p)))], (p) => {
     if (p.url === null) { shutAll(); return { ok: true }; }
     const mine = shut;
     return (queue = queue.catch(() => {}).then(() => (mine === shut ? preview(p) : { ok: true })));
-  });
+  }));
   const preview = async (p) => {
     if (!p.visible) { view?.setVisible(false); return { ok: true }; }
     const at = previewUrl(p.url);
@@ -100,8 +96,7 @@ export function previewIpc(outer) {
       if (signal.aborted) return { ok: true };
       v.webContents.loadURL(loaded).catch(() => {}); // a page that does not answer shows its own error; Reload tries again
     }
-    const z = outer.window.webContents.getZoomFactor(), px = (n) => Math.round(n * z);
-    view.setBounds({ x: px(p.x), y: px(p.y), width: px(p.width), height: px(p.height) });
+    view.setBounds(placed(p, outer.window.webContents.getZoomFactor()));
     view.setVisible(true);
     return { ok: true, url: view.webContents.getURL() || null };
   };

@@ -4,13 +4,13 @@
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
+import { keepKey, readKey } from "../browser.mjs"
 // setupDone and STEP_NAMES are kept here, out of setup-steps.tsx, so the startup code stays in the next-bundle budget.
 // pick: an agent installed or signed in; off Linux tmux is null and counts as done.
 export function setupDone(s: any): Record<string, boolean> { return { workspace: s.writable, pick: !!(s.claudeCli || s.codexCli || s.agyCli || s.claude || s.codex || s.agy), agents: !!(s.claude || s.codex || s.agy), mission: (!s.settingsPresent && !s.found?.registry && !s.found?.waiting) || s.settings && s.agentsFile !== false && s.registryFile !== false && !(s.agentsFile === null && s.registryFile === null && (s.found?.registry || s.found?.waiting)), terminal: s.tmux !== false }; }
 export const STEP_NAMES: Record<string, string> = { workspace: 'workspace folder', agents: 'agent sign-in', mission: 'Bento files', terminal: 'terminal' };
 
 export type Setup = Record<string, any> | null
-const p9 = () => (window as any).p9
 let setup: Setup = null, open = false, startAt: string | null = null, expired: string | null = null
 const listeners = new Set<() => void>()
 const tell = () => listeners.forEach((fn) => fn())
@@ -26,10 +26,10 @@ const failing = (s: Setup) => !!s && rowsOf(s).some((r) => !r.done)
 
 // /setup through the chat bridge; null when the daemon does not answer, or this window runs on a remote that does not.
 export async function loadSetup(): Promise<Setup> {
-  if (!p9()?.chat) return null
-  const st = await p9().getStatus?.().catch(() => null)
+  if (!window.p9?.chat) return null
+  const st = await window.p9.getStatus?.().catch(() => null)
   if (st?.mode === "server" && st.status !== "ok") return null
-  const r = await p9().chat("setup", {}).catch(() => null)
+  const r = await window.p9.chat("setup", {}).catch(() => null)
   return r?.status === 200 ? r.body : null
 }
 export const setupStore = {
@@ -57,16 +57,15 @@ export function useSetupRow() {
   return { title: `Set up · ${rows.length - left.length} of ${rows.length} done`, sub: left.map((r) => r.name).join(" · ") }
 }
 
-const skipped = () => { try { return localStorage.getItem("p9-welcome-skipped") === "1" } catch { return false } }
-export const skipSetup = () => { try { localStorage.setItem("p9-welcome-skipped", "1") } catch { /* private window */ } }
+export const skipSetup = () => keepKey("p9-welcome-skipped", "1")
 // The first start (the same mark the old screen keeps, so a computer already set up there is not asked again): the
 // wizard opens itself while a check fails and setup was not skipped. Every start reads /setup once for the bell's row.
 export async function firstStart() {
-  if (!p9()?.chat) return
+  if (!window.p9?.chat) return
   let walked = true
-  if (p9().firstRun !== false) try { walked = !!localStorage.getItem("p9-walked"); localStorage.setItem("p9-walked", "1") } catch { /* private window */ }
+  if (window.p9.firstRun !== false) try { walked = !!localStorage.getItem("p9-walked"); localStorage.setItem("p9-walked", "1") } catch { /* private window */ }
   await checkSetup()
-  if (!walked && !skipped() && failing(setup)) openSetup()
+  if (!walked && readKey("p9-welcome-skipped") !== "1" && failing(setup)) openSetup()
 }
 
 const Wizard = () => import("./setup-steps")

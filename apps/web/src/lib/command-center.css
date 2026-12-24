@@ -137,7 +137,6 @@
   background: var(--horizon); -webkit-background-clip: text; background-clip: text; color: transparent;
 }
 [data-theme="event-horizon-prime"] :is(.mdl-head h2, .panel h3) { font-family: var(--display); font-style: italic; font-weight: 400; letter-spacing: 0; text-transform: none; }
-[data-theme="event-horizon-prime"] .mdl-head h2 { font-size: 17px; }
 [data-theme="event-horizon-prime"] .panel h3 { font-size: 17px; }
 /* the clip would hide the count and the muted host name inside a heading: give them their own colour */
 [data-theme="event-horizon-prime"] .panel h3 :is(.n, .muted) { -webkit-text-fill-color: currentColor; font-family: "Space Grotesk", system-ui, sans-serif; font-style: normal; font-size: 12px; }
@@ -167,13 +166,6 @@
   box-shadow: var(--lift), 0 0 26px -8px var(--destructive);
 }
 
-/* ---- The halo orbits: a blue, amber and violet light circling the edge until it's handled ---- */
-[data-theme="event-horizon-prime"] .fx-halo > .halo { padding: 1.5px; }
-[data-theme="event-horizon-prime"] .fx-halo > .halo > i {
-  background: conic-gradient(transparent 0 40%, var(--primary) 62%, oklch(0.95 0.1 75) 75%, var(--glow2) 86%, transparent 100%);
-  animation-duration: 3.6s;
-}
-
 /* ---- Accents: counts, the bell, the rail, tabs, meters ---- */
 [data-theme="event-horizon-prime"] .card .n { background: var(--horizon); color: oklch(0.15 0.02 260); box-shadow: 0 0 14px color-mix(in oklch, var(--primary) 70%, transparent), inset 0 1px 0 oklch(1 0 0 / 0.5); }
 [data-theme="event-horizon-prime"] .rail .bell b { background: var(--amber); color: oklch(0.15 0.02 260); box-shadow: 0 0 10px var(--amber); }
@@ -186,8 +178,6 @@
 [data-theme="event-horizon-prime"] .tab[aria-selected="true"]::before { content: ""; position: absolute; inset: 7px 2px; border-radius: 9px; background: color-mix(in oklch, var(--primary) 9%, transparent); z-index: -1; }
 [data-theme="event-horizon-prime"] .tree button[aria-current="true"] { background: linear-gradient(90deg, color-mix(in oklch, var(--primary) 18%, transparent), transparent); box-shadow: inset 2px 0 0 var(--primary); }
 [data-theme="event-horizon-prime"] .tree .mod { box-shadow: 0 0 8px var(--warn); }
-[data-theme="event-horizon-prime"] .fx-meter > span { background: linear-gradient(90deg, var(--primary), var(--glow2)); box-shadow: 0 0 10px var(--primary); }
-[data-theme="event-horizon-prime"] .fx-meter[data-hot] > span { background: linear-gradient(90deg, var(--primary), var(--amber)); box-shadow: 0 0 10px var(--amber); }
 
 /* ---- Main buttons: the horizon gradient, a lit top edge and a glow (the green click flash and your plain approval buttons still win) ---- */
 [data-theme="event-horizon-prime"] [data-slot="button"][data-variant="default"]:not(.done, [data-approve]) {

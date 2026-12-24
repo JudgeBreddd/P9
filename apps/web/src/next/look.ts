@@ -3,10 +3,11 @@
 // not offered and a light-and-dark one shows its dark colours. Kept per device (localStorage). The Dev Focus editor gets
 // the colours too (desktop only: window.p9.look).
 // The list of themes is in theme-choices.ts, loaded by Settings only: it is not in the JS /next parses at start.
+import { keepKey, readKey } from "../browser.mjs"
 
 const KEY = "p9-next-theme"
 export function savedTheme(): string {
-  try { return localStorage.getItem(KEY) ?? "" } catch { return "" }
+  return readKey(KEY) ?? ""
 }
 
 // The space art in the left bar (space-art.tsx): on until turned off, per device. It is drawn for P9's own colours, so a theme hides it.
@@ -42,7 +43,7 @@ export function applyTheme(id: string, save = true) {
   // An id /next does not offer (no theme by that name, or one with no dark colours in next-themes.css) is dropped: DUWOP's shared
   // dark rule builds the colours from a theme's own --nc and --nh, so under an unknown id they come out empty.
   if (id && set()) { html.dataset.theme = id; if (!set()) { delete html.dataset.theme; id = "" } }
-  if (save) try { localStorage.setItem(KEY, id) } catch { /* a private window: this visit only */ }
+  if (save) keepKey(KEY, id) // a private window: this visit only
   artChanged()
-  ;(window as any).p9?.look?.(editorLook()).catch(() => {})
+  window.p9?.look?.(editorLook()).catch(() => {})
 }

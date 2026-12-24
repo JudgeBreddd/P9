@@ -27,6 +27,9 @@ export const TOOL_NAMES = ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy'
 export const INSTALL_NAMES = [...TOOL_NAMES, 'ELECTRON_GET_USE_PROXY', 'ELECTRON_MIRROR', 'ELECTRON_NIGHTLY_MIRROR', 'ELECTRON_CUSTOM_DIR',
   'ELECTRON_CUSTOM_FILENAME', 'electron_config_cache', 'electron_use_remote_checksums'];
 
+// A wait the tests may shorten: the environment's value under the test home, else otherwise.
+export const testMs = (name, otherwise) => (process.env.P9_TEST_HOME && Number(process.env[name]) > 0 ? Number(process.env[name]) : otherwise);
+
 export const allowed = (key, platform = process.platform, extra = []) => platform === 'win32'
   ? [...ALLOW, ...extra].some((name) => name.toLowerCase() === key.toLowerCase())
   : ALLOW.has(key) || extra.includes(key);

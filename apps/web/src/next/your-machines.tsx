@@ -7,6 +7,7 @@ import { Button, buttonVariants } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { listen } from "../browser.mjs"
 import { Row } from "./settings"
 import { MachineIcon } from "./machine-icon"
 import { subscribeCatalog, normalizeAddress, expandAddress, bareName, type MachineEntry, type MachineCatalog } from "./machines.mjs"
@@ -21,7 +22,6 @@ type LinkRequest = { id: string; machineId: string; name: string; origin: string
 // why: what ssh could not do, when P9 asks with a code because of it.
 type PendingOutbound = { requestId: string; code: string; peerName: string; peerOrigin: string; why?: string }
 
-const p9 = () => (window as { p9?: { chat?: (action: string, body?: unknown) => Promise<{ status: number; body?: any }>; openDocs?: (section: string) => Promise<unknown>; server?: () => Promise<{ host?: string } | null> } }).p9
 const GUIDE = "https://github.com/JudgeBreddd/P9/blob/main/docs/guide.md#your-machines"
 const HELP = "How to link a machine"
 const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
@@ -47,10 +47,10 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   // reads: this page is another machine's window here (LINKED_WINDOW); null until the first answer, and never in the
   // desktop's own window. lost: addresses this page may not reach, as it was
   // opened before they were linked (a phone's page carries the addresses it may ask).
-  const [reads, setReads] = React.useState<boolean | null>(() => p9()?.chat ? false : null)
+  const [reads, setReads] = React.useState<boolean | null>(() => window.p9?.chat ? false : null)
   const [lost, setLost] = React.useState<string[]>([])
   const [chat] = React.useState(ownChat)
-  const isDesktop = Boolean(p9()?.chat), canLink = Boolean(chat) && reads === false
+  const isDesktop = Boolean(window.p9?.chat), canLink = Boolean(chat) && reads === false
 
   // The tailnet's name and, in the window, the person's machines on it. Asked when this opens there and when the address field is
   // first used on a phone; a name that could not be read is asked again.
@@ -112,15 +112,14 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
 
   React.useEffect(() => {
     const blocked = (e: SecurityPolicyViolationEvent) => { try { const { origin } = new URL(e.blockedURI); setLost((l) => l.includes(origin) ? l : [...l, origin]) } catch {} }
-    document.addEventListener("securitypolicyviolation", blocked)
-    return () => document.removeEventListener("securitypolicyviolation", blocked)
+    return listen(document, "securitypolicyviolation", blocked)
   }, [])
 
   React.useEffect(() => {
     if (!chat) return
     loadLinks()
     if (isDesktop) void readTailnet()
-    p9()?.server?.().then((x) => setWhere(x?.host ?? ""), () => {})
+    window.p9?.server?.().then((x?: { host?: string }) => setWhere(x?.host ?? ""), () => {})
     const timer = setInterval(loadLinks, 5000)
     return () => clearInterval(timer)
   }, [chat, loadLinks])
@@ -287,8 +286,8 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       <div className="flex items-center gap-1 pt-3 pb-1">
         <span className="text-xs font-medium text-muted-foreground">Your machines</span>
         <Tooltip>
-          <TooltipTrigger aria-label={HELP} render={p9()?.openDocs
-            ? <Button variant="ghost" size="icon-xs" onClick={() => void p9()?.openDocs?.("your-machines").catch(() => setNote("The docs did not open."))} />
+          <TooltipTrigger aria-label={HELP} render={window.p9?.openDocs
+            ? <Button variant="ghost" size="icon-xs" onClick={() => void window.p9?.openDocs?.("your-machines").catch(() => setNote("The docs did not open."))} />
             : <a className={buttonVariants({ variant: "ghost", size: "icon-xs" })} href={GUIDE} target="_blank" rel="noreferrer" />}>
             <CircleHelpIcon />
           </TooltipTrigger>

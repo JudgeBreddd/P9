@@ -192,11 +192,19 @@ function openDirectoryPath(directory) {
     return result;
   });
 }
-const openDirectory = (parent, name) => {
-  const handle = openRelative(parent, name, { access: DIRECTORY_ACCESS, options: FILE_DIRECTORY_FILE });
+const openDirectory = (parent, name, disposition) => {
+  const handle = openRelative(parent, name, { access: DIRECTORY_ACCESS, disposition, options: FILE_DIRECTORY_FILE });
   handle.directory = true;
   return handle;
 };
+// The folder parts name under root, each opened relative to the one above it. Every handle opened goes into handles.
+function walk(handles, root, parts, disposition) {
+  let folder = openRoot(root);
+  handles.push(folder);
+  for (const part of parts) handles.push(folder = openDirectory(folder, part, disposition));
+  return folder;
+}
+const closeAll = (handles) => Promise.all(handles.map((handle) => handle.close()));
 
 // Linux: open(root, O_DIRECTORY|O_NOFOLLOW) and realpath(/proc/self/fd/N) === root.
 export function openRoot(root) {
@@ -210,17 +218,15 @@ export function openRoot(root) {
 export async function resolveSafe(root, parts, maxBytes) {
   const handles = [];
   try {
-    let parent = openRoot(root);
-    handles.push(parent);
-    for (const part of parts.slice(0, -1)) { parent = openDirectory(parent, part); handles.push(parent); }
+    const parent = walk(handles, root, parts.slice(0, -1));
     const file = openRelative(parent, parts.at(-1), { access: FILE_GENERIC_READ, options: FILE_NON_DIRECTORY_FILE });
     handles.push(file);
     const stat = information(file.handle);
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxBytes) throw new Error('unsafe-file');
     if (finalPath(file.handle) !== path.join(root, ...parts)) throw new Error('path-changed');
-    return { file, parent, stat, anchored: parts.at(-1), close: () => Promise.all(handles.map((handle) => handle.close())) };
+    return { file, parent, stat, anchored: parts.at(-1), close: () => closeAll(handles) };
   } catch (error) {
-    await Promise.all(handles.map((handle) => handle.close()));
+    await closeAll(handles);
     throw error;
   }
 }
@@ -228,9 +234,7 @@ export async function resolveSafe(root, parts, maxBytes) {
 export async function listDirectory(root, parts, locked) {
   const handles = [];
   try {
-    let parent = openRoot(root);
-    handles.push(parent);
-    for (const part of parts) { parent = openDirectory(parent, part); handles.push(parent); }
+    const parent = walk(handles, root, parts);
     if (finalPath(parent.handle) !== path.join(root, ...parts)) throw new Error('path-changed');
     const entries = [];
     const buffer = Buffer.alloc(64 * 1024);
@@ -251,7 +255,7 @@ export async function listDirectory(root, parts, locked) {
       }
     }
     return entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  } finally { await Promise.all(handles.map((handle) => handle.close())); }
+  } finally { await closeAll(handles); }
 }
 
 // Linux: createFile's walk, then open(`/proc/self/fd/N/name`, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW). FILE_CREATE fails
@@ -259,16 +263,14 @@ export async function listDirectory(root, parts, locked) {
 export async function createNamed(root, parts) {
   const handles = [];
   try {
-    let parent = openRoot(root);
-    handles.push(parent);
-    for (const part of parts.slice(0, -1)) { parent = openDirectory(parent, part); handles.push(parent); }
+    const parent = walk(handles, root, parts.slice(0, -1));
     if (finalPath(parent.handle) !== path.join(root, ...parts.slice(0, -1))) throw new Error('path-changed');
     const name = parts.at(-1);
     const file = stage(parent, name, openRelative(parent, name, { access: FILE_GENERIC_WRITE | DELETE, disposition: FILE_CREATE,
       options: FILE_NON_DIRECTORY_FILE, share: SHARE_READ }));
-    return { file, parent, close: async () => { await takeStaged(parent, name)?.release(); await Promise.all(handles.map((handle) => handle.close())); } };
+    return { file, parent, close: async () => { await takeStaged(parent, name)?.release(); await closeAll(handles); } };
   } catch (error) {
-    await Promise.all(handles.map((handle) => handle.close()));
+    await closeAll(handles);
     throw error;
   }
 }
@@ -277,12 +279,10 @@ export async function createNamed(root, parts) {
 export async function createDirectory(root, parts) {
   const handles = [];
   try {
-    let parent = openRoot(root);
-    handles.push(parent);
-    for (const part of parts.slice(0, -1)) { parent = openDirectory(parent, part); handles.push(parent); }
+    const parent = walk(handles, root, parts.slice(0, -1));
     if (finalPath(parent.handle) !== path.join(root, ...parts.slice(0, -1))) throw new Error('path-changed');
     handles.push(openRelative(parent, parts.at(-1), { access: DIRECTORY_ACCESS, disposition: FILE_CREATE, options: FILE_DIRECTORY_FILE }));
-  } finally { await Promise.all(handles.map((handle) => handle.close())); }
+  } finally { await closeAll(handles); }
 }
 
 // Files the guard creates stay open from creation to their rename or delete, without write or delete sharing, so no
@@ -407,6 +407,16 @@ function setInformation(handle, infoClass, buffer, operation) {
   if (result !== 0) throw statusError(result, operation);
 }
 
+// Gives the open source the name `to` in the folder `into`; flags beside POSIX_SEMANTICS.
+function rename(source, into, from, to, flags = 0) {
+  const name = Buffer.from(to, 'utf16le'), info = Buffer.alloc(24 + name.length);
+  info.writeUInt32LE(flags | 0x2 /* POSIX_SEMANTICS */, 0);
+  info.writeBigUInt64LE(BigInt(into.handle), 8);
+  info.writeUInt32LE(name.length, 16);
+  name.copy(info, 20);
+  setInformation(source, FileRenameInformationEx, info, `rename(${from})`);
+}
+
 // Linux: rename(`/proc/self/fd/N/from`, `/proc/self/fd/N/to`). RootDirectory = the parent handle anchors the target the
 // same way the opens are anchored. POSIX semantics replace a target that is open with FILE_SHARE_DELETE (the guard's
 // own read handles).
@@ -429,12 +439,7 @@ export async function renameAt(parent, from, to, replace = true) {
   const source = openSource(parent, from);
   let ok = false;
   try {
-    const name = Buffer.from(to, 'utf16le'), info = Buffer.alloc(24 + name.length);
-    info.writeUInt32LE((replace ? 0x1 /* REPLACE_IF_EXISTS */ : 0) | 0x2 /* POSIX_SEMANTICS */, 0);
-    info.writeBigUInt64LE(BigInt(parent.handle), 8);
-    info.writeUInt32LE(name.length, 16);
-    name.copy(info, 20);
-    setInformation(source, FileRenameInformationEx, info, `rename(${from})`);
+    rename(source, parent, from, to, replace ? 0x1 /* REPLACE_IF_EXISTS */ : 0);
     ok = true;
     if (parent.keep && source.release) { staged.set(stagedKey(parent, to), source); return; }
   } finally { if (!(ok && parent.keep && source.release)) await done(parent, from, source, ok); }
@@ -447,11 +452,9 @@ export async function renameAt(parent, from, to, replace = true) {
 export async function renameNamed(root, parts, to, folder, whole = {}) {
   const handles = [];
   try {
-    let parent = openRoot(root);
-    handles.push(parent);
-    for (const part of parts.slice(0, -1)) { parent = openDirectory(parent, part); handles.push(parent); }
+    const parent = walk(handles, root, parts.slice(0, -1));
     let into = parent;
-    if (folder) { into = openRoot(root); handles.push(into); for (const part of folder) { into = openDirectory(into, part); handles.push(into); } }
+    if (folder) into = walk(handles, root, folder);
     if (whole.recovery) { into = openDirectoryPath(whole.recovery); handles.push(into); }
     const source = openRelative(parent, parts.at(-1), { access: DELETE, options: whole.folder ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE });
     handles.push(source);
@@ -466,15 +469,10 @@ export async function renameNamed(root, parts, to, folder, whole = {}) {
     // Round 2: compared without case (NTFS folders are case-insensitive), so a configured _archive opens an existing
     // _Archive; an 8.3 alias (ARCHIV~1) still differs in more than case and is refused.
     if (into !== parent && !same(finalPath(into.handle), whole.recovery ?? path.join(root, ...folder))) throw new Error('path-changed');
-    const name = Buffer.from(to, 'utf16le'), info = Buffer.alloc(24 + name.length);
-    info.writeUInt32LE(0x2 /* POSIX_SEMANTICS */, 0);
-    info.writeBigUInt64LE(BigInt(into.handle), 8);
-    info.writeUInt32LE(name.length, 16);
-    name.copy(info, 20);
-    setInformation(source, FileRenameInformationEx, info, `rename(${parts.at(-1)})`);
+    rename(source, into, parts.at(-1), to);
     await parent.sync();
     if (into !== parent) await into.sync();
-  } finally { await Promise.all(handles.map((handle) => handle.close())); }
+  } finally { await closeAll(handles); }
 }
 
 // Deletes the file this handle has open (DELETE access), whatever its name is now. POSIX semantics: the name goes at once.
@@ -500,14 +498,7 @@ export async function unlinkAt(parent, name) {
 export async function anchored(root, parts, create) {
   const handles = [], expected = path.join(root, ...parts);
   try {
-    let parent = openRoot(root);
-    handles.push(parent);
-    for (const part of parts.slice(0, -1)) {
-      parent = create ? openRelative(parent, part, { access: DIRECTORY_ACCESS, disposition: FILE_OPEN_IF, options: FILE_DIRECTORY_FILE })
-        : openDirectory(parent, part);
-      parent.directory = true;
-      handles.push(parent);
-    }
+    const parent = walk(handles, root, parts.slice(0, -1), create ? FILE_OPEN_IF : FILE_OPEN);
     if (finalPath(parent.handle) !== path.dirname(expected)) throw new Error('path-changed');
     let file = null;
     try {
@@ -519,9 +510,9 @@ export async function anchored(root, parts, create) {
     if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('unsafe-file');
     // Also refuses a case or 8.3 variant of an existing name: on Windows those are the same file.
     if (file && finalPath(file.handle) !== expected) throw new Error('path-changed');
-    return { parent, file, stat, name: parts.at(-1), expected, close: () => Promise.all(handles.map((handle) => handle.close())) };
+    return { parent, file, stat, name: parts.at(-1), expected, close: () => closeAll(handles) };
   } catch (error) {
-    await Promise.all(handles.map((handle) => handle.close()));
+    await closeAll(handles);
     throw error;
   }
 }

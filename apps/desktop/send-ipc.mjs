@@ -3,8 +3,13 @@ import { ipcMain, app } from 'electron';
 import { resolve as resolveXfer, overLimit, noAnswer, isFull, open as openXfer, planFolder, describe as describeXfer, runPlan } from './xfer.mjs';
 import { sendToServer } from './move.mjs';
 import { randomUUID } from 'node:crypto';
+import { flag, oneOf, upTo, uuid } from './route.mjs';
+
+// A plan's id and how it was settled, as the page answered.
+const settled = (id, choice, deleteToo, ...more) => uuid(id) && oneOf(null, 'laptop', 'server', 'newer')(choice) && flag(deleteToo) && !more.length;
 
 export function sendIpc(outer) {
+  const { onPage } = outer;
   // Send to remote and Send files are on /next (next/move.tsx), so the loaded page may ask.
   // Send to server (D14, move.mjs): this computer's chat moves to the server used last. From Local only: in Server mode the
   // chats are on the server already. One move per chat at a time; each has its Cancel.
@@ -14,10 +19,7 @@ export function sendIpc(outer) {
   // folder goes over first, a Syncthing folder's not at all (today's wait stays). Limits refuse before the freeze.
   const sending = new Map();
   let xferPlan = null, xferBusy = false; // Send files' plan and its one-at-a-time, below; a move with files takes them too
-  ipcMain.handle('p9:send-to-server', async (event, ...args) => {
-    const [id, planId, choice, deleteToo] = args;
-    const ok = outer.uuid(id) && (args.length === 1 || args.length === 4 && outer.uuid(planId) && (choice === null || ['laptop', 'server', 'newer'].includes(choice)) && typeof deleteToo === 'boolean');
-    if (!outer.fromPage(event) || !ok) throw new Error('ipc-sender-refused');
+  ipcMain.handle('p9:send-to-server', onPage((id, ...plan) => uuid(id) && (!plan.length || settled(...plan)), async (id, planId, choice, deleteToo) => {
     if (outer.serverHost) return { status: 409, body: { error: 'server-mode', message: 'This window is on the remote already.' } };
     if (!outer.serverLast) return { status: 409, body: { error: 'no-server', message: 'No remote yet: add one in Settings > Remote Connect first.' } };
     if (!outer.localState || sending.has(id)) return { status: 409, body: { error: 'busy', message: 'This chat is moving already.' } };
@@ -45,22 +47,22 @@ export function sendIpc(outer) {
     try { return await sendToServer({ local: outer.localState, id, host: outer.serverLast, ssh: outer.sshCommand, onProgress, signal: stop.signal, files, to }); }
     catch (error) { return { status: 503, body: { error: 'daemon-unavailable', message: noAnswer(error, outer.serverLast) } }; }
     finally { sending.delete(id); if (files) xferBusy = false; }
-  });
-  ipcMain.handle('p9:move-cancel', (event, ...args) => {
-    if (!outer.fromPage(event) || args.length !== 1 || !outer.uuid(args[0])) throw new Error('ipc-sender-refused');
-    sending.get(args[0])?.abort();
-    return { cancelling: sending.has(args[0]) };
-  });
+  }));
+  ipcMain.handle('p9:move-cancel', onPage([uuid], (id) => {
+    sending.get(id)?.abort();
+    return { cancelling: sending.has(id) };
+  }));
   // Item 14: the server update's progress (server-update.mjs), and its last event for a window that loads after it.
   outer.tellUpdate = event => { if (!outer.window.isDestroyed()) outer.window.webContents.send('p9:server-update', event); };
   outer.updateWindow = outer.window;
-  ipcMain.handle('p9:server-update', event => { if (!(outer.fromPage(event))) throw new Error('ipc-sender-refused'); return outer.serverUpdate; });
+  ipcMain.handle('p9:server-update', onPage([], () => outer.serverUpdate));
   // Send files (item 23, xfer.mjs): 'plan' compares a workspace folder here and on the server used last and keeps the plan
   // here by id; the page shows what it asks and answers with 'run', id, choice, deleteToo. The page never sees a path's
   // bytes or the server's credentials. One send at a time; progress comes as p9:xfer events.
   const XFER_FOLDER = /^(?:[^/\\\0]+(?:\/[^/\\\0]+)*)?$/, SHOWN = 500;
-  const inWorkspace = f => typeof f === 'string' && f.length <= 4096 && XFER_FOLDER.test(f) && !f.split('/').some(p => p === '.' || p === '..');
-  const fullPath = f => typeof f === 'string' && f.length <= 4096 && !f.includes('\0') && isFull(f);
+  const onePath = f => upTo(4096)(f) && !f.includes('\0');
+  const inWorkspace = f => onePath(f) && XFER_FOLDER.test(f) && !f.split('/').some(p => p === '.' || p === '..');
+  const fullPath = f => onePath(f) && isFull(f);
   // U4: the remote folder picker for a chat started outside the workspace walks the remote over a tunnel
   // of its own ('folders' and 'list', as the window's /files/folders and /files/list). Kept open between clicks, closed after
   // a minute without one. ponytail: one picker tunnel; a second window's walk shares it.
@@ -75,16 +77,15 @@ export function sendIpc(outer) {
   };
   // The picker's tunnel goes with P9: an ssh left behind would hold the connection open after quit.
   app.once('will-quit', () => { clearTimeout(pickTimer); const gone = pickLink; pickLink = null; gone?.link.then(l => l.tunnel.close()).catch(() => {}); });
-  ipcMain.handle('p9:xfer', async (event, ...args) => {
-    const [action, a, b, c] = args;
+  ipcMain.handle('p9:xfer', onPage((action, a, b, ...rest) => {
     // 'plan' with a chat's full path (U4, a chat started outside the workspace) and maybe to, where it goes on the remote.
-    const ok = action === 'plan' ? (args.length === 2 && (inWorkspace(a) || fullPath(a))) || (args.length === 3 && fullPath(a) && (inWorkspace(b) || fullPath(b)))
-      : action === 'folders' ? args.length === 3 && ['folders', 'list'].includes(a) && typeof b === 'string' && b.length <= 4096 && !b.includes('\0')
-      : action === 'run' && args.length === 4 && outer.uuid(a) && (b === null || ['laptop', 'server', 'newer'].includes(b)) && typeof c === 'boolean';
-    if (!outer.fromPage(event) || !ok) throw new Error('ipc-sender-refused');
+    if (action === 'run') return settled(a, b, ...rest);
+    return !rest.length && (action === 'plan' ? b === undefined ? inWorkspace(a) || fullPath(a) : fullPath(a) && (inWorkspace(b) || fullPath(b))
+      : action === 'folders' && ['folders', 'list'].includes(a) && onePath(b));
+  }, async (action, a, b, c) => {
     if (action === 'folders') {
       if (outer.serverHost || !outer.serverLast || !outer.localState) return { status: 409, body: { error: 'no-server' } };
-      return pickCall(a === 'folders' ? '/files/folders?' + new URLSearchParams({ path: b }) : '/files/list?' + new URLSearchParams({ path: b }));
+      return pickCall(`/files/${a}?` + new URLSearchParams({ path: b }));
     }
     if (outer.serverHost) return { error: 'server-mode', message: 'Switch Settings > Remote Connect to Local first: Send files copies this computer\'s files to the remote.' };
     if (!outer.serverLast) return { error: 'no-server', message: 'No remote yet: add one in Settings > Remote Connect first.' };
@@ -93,7 +94,7 @@ export function sendIpc(outer) {
     xferBusy = true;
     try {
       if (action === 'plan') {
-        const got = await planFolder({ local: outer.localState, host: outer.serverLast, folder: a, to: args.length === 3 ? b : undefined, userData: app.getPath('userData'), ssh: outer.sshCommand });
+        const got = await planFolder({ local: outer.localState, host: outer.serverLast, folder: a, to: b, userData: app.getPath('userData'), ssh: outer.sshCommand });
         if (got.error) return got;
         const p = got.plan, record = !p.first.length; // first: nothing sent to this folder yet
         xferPlan = { id: randomUUID(), host: outer.serverLast, plan: p };
@@ -115,5 +116,5 @@ export function sendIpc(outer) {
         kept: (r.recovery?.server.length ?? 0) + (r.recovery?.laptop.length ?? 0), recovery: undefined, changed: r.changed?.length ?? 0 };
     } catch (error) { return { error: 'daemon-unavailable', message: noAnswer(error, outer.serverLast) }; }
     finally { xferBusy = false; }
-  });
+  }));
 }

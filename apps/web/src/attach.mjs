@@ -74,13 +74,3 @@ export async function sendBigFiles(list, upload, share = () => {}) {
   }
   return null;
 }
-// The desktop's send with files, here so the startup JS does not carry it: big files up first (s.sendShare is the working row's
-// "Sending… n%", render redraws it), then the prompt with the rest. call(action, payload) is liveChat.call, which toasts a
-// daemon refusal; a file that could not be read is toasted here. Answers the failed reply or the prompt's.
-export async function promptWith(s, list, body, call, render, toast) {
-  try {
-    const failed = await sendBigFiles(list, p => call('upload', { id: s.id, ...p }), n => { s.sendShare = 'Sending… ' + n + '%'; render(); });
-    if (failed?.status === 0) toast({ kind: 'chat', txt: failed.body.message, level: 'bad' }, true);
-    return failed ?? await call('prompt', { ...body, ...attachBody(list) });
-  } finally { s.sendShare = null; }
-}

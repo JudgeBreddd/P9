@@ -10,9 +10,10 @@ import { promisify } from 'node:util';
 import { HEAVY, listDirectory, lockedName, openSafe, removeFile, replaceFile } from '../../packages/files/index.mjs';
 import { appendPiece, checkStaged, readPiece, sha256File, validPiece } from './pieces.mjs';
 import { childEnv } from './child-env.mjs';
+import { ID } from '../../packages/protocol/index.mjs';
 
 const run = promisify(execFile);
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, HASH = /^[0-9a-f]{64}$/;
+const HASH = /^[0-9a-f]{64}$/;
 // Ceilings: each the largest value its laptop Setting allows (main.mjs XFER_LIMITS); the Settings refuse below these.
 export const MAX_FILE = 64 * 1024 ** 3, MAX_COUNT = 200_000;
 const refused = (status, error, extra) => ({ status, error, ...extra });

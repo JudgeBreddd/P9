@@ -3,6 +3,7 @@
 // 5 MB. A box's words and quotes are one record and its files another, written only when the files list itself changed,
 // so typing beside a photo never copies the photo again. A box with nothing in it is removed. Never throws: a browser
 // without storage keeps the box in memory only.
+import { keepKey, readJson, readKey } from '../browser.mjs';
 import { namesIn } from './at-names.mjs';
 
 const DB = 'p9-next-drafts', FILES = 'files';
@@ -42,8 +43,8 @@ export const last = new Map();
 // when storage has deleted it. A page killed before that delete lands reads the box back on load: one still the same as
 // its mark is the one sent, so it is dropped and not offered again. A box changed since then is kept.
 const CLEARED = 'p9-next-drafts-cleared';
-const marks = () => { try { return JSON.parse(localStorage.getItem(CLEARED)) || {}; } catch { return {}; } };
-const mark = (id, sig) => { try { const m = marks(); if (sig) m[id] = sig; else delete m[id]; localStorage.setItem(CLEARED, JSON.stringify(m)); } catch { /* no storage: as before */ } };
+const marks = () => readJson(CLEARED) || {};
+const mark = (id, sig) => { const m = marks(); if (sig) m[id] = sig; else delete m[id]; keepKey(CLEARED, m); };
 const markOf = (words, files) => words + JSON.stringify((files || []).map((f) => f.name));
 export async function readKept() {
   const all = {};
@@ -65,7 +66,7 @@ export async function readKept() {
     if (sig) last.set(id, { words: sig.words, files: sig.files });
   }
   // The 0.1.8 phone page's unsent words (old-phone.mjs), loaded only when it left some.
-  try { if (localStorage.getItem('p9-draft') != null) await (await import('./old-phone.mjs')).oldDraft(out, all); } catch { /* no storage, or not loaded: read again next load */ }
+  try { if (readKey('p9-draft') != null) await (await import('./old-phone.mjs')).oldDraft(out, all); } catch { /* no storage, or not loaded: read again next load */ }
   // A mark whose box storage no longer holds is spent: the delete landed but the page died before clearing it. Left,
   // it would drop a later unsent box with the same words.
   for (const id of Object.keys(cleared)) if (!(id in all)) mark(id, null);
@@ -107,6 +108,6 @@ export function writeKept(drafts) {
 // The 0.1.8 phone page's kept workspace file (p9-file-draft), or null: one from a Mission note (root) or an outside folder
 // (place) is not one /next can open, so it reads as none. The phone opens on Files for it and Files takes it in.
 export function oldFileDraft() {
-  try { const o = JSON.parse(localStorage.getItem('p9-file-draft')); if (typeof o.path == 'string' && typeof o.hash == 'string' && typeof o.text == 'string' && o.root == null && o.place == null) return o; } catch { /* none, or unreadable */ }
-  return null;
+  const o = readJson('p9-file-draft');
+  return typeof o?.path == 'string' && typeof o.hash == 'string' && typeof o.text == 'string' && o.root == null && o.place == null ? o : null;
 }

@@ -50,7 +50,6 @@ export type ModelOption = {
 }
 
 export type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max"
-export type SpeedLevel = "standard" | "fast"
 
 export type ModelConfig = {
   agentId: string

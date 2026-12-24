@@ -10,8 +10,8 @@ import { childEnv } from './child-env.mjs';
 import { authority, captureAuthority } from './authority.mjs';
 import { quote } from './macro-tools.mjs';
 import { budgetOf, hashOf, phasesOf, planItems } from './sprint-files.mjs';
+import { ID } from '../../packages/protocol/index.mjs';
 
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // The four a script may refuse, then the notices.
 // O162 PRs an hour: items merged (each item is one PR) per hour since Start, to one decimal. Within the first hour it is
 // the count merged so far, which is that hour's count: no huge rate from a few minutes' run.
@@ -82,13 +82,14 @@ export function parse(text, what = 'hooks.json', max = MAX_SCRIPTS) {
     const ok = (v, max) => typeof v === 'string' && v.trim() === v && v.length > 0 && v.length <= max && !CONTROL.test(v) && v.isWellFormed();
     if (!ok(r.name, MAX_NAME) || r.name.includes('|')) return { error: `${at}, name: 1 to ${MAX_NAME} characters, one line, no |.` };
     if (scripts.some((s) => s.name === r.name)) return { error: `${at}, name: "${r.name}" is used twice.` };
-    if (!ok(r.command, MAX_COMMAND)) return { error: `${at} (${r.name}), command: 1 to ${MAX_COMMAND} characters, one line. It is split on spaces and run without a shell.` };
-    if (!POINTS.includes(r.point)) return { error: `${at} (${r.name}), point: one of ${POINTS.join(', ')}.` };
-    if (r.blocking !== undefined && typeof r.blocking !== 'boolean') return { error: `${at} (${r.name}), blocking: true or false.` };
-    if (r.blocking && !BLOCKING.includes(r.point)) return { error: `${at} (${r.name}), blocking: only at ${BLOCKING.join(', ')}.` };
-    if (r.notify !== undefined && !(typeof r.notify === 'string' && ID.test(r.notify))) return { error: `${at} (${r.name}), notify: a chat id.` };
+    const bad = (field, why) => ({ error: `${at} (${r.name}), ${field}: ${why}` });
+    if (!ok(r.command, MAX_COMMAND)) return bad('command', `1 to ${MAX_COMMAND} characters, one line. It is split on spaces and run without a shell.`);
+    if (!POINTS.includes(r.point)) return bad('point', `one of ${POINTS.join(', ')}.`);
+    if (r.blocking !== undefined && typeof r.blocking !== 'boolean') return bad('blocking', 'true or false.');
+    if (r.blocking && !BLOCKING.includes(r.point)) return bad('blocking', `only at ${BLOCKING.join(', ')}.`);
+    if (r.notify !== undefined && !(typeof r.notify === 'string' && ID.test(r.notify))) return bad('notify', 'a chat id.');
     if ((r.point === 'every') !== (r.every !== undefined) || (r.every !== undefined && !(Number.isInteger(r.every) && r.every >= EVERY_MIN && r.every <= EVERY_MAX)))
-      return { error: `${at} (${r.name}), every: the point every needs "every": a whole number of minutes, ${EVERY_MIN} to ${EVERY_MAX}, and no other point takes it.` };
+      return bad('every', `the point every needs "every": a whole number of minutes, ${EVERY_MIN} to ${EVERY_MAX}, and no other point takes it.`);
     scripts.push({ name: r.name, command: r.command, point: r.point, blocking: r.blocking === true, ...(r.notify && { notify: r.notify }), ...(r.every !== undefined && { every: r.every }) });
   }
   return { scripts };
@@ -120,6 +121,7 @@ export function run(command, input, { cwd, timeout, say }) {
       const last = (token ? kept.replaceAll(token, '[token]') : kept).split(/\r?\n/).map((l) => clean(l)).filter(Boolean).at(-1) ?? '';
       resolve({ exit, reason, ms: Date.now() - began, line: last });
     };
+    const over = (code) => end(late ? null : code, late ? 'timeout' : code === null ? 'killed' : null);
     // ponytail: the child alone is ended; a program it started is not followed (SECURITY.md § Sprint scripts).
     const timer = setTimeout(() => { late = true; try { child?.kill('SIGKILL'); } catch { /* gone */ } end(null, 'timeout'); }, timeout);
     try { child = spawn(argv[0], argv.slice(1), { cwd, env: { ...childEnv(), ...(say ? { P9_SCRIPT_SOCKET: say.socket, P9_SCRIPT_TOKEN: say.token } : {}) }, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); }
@@ -128,8 +130,8 @@ export function run(command, input, { cwd, timeout, say }) {
     child.stdout.on('data', keep); child.stderr.on('data', keep);
     child.on('error', () => end(null, 'not-started'));
     // The script's own end settles the run: 'close' alone would wait for every program holding its output.
-    child.on('exit', (code) => { ended(); drain = setTimeout(() => end(late ? null : code, late ? 'timeout' : code === null ? 'killed' : null), DRAIN); });
-    child.on('close', (code) => end(late ? null : code, late ? 'timeout' : code === null ? 'killed' : null));
+    child.on('exit', (code) => { ended(); drain = setTimeout(over, DRAIN, code); });
+    child.on('close', over);
     child.stdin.on('error', () => {}); // a script that never reads its input
     child.stdin.end(input);
   });
@@ -179,13 +181,14 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
     if (r?.error || r?.status >= 400) return { status: r.status >= 400 ? r.status : 409, error: r.error ?? 'not-sent' };
     return { status: 200, chat: to, sent: action === 'note' ? 'note' : 'queued' };
   }
+  const hooksText = (sprint) => chat.sprintFiles.read(sprint, 'hooks.json');
   const extras = (sprint) => { const s = chat.projects.started(sprint)?.extra; return Array.isArray(s) ? s : []; };
   // text: the hooks.json a caller has already read (and hashed), so its rows and its hash are of the same bytes;
   // left out, the file is read here.
   function standing(sprint, text) {
     // A closed sprint runs nothing (Close sprint turns its scripts off; its own two points are given their list by closeSprint).
     if (!chat.projects.started(sprint) || chat.projects.closed(sprint)) return { running: [], additional: [], waiting: [] };
-    const base = approved(sprint), file = parse(text === undefined ? chat.sprintFiles.read(sprint, 'hooks.json') : text).scripts ?? [];
+    const base = approved(sprint), file = parse(text === undefined ? hooksText(sprint) : text).scripts ?? [];
     const over = chat.allowScripts() ? file.filter((f) => !base.some((b) => same(b, f))) : extras(sprint);
     const running = [...base.map((b) => over.find((o) => o.name === b.name) ?? b), ...over.filter((o) => !base.some((b) => b.name === o.name))];
     return { running, additional: running.filter((r) => !base.some((b) => same(b, r))), waiting: file.filter((f) => !running.some((r) => same(r, f))) };
@@ -211,6 +214,15 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
       notes: notes === null ? null : { file: `notes/${w.key ?? w.chat}.md`, tail: notes.split('\n').map((l) => l.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trimEnd()).filter((l) => l.trim()).slice(-NOTES_TAIL).map((l) => l.slice(0, LINE)) },
       reply: String(chat.reply?.(w.chat) ?? '').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim().slice(-REPLY_MAX) || null };
   }
+
+  // The state one script run is given (state, below), or a word that there is none: a script runs all the same.
+  const baseOf = (sprint, point, subject) => state(sprint, point, subject).catch(() => ({ contract: 1, point, error: 'state-unavailable' }));
+  // One script's run with its own token. ready: asked once more right before the start; false starts nothing (null).
+  const launch = (sprint, s, base, blocking = false, timeout = TIMEOUT.notice, ready = () => true) => speaking(sprint, s.name, (say) => (ready()
+    ? run(s.command, JSON.stringify({ ...base, blocking, script: { name: s.name } }), { cwd: chat.sprintFiles.folderOf(sprint), timeout, say }) : null), s.notify);
+  // The sprint is still the one started at that time: its lead there, not closed, P9 not shutting down.
+  const live = (sprint, at) => { const start = chat.projects.started(sprint);
+    return !off() && chat.family().some((c) => c.id === sprint) && Boolean(start) && (start.at ?? 0) === at && !chat.projects.closed(sprint); };
 
   // The data contract, version 1 (SECURITY.md § Sprint scripts, "What a script is told"). Every field is always there;
   // one P9 has nothing for is null or empty, never missing. Nothing here is more than the project page and list_chats
@@ -278,17 +290,15 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
     // more (a blocking point is refused). The lists Start and Close hand in (before-start, before-close, after-close)
     // are run as given: those points are about the sprint not being started, or being closed, by definition.
     const own = scripts === undefined, at = chat.projects.started(sprint)?.at ?? 0;
-    const open = () => !own || (!off() && chat.family().some((c) => c.id === sprint) && (chat.projects.started(sprint)?.at ?? null) === at && !chat.projects.closed(sprint));
     const due = (own ? standing(sprint).running : scripts).filter((s) => s.point === point);
     if (!due.length || !ID.test(sprint ?? '')) return null;
-    const cwd = chat.sprintFiles.folderOf(sprint);
-    let base; try { base = await state(sprint, point, subject); } catch { base = { contract: 1, point, error: 'state-unavailable' }; }
+    const base = await baseOf(sprint, point, subject);
     for (const s of due) {
       const blocking = s.blocking && BLOCKING.includes(point);
       // H2: the owner's switch turned off meanwhile starts no more before-merge script (SECURITY.md § Standing merge).
       if (own && point === 'before-merge' && !chat.projects.merge(sprint)) return { ...OWNERS };
-      if (!open()) return BLOCKING.includes(point) ? { error: 'sprint-gone', point, detail: 'The sprint was closed, deleted or started again, or P9 began shutting down, before its script started; nothing more ran.' } : null;
-      const going = speaking(sprint, s.name, (say) => run(s.command, JSON.stringify({ ...base, blocking, script: { name: s.name } }), { cwd, timeout: blocking ? TIMEOUT.blocking : TIMEOUT.notice, say }), s.notify)
+      if (own && !live(sprint, at)) return BLOCKING.includes(point) ? { error: 'sprint-gone', point, detail: 'The sprint was closed, deleted or started again, or P9 began shutting down, before its script started; nothing more ran.' } : null;
+      const going = launch(sprint, s, base, blocking, blocking ? TIMEOUT.blocking : TIMEOUT.notice)
         .then((r) => { record(sprint, s, r); return r; });
       if (!blocking) { going.catch(() => {}); onNotice?.(going); continue; }
       const r = await going;
@@ -368,8 +378,7 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
   let timer = null, stopped = false;
   const stop = () => { stopped = true; if (timer) clearInterval(timer); timer = null; };
   const off = () => stopped || chat.closing?.() === true;
-  const stands = (sprint, s, at) => { const start = chat.projects.started(sprint);
-    return !off() && chat.family().some((c) => c.id === sprint) && Boolean(start) && (start.at ?? 0) === at && !chat.projects.closed(sprint) && !chat.paused?.(sprint) && standing(sprint).running.some((x) => same(x, s)); };
+  const stands = (sprint, s, at) => live(sprint, at) && !chat.paused?.(sprint) && standing(sprint).running.some((x) => same(x, s));
   function tick(now = Date.now()) {
     if (off()) { stop(); return Promise.resolve([]); }
     const runs = [];
@@ -385,9 +394,9 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
         last.set(key, mine); // before any wait, so a tick that overlaps this one sees the run going
         let ran = false;
         runs.push((async () => {
-          let base; try { base = await state(sprint, 'every', { every: s.every }); } catch { base = { contract: 1, point: 'every', error: 'state-unavailable' }; }
+          const base = await baseOf(sprint, 'every', { every: s.every });
           if (!stands(sprint, s, at)) return null;
-          const r = await speaking(sprint, s.name, (say) => { if (!stands(sprint, s, at)) return null; ran = true; return run(s.command, JSON.stringify({ ...base, blocking: false, script: { name: s.name } }), { cwd: chat.sprintFiles.folderOf(sprint), timeout: TIMEOUT.notice, say }); }, s.notify);
+          const r = await launch(sprint, s, base, false, TIMEOUT.notice, () => (ran = stands(sprint, s, at)));
           if (r) record(sprint, s, r);
           return r;
         })().catch(() => null).finally(() => {
@@ -414,12 +423,12 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
   function read(caller, named) {
     const { sprint, ...no } = where(caller, named);
     if (no.error) return no;
-    const text = chat.sprintFiles.read(sprint, 'hooks.json'), file = parse(text), start = chat.projects.started(sprint), ok = approved(sprint), st = standing(sprint);
+    const text = hooksText(sprint), file = parse(text), start = chat.projects.started(sprint), ok = approved(sprint), st = standing(sprint);
     return {
       sprint, points: POINTS, blocking: BLOCKING, fired: FIRED,
       approved: start ? { at: iso(start.at), by: start.by, scripts: ok } : null,
       file: file.error ? { error: file.error } : { scripts: file.scripts, ...(text !== null && { hash: hashOf(text) }) },
-      pending: Boolean(file.error) || JSON.stringify(file.scripts) !== JSON.stringify(ok),
+      pending: Boolean(file.error) || !same(file.scripts, ok),
       // S20: allowed is the user's switch (no tool changes it). running: additional scripts that run now. waiting: rows that do not run yet.
       additional: { allowed: chat.allowScripts(), running: st.additional, waiting: st.waiting },
       library: library(),
@@ -428,6 +437,7 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
     };
   }
 
+  const landed = (i) => i.review?.merged === true;
   // Sprint View and sprint_status: one answer for the page and the tool, so both show the same sprint. It is what a
   // script is told (state, above) without the parts that are about one script run, plus the counts the page draws:
   // done (plan items merged, and ticked), running_ms (since Start), each worker's own work, and how many scripts stand. Reads only.
@@ -436,7 +446,7 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
   // Each phase also carries its section's text (capped, truncated when cut) for the plan view the I1 line opens.
   function phasesView(plan, items) {
     const phases = phasesOf(plan).map((p, n) => { const mine = items.filter((i) => i.phase === n && i.role !== 'owner');
-      return { title: p.title, merged: mine.filter((i) => i.review?.merged === true).length, total: mine.length, text: p.text, truncated: p.truncated }; });
+      return { title: p.title, merged: mine.filter(landed).length, total: mine.length, text: p.text, truncated: p.truncated }; });
     const current = phases.findIndex((p) => p.merged < p.total);
     return { phases, phase_now: current < 0 ? null : current };
   }
@@ -456,12 +466,12 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
     // merge is counted: not in done.total, not in a phase's steps. It belongs to the owner's own queue and ring (owner).
     const mine = s.items.filter((i) => i.role !== 'owner'), owned = s.items.filter((i) => i.role === 'owner'),
       clicked = new Set(Object.keys(chat.sprint?.(sprint)?.ownerDone ?? {})),
-      merged = mine.filter((i) => i.review?.merged === true).length, ms = start && Number.isFinite(start.at) ? Math.max(0, Date.now() - start.at) : null;
+      merged = mine.filter(landed).length, ms = start && Number.isFinite(start.at) ? Math.max(0, Date.now() - start.at) : null;
     return { ...s, closed: null,
       // merged: by P9's own record of the merge (mergedNow); ticked: the box in the plan, a model's say-so, counted but never done.
       // unproven: reviewed items P9 cannot prove merged because it holds no clone or copy of the repo — the 0 is a fact, not silence.
       done: { merged, ticked: s.items.filter((i) => i.ticked).length,
-        unproven: repo === null ? mine.filter((i) => i.review?.commit && i.review?.merged !== true).length : 0, total: mine.length },
+        unproven: repo === null ? mine.filter((i) => i.review?.commit && !landed(i)).length : 0, total: mine.length },
       // The owner's own (Role: owner lines): closed by P9's record of the owner's click (ownerDone on the lead's state),
       // never by the plan's tick, never by a merge. An empty queue answers { done: 0, total: 0, items: [] }.
       owner: { done: owned.filter((i) => clicked.has(i.id)).length, total: owned.length,
@@ -483,8 +493,8 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
       // next (Work Queue row): the first item not passed, the one ready reports (delegate.mjs ready, chat-view itemLine): a merge
       // without a pass (mergedNow records any review commit that landed) leaves it next. null when every item passed.
       workers: s.workers.map((w, at) => { const q = chat.queue?.(w.chat), own = q ? [] : mine.filter((i) => i.role && i.role === w.key);
-        const rows = q ? q.items ?? [] : own.map((i) => ({ text: i.text, state: i.review?.state, merged: i.review?.merged === true })), next = rows.find((r) => r.state !== 'passed')?.text ?? null;
-        return { ...w, look: seen[at], work: q ? { done: q.done, total: q.total, next } : own.length ? { done: own.filter((i) => i.review?.merged === true).length, total: own.length, next } : null }; }),
+        const rows = q ? q.items ?? [] : own.map((i) => ({ text: i.text, state: i.review?.state, merged: landed(i) })), next = rows.find((r) => r.state !== 'passed')?.text ?? null;
+        return { ...w, look: seen[at], work: q ? { done: q.done, total: q.total, next } : own.length ? { done: own.filter(landed).length, total: own.length, next } : null }; }),
       scripts: { running: st.running.length, additional: st.additional.length, waiting: st.waiting.length } };
   }
   async function status(caller, named) { const { sprint, ...no } = where(caller, named); return no.error ? no : view(sprint); }
@@ -494,8 +504,8 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
   // sprint as a copy in that sprint's hooks.json, and runs only after the owner's Start approves it, so a later change
   // to the library changes no sprint.
   const library = () => { const kept = parse(JSON.stringify({ scripts: chat.scriptLibrary() }), 'The library', MAX_LIBRARY); return kept.error ? [] : kept.scripts; };
-  const upsert = (rows, row) => (rows.some((r) => r.name === row.name) ? rows.map((r) => (r.name === row.name ? row : r)) : [...rows, row]);
-  const without = (rows, name) => (rows.some((r) => r.name === name) ? rows.filter((r) => r.name !== name) : { error: 'unknown-script', name });
+  const upsert = (row) => (rows) => (rows.some((r) => r.name === row.name) ? rows.map((r) => (r.name === row.name ? row : r)) : [...rows, row]);
+  const without = (name) => (rows) => (rows.some((r) => r.name === name) ? rows.filter((r) => r.name !== name) : { error: 'unknown-script', name });
   function libraryWrite(change) {
     const rows = change(library());
     if (rows.error) return rows;
@@ -507,7 +517,7 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
   // hooks.json through the guarded save: a file changed since it was read here is not replaced.
   // by: who wrote it, kept for Sprint Setup's "Written by" mark (H2): the calling chat's agent, or the user (owner routes).
   function fileWrite(sprint, change, by) {
-    const text = chat.sprintFiles.read(sprint, 'hooks.json'), file = parse(text);
+    const text = hooksText(sprint), file = parse(text);
     if (file.error) return { error: 'scripts-refused', detail: file.error + ' Fix hooks.json first.' };
     const rows = change(file.scripts);
     if (rows.error) return rows;
@@ -517,32 +527,24 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
     let saved; try { saved = chat.sprintFiles.write(sprint, 'hooks.json', body, text === null ? '' : hashOf(text)); } catch { saved = false; }
     if (saved !== true) return saved === 'changed' ? { error: 'sprint-file-changed', detail: 'hooks.json changed meanwhile. Read sprint_scripts and try again.' } : { error: 'not-saved' };
     chat.wrote(sprint, 'hooks.json', body, by);
-    return { sprint, file: { scripts: next.scripts, hash: hashOf(body) }, pending: JSON.stringify(next.scripts) !== JSON.stringify(approved(sprint)),
+    return { sprint, file: { scripts: next.scripts, hash: hashOf(body) }, pending: !same(next.scripts, approved(sprint)),
       note: 'In hooks.json. Before Start, Start approves it. In a started sprint it waits (sprint_scripts: additional.waiting; request_sprint_scripts asks the user) unless the user allows additional scripts.' };
   }
   const rowOf = (a) => ({ name: a.name, command: a.command, point: a.point, ...(a.blocking !== undefined && { blocking: a.blocking }), ...(a.every !== undefined && { every: a.every }) });
   const locked = (caller) => (chat.lock(caller).on ? { error: 'agent-lock-on' } : null);
+  // A tool call's sprint, handed to then once the agent lock is off and the sprint is the caller's to name; else why not.
+  const inSprint = (caller, named, then) => { const at = locked(caller) ?? where(caller, named); return at.error ? at : then(at.sprint); };
+  const change = (caller, args, edit) => (args.library !== true ? inSprint(caller, args.sprint, (sprint) => fileWrite(sprint, edit, chat.agentOf(caller)))
+    : locked(caller) ?? (args.sprint === undefined ? libraryWrite(edit) : { error: 'request-refused', detail: 'library or sprint, not both.' }));
   // sprint_script_save: one script, made or replaced by name, in the sprint's hooks.json or (library: true) the library.
-  function save(caller, args) {
-    const no = locked(caller); if (no) return no;
-    if (args.library === true) return args.sprint === undefined ? libraryWrite((rows) => upsert(rows, rowOf(args))) : { error: 'request-refused', detail: 'library or sprint, not both.' };
-    const at = where(caller, args.sprint);
-    return at.error ? at : fileWrite(at.sprint, (rows) => upsert(rows, rowOf(args)), chat.agentOf(caller));
-  }
-  function remove(caller, args) {
-    const no = locked(caller); if (no) return no;
-    if (args.library === true) return args.sprint === undefined ? libraryWrite((rows) => without(rows, args.name)) : { error: 'request-refused', detail: 'library or sprint, not both.' };
-    const at = where(caller, args.sprint);
-    return at.error ? at : fileWrite(at.sprint, (rows) => without(rows, args.name), chat.agentOf(caller));
-  }
+  const save = (caller, args) => change(caller, args, upsert(rowOf(args)));
+  const remove = (caller, args) => change(caller, args, without(args.name));
+  const inLibrary = (name) => library().find((r) => r.name === name);
   // sprint_script_add: a copy of one library script into the sprint's hooks.json (a script of that name there is replaced).
-  function add(caller, args) {
-    const no = locked(caller); if (no) return no;
-    const at = where(caller, args.sprint), row = library().find((r) => r.name === args.name);
-    if (at.error) return at;
-    if (!row) return { error: 'unknown-script', name: args.name, detail: 'No script of that name in the library (sprint_scripts lists it).' };
-    return fileWrite(at.sprint, (rows) => upsert(rows, row), chat.agentOf(caller));
-  }
+  const add = (caller, args) => inSprint(caller, args.sprint, (sprint) => {
+    const row = inLibrary(args.name);
+    return row ? fileWrite(sprint, upsert(row), chat.agentOf(caller)) : { error: 'unknown-script', name: args.name, detail: 'No script of that name in the library (sprint_scripts lists it).' };
+  });
 
   // Which script may be run on request: one the owner approved at Start, by name, and that copy. The one place that
   // decides it (S20 puts the owner's "Allow additional scripts" switch here).
@@ -550,38 +552,36 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
     if (chat.projects.closed(sprint)) return { error: 'sprint-closed', detail: 'This sprint is closed: its scripts are off.' };
     const found = standing(sprint).running.find((s) => s.name === name);
     if (found) return found;
-    const inFile = parse(chat.sprintFiles.read(sprint, 'hooks.json')).scripts?.some((s) => s.name === name), inLibrary = library().some((s) => s.name === name);
+    const inFile = parse(hooksText(sprint)).scripts?.some((s) => s.name === name);
     return { error: 'script-not-approved', name, detail: inFile ? `"${name}" is in hooks.json and the user has not approved it: ${chat.projects.started(sprint) ? 'request_sprint_scripts asks them' : 'it runs after the user starts the sprint'}.`
-      : inLibrary ? `"${name}" is only in the library. Add it to the sprint (sprint_script_add) first.` : `This sprint has no approved script named "${name}".` };
+      : inLibrary(name) ? `"${name}" is only in the library. Add it to the sprint (sprint_script_add) first.` : `This sprint has no approved script named "${name}".` };
   }
   // One approved script, now, waited for. Its input is the same state, with subject { manual: true, by } (by: 'owner' or
   // the asking chat). It refuses nothing: its result is returned and logged. still: asked after the state is gathered
   // (which waits), right before the start; what it answers is returned instead and nothing runs.
   async function runNow(sprint, script, by, still) {
-    let base; try { base = await state(sprint, script.point, { manual: true, by }); } catch { base = { contract: 1, point: script.point, error: 'state-unavailable' }; }
+    const base = await baseOf(sprint, script.point, { manual: true, by });
     const no = still?.(); if (no) return no;
-    const r = await speaking(sprint, script.name, (say) => run(script.command, JSON.stringify({ ...base, blocking: false, script: { name: script.name } }), { cwd: chat.sprintFiles.folderOf(sprint), timeout: TIMEOUT.blocking, say }), script.notify);
+    const r = await launch(sprint, script, base, false, TIMEOUT.blocking);
     record(sprint, { ...script, point: script.point + ' (run now)' }, r);
     return { sprint, script: script.name, point: script.point, exit: r.exit, reason: r.reason, ms: r.ms, line: r.line };
   }
   // run_sprint_script: the user is asked first, shown the whole command; what runs is the copy that was shown.
-  async function runAsked(caller, args, signal) {
-    const no = locked(caller); if (no) return no;
-    const at = where(caller, args.sprint);
-    if (at.error) return at;
-    const script = runnable(at.sprint, args.name);
+  const question = (title) => ({ toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'execute' }), NO = { error: 'not-allowed', detail: 'The user did not allow it.' };
+  const runAsked = async (caller, args, signal) => inSprint(caller, args.sprint, async (sprint) => {
+    const script = runnable(sprint, args.name);
     if (script.error) return script;
-    if (!await allowed(caller, { toolCallId: 'p9-mcp-' + randomUUID(), title: 'P9 sprint script: run now, as you, outside every agent\'s mode: ' + said(script), kind: 'execute' }, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+    if (!await allowed(caller, question('P9 sprint script: run now, as you, outside every agent\'s mode: ' + said(script)), signal)) return NO;
     // Checked after the yes and again right before the start: a cancel, the lock or a new Start in between runs nothing.
     const still = () => {
       if (signal?.aborted) return { error: 'cancelled' };
       const late = locked(caller); if (late) return late;
-      const now = runnable(at.sprint, args.name);
+      const now = runnable(sprint, args.name);
       if (now.error === 'sprint-closed') return now;
-      return now.error || JSON.stringify(now) !== JSON.stringify(script) ? { error: 'scripts-changed', detail: 'The approved scripts changed while the user was asked. Read sprint_scripts and ask again.' } : null;
+      return now.error || !same(now, script) ? { error: 'scripts-changed', detail: 'The approved scripts changed while the user was asked. Read sprint_scripts and ask again.' } : null;
     };
-    return still() ?? runNow(at.sprint, script, caller, still);
-  }
+    return still() ?? runNow(sprint, script, caller, still);
+  });
   // Approves rows added after Start: they join the start record as extra, the exact rows, replacing an earlier one of the name.
   function approveRows(sprint, rows) {
     const extra = [...extras(sprint).filter((e) => !rows.some((r) => r.name === e.name)), ...rows];
@@ -591,59 +591,57 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
   }
   // request_sprint_scripts: one question for every waiting row, each shown whole, asked in every mode (Unrestricted
   // too: this switch is the owner's control here, as Start's question is). Read again after the yes.
-  async function request(caller, args, signal) {
-    const no = locked(caller); if (no) return no;
-    const at = where(caller, args.sprint);
-    if (at.error) return at;
-    if (!chat.projects.started(at.sprint)) return { error: 'sprint-not-started', detail: 'Nothing is approved before Start: the user\'s Start approves every script in hooks.json.' };
-    const before = standing(at.sprint).waiting;
-    if (!before.length) return { sprint: at.sprint, approved: [], detail: chat.allowScripts() ? 'No script waits: Allow additional scripts is on, so hooks.json runs as it is.' : 'No script waits.' };
+  const request = async (caller, args, signal) => inSprint(caller, args.sprint, async (sprint) => {
+    if (!chat.projects.started(sprint)) return { error: 'sprint-not-started', detail: 'Nothing is approved before Start: the user\'s Start approves every script in hooks.json.' };
+    const before = standing(sprint).waiting;
+    if (!before.length) return { sprint, approved: [], detail: chat.allowScripts() ? 'No script waits: Allow additional scripts is on, so hooks.json runs as it is.' : 'No script waits.' };
     const title = `P9 sprint scripts: approve ${before.length === 1 ? 'this script' : 'these ' + before.length + ' scripts'}, added after Start, to run as you at ${before.length === 1 ? 'its point' : 'their points'}, outside every agent's mode: ` + before.map(said).join(' | ');
-    if (!await chat.approve(caller, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'execute' }, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+    if (!await chat.approve(caller, question(title), signal)) return NO;
     if (signal?.aborted) return { error: 'cancelled' };
     const late = locked(caller); if (late) return late;
-    if (!same(standing(at.sprint).waiting, before)) return { error: 'scripts-changed', detail: 'The waiting scripts changed while the user was asked. Read sprint_scripts and ask again.' };
-    return approveRows(at.sprint, before);
-  }
+    if (!same(standing(sprint).waiting, before)) return { error: 'scripts-changed', detail: 'The waiting scripts changed while the user was asked. Read sprint_scripts and ask again.' };
+    return approveRows(sprint, before);
+  });
 
   // The owner's own (the project page): the library, and a run of one approved script.
   // sprint named: that sprint's hooks.json (checked and saved as the tools do); left out: the library.
-  const known = (sprint) => ID.test(sprint ?? '') && chat.sprintFiles.exists(sprint);
+  const known = (sprint) => ID.test(sprint ?? '') && chat.sprintFiles.exists(sprint), unknown = { error: 'unknown-sprint' };
+  const ownEdit = (sprint, edit) => (sprint === undefined ? libraryWrite(edit) : known(sprint) ? fileWrite(sprint, edit, 'the user') : unknown);
   const owner = {
     // Sprint View's numbers: the same answer sprint_status gives an agent.
-    status: async (sprint) => (known(sprint) ? view(sprint) : { error: 'unknown-sprint' }),
+    status: async (sprint) => (known(sprint) ? view(sprint) : unknown),
     // sprint named and known: also what stands there (the window's Approve needs the waiting rows and the file's hash).
     library(sprint) {
       // One read: the hash the window sends back with Approve is of the rows it is shown here.
-      const text = known(sprint) ? chat.sprintFiles.read(sprint, 'hooks.json') : null, st = known(sprint) ? standing(sprint, text) : null;
+      const text = known(sprint) ? hooksText(sprint) : null, st = known(sprint) ? standing(sprint, text) : null;
       return { library: library(), points: POINTS, blocking: BLOCKING, allowed: chat.allowScripts(), ...(st && { additional: st.additional, waiting: st.waiting, hash: text === null ? '' : hashOf(text) }) };
     },
     // The switch: the owner's alone. One setting for every sprint.
     allow(on) { if (typeof on !== 'boolean') return { error: 'request-refused' }; chat.setAllowScripts(on); return { allowed: chat.allowScripts() }; },
     // Approve on a row (names) or Approve all (no names). hash: of the hooks.json the window showed.
     approve(sprint, hash, names) {
-      if (!known(sprint)) return { error: 'unknown-sprint' };
+      if (!known(sprint)) return unknown;
       if (!chat.projects.started(sprint)) return { error: 'sprint-not-started' };
-      const text = chat.sprintFiles.read(sprint, 'hooks.json');
+      const text = hooksText(sprint);
       if (typeof hash !== 'string' || (text === null ? '' : hashOf(text)) !== hash) return { error: 'scripts-changed', detail: 'hooks.json changed since it was shown. Look again.' };
       // The rows approved are those of the text whose hash was just checked: the file is not read again, so a row
       // written between two reads can never be approved unseen.
       const rows = standing(sprint, text).waiting.filter((r) => !names || names.includes(r.name));
       return rows.length ? approveRows(sprint, rows) : { sprint, approved: [] };
     },
-    save: (row, sprint) => (sprint === undefined ? libraryWrite((rows) => upsert(rows, row)) : !known(sprint) ? { error: 'unknown-sprint' } : fileWrite(sprint, (rows) => upsert(rows, row), 'the user')),
-    remove: (name, sprint) => (sprint === undefined ? libraryWrite((rows) => without(rows, name)) : !known(sprint) ? { error: 'unknown-sprint' } : fileWrite(sprint, (rows) => without(rows, name), 'the user')),
+    save: (row, sprint) => ownEdit(sprint, upsert(row)),
+    remove: (name, sprint) => ownEdit(sprint, without(name)),
     add(name, sprint) {
-      const row = library().find((r) => r.name === name);
-      return !known(sprint) ? { error: 'unknown-sprint' } : !row ? { error: 'unknown-script', name } : fileWrite(sprint, (rows) => upsert(rows, row), 'the user');
+      const row = inLibrary(name);
+      return !known(sprint) ? unknown : row ? ownEdit(sprint, upsert(row)) : { error: 'unknown-script', name };
     },
     run(sprint, name) {
-      if (!known(sprint)) return { error: 'unknown-sprint' };
+      if (!known(sprint)) return unknown;
       const script = runnable(sprint, name);
       // Asked again after the state is gathered (it waits): a Close or a changed script meanwhile runs nothing.
       // The sign-in too: a phone signed out by then runs nothing. The run itself is outside the request, so a lock ends none.
       const signedIn = captureAuthority();
-      const still = () => { if (!signedIn()) throw new Error('session-ended'); const now = runnable(sprint, name); return now.error ? now : JSON.stringify(now) !== JSON.stringify(script) ? { error: 'scripts-changed', detail: 'The approved scripts changed. Press Run now again.' } : null; };
+      const still = () => { if (!signedIn()) throw new Error('session-ended'); const now = runnable(sprint, name); return now.error ? now : !same(now, script) ? { error: 'scripts-changed', detail: 'The approved scripts changed. Press Run now again.' } : null; };
       return script.error ? script : authority.exit(() => runNow(sprint, script, 'owner', still));
     },
   };

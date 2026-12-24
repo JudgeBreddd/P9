@@ -40,7 +40,6 @@ export const wholeLayoutsKey = (space) => lk(spaceKey(space), NS); // v2: 12 col
 export const rowLayoutsKey = (space) => rk(spaceKey(space), NS);
 export const oldLayoutKey = (space) => ok(spaceKey(space), NS);
 
-const parse = (s) => { try { return JSON.parse(s ?? 'null'); } catch { return null; } };
 const doubled = (st) => ({
   ...st,
   layouts: st.layouts.map((l) => ({ ...l, items: Object.fromEntries(Object.entries(l.items).map(([k, p]) => [k, { ...p, x: p.x * 2, y: p.y * 2, w: p.w * 2, h: p.h * 2 }])) })),

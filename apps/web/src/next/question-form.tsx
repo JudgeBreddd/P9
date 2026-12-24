@@ -185,7 +185,7 @@ function QuestionForm({
             Submit answer
           </Button>
         )}
-        <Button type="button" size="sm" variant="outline" disabled={sending} onClick={() => onAnswer(null)}>
+        <Button size="sm" variant="outline" disabled={sending} onClick={() => onAnswer(null)}>
           Decline
         </Button>
       </div>

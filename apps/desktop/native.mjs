@@ -1,4 +1,10 @@
 // Small pure helpers of the desktop shell, kept out of main.mjs so a test can load them without Electron.
+// What every window and view P9 opens is made with, and the ways out of it that are closed: no new windows, no webviews.
+export const LOCKED = Object.freeze({ sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false });
+export function noPopups(webContents) {
+  webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  webContents.on('will-attach-webview', event => event.preventDefault());
+}
 // The right-click menu: in a text box Cut, Copy, Paste, Select All (a misspelled word adds its
 // suggestions on top); on selected text Copy; on an image Copy Image, on a link Copy Link Address (016 cC: both were missing);
 // elsewhere nothing, so the page's own handlers see the click. copyImage/copyLink come from windowMenu (webContents, clipboard).

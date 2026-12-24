@@ -64,14 +64,15 @@ export const desktopFolders = ({ platform = process.platform, home = os.homedir(
     'Network', 'Local Storage', 'Session Storage'];
   return bases.flatMap((at) => [path.join(at, 'P9 Event Horizon'), ...['p9', 'Electron'].flatMap((app) => own.map((name) => path.join(at, app, name)))]);
 };
-const within = (parent, child) => { const relative = path.relative(parent, child); return !relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)); };
+// child is parent or somewhere under it.
+export const inside = (parent, child) => { const relative = path.relative(parent, child); return !relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)); };
 // Review 3 L8: for the U4 folder picker, which lists folders by absolute path outside packages/files' reads.
 // A whole folder that holds the workspace or is inside it (a folder move from a root above it, Unrestricted mode).
-export const holdsWorkspace = (full, ...workspaces) => workspaces.some((w) => w && [path.resolve(w), realOf(path.resolve(w))].some((each) => within(full, each) || within(each, full)));
-export const isGuarded = (full) => { for (const folder of guarded) if (within(folder, full)) return true; return false; };
+export const holdsWorkspace = (full, ...workspaces) => workspaces.some((w) => w && [path.resolve(w), realOf(path.resolve(w))].some((each) => inside(full, each) || inside(each, full)));
+export const isGuarded = (full) => { for (const folder of guarded) if (inside(folder, full)) return true; return false; };
 function notPrivate(root, parts, privateRoot = false) {
   const full = path.join(path.resolve(root), ...parts);
-  for (const folder of guarded) if (within(folder, full) && !(privateRoot && within(folder, path.resolve(root)))) throw new Error('private-folder');
+  for (const folder of guarded) if (inside(folder, full) && !(privateRoot && inside(folder, path.resolve(root)))) throw new Error('private-folder');
 }
 // File protection (threat model row 4): on unless the desktop turned it off (server.mjs keeps the choice in the ledger).
 let protect = true;
@@ -98,6 +99,7 @@ export const HEAVY = Object.freeze(['node_modules', '.venv', 'venv', '__pycache_
 export const WALK_SKIP = Object.freeze([...HEAVY, '_archive', '_private', '_intake', '_templates', 'templates', 'recommended-delete', 'agent_skills']);
 
 const FOLDER = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+const closeAll = (handles) => Promise.all(handles.map((handle) => handle.close()));
 // The folders from root down, each opened inside the one before and none through a link; the last is returned. handles gets
 // every one, for the caller to close. create: a missing folder is made on the way.
 async function walk(root, parts, handles, create = false) {
@@ -116,7 +118,6 @@ async function walk(root, parts, handles, create = false) {
   return parent;
 }
 
-// Walk with O_NOFOLLOW directory handles; subsequent access stays on these inodes.
 // folder: the last part is a folder, opened and checked the same way (moveFile's folder move).
 async function resolveSafe(root, relative, maxBytes = MAX_BYTES, isLocked = locked, privateRoot = false, folder = false) {
   const parts = partsFor(relative, root, isLocked, privateRoot);
@@ -129,9 +130,9 @@ async function resolveSafe(root, relative, maxBytes = MAX_BYTES, isLocked = lock
     const stat = await file.stat();
     if (folder ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1 || stat.size > maxBytes) throw new Error('unsafe-file');
     if (await (mac ? where(file) : realpath(anchored)) !== path.join(root, ...parts)) throw new Error('path-changed');
-    return { file, parent, stat, anchored, close: () => Promise.all(handles.map((handle) => handle.close())) };
+    return { file, parent, stat, anchored, close: () => closeAll(handles) };
   } catch (error) {
-    await Promise.all(handles.map((handle) => handle.close()));
+    await closeAll(handles);
     throw error;
   }
 }
@@ -215,7 +216,7 @@ export async function listDirectory(root, relative, { space = false, privateRoot
       }
     }
     return entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  } finally { await Promise.all(handles.map((handle) => handle.close())); }
+  } finally { await closeAll(handles); }
 }
 
 async function preserveDraft(root, recovery, record) {
@@ -248,7 +249,7 @@ async function preserveDraft(root, recovery, record) {
     // ponytail: no uid or mode bits on Windows; main.mjs leaves the private directories' ACLs to the installer there.
     // The daemon passes the recovery folder's realpath from startup; a parent swapped for a link since then lands elsewhere.
     if ((!win && (stat.uid !== process.getuid() || (stat.mode & 0o777) !== 0o700)) || actual !== path.resolve(recovery)
-        || within(actual, path.join(path.resolve(root), record.path))) {
+        || inside(actual, path.join(path.resolve(root), record.path))) {
       throw new Error('unsafe-recovery-directory');
     }
     await update({});
@@ -300,7 +301,7 @@ export async function createFile(root, relative, content, { privateRoot = false,
     return { kind: 'created', hash: hash(content) };
   } finally {
     if (temporary) await io.unlink(temporary).catch(() => {});
-    await Promise.all(handles.map((handle) => handle.close()));
+    await closeAll(handles);
   }
 }
 
@@ -314,7 +315,7 @@ export async function createDirectory(root, relative, { privateRoot = false, ope
     const parent = await walk(canonicalRoot, parts.slice(0, -1), handles);
     await io.mkdir(at(parent, parts.at(-1)), 0o755);
     await parent.sync();
-  } finally { await Promise.all(handles.map((handle) => handle.close())); }
+  } finally { await closeAll(handles); }
 }
 
 // A new name for a file in the same folder (Mission notes, threat model row 34), never over a name that exists: Linux
@@ -378,7 +379,7 @@ export async function moveFile(root, relative, to, { privateRoot = false, opened
   const lock = lockOf({ opened }), parts = partsFor(relative, root, lock, privateRoot), canonicalRoot = path.resolve(root);
   if (recovery && (!/^[^\\/\0]{1,255}$/.test(to) || to === '.' || to === '..')) throw new Error('bad-input: recovery name');
   const toParts = recovery ? [to] : partsFor(to, root, lock, privateRoot);
-  if (folder) for (const own of guarded) if (within(path.join(canonicalRoot, ...parts), own)) throw new Error('private-folder');
+  if (folder) for (const own of guarded) if (inside(path.join(canonicalRoot, ...parts), own)) throw new Error('private-folder');
   // A folder moved into itself is refused here, the same on every system: Windows says EPERM for it, like a file held open.
   if (folder && !recovery && toParts.length > parts.length && parts.every((part, i) => win ? part.toLowerCase() === toParts[i].toLowerCase() : part === toParts[i])) throw Object.assign(new Error('into-itself'), { code: 'EINVAL' });
   // The folder moves into: one in the root, or the recovery folder (the daemon gives its real path).
@@ -418,7 +419,7 @@ export async function moveFile(root, relative, to, { privateRoot = false, opened
     }
     await parent.sync();
     await safe.parent.sync();
-  } finally { await Promise.all(handles.map((handle) => handle.close())); await safe.close(); }
+  } finally { await closeAll(handles); await safe.close(); }
 }
 
 const pending = new Map();
@@ -542,9 +543,9 @@ async function anchored(root, relative, create, privateRoot = false, lock = lock
     const stat = file && await file.stat();
     if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('unsafe-file');
     if (stat && await (mac ? where(file) : realpath(name)) !== path.join(canonicalRoot, ...parts)) throw new Error('path-changed');
-    return { parent, file, stat, name, close: () => Promise.all(handles.map((handle) => handle.close())) };
+    return { parent, file, stat, name, close: () => closeAll(handles) };
   } catch (error) {
-    await Promise.all(handles.map((handle) => handle.close()));
+    await closeAll(handles);
     throw error;
   }
 }

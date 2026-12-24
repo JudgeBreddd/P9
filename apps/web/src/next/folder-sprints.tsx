@@ -72,8 +72,8 @@ function Review({ call, copy, onClose }: { call: ReturnType<typeof projectCall>;
         </div>
         {ask && changes.length > 0 && (
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>No</Button>
-            <Button type="button" disabled={busy} onClick={() => void yes(ask)}>{busy ? "Saving…" : "Yes"}</Button>
+            <Button variant="outline" disabled={busy} onClick={onClose}>No</Button>
+            <Button disabled={busy} onClick={() => void yes(ask)}>{busy ? "Saving…" : "Yes"}</Button>
           </DialogFooter>
         )}
       </DialogContent>
@@ -104,7 +104,7 @@ export default function FolderSprints({ project }: { project: string }) {
       </h2>
       {!copies ? <p role="status" data-slot="folder-sprints-said" className="px-2 text-sm">{copiesFailed(WHERE, r)}</p>
         : copies.map((c) => (
-          <Button key={c.id} type="button" variant="ghost" data-slot="folder-sprint" data-applied={c.applied} title={(c.source || c.id) + (c.applied ? ": what was written to it" : ": the change waiting for your yes")}
+          <Button key={c.id} variant="ghost" data-slot="folder-sprint" data-applied={c.applied} title={(c.source || c.id) + (c.applied ? ": what was written to it" : ": the change waiting for your yes")}
             className="h-auto justify-start gap-3 px-2 py-1.5 text-left font-normal" onClick={() => setOpen(c)}>
             <span className="min-w-0 flex-1 truncate text-sm text-foreground">{copyFolder(c)}</span>
             <span className="shrink-0 text-xs text-muted-foreground">{copyState(c)}</span>

@@ -1,11 +1,12 @@
 // The cards an agent pinned with the P9 MCP server's pin_card (threat model row 42, apps/server/artifacts.mjs), and which
 // worker report stays pinned. /next draws a card's text with its Markdown component, which shows HTML as text.
+import { keepKey, readList } from './browser.mjs';
 export const isReport = id => /^ready-[0-9a-f-]{36}$/.test(id);
 // O109: a worker report the user closed stays closed until it says something new (the same worker's next report, or another worker's).
 export const reportKey = (s, c) => s.id + '|' + c.id + '|' + c.text.length + '|' + [...c.text].reduce((h, ch) => (h * 31 + ch.codePointAt(0)) | 0, 0);
 // The closed report keys, kept in this browser (desktop and phone each keep their own).
-export const SHUT = { keys: /** @type {Set<string> | null} */ (null), get() { if (!this.keys) try { this.keys = new Set(JSON.parse(localStorage.getItem('p9-reports-closed') || '[]')); } catch { this.keys = new Set(); } return this.keys; },
-  add(k) { this.get().add(k); try { localStorage.setItem('p9-reports-closed', JSON.stringify([...this.keys])); } catch {} } };
+export const SHUT = { keys: /** @type {Set<string> | null} */ (null), get() { return this.keys ??= new Set(readList('p9-reports-closed')); },
+  add(k) { this.get().add(k); keepKey('p9-reports-closed', [...this.keys]); } };
 // shut: the closed report keys (SHUT.get()). Given, only the newest worker report not closed is pinned, with a close button; the
 // others scroll with the chat (chat-view's 'report' events). Not given (phone), every card is pinned as before.
 // The worker report pinned now: the newest one, unless it was closed or its worker was archived (gone(card id), window-3: archived

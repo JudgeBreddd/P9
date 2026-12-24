@@ -83,7 +83,7 @@ export default function Jobs({ store, projects: all, project, close }: { store: 
         {!form ? (<>
           <div className="flex items-center justify-between">
             <PopoverTitle>Scheduled jobs</PopoverTitle>
-            <Button type="button" size="xs" disabled={!agents.length || !projects.length} onClick={() => edit("new")}>Add job</Button>
+            <Button size="xs" disabled={!agents.length || !projects.length} onClick={() => edit("new")}>Add job</Button>
           </div>
           <p className="text-xs text-muted-foreground">Each run starts a new chat, set up the same way every time, while P9 runs.</p>
           {(!agents.length || !projects.length) && <p className="text-xs text-muted-foreground">{!projects.length ? "Add a project first: each run starts its chat in one." : "No agent can start a chat here."}</p>}
@@ -99,9 +99,9 @@ export default function Jobs({ store, projects: all, project, close }: { store: 
                   {x.last && <span className="truncate text-xs text-muted-foreground" title={x.last}>Last: {x.last.replace(/^\S+ /, "")}</span>}
                 </span>
                 <span className="flex shrink-0 gap-0.5">
-                  <Button type="button" variant="ghost" size="xs" disabled={acting === x.id} onClick={() => edit(x)}>Edit</Button>
-                  <Button type="button" variant="ghost" size="xs" disabled={acting === x.id} onClick={() => act(x.id, () => store.jobs({ id: x.id, paused: !x.paused }), "Not changed")}>{x.paused ? "Resume" : "Pause"}</Button>
-                  <Button type="button" variant="ghost" size="xs" disabled={acting === x.id} onClick={() => act(x.id, () => store.jobs(x.id), "Not removed")}>Remove</Button>
+                  <Button variant="ghost" size="xs" disabled={acting === x.id} onClick={() => edit(x)}>Edit</Button>
+                  <Button variant="ghost" size="xs" disabled={acting === x.id} onClick={() => act(x.id, () => store.jobs({ id: x.id, paused: !x.paused }), "Not changed")}>{x.paused ? "Resume" : "Pause"}</Button>
+                  <Button variant="ghost" size="xs" disabled={acting === x.id} onClick={() => act(x.id, () => store.jobs(x.id), "Not removed")}>Remove</Button>
                 </span>
               </li>
             ))}
@@ -146,7 +146,7 @@ export default function Jobs({ store, projects: all, project, close }: { store: 
             </fieldset>
             <div className="flex items-center gap-2">
               <p role="alert" className="mr-auto text-xs text-destructive">{err}</p>
-              <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setForm(null)}>Cancel</Button>
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => setForm(null)}>Cancel</Button>
               <Button type="submit" size="sm" disabled={busy}>{form === "new" ? "Add" : "Save"}</Button>
             </div>
           </form>

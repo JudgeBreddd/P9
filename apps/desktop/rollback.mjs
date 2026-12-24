@@ -36,6 +36,12 @@ export function writeState(file, state) {
   renameSync(file + '.tmp', file);
 }
 
+// The same without blocking, for the profile's other files: a reader never sees half a file, and only this user can read it.
+export async function replaceFile(file, text) {
+  await writeFile(file + '.tmp', text, { mode: 0o600 });
+  await rename(file + '.tmp', file);
+}
+
 // The version to go back to, or null.
 export function backTo(state, version) {
   if (state.healthy.includes(version) || (state.failed[version] ?? 0) < TRIES) return null;

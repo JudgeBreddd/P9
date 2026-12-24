@@ -33,7 +33,7 @@ import hole from '../black-hole.html?raw';
       const remote = !!document.querySelector('meta[name="p9-remote"]');
       const mount = (demo?: any) => createRoot(document.getElementById('next-root')!).render(createElement<{ demo?: any }>(NextApp, { demo }));
       // The sample chats load only where nothing is live: a plain browser tab (NextApp's makeStore).
-      if (remote || (window as any).p9?.chat) mount();
+      if (remote || window.p9?.chat) mount();
       else void import('../next/demo-store.mjs').then((m) => mount(m.createSeededFakeStore()));
       // A phone's /next keeps the build's hashed files offline through the phone's service worker (public/sw.js), named by
       // this build so a new build swaps the cache; the desktop window has none. A first load claims the page.

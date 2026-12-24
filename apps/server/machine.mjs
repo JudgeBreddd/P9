@@ -2,14 +2,13 @@
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { MULTI_MACHINE_PROTOCOL, MACHINE_KINDS, MACHINE_KIND_ICON, MACHINE_ICON_SLUG, parseMachinePatch } from '../../packages/protocol/machine.mjs';
+import { prefsOf } from './ledger.mjs';
 
 const inferKind = () => (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? 'server' : 'desktop');
 
 export function createMachine({ db, version, hostname = os.hostname(), defaultKind = inferKind() }) {
   db.exec('CREATE TABLE IF NOT EXISTS prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
-  const getPref = (key) => db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value;
-  const setPref = (key, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
-  const delPref = (key) => db.prepare('DELETE FROM prefs WHERE key = ?').run(key);
+  const { get: getPref, set: setPref, drop: delPref } = prefsOf(db);
 
   let id = getPref('machine-id');
   if (!id) {

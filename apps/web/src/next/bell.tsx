@@ -22,10 +22,9 @@ const when = (a: Notice) => { const t = ago(a.at); return t === "now" ? "just no
 // A remote's setup notice dismissed stays dismissed for those commands (helpers.mjs setupStep), as on the old screen.
 const drop = (a: Notice) => { notices.dismiss(a); if (a.kind === "remote setup" && a.host) setupApply(a.host, { type: "dismiss", setup: a.setup }) }
 const clock = (a: Notice) => (a.at ? new Date(a.at).toLocaleString() : "")
-const p9 = () => (window as any).p9
 // The Settings Maintenance restart (serviceNote): main asks first and answers once the new P9 answers.
 export const restart = async () => {
-  const note = serviceNote(await p9().restartService().catch(() => ({ error: "restart-failed" })), false)
+  const note = serviceNote(await window.p9.restartService().catch(() => ({ error: "restart-failed" })), false)
   if (note) say(note, true)
 }
 
@@ -73,7 +72,6 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
   return (
     <>
       <Button
-        type="button"
         variant="ghost"
         size="icon-sm"
         data-slot="bell"
@@ -167,7 +165,7 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
               <span className="flex-1" />
               {win.a.chat && chats.some((c) => c.id === win.a.chat) && <Button variant="outline" size="sm" onClick={() => { alertWindow.close(); openChat(win.a.chat!) }}>Open chat</Button>}
               {win.a.command && <Button variant="outline" size="sm" onClick={() => { alertWindow.close(); void import("./stop-command").then((m) => m.stopCommand(win.a)) }}>Stop command</Button>}
-              {win.a.restart && p9()?.restartService && <Button variant="outline" size="sm" onClick={() => { alertWindow.close(); restart() }}>Restart P9</Button>}
+              {win.a.restart && window.p9?.restartService && <Button variant="outline" size="sm" onClick={() => { alertWindow.close(); restart() }}>Restart P9</Button>}
               <Button variant="outline" size="sm" onClick={() => { drop(win.a); leave(win.back) }}>Dismiss</Button>
             </div>
           </DialogContent>

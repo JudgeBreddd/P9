@@ -84,7 +84,7 @@ export default function ProjectSkills({ id, api, initial, scope }: { id: string 
         Skills {!!skills?.length && <span className="ml-1 font-normal">{skills.filter((s) => s.on).length} of {skills.length} on</span>}
       </h2>
       {skills?.length ? skills.map((s) => (
-        <Button key={s.name} type="button" variant="ghost" data-slot="project-skill" data-on={s.on || undefined}
+        <Button key={s.name} variant="ghost" data-slot="project-skill" data-on={s.on || undefined}
           className="h-auto justify-start gap-3 px-2 py-1 text-left font-normal" onClick={() => { setNote(""); void show(s) }}>
           <SparklesIcon className={s.on ? "size-4 shrink-0 text-foreground" : "size-4 shrink-0 text-muted-foreground"} />
           <span className="flex min-w-0 flex-1 flex-col">
@@ -127,10 +127,10 @@ export default function ProjectSkills({ id, api, initial, scope }: { id: string 
             )}
             {note && <p role="status" className="text-xs text-destructive">{note}</p>}
             <DialogFooter>
-              <Button type="button" variant="ghost" className="mr-auto text-destructive" disabled={busy} onClick={() => void act(open.skill.name, "remove")}>Remove</Button>
+              <Button variant="ghost" className="mr-auto text-destructive" disabled={busy} onClick={() => void act(open.skill.name, "remove")}>Remove</Button>
               {open.skill.on && !open.skill.changed
-                ? <Button type="button" variant="outline" disabled={busy} onClick={() => void act(open.skill.name, false)}>Switch off</Button>
-                : <Button type="button" disabled={busy || !open.digest} onClick={() => void act(open.skill.name, true)}>{open.skill.on ? "Switch on again" : "Switch on"}</Button>}
+                ? <Button variant="outline" disabled={busy} onClick={() => void act(open.skill.name, false)}>Switch off</Button>
+                : <Button disabled={busy || !open.digest} onClick={() => void act(open.skill.name, true)}>{open.skill.on ? "Switch on again" : "Switch on"}</Button>}
             </DialogFooter>
           </DialogContent>
         )}

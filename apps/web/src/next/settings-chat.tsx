@@ -5,7 +5,7 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Textarea } from "@/components/ui/textarea"
-import { Box, Pick, Row } from "./settings"
+import { Box, Pick, Row, Section } from "./settings"
 import { NOTICES, CHATS, DELEGATION, hoursText, minutesText } from "../delegation.mjs"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { modes, LOOSE } from "../helpers.mjs"
@@ -13,9 +13,23 @@ import { defaultMode } from "../security.mjs"
 import { ownCall, ownChat } from "./phone-chat.mjs"
 import { lastModels, lastPickers, listDef, pickerKind } from "../model-lists.mjs"
 
-const Heading = ({ title, info }: { title: string; info: string }) => <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground" title={info}>{title}</span>
 const Note = ({ children, alert }: { children: React.ReactNode; alert?: boolean }) =>
   <p role={alert ? "alert" : undefined} className={"py-2 text-xs " + (alert ? "text-destructive" : "text-muted-foreground")}>{children}</p>
+
+// One setting the daemon keeps (call: read with no body, saved with one): the value, null until P9 answers; its save, true once
+// kept (said: the line under a kept one; refused: under one that was not); and that line. none: under it on a P9 without the setting.
+function useKept<T>(call: (body?: any) => Promise<any>, none: string, failed: string) {
+  const [kept, setKept] = React.useState<T | null>(null), [note, setNote] = React.useState("")
+  React.useEffect(() => { call().then((r: any) => { if (r?.status === 200) setKept(r.body); else setNote(r?.status === 404 ? none : failed) }, () => setNote(failed)) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const save = async (body: object, said = (_: any) => "", refused = (_: any) => CHATS.notSaved) => {
+    const r = await call(body).catch(() => null), ok = r?.status === 200
+    if (ok) setKept((was) => ({ ...was, ...r.body }))
+    setNote(ok ? said(r.body) : refused(r))
+    return ok
+  }
+  return [kept, save, note] as const
+}
+const tellStore = (name: string) => (ok: boolean) => { if (ok) dispatchEvent(new Event(name)) }
 
 type Kinds = Record<string, string>
 function Notices() {
@@ -49,8 +63,7 @@ function Notices() {
   }
   const shown: Kinds = { ...notices, ...Object.fromEntries(Object.entries(want).map(([k, [v]]) => [k, v])) }
   return (
-    <div data-slot="settings-notices" className="flex flex-col divide-y divide-border">
-      <Heading title="Notices" info={NOTICES.info} />
+    <Section slot="settings-notices" title="Notices" info={NOTICES.info}>
       <Note>{NOTICES.what}</Note>
       {(NOTICES.rows as [string, string, string][]).map(([k, label, what]) => (
         <Row key={k} title={label} note={what}>
@@ -61,7 +74,7 @@ function Notices() {
         ? <p className="flex items-center gap-2 py-2 text-xs text-muted-foreground">{NOTICES.failed}<Button variant="outline" size="sm" onClick={ask}>Try again</Button></p>
         : <Note>Reading from P9…</Note>)}
       {note && <Note alert>{note}</Note>}
-    </div>
+    </Section>
   )
 }
 
@@ -99,15 +112,8 @@ function Asks() {
 type Guesses = { on: boolean; codex?: boolean }
 const guessCall = (body: Partial<Guesses> = {}): Promise<any> => ownCall("nextMessage", body)
 function NextMessage() {
-  const [set, setSet] = React.useState<Guesses | null>(null)
-  const [note, setNote] = React.useState("")
-  React.useEffect(() => {
-    guessCall().then((r: any) => { if (r?.status === 200) setSet(r.body); else setNote(r?.status === 404 ? CHATS.guessNone : CHATS.guessFailed) }, () => setNote(CHATS.guessFailed))
-  }, [])
-  const change = async (want: Partial<Guesses>) => {
-    const r = await guessCall(want).catch(() => null)
-    if (r?.status === 200) { setSet(r.body); setNote(""); dispatchEvent(new Event("p9:next-message")) } else setNote(CHATS.notSaved)
-  }
+  const [set, save, note] = useKept<Guesses>(guessCall, CHATS.guessNone, CHATS.guessFailed)
+  const change = (want: Partial<Guesses>) => save(want).then(tellStore("p9:next-message"))
   return <>
     <Box title="Suggest my next message" note={CHATS.guess} on={set?.on === true} busy={set === null} change={(on) => change({ on })} />
     {typeof set?.codex === "boolean" && <Box title="Suggest my next message in Codex chats" note={CHATS.guessCodex} on={set.codex} busy={false} change={(codex) => change({ codex })} />}
@@ -117,18 +123,12 @@ function NextMessage() {
 
 // Who may start workers (the daemon's GET and POST /delegation). Worker rows are gone: a
 // worker starts on what its parent names, else New chats start in.
-const delegation = (start?: string): Promise<any> => ownCall("delegation", start ? { start } : {})
+const delegation = (body: { start?: string } = {}): Promise<any> => ownCall("delegation", body)
 function Workers() {
-  const [start, setStart] = React.useState<string | null>(null)
-  const [note, setNote] = React.useState("")
-  React.useEffect(() => { delegation().then((r: any) => { if (r?.status === 200) setStart(r.body.start); else setNote(CHATS.failed) }, () => setNote(CHATS.failed)) }, [])
-  const change = async (v: string) => {
-    const r = await delegation(v).catch(() => null)
-    if (r?.status === 200) { setStart(r.body.start); setNote("") } else setNote(CHATS.notSaved)
-  }
+  const [set, save, note] = useKept<{ start: string }>(delegation, CHATS.failed, CHATS.failed)
   return <div data-slot="settings-workers" className="flex flex-col">
     <Row title="Who may start workers" note={DELEGATION.who}>
-      <Pick label="Who may start workers" value={start ?? "ask"} choices={DELEGATION.starts as [string, string][]} off={start === null} change={change} />
+      <Pick label="Who may start workers" value={set?.start ?? "ask"} choices={DELEGATION.starts as [string, string][]} off={!set} change={(start) => save({ start })} />
     </Row>
     {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
   </div>
@@ -153,16 +153,16 @@ function PromptEdit({ kind, name, prompt, save }: { kind: string; name: string; 
   const go = async (t: string | null) => { setBusy(true); const ok = await save(kind, t); setBusy(false); if (ok) setOpen(false) }
   return (
     <Popover open={open} onOpenChange={(o) => { if (!busy) setOpen(o) }}>
-      <PopoverTrigger render={<Button type="button" variant="outline" size="xs" data-slot="settings-front-prompt" data-prompt={kind} />}>
+      <PopoverTrigger render={<Button variant="outline" size="xs" data-slot="settings-front-prompt" data-prompt={kind} />}>
         {FRONT.prompts[kind](name)}{prompt.changed && " (edited)"}
       </PopoverTrigger>
       <PopoverContent align="start" data-slot="front-prompt-pop" className="w-[min(36rem,calc(100vw-2rem))] gap-2 p-2">
         <p className="text-xs text-muted-foreground">{FRONT.reach[kind](name)}{prompt.changed && ' ' + FRONT.changed}</p>
         <Textarea rows={14} value={text} maxLength={20000} aria-label={FRONT.prompts[kind](name)} onChange={(e) => setText(e.target.value)} className="min-h-40 font-mono text-xs" />
         <div className="flex justify-end gap-1.5">
-          <Button type="button" variant="ghost" size="xs" disabled={busy || (!prompt.changed && text === prompt.shipped)} data-slot="front-prompt-reset" onClick={() => go(null)}>Reset to default</Button>
-          <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
-          <Button type="button" size="xs" disabled={busy || !text.trim() || text === prompt.text} data-slot="front-prompt-save" onClick={() => go(text)}>Save</Button>
+          <Button variant="ghost" size="xs" disabled={busy || (!prompt.changed && text === prompt.shipped)} data-slot="front-prompt-reset" onClick={() => go(null)}>Reset to default</Button>
+          <Button variant="ghost" size="xs" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
+          <Button size="xs" disabled={busy || !text.trim() || text === prompt.text} data-slot="front-prompt-save" onClick={() => go(text)}>Save</Button>
         </div>
       </PopoverContent>
     </Popover>
@@ -172,25 +172,13 @@ function PromptEdit({ kind, name, prompt, save }: { kind: string; name: string; 
 // turns it on; a save tells the live store ('p9:front'), so the button shows or hides at once.
 const frontCall = (body?: { on: boolean } | { wake: boolean } | { prompt: string; text: string | null }): Promise<any> => ownCall(body === undefined ? "front" : "frontSetting", body ?? {})
 function Front() {
-  const [front, setFront] = React.useState<{ on: boolean; wake?: boolean; name: string; prompts?: Record<string, Prompt> } | null>(null)
-  const [note, setNote] = React.useState("")
-  React.useEffect(() => {
-    frontCall().then((r: any) => { if (r?.status === 200) setFront(r.body); else setNote(r?.status === 404 ? FRONT.none : FRONT.failed) }, () => setNote(FRONT.failed))
-  }, [])
-  const turn = async (change: { on: boolean } | { wake: boolean }) => {
-    const r = await frontCall(change).catch(() => null)
-    if (r?.status === 200) { setFront(r.body); setNote(""); dispatchEvent(new Event("p9:front")) } else setNote(CHATS.notSaved)
-  }
-  const savePrompt = async (prompt: string, text: string | null) => {
-    const r = await frontCall({ prompt, text }).catch(() => null)
-    if (r?.status === 200) { setFront(r.body); setNote(""); return true }
-    setNote(CHATS.notSaved); return false
-  }
+  const [front, save, note] = useKept<{ on: boolean; wake?: boolean; name: string; prompts?: Record<string, Prompt> }>(frontCall, FRONT.none, FRONT.failed)
+  const turn = (change: { on: boolean } | { wake: boolean }) => save(change).then(tellStore("p9:front"))
   if (!front && !note) return null // its name comes from P9, so nothing is drawn before it answers
   return <>
     {front && <div data-slot="settings-front"><Box title={front.name} note={FRONT.front(front.name)} on={front.on} busy={false} change={(on) => turn({ on })} />
       {front.wake !== undefined && <Box title={`Let ${front.name} wake stopped chats`} note={FRONT.wake(front.name)} on={front.wake} busy={false} change={(wake) => turn({ wake })} />}
-      {front.prompts && <div className="flex flex-wrap gap-1.5 px-3 pb-2">{Object.entries(front.prompts).map(([k, p]) => <PromptEdit key={k} kind={k} name={front.name} prompt={p} save={savePrompt} />)}</div>}
+      {front.prompts && <div className="flex flex-wrap gap-1.5 px-3 pb-2">{Object.entries(front.prompts).map(([k, p]) => <PromptEdit key={k} kind={k} name={front.name} prompt={p} save={(prompt, text) => save({ prompt, text })} />)}</div>}
     </div>}
     {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
   </>
@@ -210,64 +198,37 @@ function limitChoices(l: Limit | null): [string, string][] {
   return [["0", `Automatic: ${limitText(l.automatic)}`], ...rows.map((c) => [String(c.percent), limitText(c)] as [string, string])]
 }
 function Chats() {
-  const [archive, setArchive] = React.useState<Archive | null>(null)
-  const [none, setNone] = React.useState("") // "none": this P9 has no such route; "failed": no answer
-  const [archiveNote, setArchiveNote] = React.useState("")
-  const [idle, setIdle] = React.useState<Idle | null>(null)
-  const [idleNote, setIdleNote] = React.useState("")
-  const [limit, setLimit] = React.useState<Limit | null>(null)
-  const [limitNote, setLimitNote] = React.useState("")
-  // Read once per opening of Settings: a P9 without the routes, or one that failed, is not asked again in a loop.
-  React.useEffect(() => {
-    ownCall("autoArchive", {}).then((r: any) => { if (r?.status === 200) setArchive(r.body); else setNone(r?.status === 404 ? "none" : "failed") }, () => setNone("failed"))
-    ownCall("idleStop", {}).then((r: any) => { if (r?.status === 200) setIdle(r.body); else setIdleNote(r?.status === 404 ? CHATS.idleNone : CHATS.idleFailed) }, () => setIdleNote(CHATS.idleFailed))
-    ownCall("memoryLimit", {}).then((r: any) => { if (r?.status === 200) setLimit(r.body); else setLimitNote(r?.status === 404 ? CHATS.memoryNone : CHATS.memoryFailed) }, () => setLimitNote(CHATS.memoryFailed))
-  }, [])
-  const hours = async (h: number) => {
-    const r = await ownCall("autoArchive", { hours: h }).catch(() => null)
-    if (r?.status === 200) { setArchive(r.body); setArchiveNote(r.body.archived ? CHATS.archived(r.body.archived, r.body.hours) : "") } else setArchiveNote(CHATS.notSaved)
-  }
-  const days = async (d: number) => {
-    const r = await ownCall("autoArchive", { days: d }).catch(() => null)
-    if (r?.status === 200) { setArchive((a) => ({ ...a, ...r.body })); setArchiveNote("") } else setArchiveNote(CHATS.notSaved)
-  }
-  const minutes = async (m: number) => {
-    const r = await ownCall("idleStop", { minutes: m }).catch(() => null)
-    if (r?.status === 200) { setIdle(r.body); setIdleNote(r.body.stopped ? CHATS.stopped(r.body.stopped) : "") } else setIdleNote(CHATS.notSaved)
-  }
-  const memory = async (percent: number) => {
-    const r = await ownCall("memoryLimit", { percent }).catch(() => null)
-    if (r?.status === 200) { setLimit(r.body); setLimitNote("") } else setLimitNote((CHATS.memoryErrors as Record<string, string>)[r?.body?.error] ?? CHATS.notSaved)
-  }
+  // Each read once per opening of Settings: a P9 without the routes, or one that failed, is not asked again in a loop.
+  const [archive, saveArchive, archiveNote] = useKept<Archive>((body = {}) => ownCall("autoArchive", body), CHATS.none, CHATS.failed)
+  const [idle, saveIdle, idleNote] = useKept<Idle>((body = {}) => ownCall("idleStop", body), CHATS.idleNone, CHATS.idleFailed)
+  const [limit, saveLimit, limitNote] = useKept<Limit>((body = {}) => ownCall("memoryLimit", body), CHATS.memoryNone, CHATS.memoryFailed)
   const fixed = limit ? (CHATS.memoryKinds as Record<string, string>)[limit.kind] : ""
   return (
-    <div data-slot="settings-chats" className="flex flex-col divide-y divide-border">
-      <Heading title="Chats" info={CHATS.info} />
+    <Section slot="settings-chats" title="Chats" info={CHATS.info}>
       <Row title="Archive unused chats after" note={CHATS.archive}>
         <Pick label="Archive unused chats after" value={String(archive?.hours ?? 0)} off={!archive}
-          choices={(archive?.choices ?? [0]).map((h) => [String(h), hoursText(h)] as [string, string])} change={(v) => hours(Number(v))} />
+          choices={(archive?.choices ?? [0]).map((h) => [String(h), hoursText(h)] as [string, string])} change={(v) => saveArchive({ hours: Number(v) }, (b) => b.archived ? CHATS.archived(b.archived, b.hours) : "")} />
       </Row>
       <Row title="Delete archived chats after" note={CHATS.deleteOld}>
         <Pick label="Delete archived chats after" value={String(archive?.days ?? 0)} off={!archive?.dayChoices}
-          choices={(archive?.dayChoices ?? [0]).map((d) => [String(d), hoursText(d * 24)] as [string, string])} change={(v) => days(Number(v))} />
+          choices={(archive?.dayChoices ?? [0]).map((d) => [String(d), hoursText(d * 24)] as [string, string])} change={(v) => saveArchive({ days: Number(v) })} />
       </Row>
       <Row title="Stop idle chats after" note={CHATS.idle}>
         <Pick label="Stop idle chats after" value={String(idle?.minutes ?? 61)} off={!idle}
-          choices={(idle?.choices ?? [61]).map((m) => [String(m), minutesText(m)] as [string, string])} change={(v) => minutes(Number(v))} />
+          choices={(idle?.choices ?? [61]).map((m) => [String(m), minutesText(m)] as [string, string])} change={(v) => saveIdle({ minutes: Number(v) }, (b) => b.stopped ? CHATS.stopped(b.stopped) : "")} />
       </Row>
       <Row title="Memory P9 may use" note={fixed ? `${CHATS.memory} ${fixed}` : CHATS.memory}>
         <Pick label="Memory P9 may use" value={String(limit && !fixed ? limit.percent : 0)} off={!limit || !!fixed}
-          choices={limitChoices(limit)} change={(v) => memory(Number(v))} />
+          choices={limitChoices(limit)} change={(v) => saveLimit({ percent: Number(v) }, undefined, (r) => (CHATS.memoryErrors as Record<string, string>)[r?.body?.error] ?? CHATS.notSaved)} />
       </Row>
       <NextMessage />
       <Asks />
       <Workers />
       <Front />
-      {!archive && <Note>{none === "none" ? CHATS.none : none ? CHATS.failed : "Reading from P9…"}</Note>}
-      {archiveNote && <Note alert={archiveNote === CHATS.notSaved}>{archiveNote}</Note>}
+      {(archiveNote || !archive) && <Note alert={archiveNote === CHATS.notSaved}>{archiveNote || "Reading from P9…"}</Note>}
       {idleNote && <Note alert={idleNote === CHATS.notSaved}>{idleNote}</Note>}
       {limitNote && <Note alert={limitNote !== CHATS.memoryNone && limitNote !== CHATS.memoryFailed}>{limitNote}</Note>}
-    </div>
+    </Section>
   )
 }
 
@@ -313,8 +274,7 @@ function StartsIn() {
   const answer = (v: string) => { const q = ask; setAsk(null); if (!q || v === "no") return; if (v === "never") localStorage.setItem("p9-mode-ok:" + q.m, "1"); setStart(q.a, q.m) }
   const agents = Object.keys(modes)
   return (
-    <div data-slot="settings-starts" className="flex flex-col divide-y divide-border">
-      <Heading title="New chats start in" info={STARTS_INFO} />
+    <Section slot="settings-starts" title="New chats start in" info={STARTS_INFO}>
       {!agents.length && <Note>Waiting for the agents' modes from P9; open Settings again in a moment.</Note>}
       {agents.map((a) => {
         const name = agentsById[a]?.name ?? a, effort = (lastPickers as Record<string, any[]>)[a]?.find((p) => pickerKind(p) === "effort")
@@ -363,7 +323,7 @@ function StartsIn() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </Section>
   )
 }
 const STARTS_INFO = "The mode a new chat started on this device starts in, per agent; the model and effort are the same on all of them. Last mode picked: the mode you picked last in a chat. Full access and Bypass permissions ask first, in red, unless you ticked Don't show again for them; a loosened last pick does not start a new chat on its own. The agent lock still wins."

@@ -3,6 +3,7 @@
 // K9 itself sits in apps/web/src/k9/ (a copy of K9's src/), gridstack is the one new package.
 import { GridStack } from 'gridstack';
 import 'gridstack/dist/gridstack.min.css';
+import { readKey } from './browser.mjs';
 import { mountK9 } from './k9/k9.mjs';
 import { openFilesAt } from './chat-paths.mjs';
 import { openTab, phoneChat, phoneRequest } from './next/phone-chat.mjs';
@@ -20,7 +21,7 @@ const community = () => Promise.all(BUILT_IN.filter((from) => file(from, 'widget
   .map(async (from) => ({ from, json: await file(from, 'widget.json')(), html: await file(from, 'card.html')(), group: 'ekiben' })));
 
 // Test hooks (window.k9, data-k9-ready, data-k9) only when localStorage k9.test is '1' (dropin/run.mjs sets it).
-const testing = () => { try { return localStorage.getItem('k9.test') === '1'; } catch { return false; } };
+const testing = () => readKey('k9.test') === '1';
 
 // The board's actions on a phone, on the routes the desktop maps them to (main.mjs missionRoutes); the daemon checks each again.
 const q = (o) => new URLSearchParams(o);

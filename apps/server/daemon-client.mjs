@@ -6,6 +6,19 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ORIGIN } from '../../packages/protocol/index.mjs';
 
+const failed = (code, more) => Object.assign(new Error(code), more);
+// What both requests are made of: where the daemon is, and the headers it asks for.
+const to = (state, credentials) => ({ socketPath: credentials.socketPath ?? path.join(state, 'daemon.sock') });
+const signed = (credentials, more) => ({ host: 'p9.local', origin: ORIGIN, cookie: `p9=${credentials.cookie}`, ...more });
+// The answer's whole text. A link that drops mid-body (a tunnel gone, a remote's ssh, a sleep) sends no end: `lost` is told.
+const readAll = (res, done, lost) => {
+  let text = '';
+  res.setEncoding('utf8');
+  res.on('data', (chunk) => { text += chunk; });
+  res.on('close', () => { if (!res.complete) lost(failed('dropped', { status: res.statusCode })); });
+  res.on('end', () => done(text));
+};
+
 // desktop.json per state folder, read once and kept (not read on every request). Read again when the daemon refuses
 // the cookie (401) or nothing is at the socket: a restarted daemon writes new credentials and may have a new socket.
 const known = new Map();
@@ -22,14 +35,8 @@ export const forgetCredentials = (state) => { known.delete(state); };
 
 // timeout: 2 s on this machine; a remote's check passes more (a busy slow link answers later, and is not down).
 export const health = (state, timeout = 2000) => withCredentials(state, (credentials) => new Promise((resolve, reject) => {
-    const req = request({ socketPath: credentials.socketPath ?? path.join(state, 'daemon.sock'), path: '/health',
-      headers: { host: 'p9.local', origin: ORIGIN, cookie: `p9=${credentials.cookie}` }, timeout }, (res) => {
-      let body = '';
-      res.setEncoding('utf8');
-      res.on('data', (chunk) => { body += chunk; });
-      res.on('end', () => res.statusCode === 200 ? resolve(JSON.parse(body)) : reject(Object.assign(new Error('unhealthy'), { status: res.statusCode })));
-      res.on('close', () => { if (!res.complete) reject(new Error('dropped')); }); // a tunnel gone mid-answer: no end comes
-    });
+    const req = request({ ...to(state, credentials), path: '/health', headers: signed(credentials), timeout }, (res) =>
+      readAll(res, (body) => res.statusCode === 200 ? resolve(JSON.parse(body)) : reject(failed('unhealthy', { status: res.statusCode })), reject));
     req.on('error', reject);
     req.on('timeout', () => req.destroy(new Error('timeout')));
     req.end();
@@ -49,19 +56,13 @@ export async function daemonRequest(state, method, route, body, op = randomUUID(
   const data = body === undefined ? undefined : JSON.stringify(body);
   return withCredentials(state, (credentials) => { const send = (first) => new Promise((resolve, reject) => {
     const pooled = first && method === 'GET';
-    const req = request({ socketPath: credentials.socketPath ?? path.join(state, 'daemon.sock'), path: route, method, timeout, agent: pooled ? reads : false,
-      headers: { host: 'p9.local', origin: ORIGIN, cookie: `p9=${credentials.cookie}`, 'x-p9-csrf': credentials.csrf,
-        ...(method === 'GET' ? {} : { 'x-p9-op': op }), ...(data ? { 'content-type': 'application/json' } : {}) } }, (res) => {
-      let text = '';
-      res.setEncoding('utf8');
-      res.on('data', (chunk) => { text += chunk; });
-      // A link that drops mid-body (a remote's ssh, a sleep) is an error, not a promise left waiting forever.
-      res.on('close', () => { if (!res.complete) reject(Object.assign(new Error('dropped'), { status: res.statusCode })); });
-      res.on('end', () => {
-        if (res.statusCode === 401) return reject(Object.assign(new Error('unauthorized'), { status: 401, reply: text }));
-        try { resolve({ status: res.statusCode, body: JSON.parse(text) }); } catch { reject(Object.assign(new Error('bad-response'), { status: res.statusCode })); }
-      });
-    });
+    const req = request({ ...to(state, credentials), path: route, method, timeout, agent: pooled ? reads : false,
+      headers: signed(credentials, { 'x-p9-csrf': credentials.csrf,
+        ...(method === 'GET' ? {} : { 'x-p9-op': op }), ...(data ? { 'content-type': 'application/json' } : {}) }) }, (res) => readAll(res, (text) => {
+      const { statusCode: status } = res;
+      if (status === 401) return reject(failed('unauthorized', { status, reply: text }));
+      try { resolve({ status, body: JSON.parse(text) }); } catch { reject(failed('bad-response', { status })); }
+    }, reject));
     // A kept-alive socket the daemon closed while idle looks open until that close arrives, late on a busy remote link.
     // The request never reached the daemon, so it goes once more (same op id), as Node's docs advise, on a socket of its own:
     // the pool's other idle sockets were closed in the same quiet spell, and their closes are just as late. Only a read goes
@@ -80,7 +81,7 @@ export async function daemonRequest(state, method, route, body, op = randomUUID(
     req.end(data);
   }); return send(true); }).catch((error) => {
     // Still refused with desktop.json just read: the 401 as it was before the cache, a reply and not an error.
-    if (error?.status === 401 && error.reply !== undefined) { try { return { status: 401, body: JSON.parse(error.reply) }; } catch { throw Object.assign(new Error('bad-response'), { status: 401 }); } }
+    if (error?.status === 401 && error.reply !== undefined) { try { return { status: 401, body: JSON.parse(error.reply) }; } catch { throw failed('bad-response', { status: 401 }); } }
     throw error;
   });
 }

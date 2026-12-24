@@ -2,6 +2,7 @@
 // window's bridge (window.p9.chat, via liveCall) and rebuilt by the same applyEvent the old Chat screen uses. Everything
 // not wired yet (the Files and Tasks panels, a project's scripts) still comes from base, the fake
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
+import { keepKey, readJson, readList } from '../browser.mjs';
 import { applyEvent, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, mergeRun, answerContent } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
 import { defaultEffort } from '../../../../packages/protocol/effort.mjs';
@@ -208,8 +209,9 @@ const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, quiet: c.sent
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
 const PAGE = 500;
 // The old screen's words for a read P9 refused or never answered.
+const errOf = (r, none = 'no answer from P9') => r?.body?.error || (r?.status ? 'HTTP ' + r.status : none);
 const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Update or restart it. Retrying…'
-  : r?.status === 401 || r?.status === 403 ? `P9 refused this window (${r.body?.error || 'HTTP ' + r.status}). Retrying…`
+  : r?.status === 401 || r?.status === 403 ? `P9 refused this window (${errOf(r)}). Retrying…`
   : r?.body?.host ? `Cannot reach ${r.body.host}. Retrying…`
   : r?.body?.error && r.body.error !== 'daemon-unavailable' ? `Cannot load chats (${r.body.error}). Retrying…` : 'Cannot reach P9. Retrying…';
 
@@ -252,12 +254,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const edits = new Map();
   // On a phone, an open edit's changed words are also in its storage (EK + chat ID: held ID -> { text, was, lost }), so a reload,
   // an app the phone killed or a sign-in opens the edit again (editsBack, once its chat is read). Called after every change to e.
-  const EK = 'p9-next-held-edits:', keptEdits = chat => { try { return JSON.parse(localStorage.getItem(EK + chat)) || {}; } catch { return {}; } };
+  const EK = 'p9-next-held-edits:', keptEdits = chat => readJson(EK + chat) || {};
   const keepEdit = e => {
     if (!isRemotePhone()) return;
     const all = keptEdits(e.chat);
     if (edits.get(e.held) === e && e.text !== e.was) all[e.held] = { text: e.text, was: e.was, lost: e.saving ?? e.lost }; else delete all[e.held];
-    try { if (Object.keys(all).length) localStorage.setItem(EK + e.chat, JSON.stringify(all)); else localStorage.removeItem(EK + e.chat); } catch {}
+    keepKey(EK + e.chat, Object.keys(all).length ? all : null);
   };
   const closeEdit = e => { edits.delete(e.held); keepEdit(e); };
   // waiting: the chat's held messages as just read. Words the daemon already has (the page went before the save's answer) need no editor.
@@ -333,12 +335,18 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The front chat's switch and name (GET /front), read once the daemon answers and again when Settings saves the switch
   // ('p9:front'); null until read or on a P9 without it, so its button stays hidden.
   let front = null;
-  const readFront = () => call('front', {}).then(r => { if (!stopped && r?.status === 200 && r.body) { front = r.body; emit(); } }, () => {});
+  const readFront = () => ifRead(call('front', {}), b => { front = b; });
   // Suggest my next message (GET /next-message), read as the front chat's is; off until read, or on a P9 without it.
   // { on, codex }: an agent with a switch of its own goes by it, any other by on.
   let guesses = {};
-  const readGuesses = () => call('nextMessage', {}).then(r => { if (!stopped && r?.status === 200) { guesses = r.body ?? {}; emit(); } }, () => {});
+  const readGuesses = () => ifRead(call('nextMessage', {}), b => { guesses = b; });
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
+  // A read whose answer is kept and drawn; a failed one changes nothing.
+  const ifRead = (asked, keep) => asked.then(r => { if (!stopped && r?.status === 200 && r.body && typeof r.body === 'object') { keep(r.body); emit(); } });
+  // An answer that may come after the store stopped.
+  const draw = () => { if (!stopped) emit(); };
+  // What this store listens to, let go in stop().
+  const offs = [], hear = (name, fn, at = globalThis) => { at?.addEventListener?.(name, fn); offs.push(() => at?.removeEventListener?.(name, fn)); };
   const sure = p => p.then(r => r?.status ? r : { status: 503, body: { error: 'daemon-unavailable' } });
   // A retry's wait ends early when a remote first answers (p9:remote-up), so the chats load as the connecting layer closes.
   const pause = ms => new Promise(res => {
@@ -348,20 +356,18 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   });
   const macroBusy = new Set(), clicked = new Map(); // macroBusy: chat:macro with a run, stop or send still out; clicked: its last start
   const TWICE = 500; // ponytail: a second start of one macro this soon is a double click's second half, not a new run
-  const card = liveCard({ call, usage, chat: id => chats.get(id), emit: () => { if (!stopped) emit(); } });
+  const card = liveCard({ call, usage, chat: id => chats.get(id), emit: draw });
   // The window came back: every chat's folder is due again (a checkout removed or restored outside P9 has no event until
   // the daemon's next probe), so the open chat's draw reads it; a read already out stays ordered by its cursor (folderTakes).
   // The live poll's waker (run): the page shown again or back online asks again at once, not after a read a sleep cut.
   let wake = null, era = 0;
   const WOKE = {}, onWake = () => { if (!globalThis.document?.hidden) wake?.(WOKE); };
-  globalThis.document?.addEventListener?.('visibilitychange', onWake); globalThis.addEventListener?.('online', onWake);
+  hear('visibilitychange', onWake, globalThis.document); hear('online', onWake);
   // Settings' New chats save says what it kept, so the menus' "(Default)" marks follow at once, as on the old screen.
-  const onStarts = e => { if (e?.detail && typeof e.detail === 'object') { starts = e.detail; emit(); } };
-  if (!peer) globalThis.addEventListener?.('p9-new-chat-defaults', onStarts); // Settings saves to this page's own P9, not a linked machine's
-  const onFocus = () => { for (const c of chats.values()) c.folderAsked = false; card.refresh(); readGuesses(); emit(); }; // the setting may have changed on another screen
-  globalThis.addEventListener?.('focus', onFocus);
-  globalThis.addEventListener?.('p9:front', readFront);
-  globalThis.addEventListener?.('p9:next-message', readGuesses);
+  if (!peer) hear('p9-new-chat-defaults', e => { if (e?.detail && typeof e.detail === 'object') { starts = e.detail; emit(); } }); // Settings saves to this page's own P9, not a linked machine's
+  hear('focus', () => { for (const c of chats.values()) c.folderAsked = false; card.refresh(); readGuesses(); emit(); }); // the setting may have changed on another screen
+  hear('p9:front', readFront);
+  hear('p9:next-message', readGuesses);
   // Pinned first, then the last message the user sent (or when the chat was made): a send moves a row; output, a turn
   // starting or ending, and the agent asking do not, so the list holds still while chats run.
   const order = () => [...chats.values()].filter(c => !hidden.has(c.id) && (!c.quiet || c.id === active)).sort((a, b) => !!b.pinned - !!a.pinned || saidAt(b) - saidAt(a));
@@ -390,12 +396,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const dropLink = () => { want = null; if (linked()) try { history.replaceState(history.state, '', location.pathname + location.search); } catch {} };
   // A chat you choose (a pick, a search result, a notice, New chat).
   const openChat = id => { if (!ready) userPicked = true; dropLink(); show(id); };
-  const onHash = () => { want = linked(); emit(); };
-  globalThis.addEventListener?.('hashchange', onHash);
+  hear('hashchange', () => { want = linked(); emit(); });
   // The unseen marks, under the old screen's key so either screen keeps what the other set: done, a turn ended with the chat
   // off screen (the bell's "<agent> finished"); failed, it errored. A chat on screen in a focused window is seen (emit).
-  const unseen = (() => { try { return JSON.parse(localStorage.getItem('p9-unseen') || '{}') || {}; } catch { return {}; } })();
-  const keepUnseen = () => { try { localStorage.setItem('p9-unseen', JSON.stringify(unseen)); } catch {} };
+  const unseen = readJson('p9-unseen') || {};
+  const keepUnseen = () => keepKey('p9-unseen', unseen);
   const onScreen = id => (id === active || panes.has(id)) && base.getState().focus === 'chat' && (globalThis.document?.hasFocus?.() ?? true);
   const seen = id => { if (id && unseen[id] && onScreen(id)) { delete unseen[id]; keepUnseen(); } };
   // A turn that ends with no held message that starts the next one, off screen, leaves its mark; with the window in the
@@ -414,7 +419,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const seenModes = {};
   // macroList: a run started (the card's Last run); usage: a turn reported new plan limits.
   const lastCommands = {};
-  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); try { localStorage.removeItem(EK + s.id); } catch {} try { localStorage.removeItem('p9-note:' + s.id); } catch {} if (unseen[s.id]) { delete unseen[s.id]; keepUnseen(); } if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
+  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); keepKey(EK + s.id, null); keepKey('p9-note:' + s.id, null); if (unseen[s.id]) { delete unseen[s.id]; keepUnseen(); } if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
     macroList: s => card.macroList(s), usage: () => card.usage(),
     modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); },
     commands: (agent, list) => { lastCommands[agent] = list; } };
@@ -637,10 +642,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // 0.1.8's desktop kept its queue as plain strings under the same key. Each reads as an entry whose qid is its chat,
   // position and words, the same on every read and in every window with nothing saved first: a failed save cannot drop
   // it. The first send's keepQ writes the rest back as entries.
-  const localQ = id => { try { let a = JSON.parse(localStorage.getItem(QK + id) ?? '[]'); if (!Array.isArray(a)) return [];
-    a = a.map((x, i) => typeof x === 'string' ? { qid: id + '\0' + i + '\0' + x, text: x } : x);
-    return a.filter(x => typeof x?.text === 'string' && typeof x.qid === 'string' && !qDone.has(x.qid)); } catch { return []; } };
-  const keepQ = (id, items) => { try { if (items.length) localStorage.setItem(QK + id, JSON.stringify(items)); else localStorage.removeItem(QK + id); return true; } catch { return false; } };
+  const localQ = id => readList(QK + id).map((x, i) => typeof x === 'string' ? { qid: id + '\0' + i + '\0' + x, text: x } : x)
+    .filter(x => typeof x?.text === 'string' && typeof x.qid === 'string' && !qDone.has(x.qid));
+  const keepQ = (id, items) => keepKey(QK + id, items.length ? items : null);
   const phoneQueue = id => localQ(id).map(q => ({ id: `${id}:local:${q.qid}`, role: 'user', text: q.text,
     author: qGoing.has(q.qid) ? 'Sending…' : offline() ? 'Queued on this phone until it is online' : chats.get(id)?.pending ? 'Queued until you answer' : 'Queued on this phone',
     held: { id: 'local:' + q.qid, back: !qGoing.has(q.qid), at: q.at, now: false } }));
@@ -678,9 +682,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     } finally { qBusy.delete(id); emit(); }
   };
   const drainAll = () => { if (offline() || stopped) return; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith(QK)) void drainQ(k.slice(QK.length)); } } catch {} };
-  const onOffline = () => emit();
-  globalThis.addEventListener?.('online', () => { emit(); drainAll(); });
-  globalThis.addEventListener?.('offline', onOffline);
+  hear('online', () => { emit(); drainAll(); });
+  hear('offline', () => emit());
   // Codex's Plan is a pick of its collaboration picker, and any other mode turns it off (the old setMode); Plan is not kept for
   // new chats.
   const setMode = (s, m) => {
@@ -876,7 +879,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // made before it answers starts in the start mode.
   const seed = agents => { for (const a of agents) if (/^[a-z0-9-]+$/.test(a?.id)) agentModes[a.id] = Array.isArray(a.modes) ? a.modes : []; };
   if (Array.isArray(preload?.agents)) { fillAgents(preload.agents, preload.local === true); seed(preload.agents); }
-  const favs = new Set((() => { try { return JSON.parse(localStorage.getItem('p9-next-favorite-models')) || []; } catch { return []; } })());
+  const favs = new Set(readList('p9-next-favorite-models'));
   // Every agent the daemon sent a list for (a key that is not an agent id is skipped).
   const ids = lists => Object.keys(lists ?? {}).filter(a => /^[a-z0-9-]+$/.test(a));
   // Every call reads (the old screen's loadAgents), and only the newest call's answer is kept: a mode list reported while
@@ -938,7 +941,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (active === old) show(id); else emit();
   };
   const swappers = new Set();
-  let remotePick = null, inputsAsk = null, previewOpen = null;
+  // What the page put in for this store to use: its folder walk, the box for a macro's inputs, the Preview panel; one of each.
+  const page = {}, pageHas = k => fn => { page[k] = fn; return () => { if (page[k] === fn) page[k] = null; }; };
+  const joins = set => fn => { set.add(fn); return () => set.delete(fn); };
   // A worker's events may move its review record or queue (ready, a verdict, an item merged), which only the list carries:
   // read it again, at most once a second and a half while workers are busy (the old screen reads it again the same way).
   let sprintTimer = null;
@@ -1148,7 +1153,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       }
       if (r.status === 202 && r.body?.held && taken.get(r.body.held) === undefined) { if (!ours.has(id)) ours.set(id, new Set()); ours.get(id).add(r.body.held); }
       if (r.status === 202 && cargo && r.body?.held) { const h = r.body.held, was = taken.get(h), p = parked.get(h); taken.delete(h); if (p) { p.files = files; p.keep = keep; flush(id, false); } else if (was && !stopped) back(id, '', files); else if (was === undefined) carry.set(h, { files, keep }); }
-      return r.status === 200 || r.status === 202 ? null : chatFailed('prompt', r.body, Date.now() - start, macro ?? (how === 'queue' && 'button')) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}).${macro || how === 'queue' ? '' : ' It is back in the box.'}`;
+      return r.status === 200 || r.status === 202 ? null : chatFailed('prompt', r.body, Date.now() - start, macro ?? (how === 'queue' && 'button')) ?? `Not sent (${errOf(r, 'no answer')}).${macro || how === 'queue' ? '' : ' It is back in the box.'}`;
     };
     let code; const stop = stops.get(id)?.done;
     const mine = (lines.get(id) ?? Promise.resolve()).then(() => stop).then(go);
@@ -1156,7 +1161,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     return mine.then(why => {
       sending.set(id, sending.get(id) - 1); shares.delete(id);
       if (cargo && !filing.set(id, filing.get(id) - 1).get(id)) flush(id, true);
-      if ((how === 'idle' || how === 'queue') && why) { if (!stopped) emit(); return how === 'queue' ? why : code || 'outcome-unknown'; }
+      if ((how === 'idle' || how === 'queue') && why) { draw(); return how === 'queue' ? why : code || 'outcome-unknown'; }
       if (why) {
         const cur = chats.get(id);
         if (optimistic && cur) cur.events = cur.events.filter(e => e.opt !== no);
@@ -1166,7 +1171,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       }
       // A taken send ends the notices it went without; a refused one keeps them for the retry, as one recorded meanwhile.
       const c = chats.get(id); if (!why && c && sendNo.get(id) === no) c.taken = { ...pick, '': model }; if (!why && c?.unoffered) { c.unoffered = { ...c.unoffered }; for (const k in told) if (c.unoffered[k] === told[k]) delete c.unoffered[k]; }
-      if (!stopped) emit();
+      draw();
       return why;
     });
   };
@@ -1231,6 +1236,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // project:fields -> its newest updateProject call: a 409 retry it overtook hands back its answer. One entry per project
   // and field set, never cleared (a cleared one would leave that retry with no answer).
   const lastSave = new Map();
+  // The open chat, once its history is read.
+  const shownChat = () => { const s = chats.get(active); return s?.loaded ? s : null; };
+  // A project call that changes the list: it is read again once it worked.
+  const reread = p => p.then(r => { if (r?.status === 200 || r?.status === 201) loadProjects(); return r; });
   return {
     ...base,
     subscribe(fn) { listeners.add(fn); const off = base.subscribe(() => emit()); return () => { listeners.delete(fn); off(); }; },
@@ -1275,7 +1284,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         else if (r?.body?.error === 'outcome-unknown') askError.set(id, ON_ITS_WAY);
         else if (r?.status === 404 && r.body?.error === 'ask-not-found') { asks.set(id, { ...was, state: 'withdrawn' }); askError.set(id, 'This Ask is no longer there: the agent or P9 removed it.'); }
         else askError.set(id, `${NOT_SENT} (${r?.body?.error || 'no answer from P9'}). Try again.`);
-        if (!stopped) emit();
+        draw();
       });
       return true;
     },
@@ -1324,14 +1333,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     async projectGithub(id, unlink) {
       const folder = unlink ? null : await this.pickDir('GitHub checkout', 'Link checkout', 'repo');
       if (folder === undefined || (!unlink && folder === null)) return folder;
-      const r = await call('projectGithub', { id, folder });
-      if (r?.status === 200) loadProjects();
-      return r;
+      return reread(call('projectGithub', { id, folder }));
     },
-    locateProject: (id, folder) => call('locateProject', { id, folder }).then(r => { if (r?.status === 200) loadProjects(); return r; }),
-    deleteProject: id => call('deleteProject', { id }).then(r => { if (r?.status === 200) loadProjects(); return r; }),
+    locateProject: (id, folder) => reread(call('locateProject', { id, folder })),
+    deleteProject: id => reread(call('deleteProject', { id })),
     // New project (next/new-project.tsx, the old screen's dialog): the list is read again once one is made.
-    createProject: body => call('createProject', body).then(r => { if (r?.status === 201) loadProjects(); return r; }),
+    createProject: body => reread(call('createProject', body)),
     startedIn: folder => call('startedIn', { folder }),
     addProjectFile: (id, name, data) => call('addProjectFile', { id, name, data }),
     removeProjectFile: (id, name) => call('removeProjectFile', { id, name }),
@@ -1365,7 +1372,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (drawn !== chatId) { drawn = chatId; for (const [k, c] of owner) if (c !== chatId && !reads.has(k) && !gone.has(k)) { imgs.delete(k); owner.delete(k); } }
       owner.set(hash, chatId);
       const shot = hash.startsWith('shot:') && hash.slice(5);
-      if (!imgs.has(hash)) { const me = {}; imgs.set(hash, ''); reads.set(hash, me); call(shot ? 'shot' : 'image', shot ? { id: chatId, shot } : { id: chatId, hash }).then(r => { if (reads.get(hash) !== me) return; reads.delete(hash); const src = r?.status === 200 && r.body?.data && (shot ? imgSrc({ type: 'image', ...r.body }) : `data:${r.body.mimeType};base64,${r.body.data}`); if (src) { imgs.set(hash, src); emit(); } else if (r?.status === 404 || (shot && r?.status === 200 && r.body?.data)) gone.add(hash); /* gone, or a place whose data is not a picture */ else { const n = (tries.get(hash) ?? 0) + 1; tries.set(hash, n); setTimeout(() => { imgs.delete(hash); if (!stopped) emit(); }, Math.min(1000 * 2 ** (n - 1), 60000)); } }); }
+      if (!imgs.has(hash)) { const me = {}; imgs.set(hash, ''); reads.set(hash, me); call(shot ? 'shot' : 'image', shot ? { id: chatId, shot } : { id: chatId, hash }).then(r => { if (reads.get(hash) !== me) return; reads.delete(hash); const src = r?.status === 200 && r.body?.data && (shot ? imgSrc({ type: 'image', ...r.body }) : `data:${r.body.mimeType};base64,${r.body.data}`); if (src) { imgs.set(hash, src); emit(); } else if (r?.status === 404 || (shot && r?.status === 200 && r.body?.data)) gone.add(hash); /* gone, or a place whose data is not a picture */ else { const n = (tries.get(hash) ?? 0) + 1; tries.set(hash, n); setTimeout(() => { imgs.delete(hash); draw(); }, Math.min(1000 * 2 ** (n - 1), 60000)); } }); }
       return imgs.get(hash);
     },
     // Send to remote (next/move.tsx): the fields the old screen's button reads, and its notices under the chat.
@@ -1378,9 +1385,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     moveNote(chatId, text, on = true) {
       const s = chats.get(chatId); if (!s) return;
       if (on) s.events.push({ t: 'notice', text }); else s.events = s.events.filter(e => !(e.t === 'notice' && e.text === text));
-      if (!stopped) emit();
+      draw();
     },
-    setLeaving(chatId, on) { const s = chats.get(chatId); if (s) { s.leaving = on; if (!stopped) emit(); } },
+    setLeaving(chatId, on) { const s = chats.get(chatId); if (s) { s.leaving = on; draw(); } },
     // Stop: only a turn the daemon confirmed (working, or an ask open), never one our send only may start, so a send still on
     // its way never hides it. One per chat at a time. No turn (409 no-turn): it already ended, as the old screen reads it.
     // No answer or an error says so under the box: the turn may still be running.
@@ -1401,7 +1408,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       else if (what === 'pin') s.pinned = !!b.on; else if (what === 'archive') s.archived = v; else if (what === 'askable') s.askable = !!b.on;
       else if (what === 'repo') s.repo = b.folder ?? null;
       else if (chats.has(id)) on.deleted(s);
-      if (!stopped) emit(); return null;
+      draw(); return null;
     },
     // Hand off: the daemon stops the chat and opens a terminal in its folder with claude --resume … --remote-control typed in.
     // Resolves to the daemon's answer: terminal when one opened, else command (run it by hand) or message, or error.
@@ -1415,12 +1422,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (!s?.loaded || !(s.working || s.pending)) return false;
       if (stops.has(chatId)) return true;
       let end; const st = { done: new Promise(r => { end = r; }) };
-      st.end = () => { if (stops.get(chatId) !== st) return; stops.delete(chatId); clearTimeout(st.t); end(); if (!stopped) emit(); };
+      st.end = () => { if (stops.get(chatId) !== st) return; stops.delete(chatId); clearTimeout(st.t); end(); draw(); };
       stops.set(chatId, st); refused.delete(chatId); emit();
       call('cancel', { id: chatId, reason }).then(r => {
         if (r?.status === 200) { if (stops.get(chatId) === st) st.t = setTimeout(st.end, STOP_WAIT); return; }
         if (r?.status === 409 && r.body?.error === 'no-turn') { const c = chats.get(chatId); if (c && !sending.get(chatId)) { c.working = c.prompted = false; c.turnAt = c.pending = null; } }
-        else refused.set(chatId, 'Not stopped (' + (r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9')) + '). The turn may still be running.');
+        else refused.set(chatId, 'Not stopped (' + errOf(r) + '). The turn may still be running.');
         st.end();
       });
       return true;
@@ -1440,12 +1447,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       call('stop', { id: chatId }).then(r => {
         halts.delete(chatId);
         if (r?.status !== 200) {
-          const why = r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9'), s = chats.get(chatId);
+          const why = errOf(r), s = chats.get(chatId);
           refused.set(chatId, `Not stopped (${why}).`);
           // Stopped from the side bar on a chat that is neither open nor in split view's right pane: its message box is not on screen, so the bell says it.
           if (!stopped && chatId !== active && !panes.has(chatId) && s) tell({ kind: 'stop session', level: 'bad', txt: `${NAMES[s.agent] ?? s.agent} chat “${s.title || 'New chat'}” was not stopped (${why}).` });
         }
-        if (!stopped) emit();
+        draw();
       });
       return true;
     },
@@ -1455,17 +1462,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The card shows the plan windows (NextApp, while its usage section is on screen); the returned function stops it.
     watchUsage() { return card.watch(); },
     // A git action on the open chat's folder (next/git-actions.tsx): the daemon's answer, or null when none was sent.
-    gitAct(act, label) { const s = chats.get(active); return s?.loaded ? card.gitAct(s, act, label) : Promise.resolve(null); },
+    gitAct: async (act, label) => { const s = shownChat(); return s && card.gitAct(s, act, label); },
     // Write it in the commit and Open PR dialogs (git-write.mjs writeInto): the writer in Settings > Git drafts the text;
     // nothing runs and the status is not read. No answer reads as daemon-unavailable; null with no open chat.
-    gitWrite(act) {
-      const s = chats.get(active);
-      return s?.loaded ? call('gitAct', { id: s.id, act: { action: 'write', ...act } }).then(r => r?.status ? r : { status: 503, body: { error: 'daemon-unavailable' } }) : Promise.resolve(null);
-    },
+    gitWrite: async act => { const s = shownChat(); return s && sure(call('gitAct', { id: s.id, act: { action: 'write', ...act } })); },
     // The macro form (next/macro-form.tsx) for the open chat's project: its id, name and macros; null with none.
     macroProject() {
-      const s = chats.get(active);
-      return s?.loaded && s.project ? { id: s.project, name: projects.find(p => p.id === s.project)?.name ?? 'Project', macros: card.macros(s) } : null;
+      const s = shownChat();
+      return s?.project ? { id: s.project, name: projects.find(p => p.id === s.project)?.name ?? 'Project', macros: card.macros(s) } : null;
     },
     // A save or delete from that form, for the project it opened on (the old form's saveMacro and deleteMacro). No answer
     // reads as daemon-unavailable; a 200 puts the daemon's macro in the card's list.
@@ -1479,10 +1483,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     jobs: (job) => sure(call('jobs', { job })),
     // The lazy git and pull request views' own calls about a chat (shownChat.call): multi-store.mjs sends each to its machine.
     chatCall: (id, action, body) => call(action, body),
-    gitPr() { const s = chats.get(active); if (s?.loaded) card.gitPr(s); },
+    gitPr() { const s = shownChat(); if (s) card.gitPr(s); },
     // The open chat's git status alone, without asking GitHub (a file was written).
-    gitRead() { const s = chats.get(active); if (s?.loaded) card.gitMoved(s); },
-    viewPr() { const s = chats.get(active); return s?.loaded ? card.viewPr(s) : Promise.resolve({ why: 'Open a chat first.' }); },
+    gitRead() { const s = shownChat(); if (s) card.gitMoved(s); },
+    viewPr: async () => { const s = shownChat(); return s ? card.viewPr(s) : { why: 'Open a chat first.' }; },
     // want: 'run' (the row) or 'stop' (its Stop button); a row clicked as its run starts does not stop it. A run whose
     // macro was removed can still be stopped.
     // Esc on the guess in the box: gone until the agent's next one. In memory: a reload brings it back.
@@ -1495,13 +1499,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A row's Output: an ended run is its kept end ({ run }); a running one is a P9 terminal on its own session ({ terminal }),
     // made by the daemon; else why not ({ say }). name: the row's title.
     async macroOutput(macroId) {
-      const s = chats.get(active), run = s?.loaded ? card.lastRun(s, macroId) : null;
+      const s = shownChat(), run = s && card.lastRun(s, macroId);
       if (!run) return null;
       const name = card.macro(s, macroId)?.name ?? run.name ?? 'Removed macro';
       if (!['starting', 'running', 'ending'].includes(run.state)) return { name, run };
       const r = await call('macroOutput', { id: s.id, macro: run.macro, run: run.id }).catch(() => null);
       return r?.body?.terminal ? { name, terminal: r.body.terminal }
-        : { name, say: MACRO_WHY[r?.body?.error] ?? `Output did not show: ${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer')}.` };
+        : { name, say: MACRO_WHY[r?.body?.error] ?? `Output did not show: ${errOf(r, 'no answer')}.` };
     },
     // The open chat's goal line: one save at a time per chat, and the newest text always goes; a
     // refused save says why in the chat's note line and keeps the text in the box (goal-line.tsx holds the draft until the saved text comes back).
@@ -1515,7 +1519,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         try { do { sent = g.want; r = await call('goalLine', { id: s.id, text: sent }); } while (sent !== g.want); } catch { r = null; } finally { g.busy = false; }
         const c = chats.get(s.id); if (!c) return;
         if (r?.status === 200) { c.goalLine = typeof r.body?.goal === 'string' ? r.body.goal : sent; if (refused.get(s.id)?.startsWith(GOAL_FAIL)) refused.delete(s.id); }
-        else refused.set(s.id, GOAL_FAIL + (r?.status === 400 ? ': ' + MACRO_WHY['goal-refused'] : ` (${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9')}).`));
+        else refused.set(s.id, GOAL_FAIL + (r?.status === 400 ? ': ' + MACRO_WHY['goal-refused'] : ` (${errOf(r)}).`));
         emit();
       })();
     },
@@ -1531,8 +1535,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // trigger: 'key' when the macro's own key ran it (the daemon records how a run started), else 'click'.
     toggleMacro(macroId, want, trigger = 'click') {
-      const s = chats.get(active), m = s?.loaded && card.macro(s, macroId), key = s?.id + ':' + macroId;
-      const run = s?.loaded ? card.run(s, macroId) : null;
+      const s = shownChat(), m = s && card.macro(s, macroId), key = s?.id + ':' + macroId;
+      const run = s && card.run(s, macroId);
       if (!m && !run || macroBusy.has(key)) return false;
       if (want && (want === 'stop') !== !!run) return true;
       // A command changed outside P9 runs only through the window's own confirmation, which shows what it runs (a click
@@ -1542,15 +1546,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (!run) clicked.set(key, Date.now());
       macroBusy.add(key); const done = () => macroBusy.delete(key);
       // A retry that went through clears that macro's failed try's words (not a newer or another message).
-      const fail = (r, what) => { const why = MACRO_WHY[r?.body?.error], text = what + (why ? ': ' + why : ` (${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer')}).`); refused.set(s.id, text); failedMacro.set(s.id, [macroId, text]); emit(); };
+      const fail = (r, what) => { const why = MACRO_WHY[r?.body?.error], text = what + (why ? ': ' + why : ` (${errOf(r, 'no answer')}).`); refused.set(s.id, text); failedMacro.set(s.id, [macroId, text]); emit(); };
       const cleared = () => { const [id, text] = failedMacro.get(s.id) ?? []; if (id === macroId && refused.get(s.id) === text) { refused.delete(s.id); failedMacro.delete(s.id); } };
       const changed = r => ['macro-changed', 'unknown-macro'].includes(r?.body?.error) && card.macroList(s);
       const took = r => { const c = chats.get(s.id); if (c && r.body?.run) mergeRun(c, r.body.run); };
       if (run) call('stopMacro', { id: s.id, macro: run.macro, run: run.id }).then(r => { done(); if (r?.status === 200) { took(r); cleared(); emit(); } else fail(r, 'Not stopped'); });
       else if (m.kind === 'prompt') send(s.id, m.text, [], undefined, { id: m.id, rev: m.rev }).then(why => { done(); if (why) card.macroList(s); });
       // A macro with inputs asks for them first, through the page's ask (onAskInputs); Cancel (null) runs nothing, and the next click is a new one.
-      else (m.args?.length && inputsAsk ? inputsAsk(m).catch(() => null) : Promise.resolve(undefined)).then(inputs => inputs === null ? (clicked.delete(key), done())
-        : call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger, ...(inputs && { inputs }) }).then(r => { done(); if (r?.status === 201) { took(r); cleared(); card.macroList(s); emit(); if (m.openPreview && m.url) previewOpen?.(m); } else { changed(r); fail(r, m.name + ' did not start'); } }));
+      else (m.args?.length && page.inputs ? page.inputs(m).catch(() => null) : Promise.resolve(undefined)).then(inputs => inputs === null ? (clicked.delete(key), done())
+        : call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger, ...(inputs && { inputs }) }).then(r => { done(); if (r?.status === 201) { took(r); cleared(); card.macroList(s); emit(); if (m.openPreview && m.url) page.preview?.(m); } else { changed(r); fail(r, m.name + ' did not start'); } }));
       return true;
     },
     // An approval, by the option clicked (labels: two that share a label are told apart); a question, by its form's
@@ -1604,21 +1608,21 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         if (!keepQ(chatId, localQ(chatId).filter(x => x.qid !== qid))) { refused.set(chatId, 'Not taken back: this phone\'s storage refused the change. It is still queued.'); emit(); return Promise.resolve(null); }
         qDone.add(qid); if (!drop) back(chatId, q.text, [], q.names && { names: q.names }); emit(); return Promise.resolve(null); }
       return call('unhold', { id: chatId, held, ...(drop && { drop: true }), ...(now && { now: true }) }); }, // dropped: unheld why 'dropped', back in no box
-    onPutBack(fn) { backs.add(fn); return () => backs.delete(fn); },
+    onPutBack: joins(backs),
     // A chat replaced by one on another agent (old ID, new ID): the page moves its box over; the new chat shows once it has.
-    onReplaced(fn) { swappers.add(fn); return () => swappers.delete(fn); },
+    onReplaced: joins(swappers),
     // The page's server folder picker, for pickFolder when the window says the agent is on the server: a folder, or undefined.
     // The page's inputs ask for a macro with inputs (next/macro-form.tsx MacroInputs): the values in order, or null.
-    onAskInputs(fn) { inputsAsk = fn; return () => { if (inputsAsk === fn) inputsAsk = null; }; },
+    onAskInputs: pageHas('inputs'),
     // The page's Preview panel (next/preview.tsx), for a macro with Open preview on run once its run has started.
-    onOpenPreview(fn) { previewOpen = fn; return () => { if (previewOpen === fn) previewOpen = null; }; },
-    onPickRemote(fn) { remotePick = fn; return () => { if (remotePick === fn) remotePick = null; }; },
+    onOpenPreview: pageHas('preview'),
+    onPickRemote: pageHas('folder'),
     // The window's folder picker: a folder, null when its folder rules refuse the pick, undefined on Cancel. An agent on the
     // server: the page's server folder picker (onPickRemote, next/remote-folders.tsx), titled title and its foot naming the folder as verb when given; Cancel is undefined.
     async pickDir(title, verb, kind) {
       // No window picker (a phone): its folders are the server's, so the page's server folder walk picks.
       const picked = pickFolder ? await (kind ? pickFolder(kind) : pickFolder()).catch(() => undefined) : { remote: true };
-      return picked?.remote ? remotePick ? await remotePick(title, verb).catch(() => undefined) : undefined : picked;
+      return picked?.remote ? page.folder ? await page.folder(title, verb).catch(() => undefined) : undefined : picked;
     },
     // The old screen's folder button on an empty chat (pickChatFolder): the window's folder picker, then the empty chat is
     // replaced by one in that folder, the same agent and profile. null: refused by the window's folder rules.
@@ -1702,12 +1706,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     reload: () => ready ? catchUp() : Promise.resolve(),
     toggleFavoriteModel(id) {
       const at = id.indexOf('\n'), k = at < 0 ? chats.get(active)?.agent + ':' + id : id.slice(0, at) + ':' + id.slice(at + 1); if (!favs.delete(k)) favs.add(k);
-      try { localStorage.setItem('p9-next-favorite-models', JSON.stringify([...favs])); } catch {}
+      keepKey('p9-next-favorite-models', [...favs]);
       emit();
     },
     // The saved New chats defaults, read once so the menus can mark what a new chat starts on ("(Default)").
-    start() { run(); call('newChatDefaults', {}).then(d => { if (!stopped && !starts && d?.status === 200 && d.body && typeof d.body === 'object') { starts = d.body; emit(); } }, () => {}); return this; },
-    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('hashchange', onHash); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('p9:front', readFront); globalThis.removeEventListener?.('p9:next-message', readGuesses); globalThis.removeEventListener?.('online', onWake); globalThis.removeEventListener?.('p9-new-chat-defaults', onStarts); globalThis.removeEventListener?.('online', drainAll); globalThis.removeEventListener?.('offline', onOffline); globalThis.document?.removeEventListener?.('visibilitychange', onWake); wake?.(WOKE); },
+    start() { run(); ifRead(call('newChatDefaults', {}), b => { starts ??= b; }); return this; },
+    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); for (const off of offs) off(); wake?.(WOKE); },
   };
 }
 // The sentence around a pick at [at, at + n) of a reply's text: what is before it back to the last sentence end (or the

@@ -5,9 +5,11 @@
 import { createHash } from 'node:crypto';
 import { stillAuthorized } from './authority.mjs';
 import { ghApi, ghWhy, LIMITS } from './git-actions.mjs';
+import { prefsOf } from './ledger.mjs';
 import { MERGES } from './projects.mjs';
+import { ID } from '../../packages/protocol/index.mjs';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, OID = /^[0-9a-f]{40,64}$/;
+const UUID = new RegExp(ID, 'i'), OID = /^[0-9a-f]{40,64}$/;
 const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/;
 const MAX_NOTE = 20_000, MAX_CHOICES = 100, STEPS = ['auto', 'github', 'chat']; // in this order: GitHub refuses auto-merge on a PR the review just made ready
 const EVENT = { approve: 'APPROVE', changes: 'REQUEST_CHANGES', ask: 'COMMENT' };
@@ -41,9 +43,7 @@ export function messageFor({ verdict, repo, number, head, note, merge }) {
 
 // linkedRepo: git-actions' (a chat's or a project's ID). link: chat.macroLink.
 export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
-  const get = (key) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? 'null'); } catch { return null; } };
-  const put = (key, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
-  const drop = (key) => db.prepare('DELETE FROM prefs WHERE key = ?').run(key);
+  const { get: raw, json: get, put, drop } = prefsOf(db);
   const at = (repo, number) => `${repo.toLowerCase()}#${number}`;
   const busy = new Set(); // one send or turn-off per PR at a time
   const api = (args, input) => ghApi(args, { input, timeout: LIMITS.prMs });
@@ -256,7 +256,7 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
         if (!m || !pin || pin.off || busy.has(key.slice(8))) continue;
         const n = Number(m[2]), p = await pull(m[1], n);
         // Not read: next time, a PR not found too (gh signed in as another account says the same). Sent or turned off meanwhile: that is the newer word.
-        if (p.error || busy.has(key.slice(8)) || db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value !== value) continue;
+        if (p.error || busy.has(key.slice(8)) || raw(key) !== value) continue;
         if (p.state !== 'OPEN' || !p.on) drop(key);
         else if (p.head !== pin.head) {
           busy.add(key.slice(8));

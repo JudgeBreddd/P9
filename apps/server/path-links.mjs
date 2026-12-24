@@ -4,7 +4,7 @@
 // project files, or anywhere else only in Unrestricted mode, P9's own folders never. The same call answers a click again.
 import path from 'node:path';
 import { realpath, stat } from 'node:fs/promises';
-import { pathAllowed, isGuarded, lockedName } from '../../packages/files/index.mjs';
+import { inside, pathAllowed, isGuarded, lockedName } from '../../packages/files/index.mjs';
 import { kindOf, copyName } from './file-kind.mjs';
 
 export { kindOf, copyName };
@@ -17,7 +17,6 @@ export function parsePath(text) {
   const file = m[1].replace(/[.,;)]+$/, '');
   return file ? { file, ...(m[2] && { line: Number(m[2]) }), ...(m[3] && { col: Number(m[3]) }) } : null;
 }
-const within = (parent, child) => { const r = path.relative(parent, child); return !r || (r !== '..' && !r.startsWith('..' + path.sep) && !path.isAbsolute(r)); };
 // o: workspace (its real path), home, loose() (Unrestricted mode), bases (the chat's folder, then its project's, absolute),
 // own (the chat's In P9 project files folder, or null), mine (the chat's own temp and attachments folders, real paths: a
 // file there is the chat's own, so it is found in every mode, as a real path with chat set, and opens read-only).
@@ -27,16 +26,16 @@ export async function resolvePath(text, o) {
     : path.isAbsolute(file) ? [file] : o.bases.filter(Boolean).map((base) => path.resolve(base, file));
   for (const full of tries) {
     const real = await realpath(full).catch(() => null);
-    const mine = real ? (o.mine ?? []).find((root) => within(root, real)) : undefined;
-    if (!real || !mine && isGuarded(real) && !(o.own && within(o.own, real))) continue;
+    const mine = real ? (o.mine ?? []).find((root) => inside(root, real)) : undefined;
+    if (!real || !mine && isGuarded(real) && !(o.own && inside(o.own, real))) continue;
     const info = await stat(real).catch(() => null);
     if (!info || !(info.isFile() || info.isDirectory())) continue;
     const found = { text, real, ...parsed.line && { line: parsed.line }, ...parsed.col && { col: parsed.col }, type: kindOf(real, info.isDirectory()) };
     if (mine) { if (info.isFile() && pathAllowed(path.relative(mine, real).split(path.sep).join('/'))) return { ...found, chat: true }; continue; }
-    if (o.own && within(o.own, real)) {
+    if (o.own && inside(o.own, real)) {
       const rel = path.relative(o.own, real).split(path.sep).join('/');
       if (!rel || pathAllowed(rel)) return { ...found, rel, project: true };
-    } else if (within(o.workspace, real)) {
+    } else if (inside(o.workspace, real)) {
       const rel = path.relative(o.workspace, real).split(path.sep).join('/');
       if (!rel || pathAllowed(rel)) return { ...found, rel };
     } else if (o.loose() && !real.split(path.sep).some((part) => part && lockedName(part))) return found; // a locked name nowhere on it

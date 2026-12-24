@@ -4,6 +4,8 @@ import path from 'node:path';
 import { stillAuthorized } from './authority.mjs';
 import { runsWith } from '../../packages/protocol/index.mjs';
 import { createDirectory, createFile, listDirectory, readFile } from '../../packages/files/index.mjs';
+import { prefsOf } from './ledger.mjs';
+import { json, reply } from './routes.mjs';
 
 // The line typed into the new terminal, or null for a file P9 does not run. The name is one quoted word, never shell text,
 // and starts with ./ so a leading dash is not an option. A control character in a name would act as a key press, so it is
@@ -23,7 +25,8 @@ const pad = (n) => String(n).padStart(2, '0');
 
 // writeTarget(c, body): the folder and the name in it that a save of this body would write (server.mjs, PUT /files).
 // Answers named (GET /terminals' rows, each run's with the file it runs) and moved (a file or folder renamed: its runs follow).
-export function fileRunRoutes({ api, json, reply, db, workspace, terminals, writeTarget, readOnly, platform = process.platform }) {
+export function fileRunRoutes({ api, db, workspace, terminals, writeTarget, readOnly, platform = process.platform }) {
+  const prefs = prefsOf(db);
   // Each file's run terminal, kept across a daemon restart as the terminals themselves are.
   db.exec('CREATE TABLE IF NOT EXISTS file_runs (file TEXT PRIMARY KEY, terminal TEXT NOT NULL)');
   let turn = Promise.resolve();
@@ -52,7 +55,7 @@ export function fileRunRoutes({ api, json, reply, db, workspace, terminals, writ
     }));
   });
 
-  const folder = () => db.prepare("SELECT value FROM prefs WHERE key = 'scratch-folder'").get()?.value ?? 'scratch';
+  const folder = () => prefs.get('scratch-folder') ?? 'scratch';
   // Makes the folder and each one above it that is missing; the walk refuses a locked name, a link and a way out.
   const makeFolder = async (dir) => {
     const parts = dir.split('/');
@@ -68,7 +71,7 @@ export function fileRunRoutes({ api, json, reply, db, workspace, terminals, writ
     if (!dir || dir.length > 1000) return c.json({ error: 'request-refused' }, 400);
     stillAuthorized();
     await makeFolder(dir);
-    db.prepare("INSERT INTO prefs (key, value) VALUES ('scratch-folder', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(dir);
+    prefs.set('scratch-folder', dir);
     return c.json({ folder: dir });
   });
   // { type }: an empty file named for the day, create-only; a taken name gets -2, -3 and so on.

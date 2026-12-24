@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { quickAction, menuItems, onDefault, prRow, prTask, failText, METHOD, GIT_WHY, gitSaid } from "../git-state.mjs"
 import { WRITE_WHY } from "../write-why.mjs"
+import { part } from "./lazy"
 import { say } from "./say"
 import { openTab, shownChat } from "./phone-chat.mjs"
 import { cn } from "@/lib/utils"
@@ -21,7 +22,7 @@ import { cn } from "@/lib/utils"
 // The repository's worktrees, each with the open chats last shown in it (git-actions.mjs worktrees); the list is its own chunk.
 export type Worktree = { folder: string; head: string | null; branch: string | null; bare: boolean; prunable: boolean; chats: string[] }
 export type TreeChat = { id: string; title: string; state: string }
-const WorktreeList = React.lazy(() => import("./worktree-list"))
+const WorktreeList = part(() => import("./worktree-list"))
 // A call about the chat body.id names, to the machine that chat is on; null when none was answered.
 export const gitCall = async (action: string, body: { id: string; [k: string]: unknown }): Promise<GitAnswer> => {
   const r = await shownChat.call?.(body.id, action, body)
@@ -98,7 +99,7 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
   }
   const view = async () => {
     const failed = () => tell({ txt: "The pull request did not open.", level: "warn" }, true)
-    const openLink = (window as any).p9?.openLink
+    const openLink = window.p9?.openLink
     // A browser opens a tab only inside the tap, so it opens the address the card already has, asking nothing first.
     if (!openLink && !github) {
       const known = (menuItems(st, pr) as { action: string; url?: string }[]).find((i) => i.action === "view-pr")?.url
@@ -154,7 +155,7 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
           <b data-pr-tone={tone} aria-label={`#${row.number} (${refStateWord(refItem)})`} className="truncate font-medium tabular-nums" title={`#${row.number} ${row.title}`}>#{row.number}</b>
           <span data-slot="git-checks" className="min-w-0 flex-1 truncate text-muted-foreground">{row.checks}</span>
           {row.act && (
-            <Button type="button" variant="outline" size="xs" data-slot="git-pr-go" disabled={row.act.disabled} title={row.act.disabled ? row.act.why : row.act.tip}
+            <Button variant="outline" size="xs" data-slot="git-pr-go" disabled={row.act.disabled} title={row.act.disabled ? row.act.why : row.act.tip}
               onClick={() => row.act?.action && prGo(row.act.action)} className="h-6 px-2 text-xs">
               {row.act.label}
             </Button>
@@ -163,12 +164,12 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
         )
       })()}
       <div className="flex items-center">
-        <Button type="button" variant="outline" size="xs" data-slot="git-go" disabled={!!q.disabled} title={q.disabled ? q.why : undefined}
+        <Button variant="outline" size="xs" data-slot="git-go" disabled={!!q.disabled} title={q.disabled ? q.why : undefined}
           onClick={() => q.action && go(q.action)} className="h-7 rounded-l-lg rounded-r-none border-r-0 px-2.5 text-xs">
           {q.label}
         </Button>
         <DropdownMenu onOpenChange={(open) => { if (open) { wantPr(); readTrees() } }}>
-          <DropdownMenuTrigger render={<Button type="button" variant="outline" size="xs" aria-label="More git actions" data-slot="git-menu" disabled={!!run} className="h-7 rounded-l-none rounded-r-lg px-1.5" />}>
+          <DropdownMenuTrigger render={<Button variant="outline" size="xs" aria-label="More git actions" data-slot="git-menu" disabled={!!run} className="h-7 rounded-l-none rounded-r-lg px-1.5" />}>
             <ChevronDownIcon className="size-3.5" />
           </DropdownMenuTrigger>
           <DropdownMenuContent data-slot="git-menu-items" align="start" className="w-64">
@@ -182,16 +183,14 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
         </DropdownMenu>
       </div>
       {trees && list && list.worktrees.length > 1 && (
-        <Button type="button" variant="ghost" size="xs" data-slot="git-trees" onClick={() => setListing(true)}
+        <Button variant="ghost" size="xs" data-slot="git-trees" onClick={() => setListing(true)}
           className={cn("h-6 justify-start px-0 text-xs text-muted-foreground hover:text-foreground", listing && "text-foreground")}>
           {list.worktrees.length} folders · {agents} agent{agents === 1 ? "" : "s"} in them
         </Button>
       )}
       {trees && listing && list && (
-        <React.Suspense fallback={null}>
-          <WorktreeList chatId={chatId} list={list} chats={trees.chats} openChat={(id) => { setListing(false); trees.openChat(id) }} github={!!github}
-            reread={readTrees} close={() => setListing(false)} />
-        </React.Suspense>
+        <WorktreeList chatId={chatId} list={list} chats={trees.chats} openChat={(id) => { setListing(false); trees.openChat(id) }} github={!!github}
+          reread={readTrees} close={() => setListing(false)} />
       )}
       <Dialog open={!!merge} onOpenChange={(open) => { if (!open) setMerge(null) }}>
         <DialogContent data-slot="git-merge-ask" showCloseButton={false} className="sm:max-w-md">
@@ -202,7 +201,7 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
                 <b>{merge.c.title}</b> goes into <b>{merge.c.base}</b> on <b>{merge.c.repo}</b>, at commit <code>{merge.c.prHead.slice(0, 7)}</code>. GitHub refuses it if new commits landed since. GitHub's merge only: the repository's own merge scripts do not run.
               </DialogDescription>
               <DialogFooter>
-                <Button type="button" variant="ghost" onClick={() => setMerge(null)}>Cancel</Button>
+                <Button variant="ghost" onClick={() => setMerge(null)}>Cancel</Button>
                 <Button type="submit" autoFocus>{METHOD[merge.c.method as keyof typeof METHOD] ?? "Merge"}</Button>
               </DialogFooter>
             </form>
@@ -222,7 +221,7 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
                   : <>This sends <b>{push.c.ref}</b> to <b>{push.c.remote}</b>.</>} The push goes to <code title={push.c.label}>{push.c.label}</code>.
               </DialogDescription>
               <DialogFooter>
-                <Button type="button" variant="ghost" onClick={() => setPush(null)}>Cancel</Button>
+                <Button variant="ghost" onClick={() => setPush(null)}>Cancel</Button>
                 <Button type="submit" autoFocus>Push to {push.c.ref}</Button>
               </DialogFooter>
             </form>
@@ -293,7 +292,7 @@ function CommitDialog({ chatId, st: live, close, send, write }: { chatId: string
           </label>
           {err && <p role="alert" data-slot="git-commit-err" className="text-sm text-destructive">{err}</p>}
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={close}>Cancel</Button>
+            <Button variant="ghost" onClick={close}>Cancel</Button>
             <Button type="submit" data-slot="git-commit-ok">{label}</Button>
           </DialogFooter>
         </form>
@@ -349,7 +348,7 @@ function PrDialog({ chatId, ask, close, send, write }: { chatId: string; ask: Pr
           </label>
           {err && <p role="alert" data-slot="git-open-pr-err" className="text-sm text-destructive">{err}</p>}
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={close}>Cancel</Button>
+            <Button variant="ghost" onClick={close}>Cancel</Button>
             <Button type="submit" data-slot="git-open-pr-ok">Open pull request</Button>
           </DialogFooter>
         </form>
@@ -372,7 +371,7 @@ function WriteIt({ write, start, off, say }: { write: (a: Act) => Promise<GitAns
     say((WRITE_WHY as Record<string, string>)[r.body?.error] ?? failText(r))
   }
   return (
-    <Button type="button" variant="outline" size="sm" data-slot="git-write" disabled={writing || off} onClick={() => void go()}
+    <Button variant="outline" size="sm" data-slot="git-write" disabled={writing || off} onClick={() => void go()}
       title="An agent drafts it from the changes (Settings > Git)." className="self-start">
       {writing ? "Writing…" : "Write it"}
     </Button>

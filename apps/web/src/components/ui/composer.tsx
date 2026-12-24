@@ -196,25 +196,6 @@ function Composer({
 }
 
 /**
- * The line under the composer rather than in it: settings for the message,
- * not part of what is being written. What decides how the assistant works on
- * the left, what the next message is sent with on the right.
- */
-function ComposerFooter({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="composer-footer"
-      className={cn("mt-1 flex items-center gap-1 pr-[9px] pl-2.5 [&>[data-slot=composer-footer-end]]:ml-auto", className)}
-      {...props}
-    />
-  )
-}
-
-function ComposerFooterEnd({ className, ...props }: React.ComponentProps<"div">) {
-  return <div data-slot="composer-footer-end" className={cn("flex items-center gap-0.5", className)} {...props} />
-}
-
-/**
  * A choice among a few, shown as its current value: the mode, the model, how
  * hard it thinks. Held lit while its menu is open, like every other control
  * that has one. With a `hint`, an option says under its name what choosing it
@@ -273,4 +254,4 @@ function ComposerPick<T extends string>({
   )
 }
 
-export { Composer, ComposerFooter, ComposerFooterEnd, ComposerPick }
+export { Composer, ComposerPick }

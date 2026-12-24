@@ -69,7 +69,6 @@ export const copyAsk = source => `Not applied: this sprint's change is only in P
 export const copyFolder = c => (c.source || '').split(/[\\/]/).filter(Boolean).pop() || c.id;
 export const copyState = c => c.applied ? 'Applied' : 'Review change';
 export const copiesFailed = (where, r) => `P9 could not list the folder sprints on ${where} (${r.body?.error || r.status || 'no answer'}).`;
-export const copiesNone = where => `No folder sprints on ${where}.`;
 export const COPY_SHOWN = 'These are the files that were edited during the sprint, only in P9. Do you want to save them to your linked project folder?';
 export const COPY_STALE = 'A file changed since this was shown is refused.';
 export const copyRefusal = b => !b ? 'P9 did not answer' : b.refused || b.error || b.cause || 'refused';

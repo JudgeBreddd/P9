@@ -18,6 +18,23 @@ const VERSION = JSON.parse(await readFile(new URL('../package.json', import.meta
 // The daemon's client and its restart lines have no side effects of their own, so the daemon can use them too.
 export { health, daemonRequest, AGENT_START_MS, RESTART_UNIT, RESTART_GRACE };
 
+// A program run to its end, never a throw: { ok, error, stdout, stderr }.
+export const ran = (file, args, options) => new Promise((resolve) => execFile(file, args, { windowsHide: true, ...options }, (error, stdout, stderr) => resolve({ ok: !error, error, stdout, stderr })));
+const system32 = (env, ...file) => path.join(env.SystemRoot ?? 'C:\\Windows', 'System32', ...file);
+export const powershell = (args, options, env = process.env) => ran(system32(env, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoLogo', '-NoProfile', '-NonInteractive', ...args], options);
+const systemctl = (...args) => ran('systemctl', ['--user', ...args], { timeout: 60_000 }).then((done) => done.ok);
+// systemd's own answer about the daily service (systemctl show), or null.
+const shown = (env, ...props) => ran('systemctl', ['--user', 'show', 'p9-foundation.service', ...props], { env, timeout: 30_000 }).then((done) => done.ok ? done.stdout : null);
+const runsNow = (env) => shown(env, '-p', 'ExecStart', '--value');
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const text = (file) => readFile(file, 'utf8').catch(() => null);
+// A file changed whole: written, or copied as a program, beside itself and renamed over.
+const put = async (file, content, mode) => { await writeFile(file + '.new', content, { mode }); await rename(file + '.new', file); };
+const place = async (from, file) => { await copyFile(from, file + '.tmp'); await chmod(file + '.tmp', 0o755); await rename(file + '.tmp', file); };
+const unitsOf = (home) => path.join(home, '.config', 'systemd', 'user');
+const shareOf = (home) => path.join(home, '.local', 'share', 'p9');
+const bootOf = (state) => health(state).then((h) => h.boot, () => null);
+
 // D16: a daemon older than the app answers a route it lacks with a plain-text 404: that is not "not answering", and
 // retrying never helps, so the page is told the daemon is out of date.
 // O267 review 9: only an error before the request went out (nothing listening, no socket, no such host) is surely unsent.
@@ -85,11 +102,10 @@ function command(command, args) {
 // version's task and powershell.exe for v0.1.1's visible one (issue #6). The desktop app uses it to say which (B3).
 // unit (O6b): a dev P9's own task, 'P9 p9-dev'; the name is fixed by windowsTaskName, never the caller's text.
 export function windowsTask(unit = 'p9-foundation') {
-  const powershell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  return new Promise((resolve) => execFile(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+  return powershell(['-Command',
     `$t = Get-ScheduledTask -TaskName '${windowsTaskName(unitOf(unit))}' -ErrorAction SilentlyContinue; if ($t) { @{ state = [string]$t.State; `
     + "execute = $t.Actions[0].Execute; arguments = $t.Actions[0].Arguments } | ConvertTo-Json -Compress } else { 'null' }"],
-  { encoding: 'utf8', timeout: 15000, windowsHide: true }, (error, stdout) => { try { resolve(error ? null : JSON.parse(stdout)); } catch { resolve(null); } }));
+  { timeout: 15000 }).then(({ ok, stdout }) => ok ? JSON.parse(stdout) : null).catch(() => null);
 }
 
 // Registers the task again with the installer's own script and command line (installer.nsh): no -Workspace, so it keeps
@@ -103,13 +119,12 @@ export const repairEnv = (source = process.env) => ({ ...childEnv(source, 'win32
   ...Object.fromEntries(Object.entries(source).filter(([key]) => REPAIR_EXTRA.some((name) => name.toLowerCase() === key.toLowerCase()))) });
 // unit (O6b): a dev P9's task (install-windows.ps1 -Unit); the daily 'P9 Foundation' is not touched.
 export function repairWindowsTask(resources, workspace, unit = 'p9-foundation') {
-  const powershell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  return new Promise((resolve) => execFile(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-ExecutionPolicy', 'Bypass',
+  return powershell(['-InputFormat', 'None', '-ExecutionPolicy', 'Bypass',
     '-File', path.join(resources, 'daemon', 'scripts', 'install-windows.ps1'), '-Node', path.join(resources, 'daemon', 'node.exe'),
     ...(workspace ? ['-Workspace', workspace] : []), ...(unitOf(unit) !== 'p9-foundation' ? ['-Unit', unitOf(unit)] : [])],
-  { encoding: 'utf8', timeout: 120000, windowsHide: true, env: repairEnv() }, (error, stdout, stderr) =>
-    writeFile(path.join(resources, '..', 'service-install.log'), `\r\n# ${workspace ? 'workspace change' : 'repair'} by the app ${new Date().toISOString()}: ${error ? 'failed' : 'ok'}\r\n${stdout}${stderr}`, { flag: 'a' })
-      .catch(() => {}).then(() => resolve(!error))));
+  { timeout: 120000, env: repairEnv() }).then(({ ok, stdout, stderr }) =>
+    appendFile(path.join(resources, '..', 'service-install.log'), `\r\n# ${workspace ? 'workspace change' : 'repair'} by the app ${new Date().toISOString()}: ${ok ? 'ok' : 'failed'}\r\n${stdout}${stderr}`)
+      .catch(() => {}).then(() => ok));
 }
 
 // AU4 (Linux AppImage): the daemon cannot run from the AppImage's mount, which goes away when the app quits. Each version is
@@ -130,17 +145,14 @@ export async function stageDaemon(source, share, check = async () => null) {
     await writeFile(path.join(target + '.tmp', '.complete'), '');
     await rename(target + '.tmp', target);
   }
-  const previous = (await readFile(current, 'utf8').catch(() => '')).trim();
+  const previous = (await text(current) ?? '').trim();
   const missing = await check(target);
   if (missing) return { version, previous, missing };
   const first = path.join(share, 'launcher', 'p9-launch.sh');
   const launcher = await stat(first).then(() => first + '.next', () => first);
   await mkdir(path.dirname(first), { recursive: true, mode: 0o700 });
-  await copyFile(path.join(target, 'scripts', 'launcher', 'p9-launch.sh'), launcher + '.tmp');
-  await chmod(launcher + '.tmp', 0o755);
-  await rename(launcher + '.tmp', launcher);
-  await writeFile(current + '.tmp', version);
-  await rename(current + '.tmp', current);
+  await place(path.join(target, 'scripts', 'launcher', 'p9-launch.sh'), launcher);
+  await put(current, version);
   // A second start of the same version keeps the one before it.
   if (previous !== version) for (const name of await readdir(daemons)) {
     if (![version, previous, 'current'].includes(name)) await rm(path.join(daemons, name), { recursive: true, force: true }).catch(() => {});
@@ -161,16 +173,15 @@ export async function stageDaemon(source, share, check = async () => null) {
 export const COMMAND_MARK = '# Written by P9';
 export async function writeCommand(home = os.homedir(), macApp = null) {
   const file = path.join(home, '.local', 'bin', 'p9');
-  const now = await readFile(file, 'utf8').catch(() => null);
+  const now = await text(file);
   if (now !== null && !now.split('\n')[1]?.startsWith(COMMAND_MARK)) return 'left as is: ' + file + ' is not P9\'s';
   await mkdir(path.dirname(file), { recursive: true });
   // A Mac's daemon runs inside the app, so the command does too. launchd.mjs has the reason for the .p9 folder.
   const inApp = macApp && `'${macApp.replaceAll("'", "'\\''")}/Contents`;
-  await writeFile(file + '.new', macApp ? '#!/bin/sh\n' + COMMAND_MARK + "'s Mac app: p9 doctor, or the app itself.\n"
+  await put(file, macApp ? '#!/bin/sh\n' + COMMAND_MARK + "'s Mac app: p9 doctor, or the app itself.\n"
     + `export XDG_RUNTIME_DIR="$HOME/.p9"\nexport P9_APP=${inApp}/MacOS/P9 Event Horizon'\nexec ${inApp}/Resources/daemon/node' ${inApp}/Resources/daemon/scripts/p9.mjs' "$@"\n`
     : '#!/bin/sh\n' + COMMAND_MARK + "'s AppImage: p9 doctor, run by the daemon copy daemon/current names; the app from the AppImage kept for it.\n"
-    + 's="$HOME/.local/share/p9"; v="$(cat "$s/daemon/current")"; d="$s/daemon/$v"\nexport P9_APP="$s/appimage/$v.AppImage"\nexec "$d/node" "$d/scripts/p9.mjs" "$@"\n', { mode: 0o755 });
-  await rename(file + '.new', file);
+    + 's="$HOME/.local/share/p9"; v="$(cat "$s/daemon/current")"; d="$s/daemon/$v"\nexport P9_APP="$s/appimage/$v.AppImage"\nexec "$d/node" "$d/scripts/p9.mjs" "$@"\n', 0o755);
   return 'written: ' + file;
 }
 
@@ -186,15 +197,14 @@ export const unitMain = (text) => { const all = [...text.matchAll(RUNS_MAIN)]; r
 export async function followDropins(directory, unit, head, mains = []) {
   const dropins = path.join(directory, unit + '.service.d'), changed = [];
   for (const name of (await readdir(dropins).catch(() => [])).filter((n) => n.endsWith('.conf')).sort()) {
-    const file = path.join(dropins, name), text = await readFile(file, 'utf8');
-    const next = text.replace(RUNS_MAIN, (line, quoted) => {
+    const file = path.join(dropins, name), old = await readFile(file, 'utf8');
+    const next = old.replace(RUNS_MAIN, (line, quoted) => {
       const main = unitPath(quoted);
       return mains.includes(main) || !existsSync(main) ? 'ExecStart=' + head : line;
     });
-    if (next === text) continue;
-    await writeFile(file + '.new', next, { mode: 0o600 });
-    await rename(file + '.new', file);
-    changed.push({ name, text });
+    if (next === old) continue;
+    await put(file, next, 0o600);
+    changed.push({ name, text: old });
   }
   return changed;
 }
@@ -204,33 +214,32 @@ export async function followDropins(directory, unit, head, mains = []) {
 // when the service stops. Not through the launcher: an older launcher would start a daemon with these arguments.
 // -> true when the file changed (systemd needs a daemon-reload).
 export async function goneDropin(home = os.homedir()) {
-  const share = path.join(home, '.local', 'share', 'p9'), events = path.join(home, '.local', 'state', 'p9-foundation', 'p9-events.jsonl');
+  const share = shareOf(home), events = path.join(home, '.local', 'state', 'p9-foundation', 'p9-events.jsonl');
   const quote = (value) => '"' + value.replace(/[\\"]/g, '\\$&').replaceAll('%', '%%').replaceAll('$', () => '$$') + '"';
-  const dir = path.join(home, '.config', 'systemd', 'user', 'p9-foundation.service.d'), file = path.join(dir, 'p9-gone.conf');
-  const text = '# Written by P9: the gone line runs the daemon version daemon/current names.\n[Service]\nExecStopPost=\n'
+  const dir = path.join(unitsOf(home), 'p9-foundation.service.d'), file = path.join(dir, 'p9-gone.conf');
+  const content = '# Written by P9: the gone line runs the daemon version daemon/current names.\n[Service]\nExecStopPost=\n'
     + `ExecStopPost=-/bin/sh -c 'v=$$(cat "$$0/daemon/current") && exec "$$0/daemon/$$v/node" "$$0/daemon/$$v/apps/server/events.cjs" gone "$$1"' ${quote(share)} ${quote(events)}\n`;
-  if (await readFile(file, 'utf8').catch(() => null) === text) return false;
+  if (await text(file) === content) return false;
   await mkdir(dir, { recursive: true });
-  await writeFile(file + '.new', text, { mode: 0o600 });
-  await rename(file + '.new', file);
+  await put(file, content, 0o600);
   return true;
 }
 
 export async function appImageService(resources, image = process.env.APPIMAGE) {
-  const share = path.join(os.homedir(), '.local', 'share', 'p9'), log = path.join(share, 'service-install.log');
-  const say = (text) => appendFile(log, new Date().toISOString() + ' ' + text + '\n').catch(() => {});
+  const share = shareOf(os.homedir()), log = path.join(share, 'service-install.log');
+  const say = (line) => appendFile(log, new Date().toISOString() + ' ' + line + '\n').catch(() => {});
   try {
     // The AppImage's own folders on PATH are gone once it quits; the unit keeps the rest (install-service.mjs).
     const env = { ...process.env, PATH: (process.env.PATH ?? '').split(':').filter((entry) => !process.env.APPDIR || !entry.startsWith(process.env.APPDIR)).join(':') };
     // The staged node is run once before daemon/current names it. A system library it cannot load (libatomic1 on a
     // minimal Ubuntu) is named here and returned, so the window says which package to install instead of "daemon
     // unavailable", and a restart before that still runs the version before it.
-    const { version, previous, missing } = await stageDaemon(path.join(resources, 'daemon'), share, (dir) => new Promise((resolve) => execFile(path.join(dir, 'node'), ['--version'], { env, timeout: 30_000 },
-      (error, stdout, stderr) => resolve(error ? say('node --version of ' + path.basename(dir) + ': failed ' + stderr.trim()).then(() => missingLibrary(stderr)) : null))));
-    const unit = await readFile(path.join(os.homedir(), '.config', 'systemd', 'user', 'p9-foundation.service'), 'utf8').catch(() => null);
+    const { version, previous, missing } = await stageDaemon(path.join(resources, 'daemon'), share, (dir) => ran(path.join(dir, 'node'), ['--version'], { env, timeout: 30_000 }).then(({ ok, stderr }) =>
+      ok ? null : say('node --version of ' + path.basename(dir) + ': failed ' + stderr.trim()).then(() => missingLibrary(stderr))));
+    const unit = await text(path.join(unitsOf(os.homedir()), 'p9-foundation.service'));
     const dir = path.join(share, 'daemon', version);
-    const run = (file, args) => new Promise((resolve) => execFile(file, args, { env, timeout: 60_000 }, (error, stdout, stderr) =>
-      say(path.basename(file) + ' ' + path.basename(args[0]) + ': ' + (error ? 'failed ' : 'ok ') + stdout + stderr).then(() => resolve(!error))));
+    const run = (file, args) => ran(file, args, { env, timeout: 60_000 }).then(({ ok, stdout, stderr }) =>
+      say(path.basename(file) + ' ' + path.basename(args[0]) + ': ' + (ok ? 'ok ' : 'failed ') + stdout + stderr).then(() => ok));
     await say('daemon ' + version + ', before it ' + (previous || 'none'));
     if (missing) { await say('missing library: ' + missing + ' (on Ubuntu: sudo apt install ' + missing + ')'); return { missing }; }
     await say('p9 command: ' + await writeCommand().catch((error) => 'not written: ' + error.message));
@@ -242,9 +251,7 @@ export async function appImageService(resources, image = process.env.APPIMAGE) {
       const kept = path.join(share, 'appimage'), copy = path.join(kept, version + '.AppImage');
       await mkdir(kept, { recursive: true, mode: 0o700 });
       if (!await stat(copy).catch(() => null)) {
-        await copyFile(image, copy + '.tmp');
-        await chmod(copy + '.tmp', 0o755);
-        await rename(copy + '.tmp', copy);
+        await place(image, copy);
         await say('kept ' + copy);
       }
       if (previous !== version) for (const name of await readdir(kept)) {
@@ -262,8 +269,7 @@ export async function appImageService(resources, image = process.env.APPIMAGE) {
     // a launcher unit), so this reads what systemd runs, drop-ins included. Restarted only when the program it runs is the
     // launcher itself; another program (even one whose arguments name the launcher), or an answer that cannot be read
     // (systemctl failed, empty, not `path=...`), is left as it is: logged and returned, never rewritten or restarted here.
-    const runs = await new Promise((resolve) => execFile('systemctl', ['--user', 'show', 'p9-foundation.service', '-p', 'ExecStart', '--value'], { env, timeout: 30_000 },
-      (error, stdout) => resolve(error ? '' : stdout)));
+    const runs = await runsNow(env) ?? '';
     const program = runs.match(/\bpath=(.*?) ; argv\[\]=/)?.[1];
     if (program !== path.join(share, 'launcher', 'p9-launch.sh')) {
       const checkout = program ? (runs.match(/argv\[\]=(.*?) ; /)?.[1] ?? program).slice(0, 300) : null;
@@ -296,22 +302,19 @@ export async function appImageService(resources, image = process.env.APPIMAGE) {
 // restarts the old service. Logs to service-install.log. Returns { done, version, backup } or { error, reason?, restored, backup }.
 // probe, stop and move: how /health is asked, how running work is stopped first, how a drop-in is moved (the tests pass their own).
 export async function useInstalledDaemon({ checkout, seen, state, ms = 90_000, probe = () => health(state), stop = () => daemonRequest(state, 'POST', '/stop-all', {}), move = rename } = {}) {
-  const share = path.join(os.homedir(), '.local', 'share', 'p9'), units = path.join(os.homedir(), '.config', 'systemd', 'user');
+  const share = shareOf(os.homedir()), units = unitsOf(os.homedir());
   const unit = path.join(units, 'p9-foundation.service'), dropins = unit + '.d';
-  const say = (text) => appendFile(path.join(share, 'service-install.log'), new Date().toISOString() + ' use the installed daemon: ' + text + '\n').catch(() => {});
-  const show = () => new Promise((resolve) => execFile('systemctl', ['--user', 'show', 'p9-foundation.service', '-p', 'ExecStart', '--value'], { timeout: 30_000 },
-    (error, stdout) => resolve(error ? null : stdout)));
+  const say = (line) => appendFile(path.join(share, 'service-install.log'), new Date().toISOString() + ' use the installed daemon: ' + line + '\n').catch(() => {});
   const refuse = async (error, why) => { await say('refused, ' + error + (why ? ': ' + why : '')); return { error }; };
   if (typeof checkout !== 'string' || !checkout || typeof seen !== 'string' || !seen) return refuse('checkout-required');
-  if (await show() !== seen) return refuse('unit-changed');
-  const where = () => new Promise((resolve) => execFile('systemctl', ['--user', 'show', 'p9-foundation.service', '-p', 'FragmentPath', '-p', 'DropInPaths', '-p', 'NeedDaemonReload'],
-    { timeout: 30_000 }, (error, stdout) => resolve(error ? '' : stdout)));
-  const loaded = await where(), listed = loaded.match(/^DropInPaths=(.*)$/m)?.[1].split(' ').filter(Boolean);
+  if (await runsNow() !== seen) return refuse('unit-changed');
+  const where = () => shown(undefined, '-p', 'FragmentPath', '-p', 'DropInPaths', '-p', 'NeedDaemonReload');
+  const loaded = await where() ?? '', listed = loaded.match(/^DropInPaths=(.*)$/m)?.[1].split(' ').filter(Boolean);
   let lines = [], unclear = loaded.match(/^FragmentPath=(.*)$/m)?.[1] !== unit || !listed || !/^NeedDaemonReload=no$/m.test(loaded);
   const execDropins = [], read = [];
   for (const [file, name] of [[unit], ...(await readdir(dropins).catch(() => [])).filter((n) => n.endsWith('.conf')).sort().map((n) => [path.join(dropins, n), n])]) {
     read.push(file);
-    const all = (await readFile(file, 'utf8').catch(() => '')).split('\n'), continued = all.some((line) => /\\\s*$/.test(line));
+    const all = (await text(file) ?? '').split('\n'), continued = all.some((line) => /\\\s*$/.test(line));
     let section = null;
     for (const line of all) {
       const header = line.match(/^\s*\[([^\]]*)\]\s*$/);
@@ -333,10 +336,10 @@ export async function useInstalledDaemon({ checkout, seen, state, ms = 90_000, p
     || Object.keys(flags).some((flag) => !['--workspace', '--state', '--recovery', '--remote-port', '--remote-origin'].includes(flag))
     || (port === undefined) !== (origin === undefined) || !seen.includes(' --workspace ' + workspace + ' ')) return refuse('workspace-unclear', loaded.trim().split('\n').join('; ') || 'no answer from systemctl show');
   if (!(await stat(workspace).catch(() => null))?.isDirectory()) return refuse('workspace-unread');
-  const version = (await readFile(path.join(share, 'daemon', 'current'), 'utf8').catch(() => '')).trim();
+  const version = (await text(path.join(share, 'daemon', 'current')) ?? '').trim();
   const dir = path.join(share, 'daemon', version);
   if (!version || !await stat(path.join(dir, '.complete')).catch(() => null)) return refuse('no-installed-daemon');
-  if (await where() !== loaded) return refuse('unit-changed');
+  if ((await where() ?? '') !== loaded) return refuse('unit-changed');
   await stop().catch(() => {});
   const stamp = new Date().toISOString().replace(/[:.]/g, '-'), backup = unit + '.bak-' + stamp, moved = [];
   let copied = false, error, reason;
@@ -351,12 +354,12 @@ export async function useInstalledDaemon({ checkout, seen, state, ms = 90_000, p
   if (!error) {
     await say('backup ' + backup + (moved.length ? ', drop-ins moved aside: ' + moved.join(' ') : '') + '; installing ' + version);
     const args = [path.join(dir, 'scripts', 'install-service.mjs'), workspace, ...(port === undefined ? [] : ['--remote-port', port, '--remote-origin', origin])];
-    const installed = await new Promise((resolve) => execFile(path.join(dir, 'node'), args, { timeout: 120_000 },
-      (failed, stdout, stderr) => say('install-service: ' + (failed ? 'failed ' : 'ok ') + (stdout + stderr).trim()).then(() => resolve(!failed))));
+    const { ok: installed, stdout, stderr } = await ran(path.join(dir, 'node'), args, { timeout: 120_000 });
+    await say('install-service: ' + (installed ? 'ok ' : 'failed ') + (stdout + stderr).trim());
     let answers = false;
     for (const end = Date.now() + ms; installed && !answers && Date.now() < end; ) {
       answers = await probe().then((h) => h?.version === version, () => false);
-      if (!answers) await new Promise((resolve) => setTimeout(resolve, 500));
+      if (!answers) await pause(500);
     }
     if (answers) { await say('done, the service runs ' + version); return { done: true, version, backup }; }
     error = installed ? 'version-not-answering' : 'install-failed';
@@ -366,7 +369,7 @@ export async function useInstalledDaemon({ checkout, seen, state, ms = 90_000, p
     if (copied) await copyFile(backup, unit);
     for (const name of moved) await rename(path.join(dropins, name + '.bak-' + stamp), path.join(dropins, name));
     for (const step of [['daemon-reload'], ['enable', 'p9-foundation.service'], ['restart', 'p9-foundation.service']]) {
-      if (!await new Promise((resolve) => execFile('systemctl', ['--user', ...step], { timeout: 60_000 }, (failed) => resolve(!failed)))) throw new Error(step[0] + ' failed');
+      if (!await systemctl(...step)) throw new Error(step[0] + ' failed');
     }
     await say(error + (reason ? ' (' + reason + ')' : '') + '; the old service is back');
     return { error, ...why, restored: true, backup: copied ? backup : null };
@@ -405,7 +408,7 @@ export function systemdWords(line) {
 // first start has taken on CI (Wait-Daemon). Resolves { restarted: true } or { error }.
 // probe: how /health is asked; Server mode passes its own, which re-reads the restarted server's credentials (remote.mjs).
 export async function answered(state, before, ms = 90_000, probe = health) {
-  for (const end = Date.now() + ms; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 500))) {
+  for (const end = Date.now() + ms; Date.now() < end; await pause(500)) {
     const boot = await probe(state).then((h) => h.boot, () => null);
     if (boot && (boot.pid !== before?.pid || boot.started !== before?.started)) return { restarted: true };
   }
@@ -419,10 +422,9 @@ export async function answered(state, before, ms = 90_000, probe = health) {
 // (%LOCALAPPDATA%\p9-dev\runtime) restarts 'P9 p9-dev' and never the daily 'P9 Foundation'.
 export async function restartWindowsTask(state, ms) {
   const unit = unitOf(state), task = windowsTaskName(unit);
-  const schtasks = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'schtasks.exe');
-  const run = (args) => new Promise((resolve) => execFile(schtasks, args, { timeout: 30000, windowsHide: true }, (error) => resolve(!error)));
-  const before = await health(state).then((h) => h.boot, () => null);
-  await run(['/End', '/TN', task]);
+  const run = (what) => ran(system32(process.env, 'schtasks.exe'), [what, '/TN', task], { timeout: 30000 }).then((done) => done.ok);
+  const before = await bootOf(state);
+  await run('/End');
   const lock = windowsLockEndpoint(unit === 'p9-foundation' ? windowsStateRoot() : path.win32.dirname(state));
   for (let tries = 0; ; tries++) {
     const gone = await new Promise((resolve) => {
@@ -432,9 +434,9 @@ export async function restartWindowsTask(state, ms) {
     });
     if (gone) break;
     if (tries === 60) return { error: 'daemon-did-not-stop' };
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await pause(250);
   }
-  if (!await run(['/Run', '/TN', task])) return { error: 'restart-failed' };
+  if (!await run('/Run')) return { error: 'restart-failed' };
   return answered(state, before, ms);
 }
 
@@ -442,19 +444,18 @@ export async function restartWindowsTask(state, ms) {
 // (install-service.mjs makes one). Resolves { restarted: true } or { error }.
 // The unit is named after its RuntimeDirectory, the state folder: p9-foundation, or the dev build's p9-dev beside it.
 export const unitFor = (state) => unitOf(state) + '.service';
-const systemctl = (...args) => new Promise((resolve) => execFile('systemctl', ['--user', ...args], { timeout: 60_000 }, (error) => resolve(!error)));
 // Restart and Repair both restart the unit this way (Repair after its daemon-reload, reset-failed and enable).
-const restartUnit = (state, grace) => new Promise((resolve) => execFile('sh', ['-c', RESTART_UNIT, 'sh', unitFor(state), String(grace)], { timeout: (grace + 60) * 1000 }, (error) => resolve(!error)));
+const restartUnit = (state, grace) => ran('sh', ['-c', RESTART_UNIT, 'sh', unitFor(state), String(grace)], { timeout: (grace + 60) * 1000 }).then((done) => done.ok);
 // On a Mac both go through its LaunchAgent (launchd.mjs), which only the installed app's daemon has.
 async function macService(state, ms, act) {
   if (unitOf(state) !== 'p9-foundation') return { error: 'service-missing' };
-  const before = await health(state).then((h) => h.boot, () => null), done = await act();
+  const before = await bootOf(state), done = await act();
   return done.error ? done : answered(state, before, ms);
 }
 export async function restartLinuxService(state, ms, grace = RESTART_GRACE) {
   if (process.platform === 'darwin') return macService(state, ms, async () => await installedPlist() ? reload() : { error: 'service-missing' });
   if (!await systemctl('cat', unitFor(state))) return { error: 'service-missing' };
-  const before = await health(state).then((h) => h.boot, () => null);
+  const before = await bootOf(state);
   if (!await restartUnit(state, grace)) return { error: 'restart-failed' };
   return answered(state, before, ms);
 }
@@ -466,7 +467,7 @@ export async function restartLinuxService(state, ms, grace = RESTART_GRACE) {
 export async function repairLinuxService(state, ms, grace = RESTART_GRACE) {
   if (process.platform === 'darwin') return macService(state, ms, () => setUpMac({ force: true }));
   if (!await systemctl('cat', unitFor(state))) return { error: 'service-missing', detail: 'run node scripts/install-service.mjs <workspace folder>' };
-  const before = await health(state).then((h) => h.boot, () => null);
+  const before = await bootOf(state);
   for (const args of [['daemon-reload'], ['reset-failed', unitFor(state)], ['enable', unitFor(state)]]) await systemctl(...args);
   if (!await restartUnit(state, grace)) return { error: 'repair-failed' };
   return answered(state, before, ms);
@@ -499,17 +500,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const daemon = await health(values.state).catch(() => ({ status: 'unavailable' }));
   // daemon.log sits next to the runtime folder (install-windows.ps1).
   const bundle = collectBundle({ daemon, ...(process.platform === 'win32' ? windowsSources(await windowsTask(),
-    await readFile(path.join(values.state, '..', 'daemon.log'), 'utf8').catch(() => '')) : {
+    await text(path.join(values.state, '..', 'daemon.log')) ?? '') : {
     status: command('systemctl', ['--user', 'show', unitFor(values.state), '--property=ActiveState,SubState,Result']),
     journal: command('journalctl', ['--user', '-u', unitFor(values.state), '-n', '100', '-o', 'json', '--no-pager']),
-    install: await readFile(path.join(os.homedir(), '.local', 'share', 'p9', 'service-install.log'), 'utf8').then((text) => text.slice(-4000), () => ''),
+    install: (await text(path.join(shareOf(os.homedir()), 'service-install.log')) ?? '').slice(-4000),
   }) });
   const watches = await watchLimit();
   if (watches) bundle.watchLimit = watches.limit;
   if (watches?.warning) process.stderr.write('warning: ' + watches.warning + '\n');
-  const text = JSON.stringify(bundle, null, 2) + '\n';
-  if (values.bundle) await writeFile(values.bundle, text, { flag: 'wx', mode: 0o600 });
-  else process.stdout.write(text);
+  const report = JSON.stringify(bundle, null, 2) + '\n';
+  if (values.bundle) await writeFile(values.bundle, report, { flag: 'wx', mode: 0o600 });
+  else process.stdout.write(report);
   if (daemon.status !== 'ok') process.exitCode = 1;
   }
 }

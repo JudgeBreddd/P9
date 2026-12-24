@@ -108,7 +108,7 @@ export default function SprintScripts({ project, lead, read, close }: {
         <li key={s.name} data-slot="script-row" data-where={where} className="flex items-start gap-2 rounded-md border border-border px-2 py-1.5 text-sm">
           <span className="min-w-0 flex-1 font-mono text-xs break-all">{scriptLine(s)}</span>
           <span className="flex shrink-0 gap-0.5">
-            {acts.map(([label, go]) => <Button key={label} type="button" variant="ghost" size="xs" disabled={busy} onClick={() => go(s)}>{label}</Button>)}
+            {acts.map(([label, go]) => <Button key={label} variant="ghost" size="xs" disabled={busy} onClick={() => go(s)}>{label}</Button>)}
           </span>
         </li>
       ))}
@@ -143,8 +143,8 @@ export default function SprintScripts({ project, lead, read, close }: {
                 <div role="alert" data-slot="scripts-warn" className="flex flex-col gap-2 rounded-md border border-destructive/40 p-2 text-sm">
                   <p>With this on, any script an agent adds to a started sprint runs as you, outside every agent's mode, without asking you first. It holds for every sprint until you turn it off.</p>
                   <span className="flex justify-end gap-1">
-                    <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => setWarn(false)}>Keep off</Button>
-                    <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => act("allowScripts", { on: true }, () => "Allow additional scripts is on, for every sprint.")}>Turn on</Button>
+                    <Button variant="ghost" size="xs" disabled={busy} onClick={() => setWarn(false)}>Keep off</Button>
+                    <Button variant="outline" size="xs" disabled={busy} onClick={() => act("allowScripts", { on: true }, () => "Allow additional scripts is on, for every sprint.")}>Turn on</Button>
                   </span>
                 </div>
               )}
@@ -152,7 +152,7 @@ export default function SprintScripts({ project, lead, read, close }: {
               {!!st.waiting.length && <>
                 {heading("Waiting for you")}
                 {rows("waiting", st.waiting, [["Approve", (s) => act("approveScripts", { sprint: lead, hash: st.hash, names: [s.name] }, approved)]], "")}
-                {st.waiting.length > 1 && <Button type="button" variant="outline" size="xs" className="self-end" disabled={busy} onClick={() => act("approveScripts", { sprint: lead, hash: st.hash }, approved)}>Approve all</Button>}
+                {st.waiting.length > 1 && <Button variant="outline" size="xs" className="self-end" disabled={busy} onClick={() => act("approveScripts", { sprint: lead, hash: st.hash }, approved)}>Approve all</Button>}
               </>}
               {!st.additional.length && !st.waiting.length && <p className="text-xs text-muted-foreground">Nothing added since Start.</p>}
             </section>
@@ -197,9 +197,9 @@ export default function SprintScripts({ project, lead, read, close }: {
         </>}
         <DialogFooter className="items-center">
           <p role={said.bad ? "alert" : "status"} data-slot="scripts-said" className={"mr-auto text-xs " + (said.bad ? "text-destructive" : "text-muted-foreground")}>{said.text}</p>
-          <Button type="button" variant="ghost" size="sm" onClick={close}>Close</Button>
-          <Button type="button" variant={libOnly ? "default" : "outline"} size="sm" disabled={busy || !lib} onClick={() => { const s = typed(); act("saveScript", { script: s }, () => `In your library: ${s.name}.`) }}>Save to library</Button>
-          {!libOnly && <Button type="button" size="sm" disabled={busy || !lib} onClick={() => { const s = typed(); act("saveScript", { script: s, sprint: lead }, (r, now) => `In this sprint: ${s.name}.${later(r, s.name, now)}`) }}>Save to sprint</Button>}
+          <Button variant="ghost" size="sm" onClick={close}>Close</Button>
+          <Button variant={libOnly ? "default" : "outline"} size="sm" disabled={busy || !lib} onClick={() => { const s = typed(); act("saveScript", { script: s }, () => `In your library: ${s.name}.`) }}>Save to library</Button>
+          {!libOnly && <Button size="sm" disabled={busy || !lib} onClick={() => { const s = typed(); act("saveScript", { script: s, sprint: lead }, (r, now) => `In this sprint: ${s.name}.${later(r, s.name, now)}`) }}>Save to sprint</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

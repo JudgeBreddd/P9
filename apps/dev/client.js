@@ -56,8 +56,8 @@ const same = file => (win ? file.replace(/^\/([A-Za-z]):/, (_, drive) => '/' + d
 const hostFile = file => (win ? file.slice(1).replaceAll('/', '\\') : file);
 // The folder shown: Open Folder's choice, or the workspace. Saves are relative to config.workspace (the workspace, or the
 // folder outside it that main set as the daemon's Dev root).
-const root = URI.from({ scheme: 'vscode-remote', authority, path: uriPath(config.folder ?? config.workspace) });
-const guardRoot = URI.from({ scheme: 'vscode-remote', authority, path: uriPath(config.workspace) });
+const remote = path => URI.from({ scheme: 'vscode-remote', authority, path });
+const root = remote(uriPath(config.folder ?? config.workspace)), guardRoot = remote(uriPath(config.workspace));
 await createIndexedDBProviders();
 const heavy = Object.fromEntries(['node_modules', '.venv', 'venv', '__pycache__', '.cache', 'dist', 'build', '.astro', '.git/objects', '.git/subtree-cache']
   .map(folder => ['**/' + folder + '/**', true]));
@@ -68,10 +68,10 @@ await initUserConfiguration(JSON.stringify({ 'workbench.colorTheme': 'P9 Prime',
   // memory for nothing. Generated and dependency folders only (packages/files HEAVY);
   // since item 23 (kept out of P9's file crawler) the tree leaves them out too.
   'files.watcherExclude': heavy, 'search.exclude': heavy, 'files.exclude': heavy, 'search.followSymlinks': false }));
+// The shell's Event Horizon Azure look (p9-event-horizon-azure) has its own editor colours and syntax colours.
+const themes = { 'P9 Prime': './prime-theme.json', 'P9 Event Horizon Azure': './event-horizon-azure-theme.json' };
 const theme = registerExtension({ name: 'prime', publisher: 'p9', version: '0.0.1', engines: { vscode: '*' },
-  contributes: { themes: [{ id: 'P9 Prime', label: 'P9 Prime', uiTheme: 'vs-dark', path: './prime-theme.json' },
-    // The shell's Event Horizon Azure look (p9-event-horizon-azure): its own editor colours and syntax colours.
-    { id: 'P9 Event Horizon Azure', label: 'P9 Event Horizon Azure', uiTheme: 'vs-dark', path: './event-horizon-azure-theme.json' }],
+  contributes: { themes: Object.entries(themes).map(([id, path]) => ({ id, label: id, uiTheme: 'vs-dark', path })),
     // Defaults, not user settings: initUserConfiguration skips a settings file that already exists, and Alt Z still toggles wrap.
     // files.autoSave: the web workbench defaults to afterDelay, which wrote every edit a second after the last key (saving is
     // only on Ctrl S or the Save button). Off: an edit stays in the editor, with the unsaved dot on its tab, until Save.
@@ -80,8 +80,7 @@ const theme = registerExtension({ name: 'prime', publisher: 'p9', version: '0.0.
     // no inline terminal images, which need GPU drawing);
     // a user setting can still turn it on. Revisit when the workbench's xterm GPU add-on moves past 0.20.0-beta.218.
     configurationDefaults: { 'editor.wordWrap': 'on', 'files.autoSave': 'off', 'terminal.integrated.gpuAcceleration': 'off' } } }, ExtensionHostKind.LocalProcess);
-theme.registerFileUrl('./prime-theme.json', new URL('./prime-theme.json', location.href).href);
-theme.registerFileUrl('./event-horizon-azure-theme.json', new URL('./event-horizon-azure-theme.json', location.href).href);
+for (const file of Object.values(themes)) theme.registerFileUrl(file, new URL(file, location.href).href);
 
 // The guard boundary, installed on the remote file provider's class before the workbench starts, so no instance of it
 // ever runs unguarded. Inside the workspace: reads remember the sha256 of the bytes they got, and writes send the hash the
@@ -99,6 +98,7 @@ const passThrough = uri => {
   throw new Error('P9 writes only inside the workspace (' + config.workspace + '); ' + uri.path + ' is outside it.');
 };
 const sha256 = async bytes => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(b => b.toString(16).padStart(2, '0')).join('');
+const decode = bytes => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); // throws on text that is not UTF-8; a BOM stays
 // pending: the last few reads of each file (hash and text). loaded: the hash a save is based on, set only when the editor's
 // own clean model resolves (below) or a save lands, so a diff, compare or extension read never moves it.
 const pending = new Map(), loaded = new Map();
@@ -110,11 +110,12 @@ const baseCapabilities = Object.getOwnPropertyDescriptor(base, 'capabilities').g
 // permanently, and delete below sends which (the daemon's system trash, or its recovery folder where there is none).
 Object.defineProperty(guarded, 'capabilities', { get() { return (baseCapabilities.call(this) | 4096) & ~4 & ~8 & ~16 & ~131072; }, configurable: true });
 for (const op of ['open', 'write', 'readFileStream', 'copy', 'cloneFile']) guarded[op] = () => { throw new Error('P9 turned off ' + op + ' for editor files.'); };
+const onDisk = async (provider, uri) => sha256(await base.readFile.call(provider, uri));
 guarded.readFile = async function (uri, ...rest) {
   const bytes = await base.readFile.call(this, uri, ...rest), name = relative(uri);
   if (name !== null) {
     let text = null;
-    try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch {} // not UTF-8: P9 cannot save it anyway
+    try { text = decode(bytes); } catch {} // P9 cannot save it anyway
     pending.set(name, [...(pending.get(name) ?? []).slice(-3), { hash: await sha256(bytes), text }]);
   }
   return bytes;
@@ -126,7 +127,7 @@ guarded.writeFile = async function (uri, bytes, options) {
   }
   const name = relative(uri);
   let text;
-  try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch { throw new Error('P9 saves UTF-8 text only.'); } // a BOM stays
+  try { text = decode(bytes); } catch { throw new Error('P9 saves UTF-8 text only.'); }
   // New File and Save As (create flag) go through the create-only route. A name already on disk (Save As after VS Code's
   // Replace prompt; replace or rename, as a file explorer does) is replaced by a
   // guarded save on the bytes read here, so a change on disk in between still conflicts.
@@ -136,7 +137,7 @@ guarded.writeFile = async function (uri, bytes, options) {
     const made = await window.p9dev.create(name, text);
     if (made.kind === 'created') { loaded.set(name, made.hash); return; }
     if (made.error !== 'file-exists') throw failed('create the file', made);
-    basis = await sha256(await base.readFile.call(this, uri));
+    basis = await onDisk(this, uri);
   }
   const result = await window.p9dev.save(name, basis, text);
   if (result.kind === 'saved') { loaded.set(name, result.hash); return; }
@@ -149,8 +150,6 @@ guarded.writeFile = async function (uri, bytes, options) {
 // Delete permanently (useTrash false) keeps nothing. A whole folder renames or deletes only in a folder opened outside the
 // workspace (the daemon refuses it in the workspace, where a folder may hold names File protection locks).
 const failed = (what, result, code = result.error ?? result.kind ?? 'daemon-unavailable') => new Error(`P9 could not ${what}: ` + explorerWords(code, result.locked));
-// Where a delete went, in the status bar for a few seconds.
-const deleted = (name, done) => v.window.setStatusBarMessage(name.split('/').pop() + ': ' + deletedWords(done.where), 8000);
 for (const op of ['rename', 'delete', 'mkdir']) guarded[op] = async function (uri, ...rest) {
   const paths = op === 'rename' ? [uri, rest[0]] : [uri], host = paths.map(passThrough);
   if (host.every(Boolean)) {
@@ -166,30 +165,20 @@ for (const op of ['rename', 'delete', 'mkdir']) guarded[op] = async function (ur
     return;
   }
   const { type, size } = await base.stat.call(this, uri);
-  if (type & 2) {
-    const to = op === 'rename' && relative(rest[0]), done = to ? await window.p9dev.renameFolder(name, to) : await window.p9dev.removeFolder(name, rest[0]?.useTrash === false);
-    if (done.kind !== (to ? 'moved' : 'removed')) throw failed(to ? 'rename the folder' : 'delete the folder', done);
-    if (!to) deleted(name, done);
-    // The editor's saved hashes of files inside follow the folder (rename) or go (delete).
-    for (const file of [...loaded.keys()].filter((file) => file.startsWith(name + '/'))) {
-      if (to) loaded.set(to + file.slice(name.length), loaded.get(file));
-      loaded.delete(file);
-    }
-    return;
-  }
+  const folder = type & 2, renames = op === 'rename', to = renames && relative(rest[0]), forever = rest[0]?.useTrash === false;
   // Delete reads the file to hash it and keeps a recovery copy: the editor's own file limit, as the daemon refuses past it.
-  if (op === 'delete' && size > MAX_BYTES) throw failed('delete', { kind: 'too-big' });
-  if (op === 'rename') {
-    const to = relative(rest[0]), moved = await window.p9dev.rename(name, to);
-    if (moved.kind !== 'moved') throw failed('rename', moved);
-    if (loaded.has(name)) { loaded.set(to, loaded.get(name)); loaded.delete(name); }
-    return;
-  }
+  if (!folder && !renames && size > MAX_BYTES) throw failed('delete', { kind: 'too-big' });
   // The hash of the bytes on disk now: a file changed between this read and the delete is refused, not lost.
-  const removed = await window.p9dev.remove(name, await sha256(await base.readFile.call(this, uri)), rest[0]?.useTrash === false);
-  if (removed.kind !== 'removed') throw failed('delete', removed);
-  deleted(name, removed);
-  loaded.delete(name);
+  const done = await (renames ? window.p9dev[folder ? 'renameFolder' : 'rename'](name, to)
+    : folder ? window.p9dev.removeFolder(name, forever) : window.p9dev.remove(name, await onDisk(this, uri), forever));
+  if (done.kind !== (renames ? 'moved' : 'removed')) throw failed((renames ? 'rename' : 'delete') + (folder ? ' the folder' : ''), done);
+  // Where a delete went, in the status bar for a few seconds.
+  if (!renames) v.window.setStatusBarMessage(name.split('/').pop() + ': ' + deletedWords(done.where), 8000);
+  // The editor's saved hashes of the file, or of files inside the folder, follow it (rename) or go (delete).
+  for (const file of [...loaded.keys()].filter(file => (file + '/').startsWith(name + '/'))) {
+    if (renames) loaded.set(to + file.slice(name.length), loaded.get(file));
+    loaded.delete(file);
+  }
 };
 
 // Open Folder: main's picker (and its confirm for a folder outside the workspace); main loads this page again on the folder it took.
@@ -211,7 +200,7 @@ const pickServerFolder = start => new Promise(resolve => {
     dir = next; folders = [];
     const mine = ++read;
     pick.busy = true;
-    const stat = await service.resolve(URI.from({ scheme: 'vscode-remote', authority, path: next })).catch(() => null);
+    const stat = await service.resolve(remote(next)).catch(() => null);
     if (mine !== read) return;
     pick.busy = false;
     folders = (stat?.children ?? []).filter(child => child.isDirectory).map(child => child.name).sort((a, b) => a.localeCompare(b));
@@ -256,7 +245,7 @@ await initialize({ ...getAuthentication(), ...getTesting(), ...getTask(), ...get
     extensionsGallery: { serviceUrl: 'https://open-vsx.org/vscode/gallery', itemUrl: 'https://open-vsx.org/vscode/item',
       resourceUrlTemplate: 'https://open-vsx.org/vscode/unpkg/{publisher}/{name}/{version}/{path}' } },
   // Open Folder (threat model row 41): main's native picker; main loads the page again on the folder it took.
-  workspaceProvider: { workspace: { folderUri: root }, trusted: true, open: async () => openFolder() }, enableWorkspaceTrust: false,
+  workspaceProvider: { workspace: { folderUri: root }, trusted: true, open: openFolder }, enableWorkspaceTrust: false,
 });
 // The workbench stays inert (no keys, no clicks, so no Ctrl+S) until the save basis below is tracked.
 const extension = registerExtension({ name: 'dev-focus', publisher: 'p9', version: '0.0.1', engines: { vscode: '*' },
@@ -290,12 +279,15 @@ const promote = model => {
 textFiles.files.onDidResolve(({ model }) => promote(model));
 textFiles.files.models.forEach(promote);
 
+// A notice is not returned: its promise ends only when it is closed, and the command would wait on it.
+const say = text => { v.window.showInformationMessage(text); };
+const NO_FILE = 'Open a workspace file first.';
 // "Open in VS Code": every click asks why and is logged (the Phase 8 retirement gate counts them).
 // F10 PR C2: the file's name as the guard reads it (relative to the folder served, its own case kept) goes to main, which
 // makes it whole and hands it to the shell's side chat. ponytail: a multi-pick in the file list sends the one clicked.
 const sendToChat = async (uri, lines) => {
   const name = uri && relative(uri) !== null ? uri.path.slice(prefix.length) : null;
-  if (!name) return v.window.showInformationMessage('Open a workspace file first.');
+  if (!name) return say(NO_FILE);
   const result = await window.p9dev.toChat(lines ? { name, ...lines } : { name }).catch(() => null);
   if (!result?.ok) v.window.showErrorMessage(result?.error === 'too-long' ? 'Selection too long for one message.' : 'Could not put it in the chat.');
 };
@@ -303,10 +295,8 @@ v.commands.registerCommand('p9.sendToChat', uri => sendToChat(uri?.scheme ? uri 
 v.commands.registerCommand('p9.sendSelectionToChat', () => {
   const editor = v.window.activeTextEditor, s = editor?.selection;
   // #637 r1: one range of lines. The command list offers this with nothing picked (no menu's condition there), and the editor
-  // can hold several ranges: neither falls back to the whole file or to the first range. The notice is not returned: its
-  // promise ends only when it is closed, and the command would wait on it.
-  const say = text => { v.window.showInformationMessage(text); };
-  if (!editor) return say('Open a workspace file first.');
+  // can hold several ranges: neither falls back to the whole file or to the first range.
+  if (!editor) return say(NO_FILE);
   if (editor.selections.length > 1) return say('Pick one range of lines to send.');
   if (s.isEmpty) return say('Pick the lines to send first.');
   // A pick ending at the start of a line does not take that line.
@@ -315,7 +305,7 @@ v.commands.registerCommand('p9.sendSelectionToChat', () => {
 });
 v.commands.registerCommand('p9.openInVSCode', async () => {
   const editor = v.window.activeTextEditor, name = editor && relative(editor.document.uri);
-  if (name === null || !editor) return v.window.showInformationMessage('Open a workspace file first.');
+  if (name === null || !editor) return say(NO_FILE);
   const reason = await v.window.showInputBox({ prompt: 'Why VS Code for this? (logged for the retirement gate)', ignoreFocusOut: true });
   if (!reason?.trim()) return;
   const result = await window.p9dev.openInCode(name, editor.selection.active.line + 1, reason.trim());
@@ -345,7 +335,7 @@ const saveConfirm = names => {
   confirming = answer.catch(() => {});
   return answer;
 };
-Object.defineProperties(dialogs, { pickFolderAndOpen: { value: () => openFolder() }, pickFileFolderAndOpen: { value: () => openFolder() },
+Object.defineProperties(dialogs, { pickFolderAndOpen: { value: openFolder }, pickFileFolderAndOpen: { value: openFolder },
   showSaveConfirm: { value: saveConfirm } });
 // Revert, in sight: shown while the open file has unsaved changes, it puts the tab back to what is on disk.
 v.commands.registerCommand('p9.revert', async () => {
@@ -373,10 +363,11 @@ const themeService = await getService(IThemeService);
 // setColorTheme looks a name up as the theme's internal id, which a contributed theme's label or settings name is not, so
 // every theme is passed as the theme itself, found by its settings name. Light Modern's is "Light Modern" (theme-defaults 33.0.9).
 const named = async name => (await themeService.getColorThemes()).find(theme => theme.settingsId === name);
-const surfaces = (bg, card) => ({ 'editor.background': bg, 'editorGutter.background': bg, 'tab.activeBackground': bg,
-  'sideBar.background': card, 'sideBarSectionHeader.background': card, 'activityBar.background': card, 'panel.background': card,
-  'statusBar.background': card, 'titleBar.activeBackground': card, 'editorGroupHeader.tabsBackground': card, 'tab.inactiveBackground': card,
-  'editorWidget.background': card });
+// Each colour with the names it goes to.
+const spread = pairs => Object.fromEntries(pairs.flatMap(([colour, names]) => names.split(' ').map(name => [name, colour])));
+const surfaces = (bg, card) => [[bg, 'editor.background editorGutter.background tab.activeBackground'],
+  [card, 'sideBar.background sideBarSectionHeader.background activityBar.background panel.background statusBar.background titleBar.activeBackground editorGroupHeader.tabsBackground tab.inactiveBackground editorWidget.background']];
+const paint = pairs => v.workspace.getConfiguration().update('workbench.colorCustomizations', pairs && spread(pairs), v.ConfigurationTarget.Global);
 const followLook = async look => {
   document.documentElement.dataset.look = look?.theme ?? '';
   if (look?.theme === AZURE) {
@@ -384,7 +375,7 @@ const followLook = async look => {
     // ponytail: the look payload (p9:look) carries no AMOLED flag; a look that is pure black without AMOLED would also get
     // black surfaces here. Add the flag to the payload if such a look ever ships.
     const amoled = /^#000000/.test(look.colors.background);
-    await v.workspace.getConfiguration().update('workbench.colorCustomizations', amoled ? surfaces(look.colors.background, look.colors.card) : undefined, v.ConfigurationTarget.Global);
+    await paint(amoled ? surfaces(look.colors.background, look.colors.card) : undefined);
     await themeService.setColorTheme(await named('P9 Event Horizon Azure'), 2);
     return;
   }
@@ -392,23 +383,19 @@ const followLook = async look => {
   // No look, or /next's own colours (no theme id): P9 Prime as it ships, without the colours a theme put over it. Only a theme's
   // own are cleared (THEMED marks them): the user's own colorCustomizations stay.
   if (!look?.theme) {
-    if (localStorage.getItem(THEMED)) await v.workspace.getConfiguration().update('workbench.colorCustomizations', undefined, v.ConfigurationTarget.Global);
+    if (localStorage.getItem(THEMED)) await paint();
     return localStorage.removeItem(THEMED);
   }
   localStorage.setItem(THEMED, '1');
-  const c = look.colors, bg = c.background, card = c.card, fg = c.foreground, dim = c['muted-foreground'], accent = c.primary;
-  await v.workspace.getConfiguration().update('workbench.colorCustomizations', { ...surfaces(bg, card),
-    'editor.foreground': fg, foreground: fg, descriptionForeground: dim,
-    'editorLineNumber.foreground': dim, 'editorLineNumber.activeForeground': fg, 'editorCursor.foreground': accent,
-    'editor.selectionBackground': accent.slice(0, 7) + '40', 'editor.lineHighlightBackground': c.muted.slice(0, 7) + '80',
-    'statusBar.foreground': dim,
-    'tab.activeBorderTop': accent,
-    'input.background': c.muted, 'dropdown.background': c.muted, 'list.activeSelectionBackground': c.accent, 'list.hoverBackground': c.accent,
-    'focusBorder': c.ring, 'button.background': accent, 'button.foreground': c['primary-foreground'], 'activityBar.activeBorder': accent,
-    'activityBarBadge.background': accent, 'textLink.foreground': accent,
-    'statusBarItem.remoteBackground': accent, 'statusBarItem.remoteForeground': c['primary-foreground'],
-    'sideBar.border': c.border, 'panel.border': c.border, 'editorGroup.border': c.border, 'statusBar.border': c.border,
-  }, v.ConfigurationTarget.Global);
+  const c = look.colors;
+  await paint([...surfaces(c.background, c.card),
+    [c.foreground, 'editor.foreground foreground editorLineNumber.activeForeground'],
+    [c['muted-foreground'], 'descriptionForeground editorLineNumber.foreground statusBar.foreground'],
+    [c.primary, 'editorCursor.foreground tab.activeBorderTop button.background activityBar.activeBorder activityBarBadge.background textLink.foreground statusBarItem.remoteBackground'],
+    [c.primary.slice(0, 7) + '40', 'editor.selectionBackground'], [c.muted.slice(0, 7) + '80', 'editor.lineHighlightBackground'],
+    [c.muted, 'input.background dropdown.background'], [c.accent, 'list.activeSelectionBackground list.hoverBackground'], [c.ring, 'focusBorder'],
+    [c['primary-foreground'], 'button.foreground statusBarItem.remoteForeground'],
+    [c.border, 'sideBar.border panel.border editorGroup.border statusBar.border']]);
 };
 // The focused editor's language picks the accent of its cursor, tab line and border (index.html): violet in Markdown, azure in code.
 const markLanguage = editor => { document.documentElement.dataset.lang = editor?.document.languageId === 'markdown' ? 'markdown' : 'code'; };
@@ -460,22 +447,26 @@ function filesOnly() {
   tell();
 }
 window.p9dev.onOnly(value => { only = value; filesOnly(); });
-v.window.tabGroups.onDidChangeTabs(filesOnly);
-v.window.tabGroups.onDidChangeTabGroups(filesOnly); // a group added, removed or restored whole brings its tabs without a tab event
+const onTabs = run => {
+  v.window.tabGroups.onDidChangeTabs(run);
+  v.window.tabGroups.onDidChangeTabGroups(run); // a group added, removed or restored whole brings its tabs without a tab event
+};
+onTabs(filesOnly);
 layout.onDidChangePartVisibility(filesOnly);
 const sized = new ResizeObserver(() => { fill(); unfill(); tell(); });
 for (const part of document.querySelectorAll('.part.sidebar, .part.editor')) sized.observe(part);
 filesOnly();
-// Hooks for the Electron tests (test/dev.test.mjs); the page's own code already holds this API.
-window.devFocus = { v, root, layout, open: async name => v.window.showTextDocument(await v.workspace.openTextDocument(v.Uri.joinPath(v.Uri.parse(guardRoot.toString()), name)), { preview: false }) };
-// p9 edit / p9 diff (threat model row 14): main sends only checked workspace-relative names, once this page can open them.
 const fileUri = name => v.Uri.joinPath(v.Uri.parse(guardRoot.toString()), name);
+const openFile = async (name, options) => v.window.showTextDocument(await v.workspace.openTextDocument(fileUri(name)), { preview: false, ...options });
+// Hooks for the Electron tests (test/dev.test.mjs); the page's own code already holds this API.
+window.devFocus = { v, root, layout, open: openFile };
+// p9 edit / p9 diff (threat model row 14): main sends only checked workspace-relative names, once this page can open them.
 window.p9dev.onOpen(async request => {
   try {
     if (request.open === 'diff') await v.commands.executeCommand('vscode.diff', fileUri(request.a), fileUri(request.b), request.a + ' ↔ ' + request.b, { preview: false });
     else {
       const at = new v.Position(request.line - 1, 0);
-      await v.window.showTextDocument(await v.workspace.openTextDocument(fileUri(request.name)), { preview: false, selection: new v.Range(at, at) });
+      await openFile(request.name, { selection: new v.Range(at, at) });
     }
   } catch (error) { v.window.showErrorMessage('P9 could not open it: ' + error.message); }
 });
@@ -485,6 +476,5 @@ window.p9dev.onOpen(async request => {
 const storage = await getService(IStorageService);
 let saving = null;
 const saveSoon = () => { clearTimeout(saving); saving = setTimeout(() => storage.flush().catch(error => console.error('p9: the editor place was not saved:', error.message)), 100); };
-v.window.tabGroups.onDidChangeTabs(saveSoon);
-v.window.tabGroups.onDidChangeTabGroups(saveSoon);
+onTabs(saveSoon);
 window.devFocusReady = true;

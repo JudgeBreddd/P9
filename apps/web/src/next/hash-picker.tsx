@@ -44,7 +44,6 @@ export default function HashPicker({ chat, draft, word, setDraft, keys }: {
           return (
             <Button
               key={r.number}
-              type="button"
               variant="ghost"
               size="sm"
               data-ref={r.number}
