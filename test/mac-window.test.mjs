@@ -10,7 +10,14 @@ import { daemon, root } from './helpers.mjs';
 
 const skip = process.platform === 'win32' ? 'Unix sockets and sh' : false;
 const q = (s) => "'" + s + "'";
-const shot = async (page, name) => { await page.waitForTimeout(400); console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ type: 'png' })).toString('base64')); };
+// Both themes: name (dark) and name-light.
+const shot = async (page, name) => {
+  for (const dark of [false, true]) {
+    await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+    await page.waitForTimeout(400);
+    console.log('P9_SHOT ' + name + (dark ? '' : '-light') + ' ' + (await page.screenshot({ type: 'png' })).toString('base64'));
+  }
+};
 // Polled by hand: the window reloads on Connect and Disconnect, which ends any wait running in the page.
 const until = async (page, what, ok) => {
   for (const end = Date.now() + 30000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 250))) if (await ok().catch(() => false)) return;
