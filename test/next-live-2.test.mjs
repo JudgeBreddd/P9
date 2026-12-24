@@ -852,12 +852,19 @@ test('/next shows Copy and Quote under a reply when the pointer or keyboard is o
     const page = await ctx.newPage();
     const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
     await page.addInitScript(({ list, events }) => {
-      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.__copied = text; } } });
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { if (window.__noCopy) throw new Error('denied'); window.__copied = text; } } });
+      let queue = [], wake = null;
+      window.push = (...e) => { queue.push(...e); wake?.(); };
       window.p9 = { chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
         if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 9 } };
         if (action === 'events' && body.only) return { status: 200, body: { events: events.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+        if (action === 'events') {
+          if (!queue.length) await new Promise(r => { wake = r; });
+          const sent = queue.splice(0);
+          return { status: 200, body: { events: sent, cursor: Math.max(body.after, ...sent.map(e => e.cursor)) } };
+        }
         return new Promise(() => {});
       } };
     }, { list, events });
@@ -891,13 +898,25 @@ test('/next shows Copy and Quote under a reply when the pointer or keyboard is o
   await row.locator('[data-slot="copied"]').waitFor();
   assert.equal(await page.evaluate(() => window.__copied), MD, 'the markdown, not the drawn text');
   await shot(page, 'msg-controls-copied');
+  // A second Copy keeps its tick for its own two seconds, whatever the first one's timer does.
+  await page.waitForTimeout(1500);
+  await row.getByRole('button', { name: 'Copy this message' }).click();
+  await page.waitForTimeout(1000);
+  assert.equal(await row.locator('[data-slot="copied"]').count(), 1, 'the second tick outlives the first timer');
+  // The clicked button still has focus, but not the keyboard's: the row hides once the pointer leaves.
   await page.mouse.move(5, 5);
-  await page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]').focus();
-  assert.equal(await seen(row), '0');
+  assert.equal(await seen(row), '0', 'a mouse click does not keep the row shown');
   // A control with the keyboard on it shows its row.
-  await row.getByRole('button', { name: 'Quote this reply' }).focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Quote this reply');
   assert.equal(await seen(row), '1', 'shown while a control has the keyboard');
   await shot(page, 'msg-controls-focus');
+  // A copy that fails says so: a cross, and the reason in the tooltip and for a screen reader.
+  await page.evaluate(() => { window.__noCopy = true; });
+  await row.getByRole('button', { name: 'Copy this message' }).click();
+  await row.locator('[data-slot="copy-failed"]').waitFor();
+  assert.deepEqual(await row.getByRole('button', { name: 'Copy this message' }).evaluate(b => [b.title, b.querySelector('[aria-live]').textContent]), ['Copy failed: denied', 'Copy failed: denied']);
+  await page.evaluate(() => { window.__noCopy = false; });
   // The sent message has Copy.
   const mine = rows.first();
   await mine.getByRole('button', { name: 'Copy this message' }).click();
@@ -909,6 +928,13 @@ test('/next shows Copy and Quote under a reply when the pointer or keyboard is o
   const last = turn.page.locator('[data-msg]').filter({ hasText: 'Live commit' });
   assert.equal(await last.locator('[data-slot="msg-controls"]').evaluate(e => [getComputedStyle(e).visibility, e.getBoundingClientRect().height > 0].join()), 'hidden,true');
   assert.equal(await turn.page.getByRole('button', { name: 'Quote this reply' }).count(), 1, 'the finished reply only');
+  // More of the reply keeps them off; the turn's end brings them.
+  await turn.page.evaluate(([e]) => window.push(e), [ev(10, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: ' Done.' }, messageId: 'm2' })]);
+  await last.getByText('Done.').waitFor();
+  assert.equal(await last.locator('[data-slot="msg-controls"]').evaluate(e => getComputedStyle(e).visibility), 'hidden');
+  await turn.page.evaluate(([e]) => window.push(e), [ev(11, A, 'turn-end', { stopReason: 'end_turn' })]);
+  await turn.page.getByRole('button', { name: 'Quote this reply' }).nth(1).waitFor();
+  assert.equal(await last.locator('[data-slot="msg-controls"]').evaluate(e => getComputedStyle(e).visibility), 'visible', 'the turn ended: the reply has its controls');
   assert.deepEqual(turn.errors, []);
 
   // No pointer to hover with: always shown, faint.

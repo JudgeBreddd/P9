@@ -322,6 +322,7 @@ type ChatMessage = {
   level?: "notice" | "warn" | "error" // the divider's kind: an error is red, a warning amber
   restart?: boolean // an agent asked for a restart of P9: the divider has Restart P9
   text?: string
+  writing?: boolean // live: the agent may still be adding to this reply (live-store toMessages)
   cur?: number // live: the ledger cursor of its first event, where a search hit scrolls to (live-store toMessages)
   attached?: string[]
   parts?: ({ text: string } | { artifact: Artifact })[] // a live reply cut at its artifact blocks (live-store partsOf)
@@ -523,16 +524,19 @@ const composerIn = (root: ParentNode | null = document) => (root ?? document).qu
 
 // The controls under a message: hidden until the pointer is over the message, one of them has the keyboard or its box
 // is open, and always shown, faint, where there is no pointer to hover with. Its room is kept, so nothing moves.
-const MSG_CONTROLS = "flex gap-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(hover:none)]:opacity-60"
+const MSG_CONTROLS = "flex gap-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/msg:opacity-100 has-[:focus-visible]:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(hover:none)]:opacity-60"
 const MSG_CONTROL = "hover:text-foreground pointer-coarse:size-9"
-// Copy a message's text as it was written (a reply's markdown), with a tick for a moment once it is on the clipboard.
+// Copy a message's text as it was written (a reply's markdown). For a moment it shows and says how it went: a tick
+// once the text is on the clipboard, a cross with the reason when it is not.
 function MsgCopy({ text }: { text: string }) {
   const [said, setSaid] = React.useState("")
-  const say = (s: string) => { setSaid(s); setTimeout(() => setSaid(""), 2000) }
+  const timer = React.useRef(0)
+  const say = (s: string) => { setSaid(s); clearTimeout(timer.current); timer.current = window.setTimeout(() => setSaid(""), 2000) }
   return (
     <Button type="button" variant="ghost" size="icon-xs" aria-label="Copy this message" title={said || "Copy"} className={MSG_CONTROL}
       onClick={() => void navigator.clipboard.writeText(text).then(() => say("Copied"), (e) => say(`Copy failed: ${e?.message || e}`))}>
-      {said === "Copied" ? <CheckIcon data-slot="copied" /> : <CopyIcon />}
+      {said === "Copied" ? <CheckIcon data-slot="copied" /> : said ? <XIcon data-slot="copy-failed" className="text-destructive" /> : <CopyIcon />}
+      <span className="sr-only" aria-live="polite">{said}</span>
     </Button>
   )
 }
@@ -1579,11 +1583,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const quoteNow = React.useRef(addQuote)
   quoteNow.current = addQuote
   const rows = React.useRef(new WeakMap<object, { deps: string; el: React.ReactNode }>())
-  // The reply still being written: a working chat's last row, leaving out what waits after it (held messages, asks).
-  const writing = activeChat?.state === "running" ? activeChat.messages.findLast((m) => !m.held && !m.ask && !m.userAsk) : undefined
   const keepRow = (msg: { userAsk?: unknown; ask?: unknown; held?: unknown; images?: unknown[] }, draw: () => React.ReactNode) => {
     if (msg.userAsk || msg.ask || msg.held || msg.images?.length) return draw()
-    const deps = `${hideSteps}\n${activeChat?.id}\n${msg === writing}`, was = rows.current.get(msg)
+    const deps = `${hideSteps}\n${activeChat?.id}`, was = rows.current.get(msg)
     if (was?.deps === deps) return was.el
     const el = draw()
     rows.current.set(msg, { deps, el })
@@ -3667,7 +3669,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     </div>
                     {pictures(msg.images, `Picture from ${msg.author ?? "the agent"}`)}
                     {msg.text && !msg.ask && (
-                      <div data-slot="msg-controls" className={cn(MSG_CONTROLS, "-mt-1", msg === writing && "invisible")}>
+                      <div data-slot="msg-controls" className={cn(MSG_CONTROLS, "-mt-1", msg.writing && "invisible")}>
                         <MsgCopy text={msg.text} />
                         <QuoteBox box={composerBox}
                           onAdd={(c) => quoteNow.current(msg.id, msg.text ?? "", c)}
