@@ -1,0 +1,104 @@
+// Fork and the hidden copy with the real agents, through the daemon's own routes: a fork made at a reply knows the
+// chat up to it, and a question to a working chat is answered by a copy while the chat works on. Skipped unless
+// P9_REAL_FORK_HOME names a writable folder holding the agents' logins: it spends a few small turns of each plan.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { daemon, ledgerPath } from './helpers.mjs';
+import { call, events, pause } from './delegate-helpers.mjs';
+import { CATALOG } from '../apps/server/agents.mjs';
+
+const REAL = process.env.P9_REAL_FORK_HOME, skip = !REAL && 'P9_REAL_FORK_HOME is not set';
+// The daemon's home is the test's own folder. The logins are linked into it, so the agents read them, and write their
+// sessions, in the folder given.
+const start = async (t) => {
+  const instance = await daemon(t, undefined, false, async ({ workspace }) => {
+    const home = path.dirname(workspace);
+    for (const name of ['.claude', '.claude.json', '.codex', '.gemini']) if (fs.existsSync(path.join(REAL, name))) fs.symlinkSync(path.join(REAL, name), path.join(home, name));
+    return { env: { HOME: home } };
+  });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
+  return instance;
+};
+const said = (seen) => seen.filter((e) => e.type === 'update' && e.data.sessionUpdate === 'agent_message_chunk').map((e) => e.data.content?.text ?? '').join('');
+const stateOf = async (instance, id) => (await call(instance, '/chat')).body.conversations.find((c) => c.id === id)?.state;
+const copies = (instance) => { const db = new DatabaseSync(ledgerPath(instance), { readOnly: true }); try { return db.prepare("SELECT count(*) AS n FROM prefs WHERE key LIKE 'copyof:%'").get().n; } finally { db.close(); } };
+// The agent's widest mode, so a turn that runs a command or calls a tool does not stop to ask.
+const widest = (provider) => Object.entries(CATALOG.find((a) => a.id === provider).modes).sort((x, y) => y[1].tier - x[1].tier)[0][0];
+const send = async (instance, id, text, provider) => {
+  const sent = await call(instance, `/chat/${id}/prompt`, 'POST', { text, mode: widest(provider) });
+  assert.ok(sent.status < 300, `${text}: ${sent.status} ${JSON.stringify(sent.body)}`);
+};
+// One message and its turn, to its end: the turn's events. A real agent may take a while.
+const turn = async (instance, id, text, provider) => {
+  const after = (await events(instance, id)).at(-1)?.cursor ?? 0;
+  await send(instance, id, text, provider);
+  for (let i = 0; i < 480; i += 1) {
+    const seen = (await events(instance, id)).filter((e) => e.cursor > after), end = seen.find((e) => e.type === 'turn-end' || e.type === 'error');
+    if (end) { assert.equal(end.type, 'turn-end', JSON.stringify(end.data).slice(0, 400)); return seen; }
+    await pause(500);
+  }
+  return assert.fail('no turn end in four minutes: ' + text);
+};
+// A chat on an agent that answers here, or the reason it does not (not installed, signed out, none of its plan left).
+const begin = async (instance, provider, text, more = {}) => {
+  const made = await call(instance, '/chat', 'POST', { provider, ...more });
+  if (made.status >= 300) return { why: JSON.stringify(made.body) };
+  try { await turn(instance, made.body.conversation, text, provider); } catch (error) { return { why: error.message.slice(0, 400) }; }
+  return { id: made.body.conversation };
+};
+
+for (const { id: provider } of CATALOG) {
+  test(`real fork: a ${provider} fork made at a reply knows the chat up to it, and not what came after`, { timeout: 900000, skip }, async (t) => {
+    const instance = await start(t);
+    const { id, why } = await begin(instance, provider, 'Remember the word "harbor". Reply with only: ok');
+    if (!id) return t.skip(`${provider} does not answer here: ${why}`);
+    const second = await turn(instance, id, 'Remember the word "lantern" too. Reply with only: ok', provider);
+    await turn(instance, id, 'Remember the word "orchard" too. Reply with only: ok', provider);
+    const at = second.find((e) => e.type === 'update' && e.data.sessionUpdate === 'agent_message_chunk')?.cursor;
+    const made = await call(instance, `/chat/${id}/fork`, 'POST', { at });
+    console.log(`REAL fork ${provider}: ${made.status} ${JSON.stringify(made.body).slice(0, 300)}`);
+    if (made.status === 409) return t.skip(`${provider} gives no fork point here: ${JSON.stringify(made.body)}`);
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const reply = said(await turn(instance, made.body.conversation, 'Which words was this chat asked to remember? Reply with only the words.', provider));
+    console.log(`REAL fork ${provider} reply: ${reply.slice(0, 200)}`);
+    assert.match(reply, /harbor[\s\S]*lantern|lantern[\s\S]*harbor/i, 'the fork knows the chat up to its point');
+    assert.doesNotMatch(reply, /orchard/i, 'the fork knows what the chat was told after its point');
+    const still = said(await turn(instance, id, 'Reply with only the third word you were asked to remember.', provider));
+    assert.match(still, /orchard/i, 'the original lost its own later turn');
+  });
+
+  test(`real copy: a question to a working ${provider} chat is answered from its last finished turn while it works on`, { timeout: 900000, skip }, async (t) => {
+    const instance = await start(t);
+    await call(instance, '/file-protection', 'POST', { on: false });
+    const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
+    const asked = await begin(instance, provider, 'Remember the word "harbor". Reply with only: ok', { project, title: 'Plans' });
+    if (!asked.id) return t.skip(`${provider} does not answer here: ${asked.why}`);
+    const asker = await begin(instance, provider, 'Reply with only: ok', { project, title: 'Asker' });
+    assert.ok(asker.id, asker.why);
+    assert.equal((await call(instance, `/chat/${asked.id}/askable`, 'POST', { on: true })).body.on, true);
+
+    // The asked chat works for a while: one command that sleeps.
+    const from = (await events(instance, asked.id)).at(-1).cursor;
+    await send(instance, asked.id, 'Run the shell command "sleep 120" once, wait for it to end, then reply with only: done', provider);
+    for (let i = 0; i < 240 && !(await events(instance, asked.id)).some((e) => e.cursor > from && e.data?.sessionUpdate === 'tool_call'); i += 1) await pause(500);
+    assert.equal(await stateOf(instance, asked.id), 'turn', 'the asked chat is not working');
+
+    const reply = said(await turn(instance, asker.id, `Call the P9 tool ask_chat with chat "${asked.id}" and text "Which word were you asked to remember? Reply with only the word." Then reply with only the answer it gave, or with the error it gave.`, provider));
+    const working = await stateOf(instance, asked.id), seen = await events(instance, asked.id);
+    const lane = seen.filter((e) => e.type === 'lane').map((e) => e.data.reply);
+    console.log(`REAL copy ${provider}: asker said ${reply.slice(0, 200)}; asked chat ${working}; copies ${copies(instance)}; lane ${JSON.stringify(lane).slice(0, 200)}`);
+    assert.match(reply, /harbor/i, 'the asker got the answer');
+    assert.equal(working, 'turn', 'the chat stopped working before the answer came, so nothing shows a copy answered');
+    assert.equal(copies(instance), 1, 'one hidden copy answers');
+    assert.match(lane.join(' '), /harbor/i, 'the answer is in the asked chat\'s back-lane line');
+    assert.ok(!seen.some((e) => e.type === 'held' || (e.type === 'user' && e.data.ask)), 'the question waited in the chat or reached its turn');
+
+    // The turn ends: the copy goes.
+    for (let i = 0; i < 600 && await stateOf(instance, asked.id) === 'turn'; i += 1) await pause(500);
+    for (let i = 0; i < 60 && copies(instance); i += 1) await pause(500);
+    assert.equal(copies(instance), 0, 'the copy is still there after the turn ended');
+  });
+}
