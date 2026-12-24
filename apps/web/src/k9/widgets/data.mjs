@@ -1,7 +1,7 @@
 // One widget per P9 data tile (a section's data[]: Pulse, Due soon, While you were gone, Recurring, ...). The daemon runs
 // the tile's script; K9 asks for its answer with p9.mission('data', { id }) every 30 s while the tile is on the board and
 // draws the shape (stat, list, table, rings). Everything the script printed is text: it all goes through esc.
-import { esc } from '../html.mjs';
+import { esc, plural } from '../html.mjs';
 import { icon } from '../icons.mjs';
 import { foldedInto } from './section.mjs';
 
@@ -88,7 +88,7 @@ export function summaryOf(a) {
     const rows = list(s.rows).filter((x) => x && typeof x === 'object');
     return rows.length ? `${rows.length} · ${rows[0].title ?? ''}${rows[0].badge !== undefined ? ' (' + rows[0].badge + ')' : ''}` : 'Nothing listed';
   }
-  if (s.type === 'table') { const n = list(s.rows).length; return `${n} ${n === 1 ? 'row' : 'rows'}`; }
+  if (s.type === 'table') return plural(list(s.rows).length, 'row');
   if (s.type === 'rings') {
     const top = list(s.rings).filter((x) => Number.isFinite(Number(x?.percent))).sort((x, y) => y.percent - x.percent)[0];
     return top ? `${top.label ?? ''} ${Math.round(top.percent)}%`.trim() : 'No rings';

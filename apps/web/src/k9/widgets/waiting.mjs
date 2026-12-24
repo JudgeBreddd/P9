@@ -7,7 +7,7 @@
 // Your record (phase 8): where the space has the record data tile, a button opens the same side panel with how fast
 // waiting items get answered, read with mission('data', { id: RECORD_TILE }) like any data tile (Allow first).
 import { clipBox } from '../fit.mjs';
-import { esc } from '../html.mjs';
+import { esc, plural } from '../html.mjs';
 import { icon } from '../icons.mjs';
 import { answerOf, head, list, minLine, panel } from './data.mjs';
 import { askAgent } from '../omakase.mjs';
@@ -23,7 +23,6 @@ const sortHtml = (d) => `<div class="k9-wait-sort" role="group" aria-label="Orde
 // The title opens every waiting card (phase 11, builder: "regardless of minimal, reg, and expanded").
 const ALL_ATTRS = 'data-k9w="all" aria-haspopup="dialog" aria-expanded="false" title="Show every waiting card"';
 const queueOf = (d) => list(d?.queue).filter((x) => x && typeof x === 'object');
-const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 // Your record shows only where the space has the record data tile (its script makes the numbers).
 const hasRecord = (d) => list(d?.space).some((s) => list(s?.data).some((x) => x?.id === RECORD_TILE));
 // Leave them for the sweep shows only where the space has the sweep's button (the 2-hourly sweep runs on that machine).
