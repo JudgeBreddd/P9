@@ -747,6 +747,7 @@ test("a name this system's DNS does not know: P9 asks tailscale for the address,
   // The desktop window's own calls to a linked machine get there too, with its cookie, and follow no redirect.
   const chat = createPeerChat({ daemonRequest: async () => ({ status: 200, body: { pass: 'p', origin: at(name) } }) });
   assert.deepEqual(await chat.request('state', peer, 'GET', '/machine', undefined, undefined, 5000), { status: 200, body: { cookie: 'p9s=token' } });
+  assert.equal(readFileSync(path.join(fake.env.PATH.split(path.delimiter)[0], 'args'), 'utf8').split('\n').filter((call) => call.startsWith('status')).length, 1, 'three calls to one machine ask tailscale once');
   for (const route of ['/away', '/odd']) assert.equal((await chat.request('state', peer, 'GET', route, undefined, undefined, 5000)).status, 503, route);
 
   seen.length = 0;

@@ -53,10 +53,16 @@ const tailnetAddress = async (host) => {
   return peer?.TailscaleIPs?.find((ip) => isIP(ip)) ?? null;
 };
 
-const looking = new Map(); // host -> the answer on its way: several calls to one machine ask tailscale once
+// host -> { until, ip }: calls to one machine ask tailscale once in 30 s. Not found, or no connection there: asked again next time.
+const known = new Map();
 const addressOf = (host) => {
-  if (!looking.has(host)) looking.set(host, tailnetAddress(host).finally(() => looking.delete(host)));
-  return looking.get(host);
+  let kept = known.get(host);
+  if (!kept || kept.until < Date.now()) {
+    kept = { until: Date.now() + 30_000, ip: tailnetAddress(host) };
+    known.set(host, kept);
+    kept.ip.then((ip) => { if (!ip) known.delete(host); }, () => known.delete(host));
+  }
+  return kept.ip;
 };
 
 // The same call at that address. The certificate is checked against the name, as fetch does; a redirect is refused.
@@ -86,6 +92,6 @@ export const tailnetFetch = async (address, init) => {
     if (url.protocol !== 'https:' || !['ENOTFOUND', 'EAI_AGAIN'].includes(error?.cause?.code)) throw error;
     const ip = await addressOf(url.hostname);
     if (!ip) throw new Error('name-not-found', { cause: error });
-    return fetchAt(ip, url, init);
+    return fetchAt(ip, url, init).catch((error) => { known.delete(url.hostname); throw error; });
   }
 };
