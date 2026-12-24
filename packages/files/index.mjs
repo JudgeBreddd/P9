@@ -337,7 +337,7 @@ export async function renameFile(root, relative, name) {
   } finally { await safe.close(); }
 }
 
-// Linux's renameat2 with RENAME_NOREPLACE (review #659 1; a Mac's renameatx_np with RENAME_EXCL): one atomic move between two open folders that fails with EEXIST
+// Linux's renameat2 with RENAME_NOREPLACE (a Mac's renameatx_np with RENAME_EXCL): one atomic move between two open folders that fails with EEXIST
 // rather than replace a name. Loaded on first use through node:ffi, as win32.mjs loads its calls (glibc's libc.so.6).
 let libc;
 async function renameNoReplace(fromFolder, from, toFolder, to) {
