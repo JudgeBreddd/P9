@@ -984,7 +984,7 @@ test('a phone revoked while its sprint starts or closes: nothing not yet approve
   await sprintHome(server, chat);
   // One script for each point: it says it ran, then waits while hold-<point> is there.
   const at = (name) => path.join(server.directory, name), wait = at('wait.mjs');
-  await writeFile(wait, `import fs from 'node:fs'; const at = (n) => ${JSON.stringify(server.directory)} + '/' + n;
+  await writeFile(wait, `import fs from 'node:fs'; const at = (n) => import.meta.dirname + '/' + n;
 let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', async () => { const { point } = JSON.parse(s); fs.writeFileSync(at('ran-' + point), '');
 while (fs.existsSync(at('hold-' + point))) await new Promise((r) => setTimeout(r, 50)); });`);
   const scripts = ['before-start', 'sprint-start', 'before-close'].map((point) => ({ name: point, command: `${process.execPath} ${wait}`, point, blocking: point !== 'sprint-start' }));
