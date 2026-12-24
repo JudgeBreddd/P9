@@ -2403,6 +2403,16 @@ answers whichever screen the window loaded (https or http only).
     approvals closes that gap. Turn off is always there, and Request changes turns it off first.
   - *Its limit:* an agent with a terminal can run this computer's `gh` itself, so a review on GitHub alone does not
     prove you pressed it. The message in the chat does.
+- **Pull request comments.** `GET /chat/:id/github/:number/comments` reads a pull request's review threads, reviews and
+  comments, or an issue's comments, and `POST` carries your Reply, Resolve or Unresolve, Comment and 👍 (desktop and
+  phone), as the signed-in `gh` account. No agent tool reaches the route and a chat's own token does not open it.
+  - *Only in the one you opened.* Each act names the account and repository the view showed, and stops if either has
+    changed. A thread's or comment's ID is looked up on GitHub first and refused unless it belongs to that pull request
+    or issue in the linked repository.
+  - *Once.* A double press posts once. An answer that never came is read back, and said to be unknown if it still is
+    not clear; your words stay in the box until they are posted.
+  - *A 👍 is not an approval.* It and Resolve reach no chat, wake no agent and change no review or merge choice.
+    Agents that use this computer's `gh` post as the same account, so a 👍 on GitHub does not prove you pressed it.
 - **Reads run no repository code.** Every read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,
   `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, `protocol.allow=never` and an empty `GIT_ALLOW_PROTOCOL` (no transport,
   whatever per-protocol setting the repository has; a partial clone missing a blob fails the read instead of fetching),
