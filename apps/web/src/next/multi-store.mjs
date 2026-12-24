@@ -344,6 +344,14 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         ? { status: 200, body: { hits, ...(more && { more }), ...(partial && { partial }) } }
         : (results[0]?.r ?? { status: 503, body: { error: 'daemon-unavailable' } });
     },
+    // Skills: a project's are on its machine. The ones for all projects are this page's own P9's (id null) or, with a
+    // machine's ID, that linked machine's, whichever machine the open chat is on.
+    ...Object.fromEntries(['skills', 'addSkill', 'skillText', 'setSkill', 'removeSkill'].map((k) => [k, (id, ...rest) => {
+      const far = id && secondaries.get(id)?.store;
+      return far ? far[k](null, ...rest) : (id ? resolveProjectStore(id) : primaryStore)[k](id, ...rest);
+    }])),
+    // The folder pickers show this page's own P9's folders, so they fit only the skills kept there.
+    skillsHere: (id) => !id || (!secondaries.has(id) && resolveProjectStore(id) === primaryStore),
     // Settings changes this page's own profiles, whichever machine the open chat is on.
     reloadProfiles: () => primaryStore.reloadProfiles?.(),
     async reload() {
