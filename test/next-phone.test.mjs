@@ -1883,6 +1883,26 @@ test('a phone\'s /next part whose code did not load says so in its place with Tr
   assert.equal(await failed.count(), 0, 'a later visit gets the loaded part');
 });
 
+test('a phone\'s /next whose chat dialogs did not load says nothing until one is asked for', { timeout: 120000 }, async (t) => {
+  const { page } = await phoneWithChat(t, 'next-dialogs-failed', { serviceWorkers: 'block' });
+  await page.route(/\/chat-dialogs[-.][^/]*\.js(\?.*)?$/, (route) => route.abort());
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  const failed = page.locator('[data-slot="part-failed"]');
+  await failed.waitFor({ state: 'attached', timeout: 15000 });
+  assert.equal(await failed.isVisible(), false, 'no line nobody asked for');
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Chats' });
+  await drawer.getByRole('button', { name: /^More for / }).first().click();
+  await page.getByRole('menuitem', { name: 'Rename…' }).click();
+  await failed.waitFor({ state: 'visible', timeout: 5000 });
+  await page.unrouteAll();
+  await page.keyboard.press('Escape'); // the Chats drawer, over the line
+  await drawer.waitFor({ state: 'detached', timeout: 5000 });
+  await failed.getByRole('button', { name: 'Try again' }).click();
+  await page.locator('[data-slot="rename-chat"]').waitFor({ timeout: 15000 });
+});
+
 test('a phone\'s /next Terminal: the shell gets the phone\'s width, hostile output stays text, keys typed offline or older than their lease never run, and a locked phone\'s terminal closes', { timeout: 120000 }, async (t) => {
   const { server, page, errors } = await phoneWithChat(t, 'next-terminal-guard');
   const context = page.context();
