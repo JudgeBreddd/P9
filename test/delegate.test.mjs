@@ -841,15 +841,15 @@ test('Delegate: a chat working in a wider mode takes no message from a narrower 
   assert.equal((await a.tool('send_chat', { chat: u.conversation, text: 'mode' })).sent, 'started a turn');
   assert.equal((await a.done(u.conversation)).last, 'mode:plan');
   // The other way round is not an escalation: the Auto chat's message waits for the Plan chat's turn to end. Your own
-  // message for Auto, queued after it, is not joined to it: the chat's text runs in Plan and yours after it in Auto.
+  // message for Auto, queued after it, is not joined to it: yours runs first in Auto, and the chat's text after it in Plan.
   await call(instance, `/chat/${u.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Auto' });
   await said(u.conversation, 'mode:auto');
   await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'late', mode: 'Plan' });
   assert.equal((await u.tool('send_chat', { chat: a.conversation, text: 'mode', when: 'queue' })).sent, 'waiting for the turn to end');
   assert.equal((await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Auto', when: 'queue' })).status, 202);
-  await said(a.conversation, 'mode:auto');
+  await said(a.conversation, 'mode:plan');
   const replies = (await events(instance, a.conversation)).map((e) => e.data?.content?.text).filter((x) => typeof x === 'string');
-  assert.deepEqual(replies.slice(replies.indexOf('late reply') + 1), ['mode:plan', 'mode:auto'], 'the chat\'s queued text ran in the mode of your later message');
+  assert.deepEqual(replies.slice(replies.indexOf('late reply') + 1), ['mode:auto', 'mode:plan'], 'the chat\'s queued text ran in the mode of your later message, or before it');
 
   // Three of your own messages waiting, the middle one for another mode: they run in the order sent, each in its mode.
   // The third is not joined to the first across the second.

@@ -42,15 +42,18 @@ test('a chat beside a working chat: its message waits behind the user\'s, its no
   assert.match(lane[0].events[0], /Asker/);
   assert.match(lane[0].events[0], /the branch is pushed/);
 
-  // The user's message, queued after the other chat's, still goes first when the turn ends.
-  assert.equal((await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'model', mode: 'Auto', when: 'queue' })).status, 202);
-  const before = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+  // A cancelled turn hands waiting messages back; the note stays for the next message.
   await call(instance, `/chat/${B}/cancel`, 'POST', {});
-  await until(instance, (e) => e.conversation === B && e.type === 'user' && String(e.data.text).startsWith('from beside'), before);
+  await quiet(B);
+  // The user's message, queued after the other chat's, still goes first when the turn ends by itself.
+  const before = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+  await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'late', mode: 'Auto' });
+  assert.equal((await a.tool('send_chat', { chat: B, text: 'model' })).sent, 'waiting for the turn to end');
+  assert.equal((await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'mode', mode: 'Auto', when: 'queue' })).status, 202);
+  await until(instance, (e) => e.conversation === B && e.type === 'user' && e.data.text === 'model', before);
   await quiet(B);
   const sent = (await of(B, 'user')).filter((e) => e.cursor > before).map((e) => [e.data.text, e.data.from ?? 'user']);
-  assert.deepEqual(sent[0], ['model', 'user'], JSON.stringify(sent));
-  assert.ok(sent.some(([text, from]) => text.startsWith('from beside') && from === a.conversation), JSON.stringify(sent));
+  assert.deepEqual(sent, [['late', 'user'], ['mode', 'user'], ['model', a.conversation]], JSON.stringify(sent));
   // The note was read with the next message, once.
   assert.equal((await replies(B)).split('note:the branch is pushed').length - 1, 1, await replies(B));
 
