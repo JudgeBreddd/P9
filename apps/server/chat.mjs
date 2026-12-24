@@ -3435,7 +3435,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           if (!conversation) { release(); return refused(404, 'unknown-conversation'); }
           if (closing) { release(); return refused(503, 'shutting-down'); }
           if (archivedFor(id, body)) { release(); return refused(409, 'chat-archived'); }
-          if (body.placed && ['stopped', 'stopping', 'moving', 'moved'].includes(conversation.state)) { release(); return refused(409, 'worker-stopped'); }
+          if (body.placed && ['stopped', 'stopping', 'moving', 'moved'].includes(conversation.state)) { release(); return refused(409, 'chat-stopped'); }
           if (idle && conversation.state === 'turn') { release(); return refused(409, 'turn-running'); }
         }
         const found = wantRefs.map((n) => hit.get(n)).filter(Boolean);
