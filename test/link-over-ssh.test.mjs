@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { remoteDeps, remoteMode, sshCall } from '../apps/desktop/remote.mjs';
 import { connectWindows, powershell, START } from '../apps/desktop/remote-windows.mjs';
@@ -504,7 +504,7 @@ test('the list has only this person\'s own computers, with those unseen for 30 d
 
 test('a Mac with Tailscale\'s app and no command on PATH is asked through the app, told to act as the command', { skip }, async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-ts-app-')), app = path.join(dir, 'Tailscale'), before = process.env.PATH;
-  t.after(() => { process.env.PATH = before; });
+  t.after(() => { process.env.PATH = before; return rm(dir, { recursive: true }); });
   await writeFile(app, '#!/bin/sh\necho "app $TAILSCALE_BE_CLI $*"\n', { mode: 0o755 });
   process.env.PATH = path.join(dir, 'none');
   assert.equal((await tailscale(['status', '--json'], 3000, app)).stdout, 'app 1 status --json\n');

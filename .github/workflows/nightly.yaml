@@ -254,7 +254,7 @@ jobs:
           answers "$base.atom" newest "releases/tag/$latest"
           answers "$base/download/$TAG/latest.yml" feed_version "$VERSION"
           answers "$base/download/$TAG/latest-linux.yml" feed_version "$VERSION"
-          if [ -n "$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[] | select(.name == "latest-mac.yml") | .name')" ]; then
+          if [ -s "$RUNNER_TEMP/draft/latest-mac.yml" ]; then # downloaded above; empty when the Mac files are missing
             answers "$base/download/$TAG/latest-mac.yml" feed_version "$VERSION"
           fi
           started=$(gh run view "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" --json createdAt -q .createdAt)
