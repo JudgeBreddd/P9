@@ -17,7 +17,7 @@ const settingsOpen = async (page) => {
 
 // MT1: Settings → General's Maintenance, through the desktop app. Main's confirm answers Cancel here, so Restart and Repair
 // show they asked without stopping the test's daemon (the restart itself: maintenance.test.mjs). The fixes' Ctrl K
-// entries: next-live-2's "Ctrl+K starts a chat on each agent" test.
+// entries: next-live-3's "Ctrl+K starts a chat on each agent" test.
 test('Settings → Maintenance: Reload, Restart, Repair and Rebuild each do their job; Rebuild only in a source checkout; main refuses a bad docs section', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t);
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-maintenance-'));
@@ -87,7 +87,7 @@ test('Settings → Maintenance: Reload, Restart, Repair and Rebuild each do thei
 
 // ST1, ST2: Settings → Bento's files against a real daemon: each row saves to settings.json (the old file kept as .bak), a
 // refused value stays with the reason, Pick fills a path, and a restart reads them back. The rows' names, tips and Pick
-// buttons on a stub: next-live-2's "the Settings window has the old six pages" test.
+// buttons on a stub: next-live-3's "the Settings window has the old six pages" test.
 test('Settings → Bento files: rows save to settings.json and survive a restart; refused values stay with the reason (ST1, ST2)', { skip: process.platform === 'win32', timeout: 180000 }, async (t) => {
   const instance = await missionDaemon(t, true);
   const file = path.join(instance.directory, '.config', 'p9', 'settings.json'), notes = path.join(instance.directory, 'notes');

@@ -113,7 +113,7 @@ const STARTER_AGENTS = '# My workspace\n\nAgents working in this folder read thi
 const STARTER_WAITING = '# Needs you\n\nAgents put a note here when they need your answer or your OK. Each .md file in this folder shows\n'
   + 'on Mission Control as an item that needs you, until it is moved or deleted.\n';
 const webRoot = fileURLToPath(new URL('../web/dist/', import.meta.url));
-const types = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
+const types = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.webp': 'image/webp' };
 
 export function authorize(headers, method, transport, credentials) {
   // The desktop check. The remote listener never accepts desktop credentials, proxy headers or source IP.
@@ -269,6 +269,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   chat.macroHooks(macros.hooks); // U11 hooks: settle
   // The one GitHub reader: a change in what it keeps wakes the live poll, and a changed link drops or reads a repository.
   const github = createGithubCache({ db: ledger.db, gh: ghApi, why: ghWhy, changed: chat.wakeAll });
+  chat.githubCache(github);
   chat.projectsChanged(github.relinked);
   const git = createGit({ link: chat.macroLink, cache: github, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
   const prComments = createPrComments({ linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request comments
@@ -979,9 +980,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     : await prChecks.log(c.req.param('id'), c.req.param('number'), c.req.query('job'), c.req.query('whole') === '1')));
   api.post('/chat/:id/github/:number/checks', async (c) => reply(c,
     await prChecks.act(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
-  api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'), c.req.query('wide') === '1', c.req.query('fresh') === '1')));
+  api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'), c.req.query('wide') === '1', c.req.query('fresh') === '1', c.req.query('refs') === '1')));
   api.get('/chat/:id/github/:number', async (c) => reply(c,
-    await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1', c.req.query('kept') === '1')));
+    await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1', c.req.query('kept') === '1', c.req.query('summary') === '1')));
   api.get('/chat/:id/github/:number/artifacts', async (c) => reply(c, await git.artifacts(c.req.param('id'), c.req.param('number'))));
   api.get('/chat/:id/github/:number/artifacts/:artifact/:picture', async (c) => reply(c,
     await git.artifactPicture(c.req.param('id'), c.req.param('number'), c.req.param('artifact'), c.req.param('picture'))));
@@ -1071,13 +1072,6 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   });
   // The person's machines on the tailnet, for the list Link starts from: the desktop's, before the shared route that gives a phone the name alone.
   app.get('/machines/tailnet', async (c) => c.json(await tailnet({ hosts: await sshHosts() })));
-  // Send to server (D14, threat model row 51, move.mjs): the desktop moves a chat; the phone never sees these routes.
-  app.post('/chat/:id/send-away', async (c) => reply(c, await chat.sendAway(c.req.param('id'))));
-  app.get('/chat/:id/move-part', async (c) => reply(c, await chat.part(c.req.param('id'), c.req.query('kind'), Number(c.req.query('offset')))));
-  app.post('/chat/:id/moved', async (c) => reply(c, await chat.moved(c.req.param('id'), await json(c))));
-  app.post('/chat-import/:id/part', async (c) => reply(c, await chat.take(c.req.param('id'), await json(c))));
-  app.post('/chat-import/:id/cancel', async (c) => reply(c, await chat.cancelUpload(c.req.param('id'))));
-  app.post('/chat-import/:id', async (c) => reply(c, await chat.land(c.req.param('id'), await json(c))));
   // Send files over the tunnel (item 23, xfer.mjs): desktop main copies a folder between two daemons; never the phone's.
   app.post('/xfer/manifest', async (c) => reply(c, await xfer.manifest(await json(c))));
   app.get('/xfer/file', async (c) => reply(c, await xfer.file(c.req.query('path'), Number(c.req.query('offset')), c.req.query('root'))));
@@ -1278,6 +1272,16 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const { error, ...result } = await mcp.saveBoard(body.space, body.board, body.base, body.confirm, body.file);
     return c.json(error ? { error, ...result } : result, !error ? 200 : error === 'registry-read-only' ? 403 : ['space-changed', 'hash-conflict', 'board-changed'].includes(error) ? 409 : ['save-failed', 'file-missing'].includes(error) ? 500 : 400);
   });
+  // Send to server (threat model row 51, move.mjs): a chat moves to another P9, its pieces carried by the desktop over ssh or
+  // by a signed-in page between two linked machines.
+  const optional = async (c) => (c.req.header('content-type') ? await json(c) ?? {} : {});
+  api.get('/chat/:id/move', async (c) => reply(c, await chat.moveState(c.req.param('id'), c.req.query('carry'))));
+  api.post('/chat/:id/send-away', async (c) => reply(c, await chat.sendAway(c.req.param('id'), await optional(c))));
+  api.get('/chat/:id/move-part', async (c) => reply(c, await chat.part(c.req.param('id'), c.req.query('kind'), Number(c.req.query('offset')), c.req.query('move'), c.req.query('size') === undefined ? undefined : Number(c.req.query('size')))));
+  api.post('/chat/:id/moved', async (c) => reply(c, await chat.moved(c.req.param('id'), await json(c), !!c.get('device'))));
+  api.post('/chat-import/:id/part', async (c) => reply(c, await chat.take(c.req.param('id'), await json(c))));
+  api.post('/chat-import/:id/cancel', async (c) => reply(c, await chat.cancelUpload(c.req.param('id'), await optional(c))));
+  api.post('/chat-import/:id', async (c) => reply(c, await chat.land(c.req.param('id'), await json(c))));
   // Devices and linked machines: the desktop, or a signed-in phone. A linked machine's window (link:<id>) reads them and
   // changes nothing here: what it approved would outlive its own unlinking.
   const actor = (c) => c.get('device') ?? 'desktop';

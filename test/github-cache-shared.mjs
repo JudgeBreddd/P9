@@ -13,15 +13,22 @@ export function cacheOf(repos, { db = new DatabaseSync(':memory:'), gh = ghApi, 
 
 // A gh for it, in this process: repos is { 'owner/name': answer }, read at each call; one left out is not found, which
 // fails the call as gh does, with the others' answers. calls: each one's variables. head: header lines. hold: waited for.
-export function fakeHub(repos) {
-  const hub = { repos, calls: [], head: '', left: 5000, resetAt: '2027-01-01T00:00:00Z', fail: null, hold: null, gh: async (args) => {
-    const v = Object.fromEntries(args.flatMap((a, i) => (args[i - 1] === '-f' ? [[a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]] : [])));
+export function fakeHub(repos, extras = {}) {
+  const hub = { repos, extras, calls: [], head: '', left: 5000, resetAt: '2027-01-01T00:00:00Z', fail: null, hold: null, gh: async (args) => {
+    const v = Object.fromEntries(args.flatMap((a, i) => (args[i - 1] === '-f' || args[i - 1] === '-F' ? [[a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]] : [])));
     hub.calls.push(v);
     const held = JSON.parse(JSON.stringify(hub.repos)); // GitHub's state as the call was made
     await hub.hold;
     if (hub.fail) return { code: 1, stdout: hub.head && `HTTP/2.0 403 Forbidden\r\n${hub.head}\r\n\r\n{"message":"no"}`, out: hub.fail };
-    const n = Object.keys(v).filter((k) => /^o\d+$/.test(k)).length, data = { rateLimit: { remaining: hub.left, resetAt: hub.resetAt }, viewer: { login: 'me' } }, errors = [];
-    for (let i = 0; i < n; i++) { data['r' + i] = held[`${v['o' + i]}/${v['n' + i]}`.toLowerCase()] ?? null; if (!data['r' + i]) errors.push({ type: 'NOT_FOUND', path: ['r' + i] }); }
+    const data = { rateLimit: { remaining: hub.left, resetAt: hub.resetAt }, viewer: { login: 'me' } }, errors = [];
+    if (v.num !== undefined && v.o && v.n) {
+      const repoKey = `${v.o}/${v.n}`.toLowerCase(), num = Number(v.num);
+      const item = hub.extras[`${repoKey}#${num}`] ?? null;
+      data.repository = { issueOrPullRequest: item };
+    } else {
+      const n = Object.keys(v).filter((k) => /^o\d+$/.test(k)).length;
+      for (let i = 0; i < n; i++) { data['r' + i] = held[`${v['o' + i]}/${v['n' + i]}`.toLowerCase()] ?? null; if (!data['r' + i]) errors.push({ type: 'NOT_FOUND', path: ['r' + i] }); }
+    }
     const stdout = `HTTP/2.0 200 OK\r\n${hub.head}\r\n\r\n` + JSON.stringify({ data, ...(errors.length && { errors }) });
     return { code: errors.length ? 1 : 0, stdout, out: stdout };
   } };

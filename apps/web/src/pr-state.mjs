@@ -25,7 +25,9 @@ export function viewPr(st, p) {
 // The side panel row's PR: its number, and the hover's lines the daemon wrote (git-actions.mjs prHover). p: prFor's answer or null.
 export function prMark(p) {
   const x = p?.gh === 'ok' ? p.pr : null; if (!x) return null;
-  return { number: x.number, url: x.url, state: x.detail?.state ?? 'OPEN', draft: !!x.isDraft, checks: x.detail?.checks ?? null, title: (x.hover ?? [`#${x.number} ${x.title}`]).join('\n') };
+  const d = x.detail, st = d?.state ?? 'OPEN', ch = d?.checks ?? null;
+  const tone = st === 'MERGED' ? 'purple' : st === 'CLOSED' || x.isDraft ? 'blue' : ch === 'FAILURE' || ch === 'ERROR' || d?.mergeable === 'CONFLICTING' ? 'red' : ch === 'SUCCESS' ? 'green' : 'blue';
+  return { number: x.number, url: x.url, state: st, draft: !!x.isDraft, checks: ch, tone, title: (x.hover ?? [`#${x.number} ${x.title}`]).join('\n') };
 }
 
 // The card's PR row: the open PR's checks, and its one action by what holds it: conflicts -> Resolve, a draft -> Ready,

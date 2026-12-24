@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>P9 Mac Test</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<style>:root{color-scheme:light dark}body{font:15px/1.5 system-ui;margin:2rem;max-width:42rem}button{font:inherit;padding:.4rem .9rem}li{margin:.7rem 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid;padding:.8rem;border-radius:.5rem;font-size:12px}</style>
+<h1 id="title">P9 Mac Test</h1><p id="where"></p>
+<ol><li><button data-step="folders">Check folders</button> macOS may ask about Desktop, Documents and Downloads. Allow each.</li>
+<li><button data-step="background">Check the background job</button> Starts a small job, reads a test login from the Keychain, then removes both.</li>
+<li id="update"><button data-step="update">Update to build 2</button> The window closes and opens again by itself.</li>
+<li><button data-step="copy">Copy the report</button> Then paste it back, with every question macOS asked.</li></ol>
+<p id="now" role="status"></p><pre id="report"></pre><script src="page.js"></script>
