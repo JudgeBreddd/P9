@@ -50,6 +50,12 @@ test('fork at the newest reply, and a fork of a fork', { timeout: 180000 }, asyn
   const { instance, id, second } = await chat(t);
   const fork = (await call(instance, `/chat/${id}/fork`, 'POST', { at: second.cursor })).body.conversation;
   assert.equal(text(await turn(instance, fork, 'recall')), 'recall:plum,kite');
+  await turn(instance, id, 'in two');
+  const pieces = (await events(instance, id)).filter((e) => ['one ', 'two'].includes(text(e)));
+  assert.equal(pieces.length, 2, 'the reply is stored in two events');
+  const long = (await call(instance, `/chat/${id}/fork`, 'POST', { at: pieces[0].cursor })).body.conversation;
+  assert.deepEqual((await events(instance, long)).map(text).filter(Boolean).slice(-2), ['one ', 'two'], 'a fork at a long reply\'s first piece holds all of it');
+  assert.equal(text(await turn(instance, long, 'recall')), 'recall:plum,kite,in two');
   const again = (await call(instance, `/chat/${fork}/fork`, 'POST', { at: (await events(instance, fork)).findLast((e) => text(e)).cursor })).body.conversation;
   assert.equal(text(await turn(instance, again, 'recall')), 'recall:plum,kite,recall', 'a fork is forked like any chat');
 });

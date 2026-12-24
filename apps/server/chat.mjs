@@ -1962,9 +1962,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const lastPicks = (id) => ({ config: lastOf(id, 'config'), mode: lastOf(id, 'mode')?.mode });
   // A chat made by Fork that has not started yet: { from, session, cursorId? }, the original's session and the point to cut at.
   const forkOf = (id) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('fork:' + id)?.value ?? 'null'); } catch { return null; } };
-  // Where a chat can be forked at the reply holding event `at`: the agent's fork point that follows it with no more of the
-  // reply, no tool call and no message between, and the last event that still belongs to that reply (through). A reply
-  // with no point forks only when it is the newest and no turn runs: the agent then cuts at the end. null: not here.
+  // Where a chat can be forked at the reply holding event `at` (any piece of it; a long reply is stored in several): the
+  // agent's fork point that follows it with no tool call and no message between, and the last event that still belongs
+  // to that reply (through). A reply with no point forks only when it is the newest and no turn runs: the agent then
+  // cuts at the end. null: not here.
   const forkPoint = (conversation, at) => {
     const first = db.prepare("SELECT data FROM events WHERE cursor = ? AND conversation = ? AND type = 'update'").get(at, conversation.id);
     let data; try { data = JSON.parse(first?.data ?? 'null'); } catch { data = null; }
@@ -1972,7 +1973,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     let cursorId, through = at, last = true;
     for (const event of db.prepare('SELECT cursor, type, data FROM events WHERE conversation = ? AND cursor > ? ORDER BY cursor').iterate(conversation.id, at)) {
       let update; try { update = event.type === 'update' ? JSON.parse(event.data) : null; } catch { update = null; }
-      if (event.type === 'user' || ['agent_message_chunk', 'tool_call'].includes(update?.sessionUpdate)) { last = false; break; }
+      if (event.type === 'user' || update?.sessionUpdate === 'tool_call') { last = false; break; }
       if (cursorId === undefined && update?.sessionUpdate === 'cursor_update' && update.capabilities?.fork && typeof update.cursorId === 'string') cursorId = update.cursorId;
       through = event.cursor;
     }
