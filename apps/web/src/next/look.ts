@@ -9,6 +9,22 @@ export function savedTheme(): string {
   try { return localStorage.getItem(KEY) ?? "" } catch { return "" }
 }
 
+// The space art in the left bar (space-art.tsx): on until turned off, per device. It is drawn for P9's own colours, so a theme hides it.
+const ART = "p9-next-space-art", artWatchers = new Set<() => void>()
+let art = true
+try { art = localStorage.getItem(ART) !== "off" } catch { /* a private window: on */ }
+const artChanged = () => artWatchers.forEach((f) => f())
+export const spaceArt = {
+  on: () => art,
+  shown: () => art && !document.documentElement.dataset.theme,
+  subscribe: (f: () => void) => { artWatchers.add(f); return () => { artWatchers.delete(f) } },
+  set(on: boolean) {
+    art = on
+    try { localStorage.setItem(ART, on ? "on" : "off") } catch { /* a private window: this visit only */ }
+    artChanged()
+  },
+}
+
 // The editor cannot read oklch tokens: each one is painted on a 1x1 canvas and read back as #rrggbbaa.
 const EDITOR_TOKENS = ["background", "foreground", "card", "primary", "primary-foreground", "muted", "muted-foreground", "accent", "border", "ring"]
 function editorLook() {
@@ -27,5 +43,6 @@ export function applyTheme(id: string, save = true) {
   // dark rule builds the colours from a theme's own --nc and --nh, so under an unknown id they come out empty.
   if (id && set()) { html.dataset.theme = id; if (!set()) { delete html.dataset.theme; id = "" } }
   if (save) try { localStorage.setItem(KEY, id) } catch { /* a private window: this visit only */ }
+  artChanged()
   ;(window as any).p9?.look?.(editorLook()).catch(() => {})
 }
