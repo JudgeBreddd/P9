@@ -1988,6 +1988,27 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }
     return cursorId !== undefined ? { cursorId, through } : last && conversation.state !== 'turn' ? { through } : null;
   };
+  // The point after a chat's last finished turn, or null: its agent gave none there, or the turn had no reply.
+  const lastPoint = (conversation) => {
+    const newest = (where, ...args) => db.prepare('SELECT cursor FROM events WHERE conversation = ? AND ' + where + ' ORDER BY cursor DESC LIMIT 1').get(conversation.id, ...args)?.cursor;
+    const end = newest("type = 'turn-end'"), at = end && newest("cursor < ? AND type = 'update' AND data ->> '$.sessionUpdate' = 'agent_message_chunk'", end);
+    const cut = at ? forkPoint(conversation, at) : null;
+    return cut?.cursorId !== undefined && cut.through >= end ? { at, through: cut.through } : null;
+  };
+  // A working chat's hidden copy, which answers other chats' questions for it (api.ask): chat -> { through, id, open }.
+  // id: a promise of the copy's chat, null when it could not be made; open: the questions it still holds. One stored
+  // record, copyof:<copy> = <chat>, so a start finds the copies a stop left and removes them.
+  const copies = new Map();
+  const copyOf = (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('copyof:' + id)?.value ?? null;
+  const removeCopy = (copy) => copy.id.then((made) => made && projects.chats.delete(made)).catch(() => {});
+  // The chat's turn ended (or the copy failed): the copy goes, once it has answered what it holds.
+  const dropCopy = (id, copy = copies.get(id)) => {
+    if (!copy) return;
+    if (copies.get(id) === copy) copies.delete(id);
+    copy.gone = true;
+    if (!copy.open) removeCopy(copy);
+  };
+  const COPY_NOTE = '[P9: you are a copy of this chat, made from its last finished turn. The chat itself is working on a newer message you have not seen, so your answer may be one turn behind: say so where it matters.]\n\n';
   const carry = async (session, conversation, options, { config: was, mode } = lastPicks(conversation.id)) => {
     const set = (configId, value) => setOption(session, configId, value, (result) => result?.configOptions); // O273: on the one chain
     const listed = models(session, conversation.id, options, false), model = was?.model?.current;
@@ -2242,8 +2263,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // the third start in 10 minutes. notResent: the cut ones that did not, for the restart wake (delegate.mjs), which goes
   // once every come-back turn has started, so one to a chat that came back joins or follows that turn.
   const notResent = new Set();
+  // A hidden copy does not outlive the P9 that made it: the questions it held were in memory.
+  recovered.then(() => { for (const { key } of db.prepare("SELECT key FROM prefs WHERE key LIKE 'copyof:%'").all()) projects.chats.delete(key.slice('copyof:'.length)).catch(() => {}); }).catch(() => {});
   const cameBack = recovered.then(async () => {
-    const stopped = [...cut, ...lost, ...wasLive, ...leftover.filter((c) => c.state === 'running' && !keptIds.has(c.id)).map((c) => c.id)];
+    const stopped = [...cut, ...lost, ...wasLive, ...leftover.filter((c) => c.state === 'running' && !keptIds.has(c.id)).map((c) => c.id)].filter((id) => !copyOf(id));
     await Promise.all([...new Set(stopped)].map(async (id) => {
       const done = starts.length >= 3 ? 'storm' : await comeBack(id, cut.has(id), GOALS[row(id)?.provider] ? goalOfLastRun(id) : null);
       if (cut.has(id) && !['goal', 'continue', 'started'].includes(done)) notResent.add(id);
@@ -2469,7 +2492,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const ask = (kind) => (request, signal) => new Promise((resolve) => {
       // session.solo: a turn answering another chat's question acts on nothing, whatever the chat's own mode allows.
       // A back lane is in no window, so nobody could answer its approval: refused at once, never left waiting.
-      if (kind === 'approval' && (locked || session.solo || api.laneOf(conversation.id))) { emit(conversation.id, 'lock-rejected', { toolCall: trim(request.toolCall), ...(!locked && { ask: true }) }); return resolve(reject(request)); }
+      if (kind === 'approval' && (locked || session.solo || api.hidden(conversation.id))) { emit(conversation.id, 'lock-rejected', { toolCall: trim(request.toolCall), ...(!locked && { ask: true }) }); return resolve(reject(request)); }
       const id = randomUUID(), form = kind === 'question' ? formSpec(request.requestedSchema) : undefined;
       const withdraw = () => { if (!session.pending.has(id)) return; session.pending.get(id).resolve(null); emit(conversation.id, 'answered', { request: id, answer: { outcome: { outcome: 'cancelled' } } }); };
       session.pending.set(id, { kind, request, form, withdraw, resolve: (answer) => {
@@ -2527,7 +2550,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // (a worker started under a roles.json key, titled by it; a lead, titled by its sprint): the rows and the Sprint
           // panel say which chat is which role. So do a front chat and its back lane: they outlive their first task.
           // The user's rename still names any chat.
-          if (title && !conversation.key && !sprintFiles.exists(conversation.id) && !api.front(conversation.id) && !api.laneOf(conversation.id)) db.prepare("UPDATE conversations SET title = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM events WHERE conversation = ? AND type IN ('renamed', 'forked'))").run(title, conversation.id, conversation.id);
+          if (title && !conversation.key && !sprintFiles.exists(conversation.id) && !api.front(conversation.id) && !api.hidden(conversation.id)) db.prepare("UPDATE conversations SET title = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM events WHERE conversation = ? AND type IN ('renamed', 'forked'))").run(title, conversation.id, conversation.id);
         }
         compacted.seen(session, conversation.id, update);
         compacted(session, conversation.id, update);
@@ -3103,7 +3126,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id, 'came-back:' + id); // every pref keyed by the chat, so none outlives it
       const lane = api.backLane(id); // a deleted front chat's back lane goes with it, after this delete
       if (lane) Promise.resolve().then(() => projects.chats.delete(lane)).catch(() => {});
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id, 'fork:' + id); // the back lane's own rows, a move's (move.mjs), and a fork not yet started
+      dropCopy(id); // and its hidden copy
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id, 'fork:' + id, 'copyof:' + id); // the back lane's own rows, a move's (move.mjs), and a fork not yet started
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id); listMetaCache.delete(id);
       goals.delete(id); repoCleared.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
@@ -3368,6 +3392,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // Its key stays prime:<chat>, the name v0.1.9 shipped it under, so a chat marked then is still one.
       if (body.front) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('prime:' + id, 'on');
       // The back lane: marked before anything is told of it, and no window is (it is in no list).
+      // A working chat's hidden copy: marked the same way, and in no list either.
+      if (lineage?.copy) { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('copyof:' + id, lineage.copy); return { status: 201, conversation: id }; }
       if (lineage?.lane) { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?), (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('lane:' + id, lineage.lane, 'backlane:' + lineage.lane, id); return { status: 201, conversation: id }; }
       emit(id, 'created', { provider: body.provider, title, folder, ...(body.front && { front: true }), ...(project && { project: project.id }), ...(profile && { profile }), ...(lineage?.parent && { parent: lineage.parent }), ...(ID.test(op ?? '') && { op }) });
       return { status: 201, conversation: id };
@@ -3491,7 +3517,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const halting = conversation.state === 'turn' && live.get(id)?.turn && live.get(id).halt === live.get(id).turn;
       if (own && !halting && body.macro === undefined && !relayed.has(body)) links.word(id);
       // A chat that is gone, archived, a back lane or this one is left out: the message goes on without that link.
-      for (const other of new Set(halting ? [] : body.links ?? [])) { const it = other !== id && row(other); if (it && !it.archived && !api.laneOf(other) && !api.laneOf(id)) { link(id, other); links.grant(id, other); } }
+      for (const other of new Set(halting ? [] : body.links ?? [])) { const it = other !== id && row(other); if (it && !it.archived && !api.hidden(other) && !api.hidden(id)) { link(id, other); links.grant(id, other); } }
       delete body.links; // once: a held or kept message is sent again from this body
       const wantRefs = own && !halting && body.macro === undefined && !relayed.has(body) && !/^\/[\w-]+(\s|$)/.test(body.text.trimStart())
         ? (body.refs !== undefined ? [...new Set(body.refs)] : extractRefs(body.text)).slice(0, 10) : [];
@@ -3740,12 +3766,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const cutLine = bare ? null : takeCut(id);
       // Built in dispatch, after its last await, so a script's note to a chat archived meanwhile is left out (archivedFor).
       // With notes in front, the message itself says who sent it too: the user's is not left to read as the last note's.
-      const build = (shared) => bare ? [...again(body), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n, id) ? fromFor(n, id) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body, id) ? [{ type: 'text', text: lineFor(body, id) }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body, id) ? [{ type: 'text', text: fromFor(body, id) + (solo ? ASK_NOTE : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...(goalLine ? [] : again(body)), ...blocks(id, shared && fromFor(body, id) ? quoted(body.text) : body.text, images)];
+      const build = (shared) => bare ? [...again(body), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n, id) ? fromFor(n, id) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body, id) ? [{ type: 'text', text: lineFor(body, id) }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body, id) ? [{ type: 'text', text: fromFor(body, id) + (solo ? ASK_NOTE + (copyOf(id) ? COPY_NOTE : '') : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...(goalLine ? [] : again(body)), ...blocks(id, shared && fromFor(body, id) ? quoted(body.text) : body.text, images)];
       if (rules?.started) sending.set(id, rules.start);
       // result.usage is the turn's token counts (ACP PromptResponse); the usage view sums them, or counted (O190, ledger.mjs:
       // the reply's model_usage, compactions included) when the reply has it. origin: where a profile chat's turn ran (the
       // account pool of the address it started with, and the profile's model), so Cost prices it by that, not by a later edit.
-      const done = (result) => { ended = result; untake(id); if (rules?.started) startSent(id); if (session.turn === turn) { const all = counted(result); emit(id, 'turn-end', { stopReason: result.stopReason, ...(session.cut === turn && session.cutWhy && { reason: session.cutWhy }), ...(result.usage && { usage: result.usage }), ...(all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) }); if (result.stopReason !== 'cancelled') replyLimited(id, session); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), result.usage, result.stopReason); } catch {} } } };
+      const done = (result) => { ended = result; untake(id); if (rules?.started) startSent(id); if (session.turn === turn) { const all = counted(result), owner = copyOf(id); if (owner && row(owner) && (all ?? result.usage)) emit(owner, 'usage', { usage: all ?? result.usage, origin: 'copy', _meta: { 'p9/ledger': true } }); emit(id, 'turn-end', { stopReason: result.stopReason, ...(session.cut === turn && session.cutWhy && { reason: session.cutWhy }), ...(!owner && result.usage && { usage: result.usage }), ...(!owner && all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) }); if (result.stopReason !== 'cancelled') replyLimited(id, session); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), result.usage, result.stopReason); } catch {} } } };
       // new Promise: a synchronous throw is a failed prompt too, so the start block is freed, not held as on its way.
       // MC-15: the files the turn changed outside its edit calls, as one finished edit call, before its turn-end (or error).
       const shellEdits = () => shellFrom.then((from) => shellEnd(from, session.cwd, edits.named, [...edits.runs.values()])).then((content) => {
@@ -3824,6 +3850,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         session.lastTurn = { turn, tool: toolNow(session), at: Date.now() }; // onExit's, for a death that ends the turn first
         session.turn = null; session.turnEdits = null;
         if (!solo && sprintOf(id).task && !sprintOf(id).ready) setSprint(id, { idleSince: Date.now() });
+        if (!solo) dropCopy(id); // the chat takes its next question itself, or a copy from this turn does
         session.tools.clear(); session.toolKinds?.clear();
         if (live.get(id) === session) setState(id, 'running');
         // A7: not when more work waits (drain sends it next), nor on a cancel or a stop: someone ended it on purpose.
@@ -3993,16 +4020,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // record of where to cut (fork:<chat>); its agent's session is made at its first start (connect), so the original
     // is never touched, running or not.
     // ponytail: a sprint worker's chat is not forked: its folder is found through its parent and key, which a fork has not.
-    async fork(id, body) {
+    // copy (api.ask only, never a body field): the chat made is this one's hidden copy, in no list and with no line of its own.
+    async fork(id, body, copy) {
       await recovered;
       const conversation = ID.test(id) && row(id);
       if (!conversation) return refused(404, 'unknown-conversation');
       if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'at' || !Number.isSafeInteger(body.at)) return refused(400, 'request-refused');
-      const point = conversation.session && conversation.folder !== WORKER && !['moving', 'moved'].includes(conversation.state) && !api.laneOf(id) && forkPoint(conversation, body.at);
+      const point = conversation.session && conversation.folder !== WORKER && !['moving', 'moved'].includes(conversation.state) && !api.hidden(id) && forkPoint(conversation, body.at);
       if (!point) return refused(409, 'fork-unavailable');
       const profile = profileOf(id);
-      const made = await api.create({ provider: conversation.provider, title: ('Fork of ' + conversation.title).slice(0, 120), folder: conversation.folder,
-        ...(conversation.project && { project: conversation.project }), ...(profile && { profile: profile.id, model: profile.model }) });
+      const made = await api.create({ provider: conversation.provider, title: ((copy ? 'Copy of ' : 'Fork of ') + conversation.title).slice(0, 120), folder: conversation.folder,
+        ...(conversation.project && { project: conversation.project }), ...(profile && { profile: profile.id, model: profile.model }) }, undefined, copy ? { copy: id } : undefined);
       if (made.status !== 201) return made;
       const fork = made.conversation;
       // Read again: a turn may have started while the chat was made.
@@ -4010,7 +4038,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const now = row(id), cut = now && forkPoint(now, body.at);
       if (!cut) { await projects.chats.delete(fork); return refused(409, 'fork-unavailable'); }
       const repo = repoOf(id);
-      emit(fork, 'forked', { from: id, title: conversation.title });
+      if (!copy) emit(fork, 'forked', { from: id, title: conversation.title });
       db.exec('BEGIN');
       try {
         ledger.copy(id, fork, cut.through);
@@ -4018,8 +4046,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (repo) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('repo:' + fork, repo);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); await projects.chats.delete(fork); throw error; }
-      indexLater();
-      wakeAll('update', fork);
+      if (!copy) { indexLater(); wakeAll('update', fork); }
       return { status: 201, conversation: fork };
     },
     // A7 Delegate (delegate.mjs). info: one chat as the tools need it; mode is the name in MODES, null until its agent runs.
@@ -4199,10 +4226,47 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         return { status: 200 };
       } finally { goalSending.delete(id); }
     },
+    // A working chat does not stop for it: a hidden copy of the chat, forked at its last finished turn, answers in the
+    // same read-only turn, and the chat gets one entry in its back-lane line and reads the same words with its next
+    // message. The copy is used until that turn ends. Where no copy can be had (the agent gave no fork point, the fork
+    // failed, a sprint worker's folder) the question waits for the turn's end as before: the asker's answer only ever
+    // comes from the chat or its copy.
     ask(id, text, from, still) {
       let end;
       const done = new Promise((resolve) => { end = resolve; });
-      return { sent: api.prompt(id, { text, when: 'queue' }, undefined, from, { end, still }), done };
+      const self = () => api.prompt(id, { text, when: 'queue' }, undefined, from, { end, still });
+      const viaCopy = async () => {
+        await recovered;
+        const session = live.get(id), conversation = row(id);
+        if (!conversation || !session?.turn || session.solo || session.stopping) return self();
+        flushChunks(id);
+        const point = lastPoint(conversation);
+        if (!point) return self();
+        if (copies.get(id) && copies.get(id).through !== point.through) dropCopy(id);
+        const copy = copies.get(id) ?? { through: point.through, open: 0, id: api.fork(id, { at: point.at }, true).then((made) => made.conversation ?? null, () => null) };
+        copies.set(id, copy);
+        copy.open += 1;
+        // The copy gave no answer: it is removed, and this question and the turn's later ones wait for the turn's end.
+        const failed = (made) => { copy.open -= 1; copy.id = Promise.resolve(null); if (made) projects.chats.delete(made).catch(() => {}); return self(); };
+        const made = await copy.id;
+        if (!made) return failed();
+        const back = (outcome) => {
+          if (outcome?.reply === undefined) return void Promise.resolve(failed(made)).then((sent) => { if (sent.status !== 202) end({ error: sent.error ?? 'failed' }); }, () => end({ error: 'failed' }));
+          copy.open -= 1;
+          if (copy.gone && !copy.open) removeCopy(copy);
+          const line = (titleOf(from) ?? 'A chat') + ' asked: ' + text.slice(0, 2000), reply = outcome.reply.slice(0, 4000);
+          if (row(id)) {
+            api.laneRow(id, { events: [line], reply });
+            const body = { text: '[P9: while you worked, a copy of this chat from your last finished turn answered a question for you. ' + line + '\nAnswered: ' + reply + ']' };
+            waitingFor(id); notes.set(body, noteCount += 1); senders.set(body, 'p9');
+            park(id, body, true);
+          }
+          end(outcome);
+        };
+        const sent = await api.prompt(made, { text, when: 'queue' }, undefined, from, { end: back, still }).catch(() => ({ status: 500 }));
+        return sent.status === 202 ? sent : failed(made);
+      };
+      return { sent: viaCopy(), done };
     },
     // Links between chats (links.mjs), made by the user's own message (prompt's links) and removed here, from either end.
     // Whether this sender's message still waits for chat id's turn to end (a replaces that will take its place).
@@ -4257,6 +4321,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     handedOff,
     // The back lane: laneOf(lane) is its front chat, backLane(front) its lane; both null when there is none.
     laneOf: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('lane:' + id)?.value ?? null,
+    // A chat no list shows and no other chat reaches: a back lane, or a working chat's copy. Answers the chat it belongs to.
+    hidden: (id) => api.laneOf(id) ?? copyOf(id),
     backLane: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('backlane:' + id)?.value ?? null,
     // A front chat's ledger (prefs ledger:<front chat>): { workers: { <chat>: { title, status, open, at } }, choices: [{ at, text }] }.
     // change(ledger) edits it in place; the newest 200 choices are kept.

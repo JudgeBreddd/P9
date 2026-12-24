@@ -76,7 +76,7 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
     try { return Object.entries(JSON.parse(value)?.workers ?? {}).filter(([, w]) => { const m = PR_URL.exec(w?.pr ?? ''); return m && Number(m[2]) === number && same(m[1], repo); }).map(([id]) => id); } catch { return []; }
   });
   // A front chat's back lane is hidden from the user, so it is never a PR's chat.
-  const rows = (ids) => { const known = ids.filter((id) => UUID.test(id) && link.row(id) && !chat.laneOf(id)); return known.length ? chat.list(new Map(), known) : []; }; // last used first
+  const rows = (ids) => { const known = ids.filter((id) => UUID.test(id) && link.row(id) && !chat.hidden(id)); return known.length ? chat.list(new Map(), known) : []; }; // last used first
 
   // The chat a PR belongs to: the user's own pick, a worker's PR link, the chat that opened it through P9 or was found
   // before, then a chat last seen on its branch. A fork's branch names nothing here. What is found is kept, so it
