@@ -1233,7 +1233,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const keptBody = (body, images) => ({ text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }) });
   // A chat's newest event that fits, or the picked columns of it.
   const lastEvent = (id, pick, where, ...more) => db.prepare(`SELECT ${pick} FROM events WHERE conversation = ? AND ${where} ORDER BY cursor DESC LIMIT 1`).get(id, ...more);
+  // Another chat that neither started this one nor was started by it, at any depth. Its message never enters a turn running here.
+  // A front chat's back lane stands in for it, so its workers reach the lane as they would reach their lead.
   const links = createLinks({ db, chatOf: row, emit });
+  const beside = (lane, from, id = api.laneOf(lane) ?? lane) => ID.test(from ?? '') && from !== id && !links.above(id, from) && !links.above(from, id);
   // A chat handed to Remote Control (handoff) runs in a terminal from then on. Its newest hand-off mark says which:
   // handed-off, until the user takes it back here on purpose (prompt's takeBack writes taken-back).
   const handedOff = (id) => lastEvent(id, 'type', "type IN ('handed-off', 'taken-back')")?.type === 'handed-off';
@@ -2980,8 +2983,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // At a turn's end: one prompt of as many waiting messages as fit its limits, sent-now first, then held; the rest wait for its end.
   // A cancelled turn hands the rest back (unheld 'cancelled'), unless one was sent now: then they wait behind it.
   async function drain(id, session, cancelled) {
-    // A linked chat's message goes behind all else that waits, the user's above all.
-    const last = new Map([...session.held, ...session.queued].map((x) => [x, ID.test(senders.get(x.body) ?? '') && links.peer(id, senders.get(x.body))]));
+    // The message of a chat beside this one goes behind all else that waits, the user's above all.
+    const last = new Map([...session.held, ...session.queued].map((x) => [x, beside(id, senders.get(x.body))]));
     const all = [...session.held.splice(0), ...session.queued.splice(0)].sort((x, y) => nows.has(y.body) - nows.has(x.body) || last.get(x) - last.get(y));
     // A note that did not get into the turn waits for the chat's next prompt: it starts none, and a cancel does not lose it.
     const items = all.filter((item) => !notes.has(item.body));
@@ -3476,6 +3479,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (conversation.state === 'turn') {
         const session = live.get(id);
         try {
+          // Only a chat's lead and its own workers reach into its turn, decided here where the turn is known to run: any
+          // other chat's note is kept for the next message, and its message waits for the turn's end.
+          if (!solo && beside(id, from)) { if (notes.has(body)) return park(id, body); body.when = 'queue'; }
           // O255: after the user's Stop nothing new joins this turn or waits behind it (its end hands back what waits); a note
           // goes on to steer(), whose 409 parks it.
           if (session?.turn && session.halt === session.turn && !notes.has(body)) return refused(409, 'turn-stopping'); // not turn-running: the phone would queue it
@@ -4044,7 +4050,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // it) leaves the list; otherwise the queue it was in is gone, and it is sent again in its place.
         // O109: a steer's user event means the agent took it; a prompt's user event is written before the agent has it
         // (drain settles it once taken), and a steer marked trying may have landed: those go again, saying they may be a repeat.
-        const linkedLast = (i) => ID.test(i.from ?? '') && links.peer(i.chat, i.from);
+        const besideLast = (i) => beside(i.chat, i.from);
         const lead = key.slice(9), seen = db.prepare("SELECT type, data ->> '$.steered' AS steered FROM events WHERE conversation = ? AND json_valid(data) AND ((type = 'user' AND EXISTS (SELECT 1 FROM json_each(data, '$.held') WHERE value = ?)) OR (type = 'unheld' AND data ->> '$.id' = ?)) ORDER BY type = 'unheld' DESC LIMIT 1");
         setResuming(lead, resumingOf(lead).flatMap((i) => {
           if (!i.queued) return [i];
@@ -4052,7 +4058,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           if (event && (event.type === 'unheld' || event.steered)) return [];
           const unsure = event || i.trying;
           return [{ ...i, queued: undefined, prior: undefined, trying: undefined, was: [i.queued, ...(i.prior ?? [])], ...(unsure && { body: { ...i.body, repeat: true } }) }];
-        }).sort((x, y) => !!y.now - !!x.now || linkedLast(x) - linkedLast(y))); // one sent now goes first; a linked chat's last, as in drain
+        }).sort((x, y) => !!y.now - !!x.now || besideLast(x) - besideLast(y))); // one sent now goes first; a chat beside it last, as in drain
         deliver(lead, narrow).catch(() => {});
       }
     },
