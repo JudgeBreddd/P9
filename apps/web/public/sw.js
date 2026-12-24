@@ -20,6 +20,26 @@ self.addEventListener('activate', (event) => event.waitUntil(caches.keys()
 // The page asks for this when it is not controlled (it opened while this worker activated, or a hard reload). Taking
 // over a page changes only where its /_astro/ files come from.
 self.addEventListener('message', (event) => { if (event.data === 'claim') event.waitUntil(self.clients.claim()); });
+// Alerts (server push.mjs): each push shows one, since iOS ends a site's alerts after silent ones. A chat's next one replaces its last.
+self.addEventListener('push', (event) => {
+  let said = {}; try { said = event.data.json() ?? {}; } catch (error) { tell(error); }
+  const { title = 'P9', body = 'Something in P9 waits for you', chat, badge } = said;
+  const number = Number.isInteger(badge) && (badge ? self.navigator.setAppBadge?.(badge) : self.navigator.clearAppBadge?.());
+  event.waitUntil(Promise.all([self.registration.showNotification(title, { body, tag: chat ?? 'p9', renotify: true, icon: '/p9-touch-icon.png', data: { chat } }),
+    Promise.resolve(number).catch(() => {})]));
+});
+// A tap opens that chat: in a P9 already open with no reload (next/alerts.ts), else in a new one.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const chat = event.notification.data?.chat;
+  event.waitUntil((async () => {
+    const pages = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((page) => new URL(page.url).pathname === '/next/');
+    const page = pages.find((p) => p.focused) ?? pages.find((p) => p.visibilityState === 'visible') ?? pages[0];
+    if (!page) return void await self.clients.openWindow('/next/' + (chat ? '#chat=' + chat : ''));
+    if (chat) page.postMessage({ p9Open: chat });
+    await page.focus();
+  })().catch((error) => { tell(error); throw error; }));
+});
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== location.origin || url.search || !/^\/_astro\/[A-Za-z0-9_.-]+$/.test(url.pathname)) return;

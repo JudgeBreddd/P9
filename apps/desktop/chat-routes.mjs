@@ -6,6 +6,7 @@ import { TAIL_MAX, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs'
 import { projectRoutes } from './project-routes.mjs';
 
 export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
+const lookOf = look => { const ids = Array.isArray(look) ? look.filter(uuid).slice(0, 16) : []; return ids.length ? '&look=' + ids.join(',') : ''; };
 // The p9:mission actions /next may ask for (main.mjs): the server folder picker, the waiting folder, the Files panel,
 // and the Bento board (k9/, k9-board.mjs). An action not here is refused
 // (test/next-live-2.test.mjs checks the list).
@@ -192,13 +193,14 @@ export const chatRoutes = (AGENT_IDS) => {
     // Linked peer discovery and one-time pass relay for phone sessions.
     machinePeer: b => !Object.keys(b).length ? ['GET', '/machines/peers'] : Object.keys(b).join() === 'machineId' && uuid(b.machineId) && ['POST', '/machines/pass-for', { machineId: b.machineId }],
     // only/until (E2): one chat's history, or the chats still running at launch; the daemon checks them again.
+    // look: the chats a focused window has on screen, so no alert is sent about them; one the daemon could not know is left out, and the read goes on.
     // tail (P20, with only): the newest tail blocks of each of those chats. shots: images as places.
     // github: sent while the page is on screen, the count of GitHub changes it last heard (-1: none yet).
-    events: ({ after = 0, wait = 0, only, until, tail, github }) => Number.isSafeInteger(after) && after >= 0 && Number.isSafeInteger(wait) && wait >= 0 && wait <= 8000
+    events: ({ after = 0, wait = 0, only, until, tail, github, look }) => Number.isSafeInteger(after) && after >= 0 && Number.isSafeInteger(wait) && wait >= 0 && wait <= 8000
       && (only === undefined || Array.isArray(only) && only.length <= 100 && only.every(uuid)) && (until === undefined || Number.isSafeInteger(until) && until >= 0)
       && (tail === undefined || only !== undefined && Number.isSafeInteger(tail) && tail >= 1 && tail <= TAIL_MAX)
       && (github === undefined || Number.isSafeInteger(github) && github >= -1)
-      && ['GET', `/chat/events?shots=1&after=${after}&wait=${wait}${only ? '&only=' + only.join(',') : ''}${until === undefined ? '' : '&until=' + until}${tail === undefined ? '' : '&tail=' + tail}${github === undefined ? '' : '&github=' + github}`],
+      && ['GET', `/chat/events?shots=1&after=${after}&wait=${wait}${only ? '&only=' + only.join(',') : ''}${until === undefined ? '' : '&until=' + until}${tail === undefined ? '' : '&tail=' + tail}${github === undefined ? '' : '&github=' + github}${lookOf(look)}`],
     create: body => ['POST', '/chat', body],
     chatFolder: ({ id: item }) => uuid(item) && ['GET', `/chat/${item}/folder`],
     linkPreview: ({ url }) => webLink(url) && ['POST', LINK_PREVIEW_ROUTE, { url }],

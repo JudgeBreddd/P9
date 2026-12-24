@@ -11,9 +11,11 @@ test('O405: Escape with no recent act asks again; the second stops the turn and 
   const stops = async () => (await said(instance, id, 'turn-end')).filter((e) => e.data.stopReason === 'cancelled').map((e) => e.data.reason);
   const ask = page.getByText('Press Esc again to stop this turn.');
   const working = page.locator('[data-slot="agent-ind"]');
+  const stepBack = (ms) => page.evaluate((ms) => { const wall = Date.now.bind(Date); Date.now = () => wall() - ms; }, ms);
   await send('slow');
   await working.waitFor({ timeout: 10000 });
   await page.waitForTimeout(ESC_FRESH + 500); // nobody touched the window since the send
+  await stepBack(1200); // the wall clock is set back; the send is no more recent for it
   await page.keyboard.press('Escape');
   await ask.waitFor({ timeout: 5000 });
   await page.waitForTimeout(1000);
@@ -26,6 +28,7 @@ test('O405: Escape with no recent act asks again; the second stops the turn and 
   await send('slow');
   await working.waitFor({ timeout: 10000 });
   await page.waitForTimeout(ESC_FRESH + 500);
+  await stepBack(10000); // further back than both windows, so neither Escape nor Stop may read the send as just now
   await page.keyboard.press('Escape');
   await ask.waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
