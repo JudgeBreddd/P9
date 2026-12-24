@@ -53,6 +53,9 @@ const modeIn = (result) => result?.configOptions?.find((o) => o.id === 'mode')?.
 const modeName = (provider, mode) => Object.keys(MODES[provider] ?? {}).find((k) => MODES[provider][k] === mode);
 const modelEnv = (model) => ({ ANTHROPIC_MODEL: model, ANTHROPIC_CUSTOM_MODEL_OPTION: model });
 const keyEnv = (creds) => ({ ANTHROPIC_BASE_URL: creds.baseUrl, ANTHROPIC_AUTH_TOKEN: creds.key });
+const textBlock = (text) => ({ type: 'text', text });
+// A waiting message's own id and those of the messages it took the place of.
+const idsOf = (item) => [item.id, ...(item.was ?? [])];
 // Runs every hook; one that throws never stops the rest.
 const runHooks = (hooks, ...args) => { for (const hook of hooks) { try { hook(...args); } catch {} } };
 
@@ -339,7 +342,7 @@ function agentImages(update) {
     if (block?.type === 'resource_link') block = fileImage(block);
     if (block?.type !== 'image') return block;
     if (kept >= MAX_IMAGES || !IMAGE_TYPES.has(block.mimeType) || typeof block.data !== 'string' || !block.data
-      || block.data.length > MAX_AGENT_IMAGE || !/^[A-Za-z0-9+/]+={0,2}$/.test(block.data)) return { type: 'text', text: IMAGE_NOTE };
+      || block.data.length > MAX_AGENT_IMAGE || !/^[A-Za-z0-9+/]+={0,2}$/.test(block.data)) return textBlock(IMAGE_NOTE);
     kept += 1;
     return { type: 'image', mimeType: block.mimeType, data: block.data };
   };
@@ -1249,7 +1252,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // profile:<chat>; the key stays in profiles.mjs. gone: the profile was removed, so the chat can be read, not continued.
   const profiles = createProfiles(ownership || state);
   const profileOf = (id) => {
-    let kept = prefs.json('profile:' + id);
+    return savedProfile(prefs.json('profile:' + id));
+  };
+  const savedProfile = (kept) => {
     return kept && typeof kept.id === 'string' ? { id: kept.id, name: String(kept.name), model: String(kept.model), gone: !profiles.get(kept.id) } : null;
   };
   const profileError = (error, session) => (session.profile && error?.code === -32000 ? 'The provider did not accept the key of the profile "' + session.profile.name + '". Check it in Settings.' : agentError(error, session.provider));
@@ -1329,7 +1334,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // O109 FIX1: a message that may be a repeat says so in a block of its own before the user's text, never inside it, so the
   // text keeps its own MAX_TEXT budget and is never cut. repeats marks such a body in memory; the ledger keeps repeat: true.
   const repeats = new WeakSet(), nows = new WeakSet(); // nows (O255): sent now, ahead of the rest and alone
-  const again = (body) => (repeats.has(body) ? [{ type: 'text', text: REPEAT + '\n\n' }] : []);
+  const again = (body) => (repeats.has(body) ? [textBlock(REPEAT + '\n\n')] : []);
   // A kept entry by its queued ID: patch it in place (steerHeld's trying mark).
   const markKept = (chat, queued, patch) => setResuming(chat, resumingOf(chat).map((i) => (i.queued === queued ? { ...i, ...patch } : i)));
   async function deliver(lead, narrow) {
@@ -1346,7 +1351,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // O109: one a restart cut out of a turn's queue (was) goes in the mode it waited with, as at that turn's end; its
         // sender may not be running yet, so its mode now is not known.
         const picked = !allowed() ? { error: 'session-ended' } : narrow && !item.was ? narrow(item) : { mode: item.body.mode };
-        if (picked.error) { for (const id of [item.id, ...(item.was ?? [])]) emit(item.chat, 'unheld', { id, text: item.body.text, why: picked.error }); done(); continue; }
+        if (picked.error) { for (const id of idsOf(item)) emit(item.chat, 'unheld', { id, text: item.body.text, why: picked.error }); done(); continue; }
         setResuming(lead, resumingOf(lead).map((i) => (i.id === item.id ? { ...i, body: item.body, sending: db.prepare('SELECT max(cursor) AS c FROM events').get().c ?? 0 } : i)));
         const { repeat, ...kept } = item.body, body = { ...kept, ...(picked.mode !== undefined && { mode: picked.mode }), when: 'queue' };
         if (repeat) repeats.add(body);
@@ -1355,7 +1360,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         origins.set(body, { lead, id: item.id }); // a busy chat holds it: hold() takes this entry over (O109 FIX1)
         // was: the ID it waited under before a restart, so its 'user' event clears it from the window.
         const result = await api.prompt(item.chat, body, item.was?.length ? item.was : undefined, item.from ?? undefined).catch(() => refused(500, 'resume-failed'));
-        if (result.status !== 202 && result.status !== 200) for (const id of [item.id, ...(item.was ?? [])]) emit(item.chat, 'unheld', { id, text: item.body.text, why: result.error ?? 'refused' });
+        if (result.status !== 202 && result.status !== 200) for (const id of idsOf(item)) emit(item.chat, 'unheld', { id, text: item.body.text, why: result.error ?? 'refused' });
         // Into a running turn's queue: hold() has already moved this entry to its new ID in the same write (O109 FIX1).
         done();
       }
@@ -1434,12 +1439,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     sending.delete(id); retell.delete(id);
     return was;
   };
-  const startSent = (id) => {
+  const startSent = (id, rules) => {
+    if (!rules?.started) return;
     const [sent, line] = startGone(id);
     if (sent) dropStart(id, sent);
     if (line) addStart(id, line);
   };
-  const startLost = (id) => {
+  const startLost = (id, rules) => {
+    if (!rules?.started) return;
     const [sent, line] = startGone(id);
     if (line && sent) restore(id, sent);
   };
@@ -2022,7 +2029,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const m = opts.find((o) => o.id === 'model'), e = opts.find((o) => o.category === 'thought_level');
           if (!pid && m && offers(m, model)) await set(m.id, model);
           if (e && offers(e, who.effort)) await set(e.id, who.effort);
-          await bounded(agent.prompt({ sessionId: created.sessionId, prompt: [{ type: 'text', text }] }));
+          await bounded(agent.prompt({ sessionId: created.sessionId, prompt: [textBlock(text)] }));
           return out.trim() ? { text: out.trim() } : { error: 'writer-empty' };
         });
     } catch (error) {
@@ -2558,7 +2565,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const gone = !repo && (repoOf(chat) !== null || repoCleared.delete(chat));
         const told = [api.front(chat) && api.capcomPrompt('front'), api.laneOf(chat) && api.capcomPrompt('lane'), tmp && tmpText(tmp, !!pool), repo ? repoText(repo) : gone && CLEARED].filter(Boolean).join('\n');
         // The temp folder is told through the connection (ACP systemPrompt, append) when the agent takes it; else once, in its first prompt.
-        if (told && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: told }] };
+        if (told && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [textBlock(told)] };
         else if (told) session.tmpNote = told;
         if (conversation.session) {
           // Joined before the resume, so what the agent sends while resuming reaches this chat; nothing held from an earlier start does.
@@ -2723,7 +2730,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     return results.includes('cleanup-failed') ? 'cleanup-failed' : 'stopped';
   }
 
-  const blocks = (id, text, images) => [...(text.trim() ? [{ type: 'text', text }] : []), ...images.map(({ mimeType, data, file, size }) => (linked({ file })
+  const blocks = (id, text, images) => [...(text.trim() ? [textBlock(text)] : []), ...images.map(({ mimeType, data, file, size }) => (linked({ file })
     ? { type: 'resource_link', name: file, uri: pathToFileURL(path.join(attachDir, id, file)).href, size } : { type: 'image', mimeType, data }))];
   // 2026-10-24 (a user's messages waited 8 h behind an open question and a turn that never ended): a message sent while
   // the agent asks declines the question or approval, as Claude Code's "tell Claude what to do differently" does.
@@ -2774,23 +2781,23 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const user = () => ({ text: body.text, ...shown(images), steered: true, ...(held?.length && { held }), ...(rules && { rules: rules.hash }), ...sender(body), ...(notes.has(body) && { info: true }), ...(repeats.has(body) && { repeat: true }) });
     const told = senders.has(body) ? [] : waitingFor(id).filter((n) => linkNotes.has(n)); // links this message made
     const tellOnce = () => { if (told.length) { parked.set(id, waitingFor(id).filter((n) => !told.includes(n))); keepWaiting(id); } };
-    const request = session.agent.request('_session/steering', { sessionId: session.sessionId, prompt: [...told.map((n) => ({ type: 'text', text: n.text + '\n\n' })), ...(fromFor(body, id) ? [{ type: 'text', text: fromFor(body, id) }] : []), { type: 'text', text: STEERED }, ...(rules ? [{ type: 'text', text: rules.text }] : []), ...again(body), ...blocks(id, body.text, images)],
+    const request = session.agent.request('_session/steering', { sessionId: session.sessionId, prompt: [...told.map((n) => (textBlock(n.text + '\n\n'))), ...(fromFor(body, id) ? [textBlock(fromFor(body, id))] : []), textBlock(STEERED), ...(rules ? [textBlock(rules.text)] : []), ...again(body), ...blocks(id, body.text, images)],
       _meta: { steering: { idleBehavior: 'promptRequired' } } });
     let result;
-    try { result = await Promise.race([request, wait(5000).then(() => 'slow')]); } catch { if (rules?.started) startLost(id); return RUNNING; }
+    try { result = await Promise.race([request, wait(5000).then(() => 'slow')]); } catch { startLost(id, rules); return RUNNING; }
     if (result === 'slow') {
       // No answer in 5 s: the request may still land, so a 409 (queued, sent again at the turn's end) could deliver it
       // twice. Shown as sent but unconfirmed; a later refusal says so with the text, so it never vanishes silently.
       // A note is not lost: it waits for the chat's next prompt instead.
       // A note whose steer was lost may have been read already: it counts as its one resend, so a prompt that
       // fails after it is dropped, never parked a second time.
-      const lost = () => { if (rules?.started) startLost(id); return notes.has(body) ? (resent.add(body), park(id, body, true)) : emit(id, 'steer-lost', { text: body.text }); };
-      request.then((late) => { if (!delivered(late)) return lost(); tellOnce(); if (rules?.started) startSent(id); }, lost);
+      const lost = () => { startLost(id, rules); return notes.has(body) ? (resent.add(body), park(id, body, true)) : emit(id, 'steer-lost', { text: body.text }); };
+      request.then((late) => { if (!delivered(late)) return lost(); tellOnce(); startSent(id, rules); }, lost);
       emit(id, 'user', { ...user(), unconfirmed: true });
       return { status: 202, steered: true, unconfirmed: true };
     }
-    if (!delivered(result)) { if (rules?.started) startLost(id); return RUNNING; }
-    if (rules?.started) startSent(id);
+    if (!delivered(result)) { startLost(id, rules); return RUNNING; }
+    startSent(id, rules);
     tellOnce();
     if (held?.length) crashAt('steer-taken');
     emit(id, 'user', user());
@@ -2859,16 +2866,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   }
   // Every way a waiting message leaves without being sent passes here, so a waiting question's asker is told here too.
   // from (#540 review 16): another chat's or P9's message; the window and the phone put only the user's own back in the box.
-  const unheld = (id, items, why) => { for (const item of items) { for (const x of [item.id, ...(item.was ?? [])]) emit(id, 'unheld', { id: x, text: item.body.text, why, ...(senders.has(item.body) && { from: senders.get(item.body) }) }); solos.get(item.body)?.end({ error: why }); } };
+  const unheld = (id, items, why) => { for (const item of items) { for (const x of idsOf(item)) emit(id, 'unheld', { id: x, text: item.body.text, why, ...(senders.has(item.body) && { from: senders.get(item.body) }) }); solos.get(item.body)?.end({ error: why }); } };
   // O188: each chat's count of turns and tool calls started (delegate.mjs: a worker's late wake is cancelled by either).
   const acts = new Map(), act = (id) => acts.set(id, (acts.get(id) ?? 0) + 1);
   function toolStep(id, session, update) {
+    const over = update.status === 'completed' || update.status === 'failed';
     // MC-15: when each of the turn's tool calls ran, so its Shell edits claim only what changed while one did.
     const runs = session.turnEdits?.runs;
     if (runs && update.toolCallId) {
       const run = runs.get(update.toolCallId) ?? [Date.now(), null];
       runs.set(update.toolCallId, run);
-      if (update.status === 'completed' || update.status === 'failed') run[1] ??= Date.now();
+      if (over) run[1] ??= Date.now();
     }
     // MC-15: the files the agent's own edit calls named, kept per call and counted at its finish (a failed write changed nothing),
     // so the turn's Shell edits leave them to those calls' own diffs.
@@ -2878,7 +2886,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       for (const p of [update.rawInput?.file_path, update.rawInput?.notebook_path, ...(Array.isArray(update.locations) ? update.locations.map((l) => l?.path) : []), ...(Array.isArray(update.content) ? update.content.filter((c) => c?.type === 'diff').map((c) => c.path) : [])]) if (typeof p === 'string' && p) paths.add(p);
       if (update.status === 'completed') for (const p of paths) session.turnEdits.named.add(p);
     }
-    if (update.status === 'completed' || update.status === 'failed') {
+    if (over) {
       session.tools.delete(update.toolCallId);
       session.toolKinds?.delete(update.toolCallId);
       // An approval or question whose tool call ended unanswered (a subagent's, while the parent works on) is withdrawn, on
@@ -2896,7 +2904,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!item.allowed()) return unheld(id, [item], 'session-ended');
     const turn = session.turn;
     markKept(id, item.id, { trying: true }); // O109: a crash before its user event cannot tell whether the agent took it
-    const result = await authority.run(item.allowed, () => steer(id, item.body, item.images, [item.id, ...(item.was ?? [])])).catch(() => refused(403, 'session-ended'));
+    const result = await authority.run(item.allowed, () => steer(id, item.body, item.images, idsOf(item))).catch(() => refused(403, 'session-ended'));
     if (result.status === 202) return;
     markKept(id, item.id, { trying: undefined });
     if (result.status === 403) return unheld(id, [item], 'session-ended');
@@ -2958,23 +2966,20 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const joined = [...send.map((x) => x.body.text), item.body.text].join('\n\n');
       // A7: messages sent for different modes are not one prompt, or a chat's text would run in the mode of your later message.
       // Nor is another chat's question joined to anything: it gets a turn of its own (peer help).
-      const other = (mode !== undefined && item.body.mode !== undefined && item.body.mode !== mode) || (send.length > 0 && (solos.has(item.body) || solos.has(send[0].body)))
         // #257 FIX1: nor messages that pick different models or efforts: each prompt sets one model and effort, so a pick
         // the joined prompt could not carry would be lost. Picks that agree (or are left out) join, and all of them are sent.
-        || (send.length > 0 && !agrees(model, config, item.body))
         // O109 FIX1: a message that may be a repeat goes alone, so its label speaks for it only.
-        || (send.length > 0 && (repeats.has(item.body) || repeats.has(send[0].body) || nows.has(item.body) || nows.has(send[0].body)))
         // O246: nor messages from different senders, or one sender's message would run in another's mode or under its rules.
         // O274: a joined prompt kept from before O246 (mixed) is a sender of its own, so it neither joins nor loses its record.
-        || (send.length > 0 && who(item.body) !== who(send[0].body))
         // O310: a /goal line waits for a turn of its own, so it goes alone, as a command (prompt()).
-        || (send.length > 0 && (GOAL_LINE.test(item.body.text) || GOAL_LINE.test(send[0].body.text)))
         // U11: so does a prompt macro, so its id (the user event's macro, below) marks its own text only.
-        || (send.length > 0 && (item.body.macro !== undefined || send[0].body.macro !== undefined))
         // Nor a script's message with anything else, so a batch with one always starts with the script's first line (archivedFor).
-        || (send.length > 0 && scripted(item.body) !== scripted(send[0].body));
       // rest: once one message waits for the next turn, so does every later one, or they would run out of order.
-      if (rest || (send.length && (other || joined.length > MAX_TEXT || photos(images).length + photos(item.images).length > MAX_IMAGES || images.length + item.images.length - photos(images).length - photos(item.images).length > MAX_FILES))) { rest = true; session.queued.push(item); continue; }
+      const first = send[0]?.body, one = item.body, either = (test) => test(one) || test(first);
+      const other = first && ((mode !== undefined && one.mode !== undefined && one.mode !== mode)
+        || either((b) => solos.has(b) || repeats.has(b) || nows.has(b) || b.macro !== undefined || GOAL_LINE.test(b.text))
+        || !agrees(model, config, one) || who(one) !== who(first) || scripted(one) !== scripted(first));
+      if (rest || (first && (other || joined.length > MAX_TEXT || photos(images).length + photos(item.images).length > MAX_IMAGES || images.length + item.images.length - photos(images).length - photos(item.images).length > MAX_FILES))) { rest = true; session.queued.push(item); continue; }
       send.push(item); text = joined; images = [...images, ...item.images]; mode ??= item.body.mode; model ??= item.body.model; config = { ...config, ...item.body.config };
     }
     if (!send.length) return;
@@ -2986,7 +2991,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (from.length > 1 || mixed.has(send[0].body)) mixed.set(body, from.length > 1 ? from : mixed.get(send[0].body));
     else if (from[0]) titles.set(body, titles.get(send[0].body) ?? null); // O73 FIX1: one sender's queued messages keep its send-time title
     if (repeats.has(send[0].body)) repeats.add(body);
-    const result = await authority.run(allowed, () => api.prompt(id, body, send.flatMap((item) => [item.id, ...(item.was ?? [])]), from.length > 1 ? undefined : from[0], solos.get(send[0].body), from.length > 1 ? send : undefined)).catch(() => refused(403, 'session-ended'));
+    const result = await authority.run(allowed, () => api.prompt(id, body, send.flatMap((item) => idsOf(item)), from.length > 1 ? undefined : from[0], solos.get(send[0].body), from.length > 1 ? send : undefined)).catch(() => refused(403, 'session-ended'));
     // O246 round 3: a full held list refuses only this batch (another chat's or P9's); the owner's message behind it may run.
     // So does an archived chat refusing a script's prompt (archivedFor).
     const full = result.error === 'sprint-paused-full' || result.error === 'chat-archived';
@@ -3148,7 +3153,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const rawProfile = c.provider === 'claude' ? prefMap.get('profile:' + c.id) : undefined;
         let profile = null;
         if (rawProfile !== undefined) {
-          try { const kept = JSON.parse(rawProfile); if (kept && typeof kept.id === 'string') profile = { id: kept.id, name: String(kept.name), model: String(kept.model), gone: !profiles.get(kept.id) }; } catch {}
+          try { profile = savedProfile(JSON.parse(rawProfile)); } catch {}
         }
         let s = {};
         const rawSprint = prefMap.get('sprint:' + c.id);
@@ -3620,12 +3625,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const cutLine = bare ? null : takeCut(id);
       // Built in dispatch, after its last await, so a script's note to a chat archived meanwhile is left out (archivedFor).
       // With notes in front, the message itself says who sent it too: the user's is not left to read as the last note's.
-      const build = (shared) => bare ? [...again(body), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n, id) ? fromFor(n, id) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body, id) ? [{ type: 'text', text: lineFor(body, id) }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body, id) ? [{ type: 'text', text: fromFor(body, id) + (solo ? ASK_NOTE : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...(goalLine ? [] : again(body)), ...blocks(id, shared && fromFor(body, id) ? quoted(body.text) : body.text, images)];
+      const build = (shared) => bare ? [...again(body), ...blocks(id, body.text, [])] : [...told.map((n) => (textBlock((fromFor(n, id) ? fromFor(n, id) + quoted(n.text) : n.text) + '\n\n'))), ...(shared && !fromFor(body, id) ? [textBlock(lineFor(body, id))] : []), ...(note ? [textBlock(note)] : []), ...(cutLine ? [textBlock(CUT(cutLine))] : []), ...(projectText ? [textBlock(projectText)] : []), ...(fromFor(body, id) ? [textBlock(fromFor(body, id) + (solo ? ASK_NOTE : ''))] : []), ...(rules ? [textBlock(rules.text)] : []), ...(goalLine ? [] : again(body)), ...blocks(id, shared && fromFor(body, id) ? quoted(body.text) : body.text, images)];
       if (rules?.started) sending.set(id, rules.start);
       // result.usage is the turn's token counts (ACP PromptResponse); the usage view sums them, or counted (O190, ledger.mjs:
       // the reply's model_usage, compactions included) when the reply has it. origin: where a profile chat's turn ran (the
       // account pool of the address it started with, and the profile's model), so Cost prices it by that, not by a later edit.
-      const done = (result) => { ended = result; untake(id); if (rules?.started) startSent(id); if (session.turn === turn) { const all = counted(result); emit(id, 'turn-end', { stopReason: result.stopReason, ...(session.cut === turn && session.cutWhy && { reason: session.cutWhy }), ...(result.usage && { usage: result.usage }), ...(all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) }); runHooks(turnEndedHooks, id, turn, Boolean(solo), result.usage, result.stopReason); } };
+      const done = (result) => { ended = result; untake(id); startSent(id, rules); if (session.turn === turn) { const all = counted(result); emit(id, 'turn-end', { stopReason: result.stopReason, ...(session.cut === turn && session.cutWhy && { reason: session.cutWhy }), ...(result.usage && { usage: result.usage }), ...(all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) }); runHooks(turnEndedHooks, id, turn, Boolean(solo), result.usage, result.stopReason); } };
       // new Promise: a synchronous throw is a failed prompt too, so the start block is freed, not held as on its way.
       // MC-15: the files the turn changed outside its edit calls, as one finished edit call, before its turn-end (or error).
       const shellEdits = () => shellFrom.then((from) => shellEnd(from, session.cwd, edits.named, [...edits.runs.values()])).then((content) => {
@@ -3677,7 +3682,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // Not in front of a slash command: the adapters read one only from the first text block. The next prompt carries it.
         const command = bare || (prompt[0]?.type === 'text' && /^\/[\w-]+(\s|$)/.test(prompt[0].text.trimStart()));
         const tmpNote = command ? null : session.tmpNote; if (tmpNote) session.tmpNote = null; tmpNoteSent = tmpNote;
-        return session.agent.prompt({ sessionId: session.sessionId, prompt: tmpNote ? [{ type: 'text', text: tmpNote + '\n\n' }, ...prompt] : prompt });
+        return session.agent.prompt({ sessionId: session.sessionId, prompt: tmpNote ? [textBlock(tmpNote + '\n\n'), ...prompt] : prompt });
       };
       dispatch().then(
         (result) => shellEdits().then(() => result), (error) => shellEdits().then(() => { throw error; }),
@@ -3698,7 +3703,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           if (cutLine && !prefs.json('cut-by:' + id)) cutBy(id, cutLine); // not read: the next prompt says it
           if (session.turn === turn) runHooks(turnFailedHooks, id, turn, Boolean(solo));
           if (tmpNoteSent && !session.tmpNote) session.tmpNote = tmpNoteSent; // #633: not read, so the next prompt carries it
-          if (rules?.started) startLost(id); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session, id); emit(id, 'error', { message: profileError(error, session), ends: true }); } }, // the error line ends every open ask on every screen, so the agent's waits end too
+          startLost(id, rules); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session, id); emit(id, 'error', { message: profileError(error, session), ends: true }); } }, // the error line ends every open ask on every screen, so the agent's waits end too
       ).finally(() => {
         if (session.turn !== turn) return;
         session.lastTurn = { turn, tool: toolNow(session), at: Date.now() }; // onExit's, for a death that ends the turn first
@@ -4247,7 +4252,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       warm.done = (async () => {
         let sent;
         try {
-          sent = session.agent.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text }] });
+          sent = session.agent.prompt({ sessionId: session.sessionId, prompt: [textBlock(text)] });
           const result = await Promise.race([sent, late, session.exited.then(() => { throw new Error('adapter-exited'); })]);
           await wait(100); // a last piece after the reply is still its own
           const usage = counted(result) ?? result?.usage;
