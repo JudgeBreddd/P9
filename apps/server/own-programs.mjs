@@ -9,11 +9,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { quietFfi } from '../../packages/files/index.mjs';
+import { childEnv } from './child-env.mjs';
 import { biggestOf, commandsOf, endCommand, named } from './chat-command.mjs';
 
 const run = promisify(execFile);
 // Fixed programs by their full path; the English names and UTC keep the format, and a start time stays the same in summer.
-const mac = async (file, ...args) => (await run(file, args, { env: { LC_ALL: 'C', TZ: 'UTC' }, timeout: 5000, maxBuffer: 16 * 2 ** 20 })).stdout;
+const mac = async (file, ...args) => (await run(file, args, { env: { ...childEnv(), LC_ALL: 'C', TZ: 'UTC' }, timeout: 5000, maxBuffer: 16 * 2 ** 20 })).stdout;
 
 // macOS: ps with pid, ppid, pgid, stat, rss, lstart, comm. An agent starts each command in a group of its own, so the group
 // stands in for the session. A program that has ended but is not collected yet (Z) is left out.
