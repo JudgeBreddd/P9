@@ -56,8 +56,8 @@ test('profile chat: its agent gets the model name in its environment and the key
 
   const [first, second] = seen(instance).filter((line) => line.what === 'new' && line.agent === 'claude').slice(-2);
   assert.deepEqual(first, { agent: 'claude', what: 'new', model: 'glm-5.3', custom: 'glm-5.3', names: ['ANTHROPIC_CUSTOM_MODEL_OPTION', 'ANTHROPIC_MODEL'],
-    baseUrl: 'https://models.example.test/api', keyHash: hash(KEY), keyOutside: false, todo: '1' });
-  assert.deepEqual(second, { agent: 'claude', what: 'new', model: null, custom: null, names: [], baseUrl: null, keyHash: null, keyOutside: false, todo: '1' }, 'a chat with no profile gets nothing from one; every Claude chat gets its checklist tools (O311)');
+    baseUrl: 'https://models.example.test/api', keyHash: hash(KEY), keyOutside: false, guesses: null, todo: '1' });
+  assert.deepEqual(second, { agent: 'claude', what: 'new', model: null, custom: null, names: [], baseUrl: null, keyHash: null, keyOutside: false, guesses: null, todo: '1' }, 'a chat with no profile gets nothing from one; every Claude chat gets its checklist tools (O311)');
 
   const config = (await events(instance, made.conversation)).filter((e) => e.type === 'config').at(-1).data;
   assert.deepEqual(config.model, { current: 'glm-5.3', options: [{ value: 'glm-5.3', name: 'glm-5.3' }] }, 'the chat offers its one model, by the provider\'s name');
@@ -217,4 +217,30 @@ test('profile: a key command is run with no shell at each chat start and its fir
   assert.deepEqual(ended(await events(instance, id)), ['stopped'], 'a failed key command says the chat stopped');
   assert.equal(seen(instance).length, count, 'no session was asked for without a key');
   console.log('PASS profile: the key command runs without a shell per chat start; a failing one starts no session');
+});
+
+test('Suggest my next message: on by default; off tells each Claude chat\'s agent at its next start, beside a profile\'s own settings; the guess stays in the chat\'s events', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  assert.equal((await call(instance, '/next-message')).on, true);
+  for (const bad of [{ on: 'off' }, {}, null]) assert.equal((await call(instance, '/next-message', 'POST', bad)).status, 400, JSON.stringify(bad));
+  const create = async (more = {}) => (await call(instance, '/chat', 'POST', { provider: 'claude', ...more })).conversation;
+  const first = await create();
+  await said(instance, first, 'guess run the tests');
+  const guesses = (list) => list.flatMap((e) => e.data?._meta?.promptSuggestions ? [e.data._meta.promptSuggestions.suggestions.map((g) => g.text)] : []);
+  await until(async () => guesses((await call(instance, `/chat/events?after=0&only=${first}&tail=20&until=1000000`)).events ?? []).length, 'a chat\'s tail holds its guess');
+  assert.equal(seen(instance).at(-1).guesses, null, 'on: nothing is asked of the agent');
+
+  assert.deepEqual([(await call(instance, '/next-message', 'POST', { on: false })).on, (await call(instance, '/next-message')).on], [false, false]);
+  await said(instance, await create(), 'hello');
+  assert.deepEqual([seen(instance).at(-1).what, seen(instance).at(-1).guesses], ['new', false]);
+  const { profile } = await call(instance, '/profiles', 'POST', { ...PROFILE, key: KEY });
+  await said(instance, await create({ profile: profile.id, model: 'glm-5.3' }), 'hello');
+  assert.deepEqual([seen(instance).at(-1).guesses, seen(instance).at(-1).keyHash], [false, hash(KEY)], 'a profile keeps its key');
+
+  await stop(instance);
+  const again = await restart(t, instance, 'state-2');
+  assert.equal((await call(again, '/next-message')).on, false, 'kept over a restart');
+  await said(again, first, 'hello again');
+  assert.deepEqual([seen(again).at(-1).what, seen(again).at(-1).guesses], ['resume', false]);
+  assert.equal((await call(again, '/next-message', 'POST', { on: true })).on, true);
 });

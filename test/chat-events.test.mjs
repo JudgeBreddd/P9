@@ -402,3 +402,24 @@ test('lane line: a thought a back-lane turn lands in stays one', () => {
   think('half'); applyEvent(s, turn(1)); think(', whole');
   assert.deepEqual(s.events.filter((e) => e.t === 'thought').map((e) => e.text), ['half, whole']);
 });
+
+test('chat-events: the agent\'s guess at the next message is kept on the chat until anything newer is said', () => {
+  const guess = (text, cursor = 5) => ({ ...up({ sessionUpdate: 'session_info_update', _meta: { promptSuggestions: { suggestions: text === null ? [] : [{ text }] } } }), cursor });
+  const s = chat();
+  applyEvent(s, guess('run the\n  tests '));
+  assert.deepEqual(s.guess, { text: 'run the tests', cur: 5 }, 'one line');
+  // What comes at a turn's end, before or after the guess, leaves it.
+  for (const e of [{ conversation: 'c1', type: 'turn-end', data: { stopReason: 'end_turn' }, at: 2 }, up({ sessionUpdate: 'usage_update', used: 5, size: 10 }), up({ sessionUpdate: 'session_info_update', title: 'A title' })]) applyEvent(s, e);
+  assert.equal(s.guess?.text, 'run the tests');
+  applyEvent(s, guess(null));
+  assert.equal(s.guess, null, 'an empty list clears it');
+  for (const [text, want] of [['x'.repeat(500), 500], ['x'.repeat(501), undefined], ['  ', undefined], [7, undefined]]) { applyEvent(s, guess('before')); applyEvent(s, guess(text)); assert.equal(s.guess?.text.length, want, String(text).slice(0, 5)); }
+  for (const e of [{ conversation: 'c1', type: 'user', data: { text: 'hi' }, at: 3 }, { conversation: 'c1', type: 'note', data: { text: 'hi' }, at: 3 },
+    up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'more' }, messageId: 'm' }), up({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'hm' } }),
+    up({ sessionUpdate: 'tool_call', toolCallId: 't9', title: 'Run ls', kind: 'execute', status: 'pending' })]) {
+    applyEvent(s, guess('again'));
+    applyEvent(s, e);
+    assert.equal(s.guess, null, (e.data.sessionUpdate ?? e.type) + ' is newer than the guess');
+  }
+  assert.ok(!s.events.some((e) => JSON.stringify(e).includes('again')), 'the guess is no line in the chat');
+});
