@@ -66,7 +66,7 @@ const sprintRules = (prompt) => { for (const block of prompt) if (block.type ===
 const START = ['[P9: your instructions', '[P9: you lead this sprint', '[P9: your notes file'];
 const LINES = ['[P9: from the user, in this chat.]\n\n', '[P9: a line from P9 itself, not from the user.]\n\n']; // a sender line as its own block (O109)
 // O231: what cut a call short (a steer, a restart, stop_chat) is P9's line, not the message: it goes to cut.log the same way.
-const CUTS = ['[P9: this message was steered', '[P9: your last turn was cut short'];
+const CUTS = ['[P9: this message was steered', '[P9: your last turn was cut short', '[P9: this chat was switched']; // and a switched chat's handover
 const textOf = (prompt) => prompt.filter((block) => !(block.type === 'text' && (block.text.startsWith(TMP_NOTE) || block.text.startsWith(REPO_NOTE) || CUTS.some((c) => block.text.startsWith(c)) || SPRINT.test(block.text) || block.text.startsWith(FROM) || block.text.startsWith(NOTE) || (block.text.startsWith('[p9] ') && block.text.includes(' ended its turn: ') && block.text.endsWith('\n\n')) || START.some((s) => block.text.startsWith(s)) || LINES.includes(block.text)))).map((block) => (block.type === 'text' ? block.text : block.type === 'image' ? '[image ' + block.mimeType + ' ' + Buffer.from(block.data, 'base64').length + ']' : block.type === 'resource_link' ? '[file ' + block.name + ' ' + block.uri + ']' : '')).join('');
 // A real w x h RGB PNG as base64 (a red-green gradient), like the image an agent makes.
 const png = (w, h) => {
